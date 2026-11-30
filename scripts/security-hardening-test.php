@@ -74,6 +74,37 @@ function bms_sec_file(string $relative): string
     return is_file($path) ? (string)file_get_contents($path) : '';
 }
 
+/** Repository-only paths. A trailing slash marks a directory. */
+function bms_sec_repository_only_paths(): array
+{
+    return ['.gitattributes', '.github/', 'CLAUDE.md', 'docs/development/'];
+}
+
+/**
+ * Check one tree's repository-only boundary, as label => passed.
+ *
+ * A repository tree carries .gitattributes, which must export-ignore every
+ * repository-only path. A release package built with git archive leaves out
+ * .gitattributes itself, so there every repository-only path must be absent.
+ * A repository tree that lost .gitattributes still has the other paths, so it
+ * fails the package checks.
+ */
+function bms_sec_repository_only_boundary(string $tree): array
+{
+    $checks = [];
+    if (is_file($tree . '/.gitattributes')) {
+        $attributes = (string)file_get_contents($tree . '/.gitattributes');
+        foreach (bms_sec_repository_only_paths() as $path) {
+            $checks['/' . $path . ' is export-ignored from release ZIPs'] = preg_match('#^' . preg_quote('/' . $path, '#') . '\s+export-ignore\s*$#m', $attributes) === 1;
+        }
+        return $checks;
+    }
+    foreach (bms_sec_repository_only_paths() as $path) {
+        $checks['Release package leaves out /' . $path] = !file_exists($tree . '/' . rtrim($path, '/')) && !is_link($tree . '/' . rtrim($path, '/'));
+    }
+    return $checks;
+}
+
 function bms_sec_temp_dir(string $label): string
 {
     $path = sys_get_temp_dir() . '/bms-security-' . $label . '-' . bin2hex(random_bytes(6));
@@ -706,9 +737,42 @@ bms_sec_section('#54', static function (): void {
     $authenticated = bms_api_status_payload(['id' => 7, 'token_name' => 'Fixture', 'scopes_json' => '["status:read"]', 'expires_at' => '']);
     bms_sec_check('#54', 'Authenticated status still reports the version and API settings', ($authenticated['version'] ?? '') === bms_version() && array_key_exists('remote_posting_enabled', $authenticated) && ($authenticated['authenticated'] ?? false) === true);
 
-    $attributes = bms_sec_file('.gitattributes');
-    foreach (['/.gitattributes', '/.github/', '/CLAUDE.md', '/docs/development/'] as $path) {
-        bms_sec_check('#54', $path . ' is export-ignored from release ZIPs', preg_match('#^' . preg_quote($path, '#') . '\s+export-ignore\s*$#m', $attributes) === 1);
+    // This tree: a repository tree or an extracted release package.
+    global $root;
+    $boundary = bms_sec_repository_only_boundary($root);
+    bms_sec_check('#54', 'This tree is checked as a ' . (is_file($root . '/.gitattributes') ? 'repository tree' : 'release package'), count($boundary) === count(bms_sec_repository_only_paths()));
+    foreach ($boundary as $label => $passed) {
+        bms_sec_check('#54', $label, $passed);
+    }
+
+    // The same check on disposable trees, so both branches stay tested
+    // whichever kind of tree this run is in.
+    $fixtures = bms_sec_temp_dir('repository-only');
+    try {
+        $tree = static function (string $name, array $files) use ($fixtures): string {
+            $path = $fixtures . '/' . $name;
+            foreach ($files as $relative => $bytes) {
+                if (!is_dir(dirname($path . '/' . $relative))) {
+                    mkdir(dirname($path . '/' . $relative), 0700, true);
+                }
+                file_put_contents($path . '/' . $relative, $bytes);
+            }
+            return $path;
+        };
+        $attributes = "/.gitattributes export-ignore\n/.github/ export-ignore\n/CLAUDE.md export-ignore\n/docs/development/ export-ignore\n";
+        $repositoryOnly = ['.github/workflows/compatibility.yml' => "name: CI\n", 'CLAUDE.md' => "# Notes\n", 'docs/development/notes.md' => "# Notes\n"];
+        $package = ['VERSION' => "0.0.0\n", 'README.md' => "# Bonumark Stream\n", 'docs/INSTALL.md' => "# Install\n"];
+        $passes = static fn(array $checks): bool => $checks !== [] && !in_array(false, $checks, true);
+
+        bms_sec_check('#54', 'A repository tree with every export-ignore line passes', $passes(bms_sec_repository_only_boundary($tree('repository', $package + $repositoryOnly + ['.gitattributes' => $attributes]))));
+        bms_sec_check('#54', 'An extracted release package without the repository-only paths passes', $passes(bms_sec_repository_only_boundary($tree('package', $package))));
+        bms_sec_check('#54', 'A repository tree that lost .gitattributes fails', !$passes(bms_sec_repository_only_boundary($tree('repository-without-attributes', $package + $repositoryOnly))));
+        bms_sec_check('#54', 'A repository tree missing one export-ignore line fails', !$passes(bms_sec_repository_only_boundary($tree('repository-missing-line', $package + $repositoryOnly + ['.gitattributes' => str_replace("/CLAUDE.md export-ignore\n", '', $attributes)]))));
+        foreach ($repositoryOnly as $relative => $bytes) {
+            bms_sec_check('#54', 'A release package that still contains ' . $relative . ' fails', !$passes(bms_sec_repository_only_boundary($tree('package-with-' . md5($relative), $package + [$relative => $bytes]))));
+        }
+    } finally {
+        bms_sec_remove_tree($fixtures);
     }
 });
 
