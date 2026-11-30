@@ -289,8 +289,10 @@ try {
         // Two workers let the installer's private-folder probe reach this
         // same server while the request that runs it is still open. OPcache
         // is off because the test rewrites config.php between requests.
+        // Errors are logged and not displayed, as on a production server, so
+        // a fatal error answers with HTTP 500 whatever php.ini says.
         $environment = array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '2']);
-        $server = proc_open([PHP_BINARY, '-d', 'opcache.enable=0', '-d', 'pdo_mysql.default_socket=' . $socket, '-d', 'session.save_path=' . $temporary . '/sessions', '-d', 'log_errors=1', '-d', 'error_log=' . $temporary . '/php-errors.log', '-S', $address, '-t', $docroot, $temporary . '/router.php'], [0 => ['pipe', 'r'], 1 => ['file', $temporary . '/http.log', 'a'], 2 => ['file', $temporary . '/http.log', 'a']], $pipes, $docroot, $environment);
+        $server = proc_open([PHP_BINARY, '-d', 'opcache.enable=0', '-d', 'pdo_mysql.default_socket=' . $socket, '-d', 'session.save_path=' . $temporary . '/sessions', '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . $temporary . '/php-errors.log', '-S', $address, '-t', $docroot, $temporary . '/router.php'], [0 => ['pipe', 'r'], 1 => ['file', $temporary . '/http.log', 'a'], 2 => ['file', $temporary . '/http.log', 'a']], $pipes, $docroot, $environment);
         if (!is_resource($server)) {
             throw new RuntimeException('Could not start the isolated PHP HTTP server.');
         }
@@ -453,7 +455,8 @@ try {
 
         // 6. At runtime bms_db() reads config.php: a semicolon in the host or
         // database name is refused with a clear error, plain hosts and
-        // host:port keep working.
+        // host:port keep working. The refused values point at this test's
+        // loopback listeners, so any connection they caused would be counted.
         $configPath = $appDir . '/_bonumark_stream/config.php';
         $originalConfig = (string)file_get_contents($configPath);
         $installedConfig = (static fn(string $file): array => require $file)($configPath);
@@ -465,11 +468,11 @@ try {
         };
         $runtime = static fn(): string => bms_installer_cli($appDir, 'try { bms_db()->query("SELECT 1"); echo "CONNECTED"; } catch (Throwable $e) { echo "ERROR: " . $e->getMessage(); }');
         $portBefore = $connections('port');
-        $useDatabase(['host' => $dbHost . ';port=' . $injectionPort]);
+        $useDatabase(['host' => '127.0.0.1;port=' . $injectionPort]);
         bms_installer_expect(str_starts_with($runtime(), 'ERROR: The database host in _bonumark_stream/config.php contains a semicolon') && $connections('port') === $portBefore, $tag . 'At runtime a config.php host with ;port= is refused with a clear error and never connected to');
         $useDatabase(['host' => 'localhost;unix_socket=' . $injectionSocket]);
         bms_installer_expect(str_starts_with($runtime(), 'ERROR: The database host in _bonumark_stream/config.php contains a semicolon') && $since('socket') === 0, $tag . 'At runtime a config.php host with ;unix_socket= is refused');
-        $useDatabase(['host' => $dbHost, 'name' => getenv('BMS_DB_NAME') . ';port=' . $injectionPort]);
+        $useDatabase(['host' => '127.0.0.1', 'name' => getenv('BMS_DB_NAME') . ';port=' . $injectionPort]);
         bms_installer_expect(str_starts_with($runtime(), 'ERROR: The database name in _bonumark_stream/config.php contains a semicolon') && $connections('port') === $portBefore, $tag . 'At runtime a config.php database name with ;port= is refused');
         $useDatabase(['host' => $dbHost]);
         bms_installer_expect($runtime() === 'CONNECTED', $tag . 'At runtime a plain config.php host keeps working');
@@ -477,9 +480,15 @@ try {
         bms_installer_expect($runtime() === 'CONNECTED', $tag . 'At runtime a config.php host:port keeps working');
         if (!$external) {
             // The built-in server reads config.php on every request.
-            $useDatabase(['host' => $dbHost . ';port=' . $injectionPort]);
+            $useDatabase(['host' => '127.0.0.1;port=' . $injectionPort]);
+            $errorLog = $temporary . '/php-errors.log';
+            clearstatcache();
+            $loggedBefore = is_file($errorLog) ? (int)filesize($errorLog) : 0;
             $failed = bms_installer_request($base, $p . '/admin/login.php', $login);
+            clearstatcache();
+            $logged = is_file($errorLog) ? (string)file_get_contents($errorLog, false, null, $loggedBefore) : '';
             bms_installer_expect($failed['status'] >= 500 && $connections('port') === $portBefore, $tag . 'A request with a refused config.php host fails without connecting');
+            bms_installer_expect(str_contains($logged, 'The database host in _bonumark_stream/config.php contains a semicolon'), $tag . 'The PHP error log names the refused config.php host');
         }
         file_put_contents($configPath, $originalConfig);
         bms_installer_expect(bms_installer_request($base, $p . '/admin/', $visitor)['status'] === 200, $tag . 'Admin works again with the installed config.php');
