@@ -1117,11 +1117,40 @@ function bms_page_export_index_path_for_page(array $page, ?string $targetRoot = 
     return bms_static_site_export_path(bms_page_relative_directory_for_page($page) . '/index.html', $targetRoot);
 }
 
-function bms_site_url(string $path = ''): string
+/**
+ * The configured site URL without the site's folder: https://example.com for
+ * a site installed at https://example.com/blog.
+ *
+ * The installer stores the site URL with its folder as base_url
+ * (https://example.com/blog) and the folder again as base_path (/blog).
+ * bms_url_path() already starts with the folder, so absolute URLs join this
+ * origin with it. A site URL configured without its folder is returned
+ * unchanged, so both forms give the same absolute URLs.
+ */
+function bms_site_origin_url(): string
 {
     $base = rtrim((string)bms_setting_or_config('base_url', ''), '/');
+    $basePath = bms_base_path();
+    if ($base === '' || $basePath === '') {
+        return $base;
+    }
+    $path = parse_url($base, PHP_URL_PATH);
+    if (is_string($path) && rtrim($path, '/') === $basePath && str_ends_with($base, $basePath)) {
+        return substr($base, 0, -strlen($basePath));
+    }
+    return $base;
+}
+
+/**
+ * The absolute URL of a path within the site, such as 'feed.xml' or
+ * 'stream/a-post/'. The path is relative to the site, never to the domain:
+ * pass 'feed.xml', not bms_url_path('feed.xml').
+ */
+function bms_site_url(string $path = ''): string
+{
+    $origin = bms_site_origin_url();
     $urlPath = bms_url_path($path);
-    return $base !== '' ? $base . $urlPath : $urlPath;
+    return $origin !== '' ? $origin . $urlPath : $urlPath;
 }
 
 

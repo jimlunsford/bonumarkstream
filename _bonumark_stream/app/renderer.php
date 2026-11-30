@@ -937,9 +937,9 @@ function bms_render_stream_single(array $page): string
         && (string)($authorUser['profile_visibility'] ?? 'public') === 'public'
         && function_exists('bms_public_profile_url_for_user')) {
         $authorProfileUrl = bms_public_profile_url_for_user($authorUser);
-        $authorProfileAbsolute = function_exists('bms_profile_absolute_public_url')
-            ? bms_profile_absolute_public_url($authorProfileUrl)
-            : bms_site_url(ltrim($authorProfileUrl, '/'));
+        // profiles.php, loaded above, turns the folder-relative Profile path
+        // into the site URL.
+        $authorProfileAbsolute = bms_profile_absolute_public_url($authorProfileUrl);
         if ($authorProfileAbsolute !== '') {
             $publishedMeta .= '<meta property="article:author" content="' . htmlspecialchars($authorProfileAbsolute, ENT_QUOTES, 'UTF-8') . '">';
         }

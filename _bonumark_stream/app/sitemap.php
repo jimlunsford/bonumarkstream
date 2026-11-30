@@ -33,8 +33,10 @@ function bms_sitemap_absolute_url(string $pathOrUrl): string
         return $pathOrUrl;
     }
     if (str_starts_with($pathOrUrl, '/')) {
-        $base = rtrim((string)bms_setting_or_config('base_url', ''), '/');
-        return $base !== '' ? $base . $pathOrUrl : $pathOrUrl;
+        // A root-relative path, as bms_url_path() returns it, already starts
+        // with the site's folder.
+        $origin = bms_site_origin_url();
+        return $origin !== '' ? $origin . $pathOrUrl : $pathOrUrl;
     }
     return bms_site_url($pathOrUrl);
 }
