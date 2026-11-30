@@ -1,8 +1,7 @@
 # Install Bonumark Stream
 
 
-Bonumark Stream v0.8.7 is a separate, unreleased development build, not the current public release. Its package and upgrade requirements are described in [the development notes](releases/v0.8.7.md).
-Bonumark Stream v0.8.3 is the current public release, published November 4, 2026. Download the official, checksum-verified ZIP from [GitHub Releases](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3).
+Bonumark Stream v0.8.7 is the current public release, published November 30, 2026. Download the official, checksum-verified ZIP from [GitHub Releases](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.7). Its package and upgrade requirements are described in [the release notes](releases/v0.8.7.md).
 
 ## Runtime storage contract
 
@@ -147,7 +146,7 @@ ActivityPub is disabled by default. Before enabling it, confirm **Admin → Syst
 
 After every requirement passes, open **Admin → ActivityPub**, provision the signing key, verify key health, and then enable federation. WebFinger advertises the single owner actor. Normal publishing can then send Create, Update, and Delete activities after local commits, and accepted remote relationships can appear in the private chronological Following experience.
 
-Pause and delivery suspension are reversible maintenance controls. Permanent federation deactivation is not reversible: it sends Actor Delete, permanently retires the current actor URI, removes it from WebFinger, and prevents it from being enabled again. Bonumark v0.8.3 does not create a replacement actor identity.
+Pause and delivery suspension are reversible maintenance controls. Permanent federation deactivation is not reversible: it sends Actor Delete, permanently retires the current actor URI, removes it from WebFinger, and prevents it from being enabled again. Bonumark v0.8.7 does not create a replacement actor identity.
 
 ## Locked-down deployments
 

@@ -7,9 +7,9 @@ It is built for people who want the speed of a personal stream without handing t
 - Homepage: https://bonumark.org
 - Demo: https://demo.bonumark.org
 - Repository: https://github.com/jimlunsford/bonumarkstream
-- Current version: **0.8.7** (development build, not a public release)
-- Current public GitHub release: **v0.8.3**, published November 4, 2026
-- [Download the official v0.8.3 release](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3).
+- Current version: **0.8.7**
+- Current public GitHub release: **v0.8.7**, published November 30, 2026
+- [Download the official v0.8.7 release](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.7).
 
 Release history is maintained in [CHANGELOG.md](CHANGELOG.md).
 
@@ -36,9 +36,9 @@ That means the project favors:
 - Code-free themes with a strict application boundary
 - Upgrade paths that preserve owner data
 
-## Current development build
+## Current release
 
-v0.8.7, **Security Hardening and Content Portability Development Build**, packages the work completed since v0.8.5: sign-in throttling, sessions that end when a password changes, unique account email addresses, comment rate limits, an encrypted SMTP password, content-only export and import that carry posts, Pages, and the media library, a one-time setup key for fresh installs, stricter theme package rules, new server rules for media and theme assets that the upgrade installs itself, and other hardening. It supersedes the v0.8.6 development build, which was delivered for review and not shipped, includes the v0.8.4 Admin redesign and the v0.8.5 black-and-white Admin palette, neither of which was publicly released, and adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [development build notes](docs/releases/v0.8.7.md) before upgrading. Public v0.8.3 remains the official download until a separate release decision.
+v0.8.7, **Security Hardening and Content Portability**, is the current public release, superseding v0.8.3. It packages the work completed since v0.8.5: sign-in throttling, sessions that end when a password changes, unique account email addresses, comment rate limits, an encrypted SMTP password, content-only export and import that carry posts, Pages, and the media library, a one-time setup key for fresh installs, stricter theme package rules, new server rules for media and theme assets that the upgrade installs itself, and other hardening. It supersedes the v0.8.6 development build, which was delivered for review and not shipped, includes the v0.8.4 Admin redesign and the v0.8.5 black-and-white Admin palette, neither of which was publicly released, and adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [release notes](docs/releases/v0.8.7.md) before upgrading.
 
 ### ActivityPub foundation
 
@@ -269,6 +269,7 @@ Project documentation is included under `docs/`:
 - [Compatibility](docs/COMPATIBILITY.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [ActivityPub](docs/ACTIVITYPUB.md)
+- [v0.8.7 release notes](docs/releases/v0.8.7.md)
 - [v0.8.3 release notes](docs/releases/v0.8.3.md)
 - [v0.8.2 release notes](docs/releases/v0.8.2.md)
 - [v0.8.1 release notes](docs/releases/v0.8.1.md)

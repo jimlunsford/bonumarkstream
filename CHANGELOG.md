@@ -2,9 +2,9 @@
 
 This file tracks public GitHub release milestones. Detailed package-by-package development history is retained in [`_bonumark_stream/CHANGELOG.md`](_bonumark_stream/CHANGELOG.md).
 
-## 0.8.7 - Security Hardening and Content Portability Development Build
+## 0.8.7 - Security Hardening and Content Portability
 
-**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes everything in the unreleased v0.8.4, v0.8.5, and v0.8.6 builds.
+**Publicly released November 30, 2026.** This is the current public release, superseding v0.8.3. Supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes everything in the unreleased v0.8.4, v0.8.5, and v0.8.6 builds. The [public GitHub release](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.7) records the exact package checksum.
 
 - Sign-in: failed sign-ins are throttled per username and network, and public sign-in shows one message for every failure. Resetting your own password in Admin → Accounts needs your current password.
 - Sessions: changing or resetting a password signs out the account's other sessions. Account and Admin → Account add **Sign out all other devices**.
@@ -18,7 +18,7 @@ This file tracks public GitHub release milestones. Detailed package-by-package d
 - Upgrades: when an upgrade completes, the upgraded code installs `media/.htaccess` and removes a root `CLAUDE.md` or `.gitattributes` left by an earlier package, keeping copies in the private upgrade backup. An interrupted upgrade resumes only with the package that started it, unless the owner confirms a different one.
 - System Check: the private folder and Public URL mode checks request the right addresses in root and subfolder installs, and a new **Media folder rules** check reports a missing or changed `media/.htaccess`.
 - Release ZIPs no longer contain repository-only files.
-- Adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [v0.8.7 development build notes](docs/releases/v0.8.7.md) before upgrading.
+- Adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [v0.8.7 release notes](docs/releases/v0.8.7.md) before upgrading.
 
 ## 0.8.6 - Security Hardening and Content Portability Development Build
 
@@ -45,7 +45,7 @@ This file tracks public GitHub release milestones. Detailed package-by-package d
 
 ## 0.8.3 - Timestamp Correction Hotfix
 
-**Publicly released November 4, 2026.** This is the current public release. Its approved source, tag, and ZIP remain immutable.
+**Publicly released November 4, 2026.** Superseded by v0.8.7 on November 30, 2026. Its approved source, tag, and ZIP remain immutable.
 
 - Corrects RSS `pubDate` to represent the same publication instant as the public post, including scheduled posts, instead of interpreting UTC storage as local time and shifting the result by the local offset.
 - Interprets sitemap database creation/modification fields as UTC, preserves explicit offsets and authored local fallbacks, and retains modification-date precedence for individual content plus existing collection aggregation behavior.

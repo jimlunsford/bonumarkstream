@@ -1,10 +1,10 @@
 # Upgrading Bonumark Stream
 
-The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained v0.4.0+ upgrade line and supports both managed application trees and intentionally locked-down deployments.
+The current public release is v0.8.7, published November 30, 2026, superseding v0.8.3. Bonumark Stream v0.8.7 continues the maintained v0.4.0+ upgrade line and supports both managed application trees and intentionally locked-down deployments.
 
-## v0.8.7 development build
+## v0.8.7 - Security Hardening and Content Portability
 
-Bonumark Stream v0.8.7 is an unreleased development build only. It supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes the unreleased v0.8.4 Admin redesign and v0.8.5 Admin palette. It uses the existing upgrade methods below with `bonumark-stream-v0.8.7.zip`, from public v0.8.3 or from an installed v0.8.4 or v0.8.5 development build. It adds database migration `0029_accounts_sessions_and_limits`; an installation whose ledger is complete through 0028 has exactly that one migration pending. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.7.md).
+Bonumark Stream v0.8.7 is the current public release. It supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes the unreleased v0.8.4 Admin redesign and v0.8.5 Admin palette. It uses the existing upgrade methods below with `bonumark-stream-v0.8.7.zip`, from public v0.8.3 or from an installed v0.8.4 or v0.8.5 development build. It adds database migration `0029_accounts_sessions_and_limits`; an installation whose ledger is complete through 0028 has exactly that one migration pending. Compare the actual target ledger and package integrity before proceeding. See the [v0.8.7 release notes](releases/v0.8.7.md).
 
 Retain Admin ZIP upgrades where currently supported. Before deployment, verify a full files-and-database recovery point, reconcile local application differences, and rehearse the exact ZIP against an isolated copy of the current installation. An installed version label alone does not identify locally modified software.
 
@@ -66,8 +66,8 @@ A locked-down application tree is not a broken Bonumark installation. Do not mak
 On a locked-down server with shell access, run the upgrade as the operating-system account that owns/deploys the Bonumark application tree:
 
 ```sh
-php scripts/deploy-update.php --check /path/to/bonumark-stream-v0.8.3.zip
-php scripts/deploy-update.php /path/to/bonumark-stream-v0.8.3.zip
+php scripts/deploy-update.php --check /path/to/bonumark-stream-v0.8.7.zip
+php scripts/deploy-update.php /path/to/bonumark-stream-v0.8.7.zip
 ```
 
 The owner-run helper uses the same core upgrade engine as Admin → Upgrade. It does not invoke `sudo`, install a privileged daemon, use setuid behavior, or give the web/PHP process additional filesystem rights.
@@ -77,8 +77,8 @@ The owner-run helper uses the same core upgrade engine as Admin → Upgrade. It 
 Bonumark v0.6.0 did not yet contain `scripts/deploy-update.php`. To move a locked-down v0.6.0 installation to a later version without performing a full manual overlay first, extract the target package outside the live site and run the helper from that extracted release while targeting the live installation:
 
 ```sh
-php scripts/deploy-update.php --site-root=/path/to/live/bonumark --check /path/to/bonumark-stream-v0.8.3.zip
-php scripts/deploy-update.php --site-root=/path/to/live/bonumark /path/to/bonumark-stream-v0.8.3.zip
+php scripts/deploy-update.php --site-root=/path/to/live/bonumark --check /path/to/bonumark-stream-v0.8.7.zip
+php scripts/deploy-update.php --site-root=/path/to/live/bonumark /path/to/bonumark-stream-v0.8.7.zip
 ```
 
 After the upgrade succeeds, the helper exists inside the live installation for future owner-run upgrades.
