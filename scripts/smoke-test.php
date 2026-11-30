@@ -393,7 +393,8 @@ if (!str_contains($installerSource, "private_storage_verified")
 }
 if (!str_contains($functionsSource, 'function bms_public_url_probe_response(')
     || !str_contains($functionsSource, 'function bms_probe_public_url_mode(')
-    || !str_contains($functionsSource, "bms_url_path('api/v1/status')")
+    || !str_contains($functionsSource, "\$url = \$baseUrl . '/api/v1/status';")
+    || str_contains($functionsSource, "\$baseUrl . bms_url_path('api/v1/status')")
     || str_contains($functionsSource, "'message' => 'Stream permalink routing is active.'")) {
     bm_smoke_fail($failures, 'Public URL mode is not backed by a real read-only Bonumark clean-route probe.');
 }

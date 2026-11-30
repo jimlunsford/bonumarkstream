@@ -919,6 +919,142 @@ bms_sec_section('Upgrade finish', static function () use ($root): void {
 });
 
 // ---------------------------------------------------------------------------
+// System Check: the private-folder probe requests the site's own folder, the
+// Public URL mode probe does not repeat a subfolder, and media/.htaccess is
+// reported.
+// ---------------------------------------------------------------------------
+/** Start a PHP built-in server and wait for it. */
+function bms_sec_start_server(array $arguments, string $log)
+{
+    $listener = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
+    if ($listener === false) {
+        throw new RuntimeException('Cannot reserve a loopback port: ' . $errorMessage);
+    }
+    $address = (string)stream_socket_get_name($listener, false);
+    fclose($listener);
+    $process = proc_open(array_merge([PHP_BINARY, '-d', 'opcache.enable=0', '-S', $address], $arguments), [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start a loopback server.');
+    }
+    fclose($pipes[0]);
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        $socket = @stream_socket_client('tcp://' . $address, $errorCode, $errorMessage, 0.1);
+        if ($socket !== false) {
+            fclose($socket);
+            return [$process, $address];
+        }
+        usleep(100000);
+    }
+    proc_terminate($process);
+    proc_close($process);
+    throw new RuntimeException('A loopback server did not start.');
+}
+
+bms_sec_section('System Check', static function () use ($root): void {
+    $fixtures = bms_sec_temp_dir('system-check');
+    $servers = [];
+    try {
+        $version = trim((string)file_get_contents($root . '/_bonumark_stream/VERSION'));
+        $rules = (string)file_get_contents($root . '/media/.htaccess');
+
+        // The probed web server: records each request and answers only the
+        // installed folder's private VERSION file and its status route.
+        file_put_contents($fixtures . '/probed.php', '<?php
+$uri = (string)$_SERVER["REQUEST_URI"];
+file_put_contents(' . var_export($fixtures . '/requests.log', true) . ', $uri . "\n", FILE_APPEND | LOCK_EX);
+$mode = json_decode((string)file_get_contents(' . var_export($fixtures . '/mode.json', true) . '), true);
+if ($uri === $mode["folder"] . "/_bonumark_stream/VERSION") {
+    if ($mode["private"] === "exposed") { header("Content-Type: text/plain"); echo ' . var_export($version . "\n", true) . '; } else { http_response_code(403); }
+    return true;
+}
+if ($uri === $mode["folder"] . "/api/v1/status") { header("Content-Type: application/json"); echo "{\"ok\":true,\"api\":\"bonumark-stream\",\"authenticated\":false}"; return true; }
+http_response_code(404);
+return true;
+');
+        file_put_contents($fixtures . '/mode.json', '{"folder":"","private":"protected"}');
+        [$servers[], $probed] = bms_sec_start_server([$fixtures . '/probed.php'], $fixtures . '/probed.log');
+
+        // Two installed sites, at the web root and in /blog, each answering
+        // System Check and the installer's probe as a real web request.
+        $harness = '<?php
+require __DIR__ . "/../_bonumark_stream/app/functions.php";
+$_SERVER["SERVER_SOFTWARE"] = (string)($_GET["software"] ?? "Apache/2.4");
+$rows = [];
+foreach (bms_security_status() as $row) { $rows[(string)$row["label"]] = ["status" => (string)$row["status"], "message" => (string)$row["message"]]; }
+header("Content-Type: application/json");
+echo json_encode(["rows" => $rows]);
+';
+        $installer = '<?php
+require __DIR__ . "/_bonumark_stream/app/functions.php";
+header("Content-Type: application/json");
+echo json_encode(["installer_base_url" => bms_install_base_url_from_request(), "request_site_url" => function_exists("bms_request_site_url") ? bms_request_site_url() : "", "probe" => bms_probe_private_folder_exposure()]);
+';
+        foreach (['' => $fixtures . '/www', '/blog' => $fixtures . '/www/blog'] as $folder => $site) {
+            bms_sec_copy_tree($root . '/_bonumark_stream/app', $site . '/_bonumark_stream/app');
+            copy($root . '/_bonumark_stream/VERSION', $site . '/_bonumark_stream/VERSION');
+            mkdir($site . '/admin', 0755, true);
+            mkdir($site . '/media', 0755, true);
+            file_put_contents($site . '/admin/system-check.php', $harness);
+            file_put_contents($site . '/install.php', $installer);
+            file_put_contents($site . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => $version, 'files' => [['path' => 'media/.htaccess', 'sha256' => hash('sha256', $rules)]]]));
+            file_put_contents($site . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export(['base_url' => 'http://' . $probed . $folder, 'base_path' => $folder], true) . ";\n");
+        }
+        [$servers[], $sites] = bms_sec_start_server(['-t', $fixtures . '/www'], $fixtures . '/sites.log');
+
+        // Request a site script with the probed server as the Host, as a
+        // browser on that host would, and record what the probes requested.
+        $request = static function (string $folder, string $private, string $path) use ($fixtures, $sites, $probed): array {
+            file_put_contents($fixtures . '/mode.json', (string)json_encode(['folder' => $folder, 'private' => $private]));
+            file_put_contents($fixtures . '/requests.log', '');
+            $body = @file_get_contents('http://' . $sites . $folder . $path, false, stream_context_create(['http' => ['header' => "Host: " . $probed . "\r\nConnection: close", 'timeout' => 30, 'ignore_errors' => true]]));
+            $report = json_decode((string)$body, true);
+            if (!is_array($report)) {
+                bms_sec_check('System Check', 'The site answers ' . $folder . $path . ' (' . substr(trim(strip_tags((string)$body)), 0, 200) . ')', false);
+                $report = [];
+            }
+            $report['requests'] = array_values(array_filter(explode("\n", (string)file_get_contents($fixtures . '/requests.log'))));
+            return $report;
+        };
+
+        foreach (['' => 'a root install', '/blog' => 'a /blog install'] as $folder => $install) {
+            $exposed = $request($folder, 'exposed', '/admin/system-check.php');
+            bms_sec_check('System Check', 'Private folder probe requests ' . $folder . '/_bonumark_stream/VERSION in ' . $install, in_array($folder . '/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true) && !in_array($folder . '/admin/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true));
+            bms_sec_check('System Check', 'A readable private folder fails System Check in ' . $install, ($exposed['rows']['Private folder exposure']['status'] ?? '') === 'fail');
+            bms_sec_check('System Check', 'Public URL mode requests ' . $folder . '/api/v1/status in ' . $install, in_array($folder . '/api/v1/status', $exposed['requests'] ?? [], true) && ($folder === '' || !in_array($folder . $folder . '/api/v1/status', $exposed['requests'] ?? [], true)));
+            bms_sec_check('System Check', 'Public URL mode passes when the route answers in ' . $install, ($exposed['rows']['Public URL mode']['status'] ?? '') === 'pass');
+            $protected = $request($folder, 'protected', '/admin/system-check.php');
+            bms_sec_check('System Check', 'A protected private folder passes System Check in ' . $install, ($protected['rows']['Private folder exposure']['status'] ?? '') === 'pass' && str_contains((string)($protected['rows']['Private folder exposure']['message'] ?? ''), 'HTTP 403'));
+            $setup = $request($folder, 'exposed', '/install.php');
+            bms_sec_check('System Check', 'Admin and the installer probe the same private URL in ' . $install, ($setup['installer_base_url'] ?? '') === 'http://' . $probed . $folder && ($setup['request_site_url'] ?? '') === 'http://' . $probed . $folder && ($setup['requests'] ?? []) === [$folder . '/_bonumark_stream/VERSION'] && ($setup['probe']['status'] ?? '') === 'exposed');
+        }
+
+        // media/.htaccess compared with the release copy.
+        $states = [
+            'missing' => [null, 'Apache/2.4', 'fail', 'media/.htaccess is missing.'],
+            'modified' => [$rules . "# Changed\n", 'Apache/2.4', 'fail', 'media/.htaccess differs from this release\'s copy.'],
+            'current' => [$rules, 'Apache/2.4', 'pass', 'media/.htaccess matches this release.'],
+            'missing on Nginx' => [null, 'nginx/1.24', 'warn', 'media/.htaccess is missing. Nginx does not read it'],
+        ];
+        foreach ($states as $state => [$bytes, $software, $status, $message]) {
+            @unlink($fixtures . '/www/media/.htaccess');
+            if ($bytes !== null) {
+                file_put_contents($fixtures . '/www/media/.htaccess', $bytes);
+            }
+            $row = $request('', 'protected', '/admin/system-check.php?software=' . rawurlencode($software))['rows']['Media folder rules'] ?? [];
+            bms_sec_check('System Check', 'Media folder rules reports ' . $state . ' media/.htaccess as ' . $status, ($row['status'] ?? '') === $status && str_starts_with((string)($row['message'] ?? ''), $message));
+        }
+    } finally {
+        foreach ($servers as $server) {
+            if (is_resource($server)) {
+                proc_terminate($server);
+                proc_close($server);
+            }
+        }
+        bms_sec_remove_tree($fixtures);
+    }
+});
+
+// ---------------------------------------------------------------------------
 // #54, #55: minimal API status; dot-directories denied except .well-known.
 // ---------------------------------------------------------------------------
 bms_sec_section('#54', static function (): void {
