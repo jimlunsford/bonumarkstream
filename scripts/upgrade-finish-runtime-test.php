@@ -320,6 +320,10 @@ try {
     bms_finish_seed_repository_files($site);
     file_put_contents($site . '/CLAUDE.md.bak', "# Owner file next to it\n");
     file_put_contents($site . '/_bonumark_stream/data/CLAUDE.md', "# Runtime data\n");
+    // Packages of v0.8.5 and earlier also shipped .github/, which stays. This
+    // test may run from an extracted package, which has none of its own.
+    @mkdir($site . '/.github/workflows', 0755, true);
+    file_put_contents($site . '/.github/workflows/compatibility.yml', "name: Compatibility\n");
     $media = bms_finish_media_snapshot($site);
     $package = bms_finish_package($source, $work, '99.0.0');
     $rules = (string)file_get_contents($package['root'] . '/media/.htaccess');
@@ -364,7 +368,7 @@ try {
     bms_finish_expect(is_file($site . '/media/.htaccess') && (string)file_get_contents($site . '/media/.htaccess') === $rules, 'Admin > Upgrade installs media/.htaccess from the release, byte for byte');
     bms_finish_expect(bms_finish_media_snapshot($site) === $media, 'Every uploaded media file is byte-identical, keeps its time, and no other file appears in media/');
     bms_finish_expect(!file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes'), 'Admin > Upgrade removes the root CLAUDE.md and .gitattributes');
-    bms_finish_expect(is_file($site . '/CLAUDE.md.bak') && is_file($site . '/_bonumark_stream/data/CLAUDE.md') && is_file($site . '/media/CLAUDE.md') && is_dir($site . '/.github'), 'Files with similar names elsewhere stay');
+    bms_finish_expect(is_file($site . '/CLAUDE.md.bak') && is_file($site . '/_bonumark_stream/data/CLAUDE.md') && is_file($site . '/media/CLAUDE.md') && is_file($site . '/.github/workflows/compatibility.yml'), 'Files with similar names elsewhere stay');
     $removedCopies = glob($site . '/_bonumark_stream/backups/upgrades/*/_removed-software/CLAUDE.md') ?: [];
     bms_finish_expect(count($removedCopies) === 1 && (string)file_get_contents($removedCopies[0]) === "# Contributor notes from an earlier package\n", 'The removed CLAUDE.md is kept in the upgrade backup');
     $dashboard = bms_finish_request($base, '/admin/', $owner);
