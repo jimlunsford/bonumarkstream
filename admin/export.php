@@ -23,12 +23,18 @@ try {
     ob_end_clean();
 }
 
-function bms_export_add_directory(ZipArchive $zip, string $baseDir, string $zipPrefix = ''): void
+/**
+ * Add every file under $baseDir. With $storeCompressed, files whose format is
+ * already compressed, such as photos, audio, and video, are stored as they
+ * are instead of compressed again, which saves time on large media folders.
+ */
+function bms_export_add_directory(ZipArchive $zip, string $baseDir, string $zipPrefix = '', bool $storeCompressed = false): void
 {
     if (!is_dir($baseDir)) {
         return;
     }
     $baseDir = rtrim($baseDir, '/\\');
+    $stored = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp3', 'm4a', 'ogg', 'mp4', 'webm', 'mov', 'pdf', 'docx', 'zip'];
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($baseDir, FilesystemIterator::SKIP_DOTS));
     foreach ($iterator as $file) {
         if (!$file->isFile()) {
@@ -36,8 +42,12 @@ function bms_export_add_directory(ZipArchive $zip, string $baseDir, string $zipP
         }
         $path = $file->getPathname();
         $relative = ltrim(str_replace('\\', '/', substr($path, strlen($baseDir))), '/');
-        if (!$zip->addFile($path, trim($zipPrefix . '/' . $relative, '/'))) {
+        $name = trim($zipPrefix . '/' . $relative, '/');
+        if (!$zip->addFile($path, $name)) {
             throw new RuntimeException('Could not add a file to the export ZIP.');
+        }
+        if ($storeCompressed && in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), $stored, true)) {
+            $zip->setCompressionName($name, ZipArchive::CM_STORE);
         }
     }
 }
@@ -214,15 +224,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             bms_export_add_directory($zip, $staticTargetRoot, 'static');
             bms_export_add_directory($zip, bms_public_path('assets'), 'static/assets');
-            bms_export_add_directory($zip, bms_public_path('media'), 'static/media');
+            // A Full export carries the media files once, in media/ below.
+            if ($kind === 'static') {
+                bms_export_add_directory($zip, bms_public_path('media'), 'static/media', true);
+            }
         }
         if ($kind === 'media' || $kind === 'full') {
-            bms_export_add_directory($zip, bms_public_path('media'), 'media');
+            bms_export_add_directory($zip, bms_public_path('media'), 'media', true);
         }
         if ($kind === 'database' || $kind === 'full') {
             bms_export_add_string($zip, 'database/bonumark.sql', bms_export_database_sql());
         }
-        bms_export_add_string($zip, 'EXPORT.txt', "Bonumark Stream export\nType: {$kind}\nVersion: " . bms_version() . "\nGenerated: " . date('c') . "\n");
+        $exportNote = $kind === 'full'
+            ? "Media: stored once, in media/. To publish the static copy in static/, copy media/ to static/media/.\n"
+            : '';
+        bms_export_add_string($zip, 'EXPORT.txt', "Bonumark Stream export\nType: {$kind}\nVersion: " . bms_version() . "\nGenerated: " . date('c') . "\n" . $exportNote);
         // addFile() reads source bytes at close(), not when it is queued.
         if (!$zip->close()) {
             throw new RuntimeException('Could not finalize export ZIP.');
@@ -310,7 +326,7 @@ $staticReady = $staticRendererReady;
 <div class="system-export-list">
 <?php foreach ([
   'database' => ['Database', 'Database table contents as SQL INSERT records, for reference. This export does not include CREATE TABLE schema and is not a backup.'],
-  'full' => ['Full package', 'Markdown, content versions, static output, media and the private database export in one ZIP. Import restores its posts, Pages, and media. This is not a server snapshot or a backup of configuration.'],
+  'full' => ['Full package', 'Markdown, content versions, static output, media and the private database export in one ZIP. Media files are included once, in media/. Import restores its posts, Pages, and media. This is not a server snapshot or a backup of configuration.'],
 ] as $key => $copy): ?>
 <form method="post" class="system-export-row">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">

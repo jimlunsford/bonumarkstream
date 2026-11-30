@@ -3513,7 +3513,7 @@ foreach ($forbiddenPaths as $relative) {
     }
 }
 
-$runtimeDataPattern = '#^(?:media/(?!\.gitkeep$|\.htaccess$)|uploads/|exports/|_bonumark_stream/(?:tmp|import-staging|content)/|_bonumark_stream/data/(?!\.gitkeep$)|_bonumark_stream/backups/(?!\.gitkeep$|upgrades/\.gitkeep$))#i';
+$runtimeDataPattern = '#^(?:media/(?!\.gitkeep$|\.htaccess$)|uploads/|exports/|_bonumark_stream/(?:tmp|import-staging|imports|content)/|_bonumark_stream/data/(?!\.gitkeep$)|_bonumark_stream/backups/(?!\.gitkeep$|upgrades/\.gitkeep$))#i';
 $sensitiveNamePattern = '#(^|/)(?:\.env(?:\..*)?|id_(?:rsa|ed25519)|[^/]+\.(?:sql|sqlite|sqlite3|db|log|pem|key))$#i';
 $privateKeyPattern = '/-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----\s+[A-Za-z0-9+\/=\r\n]{80,}-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/';
 foreach (bm_smoke_files($root) as $path) {

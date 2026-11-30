@@ -520,12 +520,13 @@ function ws_nginx_config(array $site, string $socket): string
         throw new RuntimeException('The shipped Nginx example has no server block.');
     }
     $server = $block[0];
-    $server = str_replace(['listen 80;', 'server_name example.com;', 'root /var/www/example.com;', 'fastcgi_pass unix:/run/php/php8.3-fpm.sock;'],
-        ['listen 127.0.0.1:' . $site['port'] . ';', 'server_name 127.0.0.1;', 'root ' . $site['docroot'] . ';', 'fastcgi_pass unix:' . $socket . ';'], $server);
+    // A low request limit lets the test reach Nginx's 413 with a small upload.
+    $server = str_replace(['listen 80;', 'server_name example.com;', 'root /var/www/example.com;', 'fastcgi_pass unix:/run/php/php8.3-fpm.sock;', 'client_max_body_size 40m;'],
+        ['listen 127.0.0.1:' . $site['port'] . ';', 'server_name 127.0.0.1;', 'root ' . $site['docroot'] . ';', 'fastcgi_pass unix:' . $socket . ';', 'client_max_body_size 2m;'], $server);
     $layout = $site['layout'];
     if ($layout !== '') {
-        $server = str_replace(['rewrite ^/', 'rewrite "^/', ' /index.php?', 'location / {', 'location ^~ /_bonumark_stream/', 'location ^~ /scripts/', 'location ~* ^/media/', 'location ~ ^/assets/themes/', 'location ~ ^/media/'],
-            ['rewrite ^' . $layout . '/', 'rewrite "^' . $layout . '/', ' ' . $layout . '/index.php?', 'location ' . $layout . '/ {', 'location ^~ ' . $layout . '/_bonumark_stream/', 'location ^~ ' . $layout . '/scripts/', 'location ~* ^' . $layout . '/media/', 'location ~ ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/media/'], $server);
+        $server = str_replace(['rewrite ^/', 'rewrite "^/', ' /index.php?', 'location / {', 'location ^~ /_bonumark_stream/', 'location ^~ /scripts/', 'location ~* ^/media/', 'location ~ ^/assets/themes/', 'location ~ ^/media/', 'location = /admin/import.php', 'error_page 413 /admin/import.php'],
+            ['rewrite ^' . $layout . '/', 'rewrite "^' . $layout . '/', ' ' . $layout . '/index.php?', 'location ' . $layout . '/ {', 'location ^~ ' . $layout . '/_bonumark_stream/', 'location ^~ ' . $layout . '/scripts/', 'location ~* ^' . $layout . '/media/', 'location ~ ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/media/', 'location = ' . $layout . '/admin/import.php', 'error_page 413 ' . $layout . '/admin/import.php'], $server);
     }
     $directory = $site['directory'];
     foreach (['fastcgi_params', 'mime.types'] as $include) {
@@ -713,6 +714,19 @@ function ws_check_site(array $site): void
     ws_expect($import['status'] === 422 && is_array($importJson) && (string)($importJson['error']['code'] ?? $importJson['code'] ?? '') === 'media_import_url_required', "{$label}: POST {$url}/api/v1/media/import still reaches the API (HTTP {$import['status']})");
     $get = ws_request(ws_path($site, 'api/v1/media'), $none, null, $auth);
     ws_expect($get['status'] === 405, "{$label}: GET {$url}/api/v1/media answers 405 from the API, not a redirect (HTTP {$get['status']})");
+
+    // An Import upload over Nginx's request limit comes back as Admin →
+    // Import with an explanation, through the shipped example's error_page.
+    if ($site['server'] === 'nginx') {
+        $owner = [];
+        $login = ws_request($url . '/admin/login.php', $owner);
+        ws_request($url . '/admin/login.php', $owner, ['csrf_token' => ws_token($login['body']), 'username' => 'owner', 'password' => WS_PASSWORD]);
+        $importPage = ws_request($url . '/admin/import.php', $owner);
+        [$body, $type] = ws_multipart('import_file', 'too-large.zip', random_bytes(3 * 1048576), ['csrf_token' => ws_token($importPage['body']), 'import_action' => 'preview', 'import_source' => 'upload']);
+        $refused = ws_request($url . '/admin/import.php', $owner, $body, [$type]);
+        ws_expect($refused['status'] === 413 && str_contains($refused['body'], 'The file was too large to upload') && str_contains($refused['body'], '_bonumark_stream/imports/'),
+            "{$label}: An Import upload over client_max_body_size shows Admin → Import with an explanation (HTTP {$refused['status']})");
+    }
 
     if ($site['layout'] !== '') {
         $doubled = [];

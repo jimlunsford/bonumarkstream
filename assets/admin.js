@@ -498,6 +498,31 @@
     });
   }
 
+  // Say before uploading when an import file is larger than this server
+  // accepts in a browser upload, instead of sending it only to be refused.
+  function attachImportUploadLimit() {
+    document.querySelectorAll('[data-import-upload-form]').forEach(function (form) {
+      const input = form.querySelector('input[type="file"]');
+      const message = form.querySelector('[data-import-upload-message]');
+      const limit = Number(form.getAttribute('data-import-upload-limit')) || 0;
+      if (!input || !message || limit <= 0) {
+        return;
+      }
+      function check() {
+        const file = input.files && input.files[0];
+        const tooLarge = Boolean(file) && file.size > limit;
+        const text = tooLarge
+          ? 'This file is larger than this server accepts in a browser upload (' + form.getAttribute('data-import-upload-limit-label') + '). To import it, put it in the import folder, ' + form.getAttribute('data-import-folder') + ', with FTP or SFTP, and choose it under From the import folder.'
+          : '';
+        input.setCustomValidity(text);
+        message.textContent = text;
+        message.hidden = !tooLarge;
+      }
+      input.addEventListener('change', check);
+      check();
+    });
+  }
+
   // Echo the exact IANA value below the native select so narrow controls do not
   // hide its full identifier. This does not change option values or submission.
   function attachSettingsTimezoneLabel() {
@@ -520,6 +545,7 @@
   document.addEventListener('DOMContentLoaded', function () {
     attachSettingsTimezoneLabel();
     attachAltTextValidation();
+    attachImportUploadLimit();
     attachSelectAllControls();
     attachMediaSelectAllControls();
     attachMediaDetailsDialog();

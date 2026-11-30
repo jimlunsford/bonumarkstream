@@ -62,7 +62,30 @@ function bms_import_item_flash_notes(array $summary): string
     return $notes;
 }
 
+/** The message for a browser upload PHP did not accept. */
+function bms_import_upload_error_message(int $error): string
+{
+    $folder = 'put it in the import folder, ' . bms_import_folder_relative_path() . ', with FTP or SFTP, and choose it under From the import folder';
+    if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
+        $limit = bms_import_browser_upload_limit()['bytes'];
+        return 'The file is larger than this server accepts in a browser upload' . ($limit > 0 ? ' (' . bms_format_bytes_compact($limit) . ')' : '') . '. To import it, ' . $folder . '.';
+    }
+    if ($error === UPLOAD_ERR_PARTIAL) {
+        return 'The upload did not finish. Try again, or ' . $folder . '.';
+    }
+    if ($error === UPLOAD_ERR_NO_FILE) {
+        return 'Choose a Markdown, JSON, WordPress XML, Bonumark export ZIP, Twitter/X archive ZIP, or Bluesky archive file to import.';
+    }
+    return 'The server could not store the upload. Ask your host to check PHP\'s upload settings, or ' . $folder . '.';
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // A request larger than PHP's post_max_size arrives with no fields at
+    // all, not even the form token. Say why instead of refusing the token.
+    if (bms_import_request_exceeded_post_limit()) {
+        bms_flash(bms_import_upload_error_message(UPLOAD_ERR_INI_SIZE), 'error');
+        bms_redirect(bms_admin_url('import.php'));
+    }
     bms_verify_csrf();
     $action = (string)($_POST['import_action'] ?? '');
 
@@ -73,15 +96,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'preview') {
-        $file = $_FILES['import_file'] ?? null;
-        if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            bms_flash('Choose a Markdown, JSON, WordPress XML, Bonumark export ZIP, Twitter/X archive ZIP, or Bluesky archive file to import.', 'error');
-            bms_redirect(bms_admin_url('import.php'));
-        }
-
-        if ((int)($file['size'] ?? 0) > bms_import_max_upload_bytes()) {
-            bms_flash('Import file is too large. Keep imports under the listed import size limit.', 'error');
-            bms_redirect(bms_admin_url('import.php'));
+        if ((string)($_POST['import_source'] ?? '') === 'folder') {
+            $folderName = (string)($_POST['import_folder_file'] ?? '');
+            $folderProblem = bms_import_folder_file_problem($folderName);
+            if ($folderProblem !== '') {
+                bms_flash($folderProblem, 'error');
+                bms_redirect(bms_admin_url('import.php'));
+            }
+            $file = bms_import_folder_file($folderName);
+        } else {
+            $file = $_FILES['import_file'] ?? null;
+            $uploadError = is_array($file) ? (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+            if ($uploadError !== UPLOAD_ERR_OK) {
+                bms_flash(bms_import_upload_error_message($uploadError), 'error');
+                bms_redirect(bms_admin_url('import.php'));
+            }
         }
 
         $importer = bms_import_detect_importer($file);
@@ -90,13 +119,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('import.php'));
         }
 
+        // A Bonumark export is read one media file at a time, so it can be
+        // any size. Other formats are read in one piece.
+        if (!$importer instanceof BMS_BonumarkExportImporter && (int)($file['size'] ?? 0) > bms_import_max_upload_bytes()) {
+            bms_flash('This file is larger than Import reads for its format (' . bms_format_bytes_compact(bms_import_max_upload_bytes()) . '). Split it into smaller files and import each one.', 'error');
+            bms_redirect(bms_admin_url('import.php'));
+        }
+
         $result = $importer->importPreview($file);
+        // An export kept for its media restore is removed when no preview is stored.
+        $discardKeptExport = static function () use ($result): void {
+            $token = (string)($result->mediaLibrary['token'] ?? '');
+            if (preg_match('/^[a-f0-9]{24}$/', $token) === 1) {
+                bms_import_cleanup_staging_token($token);
+            }
+        };
         if ($result->errors) {
+            $discardKeptExport();
             bms_import_clear_preview();
             bms_flash(implode(' ', $result->errors), 'error');
             bms_redirect(bms_admin_url('import.php'));
         }
         if (!$result->hasItems()) {
+            $discardKeptExport();
             bms_import_clear_preview();
             bms_flash('The file was readable, but no importable stream posts were found.', 'error');
             bms_redirect(bms_admin_url('import.php'));
@@ -105,6 +150,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $previewToken = bms_import_store_preview($result, (string)($file['name'] ?? 'import'));
         } catch (Throwable $e) {
+            $discardKeptExport();
             bms_import_clear_preview();
             bms_log_admin_exception('import', $e);
 
@@ -149,13 +195,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $mediaPolicy = $isBlueskyImport ? 'remote' : (string)($_POST['media_policy'] ?? 'remote');
             $mediaPolicy = in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote';
-            // The media library and Local Places references are prepared once,
-            // before the first batch, and reused by later batches.
+            // The media library and Local Places references are prepared before
+            // the first batch and reused by later batches. A large media library
+            // is restored over several requests, each stopping after about ten
+            // seconds; the owner continues until it is done.
             $firstRestore = empty($preview['restore']['prepared']);
-            $restore = bms_import_prepare_restore($preview, $mediaPolicy);
             if ($firstRestore) {
+                $started = microtime(true);
+                $mediaBefore = (int)($preview['restore']['media_next'] ?? 0);
+                $restore = bms_import_prepare_restore($preview, $mediaPolicy, $started + bms_import_step_seconds());
                 $preview['restore'] = $restore;
+                $mediaWork = (int)($restore['media_next'] ?? 0) > $mediaBefore;
+                if (empty($restore['prepared']) || ($mediaWork && microtime(true) - $started > bms_import_step_seconds() / 2)) {
+                    // Keep the choices, so Continue Import uses them again.
+                    bms_import_update_preview_progress($preview, [
+                        'last_target_status' => $targetStatus,
+                        'last_duplicate_policy' => $duplicatePolicy,
+                        'last_media_policy' => (string)($restore['media_policy'] ?? $mediaPolicy),
+                        'last_preserve_dates' => $preserveDates ? 1 : 0,
+                        'last_federate' => $federate ? 1 : 0,
+                        'last_batch_size' => $batchSize,
+                    ]);
+                    if (empty($restore['prepared'])) {
+                        bms_flash('Restoring the media library: ' . (int)$restore['media_next'] . ' of ' . (int)$restore['media_total'] . ' file(s) done. Select Continue Import to restore the rest.', 'info');
+                    } else {
+                        bms_flash('Media library restore finished.' . bms_import_restore_flash_notes($restore) . ' Select Continue Import to import the posts.', 'success');
+                    }
+                    bms_redirect(bms_admin_url('import.php') . '#import-confirm');
+                }
                 bms_import_save_preview_payload($preview);
+            } else {
+                $restore = $preview['restore'];
             }
             $summary = bms_import_commit_items($selectedItems, $targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate);
             $restoreNotes = $firstRestore ? bms_import_restore_flash_notes($restore) : '';
@@ -221,6 +291,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_flash($message, 'success');
             $redirectStatus = $targetStatus === 'original' ? 'all' : ($targetStatus === 'published' ? 'published' : 'draft');
             bms_redirect(bms_admin_url('content.php' . ($redirectStatus === 'all' ? '' : '?status=' . $redirectStatus)));
+        } catch (BMS_ImportSourceUnavailable $e) {
+            bms_flash(bms_import_source_unavailable_message((int)$e->getCode()), 'error');
+            bms_redirect(bms_admin_url('import.php'));
         } catch (Throwable $e) {
             bms_log_admin_exception('import', $e);
 
@@ -230,7 +303,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 $preview = bms_import_get_preview();
-$maxUploadLabel = number_format(bms_import_max_upload_bytes() / 1024 / 1024, 0) . ' MB';
+$formatLimitLabel = bms_format_bytes_compact(bms_import_max_upload_bytes());
+$uploadLimit = bms_import_browser_upload_limit();
+$uploadLimitLabel = $uploadLimit['bytes'] > 0 ? bms_format_bytes_compact($uploadLimit['bytes']) : '';
+$uploadLimitSource = 'PHP upload_max_filesize ' . ($uploadLimit['upload_max'] !== '' ? $uploadLimit['upload_max'] : 'not set') . ', post_max_size ' . ($uploadLimit['post_max'] !== '' ? $uploadLimit['post_max'] : 'not set');
+$importFolder = bms_import_folder_listing();
+$importFolderLabel = bms_import_folder_relative_path();
+// The web server can refuse an oversized upload before PHP runs. The Nginx
+// example sends that refusal back here; see docs/server/NGINX.md.
+$uploadRefusedByServer = (string)($_GET['upload'] ?? '') === 'too-large';
 
 bms_admin_header('Import', [
     ['label' => 'Markdown Folders', 'href' => bms_admin_url('import-markdown.php'), 'style' => 'secondary'],
@@ -238,19 +319,51 @@ bms_admin_header('Import', [
 ]);
 ?>
 <div class="system-workspace">
+<?php if ($uploadRefusedByServer): ?>
+  <div class="notice-stack"><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>The file was too large to upload</strong><p>Your web server refused the upload before Bonumark Stream received it. To import the file, put it in the import folder, <?= htmlspecialchars($importFolderLabel, ENT_QUOTES, 'UTF-8') ?>, with FTP or SFTP, and choose it under From the import folder.</p></div></div></div>
+<?php endif; ?>
 <p class="system-intro">Create a private preview, review incoming items, then explicitly confirm the database import.</p>
 <ol class="system-stages" aria-label="Import stages"><li>Upload</li><li>Review preview</li><li>Confirm import</li></ol>
 <section class="system-section import-panel">
-  <div class="operations-panel-heading"><div><h2>1. Upload and create preview</h2><p class="meta">Supported: Markdown, generic JSON, WordPress WXR/XML, Bonumark export ZIP, Twitter/X archive ZIP, and Bluesky CAR. Maximum file size: <?= htmlspecialchars($maxUploadLabel, ENT_QUOTES, 'UTF-8') ?>.</p></div><span class="operation-risk-label is-safe">No content written</span></div>
-  <form method="post" enctype="multipart/form-data" class="settings-form import-upload-form">
+  <div class="operations-panel-heading"><div><h2>1. Upload and create preview</h2><p class="meta">Supported: Markdown, generic JSON, WordPress WXR/XML, Bonumark export ZIP, Twitter/X archive ZIP, and Bluesky CAR. A Bonumark export can be any size. Other files can be up to <?= htmlspecialchars($formatLimitLabel, ENT_QUOTES, 'UTF-8') ?>.</p></div><span class="operation-risk-label is-safe">No content written</span></div>
+  <form method="post" enctype="multipart/form-data" class="settings-form import-upload-form import-source" data-import-upload-form data-import-upload-limit="<?= (int)$uploadLimit['bytes'] ?>" data-import-upload-limit-label="<?= htmlspecialchars($uploadLimitLabel, ENT_QUOTES, 'UTF-8') ?>" data-import-folder="<?= htmlspecialchars($importFolderLabel, ENT_QUOTES, 'UTF-8') ?>">
+    <h3>From this device</h3>
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="import_action" value="preview">
+    <input type="hidden" name="import_source" value="upload">
     <label class="settings-field">
       <span>Import file</span>
-      <input type="file" name="import_file" accept=".md,.markdown,.txt,.json,.xml,.zip,.car,application/json,application/xml,text/xml,application/zip,application/x-zip-compressed,application/vnd.ipld.car,text/markdown,text/plain" required>
-      <small>Use exports you control. The importer reads the file, normalizes items, and stores a private temporary preview outside the browser session.</small>
+      <input type="file" name="import_file" accept=".md,.markdown,.txt,.json,.xml,.zip,.car,application/json,application/xml,text/xml,application/zip,application/x-zip-compressed,application/vnd.ipld.car,text/markdown,text/plain" aria-describedby="import-upload-help" required<?= $uploadLimit['enabled'] ? '' : ' disabled' ?>>
+      <small id="import-upload-help"><?php if (!$uploadLimit['enabled']): ?>Browser uploads are turned off on this server. Use the import folder.<?php else: ?>This server accepts browser uploads <?= $uploadLimitLabel !== '' ? 'up to ' . htmlspecialchars($uploadLimitLabel, ENT_QUOTES, 'UTF-8') : 'without a PHP size limit' ?> (<?= htmlspecialchars($uploadLimitSource, ENT_QUOTES, 'UTF-8') ?>). Your web server can allow less, which Bonumark Stream cannot detect. For a larger file, use the import folder.<?php endif; ?></small>
     </label>
-    <button type="submit">Create Preview</button>
+    <p class="field-help import-source-warning" data-import-upload-message role="alert" hidden></p>
+    <p class="field-help">Use exports you control. The importer reads the file, normalizes items, and stores a private temporary preview outside the browser session.</p>
+    <button type="submit"<?= $uploadLimit['enabled'] ? '' : ' disabled' ?>>Create Preview</button>
+  </form>
+  <form method="post" class="settings-form import-upload-form import-source">
+    <h3>From the import folder</h3>
+    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="import_action" value="preview">
+    <input type="hidden" name="import_source" value="folder">
+    <p class="field-help">For a file larger than a browser upload. With FTP or SFTP, create the folder <code><?= htmlspecialchars($importFolderLabel, ENT_QUOTES, 'UTF-8') ?></code> in your site if it is not there yet, put the file in it, then reload this page and choose the file. Bonumark Stream only reads files directly inside this folder and never changes them.</p>
+    <?php if (!$importFolder['exists']): ?>
+      <p class="meta">The import folder does not exist yet.</p>
+    <?php elseif (!$importFolder['readable']): ?>
+      <p class="meta import-source-warning">Bonumark Stream cannot read the import folder. Give the web server read permission for it.</p>
+    <?php elseif ($importFolder['files'] === []): ?>
+      <p class="meta">The import folder has no files Import can read.</p>
+    <?php else: ?>
+      <label class="settings-field">
+        <span>File in the import folder</span>
+        <select name="import_folder_file" required>
+          <?php foreach ($importFolder['files'] as $folderFile): ?>
+            <option value="<?= htmlspecialchars($folderFile['name'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($folderFile['name'] . ' (' . bms_format_bytes_compact($folderFile['size']) . ', ' . bms_format_scheduled_datetime(gmdate('Y-m-d H:i:s', $folderFile['modified'])) . ')' . ($folderFile['readable'] ? '' : ' — not readable'), ENT_QUOTES, 'UTF-8') ?></option>
+          <?php endforeach; ?>
+        </select>
+      </label>
+      <p class="field-help">Remove the file from the folder when the import is finished. A Full export includes a private copy of the database.</p>
+      <button type="submit">Create Preview</button>
+    <?php endif; ?>
   </form>
 </section>
 
@@ -294,7 +407,11 @@ bms_admin_header('Import', [
   $federationLive = bms_activitypub_records_publications();
   $federateChecked = $federationLive && $defaultOptions['federate'];
   $defaultBatchSize = (int)($progress['last_batch_size'] ?? 0);
-  $buttonLabel = $nextStart > 1 && !$isBlueskyPreview ? 'Import Next Batch' : 'Confirm Import';
+  // A media library restore that has started continues where it stopped.
+  $restoreState = is_array($preview['restore'] ?? null) ? $preview['restore'] : [];
+  $restoreStarted = isset($restoreState['media_next']);
+  $restoreInProgress = $restoreStarted && empty($restoreState['prepared']);
+  $buttonLabel = $nextStart > 1 && !$isBlueskyPreview ? 'Import Next Batch' : ($restoreStarted ? 'Continue Import' : 'Confirm Import');
   $previewDisplayLimit = 50;
   $displayItems = array_slice($items, 0, $previewDisplayLimit);
   $hiddenPreviewCount = max(0, count($items) - count($displayItems));
@@ -413,15 +530,23 @@ bms_admin_header('Import', [
               <input type="number" name="batch_size" value="<?= (int)$defaultBatchSize ?>" min="0" max="<?= max(0, count($items)) ?>">
               <small>Use 0 to import all remaining prepared items.</small>
             </label>
-            <label class="settings-field">
-              <span>Media handling<?= $previewImageCount > 0 ? ' (' . (int)$previewImageCount . ' detected)' : '' ?></span>
-              <select name="media_policy">
-                <option value="import"<?= $selectedMediaPolicy === 'import' ? ' selected' : '' ?>>Import media into Media</option>
-                <option value="remote"<?= $selectedMediaPolicy === 'remote' ? ' selected' : '' ?>>Leave remote media URLs</option>
-                <option value="skip"<?= $selectedMediaPolicy === 'skip' ? ' selected' : '' ?>>Remove remote media references</option>
-              </select>
-              <small>When media is detected, importing it into Media is selected by default. WordPress remote images are downloaded safely. Twitter/X archive media is staged locally.</small>
-            </label>
+            <?php if ($restoreInProgress): ?>
+              <input type="hidden" name="media_policy" value="<?= htmlspecialchars($selectedMediaPolicy, ENT_QUOTES, 'UTF-8') ?>">
+              <div class="settings-field import-note-field">
+                <span>Media handling</span>
+                <small><?= $selectedMediaPolicy === 'skip' ? 'Remove media references' : 'Import media into Media' ?>, as chosen when the media restore started.</small>
+              </div>
+            <?php else: ?>
+              <label class="settings-field">
+                <span>Media handling<?= $previewImageCount > 0 ? ' (' . (int)$previewImageCount . ' detected)' : '' ?></span>
+                <select name="media_policy">
+                  <option value="import"<?= $selectedMediaPolicy === 'import' ? ' selected' : '' ?>>Import media into Media</option>
+                  <option value="remote"<?= $selectedMediaPolicy === 'remote' ? ' selected' : '' ?>>Leave remote media URLs</option>
+                  <option value="skip"<?= $selectedMediaPolicy === 'skip' ? ' selected' : '' ?>>Remove remote media references</option>
+                </select>
+                <small>When media is detected, importing it into Media is selected by default. WordPress remote images are downloaded safely. Twitter/X archive media is staged locally.</small>
+              </label>
+            <?php endif; ?>
           <?php endif; ?>
           <label class="settings-field checkbox-field">
             <input type="checkbox" name="preserve_dates" value="1"<?= $preserveDatesChecked ? ' checked' : '' ?>>
@@ -436,6 +561,11 @@ bms_admin_header('Import', [
             </label>
             <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers now, and the Stream Posts this import publishes stay on this site, even when you later edit, unpublish, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines. Either way, imported drafts and scheduled posts are sent when they are published, like your other posts. Pages are never sent.</p>
           </div>
+        <?php endif; ?>
+        <?php if ($restoreInProgress): ?>
+          <p class="meta" role="status">Media library: <?= (int)$restoreState['media_next'] ?> of <?= (int)($restoreState['media_total'] ?? 0) ?> file(s) restored. Continue Import restores the rest, about ten seconds at a time, then imports the posts.</p>
+        <?php elseif ($restoreStarted && $processedTotal === 0 && (int)($restoreState['media_total'] ?? 0) > 0): ?>
+          <p class="meta" role="status">Media library restored. Continue Import imports the posts.</p>
         <?php endif; ?>
         <button type="submit"><?= htmlspecialchars($buttonLabel, ENT_QUOTES, 'UTF-8') ?></button>
       </form>

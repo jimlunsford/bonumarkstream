@@ -647,40 +647,6 @@ function bms_portability_restore_media_item(array $item, string $token): array
     return ['status' => 'restored', 'path' => $path, 'message' => ''];
 }
 
-/**
- * Restore every prepared media library file. Files return to their exported
- * paths; the map lists each restored file by its exported path.
- *
- * @return array{map:array<string,string>,restored:int,reused:int,missing:int,failed:int,warnings:list<string>}
- */
-function bms_portability_restore_media_library(array $library): array
-{
-    $summary = ['map' => [], 'restored' => 0, 'reused' => 0, 'missing' => 0, 'failed' => 0, 'warnings' => []];
-    $token = (string)($library['token'] ?? '');
-    foreach ((array)($library['items'] ?? []) as $item) {
-        if (!is_array($item)) {
-            continue;
-        }
-        $original = bms_portability_clean_media_path((string)($item['public_path'] ?? ''));
-        try {
-            $result = bms_portability_restore_media_item($item, $token);
-        } catch (Throwable $e) {
-            $result = ['status' => 'failed', 'path' => '', 'message' => 'Could not restore media ' . basename($original) . ': ' . $e->getMessage()];
-        }
-        $summary[$result['status']]++;
-        if ($result['path'] !== '' && $original !== '') {
-            $summary['map'][$original] = $result['path'];
-            if ($result['path'] !== $original) {
-                $summary['warnings'][] = 'Restored media ' . basename($original) . ' as ' . basename($result['path']) . ' because a different file already uses its name.';
-            }
-        }
-        if ($result['message'] !== '') {
-            $summary['warnings'][] = $result['message'];
-        }
-    }
-    return $summary;
-}
-
 /* -------------------------------------------------------------------------
  * Import: Local Places references
  * ---------------------------------------------------------------------- */
