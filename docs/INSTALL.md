@@ -37,13 +37,13 @@ See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matri
 ## Steps
 
 1. Upload the package contents to the target web root or subdirectory.
-2. Visit `install.php`. The installer writes a one-time setup key to a new file, `_bonumark_stream/setup-key.php`, and asks for it.
+2. Visit `install.php` in that folder, for example `https://example.com/install.php`, or `https://example.com/blog/install.php` for a site in the `blog` subfolder. The installer writes a one-time setup key to a new file, `_bonumark_stream/setup-key.php`, and asks for it.
 3. Open `_bonumark_stream/setup-key.php` in your hosting file manager or FTP program, copy the setup key, and paste it into the installer.
 4. Confirm the server checks.
 5. Enter the database connection details.
 6. Create the sole Admin account.
 7. Finish installation. The installer deletes the setup key file.
-8. Log in at `/admin/`.
+8. Log in at `/admin/` in the same folder.
 
 The installer creates an empty site. It does not publish sample posts or pages.
 

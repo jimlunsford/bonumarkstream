@@ -30,12 +30,6 @@ function bm_install_url(string $step = ''): string
     return bms_url_path('install.php' . ($step ? '?step=' . urlencode($step) : ''));
 }
 
-/** Relative to the installer itself, so it also works from a subfolder. */
-function bm_install_relative_url(string $step = ''): string
-{
-    return 'install.php' . ($step ? '?step=' . urlencode($step) : '');
-}
-
 
 function bm_detect_base_path_from_request(): string
 {
@@ -302,7 +296,7 @@ function bm_installer_key_page(string $error = '', int $status = 200): never
       </ol>
       <p class="field-help">Bonumark Stream deletes the file when installation finishes. To get a new key, delete the file and reload this page.</p>
     </section>
-    <form method="post" action="<?= htmlspecialchars(bm_install_relative_url('key'), ENT_QUOTES, 'UTF-8') ?>" class="panel settings-form">
+    <form method="post" action="<?= htmlspecialchars(bm_install_url('key'), ENT_QUOTES, 'UTF-8') ?>" class="panel settings-form">
       <input type="hidden" name="install_token" value="<?= htmlspecialchars(bm_install_token(), ENT_QUOTES, 'UTF-8') ?>">
       <label for="field_setup_key">Setup key</label>
       <input id="field_setup_key" type="text" name="setup_key" value="" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="field_setup_key_help" required>
@@ -346,7 +340,7 @@ if (!bm_install_key_verified($setupKey)) {
     if ($outcome === 'accepted') {
         session_regenerate_id(true);
         $_SESSION['bm_install_setup_key'] = bms_install_key_fingerprint($setupKey);
-        bms_redirect(bm_install_relative_url());
+        bms_redirect(bm_install_url());
     }
     if ($outcome === 'limited') {
         bm_installer_key_page('Too many wrong setup keys were entered from this network. Wait 15 minutes, or delete _bonumark_stream/setup-key.php and reload this page to get a new key.', 429);
@@ -361,7 +355,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     bm_verify_install_token();
 
     if ($step === 'key') {
-        bms_redirect(bm_install_relative_url());
+        bms_redirect(bm_install_url());
     }
 
     if ($step === 'database') {

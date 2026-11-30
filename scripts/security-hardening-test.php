@@ -859,6 +859,35 @@ bms_sec_section('DSN', static function (): void {
     bms_sec_check('DSN', 'No code builds a MySQL DSN by hand outside bms_db_dsn()', substr_count(bms_sec_file('_bonumark_stream/app/database.php') . $installer, 'mysql:host=') === 1);
 });
 
+// ---------------------------------------------------------------------------
+// #66: before installation, URLs stay inside the folder the request runs from.
+// ---------------------------------------------------------------------------
+bms_sec_section('#66', static function () use ($root): void {
+    $ready = function_exists('bms_request_base_path') && function_exists('bms_base_path_for_script');
+    bms_sec_check('#66', 'The request folder helpers exist', $ready);
+    if (!$ready) {
+        return;
+    }
+    $cases = [
+        ['/install.php', 'install.php', ''],
+        ['/index.php', 'index.php', ''],
+        ['/admin/login.php', 'admin/login.php', ''],
+        ['/blog/install.php', 'install.php', '/blog'],
+        ['/blog/index.php', 'index.php', '/blog'],
+        ['/blog/admin/login.php', 'admin/login.php', '/blog'],
+        ['/sites/my-blog/admin/index.php', 'admin/index.php', '/sites/my-blog'],
+        ['/BLOG/Admin/Login.php', 'admin/login.php', '/BLOG'],
+    ];
+    foreach ($cases as [$scriptName, $relativeFile, $expected]) {
+        $actual = bms_base_path_for_script($scriptName, $root . '/' . $relativeFile, $root);
+        bms_sec_check('#66', $scriptName . ' runs in folder "' . $expected . '"', $actual === $expected);
+    }
+    bms_sec_check('#66', 'A script outside the application folder falls back to its own folder', bms_base_path_for_script('/other/tool.php', '/nonexistent/tool.php', $root) === '/other');
+    bms_sec_check('#66', 'Command-line runs report no folder', bms_request_base_path() === '');
+    $functions = bms_sec_file('_bonumark_stream/app/functions.php');
+    bms_sec_check('#66', 'Before installation the base path comes from the request', preg_match('/function bms_base_path\(\): string\s*\{[^}]*bms_is_installed\(\) \? \'\' : bms_request_base_path\(\)/s', $functions) === 1);
+});
+
 bms_sec_section('#51', static function (): void {
     $upgrade = bms_sec_file('admin/upgrade.php');
     bms_sec_check('#51', 'Upgrade completion says Software backup created', str_contains($upgrade, 'Software backup created'));
