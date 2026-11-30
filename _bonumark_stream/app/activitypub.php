@@ -460,7 +460,11 @@ function bms_activitypub_find_published_stream_post(int $postId): ?array
 
 function bms_activitypub_record_publication_transition(array $transition): void
 {
-    if (!bms_activitypub_records_publications() || (string)($transition['post_type'] ?? '') !== 'stream') {
+    if ((string)($transition['post_type'] ?? '') !== 'stream') {
+        return;
+    }
+    if (!bms_activitypub_records_publications()) {
+        bms_activitypub_withhold_unrecorded_publication($transition);
         return;
     }
     if (bms_activitypub_transition_is_withheld($transition)) {
@@ -470,16 +474,27 @@ function bms_activitypub_record_publication_transition(array $transition): void
 }
 
 /**
- * What an import publishes federates only when the owner chose that for the
- * import.
+ * Followers receive a Stream Post when it is published while ActivityPub
+ * records publications, or when the owner sends it to them as a new post.
  *
- * A transition made by an import without that choice records nothing. A
- * Stream Post such an import wrote already published is withheld: it never
- * receives a publication generation, so editing, unpublishing, republishing,
- * trashing, or deleting it later records no Create, Update, or Delete.
- * Imported drafts and scheduled posts are not withheld and federate when they
- * are published. A withheld post that somehow has a live generation keeps the
- * normal lifecycle, so remote copies are still updated and deleted.
+ * A post is withheld, and records no Create, Update, or Delete when it is
+ * edited, unpublished, republished, restored, trashed, or deleted, when:
+ *
+ * - an import the owner did not choose to federate wrote it already
+ *   published, or the transition is made by such an import;
+ * - it was public while ActivityPub was not recording publications, before
+ *   ActivityPub was enabled or while it was paused, and has never federated
+ *   (see bms_activitypub_withhold_unrecorded_publication() and migration
+ *   0031); or
+ * - it is edited, unpublished, or deleted without ever having federated:
+ *   followers never received it, so there is nothing to update or delete.
+ *   It stays withheld when it is published again.
+ *
+ * A Stream Post that has never federated and is not withheld, such as a new
+ * draft, an imported draft, or a scheduled post, sends Create when it is
+ * published. A post that has federated keeps the normal lifecycle, and so
+ * does a withheld post that somehow has a live generation, so remote copies
+ * are still updated and deleted.
  */
 function bms_activitypub_transition_is_withheld(array $transition): bool
 {
@@ -488,11 +503,120 @@ function bms_activitypub_transition_is_withheld(array $transition): bool
         return true;
     }
     $postId = (int)($transition['post_id'] ?? 0);
-    if (!bms_post_federation_withheld($postId)) {
+    if ($postId < 1) {
         return false;
     }
-    $localObject = bms_activitypub_local_object($postId);
-    return !is_array($localObject) || trim((string)($localObject['deleted_at'] ?? '')) !== '';
+    if (bms_post_federation_withheld($postId)) {
+        $localObject = bms_activitypub_local_object($postId);
+        return !is_array($localObject) || trim((string)($localObject['deleted_at'] ?? '')) !== '';
+    }
+    if ((string)($transition['event_type'] ?? '') === 'published' || bms_activitypub_post_has_publication_history($postId)) {
+        return false;
+    }
+    bms_set_post_federation_withheld($postId, true);
+    return true;
+}
+
+/**
+ * True once a Stream Post has a publication generation: a local ActivityPub
+ * object, or publication activity recorded for delivery. Observed-only events
+ * from before delivery existed do not count. A post without one never reached
+ * followers.
+ */
+function bms_activitypub_post_has_publication_history(int $postId): bool
+{
+    if ($postId < 1 || !bms_is_installed()) {
+        return false;
+    }
+    if (is_array(bms_activitypub_local_object($postId))) {
+        return true;
+    }
+    $stmt = bms_db()->prepare('SELECT 1 FROM ' . bms_table('activitypub_publication_events') . " WHERE post_id = :post_id AND status <> 'observed' LIMIT 1");
+    $stmt->execute(['post_id' => $postId]);
+    return $stmt->fetchColumn() !== false;
+}
+
+/**
+ * A Stream Post that is public while ActivityPub is not recording
+ * publications never reaches followers then. Unless it has federated before,
+ * it is withheld, so turning ActivityPub on or resuming it later does not send
+ * it when it is edited, unpublished, republished, restored, or trashed.
+ */
+function bms_activitypub_withhold_unrecorded_publication(array $transition): void
+{
+    $postId = (int)($transition['post_id'] ?? 0);
+    if ($postId < 1 || (string)($transition['event_type'] ?? '') === 'deleted' || !bms_posts_federation_withheld_ready()) {
+        return;
+    }
+    if (bms_post_federation_withheld($postId) || bms_activitypub_post_has_publication_history($postId)) {
+        return;
+    }
+    bms_set_post_federation_withheld($postId, true);
+}
+
+/**
+ * 'withheld' when ActivityPub records publications and followers never
+ * received this Stream Post, so nothing is sent for it until the owner sends
+ * it as a new post; otherwise ''. Drafts and scheduled posts report
+ * 'withheld' only when publishing them sends nothing.
+ */
+function bms_activitypub_post_federation_status(array $page): string
+{
+    $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+    $postType = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream');
+    if ($postId < 1 || $postType !== 'stream' || !bms_activitypub_records_publications()) {
+        return '';
+    }
+    if (bms_post_federation_withheld($postId)) {
+        $localObject = bms_activitypub_local_object($postId);
+        return !is_array($localObject) || trim((string)($localObject['deleted_at'] ?? '')) !== '' ? 'withheld' : '';
+    }
+    $status = (string)($page['status'] ?? $page['content_status'] ?? '');
+    return $status === 'published' && !bms_activitypub_post_has_publication_history($postId) ? 'withheld' : '';
+}
+
+/**
+ * Send a published Stream Post that followers never received to them as a
+ * new post: its withheld state is cleared and one Create is recorded for
+ * delivery, dated now. From then on it federates like any other post.
+ *
+ * @return array<string,mixed> the post
+ */
+function bms_activitypub_send_post_as_new(int $postId): array
+{
+    if (!bms_activitypub_records_publications()) {
+        throw new RuntimeException('ActivityPub is not recording publications.');
+    }
+    $page = bms_activitypub_find_published_stream_post($postId);
+    if (!is_array($page)) {
+        throw new RuntimeException('Only a published Stream Post can be sent to followers.');
+    }
+    if (bms_activitypub_post_federation_status($page) !== 'withheld') {
+        throw new RuntimeException('Followers already received this Stream Post.');
+    }
+    $state = bms_publication_state($page);
+    $pdo = bms_db();
+    $pdo->beginTransaction();
+    try {
+        bms_set_post_federation_withheld($postId, false);
+        bms_activitypub_record_actionable_publication_transition([
+            'event_type' => 'published',
+            'source' => 'send_as_new',
+            'post_id' => $postId,
+            'post_type' => 'stream',
+            'slug' => (string)($state['slug'] ?? ''),
+            'content_hash' => (string)($state['content_hash'] ?? ''),
+            'before' => null,
+            'after' => $state,
+        ]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+    return $page;
 }
 
 bms_register_publication_transition_handler('activitypub', 'bms_activitypub_record_publication_transition');

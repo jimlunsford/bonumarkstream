@@ -854,8 +854,10 @@ function bms_posts_federation_withheld_ready(): bool
 }
 
 /**
- * True when an import wrote this Stream Post already published, without the
- * owner choosing to send it to followers. See bms_publication_import(). A
+ * True when this Stream Post is withheld from ActivityPub followers: it was
+ * published without reaching them, by an import the owner did not choose to
+ * federate (see bms_publication_import()) or while ActivityPub was not
+ * recording publications (see bms_activitypub_transition_is_withheld()). A
  * database error is thrown, so a caller deciding whether to federate fails
  * closed.
  */
@@ -867,6 +869,16 @@ function bms_post_federation_withheld(int $postId): bool
     $stmt = bms_db()->prepare('SELECT federation_withheld FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
     $stmt->execute(['id' => $postId]);
     return (int)$stmt->fetchColumn() === 1;
+}
+
+/** Store whether a Stream Post is withheld from ActivityPub followers. */
+function bms_set_post_federation_withheld(int $postId, bool $withheld): void
+{
+    if ($postId < 1 || !bms_posts_federation_withheld_ready()) {
+        return;
+    }
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET federation_withheld = :withheld WHERE id = :id AND post_type = 'stream'");
+    $stmt->execute(['withheld' => $withheld ? 1 : 0, 'id' => $postId]);
 }
 
 function bms_content_front_matter_for_database(array $page): array

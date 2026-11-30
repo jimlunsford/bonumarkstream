@@ -196,6 +196,12 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
       </form>
+      <?php if (bms_activitypub_post_federation_status($page) === 'withheld'): ?>
+        <form id="send-to-followers-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('send-to-followers.php'), ENT_QUOTES, 'UTF-8') ?>">
+          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+          <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+        </form>
+      <?php endif; ?>
     <?php endif; ?>
     <form id="trash-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('delete.php'), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
