@@ -51,6 +51,14 @@ A fresh install, rather than an upgrade, asks for a one-time setup key from `_bo
 4. Check the public site, RSS, the sitemap, and, when ActivityPub is enabled, WebFinger.
 5. Run `php scripts/deployment-check.php` if you have shell access.
 
+## Changes after v0.8.7 (not yet in a build)
+
+These changes are in the source after v0.8.7 and will ship in the next development build. They add database migration `0030_imported_posts_federation_withheld`; an installation whose ledger is complete through 0029 has exactly that one migration pending. It adds one column to the posts table and changes no existing value. Back up the database first, as for any migration.
+
+- **Imports never federate by default.** With ActivityPub enabled, an import no longer sends its posts to followers. Admin → Import and Markdown Folders offer **Send imported posts to your fediverse followers**, off by default and shown only while ActivityPub is enabled and not paused. Without it, the posts an import creates never federate: not when imported, and not when they are later published, scheduled, edited, unpublished, restored, or trashed. With it, each Stream Post the import publishes reaches followers as a new post, and its drafts and scheduled posts are sent when they are published. Native posts federate as before. Posts imported by earlier versions are not withheld. See [ActivityPub](ACTIVITYPUB.md#imported-content).
+- **Folder installs link to the right addresses.** In a site installed in a folder, such as `https://example.com/blog/`, absolute links named the folder twice, as in `https://example.com/blog/blog/feed.xml`. The feeds, the sitemap and `robots.txt`, canonical and Profile links, Remote API responses, and the email verification, email change, and password reset links now name it once. A link emailed before the upgrade still names the folder twice and does not open; request a new one. Sites installed at the domain root are unchanged.
+- **`POST /api/v1/media` on Apache.** Apache answered it with a 301 redirect to `/api/v1/media/`, so only `/api/v1/media.php` uploaded. The package adds `api/v1/media/.htaccess`, which turns off that redirect for the folder; every upgrade installs it with the other package files. It needs the same `AllowOverride Indexes` permission as the root `.htaccess`. Nginx is unchanged.
+
 ## Upgrade paths
 
 Bonumark has two first-class ZIP upgrade paths when the environment supports them.

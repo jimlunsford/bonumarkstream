@@ -13,6 +13,10 @@ Supported importer families:
 
 Importers create database-first content records. Markdown import remains an ownership and portability path, not runtime fallback storage. Historical importer development notes belong in `docs/HISTORY.md`.
 
+## Imports and ActivityPub followers
+
+Imported posts are not sent to ActivityPub followers. When ActivityPub is enabled, Import and Markdown Folders offer **Send imported posts to your fediverse followers**, off by default. Without it, the posts an import creates never federate, even when they are later published, edited, unpublished, or deleted. With it, each Stream Post the import publishes reaches followers as a new post, and its drafts and scheduled posts are sent when they are published. See [ActivityPub](ACTIVITYPUB.md#imported-content).
+
 ## Photo gallery preservation
 
 Markdown, JSON, and Bonumark export imports preserve an ordered `media_gallery` list of up to four images. The first gallery item is also restored as `featured_media`. Media import policy is applied to each gallery item, and existing single-featured-image imports remain unchanged.

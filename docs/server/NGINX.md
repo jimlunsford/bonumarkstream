@@ -20,7 +20,7 @@ Do not copy the example unchanged. Set the values that belong to the host:
 
 Nginx can reject a request before PHP sees it. Keep `client_max_body_size` above the intended Bonumark media file limit and large enough for multipart request overhead. **Admin → System Check → Media upload ceiling** reports the PHP/Bonumark limit, but PHP cannot detect a lower reverse-proxy or web-server request ceiling.
 
-The example assumes Bonumark is installed at the document root of its own virtual host. For a subdirectory install, prefix the route and deny locations with that subdirectory or use a dedicated virtual host.
+The example assumes Bonumark is installed at the document root of its own virtual host. For a subdirectory install, prefix the route and deny locations with that subdirectory or use a dedicated virtual host. For a site in `/blog`, that means `rewrite ^/blog/feed\.xml$ /blog/index.php?__bonumark_route=feed&feed_type=root last;` for each route, `location /blog/ { try_files $uri $uri/ /blog/index.php?$query_string; }`, and `/blog/` in front of the `_bonumark_stream`, `scripts`, `media`, and `assets/themes` locations.
 
 ## Required protections
 
