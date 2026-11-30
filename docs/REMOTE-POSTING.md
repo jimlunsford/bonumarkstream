@@ -4,7 +4,7 @@ Bonumark Stream includes a disabled-by-default Remote Posting API for trusted ex
 
 This feature is meant for site owners who want to connect Bonumark Stream to custom clients, automation systems, shortcuts, scripts, future apps, or ChatGPT Actions. The feature is platform-neutral.
 
-## Current status in v0.8.5
+## Current status in v0.8.6
 
 Included now:
 

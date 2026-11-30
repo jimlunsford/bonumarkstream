@@ -2,15 +2,22 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained v0.4.0+ upgrade line and supports both managed application trees and intentionally locked-down deployments.
 
-## v0.8.5 development build
+## v0.8.6 development build
 
-Bonumark Stream v0.8.5 is an unreleased development build only. It supersedes the unaccepted v0.8.4 development build and changes only the Admin color palette. It uses the existing upgrade methods below with `bonumark-stream-v0.8.5.zip`, including from an installed v0.8.4 development build. It adds no migration compared with v0.8.2, v0.8.3, or v0.8.4; an installation whose ledger is complete through 0028 has no pending migration. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.5.md).
+Bonumark Stream v0.8.6 is an unreleased development build only. It supersedes the v0.8.5 development build and includes the unreleased v0.8.4 Admin redesign and v0.8.5 Admin palette. It uses the existing upgrade methods below with `bonumark-stream-v0.8.6.zip`, from public v0.8.3 or from an installed v0.8.4 or v0.8.5 development build. It adds database migration `0029_accounts_sessions_and_limits`; an installation whose ledger is complete through 0028 has exactly that one migration pending. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.6.md).
 
 Retain Admin ZIP upgrades where currently supported. Before deployment, verify a full files-and-database recovery point, reconcile local application differences, and rehearse the exact ZIP against an isolated copy of the current installation. An installed version label alone does not identify locally modified software.
 
-## Security hardening after v0.8.5 (not yet in a build)
+### Before upgrading to v0.8.6
 
-These changes are in the source after v0.8.5 and will ship in the next development build. They add database migration `0029_accounts_sessions_and_limits`; an installation whose ledger is complete through 0028 has exactly that one migration pending. Back up the database first, as for any migration.
+1. Back up the database and the site files. Export is content-only and is not a backup.
+2. If Admin → Settings → Mail shows a Sendmail path other than `/usr/sbin/sendmail`, copy it into `config.php` as `mail_sendmail_path`.
+3. If `config.php` writes a database port as `;port=`, change it to `host:port`.
+4. Keep `security_salt` in `config.php` unchanged.
+5. Plan to replace SVG files in custom themes. Installed themes keep working; updates of a theme can no longer contain SVG.
+6. On Nginx, update the server block from the shipped example.
+
+### What changes in v0.8.6
 
 - **Sendmail path moves to `config.php`.** The Sendmail transport now runs only the program named by `mail_sendmail_path` in `_bonumark_stream/config.php`, defaulting to `/usr/sbin/sendmail`. Admin → Settings → Mail shows the path but can no longer change it. If this site uses Sendmail at another path, add `'mail_sendmail_path' => '/absolute/path/to/sendmail',` to `config.php` before upgrading. Migration 0029 removes a path an earlier version saved in Admin, which is no longer used: before upgrading, open Admin → Settings → Mail on the current version and, if it shows a path other than `/usr/sbin/sendmail`, copy that path into `config.php`. Recipient addresses that cannot be passed to Sendmail safely are refused.
 - **Sign-in throttling.** Failed sign-ins are counted per username and network, and per network across all usernames, over one hour. After five failures for one username from one network, or twenty from one network in total, each further attempt waits a delay that starts at one second and doubles after each failure, up to fifteen minutes. A username is never locked by itself, so failures from one network do not block the same account from another. Remembered devices are not throttled.
@@ -20,7 +27,7 @@ These changes are in the source after v0.8.5 and will ship in the next developme
 - **Comment limits.** Each commenter can post five comments in ten minutes and fifty in a day; each network can post ten in ten minutes and a hundred in a day. The site owner is not limited. Admin → Registration adds **Hold a new commenter's first comment for review**, off by default.
 - **Stream endpoints.** The public Stream script sends Like, comment, link preview, Local Places, and scheduled-task requests only to this site's own endpoints at their exact paths.
 - **Themes can no longer include SVG files.** The theme installer refuses packages that contain or declare an SVG image or screenshot. An installed theme that already uses SVG keeps working and stays active; Theme Health lists each SVG file as a warning. Replace them with PNG, JPEG, GIF, or WebP files before installing an update of that theme. The bundled Midnight Ledger screenshot is now a PNG.
-- **New server rules.** The package adds `media/.htaccess` and `assets/themes/.htaccess`, and the root `.htaccess` now allows `/.well-known/` routes such as WebFinger while denying other dot-directories. Admin and owner-run upgrades install all three. A manual deployment must copy `media/.htaccess` separately, as described in [manual deployment](server/MANUAL-DEPLOYMENT.md). Nginx sites must update their server block from the shipped example, which adds the `/media/` and `/assets/themes/` locations.
+- **New server rules.** The package adds `media/.htaccess` and `assets/themes/.htaccess`, and the root `.htaccess` now allows `/.well-known/` routes such as WebFinger while denying other dot-directories. Every upgrade installs the root and `assets/themes/` files. An upgrade runs the upgrader of the version being replaced, and the upgrader in v0.8.5 and earlier does not install `media/.htaccess`: after upgrading from one of those versions with Admin → Upgrade, or with the owner-run helper inside the site, copy `media/.htaccess` from the ZIP into the site's `media/` folder, as a manual deployment does; see [manual deployment](server/MANUAL-DEPLOYMENT.md). The owner-run helper run from the extracted v0.8.6 package with `--site-root` installs it. Nginx sites must update their server block from the shipped example, which adds the `/media/` and `/assets/themes/` locations.
 - **API status.** `/api/v1/status` without a token returns only `ok`, `api`, and `authenticated`. The version and API settings are returned only to a valid token while the API is enabled.
 - **Release package contents.** Release ZIPs no longer include the repository-only `.github/`, `CLAUDE.md`, `docs/development/`, and `.gitattributes` paths. An upgrade removes the obsolete `docs/development/` file. A site installed fresh from the v0.8.4 or v0.8.5 ZIP also has a root `CLAUDE.md`, which upgrades do not manage; delete it by hand.
 - **SMTP password encrypted.** The SMTP password is stored encrypted with a key derived from the `security_salt` in `config.php`, the same way the ActivityPub signing key is, and Database and Full exports no longer include it. A password an earlier version saved keeps working and is encrypted when the upgrade completes, or when Mail next reads it; no migration is involved. Keep `security_salt` unchanged: with another salt the saved password cannot be decrypted, and Admin → Settings → Mail and System Check ask you to enter it again. A site whose `config.php` has no `security_salt` of at least 32 characters cannot save a new SMTP password until one is added.
@@ -33,6 +40,13 @@ These changes are in the source after v0.8.5 and will ship in the next developme
 - **Installer.** A fresh install now asks for a one-time setup key from `_bonumark_stream/setup-key.php` before it accepts any settings, accepts only a plain database host and name, and works in a subfolder: its links, redirects, stylesheets, and session cookie stay inside the subfolder, and the owner is signed in after installing. Installed sites never run the installer. See [Install](INSTALL.md#setup-key).
 - **ActivityPub inbox lookups.** When ActivityPub is enabled, inbox requests that would make Bonumark fetch an uncached remote actor are limited per network and per actor host, and a failed actor fetch is not repeated for 10 minutes. Requests from cached actors and requests that authenticate are not limited. See [ActivityPub](ACTIVITYPUB.md#security-model).
 - **Import defaults.** For a Bonumark export, Admin → Import preselects **Use detected status** and **Preserve imported dates when available**. Other formats still default to drafts.
+
+### After upgrading to v0.8.6
+
+1. On Apache or LiteSpeed, confirm `media/.htaccess` exists, and copy it from the ZIP if it does not.
+2. Open Admin → System Check. Confirm zero pending migrations, package integrity, the SMTP password state, and **Account email addresses**.
+3. Open Theme Health. A theme that uses SVG shows a warning for each SVG file and stays active.
+4. Check the public site, RSS, the sitemap, and, when ActivityPub is enabled, WebFinger.
 
 ## Upgrade paths
 
