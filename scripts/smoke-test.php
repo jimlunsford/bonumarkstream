@@ -461,6 +461,21 @@ if (!str_contains($compatibilityDocs, 'PHP 8.1')
     || !str_contains($compatibilityDocs, 'MariaDB 10.6')) {
     bm_smoke_fail($failures, 'Compatibility documentation is missing the documented floor targets.');
 }
+// SECURITY.md lists the release line of this version as supported.
+$securityPolicy = @file_get_contents($root . '/SECURITY.md') ?: '';
+$supportedVersions = [];
+if (preg_match('/^## Supported versions\R+((?:\|[^\n]*\R?)+)/m', $securityPolicy, $supportedTable) === 1) {
+    foreach (preg_split('/\R/', trim($supportedTable[1])) ?: [] as $supportedRow) {
+        $cells = array_map('trim', explode('|', trim($supportedRow, " \t|")));
+        if (count($cells) >= 2 && $cells[0] !== 'Version' && preg_match('/^-+$/', $cells[0]) !== 1) {
+            $supportedVersions[$cells[0]] = $cells[1];
+        }
+    }
+}
+$releaseLine = implode('.', array_slice(explode('.', $rootVersion), 0, 2)) . '.x';
+if (($supportedVersions[$releaseLine] ?? '') !== 'Yes') {
+    bm_smoke_fail($failures, 'SECURITY.md does not list the current ' . $releaseLine . ' release line as supported.');
+}
 // The CI workflow is repository-only, so it is checked only in a repository tree.
 if ($isRepositoryTree) {
     $compatibilityWorkflow = @file_get_contents($root . '/.github/workflows/compatibility.yml') ?: '';
