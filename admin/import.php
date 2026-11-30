@@ -434,7 +434,7 @@ bms_admin_header('Import', [
               <input type="checkbox" name="federate" value="1" aria-describedby="import-federate-help"<?= $federateChecked ? ' checked' : '' ?>>
               <span>Send imported posts to your fediverse followers</span>
             </label>
-            <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers. The imported posts stay on this site, even when you later publish, edit, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines. Imported drafts and scheduled posts are sent when they are published. Pages are never sent.</p>
+            <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers now, and the Stream Posts this import publishes stay on this site, even when you later edit, unpublish, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines. Either way, imported drafts and scheduled posts are sent when they are published, like your other posts. Pages are never sent.</p>
           </div>
         <?php endif; ?>
         <button type="submit"><?= htmlspecialchars($buttonLabel, ENT_QUOTES, 'UTF-8') ?></button>

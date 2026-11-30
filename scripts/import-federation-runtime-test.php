@@ -10,10 +10,12 @@
  * Every step goes through the real Admin screens over loopback HTTP:
  *
  * - Admin Import of a Bonumark export ZIP and of a Markdown file records no
- *   publication activity and queues no delivery, and marks the posts withheld.
- * - Publishing, editing (full editor and Quick edit), unpublishing,
- *   republishing, trashing, and restoring an imported post records nothing,
- *   and a scheduled imported post that comes due publishes without federating.
+ *   publication activity and queues no delivery, and marks the Stream Posts
+ *   it published withheld. Its drafts and scheduled posts are not withheld.
+ * - Editing (full editor and Quick edit), unpublishing, republishing,
+ *   trashing, and restoring a post the import published records nothing.
+ * - An imported draft the owner publishes later, and an imported scheduled
+ *   post that comes due, each record exactly one Create, like native posts.
  * - Admin Import → Markdown Folders queues nothing either.
  * - An import with "Send imported posts to your fediverse followers" records
  *   exactly one Create per published Stream Post, delivered once to each
@@ -286,6 +288,18 @@ function impfed_nothing_recorded(array $mark, string $label): void
     impfed_expect($since['events'] === [] && $since['deliveries'] === [], $label . ' (' . count($since['events']) . ' publication activities, ' . count($since['deliveries']) . ' deliveries)');
 }
 
+/** Exactly one Create for $postId since $mark, queued once to each accepted inbox. */
+function impfed_one_create(array $mark, int $postId, array $accepted, string $label): void
+{
+    $since = impfed_since($mark);
+    $payload = json_decode((string)($since['events'][0]['payload_json'] ?? ''), true);
+    $inboxes = array_map(static fn(array $row): string => (string)$row['inbox_url'], $since['deliveries']);
+    sort($inboxes);
+    impfed_expect($postId > 0 && count($since['events']) === 1 && (int)$since['events'][0]['post_id'] === $postId
+        && (string)$since['events'][0]['event_type'] === 'published' && (string)($payload['type'] ?? '') === 'Create'
+        && $inboxes === $accepted, $label . ' (' . count($since['events']) . ' publication activities, ' . count($since['deliveries']) . ' deliveries)');
+}
+
 /** True only when the post exists and is stored withheld from federation. */
 function impfed_withheld(string $slug): bool
 {
@@ -492,7 +506,8 @@ try {
             && (impfed_post('export-draft')['status'] ?? '') === 'draft' && (impfed_post('export-scheduled')['status'] ?? '') === 'scheduled'
             && (impfed_post('export-page')['status'] ?? '') === 'published', 'The export restores published, draft, and scheduled Stream Posts and a published Page');
         impfed_nothing_recorded($mark, 'Importing a Bonumark export queues no publication activity and no delivery');
-        impfed_expect(impfed_withheld('export-published-one') && impfed_withheld('export-published-two') && impfed_withheld('export-draft') && impfed_withheld('export-scheduled'), 'The imported Stream Posts are stored withheld from federation');
+        impfed_expect(impfed_withheld('export-published-one') && impfed_withheld('export-published-two'), 'The Stream Posts the import published are stored withheld from federation');
+        impfed_expect(impfed_post('export-draft') !== [] && !impfed_withheld('export-draft') && impfed_post('export-scheduled') !== [] && !impfed_withheld('export-scheduled'), 'The imported draft and scheduled post are not withheld');
     });
 
     impfed_section('Markdown file import', static function () use (&$owner): void {
@@ -505,7 +520,7 @@ try {
         impfed_expect(impfed_withheld('markdown-import'), 'The imported Markdown post is stored withheld from federation');
     });
 
-    impfed_section('Later changes to imported posts', static function () use (&$owner): void {
+    impfed_section('Later changes to imported posts', static function () use (&$owner, $accepted): void {
         $mark = impfed_mark();
         $saved = impfed_editor_save($owner, 'published', 'export-published-one.md', 'An older post, edited after the import.');
         impfed_expect($saved['status'] === 302 && str_contains((string)(impfed_post('export-published-one')['content_body'] ?? ''), 'edited after the import'), 'The full editor saves an edit to an imported published post');
@@ -521,7 +536,7 @@ try {
         $mark = impfed_mark();
         impfed_request('/admin/publish.php', $owner, ['csrf_token' => $token, 'file' => 'export-draft.md', 'return' => 'content']);
         impfed_expect((impfed_post('export-draft')['status'] ?? '') === 'published', 'An imported draft publishes');
-        impfed_nothing_recorded($mark, 'Publishing an imported draft records no Create');
+        impfed_one_create($mark, (int)(impfed_post('export-draft')['id'] ?? 0), $accepted, 'Publishing an imported draft records exactly one Create, like a native post');
 
         $mark = impfed_mark();
         impfed_request('/admin/unpublish.php', $owner, ['csrf_token' => $token, 'file' => 'export-published-two.md']);
@@ -548,7 +563,7 @@ try {
         $mark = impfed_mark();
         impfed_request('/admin/scheduled-tasks.php', $owner, ['csrf_token' => impfed_token($tasks['body']), 'scheduled_tasks_action' => 'run_now']);
         impfed_expect((impfed_post('export-scheduled')['status'] ?? '') === 'published', 'A scheduled imported post publishes when it comes due');
-        impfed_nothing_recorded($mark, 'A scheduled imported post that comes due records no Create');
+        impfed_one_create($mark, (int)(impfed_post('export-scheduled')['id'] ?? 0), $accepted, 'A scheduled imported post that comes due records exactly one Create, like a native post');
     });
 
     impfed_section('Markdown Folders import', static function () use (&$owner): void {
@@ -663,9 +678,9 @@ try {
     $events = impfed_events();
     $imported = array_filter($events, static function (array $event): bool {
         $post = $GLOBALS['pdo']->query('SELECT slug FROM `' . $GLOBALS['prefix'] . 'posts` WHERE id = ' . (int)$event['post_id'])->fetchColumn();
-        return is_string($post) && preg_match('/^(export-|markdown-import|folder-import|quiet-import)/', $post) === 1;
+        return is_string($post) && preg_match('/^(export-published-|markdown-import|folder-import|quiet-import)/', $post) === 1;
     });
-    impfed_expect($imported === [], 'No publication activity exists for any post imported without the opt-in (' . count($imported) . ' found)');
+    impfed_expect($imported === [], 'No publication activity exists for any Stream Post an import published without the opt-in (' . count($imported) . ' found)');
     // "Nothing recorded" must come from the decision, not from a handler that
     // failed: every publication transition handler ran cleanly.
     $serverLog = (string)@file_get_contents($temporary . '/http.log');

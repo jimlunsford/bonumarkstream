@@ -15,7 +15,7 @@ Importers create database-first content records. Markdown import remains an owne
 
 ## Imports and ActivityPub followers
 
-Imported posts are not sent to ActivityPub followers. When ActivityPub is enabled, Import and Markdown Folders offer **Send imported posts to your fediverse followers**, off by default. Without it, the posts an import creates never federate, even when they are later published, edited, unpublished, or deleted. With it, each Stream Post the import publishes reaches followers as a new post, and its drafts and scheduled posts are sent when they are published. See [ActivityPub](ACTIVITYPUB.md#imported-content).
+An import sends nothing to ActivityPub followers when it runs. When ActivityPub is enabled, Import and Markdown Folders offer **Send imported posts to your fediverse followers**, off by default, for the Stream Posts the import publishes. Without it, those posts never federate, even when they are later edited, unpublished, or deleted. With it, each of them reaches followers as a new post. Imported drafts and scheduled posts federate when they are published, like any other post. See [ActivityPub](ACTIVITYPUB.md#imported-content).
 
 ## Photo gallery preservation
 

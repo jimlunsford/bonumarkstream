@@ -854,9 +854,10 @@ function bms_posts_federation_withheld_ready(): bool
 }
 
 /**
- * True when an import created this post without the owner choosing to send
- * it to followers. See bms_publication_import(). A database error is thrown,
- * so a caller deciding whether to federate fails closed.
+ * True when an import wrote this Stream Post already published, without the
+ * owner choosing to send it to followers. See bms_publication_import(). A
+ * database error is thrown, so a caller deciding whether to federate fails
+ * closed.
  */
 function bms_post_federation_withheld(int $postId): bool
 {
@@ -1269,9 +1270,14 @@ function bms_upsert_database_content(array $page, string $section, string $filen
             $likeSlug->execute(['current_slug' => $currentSlug, 'post_id' => $postId]);
         }
     } else {
-        // A post an import creates without the owner's choice to federate is
-        // withheld from federation from the moment it exists.
-        $withheld = bms_publication_import_withholds_federation() && bms_posts_federation_withheld_ready();
+        // A Stream Post an import writes already published, without the
+        // owner's choice to federate, is withheld from federation from the
+        // moment it exists. Imported drafts and scheduled posts are not: they
+        // federate when they are published, like native posts.
+        $withheld = bms_publication_import_withholds_federation()
+            && $record['status'] === 'published'
+            && $record['post_type'] === 'stream'
+            && bms_posts_federation_withheld_ready();
         $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at' . ($withheld ? ', federation_withheld' : '') . ') VALUES (:author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at' . ($withheld ? ', 1' : '') . ')');
         $stmt->execute([
             'author_id' => $record['author_id'], 'title' => $record['title'], 'slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type'], 'description' => $record['description'],
@@ -1294,8 +1300,8 @@ function bms_upsert_database_content(array $page, string $section, string $filen
 
 /**
  * Import the private Markdown folders into database records. Like every
- * import, it sends nothing to ActivityPub followers unless $federate is true;
- * see bms_publication_import().
+ * import, it sends the Stream Posts it publishes to ActivityPub followers only
+ * when $federate is true; see bms_publication_import().
  */
 function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false): int
 {

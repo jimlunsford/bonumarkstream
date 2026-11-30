@@ -26,12 +26,13 @@ function bms_publication_transition_handlers(): array
 /**
  * Run an import's content writes with its federation choice.
  *
- * Imported content reaches followers only when the owner chooses that for the
- * import. While the callback runs, every publication transition carries the
- * choice as `import`, and a post the import creates without it is stored with
- * `federation_withheld`, so publishing, editing, unpublishing, or trashing it
- * later sends nothing either. Posts created outside an import are never
- * withheld.
+ * What an import publishes reaches followers only when the owner chooses that
+ * for the import. While the callback runs, every publication transition
+ * carries the choice as `import`, and a Stream Post the import writes already
+ * published, without it, is stored with `federation_withheld`, so editing,
+ * unpublishing, republishing, or trashing it later sends nothing either.
+ * Imported drafts and scheduled posts are not withheld: they federate when
+ * they are published, like posts created outside an import.
  */
 function bms_publication_import(bool $federate, callable $callback): mixed
 {

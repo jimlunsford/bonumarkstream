@@ -456,10 +456,11 @@ function bms_import_remove_media_references(string $body, array $paths): string
 }
 
 /**
- * Imported items never reach ActivityPub followers unless $federate is true:
- * see bms_publication_import(). Without it, no Create, Update, or Delete is
- * recorded for them now or when they are later published, edited,
- * unpublished, or trashed.
+ * Stream Posts this import publishes reach ActivityPub followers only when
+ * $federate is true: see bms_publication_import(). Without it, no Create,
+ * Update, or Delete is recorded for them now or when they are later edited,
+ * unpublished, republished, or trashed. Imported drafts and scheduled posts
+ * federate when they are published, as native posts do.
  *
  * @param list<array<string,mixed>> $items
  * @param array<string,mixed> $restore the result of bms_import_prepare_restore()

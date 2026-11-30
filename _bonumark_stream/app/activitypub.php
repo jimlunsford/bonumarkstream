@@ -470,14 +470,16 @@ function bms_activitypub_record_publication_transition(array $transition): void
 }
 
 /**
- * Imported content federates only when the owner chose that for the import.
+ * What an import publishes federates only when the owner chose that for the
+ * import.
  *
- * A transition made by an import without that choice records nothing. A post
- * such an import created is withheld: it never receives a publication
- * generation, so publishing, scheduling, editing, unpublishing, trashing, or
- * deleting it later records no Create, Update, or Delete. A withheld post
- * that somehow has a live generation keeps the normal lifecycle, so remote
- * copies are still updated and deleted.
+ * A transition made by an import without that choice records nothing. A
+ * Stream Post such an import wrote already published is withheld: it never
+ * receives a publication generation, so editing, unpublishing, republishing,
+ * trashing, or deleting it later records no Create, Update, or Delete.
+ * Imported drafts and scheduled posts are not withheld and federate when they
+ * are published. A withheld post that somehow has a live generation keeps the
+ * normal lifecycle, so remote copies are still updated and deleted.
  */
 function bms_activitypub_transition_is_withheld(array $transition): bool
 {
