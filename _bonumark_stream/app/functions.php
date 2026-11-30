@@ -928,7 +928,10 @@ function bms_base_path(): string
 {
     $basePath = trim((string)bms_setting_or_config('base_path', ''));
     if ($basePath === '' || $basePath === '/') {
-        return '';
+        // Before installation no base path is configured yet. Use the folder
+        // the request runs from, so the installer, its redirects, and its
+        // session cookie stay inside a subfolder install.
+        return bms_is_installed() ? '' : bms_request_base_path();
     }
     return '/' . trim($basePath, '/');
 }
@@ -2619,11 +2622,76 @@ function bms_validate_password_policy(string $password, string $username = '', s
     }
 }
 
+/**
+ * The network a request comes from, for rate limits. An IPv4 address is used
+ * as it is. An IPv6 address counts as its /64 network, because one subscriber
+ * usually controls a whole /64. This is the same rule sign-in throttling uses.
+ */
+function bms_client_network_key(string $ip): string
+{
+    $ip = trim($ip);
+    $packed = $ip !== '' ? @inet_pton($ip) : false;
+    if (!is_string($packed)) {
+        return $ip !== '' ? $ip : 'unknown';
+    }
+    if (strlen($packed) === 16) {
+        if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
+            return (string)inet_ntop(substr($packed, 12));
+        }
+        return (string)inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
+    }
+    return (string)inet_ntop($packed);
+}
+
 function bms_request_origin(): string
 {
     $scheme = bms_is_https() ? 'https' : 'http';
     $host = (string)($_SERVER['HTTP_HOST'] ?? '');
     return $host !== '' ? $scheme . '://' . $host : '';
+}
+
+/**
+ * The URL path of the Bonumark folder for this web request, such as /blog
+ * for a site in a subfolder, worked out from where the running script sits
+ * in the application folder. It needs no configuration, so it is right
+ * before installation, from Admin scripts as well as the front controller.
+ * Command-line runs have no request path and get ''.
+ */
+function bms_request_base_path(): string
+{
+    if (PHP_SAPI === 'cli') {
+        return '';
+    }
+    return bms_base_path_for_script((string)($_SERVER['SCRIPT_NAME'] ?? ''), (string)($_SERVER['SCRIPT_FILENAME'] ?? ''), dirname(__DIR__, 2));
+}
+
+/**
+ * The folder part of a script's URL path, given the script's file and the
+ * application folder: /blog for /blog/admin/login.php when the file is
+ * <application>/admin/login.php.
+ */
+function bms_base_path_for_script(string $scriptName, string $scriptFile, string $applicationFolder): string
+{
+    $scriptName = str_replace('\\', '/', $scriptName);
+    if (!str_starts_with($scriptName, '/')) {
+        return '';
+    }
+    $base = dirname($scriptName);
+    $appRoot = realpath($applicationFolder);
+    $scriptPath = $scriptFile !== '' ? realpath($scriptFile) : false;
+    if (is_string($appRoot) && is_string($scriptPath)) {
+        $appRoot = rtrim(str_replace('\\', '/', $appRoot), '/');
+        $scriptPath = str_replace('\\', '/', $scriptPath);
+        // For /blog/admin/login.php this is /admin/login.php, so the
+        // folder is what comes before it: /blog.
+        $relative = str_starts_with($scriptPath, $appRoot . '/') ? substr($scriptPath, strlen($appRoot)) : '';
+        if ($relative !== '' && strlen($scriptName) >= strlen($relative)
+            && strcasecmp(substr($scriptName, -strlen($relative)), $relative) === 0) {
+            $base = substr($scriptName, 0, -strlen($relative));
+        }
+    }
+    $base = trim(str_replace('\\', '/', $base), '/');
+    return $base === '' || $base === '.' ? '' : '/' . $base;
 }
 
 function bms_install_base_url_from_request(): string

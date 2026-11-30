@@ -96,6 +96,71 @@ function bms_database_require_supported(PDO $pdo): array
     return $info;
 }
 
+/**
+ * The PDO DSN for a database configuration. The host and database name go
+ * into the DSN as written, so plain hosts, host:port, and [IPv6]:port keep
+ * working. A semicolon would start another DSN parameter, so it is refused.
+ */
+function bms_db_dsn(array $db): string
+{
+    $host = (string)($db['host'] ?? 'localhost');
+    $name = (string)($db['name'] ?? '');
+    $charset = (string)($db['charset'] ?? 'utf8mb4');
+    if (str_contains($host, ';')) {
+        throw new RuntimeException('The database host in _bonumark_stream/config.php contains a semicolon, which Bonumark Stream does not accept. To use another port, write it as host:port, for example 127.0.0.1:3307.');
+    }
+    if (str_contains($name, ';')) {
+        throw new RuntimeException('The database name in _bonumark_stream/config.php contains a semicolon, which Bonumark Stream does not accept.');
+    }
+    if (str_contains($charset, ';')) {
+        throw new RuntimeException('The database charset in _bonumark_stream/config.php contains a semicolon, which Bonumark Stream does not accept.');
+    }
+    return "mysql:host={$host};dbname={$name};charset={$charset}";
+}
+
+/**
+ * Validate a database host typed into the installer: a host name, an IPv4
+ * address, or an IPv6 address in square brackets, each with an optional
+ * :port from 1 to 65535. Returns a plain message, or '' when it is valid.
+ */
+function bms_database_host_input_error(string $host): string
+{
+    $message = 'Enter the database host as a name such as localhost or db.example.com, an IPv4 address such as 127.0.0.1, or an IPv6 address in square brackets such as [::1]. Add a port after a colon if you need one, for example 127.0.0.1:3307.';
+    if (preg_match('/^\[([0-9A-Fa-f:.]{2,45})\](?::([0-9]{1,5}))?$/D', $host, $match) === 1) {
+        if (filter_var($match[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+            return $message;
+        }
+    } elseif (preg_match('/^([A-Za-z0-9._-]{1,253})(?::([0-9]{1,5}))?$/D', $host, $match) === 1) {
+        $name = $match[1];
+        $label = '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?';
+        $valid = preg_match('/^[0-9.]+$/D', $name) === 1
+            ? filter_var($name, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
+            : preg_match('/^' . $label . '(?:\.' . $label . ')*$/D', $name) === 1;
+        if (!$valid) {
+            return $message;
+        }
+    } else {
+        return $message;
+    }
+    $port = (string)($match[2] ?? '');
+    if ($port !== '' && ($port[0] === '0' || (int)$port > 65535)) {
+        return 'The database port must be a number from 1 to 65535, without leading zeros.';
+    }
+    return '';
+}
+
+/**
+ * Validate a database name typed into the installer. Returns a plain
+ * message, or '' when it is valid.
+ */
+function bms_database_name_input_error(string $name): string
+{
+    if (preg_match('/^[\p{L}\p{N}_$-]{1,64}$/uD', $name) !== 1) {
+        return 'The database name can contain only letters, numbers, underscores, hyphens, and dollar signs, and can be up to 64 characters long.';
+    }
+    return '';
+}
+
 function bms_db(): PDO
 {
     static $pdo = null;
@@ -108,13 +173,10 @@ function bms_db(): PDO
         throw new RuntimeException('Bonumark Stream is not connected to a database yet. Run the installer.');
     }
 
-    $host = (string)($db['host'] ?? 'localhost');
-    $name = (string)($db['name'] ?? '');
     $user = (string)($db['user'] ?? '');
     $pass = (string)($db['password'] ?? '');
-    $charset = (string)($db['charset'] ?? 'utf8mb4');
 
-    $dsn = "mysql:host={$host};dbname={$name};charset={$charset}";
+    $dsn = bms_db_dsn($db);
     $pdo = new PDO($dsn, $user, $pass, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -134,13 +196,12 @@ function bms_db_test_connection(array $db): array
     $name = (string)($db['name'] ?? '');
     $user = (string)($db['user'] ?? '');
     $pass = (string)($db['password'] ?? '');
-    $charset = (string)($db['charset'] ?? 'utf8mb4');
 
     if ($name === '' || $user === '' || $host === '') {
         throw new RuntimeException('Database host, name, and username are required.');
     }
 
-    $dsn = "mysql:host={$host};dbname={$name};charset={$charset}";
+    $dsn = bms_db_dsn($db);
     $pdo = new PDO($dsn, $user, $pass, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,

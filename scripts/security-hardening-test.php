@@ -808,6 +808,86 @@ bms_sec_section('L2', static function (): void {
     bms_sec_check('L2', 'Admin Mail no longer has the unreachable stored Sendmail path notice', !function_exists('bms_mail_legacy_sendmail_setting') && !str_contains(bms_sec_file('admin/mail.php'), 'An earlier version saved'));
 });
 
+// ---------------------------------------------------------------------------
+// DSN: the database host and name cannot add PDO DSN parameters.
+// ---------------------------------------------------------------------------
+bms_sec_section('DSN', static function (): void {
+    require_once dirname(__DIR__) . '/_bonumark_stream/app/database.php';
+    $ready = function_exists('bms_db_dsn') && function_exists('bms_database_host_input_error') && function_exists('bms_database_name_input_error');
+    bms_sec_check('DSN', 'One DSN builder and installer validators exist', $ready);
+    if (!$ready) {
+        return;
+    }
+    $dsn = static fn(string $host, string $name = 'bonumark', string $charset = 'utf8mb4'): string => bms_db_dsn(['host' => $host, 'name' => $name, 'charset' => $charset]);
+    $refused = static function (callable $callback, string $needle = ''): bool {
+        try {
+            $callback();
+        } catch (RuntimeException $e) {
+            return $needle === '' || str_contains($e->getMessage(), $needle);
+        }
+        return false;
+    };
+    // Existing configurations keep the exact DSN they produced before.
+    foreach (['localhost', '127.0.0.1', 'db.example.com', '127.0.0.1:3307', 'db.example.com:3307', '[::1]:3307', '::1', 'mysql_db'] as $host) {
+        bms_sec_check('DSN', 'config.php host ' . $host . ' keeps its DSN', $dsn($host) === 'mysql:host=' . $host . ';dbname=bonumark;charset=utf8mb4');
+    }
+    bms_sec_check('DSN', 'config.php host with ;port= is refused with a clear message', $refused(static fn() => $dsn('127.0.0.1;port=3307'), 'write it as host:port'));
+    bms_sec_check('DSN', 'config.php host with ;unix_socket= is refused', $refused(static fn() => $dsn('localhost;unix_socket=/tmp/mysql.sock'), 'semicolon'));
+    bms_sec_check('DSN', 'config.php database name with ;port= is refused', $refused(static fn() => $dsn('localhost', 'bonumark;port=3307'), 'database name'));
+    bms_sec_check('DSN', 'config.php charset with a semicolon is refused', $refused(static fn() => $dsn('localhost', 'bonumark', 'utf8mb4;port=1'), 'charset'));
+
+    $accepted = ['localhost', 'db.example.com', 'mysql-server.internal', 'mysql_db', 'db1', '127.0.0.1', '127.0.0.1:3307', 'db.example.com:65535', '[::1]', '[::1]:3307', '[2001:db8::5]:3306', '[::ffff:192.0.2.1]'];
+    foreach ($accepted as $host) {
+        bms_sec_check('DSN', 'Installer accepts host ' . $host, bms_database_host_input_error($host) === '');
+    }
+    $rejected = ['127.0.0.1;port=3307', 'localhost;unix_socket=/tmp/mysql.sock', '127.0.0.1:3307;dbname=other', '::1', '[::1', '[zz::1]:3306', '[fe80::1%eth0]',
+        'db.example.com:0', 'db.example.com:65536', 'db.example.com:03306', ':3306', 'db.example.com:', '999.1.1.1', '1.2.3', 'a..b', '-db.example.com', 'db-.example.com',
+        'db example.com', 'user@db.example.com', 'db.example.com/x', 'localhost:/tmp/mysql.sock', 'db.example.com.', "localhost\n", ''];
+    foreach ($rejected as $host) {
+        bms_sec_check('DSN', 'Installer refuses host ' . json_encode($host), bms_database_host_input_error($host) !== '');
+    }
+    bms_sec_check('DSN', 'An out-of-range port gets the port message', str_contains(bms_database_host_input_error('db.example.com:70000'), 'from 1 to 65535'));
+    foreach (['bonumark_ci', 'cpaneluser_blog', 'my-blog', 'db$1', 'données', str_repeat('a', 64)] as $name) {
+        bms_sec_check('DSN', 'Installer accepts database name ' . $name, bms_database_name_input_error($name) === '');
+    }
+    foreach (['bonumark;port=3307', 'bonumark;unix_socket=/tmp/x', 'my blog', 'my.blog', 'my/blog', "blog\0", '', str_repeat('a', 65)] as $name) {
+        bms_sec_check('DSN', 'Installer refuses database name ' . json_encode($name), bms_database_name_input_error($name) !== '');
+    }
+    $installer = bms_sec_file('install.php');
+    bms_sec_check('DSN', 'The installer validates host and name before it connects', strpos($installer, 'bms_database_host_input_error(') !== false
+        && strpos($installer, 'bms_database_host_input_error(') < strpos($installer, 'bms_db_test_connection($db)'));
+    bms_sec_check('DSN', 'No code builds a MySQL DSN by hand outside bms_db_dsn()', substr_count(bms_sec_file('_bonumark_stream/app/database.php') . $installer, 'mysql:host=') === 1);
+});
+
+// ---------------------------------------------------------------------------
+// #66: before installation, URLs stay inside the folder the request runs from.
+// ---------------------------------------------------------------------------
+bms_sec_section('#66', static function () use ($root): void {
+    $ready = function_exists('bms_request_base_path') && function_exists('bms_base_path_for_script');
+    bms_sec_check('#66', 'The request folder helpers exist', $ready);
+    if (!$ready) {
+        return;
+    }
+    $cases = [
+        ['/install.php', 'install.php', ''],
+        ['/index.php', 'index.php', ''],
+        ['/admin/login.php', 'admin/login.php', ''],
+        ['/blog/install.php', 'install.php', '/blog'],
+        ['/blog/index.php', 'index.php', '/blog'],
+        ['/blog/admin/login.php', 'admin/login.php', '/blog'],
+        ['/sites/my-blog/admin/index.php', 'admin/index.php', '/sites/my-blog'],
+        ['/BLOG/Admin/Login.php', 'admin/login.php', '/BLOG'],
+    ];
+    foreach ($cases as [$scriptName, $relativeFile, $expected]) {
+        $actual = bms_base_path_for_script($scriptName, $root . '/' . $relativeFile, $root);
+        bms_sec_check('#66', $scriptName . ' runs in folder "' . $expected . '"', $actual === $expected);
+    }
+    bms_sec_check('#66', 'A script outside the application folder falls back to its own folder', bms_base_path_for_script('/other/tool.php', '/nonexistent/tool.php', $root) === '/other');
+    bms_sec_check('#66', 'Command-line runs report no folder', bms_request_base_path() === '');
+    $functions = bms_sec_file('_bonumark_stream/app/functions.php');
+    bms_sec_check('#66', 'Before installation the base path comes from the request', preg_match('/function bms_base_path\(\): string\s*\{[^}]*bms_is_installed\(\) \? \'\' : bms_request_base_path\(\)/s', $functions) === 1);
+});
+
 bms_sec_section('#51', static function (): void {
     $upgrade = bms_sec_file('admin/upgrade.php');
     bms_sec_check('#51', 'Upgrade completion says Software backup created', str_contains($upgrade, 'Software backup created'));
