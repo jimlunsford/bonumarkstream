@@ -430,7 +430,10 @@ bms_admin_header('Import', [
         </div>
         <?php if ($federationLive): ?>
           <div class="import-federation-option">
-            <label class="system-checkbox"><input type="checkbox" name="federate" value="1" aria-describedby="import-federate-help"<?= $federateChecked ? ' checked' : '' ?>><span>Send imported posts to your fediverse followers</span></label>
+            <label class="settings-field checkbox-field">
+              <input type="checkbox" name="federate" value="1" aria-describedby="import-federate-help"<?= $federateChecked ? ' checked' : '' ?>>
+              <span>Send imported posts to your fediverse followers</span>
+            </label>
             <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers. The imported posts stay on this site, even when you later publish, edit, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines. Imported drafts and scheduled posts are sent when they are published. Pages are never sent.</p>
           </div>
         <?php endif; ?>
