@@ -8,7 +8,9 @@
  * dot-directory and WebFinger rules, and the related public fixes. Also the
  * SMTP password encryption, upgrade recovery bound to its package, the
  * current-password check for your own Admin reset, and the uniform public
- * sign-in failure.
+ * sign-in failure. Also the repository-only boundary in a repository tree and
+ * in a release package, the upgrade finish step that installs media/.htaccess
+ * and removes repository files, and the addresses System Check probes.
  *
  * Every check is reported, so a run against an older tree shows exactly which
  * protections are missing. Theme installation and config-dependent checks run
