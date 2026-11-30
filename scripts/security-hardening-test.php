@@ -8,7 +8,9 @@
  * dot-directory and WebFinger rules, and the related public fixes. Also the
  * SMTP password encryption, upgrade recovery bound to its package, the
  * current-password check for your own Admin reset, and the uniform public
- * sign-in failure.
+ * sign-in failure. Also the repository-only boundary in a repository tree and
+ * in a release package, the upgrade finish step that installs media/.htaccess
+ * and removes repository files, and the addresses System Check probes.
  *
  * Every check is reported, so a run against an older tree shows exactly which
  * protections are missing. Theme installation and config-dependent checks run
@@ -72,6 +74,37 @@ function bms_sec_file(string $relative): string
     global $root;
     $path = $root . '/' . $relative;
     return is_file($path) ? (string)file_get_contents($path) : '';
+}
+
+/** Repository-only paths. A trailing slash marks a directory. */
+function bms_sec_repository_only_paths(): array
+{
+    return ['.gitattributes', '.github/', 'CLAUDE.md', 'docs/development/'];
+}
+
+/**
+ * Check one tree's repository-only boundary, as label => passed.
+ *
+ * A repository tree carries .gitattributes, which must export-ignore every
+ * repository-only path. A release package built with git archive leaves out
+ * .gitattributes itself, so there every repository-only path must be absent.
+ * A repository tree that lost .gitattributes still has the other paths, so it
+ * fails the package checks.
+ */
+function bms_sec_repository_only_boundary(string $tree): array
+{
+    $checks = [];
+    if (is_file($tree . '/.gitattributes')) {
+        $attributes = (string)file_get_contents($tree . '/.gitattributes');
+        foreach (bms_sec_repository_only_paths() as $path) {
+            $checks['/' . $path . ' is export-ignored from release ZIPs'] = preg_match('#^' . preg_quote('/' . $path, '#') . '\s+export-ignore\s*$#m', $attributes) === 1;
+        }
+        return $checks;
+    }
+    foreach (bms_sec_repository_only_paths() as $path) {
+        $checks['Release package leaves out /' . $path] = !file_exists($tree . '/' . rtrim($path, '/')) && !is_link($tree . '/' . rtrim($path, '/'));
+    }
+    return $checks;
 }
 
 function bms_sec_temp_dir(string $label): string
@@ -371,6 +404,14 @@ function bms_sec_child(string $tree, string $check): void
             bms_upgrade_write_recovery_marker(['status' => 'recovery_required', 'from_version' => '9.9.8', 'to_version' => '9.9.9', 'backup_path' => 'backup', 'package_sha256' => $digest]);
             $report['written'] = (string)(json_decode((string)file_get_contents($marker), true)['package_sha256'] ?? '') === $digest;
             bms_clear_upgrade_recovery_state();
+        } elseif ($check === 'finish-site-files') {
+            // The upgraded code finishes the site files after an upgrade.
+            require_once $tree . '/_bonumark_stream/app/upgrader.php';
+            $backup = is_file($tree . '/backup-root.txt') ? trim((string)file_get_contents($tree . '/backup-root.txt')) : '';
+            $result = bms_upgrade_finish_site_files($backup);
+            $report['result'] = $result;
+            $report['notices'] = bms_upgrade_finish_site_files_notices($result);
+            $report['state_after'] = bms_upgrade_media_rules_state()['status'];
         } else {
             $report['error'] = 'unknown check';
         }
@@ -659,7 +700,7 @@ bms_sec_section('L2', static function (): void {
 });
 
 // ---------------------------------------------------------------------------
-// L3: PHP never runs from media/, and upgrades install media/.htaccess.
+// L3: PHP never runs from media/; the post-upgrade step installs media/.htaccess.
 // ---------------------------------------------------------------------------
 bms_sec_section('L3', static function () use ($root): void {
     $rules = bms_sec_file('media/.htaccess');
@@ -688,10 +729,337 @@ bms_sec_section('L3', static function () use ($root): void {
             ['path' => 'media/.htaccess', 'sha256' => str_repeat('c', 64)],
         ]]));
         $items = bms_upgrade_software_items($package);
-        bms_sec_check('L3', 'Upgrades install media/.htaccess', in_array('media/.htaccess', $items, true));
-        bms_sec_check('L3', 'Upgrades never replace the media folder itself', !in_array('media', $items, true) && !in_array('media/.gitkeep', $items, true));
+        bms_sec_check('L3', 'The upgrade file copy never writes inside media/', $items !== [] && !array_filter($items, static fn(string $item): bool => $item === 'media' || str_starts_with($item, 'media/')));
+        bms_sec_check('L3', 'The upgrade file copy still installs other package files', in_array('index.php', $items, true));
     } finally {
         bms_sec_remove_tree($package);
+    }
+
+    // The post-upgrade step installs media/.htaccess, so the media folder
+    // never decides whether software upgrades are available.
+    $mediaOnly = bms_automatic_upgrade_capability(['media/.htaccess']);
+    bms_sec_check('L3', 'Upgrade write access never depends on media/.htaccess', (int)($mediaOnly['checked'] ?? -1) === 0 && !empty($mediaOnly['available']));
+    $withSoftware = bms_automatic_upgrade_capability(['index.php', 'media/.htaccess']);
+    bms_sec_check('L3', 'Upgrade write access still checks the other package files', (int)($withSoftware['checked'] ?? -1) === 1);
+
+    // Upgraders before media/.htaccess existed skip media/ entirely, so the
+    // release carries a managed copy where every upgrader installs it.
+    $source = '_bonumark_stream/app/server-rules/media.htaccess';
+    bms_sec_check('L3', 'The release carries a managed copy of media/.htaccess under _bonumark_stream/app/', is_file($root . '/' . $source) && bms_package_managed_software_path($source));
+    bms_sec_check('L3', 'The managed copy is byte-identical to media/.htaccess', $rules !== '' && bms_sec_file($source) === $rules);
+});
+
+// ---------------------------------------------------------------------------
+// Upgrade finish: the upgraded code installs or repairs media/.htaccess and
+// removes CLAUDE.md and .gitattributes from the site root. Uploads are never
+// changed.
+// ---------------------------------------------------------------------------
+
+/** A disposable installed site for the upgrade finish step. */
+function bms_sec_finish_site(string $label, array $manifestExtra = []): string
+{
+    global $root;
+    $site = bms_sec_temp_dir('finish-' . $label);
+    bms_sec_copy_tree($root . '/_bonumark_stream/app', $site . '/_bonumark_stream/app');
+    copy($root . '/_bonumark_stream/VERSION', $site . '/_bonumark_stream/VERSION');
+    foreach (['_bonumark_stream/backups/upgrades', 'media/2026/11', 'media/_generated/2026/11', 'docs', '.github/workflows', 'assets/themes/custom'] as $directory) {
+        mkdir($site . '/' . $directory, 0755, true);
+    }
+    file_put_contents($site . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export(['base_url' => 'https://example.test', 'base_path' => ''], true) . ";\n");
+    // The installed release lists media/.htaccess and never the repository files.
+    $files = [['path' => 'index.php', 'sha256' => str_repeat('a', 64)], ['path' => 'media/.htaccess', 'sha256' => hash_file('sha256', $root . '/media/.htaccess')]];
+    foreach ($manifestExtra as $path => $sha256) {
+        $files[] = ['path' => $path, 'sha256' => $sha256];
+    }
+    file_put_contents($site . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => '99.0.0', 'files' => $files]));
+    // Uploaded media, including names an owner could upload or a tool could leave.
+    $uploads = [
+        'media/2026/11/photo.jpg' => random_bytes(4096),
+        'media/2026/11/clip.mp4' => random_bytes(2048),
+        'media/_generated/2026/11/photo-480w.jpg' => random_bytes(1024),
+        'media/.gitkeep' => '',
+        'media/CLAUDE.md' => "# Uploaded notes\n",
+        'media/.gitattributes' => "* text=auto\n",
+        'media/.htaccess.bak' => "# Owner's own copy\n",
+    ];
+    foreach ($uploads as $relative => $bytes) {
+        file_put_contents($site . '/' . $relative, $bytes);
+        touch($site . '/' . $relative, 1700000000);
+    }
+    // Repository files a fresh v0.8.4 or v0.8.5 install left in the site root,
+    // and look-alikes that must stay.
+    $keep = [
+        'docs/CLAUDE.md' => "# Docs\n", '_bonumark_stream/CLAUDE.md' => "# Private\n", 'assets/themes/custom/CLAUDE.md' => "# Theme\n",
+        'CLAUDE.md.bak' => "# Backup\n", 'claude.md' => "# Lowercase\n", '.github/workflows/compatibility.yml' => "name: CI\n", 'README.md' => "# Readme\n",
+    ];
+    foreach (['CLAUDE.md' => "# Contributor notes\n", '.gitattributes' => "/CLAUDE.md export-ignore\n"] + $keep as $relative => $bytes) {
+        file_put_contents($site . '/' . $relative, $bytes);
+    }
+    return $site;
+}
+
+/** SHA-256 and modification time of every file under media/ except .htaccess. */
+function bms_sec_media_snapshot(string $site): array
+{
+    $snapshot = [];
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($site . '/media', FilesystemIterator::SKIP_DOTS));
+    foreach ($iterator as $item) {
+        $relative = substr($item->getPathname(), strlen($site) + 1);
+        if ($relative !== 'media/.htaccess') {
+            clearstatcache(true, $item->getPathname());
+            $snapshot[$relative] = hash_file('sha256', $item->getPathname()) . ' ' . filemtime($item->getPathname());
+        }
+    }
+    ksort($snapshot);
+    return $snapshot;
+}
+
+/** The repository files that must stay, with their bytes. */
+function bms_sec_finish_kept(): array
+{
+    return ['docs/CLAUDE.md', '_bonumark_stream/CLAUDE.md', 'assets/themes/custom/CLAUDE.md', 'CLAUDE.md.bak', 'claude.md', '.github/workflows/compatibility.yml', 'README.md'];
+}
+
+bms_sec_section('Upgrade finish', static function () use ($root): void {
+    $expected = (string)file_get_contents($root . '/media/.htaccess');
+    $running = function_exists('posix_geteuid') ? posix_geteuid() : -1;
+
+    // An older upgrader left no media/.htaccess.
+    $site = bms_sec_finish_site('missing');
+    try {
+        $before = bms_sec_media_snapshot($site);
+        $report = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'Missing media/.htaccess is installed', ($report['result']['media_rules']['status'] ?? '') === 'installed' && ($report['state_after'] ?? '') === 'current');
+        bms_sec_check('Upgrade finish', 'The installed media/.htaccess is the release copy, byte for byte', (string)@file_get_contents($site . '/media/.htaccess') === $expected);
+        bms_sec_check('Upgrade finish', 'Every uploaded media file is byte-identical and keeps its modification time', bms_sec_media_snapshot($site) === $before);
+        bms_sec_check('Upgrade finish', 'No other file appears in media/', array_keys(bms_sec_media_snapshot($site)) === array_keys($before) && glob($site . '/media/.htaccess.*.tmp') === []);
+        bms_sec_check('Upgrade finish', 'Root CLAUDE.md and .gitattributes are removed', !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? []) === ['CLAUDE.md', '.gitattributes']);
+        $backup = (string)($report['result']['repository_only']['backup'] ?? '');
+        bms_sec_check('Upgrade finish', 'Removed files are kept in a private upgrade backup', $backup !== '' && str_starts_with($backup, realpath($site . '/_bonumark_stream/backups/upgrades') . '/') && (string)@file_get_contents($backup . '/_removed-software/CLAUDE.md') === "# Contributor notes\n" && is_file($backup . '/_removed-software/.gitattributes'));
+        $kept = true;
+        foreach (bms_sec_finish_kept() as $relative) {
+            $kept = $kept && is_file($site . '/' . $relative);
+        }
+        bms_sec_check('Upgrade finish', 'Look-alike paths stay: nested and differently named CLAUDE.md, .github/, README.md', $kept && is_file($site . '/media/CLAUDE.md') && is_file($site . '/media/.gitattributes'));
+        $messages = implode(' | ', array_map(static fn(array $notice): string => $notice['type'] . ': ' . $notice['message'], (array)($report['notices'] ?? [])));
+        bms_sec_check('Upgrade finish', 'The owner is told what was installed and removed', str_contains($messages, 'success: Installed media/.htaccess from this release.') && str_contains($messages, 'info: Removed CLAUDE.md and .gitattributes from the site root.'));
+
+        // A second run changes nothing.
+        $backups = glob($site . '/_bonumark_stream/backups/upgrades/*') ?: [];
+        $again = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'A second run finds media/.htaccess current and removes nothing', ($again['result']['media_rules']['status'] ?? '') === 'current' && ($again['result']['repository_only']['removed'] ?? null) === [] && ($again['notices'] ?? null) === []);
+        bms_sec_check('Upgrade finish', 'A second run creates no backup folder', (glob($site . '/_bonumark_stream/backups/upgrades/*') ?: []) === $backups);
+
+        // A changed file is repaired; the owner's version goes to the backup.
+        file_put_contents($site . '/media/.htaccess', $expected . "# Owner change\n");
+        $before = bms_sec_media_snapshot($site);
+        mkdir($site . '/_bonumark_stream/backups/upgrades/20990101-000000', 0755);
+        file_put_contents($site . '/backup-root.txt', $site . '/_bonumark_stream/backups/upgrades/20990101-000000');
+        $repaired = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'A changed media/.htaccess is replaced with the release copy', ($repaired['result']['media_rules']['status'] ?? '') === 'repaired' && (string)file_get_contents($site . '/media/.htaccess') === $expected);
+        bms_sec_check('Upgrade finish', 'The changed file is kept in the upgrade\'s own backup', (string)@file_get_contents($site . '/_bonumark_stream/backups/upgrades/20990101-000000/media/.htaccess') === $expected . "# Owner change\n");
+        bms_sec_check('Upgrade finish', 'Repair leaves uploaded media byte-identical', bms_sec_media_snapshot($site) === $before);
+
+        // A backup path outside the private backups folder is never written.
+        file_put_contents($site . '/media/.htaccess', "# Changed again\n");
+        file_put_contents($site . '/backup-root.txt', $site . '/media');
+        $outside = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'A backup path outside the private backups folder is not used', ($outside['result']['media_rules']['status'] ?? '') === 'repaired' && !is_file($site . '/media/media/.htaccess') && str_starts_with((string)($outside['result']['media_rules']['backup'] ?? ''), realpath($site . '/_bonumark_stream/backups/upgrades') . '/'));
+    } finally {
+        bms_sec_remove_tree($site);
+    }
+
+    // Only regular files at the exact paths, only when the release no longer
+    // lists them, and never in a Git checkout.
+    $site = bms_sec_finish_site('kept', ['CLAUDE.md' => hash('sha256', "# Contributor notes\n")]);
+    try {
+        unlink($site . '/.gitattributes');
+        mkdir($site . '/.gitattributes', 0755);
+        $report = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'A CLAUDE.md the installed release still lists stays', is_file($site . '/CLAUDE.md'));
+        bms_sec_check('Upgrade finish', 'A directory named .gitattributes stays', is_dir($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? null) === []);
+    } finally {
+        bms_sec_remove_tree($site);
+    }
+    $site = bms_sec_finish_site('symlink');
+    try {
+        unlink($site . '/CLAUDE.md');
+        symlink($site . '/README.md', $site . '/CLAUDE.md');
+        mkdir($site . '/.git', 0755);
+        $report = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'A Git checkout keeps its repository files', is_link($site . '/CLAUDE.md') && is_file($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? null) === []);
+        rmdir($site . '/.git');
+        $report = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'A symbolic link named CLAUDE.md is never followed or removed', is_link($site . '/CLAUDE.md') && (string)file_get_contents($site . '/README.md') === "# Readme\n" && ($report['result']['repository_only']['removed'] ?? null) === ['.gitattributes']);
+    } finally {
+        bms_sec_remove_tree($site);
+    }
+
+    // A managed copy that does not match the release manifest is not installed.
+    $site = bms_sec_finish_site('mismatch');
+    try {
+        file_put_contents($site . '/_bonumark_stream/app/server-rules/media.htaccess', "# Not the release copy\n");
+        $report = bms_sec_run_child($site, 'finish-site-files');
+        bms_sec_check('Upgrade finish', 'A managed copy that differs from the release manifest is not installed', ($report['result']['media_rules']['status'] ?? '') === 'unavailable' && !file_exists($site . '/media/.htaccess'));
+        bms_sec_check('Upgrade finish', 'The owner is told to copy media/.htaccess from the ZIP', str_contains((string)json_encode($report['notices'] ?? [], JSON_UNESCAPED_SLASHES), 'Copy media/.htaccess from the release ZIP'));
+    } finally {
+        bms_sec_remove_tree($site);
+    }
+
+    // A media folder the upgrading account cannot write is reported, not changed.
+    if ($running === 0) {
+        fwrite(STDOUT, "NOTE [Upgrade finish] Running as root, which can write any folder; the unwritable media folder check runs only as another user.\n");
+        return;
+    }
+    $site = bms_sec_finish_site('unwritable');
+    try {
+        $before = bms_sec_media_snapshot($site);
+        chmod($site . '/media', 0555);
+        $report = bms_sec_run_child($site, 'finish-site-files');
+        chmod($site . '/media', 0755);
+        bms_sec_check('Upgrade finish', 'An unwritable media folder is reported', ($report['result']['media_rules']['status'] ?? '') === 'not_writable' && !file_exists($site . '/media/.htaccess'));
+        bms_sec_check('Upgrade finish', 'The report says the folder is not writable and how to finish by hand', str_contains((string)json_encode($report['notices'] ?? [], JSON_UNESCAPED_SLASHES), 'cannot write to the media folder. Uploaded media was not changed. Copy media/.htaccess from the release ZIP'));
+        bms_sec_check('Upgrade finish', 'An unwritable media folder leaves uploads byte-identical', bms_sec_media_snapshot($site) === $before);
+        bms_sec_check('Upgrade finish', 'Repository files are still removed when media/ is unwritable', !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes'));
+    } finally {
+        @chmod($site . '/media', 0755);
+        bms_sec_remove_tree($site);
+    }
+});
+
+// ---------------------------------------------------------------------------
+// System Check: the private-folder probe requests the site's own folder, the
+// Public URL mode probe does not repeat a subfolder, and media/.htaccess is
+// reported.
+// ---------------------------------------------------------------------------
+/** Start a PHP built-in server and wait for it. */
+function bms_sec_start_server(array $arguments, string $log)
+{
+    $listener = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
+    if ($listener === false) {
+        throw new RuntimeException('Cannot reserve a loopback port: ' . $errorMessage);
+    }
+    $address = (string)stream_socket_get_name($listener, false);
+    fclose($listener);
+    $process = proc_open(array_merge([PHP_BINARY, '-d', 'opcache.enable=0', '-S', $address], $arguments), [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start a loopback server.');
+    }
+    fclose($pipes[0]);
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        $socket = @stream_socket_client('tcp://' . $address, $errorCode, $errorMessage, 0.1);
+        if ($socket !== false) {
+            fclose($socket);
+            return [$process, $address];
+        }
+        usleep(100000);
+    }
+    proc_terminate($process);
+    proc_close($process);
+    throw new RuntimeException('A loopback server did not start.');
+}
+
+bms_sec_section('System Check', static function () use ($root): void {
+    $fixtures = bms_sec_temp_dir('system-check');
+    $servers = [];
+    try {
+        $version = trim((string)file_get_contents($root . '/_bonumark_stream/VERSION'));
+        $rules = (string)file_get_contents($root . '/media/.htaccess');
+
+        // The probed web server: records each request and answers only the
+        // installed folder's private VERSION file and its status route.
+        file_put_contents($fixtures . '/probed.php', '<?php
+$uri = (string)$_SERVER["REQUEST_URI"];
+file_put_contents(' . var_export($fixtures . '/requests.log', true) . ', $uri . "\n", FILE_APPEND | LOCK_EX);
+$mode = json_decode((string)file_get_contents(' . var_export($fixtures . '/mode.json', true) . '), true);
+if ($uri === $mode["folder"] . "/_bonumark_stream/VERSION") {
+    if ($mode["private"] === "exposed") { header("Content-Type: text/plain"); echo ' . var_export($version . "\n", true) . '; } else { http_response_code(403); }
+    return true;
+}
+if ($uri === $mode["folder"] . "/api/v1/status") { header("Content-Type: application/json"); echo "{\"ok\":true,\"api\":\"bonumark-stream\",\"authenticated\":false}"; return true; }
+http_response_code(404);
+return true;
+');
+        file_put_contents($fixtures . '/mode.json', '{"folder":"","private":"protected"}');
+        [$servers[], $probed] = bms_sec_start_server([$fixtures . '/probed.php'], $fixtures . '/probed.log');
+
+        // Two installed sites, at the web root and in /blog, each answering
+        // System Check and the installer's probe as a real web request.
+        $harness = '<?php
+require __DIR__ . "/../_bonumark_stream/app/functions.php";
+$_SERVER["SERVER_SOFTWARE"] = (string)($_GET["software"] ?? "Apache/2.4");
+$rows = [];
+foreach (bms_security_status() as $row) { $rows[(string)$row["label"]] = ["status" => (string)$row["status"], "message" => (string)$row["message"]]; }
+header("Content-Type: application/json");
+echo json_encode(["rows" => $rows]);
+';
+        $installer = '<?php
+require __DIR__ . "/_bonumark_stream/app/functions.php";
+header("Content-Type: application/json");
+echo json_encode(["installer_base_url" => bms_install_base_url_from_request(), "request_site_url" => function_exists("bms_request_site_url") ? bms_request_site_url() : "", "probe" => bms_probe_private_folder_exposure()]);
+';
+        foreach (['' => $fixtures . '/www', '/blog' => $fixtures . '/www/blog'] as $folder => $site) {
+            bms_sec_copy_tree($root . '/_bonumark_stream/app', $site . '/_bonumark_stream/app');
+            copy($root . '/_bonumark_stream/VERSION', $site . '/_bonumark_stream/VERSION');
+            mkdir($site . '/admin', 0755, true);
+            mkdir($site . '/media', 0755, true);
+            file_put_contents($site . '/admin/system-check.php', $harness);
+            file_put_contents($site . '/install.php', $installer);
+            file_put_contents($site . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => $version, 'files' => [['path' => 'media/.htaccess', 'sha256' => hash('sha256', $rules)]]]));
+            file_put_contents($site . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export(['base_url' => 'http://' . $probed . $folder, 'base_path' => $folder], true) . ";\n");
+        }
+        [$servers[], $sites] = bms_sec_start_server(['-t', $fixtures . '/www'], $fixtures . '/sites.log');
+
+        // Request a site script with the probed server as the Host, as a
+        // browser on that host would, and record what the probes requested.
+        $request = static function (string $folder, string $private, string $path) use ($fixtures, $sites, $probed): array {
+            file_put_contents($fixtures . '/mode.json', (string)json_encode(['folder' => $folder, 'private' => $private]));
+            file_put_contents($fixtures . '/requests.log', '');
+            $body = @file_get_contents('http://' . $sites . $folder . $path, false, stream_context_create(['http' => ['header' => "Host: " . $probed . "\r\nConnection: close", 'timeout' => 30, 'ignore_errors' => true]]));
+            $report = json_decode((string)$body, true);
+            if (!is_array($report)) {
+                bms_sec_check('System Check', 'The site answers ' . $folder . $path . ' (' . substr(trim(strip_tags((string)$body)), 0, 200) . ')', false);
+                $report = [];
+            }
+            $report['requests'] = array_values(array_filter(explode("\n", (string)file_get_contents($fixtures . '/requests.log'))));
+            return $report;
+        };
+
+        foreach (['' => 'a root install', '/blog' => 'a /blog install'] as $folder => $install) {
+            $exposed = $request($folder, 'exposed', '/admin/system-check.php');
+            bms_sec_check('System Check', 'Private folder probe requests ' . $folder . '/_bonumark_stream/VERSION in ' . $install, in_array($folder . '/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true) && !in_array($folder . '/admin/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true));
+            bms_sec_check('System Check', 'A readable private folder fails System Check in ' . $install, ($exposed['rows']['Private folder exposure']['status'] ?? '') === 'fail');
+            bms_sec_check('System Check', 'Public URL mode requests ' . $folder . '/api/v1/status in ' . $install, in_array($folder . '/api/v1/status', $exposed['requests'] ?? [], true) && ($folder === '' || !in_array($folder . $folder . '/api/v1/status', $exposed['requests'] ?? [], true)));
+            bms_sec_check('System Check', 'Public URL mode passes when the route answers in ' . $install, ($exposed['rows']['Public URL mode']['status'] ?? '') === 'pass');
+            $protected = $request($folder, 'protected', '/admin/system-check.php');
+            bms_sec_check('System Check', 'A protected private folder passes System Check in ' . $install, ($protected['rows']['Private folder exposure']['status'] ?? '') === 'pass' && str_contains((string)($protected['rows']['Private folder exposure']['message'] ?? ''), 'HTTP 403'));
+            $setup = $request($folder, 'exposed', '/install.php');
+            bms_sec_check('System Check', 'Admin and the installer probe the same private URL in ' . $install, ($setup['installer_base_url'] ?? '') === 'http://' . $probed . $folder && ($setup['request_site_url'] ?? '') === 'http://' . $probed . $folder && ($setup['requests'] ?? []) === [$folder . '/_bonumark_stream/VERSION'] && ($setup['probe']['status'] ?? '') === 'exposed');
+        }
+
+        // media/.htaccess compared with the release copy.
+        $states = [
+            'missing' => [null, 'Apache/2.4', 'fail', 'media/.htaccess is missing.'],
+            'modified' => [$rules . "# Changed\n", 'Apache/2.4', 'fail', 'media/.htaccess differs from this release\'s copy.'],
+            'current' => [$rules, 'Apache/2.4', 'pass', 'media/.htaccess matches this release.'],
+            'missing on Nginx' => [null, 'nginx/1.24', 'warn', 'media/.htaccess is missing. Nginx does not read it'],
+        ];
+        foreach ($states as $state => [$bytes, $software, $status, $message]) {
+            @unlink($fixtures . '/www/media/.htaccess');
+            if ($bytes !== null) {
+                file_put_contents($fixtures . '/www/media/.htaccess', $bytes);
+            }
+            $row = $request('', 'protected', '/admin/system-check.php?software=' . rawurlencode($software))['rows']['Media folder rules'] ?? [];
+            bms_sec_check('System Check', 'Media folder rules reports ' . $state . ' media/.htaccess as ' . $status, ($row['status'] ?? '') === $status && str_starts_with((string)($row['message'] ?? ''), $message));
+        }
+    } finally {
+        foreach ($servers as $server) {
+            if (is_resource($server)) {
+                proc_terminate($server);
+                proc_close($server);
+            }
+        }
+        bms_sec_remove_tree($fixtures);
     }
 });
 
@@ -706,9 +1074,42 @@ bms_sec_section('#54', static function (): void {
     $authenticated = bms_api_status_payload(['id' => 7, 'token_name' => 'Fixture', 'scopes_json' => '["status:read"]', 'expires_at' => '']);
     bms_sec_check('#54', 'Authenticated status still reports the version and API settings', ($authenticated['version'] ?? '') === bms_version() && array_key_exists('remote_posting_enabled', $authenticated) && ($authenticated['authenticated'] ?? false) === true);
 
-    $attributes = bms_sec_file('.gitattributes');
-    foreach (['/.gitattributes', '/.github/', '/CLAUDE.md', '/docs/development/'] as $path) {
-        bms_sec_check('#54', $path . ' is export-ignored from release ZIPs', preg_match('#^' . preg_quote($path, '#') . '\s+export-ignore\s*$#m', $attributes) === 1);
+    // This tree: a repository tree or an extracted release package.
+    global $root;
+    $boundary = bms_sec_repository_only_boundary($root);
+    bms_sec_check('#54', 'This tree is checked as a ' . (is_file($root . '/.gitattributes') ? 'repository tree' : 'release package'), count($boundary) === count(bms_sec_repository_only_paths()));
+    foreach ($boundary as $label => $passed) {
+        bms_sec_check('#54', $label, $passed);
+    }
+
+    // The same check on disposable trees, so both branches stay tested
+    // whichever kind of tree this run is in.
+    $fixtures = bms_sec_temp_dir('repository-only');
+    try {
+        $tree = static function (string $name, array $files) use ($fixtures): string {
+            $path = $fixtures . '/' . $name;
+            foreach ($files as $relative => $bytes) {
+                if (!is_dir(dirname($path . '/' . $relative))) {
+                    mkdir(dirname($path . '/' . $relative), 0700, true);
+                }
+                file_put_contents($path . '/' . $relative, $bytes);
+            }
+            return $path;
+        };
+        $attributes = "/.gitattributes export-ignore\n/.github/ export-ignore\n/CLAUDE.md export-ignore\n/docs/development/ export-ignore\n";
+        $repositoryOnly = ['.github/workflows/compatibility.yml' => "name: CI\n", 'CLAUDE.md' => "# Notes\n", 'docs/development/notes.md' => "# Notes\n"];
+        $package = ['VERSION' => "0.0.0\n", 'README.md' => "# Bonumark Stream\n", 'docs/INSTALL.md' => "# Install\n"];
+        $passes = static fn(array $checks): bool => $checks !== [] && !in_array(false, $checks, true);
+
+        bms_sec_check('#54', 'A repository tree with every export-ignore line passes', $passes(bms_sec_repository_only_boundary($tree('repository', $package + $repositoryOnly + ['.gitattributes' => $attributes]))));
+        bms_sec_check('#54', 'An extracted release package without the repository-only paths passes', $passes(bms_sec_repository_only_boundary($tree('package', $package))));
+        bms_sec_check('#54', 'A repository tree that lost .gitattributes fails', !$passes(bms_sec_repository_only_boundary($tree('repository-without-attributes', $package + $repositoryOnly))));
+        bms_sec_check('#54', 'A repository tree missing one export-ignore line fails', !$passes(bms_sec_repository_only_boundary($tree('repository-missing-line', $package + $repositoryOnly + ['.gitattributes' => str_replace("/CLAUDE.md export-ignore\n", '', $attributes)]))));
+        foreach ($repositoryOnly as $relative => $bytes) {
+            bms_sec_check('#54', 'A release package that still contains ' . $relative . ' fails', !$passes(bms_sec_repository_only_boundary($tree('package-with-' . md5($relative), $package + [$relative => $bytes]))));
+        }
+    } finally {
+        bms_sec_remove_tree($fixtures);
     }
 });
 

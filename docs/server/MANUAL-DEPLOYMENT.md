@@ -74,7 +74,7 @@ Do **not** add `--delete` at the site root. A blind delete can remove custom the
 
 The repository-only `.github/` directory is not required on a deployed web root and is excluded in the shell examples above. Release packages already leave out the repository-only `.github/`, `CLAUDE.md`, `docs/development/`, and `.gitattributes` paths; the `.github/` exclusion remains for older packages.
 
-The examples exclude `media/` so the overlay never changes uploads or the media folder's own ownership and permissions. The one package-managed file in that folder is `media/.htaccess`, which stops Apache and LiteSpeed from running PHP there and adds the passive-file security headers. Copy it on its own after the overlay:
+The examples exclude `media/` so the overlay never changes uploads or the media folder's own ownership and permissions. The one package-managed file in that folder is `media/.htaccess`, which stops Apache and LiteSpeed from running PHP there and adds the passive-file security headers. The migration helper installs it from the release when you finish the deployment below, and writes nothing else in `media/`. If the account that runs the helper cannot write to `media/`, the helper says so; copy the file on its own instead:
 
 ```sh
 cp /path/to/extracted/bonumark-stream-vX.Y.Z/media/.htaccess /path/to/live/site/media/.htaccess
@@ -92,13 +92,13 @@ After replacing application files, check the installed migration state **before*
 php scripts/run-migrations.php --check
 ```
 
-If the result reports zero pending migrations, continue to the deployment check. If migrations are pending, confirm the external database backup exists, then run them as the application owner using the version you recorded before the overlay:
+If migrations are pending, confirm the external database backup exists. Then finish the deployment as the application owner, using the version you recorded before the overlay, whether or not migrations are pending:
 
 ```sh
 php scripts/run-migrations.php --run --confirm-backup --from-version="$CURRENT_VERSION"
 ```
 
-The helper uses Bonumark's migration ledger and migration lock, writes forward-only recovery state before the migration phase, records successful manual upgrade history, and never changes application files or elevates operating-system privileges. MySQL/MariaDB DDL can auto-commit, so if a migration run stops after DDL begins, **do not restore older application files over the possibly migrated database**. Fix the cause and rerun the same installed target release.
+The helper uses Bonumark's migration ledger and migration lock, writes forward-only recovery state before the migration phase, records successful manual upgrade history, and never replaces application files or elevates operating-system privileges. When it completes, it installs or repairs `media/.htaccess` and removes a root `CLAUDE.md` or `.gitattributes`, which release packages no longer include, keeping a copy of each changed or removed file in the private upgrade backup. MySQL/MariaDB DDL can auto-commit, so if a migration run stops after DDL begins, **do not restore older application files over the possibly migrated database**. Fix the cause and rerun the same installed target release.
 
 ## SFTP or hosting control panel
 

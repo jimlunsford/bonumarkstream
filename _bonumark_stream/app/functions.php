@@ -675,7 +675,10 @@ function bms_automatic_upgrade_capability(?array $relativePaths = null): array
     $paths = [];
     foreach ($relativePaths as $relative) {
         $relative = str_replace('\\', '/', ltrim(trim((string)$relative), '/'));
-        if ($relative !== '' && bms_package_managed_software_path($relative)) {
+        // The upgrade's file copy never writes inside media/. The post-upgrade
+        // step installs media/.htaccess, or reports a media folder it cannot
+        // write, so that folder never makes software upgrades unavailable.
+        if ($relative !== '' && $relative !== 'media/.htaccess' && bms_package_managed_software_path($relative)) {
             $paths[$relative] = true;
         }
     }
@@ -2805,9 +2808,23 @@ function bms_readonly_http_probe(string $url): array
     return ['ok' => true, 'status' => $status, 'body' => is_string($body) ? $body : '', 'transport' => 'stream', 'error' => ''];
 }
 
+/**
+ * This site's URL for the current web request: the request's scheme and host
+ * plus the Bonumark folder, such as https://example.com/blog. It is the same
+ * from the installer and from Admin scripts, and needs no configuration.
+ * Command-line runs get ''.
+ */
+function bms_request_site_url(): string
+{
+    $origin = bms_request_origin();
+    return $origin !== '' ? $origin . bms_request_base_path() : '';
+}
+
 function bms_probe_private_folder_exposure(?string $baseUrl = null): array
 {
-    $baseUrl = $baseUrl !== null && trim($baseUrl) !== '' ? rtrim(trim($baseUrl), '/') : bms_install_base_url_from_request();
+    // Without a URL, probe this site's folder as the installer does, never
+    // the folder of the running script (Admin scripts run from /admin/).
+    $baseUrl = $baseUrl !== null && trim($baseUrl) !== '' ? rtrim(trim($baseUrl), '/') : bms_request_site_url();
     if ($baseUrl === '') {
         return ['status' => 'unknown', 'message' => 'Could not determine the site URL to test private folder exposure.'];
     }
@@ -2971,6 +2988,7 @@ function bms_security_status(): array
         'status' => $probe['status'] === 'protected' ? 'pass' : ($probe['status'] === 'exposed' ? 'fail' : 'warn'),
         'message' => $probe['message'],
     ];
+    $items[] = bms_media_rules_check_item((string)($webServer['family'] ?? 'unknown'));
 
     foreach (bms_runtime_directory_status() as $directory) {
         $writable = !empty($directory['writable']);
@@ -3068,6 +3086,36 @@ function bms_security_status(): array
 }
 
 /**
+ * System Check row for media/.htaccess, compared with the release's managed
+ * copy. Reports only; the upgraded code installs or repairs the file when an
+ * upgrade completes.
+ */
+function bms_media_rules_check_item(string $webServerFamily): array
+{
+    require_once __DIR__ . '/upgrader.php';
+    $label = 'Media folder rules';
+    $status = (string)(bms_upgrade_media_rules_state()['status'] ?? 'unavailable');
+    if ($status === 'current') {
+        return ['label' => $label, 'status' => 'pass', 'message' => $webServerFamily === 'nginx'
+            ? 'media/.htaccess matches this release. Nginx does not read it; the /media/ location in the shipped server block applies the same rules.'
+            : 'media/.htaccess matches this release. It stops Apache and LiteSpeed from running PHP in media/ and sends restrictive headers for uploaded files.'];
+    }
+    $repair = ' Copy media/.htaccess from the release ZIP into the site\'s media folder, or run php scripts/run-migrations.php --run as the application owner.';
+    if ($status === 'unavailable') {
+        return ['label' => $label, 'status' => 'warn', 'message' => 'media/.htaccess could not be checked because this release\'s copy of it is missing or does not match the release manifest.' . $repair];
+    }
+    $problem = match ($status) {
+        'missing' => 'media/.htaccess is missing.',
+        'modified' => 'media/.htaccess differs from this release\'s copy.',
+        default => 'media/.htaccess is not a regular file.',
+    };
+    if ($webServerFamily === 'nginx') {
+        return ['label' => $label, 'status' => 'warn', 'message' => $problem . ' Nginx does not read it and applies the same rules through the /media/ location in the shipped server block, but the file is part of the release.' . $repair];
+    }
+    return ['label' => $label, 'status' => 'fail', 'message' => $problem . ' On Apache and LiteSpeed it stops PHP from running in media/ and sends restrictive headers for uploaded files.' . $repair];
+}
+
+/**
  * Classify a read-only clean-route probe response.
  */
 function bms_public_url_probe_response(int $httpStatus, string $body): array
@@ -3123,7 +3171,9 @@ function bms_probe_public_url_mode(?string $baseUrl = null): array
         ];
     }
 
-    $url = $baseUrl . bms_url_path('api/v1/status');
+    // The configured base URL already ends with the site's folder, such as
+    // https://example.com/blog, so only the route is added.
+    $url = $baseUrl . '/api/v1/status';
     $response = bms_readonly_http_probe($url);
     if (empty($response['ok'])) {
         $error = trim((string)($response['error'] ?? ''));

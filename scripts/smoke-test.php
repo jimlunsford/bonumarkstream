@@ -375,7 +375,7 @@ if (!str_contains($databaseSource, 'function bms_pending_migration_names(')
 if (!str_contains($deploymentCheckSource, 'Pending database migrations:')
     || !str_contains($deploymentCheckSource, 'Obsolete package files: PASS')
     || !str_contains($deploymentCheckSource, 'bms_deployment_obsolete_package_files')
-    || !str_contains($deploymentCheckSource, 'if (!bms_package_managed_software_path($relative))')) {
+    || !str_contains($deploymentCheckSource, "if (\$relative !== 'media/.htaccess' && !bms_package_managed_software_path(\$relative))")) {
     bm_smoke_fail($failures, 'Installed-site deployment check does not cover pending migrations, obsolete package files, and the repository-only manifest boundary.');
 }
 if (!str_contains($manualDeployDocs, "--exclude='.github/'")
@@ -393,7 +393,8 @@ if (!str_contains($installerSource, "private_storage_verified")
 }
 if (!str_contains($functionsSource, 'function bms_public_url_probe_response(')
     || !str_contains($functionsSource, 'function bms_probe_public_url_mode(')
-    || !str_contains($functionsSource, "bms_url_path('api/v1/status')")
+    || !str_contains($functionsSource, "\$url = \$baseUrl . '/api/v1/status';")
+    || str_contains($functionsSource, "\$baseUrl . bms_url_path('api/v1/status')")
     || str_contains($functionsSource, "'message' => 'Stream permalink routing is active.'")) {
     bm_smoke_fail($failures, 'Public URL mode is not backed by a real read-only Bonumark clean-route probe.');
 }
@@ -459,6 +460,21 @@ if (!str_contains($compatibilityDocs, 'PHP 8.1')
     || !str_contains($compatibilityDocs, 'MySQL 8.0')
     || !str_contains($compatibilityDocs, 'MariaDB 10.6')) {
     bm_smoke_fail($failures, 'Compatibility documentation is missing the documented floor targets.');
+}
+// SECURITY.md lists the release line of this version as supported.
+$securityPolicy = @file_get_contents($root . '/SECURITY.md') ?: '';
+$supportedVersions = [];
+if (preg_match('/^## Supported versions\R+((?:\|[^\n]*\R?)+)/m', $securityPolicy, $supportedTable) === 1) {
+    foreach (preg_split('/\R/', trim($supportedTable[1])) ?: [] as $supportedRow) {
+        $cells = array_map('trim', explode('|', trim($supportedRow, " \t|")));
+        if (count($cells) >= 2 && $cells[0] !== 'Version' && preg_match('/^-+$/', $cells[0]) !== 1) {
+            $supportedVersions[$cells[0]] = $cells[1];
+        }
+    }
+}
+$releaseLine = implode('.', array_slice(explode('.', $rootVersion), 0, 2)) . '.x';
+if (($supportedVersions[$releaseLine] ?? '') !== 'Yes') {
+    bm_smoke_fail($failures, 'SECURITY.md does not list the current ' . $releaseLine . ' release line as supported.');
 }
 // The CI workflow is repository-only, so it is checked only in a repository tree.
 if ($isRepositoryTree) {

@@ -63,18 +63,24 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         // Older release manifests also covered repository-only source metadata
         // such as .github/. Installed-site integrity intentionally checks only
         // the paths Bonumark deploys and manages as application software.
-        if (!bms_package_managed_software_path($relative)) {
+        // media/.htaccess is always checked: the owner-run helper of v0.8.5 or
+        // earlier loads this file with its own, older list of managed paths.
+        if ($relative !== 'media/.htaccess' && !bms_package_managed_software_path($relative)) {
             continue;
         }
 
         $path = $root . '/' . $relative;
+        // An upgrader of an earlier version never writes inside media/.
+        $repair = $relative === 'media/.htaccess'
+            ? '. Run php scripts/run-migrations.php --run to install it from this release, or copy it from the release ZIP into the media folder'
+            : '';
         if (!is_file($path)) {
-            $failures[] = 'Package-managed file is missing: ' . $relative;
+            $failures[] = 'Package-managed file is missing: ' . $relative . $repair;
             continue;
         }
         $actual = hash_file('sha256', $path);
         if (!is_string($actual) || !hash_equals($expected, strtolower($actual))) {
-            $failures[] = 'Package-managed file hash mismatch: ' . $relative;
+            $failures[] = 'Package-managed file hash mismatch: ' . $relative . $repair;
         }
     }
     $manifestFileSet['_bonumark_stream/RELEASE-MANIFEST.json'] = true;
