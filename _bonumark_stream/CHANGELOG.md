@@ -1,6 +1,6 @@
-## 0.8.7 - Security Hardening and Content Portability Development Build
+## 0.8.7 - Security Hardening and Content Portability
 
-**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Supersedes the v0.8.6 development build, which was delivered for review and not shipped. Packages `main` at `a24adaf105f77535f3fa28723a65feb8ebbbbbb3` with Works 42 through 47; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
+**Publicly released November 30, 2026.** Supersedes public v0.8.3. Built from `2e25085412ccd0e58c1f90eb0117fccd57a56cc9` as `bonumark-stream-v0.8.7.zip` (SHA-256 `2faabf45619f38fa7faefc78c63798dd3e2437eb30c5128f12d3b3734d4c74b7`); the tag and ZIP are preserved, and later documentation maintenance does not modify them. Supersedes the v0.8.6 development build, which was delivered for review and not shipped. Packages `main` at `a24adaf105f77535f3fa28723a65feb8ebbbbbb3` with Works 42 through 47; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
 
 - Accounts and sign-in: failed sign-ins are counted per username and network and per network, with a delay that doubles up to fifteen minutes; a username is never locked by itself, and remembered devices are not throttled. Public sign-in shows one message for unknown, pending, and inactive accounts and wrong passwords. Resetting your own password in Admin → Accounts needs your current password.
 - Sessions: each account has a credential generation. Changing or resetting a password, including an Admin reset, signs out the account's other sessions; the session that made the change stays signed in. Account and Admin → Account add **Sign out all other devices**, which also revokes the other remembered devices. Sessions from before the upgrade stay signed in until the account's next password change.
@@ -15,7 +15,7 @@
 - System Check: the private folder check requests the site's own `_bonumark_stream/VERSION`, as the installer does, in root and subfolder installs. Public URL mode probes `api/v1/status` under the configured base URL without repeating a subfolder. A new **Media folder rules** check fails when `media/.htaccess` is missing or differs from the release's copy, and warns on Nginx, which does not read it.
 - Upgrades: when an upgrade stops after its migrations begin, only the same ZIP, identified by SHA-256, resumes it unless the owner confirms a different package. Release ZIPs leave out the repository-only `.github/`, `CLAUDE.md`, `docs/development/`, and `.gitattributes` paths, and the release package checks pass on an extracted ZIP without `.gitattributes`.
 - `SECURITY.md` lists the 0.8.x line as supported and 0.7.x through 0.4.x as upgrade sources only.
-- Adds database migration `0029_accounts_sessions_and_limits`. An installation whose ledger is complete through 0028 has exactly that one migration pending. See the [v0.8.7 development build notes](../docs/releases/v0.8.7.md) and [upgrade guide](../docs/UPGRADING.md).
+- Adds database migration `0029_accounts_sessions_and_limits`. An installation whose ledger is complete through 0028 has exactly that one migration pending. See the [v0.8.7 release notes](../docs/releases/v0.8.7.md) and [upgrade guide](../docs/UPGRADING.md).
 
 ## 0.8.6 - Security Hardening and Content Portability Development Build
 
@@ -42,7 +42,7 @@
 
 ## 0.8.3 - Timestamp Correction Hotfix
 
-**Publicly released November 4, 2026.** The approved v0.8.3 tag and ZIP are preserved; any later repository documentation maintenance does not modify that published artifact.
+**Publicly released November 4, 2026.** Superseded by v0.8.7 on November 30, 2026. The approved v0.8.3 tag and ZIP are preserved; any later repository documentation maintenance does not modify that published artifact.
 
 - Corrects RSS `pubDate` to represent the same publication instant as the public post, including scheduled posts, instead of interpreting UTC storage as local time and shifting the result by the local offset.
 - Interprets sitemap database creation/modification fields as UTC, preserves explicit offsets and authored local fallbacks, and retains modification-date precedence for individual content plus existing collection aggregation behavior.
