@@ -634,6 +634,32 @@ try {
         impfed_expect(count($since['events']) === 1 && (string)($payload['type'] ?? '') === 'Update' && count($since['deliveries']) === 2, 'Editing the native post records Update, so the editor path is live');
     });
 
+    impfed_section('Markdown Folders refresh of a federated post', static function () use (&$owner, $accepted): void {
+        global $temporary;
+        // The folder file shares the native post's slug, so the import
+        // refreshes that post instead of creating one.
+        $write = static function (string $body) use ($temporary): void {
+            file_put_contents($temporary . '/_bonumark_stream/content/published/native-after-import.md', "---\ntitle: Native after import\nslug: native-after-import\nstatus: published\n---\n\n" . $body . "\n");
+        };
+        $write('Refreshed from the private folders without the opt-in.');
+        $page = impfed_request('/admin/import-markdown.php', $owner);
+        $mark = impfed_mark();
+        impfed_request('/admin/import-markdown.php', $owner, ['csrf_token' => impfed_token($page['body']), 'force_import' => '1']);
+        impfed_expect(str_contains((string)(impfed_post('native-after-import')['content_body'] ?? ''), 'without the opt-in'), 'Markdown Folders refreshes the federated native post');
+        impfed_nothing_recorded($mark, 'Without the opt-in, refreshing a post followers already have records no Update');
+        impfed_expect(!impfed_withheld('native-after-import'), 'The refreshed native post is not withheld');
+
+        $write('Refreshed from the private folders with the opt-in.');
+        $page = impfed_request('/admin/import-markdown.php', $owner);
+        $mark = impfed_mark();
+        impfed_request('/admin/import-markdown.php', $owner, ['csrf_token' => impfed_token($page['body']), 'force_import' => '1', 'federate' => '1']);
+        $since = impfed_since($mark);
+        $payload = json_decode((string)($since['events'][0]['payload_json'] ?? ''), true);
+        $inboxes = array_map(static fn(array $row): string => (string)$row['inbox_url'], $since['deliveries']);
+        sort($inboxes);
+        impfed_expect(count($since['events']) === 1 && (string)($payload['type'] ?? '') === 'Update' && $inboxes === $accepted, 'With the opt-in, refreshing it records one Update for each accepted inbox');
+    });
+
     $events = impfed_events();
     $imported = array_filter($events, static function (array $event): bool {
         $post = $GLOBALS['pdo']->query('SELECT slug FROM `' . $GLOBALS['prefix'] . 'posts` WHERE id = ' . (int)$event['post_id'])->fetchColumn();
