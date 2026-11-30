@@ -2,6 +2,28 @@
 
 This file tracks public GitHub release milestones. Detailed package-by-package development history is retained in [`_bonumark_stream/CHANGELOG.md`](_bonumark_stream/CHANGELOG.md).
 
+## 0.8.7 - Security Hardening and Content Portability Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes everything in the unreleased v0.8.4, v0.8.5, and v0.8.6 builds.
+
+- Sign-in: failed sign-ins are throttled per username and network, and public sign-in shows one message for every failure. Resetting your own password in Admin → Accounts needs your current password.
+- Sessions: changing or resetting a password signs out the account's other sessions. Account and Admin → Account add **Sign out all other devices**.
+- Email addresses: each address belongs to one account. Changing your own address needs your current password and takes effect after the new address is confirmed. Verification links work only for accounts still waiting for verification.
+- Comments: per-commenter and per-network comment limits, and an optional hold for a new commenter's first comment, off by default.
+- Mail: the Sendmail path is read only from `config.php`. The SMTP password is stored encrypted and is left out of exports.
+- Installer: a fresh install asks for a one-time setup key from `_bonumark_stream/setup-key.php`, accepts only plain database hosts and names, and works in a subfolder.
+- Themes and media: theme packages can no longer contain SVG files. An installed theme that uses SVG keeps working, with a Theme Health warning. Theme assets and media get their own server rules. Midnight Ledger 1.9.6 ships a PNG screenshot.
+- Export and Import are content-only. Posts, Pages, and the media library carry their publication times, schedules, pin state, and original file names. An export is not a backup.
+- Hardened Markdown link and image rendering, outbound address checks for remote fetches, Stream endpoint handling, the public API status response, and ActivityPub inbox actor lookups.
+- Upgrades: when an upgrade completes, the upgraded code installs `media/.htaccess` and removes a root `CLAUDE.md` or `.gitattributes` left by an earlier package, keeping copies in the private upgrade backup. An interrupted upgrade resumes only with the package that started it, unless the owner confirms a different one.
+- System Check: the private folder and Public URL mode checks request the right addresses in root and subfolder installs, and a new **Media folder rules** check reports a missing or changed `media/.htaccess`.
+- Release ZIPs no longer contain repository-only files.
+- Adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [v0.8.7 development build notes](docs/releases/v0.8.7.md) before upgrading.
+
+## 0.8.6 - Security Hardening and Content Portability Development Build
+
+**Delivered development build. Not shipped and never publicly released; superseded by v0.8.7.** Built for review from `6b14b4a` with Works 42 through 45. Its number is not reused. Its changes ship in v0.8.7, together with the pre-release fixes found while verifying it.
+
 ## 0.8.5 - Admin Black-and-White Palette Development Build
 
 **Unreleased development build. Installed only on the owner's development install; never publicly released.** Public v0.8.3 remains unchanged. Supersedes the unaccepted v0.8.4 development build.
