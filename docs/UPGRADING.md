@@ -29,6 +29,7 @@ These changes are in the source after v0.8.5 and will ship in the next developme
 - **Your own password reset.** Resetting your own password in Admin → Accounts needs your current password. Resetting another account's password does not.
 - **Export and Import are content-only.** Exports carry Stream Posts, Pages, and the media library, not comments, commenter accounts, settings, analytics, or Profiles; use server backups for full recovery. A Full export imported with **Use detected status** and **Preserve imported dates when available** now restores publication times, schedules, SEO titles and robots settings, link previews, locations, galleries, pin state, and every media library file with its original file name, including files no post uses. A scheduled post whose time has passed imports as a draft. See [Importers](IMPORTERS.md#bonumark-export-and-import-are-content-only).
 - **Admin Mail** no longer shows the notice about a Sendmail path an earlier version saved; migration 0029 removes that setting.
+- **Database host and name in `config.php` cannot contain a semicolon.** A semicolon there is now refused with an error that names the setting, and the site does not connect. If `config.php` sets a port as `'host' => '127.0.0.1;port=3307'`, change it to `'host' => '127.0.0.1:3307'` before upgrading. Plain hosts such as `localhost` and `host:port` keep working unchanged.
 
 ## Upgrade paths
 

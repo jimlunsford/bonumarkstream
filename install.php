@@ -119,12 +119,9 @@ function bm_installer_connection_failure(PDOException $e): RuntimeException
 
 function bm_connect(array $db): PDO
 {
-    $host = (string)($db['host'] ?? 'localhost');
-    $name = (string)($db['name'] ?? '');
     $user = (string)($db['user'] ?? '');
     $pass = (string)($db['password'] ?? '');
-    $charset = (string)($db['charset'] ?? 'utf8mb4');
-    $dsn = "mysql:host={$host};dbname={$name};charset={$charset}";
+    $dsn = bms_db_dsn($db);
     try {
         $pdo = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -378,6 +375,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         ];
 
         try {
+            // The host and name go into the PDO DSN, so only plain forms are
+            // accepted, and nothing is connected to until both are valid.
+            $inputError = $db['host'] !== '' ? bms_database_host_input_error($db['host']) : '';
+            if ($inputError === '' && $db['name'] !== '') {
+                $inputError = bms_database_name_input_error($db['name']);
+            }
+            if ($inputError !== '') {
+                throw new RuntimeException($inputError);
+            }
             if (!bms_db_supports_mysql()) {
                 throw new RuntimeException('The PDO MySQL extension is not enabled on this server. Ask your host to enable pdo_mysql.');
             }
@@ -525,7 +531,7 @@ if ($step === 'database') {
       <?php bm_field('db_name', 'Database Name', (string)($posted['db_name'] ?? ''), 'text', 'The database you created in cPanel or your server panel.'); ?>
       <?php bm_field('db_user', 'Database Username', (string)($posted['db_user'] ?? ''), 'text', 'The database user that has privileges for this database.'); ?>
       <?php bm_field('db_password', 'Database Password', '', 'password', 'The password for the database user.', false); ?>
-      <?php bm_field('db_host', 'Database Host', (string)($posted['db_host'] ?? 'localhost'), 'text', 'Usually localhost on shared hosting.'); ?>
+      <?php bm_field('db_host', 'Database Host', (string)($posted['db_host'] ?? 'localhost'), 'text', 'Usually localhost on shared hosting. If your host gives you a port, add it after a colon, for example 127.0.0.1:3307.'); ?>
       <?php bm_field('table_prefix', 'Table Prefix', (string)($posted['table_prefix'] ?? 'bms_'), 'text', 'Change this only if multiple Bonumark Stream installs share one database.'); ?>
       <button type="submit">Test database connection</button>
     </form>

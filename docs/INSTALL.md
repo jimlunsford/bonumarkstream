@@ -47,6 +47,18 @@ See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matri
 
 The installer creates an empty site. It does not publish sample posts or pages.
 
+## Database connection details
+
+Enter the database host the way your host gives it to you:
+
+- a host name, such as `localhost` or `db.example.com`;
+- an IPv4 address, such as `127.0.0.1`;
+- an IPv6 address in square brackets, such as `[::1]`.
+
+Add a port after a colon only if your host gives you one, for example `127.0.0.1:3307` or `[::1]:3307`. On shared hosting the host is usually `localhost` with no port. The database name can contain letters, numbers, underscores, hyphens, and dollar signs. The installer refuses anything else, including a semicolon, with a message that says what to change, and does not connect.
+
+The installer saves the host and name in `_bonumark_stream/config.php` exactly as entered. If you edit them there later, keep the same forms. Bonumark Stream does not connect with a host or database name that contains a semicolon. It stops with an error that names the setting, which the PHP error log and `php scripts/deployment-check.php` show.
+
 ## Setup key
 
 The setup key proves that the person in the browser can open files on the server. Until the key is entered, the installer shows only the setup key screen: it accepts no settings, connects to no database, and runs no server checks. You only need the same file access you used to upload Bonumark Stream. No shell, SSH, or command line is needed.
