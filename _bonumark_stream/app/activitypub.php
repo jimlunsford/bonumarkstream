@@ -463,7 +463,34 @@ function bms_activitypub_record_publication_transition(array $transition): void
     if (!bms_activitypub_records_publications() || (string)($transition['post_type'] ?? '') !== 'stream') {
         return;
     }
+    if (bms_activitypub_transition_is_withheld($transition)) {
+        return;
+    }
     bms_activitypub_record_actionable_publication_transition($transition);
+}
+
+/**
+ * Imported content federates only when the owner chose that for the import.
+ *
+ * A transition made by an import without that choice records nothing. A post
+ * such an import created is withheld: it never receives a publication
+ * generation, so publishing, scheduling, editing, unpublishing, trashing, or
+ * deleting it later records no Create, Update, or Delete. A withheld post
+ * that somehow has a live generation keeps the normal lifecycle, so remote
+ * copies are still updated and deleted.
+ */
+function bms_activitypub_transition_is_withheld(array $transition): bool
+{
+    $import = $transition['import'] ?? null;
+    if (is_array($import) && empty($import['federate'])) {
+        return true;
+    }
+    $postId = (int)($transition['post_id'] ?? 0);
+    if (!bms_post_federation_withheld($postId)) {
+        return false;
+    }
+    $localObject = bms_activitypub_local_object($postId);
+    return !is_array($localObject) || trim((string)($localObject['deleted_at'] ?? '')) !== '';
 }
 
 bms_register_publication_transition_handler('activitypub', 'bms_activitypub_record_publication_transition');

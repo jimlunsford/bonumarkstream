@@ -23,6 +23,41 @@ function bms_publication_transition_handlers(): array
     return is_array($handlers) ? $handlers : [];
 }
 
+/**
+ * Run an import's content writes with its federation choice.
+ *
+ * Imported content reaches followers only when the owner chooses that for the
+ * import. While the callback runs, every publication transition carries the
+ * choice as `import`, and a post the import creates without it is stored with
+ * `federation_withheld`, so publishing, editing, unpublishing, or trashing it
+ * later sends nothing either. Posts created outside an import are never
+ * withheld.
+ */
+function bms_publication_import(bool $federate, callable $callback): mixed
+{
+    $previous = $GLOBALS['bms_publication_import'] ?? null;
+    $GLOBALS['bms_publication_import'] = ['federate' => $federate];
+    try {
+        return $callback();
+    } finally {
+        $GLOBALS['bms_publication_import'] = $previous;
+    }
+}
+
+/** The running import's federation choice, or null outside an import. */
+function bms_publication_import_context(): ?array
+{
+    $context = $GLOBALS['bms_publication_import'] ?? null;
+    return is_array($context) ? ['federate' => !empty($context['federate'])] : null;
+}
+
+/** True while an import writes content its owner did not choose to federate. */
+function bms_publication_import_withholds_federation(): bool
+{
+    $context = bms_publication_import_context();
+    return $context !== null && !$context['federate'];
+}
+
 function bms_publication_state(?array $content): ?array
 {
     if ($content === null) {
@@ -111,6 +146,10 @@ function bms_dispatch_publication_transition(?array $before, ?array $after, arra
     $transition = bms_publication_transition($before, $after, $context);
     if ($transition === null) {
         return;
+    }
+    $import = bms_publication_import_context();
+    if ($import !== null) {
+        $transition['import'] = $import;
     }
 
     foreach (bms_publication_transition_handlers() as $name => $handler) {

@@ -332,7 +332,7 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
 
     $requiredColumns = [
         'users' => ['session_version', 'email_normalized', 'pending_email', 'pending_email_token_hash', 'pending_email_expires_at'],
-        'posts' => ['scheduled_at', 'is_pinned', 'pinned_at'],
+        'posts' => ['scheduled_at', 'is_pinned', 'pinned_at', 'federation_withheld'],
         'trash' => ['post_id', 'original_status', 'content_body', 'content_front_matter'],
         'media' => ['privacy_status', 'privacy_note', 'privacy_checked_at'],
         'user_profiles' => ['featured_items_json', 'profile_photos_json'],
@@ -358,6 +358,12 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
                 throw new RuntimeException("{$label} expected column was not created: {$table}.{$column}");
             }
         }
+    }
+
+    $withheldColumn = $pdo->query("SHOW COLUMNS FROM `{$prefix}posts` LIKE 'federation_withheld'");
+    $withheldColumn = $withheldColumn ? $withheldColumn->fetch() : false;
+    if (!is_array($withheldColumn) || (string)($withheldColumn['Default'] ?? '') !== '0' || (string)($withheldColumn['Null'] ?? '') !== 'NO') {
+        throw new RuntimeException("{$label} posts.federation_withheld must be NOT NULL DEFAULT 0, so existing and native posts federate as before.");
     }
 
     $publicationEventStatus = $pdo->query("SHOW COLUMNS FROM `{$prefix}activitypub_publication_events` LIKE 'status'");

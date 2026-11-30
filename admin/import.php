@@ -130,6 +130,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $targetStatus = (string)($_POST['target_status'] ?? 'draft');
         $preserveDates = !empty($_POST['preserve_dates']);
+        // Imported posts reach followers only when the owner asks, and only
+        // while ActivityPub is recording publications.
+        $federationLive = bms_activitypub_records_publications();
+        $federate = $federationLive && !empty($_POST['federate']);
         $duplicatePolicy = (string)($_POST['duplicate_policy'] ?? 'skip');
         $progress = is_array($preview['progress'] ?? null) ? $preview['progress'] : [];
         $isBlueskyImport = stripos((string)($preview['importer'] ?? ''), 'Bluesky') !== false;
@@ -153,9 +157,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $preview['restore'] = $restore;
                 bms_import_save_preview_payload($preview);
             }
-            $summary = bms_import_commit_items($selectedItems, $targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore);
+            $summary = bms_import_commit_items($selectedItems, $targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate);
             $restoreNotes = $firstRestore ? bms_import_restore_flash_notes($restore) : '';
             $itemNotes = bms_import_item_flash_notes($summary);
+            if ($federationLive) {
+                $itemNotes .= $federate
+                    ? ' Published Stream Posts from this batch were queued for your fediverse followers.'
+                    : ' Nothing from this batch was sent to your fediverse followers.';
+            }
             $totalItems = count($items);
             $batchCount = count($selectedItems);
             $batchEnd = min($totalItems, $rangeStart + $batchCount - 1);
@@ -190,6 +199,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'last_duplicate_policy' => $duplicatePolicy,
                     'last_media_policy' => $mediaPolicy,
                     'last_preserve_dates' => $preserveDates ? 1 : 0,
+                    'last_federate' => $federate ? 1 : 0,
                 ]);
                 $message .= ' Continue with item ' . $nextStart . ' when ready. Total imported so far: ' . $importedTotal . '.';
                 bms_flash($message, 'success');
@@ -281,6 +291,8 @@ bms_admin_header('Import', [
   $selectedDuplicatePolicy = in_array((string)($progress['last_duplicate_policy'] ?? 'skip'), ['skip', 'rename'], true) ? (string)($progress['last_duplicate_policy'] ?? 'skip') : 'skip';
   $selectedMediaPolicy = in_array((string)($progress['last_media_policy'] ?? $defaultMediaPolicy), ['remote', 'import', 'skip'], true) ? (string)($progress['last_media_policy'] ?? $defaultMediaPolicy) : $defaultMediaPolicy;
   $preserveDatesChecked = $defaultOptions['preserve_dates'];
+  $federationLive = bms_activitypub_records_publications();
+  $federateChecked = $federationLive && $defaultOptions['federate'];
   $defaultBatchSize = (int)($progress['last_batch_size'] ?? 0);
   $buttonLabel = $nextStart > 1 && !$isBlueskyPreview ? 'Import Next Batch' : 'Confirm Import';
   $previewDisplayLimit = 50;
@@ -416,6 +428,12 @@ bms_admin_header('Import', [
             <span>Preserve imported dates when available</span>
           </label>
         </div>
+        <?php if ($federationLive): ?>
+          <div class="import-federation-option">
+            <label class="system-checkbox"><input type="checkbox" name="federate" value="1" aria-describedby="import-federate-help"<?= $federateChecked ? ' checked' : '' ?>><span>Send imported posts to your fediverse followers</span></label>
+            <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers. The imported posts stay on this site, even when you later publish, edit, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines. Imported drafts and scheduled posts are sent when they are published. Pages are never sent.</p>
+          </div>
+        <?php endif; ?>
         <button type="submit"><?= htmlspecialchars($buttonLabel, ENT_QUOTES, 'UTF-8') ?></button>
       </form>
     </div>
