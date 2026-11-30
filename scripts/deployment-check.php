@@ -63,7 +63,9 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         // Older release manifests also covered repository-only source metadata
         // such as .github/. Installed-site integrity intentionally checks only
         // the paths Bonumark deploys and manages as application software.
-        if (!bms_package_managed_software_path($relative)) {
+        // media/.htaccess is always checked: the owner-run helper of v0.8.5 or
+        // earlier loads this file with its own, older list of managed paths.
+        if ($relative !== 'media/.htaccess' && !bms_package_managed_software_path($relative)) {
             continue;
         }
 

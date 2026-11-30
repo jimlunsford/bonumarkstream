@@ -383,6 +383,31 @@ try {
     $deployment = bms_finish_cli([$site . '/scripts/deployment-check.php'], $site);
     bms_finish_expect($deployment['code'] !== 0 && str_contains($deployment['output'], 'Package-managed file is missing: media/.htaccess. Run php scripts/run-migrations.php --run'), 'The deployment check names the repair for a missing media/.htaccess');
 
+    // The owner-run helper of v0.8.5 or earlier, run from inside the site,
+    // loads the upgraded deployment check into its own process, where its
+    // older list of managed paths is already loaded. The check must still
+    // report the missing file.
+    file_put_contents($work . '/older-helper.php', <<<'PHP'
+<?php
+$site = $argv[1];
+$functions = $site . '/_bonumark_stream/app/functions.php';
+$current = (string)file_get_contents($functions);
+$older = str_replace("'media/.htaccess' => true,", '', $current);
+if ($older === $current) {
+    fwrite(STDERR, "The managed path list was not found.\n");
+    exit(3);
+}
+file_put_contents($functions, $older);
+try {
+    require $site . '/_bonumark_stream/app/database.php';
+} finally {
+    file_put_contents($functions, $current);
+}
+require $site . '/scripts/deployment-check.php';
+PHP);
+    $older = bms_finish_cli([$work . '/older-helper.php', $site], $site);
+    bms_finish_expect($older['code'] !== 0 && $older['code'] !== 3 && str_contains($older['output'], 'Package-managed file is missing: media/.htaccess. Run php scripts/run-migrations.php --run'), 'The deployment check an older owner-run helper loads still reports a missing media/.htaccess');
+
     // scripts/run-migrations.php --run finishes the files with no pending migration.
     bms_finish_seed_repository_files($site);
     $manual = bms_finish_cli([$site . '/scripts/run-migrations.php', '--run'], $site);

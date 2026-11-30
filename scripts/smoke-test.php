@@ -375,7 +375,7 @@ if (!str_contains($databaseSource, 'function bms_pending_migration_names(')
 if (!str_contains($deploymentCheckSource, 'Pending database migrations:')
     || !str_contains($deploymentCheckSource, 'Obsolete package files: PASS')
     || !str_contains($deploymentCheckSource, 'bms_deployment_obsolete_package_files')
-    || !str_contains($deploymentCheckSource, 'if (!bms_package_managed_software_path($relative))')) {
+    || !str_contains($deploymentCheckSource, "if (\$relative !== 'media/.htaccess' && !bms_package_managed_software_path(\$relative))")) {
     bm_smoke_fail($failures, 'Installed-site deployment check does not cover pending migrations, obsolete package files, and the repository-only manifest boundary.');
 }
 if (!str_contains($manualDeployDocs, "--exclude='.github/'")
