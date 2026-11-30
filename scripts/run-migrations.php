@@ -2,9 +2,12 @@
 /**
  * Owner-run database migration helper for locked-down/manual deployments.
  *
- * This script never changes application files or elevates privileges. It runs
+ * This script never replaces application files or elevates privileges. It runs
  * only the migration files already present in the installed Bonumark release.
- * Always back up the database before using --run.
+ * When --run completes, it also finishes the site files the upgraded release
+ * manages: it installs or repairs media/.htaccess and removes CLAUDE.md and
+ * .gitattributes, which release packages no longer include, from the site
+ * root. Always back up the database before using --run.
  */
 
 declare(strict_types=1);
@@ -71,6 +74,9 @@ if ($pending === []) {
     } else {
         echo "No migration work is required.\n";
     }
+    // A release without pending migrations still needs its site files.
+    bms_manual_migration_protect_secrets($root);
+    bms_manual_migration_finish_site_files($root);
     exit(0);
 }
 
@@ -130,6 +136,7 @@ try {
     bms_record_manual_upgrade_history($fromVersion, $targetVersion, $ran);
     bms_clear_upgrade_recovery_state();
     bms_manual_migration_protect_secrets($root);
+    bms_manual_migration_finish_site_files($root);
     echo 'Migrations completed: ' . count($ran) . "\n";
     foreach ($ran as $migration) {
         echo '  - ' . $migration . "\n";
@@ -163,6 +170,20 @@ function bms_manual_migration_protect_secrets(string $root): void
     }
     if (function_exists('bms_mail_protect_stored_smtp_password') && bms_mail_protect_stored_smtp_password() === 'plaintext') {
         echo "WARNING: The saved SMTP password is not encrypted. Add a security_salt of at least 32 characters to config.php.\n";
+    }
+}
+
+/**
+ * Install or repair media/.htaccess and remove repository files that release
+ * packages no longer include. Uploaded media is never changed.
+ */
+function bms_manual_migration_finish_site_files(string $root): void
+{
+    require_once $root . '/_bonumark_stream/app/upgrader.php';
+    $siteFiles = bms_upgrade_finish_site_files();
+    echo 'media/.htaccess: ' . (string)($siteFiles['media_rules']['status'] ?? 'unknown') . "\n";
+    foreach (bms_upgrade_finish_site_files_notices($siteFiles) as $notice) {
+        echo ($notice['type'] === 'warning' ? 'WARNING: ' : '') . $notice['message'] . "\n";
     }
 }
 

@@ -1324,3 +1324,276 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
         'removed' => $removed,
     ];
 }
+
+/*
+ * Finishing an upgrade.
+ *
+ * An upgrade runs the upgrader of the version it replaces, and upgraders
+ * before media/.htaccess existed never write inside media/. The upgraded code
+ * therefore finishes the site files itself when the upgrade completes: Admin
+ * → Upgrade after its redirect, the owner-run helper, and the manual
+ * migration helper all call bms_upgrade_finish_site_files(). These functions
+ * use only helpers that every supported version has, because the owner-run
+ * helper may load them next to an older site's functions.
+ */
+
+/** The release's managed copy of media/.htaccess, which every upgrader installs. */
+function bms_upgrade_media_rules_source_path(): string
+{
+    return bms_root_path('app/server-rules/media.htaccess');
+}
+
+/** SHA-256 the installed release manifest records for one path, or ''. */
+function bms_upgrade_installed_manifest_sha256(string $relative): string
+{
+    $manifestPath = bms_root_path('RELEASE-MANIFEST.json');
+    $manifest = is_file($manifestPath) ? json_decode((string)@file_get_contents($manifestPath), true) : null;
+    foreach ((is_array($manifest) && is_array($manifest['files'] ?? null)) ? $manifest['files'] : [] as $entry) {
+        if (is_array($entry) && str_replace('\\', '/', (string)($entry['path'] ?? '')) === $relative) {
+            $hash = strtolower(trim((string)($entry['sha256'] ?? '')));
+            return preg_match('/^[a-f0-9]{64}$/', $hash) === 1 ? $hash : '';
+        }
+    }
+    return '';
+}
+
+/**
+ * Compare media/.htaccess with the release's managed copy. Reads only.
+ *
+ * Status is current, missing, modified, not_file (a directory or symbolic
+ * link), or unavailable (no managed copy to compare with, or a managed copy
+ * that does not match the release manifest).
+ *
+ * @return array{status:string, expected_sha256:string, source_bytes:?string}
+ */
+function bms_upgrade_media_rules_state(): array
+{
+    $source = bms_upgrade_media_rules_source_path();
+    clearstatcache(true, $source);
+    $sourceBytes = is_file($source) && !is_link($source) ? @file_get_contents($source) : false;
+    $manifestHash = bms_upgrade_installed_manifest_sha256('media/.htaccess');
+    if (!is_string($sourceBytes) || $sourceBytes === '') {
+        return ['status' => 'unavailable', 'expected_sha256' => $manifestHash, 'source_bytes' => null];
+    }
+    $expected = hash('sha256', $sourceBytes);
+    if ($manifestHash !== '' && !hash_equals($manifestHash, $expected)) {
+        return ['status' => 'unavailable', 'expected_sha256' => $manifestHash, 'source_bytes' => null];
+    }
+
+    $target = bms_public_path('media/.htaccess');
+    clearstatcache(true, $target);
+    if (is_link($target) || (file_exists($target) && !is_file($target))) {
+        $status = 'not_file';
+    } elseif (!file_exists($target)) {
+        $status = 'missing';
+    } else {
+        $actual = hash_file('sha256', $target);
+        $status = is_string($actual) && hash_equals($expected, $actual) ? 'current' : 'modified';
+    }
+    return ['status' => $status, 'expected_sha256' => $expected, 'source_bytes' => $sourceBytes];
+}
+
+/**
+ * A private folder for files this step replaces or removes: the upgrade's own
+ * backup when it is one, otherwise a new one created on first use.
+ */
+function bms_upgrade_finish_backup_root(string $backupRoot, bool $create): string
+{
+    $upgrades = realpath(bms_root_path('backups/upgrades'));
+    $candidate = $backupRoot !== '' ? realpath($backupRoot) : false;
+    if ($upgrades !== false && $candidate !== false && is_dir($candidate)
+        && str_starts_with(str_replace('\\', '/', $candidate) . '/', str_replace('\\', '/', $upgrades) . '/')
+        && $candidate !== $upgrades) {
+        return $candidate;
+    }
+    if (!$create) {
+        return '';
+    }
+    $path = bms_root_path('backups/upgrades/' . date('Ymd-His') . '-finish-' . bin2hex(random_bytes(3)));
+    return is_dir($path) || @mkdir($path, 0755, true) ? $path : '';
+}
+
+/** Copy one file into the backup folder. True when the copy exists. */
+function bms_upgrade_finish_backup_file(string $source, string &$backupRoot, string $relative): bool
+{
+    $backupRoot = bms_upgrade_finish_backup_root($backupRoot, true);
+    if ($backupRoot === '') {
+        return false;
+    }
+    $destination = $backupRoot . '/' . $relative;
+    if (is_file($destination)) {
+        return true;
+    }
+    if (!is_dir(dirname($destination)) && !@mkdir(dirname($destination), 0755, true)) {
+        return false;
+    }
+    return @copy($source, $destination);
+}
+
+/**
+ * Install or repair media/.htaccess from the release's managed copy. Writes
+ * only media/.htaccess, through a temporary file renamed into place; never
+ * reads, moves, or changes any other file in media/.
+ *
+ * @return array{status:string, backup:string}
+ *   status: current, installed, repaired, not_writable, not_file, unavailable
+ */
+function bms_upgrade_install_media_rules(string $backupRoot = ''): array
+{
+    $state = bms_upgrade_media_rules_state();
+    if (!in_array($state['status'], ['missing', 'modified'], true) || $state['source_bytes'] === null) {
+        return ['status' => $state['status'], 'backup' => ''];
+    }
+
+    $mediaDirectory = bms_public_path('media');
+    $target = $mediaDirectory . '/.htaccess';
+    if (!is_dir($mediaDirectory) && !@mkdir($mediaDirectory, 0755, true)) {
+        return ['status' => 'not_writable', 'backup' => ''];
+    }
+    clearstatcache(true, $mediaDirectory);
+    if (!is_writable($mediaDirectory) || ($state['status'] === 'modified' && !is_writable($target))) {
+        return ['status' => 'not_writable', 'backup' => ''];
+    }
+
+    // A changed file is kept in the private upgrade backup before it is replaced.
+    $backup = '';
+    if ($state['status'] === 'modified') {
+        if (!bms_upgrade_finish_backup_file($target, $backupRoot, 'media/.htaccess')) {
+            return ['status' => 'not_writable', 'backup' => ''];
+        }
+        $backup = $backupRoot;
+    }
+
+    $temporary = $mediaDirectory . '/.htaccess.' . bin2hex(random_bytes(8)) . '.tmp';
+    $written = @file_put_contents($temporary, $state['source_bytes']);
+    if ($written !== strlen($state['source_bytes'])) {
+        @unlink($temporary);
+        return ['status' => 'not_writable', 'backup' => $backup];
+    }
+    @chmod($temporary, 0644);
+    if (!@rename($temporary, $target)) {
+        @unlink($temporary);
+        return ['status' => 'not_writable', 'backup' => $backup];
+    }
+    clearstatcache(true, $target);
+    $actual = hash_file('sha256', $target);
+    if (!is_string($actual) || !hash_equals($state['expected_sha256'], $actual)) {
+        return ['status' => 'not_writable', 'backup' => $backup];
+    }
+    return ['status' => $state['status'] === 'missing' ? 'installed' : 'repaired', 'backup' => $backup];
+}
+
+/** Repository files that release packages once included and no longer do. */
+function bms_upgrade_repository_only_leftovers(): array
+{
+    return ['CLAUDE.md', '.gitattributes'];
+}
+
+/**
+ * Remove those repository files from the site root. Only these exact paths,
+ * only regular files, only when the installed release does not list them,
+ * and never in a Git checkout, where they belong. Each file is copied into
+ * the private upgrade backup first.
+ *
+ * @return array{removed:list<string>, failed:list<string>, backup:string}
+ */
+function bms_upgrade_remove_repository_only_leftovers(string $backupRoot = ''): array
+{
+    $result = ['removed' => [], 'failed' => [], 'backup' => ''];
+    $publicRoot = rtrim(bms_public_path(), '/\\');
+    if (file_exists($publicRoot . '/.git')) {
+        return $result;
+    }
+    $manifestPath = bms_root_path('RELEASE-MANIFEST.json');
+    $manifest = is_file($manifestPath) ? json_decode((string)@file_get_contents($manifestPath), true) : null;
+    if (!is_array($manifest) || !is_array($manifest['files'] ?? null) || $manifest['files'] === []) {
+        // Without the installed manifest, whether a file still belongs to the
+        // release is unknown, so nothing is removed.
+        return $result;
+    }
+    $listed = [];
+    foreach ($manifest['files'] as $entry) {
+        if (is_array($entry)) {
+            $listed[str_replace('\\', '/', (string)($entry['path'] ?? ''))] = true;
+        }
+    }
+
+    foreach (bms_upgrade_repository_only_leftovers() as $relative) {
+        $path = $publicRoot . '/' . $relative;
+        clearstatcache(true, $path);
+        if (isset($listed[$relative]) || is_link($path) || !is_file($path)) {
+            continue;
+        }
+        if (!bms_upgrade_finish_backup_file($path, $backupRoot, '_removed-software/' . $relative) || !@unlink($path)) {
+            $result['failed'][] = $relative;
+            continue;
+        }
+        $result['removed'][] = $relative;
+        $result['backup'] = $backupRoot;
+    }
+    return $result;
+}
+
+/**
+ * Finish the site files after an upgrade: install or repair media/.htaccess
+ * and remove repository files that release packages no longer include.
+ *
+ * @return array{media_rules:array{status:string,backup:string}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}}
+ */
+function bms_upgrade_finish_site_files(string $backupRoot = ''): array
+{
+    $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => '']];
+    try {
+        $result['media_rules'] = bms_upgrade_install_media_rules($backupRoot);
+    } catch (Throwable $e) {
+        $result['media_rules'] = ['status' => 'not_writable', 'backup' => ''];
+    }
+    // Both steps share one backup folder.
+    if ((string)($result['media_rules']['backup'] ?? '') !== '') {
+        $backupRoot = (string)$result['media_rules']['backup'];
+    }
+    try {
+        $result['repository_only'] = bms_upgrade_remove_repository_only_leftovers($backupRoot);
+    } catch (Throwable $e) {
+        $result['repository_only']['failed'] = bms_upgrade_repository_only_leftovers();
+    }
+    return $result;
+}
+
+/**
+ * Owner-facing notices for a finish result, as type (success, info, warning)
+ * and message. A current media/.htaccess needs no notice.
+ *
+ * @return list<array{type:string,message:string}>
+ */
+function bms_upgrade_finish_site_files_notices(array $result): array
+{
+    $notices = [];
+    $copyFromZip = ' Copy media/.htaccess from the release ZIP into the site\'s media folder.';
+    switch ((string)($result['media_rules']['status'] ?? '')) {
+        case 'installed':
+            $notices[] = ['type' => 'success', 'message' => 'Installed media/.htaccess from this release.'];
+            break;
+        case 'repaired':
+            $notices[] = ['type' => 'info', 'message' => 'Replaced a changed media/.htaccess with this release\'s copy. The previous file is in the private upgrade backup.'];
+            break;
+        case 'not_writable':
+            $notices[] = ['type' => 'warning', 'message' => 'media/.htaccess was not installed because the account running the upgrade cannot write to the media folder. Uploaded media was not changed.' . $copyFromZip];
+            break;
+        case 'not_file':
+            $notices[] = ['type' => 'warning', 'message' => 'media/.htaccess is not a regular file, so it was left unchanged.' . $copyFromZip];
+            break;
+        case 'unavailable':
+            $notices[] = ['type' => 'warning', 'message' => 'media/.htaccess could not be checked because this release\'s copy of it is missing or does not match the release manifest.' . $copyFromZip];
+            break;
+    }
+    $removed = array_values((array)($result['repository_only']['removed'] ?? []));
+    $failed = array_values((array)($result['repository_only']['failed'] ?? []));
+    if ($removed !== []) {
+        $notices[] = ['type' => 'info', 'message' => 'Removed ' . implode(' and ', $removed) . ' from the site root. Release packages no longer include ' . (count($removed) === 1 ? 'this repository file' : 'these repository files') . '; a copy is in the private upgrade backup.'];
+    }
+    if ($failed !== []) {
+        $notices[] = ['type' => 'warning', 'message' => 'Could not remove ' . implode(' and ', $failed) . ' from the site root. Release packages no longer include ' . (count($failed) === 1 ? 'it' : 'them') . '; delete ' . (count($failed) === 1 ? 'it' : 'them') . ' by hand.'];
+    }
+    return $notices;
+}

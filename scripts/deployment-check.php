@@ -68,13 +68,17 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         }
 
         $path = $root . '/' . $relative;
+        // An upgrader of an earlier version never writes inside media/.
+        $repair = $relative === 'media/.htaccess'
+            ? '. Run php scripts/run-migrations.php --run to install it from this release, or copy it from the release ZIP into the media folder'
+            : '';
         if (!is_file($path)) {
-            $failures[] = 'Package-managed file is missing: ' . $relative;
+            $failures[] = 'Package-managed file is missing: ' . $relative . $repair;
             continue;
         }
         $actual = hash_file('sha256', $path);
         if (!is_string($actual) || !hash_equals($expected, strtolower($actual))) {
-            $failures[] = 'Package-managed file hash mismatch: ' . $relative;
+            $failures[] = 'Package-managed file hash mismatch: ' . $relative . $repair;
         }
     }
     $manifestFileSet['_bonumark_stream/RELEASE-MANIFEST.json'] = true;
