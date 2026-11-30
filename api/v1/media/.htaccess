@@ -1,0 +1,10 @@
+# /api/v1/media is both a Remote API route and the name of this folder, which
+# holds import.php for /api/v1/media/import.php. Apache would answer a request
+# for /api/v1/media with a 301 redirect to /api/v1/media/ before the route in
+# the site's root .htaccess could answer it, and clients do not repeat a POST
+# after a 301. Turning the trailing-slash redirect off for this folder only
+# lets the route answer. DirectorySlash needs the same AllowOverride Indexes
+# permission as the DirectoryIndex line in the root .htaccess.
+<IfModule mod_dir.c>
+  DirectorySlash Off
+</IfModule>
