@@ -202,20 +202,8 @@ function ws_request(string $url, array &$cookies, array|string|null $body = null
             $location = trim(substr($header, 9));
         }
     }
+    // PHP's http wrapper already decodes a chunked body.
     $body = $result;
-    if (preg_grep('/^Transfer-Encoding:\s*chunked/i', $http_response_header)) {
-        $decoded = '';
-        $offset = 0;
-        while (($end = strpos($body, "\r\n", $offset)) !== false) {
-            $size = hexdec(trim(substr($body, $offset, $end - $offset)));
-            if ($size === 0) {
-                break;
-            }
-            $decoded .= substr($body, $end + 2, (int)$size);
-            $offset = $end + 2 + (int)$size + 2;
-        }
-        $body = $decoded;
-    }
     return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $http_response_header];
 }
 
