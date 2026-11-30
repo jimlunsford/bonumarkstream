@@ -7,15 +7,17 @@
  * removed. The site, the release packages, sessions, and the loopback HTTP
  * server are temporary.
  *
- * An upgrade runs the upgrader of the version it replaces. The disposable
- * site's own copy of the upgrader is changed to skip media/, as the
- * upgraders of v0.8.5 and earlier do. A release package of this tree,
- * numbered 99.0.0, then goes through Admin > Upgrade over real HTTP. The
- * request after the redirect runs the upgraded code, which must install
- * media/.htaccess, keep every uploaded media file byte-identical, and remove
- * the root CLAUDE.md and .gitattributes and nothing else. The owner-run
- * helper, run from an extracted package with --site-root, and
- * scripts/run-migrations.php --run finish the same files.
+ * No upgrader writes inside media/ while it copies package files: the
+ * upgraders of v0.8.5 and earlier skip media/, and so does this one. A
+ * release package of this tree, numbered 99.0.0, goes through Admin > Upgrade
+ * over real HTTP. The request after the redirect runs the upgraded code,
+ * which must install media/.htaccess, keep every uploaded media file
+ * byte-identical, and remove the root CLAUDE.md and .gitattributes and
+ * nothing else. The owner-run helper, run from an extracted package with
+ * --site-root, and scripts/run-migrations.php --run finish the same files.
+ * When the test runs as a user other than root, a media folder the upgrading
+ * account cannot write must not stop Admin > Upgrade or the owner-run helper,
+ * and both must report it.
  */
 declare(strict_types=1);
 
@@ -208,19 +210,6 @@ function bms_finish_package(string $source, string $work, string $version): arra
     return ['zip' => $zipPath, 'root' => $root];
 }
 
-/** Give the site's own upgrader the behavior of v0.8.5 and earlier: skip media/. */
-function bms_finish_install_older_upgrader(string $site): bool
-{
-    $path = $site . '/_bonumark_stream/app/upgrader.php';
-    $code = (string)file_get_contents($path);
-    $branch = "            } elseif (\$relative === 'media/.htaccess') {\n                // Install only the media server rules; never touch uploads.\n                \$items[] = \$relative;\n            }";
-    if (substr_count($code, $branch) !== 1) {
-        return false;
-    }
-    file_put_contents($path, str_replace($branch, '            }', $code));
-    return true;
-}
-
 /** Uploaded media an owner has, with times an upgrade must not change. */
 function bms_finish_seed_media(string $site): void
 {
@@ -312,9 +301,8 @@ try {
     $pdo->prepare("INSERT INTO `{$prefix}users` (username,display_name,email,email_verified_at,password_hash,role,status,created_at,updated_at) VALUES (?,?,?,UTC_TIMESTAMP(),?,?,'active',UTC_TIMESTAMP(),UTC_TIMESTAMP())")
         ->execute(['owner', 'Owner', 'owner@example.test', password_hash('disposable-password', PASSWORD_DEFAULT), 'admin']);
 
-    // The state an earlier release leaves: an upgrader that skips media/, no
-    // media/.htaccess, uploaded media, and repository files in the site root.
-    bms_finish_expect(bms_finish_install_older_upgrader($site), 'The disposable site runs an upgrader that skips media/, as v0.8.5 and earlier do');
+    // The state an earlier release leaves: no media/.htaccess, uploaded
+    // media, and repository files in the site root.
     @unlink($site . '/media/.htaccess');
     bms_finish_seed_media($site);
     bms_finish_seed_repository_files($site);
@@ -328,6 +316,9 @@ try {
     $package = bms_finish_package($source, $work, '99.0.0');
     $rules = (string)file_get_contents($package['root'] . '/media/.htaccess');
     bms_finish_expect($rules !== '' && filesize($package['zip']) < 20 * 1024 * 1024, 'The release package carries media/.htaccess and fits the Admin upload limit');
+    require_once $site . '/_bonumark_stream/app/upgrader.php';
+    $copied = bms_upgrade_software_items($package['root']);
+    bms_finish_expect($copied !== [] && !array_filter($copied, static fn(string $item): bool => $item === 'media' || str_starts_with($item, 'media/')), "The site's upgrader copies nothing into media/, like the upgraders of v0.8.5 and earlier");
 
     // OPcache off, so each request compiles the files on disk.
     $process = proc_open([PHP_BINARY, '-d', 'opcache.enable=0', '-d', 'upload_max_filesize=24M', '-d', 'post_max_size=25M', '-d', 'memory_limit=256M', '-d', 'session.save_path=' . $work . '/sessions', '-S', $address, '-t', $site], [0 => ['pipe', 'r'], 1 => ['file', $work . '/http.log', 'a'], 2 => ['file', $work . '/http.log', 'a']], $pipes, $site, ['PHP_CLI_SERVER_WORKERS' => '4'] + getenv());
@@ -359,7 +350,7 @@ try {
     $run = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($precheck['body']), 'confirm_upgrade' => '1']);
     bms_finish_expect($run['status'] === 302 && str_contains($run['location'], 'post_upgrade=1'), 'The upgrade redirects to the upgraded code');
     clearstatcache();
-    bms_finish_expect(!file_exists($site . '/media/.htaccess') && is_file($site . '/CLAUDE.md'), 'Before the redirect, the older upgrader has installed no media/.htaccess and left CLAUDE.md');
+    bms_finish_expect(!file_exists($site . '/media/.htaccess') && is_file($site . '/CLAUDE.md'), 'Before the redirect, the file copy has installed no media/.htaccess and left CLAUDE.md');
     bms_finish_expect(trim((string)file_get_contents($site . '/VERSION')) === '99.0.0' && hash_file('sha256', $site . '/_bonumark_stream/app/upgrader.php') === hash_file('sha256', $package['root'] . '/_bonumark_stream/app/upgrader.php'), 'The package replaced the site software, the upgrader included');
 
     $finish = bms_finish_request($base, '/admin/upgrade.php?post_upgrade=1', $owner);
@@ -433,26 +424,44 @@ PHP);
     bms_finish_expect((string)@file_get_contents($site . '/media/.htaccess') === $rules && !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes') && str_contains($helper['output'], 'Removed CLAUDE.md and .gitattributes'), 'The owner-run helper leaves media/.htaccess current and removes the root repository files');
     bms_finish_expect(bms_finish_media_snapshot($site) === $media, 'The owner-run helper leaves uploaded media byte-identical');
 
-    // An unwritable media folder is reported after Admin > Upgrade.
+    // A media folder the upgrading account cannot write: the upgrade goes
+    // ahead on both paths, and the post-upgrade step says so.
     if ($isRoot) {
-        fwrite(STDOUT, "NOTE Running as root, which can write any folder; the unwritable media folder check runs only as another user.\n");
+        fwrite(STDOUT, "NOTE Running as root, which can write any folder; the unwritable media folder checks run only as another user.\n");
     } else {
-        bms_finish_expect(bms_finish_install_older_upgrader($site), 'The disposable site runs the older upgrader again');
         unlink($site . '/media/.htaccess');
-        $third = bms_finish_package($source, $work, '99.0.2');
-        $upgradePage = bms_finish_request($base, '/admin/upgrade.php', $owner);
-        $precheck = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($upgradePage['body'])], ['field' => 'upgrade_zip', 'name' => 'bonumark-stream-v99.0.2.zip', 'bytes' => (string)file_get_contents($third['zip'])]);
-        $run = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($precheck['body']), 'confirm_upgrade' => '1']);
         chmod($site . '/media', 0555);
         try {
+            // Admin > Upgrade.
+            $third = bms_finish_package($source, $work, '99.0.2');
+            $upgradePage = bms_finish_request($base, '/admin/upgrade.php', $owner);
+            $precheck = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($upgradePage['body'])], ['field' => 'upgrade_zip', 'name' => 'bonumark-stream-v99.0.2.zip', 'bytes' => (string)file_get_contents($third['zip'])]);
+            bms_finish_expect($precheck['status'] === 200 && str_contains($precheck['body'], '<span>Software write access</span><strong>Ready</strong>') && preg_match('/name="confirm_upgrade"[^>]*disabled/', $precheck['body']) !== 1, 'Admin > Upgrade offers the upgrade when the media folder is not writable');
+            $run = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($precheck['body']), 'confirm_upgrade' => '1']);
             bms_finish_request($base, '/admin/upgrade.php?post_upgrade=1', $owner);
             $dashboard = bms_finish_request($base, '/admin/', $owner);
+            clearstatcache();
+            bms_finish_expect($run['status'] === 302 && str_contains($run['location'], 'post_upgrade=1') && trim((string)file_get_contents($site . '/VERSION')) === '99.0.2', 'Admin > Upgrade completes when the media folder is not writable');
+            bms_finish_expect(!file_exists($site . '/media/.htaccess') && str_contains($dashboard['body'], 'media/.htaccess was not installed because the account running the upgrade cannot write to the media folder. Uploaded media was not changed. Copy media/.htaccess from the release ZIP'), 'Admin > Upgrade reports the unwritable media folder and the manual step');
+            bms_finish_expect(bms_finish_media_snapshot($site) === $media, 'Admin > Upgrade leaves uploaded media byte-identical when the media folder is not writable');
+
+            // The owner-run helper inside the site.
+            $fourth = bms_finish_package($source, $work, '99.0.3');
+            $precheck = bms_finish_cli([$site . '/scripts/deploy-update.php', '--check', $fourth['zip']], $site);
+            bms_finish_expect($precheck['code'] === 0 && str_contains($precheck['output'], 'Precheck passed.') && !str_contains($precheck['output'], 'BLOCKED'), 'The owner-run helper precheck passes when the media folder is not writable');
+            $helper = bms_finish_cli([$site . '/scripts/deploy-update.php', '--yes', '--confirm-db-backup', $fourth['zip']], $site);
+            clearstatcache();
+            bms_finish_expect(str_contains($helper['output'], 'Bonumark Stream upgrade completed.') && trim((string)file_get_contents($site . '/VERSION')) === '99.0.3', 'The owner-run helper completes the upgrade when the media folder is not writable');
+            bms_finish_expect(str_contains($helper['output'], 'media/.htaccess: not_writable') && str_contains($helper['output'], 'WARNING: media/.htaccess was not installed because the account running the upgrade cannot write to the media folder.') && str_contains($helper['output'], 'Package-managed file is missing: media/.htaccess'), 'The owner-run helper reports the unwritable media folder, and its closing check names the file');
+            bms_finish_expect(bms_finish_media_snapshot($site) === $media, 'The owner-run helper leaves uploaded media byte-identical when the media folder is not writable');
         } finally {
             chmod($site . '/media', 0755);
         }
+        // Once the folder is writable, the manual migration helper finishes the files.
+        $manual = bms_finish_cli([$site . '/scripts/run-migrations.php', '--run'], $site);
+        $deployment = bms_finish_cli([$site . '/scripts/deployment-check.php'], $site);
         clearstatcache();
-        bms_finish_expect($run['status'] === 302 && !file_exists($site . '/media/.htaccess') && str_contains($dashboard['body'], 'media/.htaccess was not installed because the account running the upgrade cannot write to the media folder. Uploaded media was not changed. Copy media/.htaccess from the release ZIP'), 'An unwritable media folder is reported with the manual step');
-        bms_finish_expect(bms_finish_media_snapshot($site) === $media, 'An unwritable media folder leaves uploaded media byte-identical');
+        bms_finish_expect(str_contains($manual['output'], 'media/.htaccess: installed') && (string)@file_get_contents($site . '/media/.htaccess') === $rules && $deployment['code'] === 0, 'Once the media folder is writable, run-migrations.php --run installs media/.htaccess and the deployment check passes');
     }
 } catch (Throwable $e) {
     $checks++;

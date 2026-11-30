@@ -700,7 +700,7 @@ bms_sec_section('L2', static function (): void {
 });
 
 // ---------------------------------------------------------------------------
-// L3: PHP never runs from media/, and upgrades install media/.htaccess.
+// L3: PHP never runs from media/; the post-upgrade step installs media/.htaccess.
 // ---------------------------------------------------------------------------
 bms_sec_section('L3', static function () use ($root): void {
     $rules = bms_sec_file('media/.htaccess');
@@ -729,11 +729,18 @@ bms_sec_section('L3', static function () use ($root): void {
             ['path' => 'media/.htaccess', 'sha256' => str_repeat('c', 64)],
         ]]));
         $items = bms_upgrade_software_items($package);
-        bms_sec_check('L3', 'Upgrades install media/.htaccess', in_array('media/.htaccess', $items, true));
-        bms_sec_check('L3', 'Upgrades never replace the media folder itself', !in_array('media', $items, true) && !in_array('media/.gitkeep', $items, true));
+        bms_sec_check('L3', 'The upgrade file copy never writes inside media/', $items !== [] && !array_filter($items, static fn(string $item): bool => $item === 'media' || str_starts_with($item, 'media/')));
+        bms_sec_check('L3', 'The upgrade file copy still installs other package files', in_array('index.php', $items, true));
     } finally {
         bms_sec_remove_tree($package);
     }
+
+    // The post-upgrade step installs media/.htaccess, so the media folder
+    // never decides whether software upgrades are available.
+    $mediaOnly = bms_automatic_upgrade_capability(['media/.htaccess']);
+    bms_sec_check('L3', 'Upgrade write access never depends on media/.htaccess', (int)($mediaOnly['checked'] ?? -1) === 0 && !empty($mediaOnly['available']));
+    $withSoftware = bms_automatic_upgrade_capability(['index.php', 'media/.htaccess']);
+    bms_sec_check('L3', 'Upgrade write access still checks the other package files', (int)($withSoftware['checked'] ?? -1) === 1);
 
     // Upgraders before media/.htaccess existed skip media/ entirely, so the
     // release carries a managed copy where every upgrader installs it.

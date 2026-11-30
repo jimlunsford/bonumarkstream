@@ -675,7 +675,10 @@ function bms_automatic_upgrade_capability(?array $relativePaths = null): array
     $paths = [];
     foreach ($relativePaths as $relative) {
         $relative = str_replace('\\', '/', ltrim(trim((string)$relative), '/'));
-        if ($relative !== '' && bms_package_managed_software_path($relative)) {
+        // The upgrade's file copy never writes inside media/. The post-upgrade
+        // step installs media/.htaccess, or reports a media folder it cannot
+        // write, so that folder never makes software upgrades unavailable.
+        if ($relative !== '' && $relative !== 'media/.htaccess' && bms_package_managed_software_path($relative)) {
             $paths[$relative] = true;
         }
     }

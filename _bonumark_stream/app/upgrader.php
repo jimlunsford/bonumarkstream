@@ -615,11 +615,11 @@ function bms_upgrade_software_items(string $packageRoot): array
                 continue;
             }
             $topLevel = explode('/', $relative, 2)[0];
+            // The copy never writes inside media/, which holds owner uploads.
+            // The post-upgrade step installs media/.htaccess, so a media
+            // folder the upgrading account cannot write never stops an upgrade.
             if ($topLevel !== '' && !isset($skipPublic[$topLevel])) {
                 $items[] = $topLevel;
-            } elseif ($relative === 'media/.htaccess') {
-                // Install only the media server rules; never touch uploads.
-                $items[] = $relative;
             }
         }
     }
@@ -1328,13 +1328,15 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
 /*
  * Finishing an upgrade.
  *
- * An upgrade runs the upgrader of the version it replaces, and upgraders
- * before media/.htaccess existed never write inside media/. The upgraded code
- * therefore finishes the site files itself when the upgrade completes: Admin
- * → Upgrade after its redirect, the owner-run helper, and the manual
- * migration helper all call bms_upgrade_finish_site_files(). These functions
- * use only helpers that every supported version has, because the owner-run
- * helper may load them next to an older site's functions.
+ * No upgrader writes inside media/ while it copies package files: the
+ * upgraders of v0.8.5 and earlier skip media/ entirely, and later ones leave
+ * media/.htaccess to this step, so a media folder the upgrading account
+ * cannot write never stops an upgrade. The upgraded code finishes the site
+ * files itself when the upgrade completes: Admin → Upgrade after its
+ * redirect, the owner-run helper, and the manual migration helper all call
+ * bms_upgrade_finish_site_files(). These functions use only helpers that
+ * every supported version has, because the owner-run helper may load them
+ * next to an older site's functions.
  */
 
 /** The release's managed copy of media/.htaccess, which every upgrader installs. */

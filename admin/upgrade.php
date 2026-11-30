@@ -33,9 +33,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && !e
         bms_flash('Upgrade completed, but some runtime storage still needs hosting attention: ' . implode(', ', $failedPaths) . '. Run System Check for details.', 'warning');
     }
 
-    // The upgrader of the replaced version never writes inside media/, so the
-    // upgraded code installs media/.htaccess and removes repository files
-    // that release packages no longer include.
+    // No upgrader writes inside media/ while it copies package files, so the
+    // upgraded code installs media/.htaccess here, or reports a media folder
+    // it cannot write, and removes repository files that release packages no
+    // longer include.
     foreach (bms_upgrade_finish_site_files_notices(bms_upgrade_finish_site_files((string)($completedUpgrade['backup'] ?? ''))) as $notice) {
         bms_flash($notice['message'], $notice['type']);
     }
