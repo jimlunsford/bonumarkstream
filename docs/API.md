@@ -95,7 +95,7 @@ This endpoint can be requested without a token. Without a token it confirms only
 {
   "ok": true,
   "api": "bonumark-stream",
-  "version": "0.8.5",
+  "version": "0.8.7",
   "remote_posting_enabled": true,
   "authenticated": true,
   "direct_publish_enabled": true,

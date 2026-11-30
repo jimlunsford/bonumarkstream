@@ -2,15 +2,23 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained v0.4.0+ upgrade line and supports both managed application trees and intentionally locked-down deployments.
 
-## v0.8.5 development build
+## v0.8.7 development build
 
-Bonumark Stream v0.8.5 is an unreleased development build only. It supersedes the unaccepted v0.8.4 development build and changes only the Admin color palette. It uses the existing upgrade methods below with `bonumark-stream-v0.8.5.zip`, including from an installed v0.8.4 development build. It adds no migration compared with v0.8.2, v0.8.3, or v0.8.4; an installation whose ledger is complete through 0028 has no pending migration. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.5.md).
+Bonumark Stream v0.8.7 is an unreleased development build only. It supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes the unreleased v0.8.4 Admin redesign and v0.8.5 Admin palette. It uses the existing upgrade methods below with `bonumark-stream-v0.8.7.zip`, from public v0.8.3 or from an installed v0.8.4 or v0.8.5 development build. It adds database migration `0029_accounts_sessions_and_limits`; an installation whose ledger is complete through 0028 has exactly that one migration pending. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.7.md).
 
 Retain Admin ZIP upgrades where currently supported. Before deployment, verify a full files-and-database recovery point, reconcile local application differences, and rehearse the exact ZIP against an isolated copy of the current installation. An installed version label alone does not identify locally modified software.
 
-## Security hardening after v0.8.5 (not yet in a build)
+### Before upgrading to v0.8.7
 
-These changes are in the source after v0.8.5 and will ship in the next development build. They add database migration `0029_accounts_sessions_and_limits`; an installation whose ledger is complete through 0028 has exactly that one migration pending. Back up the database first, as for any migration.
+1. Back up the database and the site files. Export is content-only and is not a backup.
+2. If Admin → Settings → Mail shows a Sendmail path other than `/usr/sbin/sendmail`, copy it into `config.php` as `mail_sendmail_path`.
+3. Plan to replace SVG files in custom themes. Installed themes keep working; updates of a theme can no longer contain SVG.
+4. On Nginx, update the server block from the shipped example.
+5. If `config.php` writes a database port as `;port=`, change it to `host:port`. Keep `security_salt` in `config.php` unchanged.
+
+A fresh install, rather than an upgrade, asks for a one-time setup key from `_bonumark_stream/setup-key.php`. See [Install](INSTALL.md#setup-key).
+
+### What changes in v0.8.7
 
 - **Sendmail path moves to `config.php`.** The Sendmail transport now runs only the program named by `mail_sendmail_path` in `_bonumark_stream/config.php`, defaulting to `/usr/sbin/sendmail`. Admin → Settings → Mail shows the path but can no longer change it. If this site uses Sendmail at another path, add `'mail_sendmail_path' => '/absolute/path/to/sendmail',` to `config.php` before upgrading. Migration 0029 removes a path an earlier version saved in Admin, which is no longer used: before upgrading, open Admin → Settings → Mail on the current version and, if it shows a path other than `/usr/sbin/sendmail`, copy that path into `config.php`. Recipient addresses that cannot be passed to Sendmail safely are refused.
 - **Sign-in throttling.** Failed sign-ins are counted per username and network, and per network across all usernames, over one hour. After five failures for one username from one network, or twenty from one network in total, each further attempt waits a delay that starts at one second and doubles after each failure, up to fifteen minutes. A username is never locked by itself, so failures from one network do not block the same account from another. Remembered devices are not throttled.
@@ -34,6 +42,14 @@ These changes are in the source after v0.8.5 and will ship in the next developme
 - **Installer.** A fresh install now asks for a one-time setup key from `_bonumark_stream/setup-key.php` before it accepts any settings, accepts only a plain database host and name, and works in a subfolder: its links, redirects, stylesheets, and session cookie stay inside the subfolder, and the owner is signed in after installing. Installed sites never run the installer. See [Install](INSTALL.md#setup-key).
 - **ActivityPub inbox lookups.** When ActivityPub is enabled, inbox requests that would make Bonumark fetch an uncached remote actor are limited per network and per actor host, and a failed actor fetch is not repeated for 10 minutes. Requests from cached actors and requests that authenticate are not limited. See [ActivityPub](ACTIVITYPUB.md#security-model).
 - **Import defaults.** For a Bonumark export, Admin → Import preselects **Use detected status** and **Preserve imported dates when available**. Other formats still default to drafts.
+
+### After upgrading to v0.8.7
+
+1. Open Admin → System Check. Confirm zero pending migrations, package integrity, **Private folder exposure**, **Media folder rules**, **Public URL mode**, **SMTP password storage**, and **Account email addresses**.
+2. If the upgrade reported that `media/.htaccess` was not installed because the account running the upgrade cannot write to the `media/` folder, copy `media/.htaccess` from the ZIP into the site's `media/` folder by hand.
+3. Open Theme Health. A theme that uses SVG shows a warning for each SVG file and stays active.
+4. Check the public site, RSS, the sitemap, and, when ActivityPub is enabled, WebFinger.
+5. Run `php scripts/deployment-check.php` if you have shell access.
 
 ## Upgrade paths
 
