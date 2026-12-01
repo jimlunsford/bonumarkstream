@@ -515,8 +515,11 @@ FIXTURE;
     unlink($temporary.'/_bonumark_stream/data/upgrade-recovery.json');$uploadUpgrade($package);$post('upgrade',['confirm_upgrade'=>'1']);
     bms_system_test_expect(file_exists($temporary.'/_bonumark_stream/data/install-barrier.txt'),'Explicit valid confirmation reaches controlled installation barrier');
     bms_system_test_expect(hash_file('sha256',$temporary.'/VERSION')===$baselineVersion && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn()===$migrationCount,'Upgrade tests replace no software and run no migrations');
-    $pdo->exec("INSERT INTO `{$prefix}upgrade_history` (from_version,to_version,status,notes,ran_at) VALUES ('0.8.2','0.8.3','completed','Synthetic history',UTC_TIMESTAMP())");
-    bms_system_test_expect(str_contains($get('upgrade')['body'],'COMPLETED'),'Upgrade history shows recorded result');
+    // The upgrader and the owner-run helper record a finished upgrade as 'complete'.
+    $pdo->exec("INSERT INTO `{$prefix}upgrade_history` (from_version,to_version,status,notes,ran_at) VALUES ('0.8.2','0.8.3','complete','Synthetic history',UTC_TIMESTAMP()), ('0.8.3','0.8.4','recovery_required','Synthetic history',UTC_TIMESTAMP())");
+    $history=$get('upgrade')['body'];
+    bms_system_test_expect(str_contains($history,'<span class="static-pill generated">COMPLETE</span>'),'Upgrade history shows a finished upgrade with the success pill');
+    bms_system_test_expect(str_contains($history,'<span class="static-pill warning">RECOVERY_REQUIRED</span>'),'Upgrade history shows an upgrade awaiting recovery with the warning pill');
     $public=bms_system_test_request($base,'/',$guest);bms_system_test_expect($public['status']===200 && !str_contains($public['body'],'admin-operations.css'),'Public frontend is unaffected by System presentation');
     // Optional Chrome acceptance reuses only this disposable fixture and its
     // unconditional upgrade barrier. Reports contain no sessions or ZIP bytes.
