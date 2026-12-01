@@ -208,9 +208,10 @@ function bts_site_start(array $options = []): string
 }
 
 /**
- * A router for PHP's built-in server that applies the shipped Apache rewrite
- * rules, so clean routes such as /stream/<slug>/ and /feed.xml reach
- * index.php as they do on Apache. Existing files are served as they are.
+ * A router for PHP's built-in server that applies the shipped Apache rules:
+ * the private folders and dot files are refused, and clean routes such as
+ * /stream/<slug>/ and /feed.xml reach index.php. Other files are served as
+ * they are.
  */
 function bts_router_source(string $root): string
 {
@@ -224,6 +225,12 @@ function bts_router_source(string $root): string
         . '$rules = ' . var_export($rules, true) . ";\n" . <<<'PHP'
         $root = rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/');
         $relative = ltrim(rawurldecode((string)parse_url((string)$_SERVER['REQUEST_URI'], PHP_URL_PATH)), '/');
+        // The private folders and dot files the shipped .htaccess files deny.
+        if (preg_match('#^(?:_bonumark_stream|scripts)(?:/|$)|(?:^|/)\.(?!well-known(?:/|$))#', $relative) === 1) {
+            http_response_code(403);
+            echo 'Forbidden';
+            return true;
+        }
         if ($relative !== '' && (is_file($root . '/' . $relative) || is_file($root . '/' . rtrim($relative, '/') . '/index.php'))) {
             return false;
         }
