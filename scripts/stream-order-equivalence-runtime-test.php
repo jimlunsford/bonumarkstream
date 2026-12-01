@@ -405,8 +405,37 @@ function equivalence_expected_lists(string $site, int $archivePages): array
         PHP, ['archive_pages' => $archivePages, 'searches' => EQUIVALENCE_SEARCHES, 'admin_searches' => EQUIVALENCE_ADMIN_SEARCHES]);
 }
 
+/**
+ * The sitemap read as a sitemap index: with the URL limit lowered by the
+ * test's router hook, sitemap.xml lists files whose URLs, read in order,
+ * are the URLs of the whole sitemap.
+ */
+function equivalence_sitemap_index(string $site, int $limit): array
+{
+    $visitor = [];
+    $headers = ['headers' => ['X-Bms-Sitemap-Limit: ' . $limit]];
+    $index = bts_request($site, '/sitemap.xml', $visitor, null, $headers);
+    $document = new DOMDocument();
+    $files = [];
+    if ($index['status'] === 200 && @$document->loadXML($index['body']) && $document->documentElement?->localName === 'sitemapindex') {
+        foreach ($document->getElementsByTagName('loc') as $loc) {
+            $files[] = equivalence_path((string)$loc->textContent);
+        }
+    }
+    $entries = [];
+    foreach ($files as $file) {
+        $response = bts_request($site, $file, $visitor, null, $headers);
+        $entries = array_merge($entries, $response['status'] === 200 ? equivalence_xml_list($response['body'], 'sitemap') : ['HTTP ' . $response['status']]);
+    }
+    $past = bts_request($site, '/sitemap.xml?page=' . (count($files) + 1), $visitor, null, $headers);
+    return ['files' => $files, 'entries' => $entries, 'past_status' => $past['status']];
+}
+
 bts_section('Stream order equivalence', static function () use ($source, $reportDirectory): void {
-    $site = bts_site_start(['source' => $source, 'timezone' => EQUIVALENCE_TIMEZONE]);
+    // The router hook lowers the sitemap's URL limit for requests that ask.
+    $hook = sys_get_temp_dir() . '/bms-equivalence-hook-' . bin2hex(random_bytes(4)) . '.php';
+    file_put_contents($hook, "<?php\nif (isset(\$_SERVER['HTTP_X_BMS_SITEMAP_LIMIT'])) {\n    define('BMS_SITEMAP_URL_LIMIT', (int)\$_SERVER['HTTP_X_BMS_SITEMAP_LIMIT']);\n}\n");
+    $site = bts_site_start(['source' => $source, 'timezone' => EQUIVALENCE_TIMEZONE, 'request_hook' => $hook]);
     equivalence_seed($site);
     $owner = bts_login($site);
     $actual = equivalence_http_lists($site, $owner);
@@ -434,6 +463,20 @@ bts_section('Stream order equivalence', static function () use ($source, $report
     bts_check($byLink === $byNumber, 'Load More reaches the same posts as /stream/page/N/');
     bts_check($actual['archive /stream/page/' . ($archivePages + 2) . '/'] === $actual['archive /stream/page/' . ($archivePages + 1) . '/'], 'A page past the last shows the last page');
 
+    // Past the URL limit, sitemap.xml is an index of files that hold the
+    // same URLs in the same order; other pages of it do not exist.
+    if (function_exists('bms_sitemap_url_limit') || is_file($source . '/_bonumark_stream/app/stream-order.php')) {
+        $limit = 10;
+        $index = equivalence_sitemap_index($site, $limit);
+        $expectedFiles = (int)ceil(count($expected['sitemap.xml']) / $limit);
+        bts_check(count($index['files']) === $expectedFiles && $index['files'][0] === '/sitemap.xml?page=1', 'With ' . count($expected['sitemap.xml']) . ' URLs and a limit of ' . $limit . ', sitemap.xml is an index of ' . $expectedFiles . ' files (' . json_encode($index['files']) . ')');
+        bts_check($index['entries'] === $expected['sitemap.xml'], 'The files of the sitemap index list every URL once, in order');
+        bts_check($index['past_status'] === 404, 'A file past the last answers 404 (' . $index['past_status'] . ')');
+        $visitor = [];
+        bts_check(equivalence_xml_list(bts_request($site, '/sitemap.xml?page=1', $visitor)['body'], 'sitemap') === $expected['sitemap.xml'], 'Without an index, sitemap.xml?page=1 is the whole sitemap');
+        bts_check(bts_request($site, '/sitemap.xml?page=2', $visitor)['status'] === 404 && bts_request($site, '/sitemap.xml?page=x', $visitor)['status'] === 404, 'Without an index, sitemap.xml?page=2 and ?page=x answer 404');
+    }
+
     if ($reportDirectory !== '') {
         if (!is_dir($reportDirectory)) {
             mkdir($reportDirectory, 0700, true);
@@ -441,6 +484,7 @@ bts_section('Stream order equivalence', static function () use ($source, $report
         file_put_contents($reportDirectory . '/lists.json', json_encode($actual, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
     }
     bts_site_stop($site);
+    @unlink($hook);
 });
 
 bts_finish('Stream order equivalence test');

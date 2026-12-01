@@ -510,9 +510,23 @@ function bms_handle_sitemap_route(): void
         echo 'Sitemap disabled.';
         return;
     }
+    // sitemap.xml lists every URL, or, past bms_sitemap_url_limit() URLs,
+    // is a sitemap index of sitemap.xml?page=1, ?page=2, and so on.
+    $pageParameter = $_GET['page'] ?? null;
+    $page = 0;
+    if ($pageParameter !== null) {
+        $page = is_string($pageParameter) && preg_match('/^[1-9][0-9]{0,8}$/D', $pageParameter) === 1 ? (int)$pageParameter : -1;
+    }
+    $plan = $page < 0 ? ['kind' => 'missing'] : bms_sitemap_plan($page);
+    if ($plan['kind'] === 'missing') {
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo 'Sitemap not found.';
+        return;
+    }
     header('Content-Type: application/xml; charset=UTF-8');
     bms_send_public_cache_headers();
-    echo bms_render_xml_sitemap();
+    bms_send_xml_sitemap($plan);
 }
 
 function bms_handle_sitemap_xsl_route(): void

@@ -770,8 +770,8 @@ function bms_stream_unbuffered_db(): PDO
 
 /**
  * Call $callback with each post of a list, in list order, reading the
- * columns $columns of posts p one row at a time over a second connection.
- * Returns how many posts the list holds.
+ * columns $columns of posts p ('*' for all) one row at a time over a second
+ * connection, until it returns false. Returns how many posts the list holds.
  *
  * @param list<string> $columns
  */
@@ -786,7 +786,7 @@ function bms_stream_query_each(array $options, array $columns, callable $callbac
     if ($plan['total'] === 0) {
         return 0;
     }
-    $select = implode(', ', array_map(static fn(string $column): string => 'p.' . preg_replace('/[^a-z_]/', '', $column), $columns));
+    $select = implode(', ', array_map(static fn(string $column): string => $column === '*' ? 'p.*' : 'p.' . preg_replace('/[^a-z_]/', '', $column), $columns));
     $pdo = bms_stream_unbuffered_db();
     try {
         bms_stream_query_run($filters, $options, $plan, $clocks, $select, true, '', $pdo, $callback);
