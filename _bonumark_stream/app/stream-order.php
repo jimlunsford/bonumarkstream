@@ -423,6 +423,19 @@ function bms_stream_search_collation(): string
 }
 
 /**
+ * $expression lowercased as public search compares it: LOWER() in the
+ * search collation, then the Greek final sigma (U+03C2) written as sigma
+ * (U+03C3). PHP 8.3 and later lowercase a word-final capital sigma to the
+ * final form and earlier versions to the plain one, so a capitalized Greek
+ * word found the post on one version and not the other; folding the two
+ * finds it whichever form either side uses.
+ */
+function bms_stream_search_fold_sql(string $expression, string $collation): string
+{
+    return 'REPLACE(LOWER(CONVERT(' . $expression . ' USING utf8mb4) COLLATE ' . $collation . "), _utf8mb4 X'CF82', _utf8mb4 X'CF83')";
+}
+
+/**
  * The public search condition: the text, lowercased, appears in the title,
  * slug, description, and body joined by spaces, lowercased, as
  * bms_filter_stream_posts_for_search() matched. Both sides are lowercased
@@ -432,8 +445,8 @@ function bms_stream_search_sql(string $alias): string
 {
     $collation = bms_stream_search_collation();
     $haystack = 'CONCAT(' . $alias . ".title, ' ', " . $alias . ".slug, ' ', COALESCE(" . $alias . ".description, ''), ' ', COALESCE(" . $alias . ".content_body, ''))";
-    return 'LOWER(CONVERT(' . $haystack . ' USING utf8mb4) COLLATE ' . $collation . ') COLLATE utf8mb4_bin'
-        . " LIKE CONCAT('%', LOWER(CONVERT(:bms_search USING utf8mb4) COLLATE " . $collation . "), '%') COLLATE utf8mb4_bin ESCAPE '!'";
+    return bms_stream_search_fold_sql($haystack, $collation) . ' COLLATE utf8mb4_bin'
+        . " LIKE CONCAT('%', " . bms_stream_search_fold_sql(':bms_search', $collation) . ", '%') COLLATE utf8mb4_bin ESCAPE '!'";
 }
 
 /**

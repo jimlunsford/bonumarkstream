@@ -82,7 +82,7 @@ function equivalence_fixture_posts(): array
         'snake' => ['published_at' => '2024-06-13 10:00:00', 'content_body' => "\nThe snake_case value.\n"],
         'snake-x' => ['published_at' => '2024-06-13 11:00:00', 'content_body' => "\nThe snakeXcase value.\n"],
         'cafe' => ['published_at' => '2024-06-13 12:00:00', 'content_body' => "\nCafé ZEPHYR notes in C:\\temp.\n"],
-        'scripts' => ['published_at' => '2024-06-13 13:00:00', 'content_body' => "\nİstanbul, ΟΔΟΣ, and ᲐᲑᲒ.\n"],
+        'scripts' => ['published_at' => '2024-06-13 13:00:00', 'content_body' => "\nİstanbul, ΟΔΟΣ, \u{03B4}\u{03C1}\u{03CC}\u{03BC}\u{03BF}\u{03C2}, and ᲐᲑᲒ.\n"],
         // Published on the site's clock, before the cutover.
         'late-may' => ['published_at' => '2024-05-31 23:00:00'],
         'fallback-early' => ['published_at' => '2023-11-05 01:10:00'],
@@ -474,6 +474,15 @@ bts_section('Stream order equivalence', static function () use ($source, $report
         $last = equivalence_card_urls(bts_request($site, '/search.php?q=ordinary&page=' . $pages, $visitor)['body']);
         $past = equivalence_card_urls(bts_request($site, '/search.php?q=ordinary&page=' . ($pages + 5), $visitor)['body']);
         bts_check($pages > 1 && $last !== [] && $past === $last && $last === array_slice($expected['search "ordinary"'], ($pages - 1) * EQUIVALENCE_PER_PAGE), 'A search page past the last shows the last page');
+
+        // A Greek word that ends in sigma finds its post in either case, as
+        // on PHP 8.3 and later: search treats the final form of sigma as
+        // sigma, whichever form PHP's lowercase would give.
+        $scripts = $expected['search "ΟΔΟΣ"'];
+        foreach (["\u{03BF}\u{03B4}\u{03BF}\u{03C2}", "\u{0394}\u{03A1}\u{038C}\u{039C}\u{039F}\u{03A3}"] as $word) {
+            $found = equivalence_card_urls(bts_request($site, '/search.php?q=' . rawurlencode($word), $visitor)['body']);
+            bts_check(count($scripts) === 1 && $found === $scripts, 'Search for ' . $word . ' finds the post that has it in the other case');
+        }
     }
 
     // Past the URL limit, sitemap.xml is an index of files that hold the
