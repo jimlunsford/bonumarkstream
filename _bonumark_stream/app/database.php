@@ -1948,31 +1948,97 @@ function bms_list_trash_items(): array
         return [];
     }
 
-    $items = [];
-    foreach ($rows as $row) {
-        $parsed = bms_trash_row_to_content_page($row, 'stream');
-        $items[] = array_replace($parsed, [
-            'trash_id' => (int)$row['id'],
-            'title' => (string)($parsed['title'] ?? $row['title'] ?? 'Untitled'),
-            'slug' => (string)($parsed['slug'] ?? $row['slug'] ?? ''),
-            'filename' => (string)$row['trash_filename'],
-            'original_filename' => (string)$row['original_filename'],
-            'original_status' => (string)$row['original_status'],
-            'content_status' => 'trash',
-            'section' => 'trash',
-            'path' => bms_root_path((string)($row['markdown_path'] ?? '')),
-            'deleted_at' => (string)$row['deleted_at'],
-            'author_id' => (int)($row['original_author_id'] ?? 0),
-            'original_author_id' => (int)($row['original_author_id'] ?? 0),
-            'deleted_by' => (int)($row['deleted_by'] ?? 0),
-            'deleted_by_name' => (string)($row['deleted_by_name'] ?? ''),
-            'date' => (string)($parsed['date'] ?? substr((string)$row['deleted_at'], 0, 10)),
-            'category' => 'Stream',
-            'tags' => [],
-            'content_storage' => 'database-trash',
-        ]);
+    return array_map('bms_trash_list_item', $rows);
+}
+
+/** One Trash row as Admin -> Content lists it. */
+function bms_trash_list_item(array $row): array
+{
+    $parsed = bms_trash_row_to_content_page($row, 'stream');
+    return array_replace($parsed, [
+        'trash_id' => (int)$row['id'],
+        'title' => (string)($parsed['title'] ?? $row['title'] ?? 'Untitled'),
+        'slug' => (string)($parsed['slug'] ?? $row['slug'] ?? ''),
+        'filename' => (string)$row['trash_filename'],
+        'original_filename' => (string)$row['original_filename'],
+        'original_status' => (string)$row['original_status'],
+        'content_status' => 'trash',
+        'section' => 'trash',
+        'path' => bms_root_path((string)($row['markdown_path'] ?? '')),
+        'deleted_at' => (string)$row['deleted_at'],
+        'author_id' => (int)($row['original_author_id'] ?? 0),
+        'original_author_id' => (int)($row['original_author_id'] ?? 0),
+        'deleted_by' => (int)($row['deleted_by'] ?? 0),
+        'deleted_by_name' => (string)($row['deleted_by_name'] ?? ''),
+        'date' => (string)($parsed['date'] ?? substr((string)$row['deleted_at'], 0, 10)),
+        'category' => 'Stream',
+        'tags' => [],
+        'content_storage' => 'database-trash',
+    ]);
+}
+
+/**
+ * The Stream Post Trash filter of bms_list_trash_items(), with the Admin ->
+ * Content search over the fields that list searches: title, front matter
+ * description, body, and slug.
+ *
+ * @return array{where:string,params:array<string,mixed>}
+ */
+function bms_trash_query_filters(string $adminSearch): array
+{
+    $where = "t.original_status NOT IN ('page_draft', 'page_published')";
+    $params = [];
+    if ($adminSearch !== '') {
+        $description = 'CASE WHEN JSON_VALID(t.content_front_matter) = 1 AND JSON_TYPE(JSON_EXTRACT(t.content_front_matter, \'$.description\')) = \'STRING\''
+            . ' THEN JSON_UNQUOTE(JSON_EXTRACT(t.content_front_matter, \'$.description\')) ELSE \'\' END';
+        $where .= ' AND ' . bms_admin_content_search_sql("CONCAT(t.title, ' ', " . $description . ", ' ', COALESCE(t.content_body, ''), ' ', t.slug)");
+        $params['bms_admin_search'] = bms_stream_like_escape(strtolower($adminSearch));
     }
-    return $items;
+    return ['where' => $where, 'params' => $params];
+}
+
+/** How many Stream Posts are in Trash, as bms_list_trash_items() lists them. */
+function bms_trash_count(string $adminSearch = ''): int
+{
+    if (!bms_is_installed()) {
+        return 0;
+    }
+    try {
+        $filters = bms_trash_query_filters($adminSearch);
+        $statement = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('trash') . ' t WHERE ' . $filters['where']);
+        $statement->execute($filters['params']);
+        return max(0, (int)$statement->fetchColumn());
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
+/**
+ * One page of Trash as Admin -> Content lists it: latest deletion first, or
+ * earliest first, items deleted at the same moment by newest id either way,
+ * as the list sorted them. A page past the last shows the last page.
+ *
+ * @return array{total:int,page:int,total_pages:int,items:list<array>}
+ */
+function bms_trash_query_page(string $adminSearch, bool $oldestFirst, int $perPage, int $pageNumber): array
+{
+    $perPage = max(1, $perPage);
+    $total = bms_trash_count($adminSearch);
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $pageNumber = min($totalPages, max(1, $pageNumber));
+    $items = [];
+    if ($total > 0) {
+        try {
+            $filters = bms_trash_query_filters($adminSearch);
+            $statement = bms_db()->prepare('SELECT t.*, u.display_name AS deleted_by_name FROM ' . bms_table('trash') . ' t LEFT JOIN ' . bms_table('users') . ' u ON u.id = t.deleted_by WHERE ' . $filters['where']
+                . ' ORDER BY t.deleted_at ' . ($oldestFirst ? 'ASC' : 'DESC') . ', t.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($pageNumber - 1) * $perPage));
+            $statement->execute($filters['params']);
+            $items = array_map('bms_trash_list_item', $statement->fetchAll() ?: []);
+        } catch (Throwable $e) {
+            $items = [];
+        }
+    }
+    return ['total' => $total, 'page' => $pageNumber, 'total_pages' => $totalPages, 'items' => $items];
 }
 
 function bms_get_trash_item(int $id): ?array

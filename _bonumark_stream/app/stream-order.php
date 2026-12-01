@@ -351,6 +351,8 @@ function bms_stream_order_clocks(): array
  * - admin_search: the Admin -> Content search text
  * - pinned: only pinned published posts, newest pin first (Admin -> Pinned)
  * - oldest_first: the whole order reversed (Admin -> Oldest first)
+ * - label_status: set each record's content_status to the status list it
+ *   came from, as Admin -> Content does
  *
  * @return array{where:string,params:array<string,mixed>}
  */
@@ -712,12 +714,14 @@ function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?ca
         if ($plan['total'] === 0 || ($limit !== null && $limit < 1) || ($plan['total'] !== null && $offset >= $plan['total'])) {
             return ['total' => (int)$plan['total'], 'pages' => []];
         }
-        $read = static function (int $offset) use ($filters, $options, $plan, $clocks, $limit, $pdo): array {
+        $ranks = [];
+        $read = static function (int $offset) use ($filters, $options, $plan, $clocks, $limit, $pdo, &$ranks): array {
             $suffix = $limit !== null ? ' LIMIT ' . max(0, $limit) . ' OFFSET ' . max(0, $offset)
                 : ($offset > 0 ? ' LIMIT 18446744073709551615 OFFSET ' . $offset : '');
             $ids = [];
-            $total = bms_stream_query_run($filters, $options, $plan, $clocks, 'k.id', false, $suffix, $pdo, static function (array $row) use (&$ids): void {
+            $total = bms_stream_query_run($filters, $options, $plan, $clocks, 'k.id, k.bms_rank', false, $suffix, $pdo, static function (array $row) use (&$ids, &$ranks): void {
                 $ids[] = (int)$row['id'];
+                $ranks[(int)$row['id']] = (int)$row['bms_rank'];
             });
             return [$total, $ids];
         };
@@ -730,7 +734,16 @@ function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?ca
                 [, $ids] = $read((int)$offsetFor($total));
             }
         }
-        return ['total' => (int)$total, 'pages' => bms_stream_records_by_id($ids)];
+        $pages = bms_stream_records_by_id($ids);
+        if (!empty($options['label_status'])) {
+            // As Admin -> Content labels each post: by the status list the
+            // database returned it in.
+            $statuses = bms_stream_order_statuses();
+            foreach ($pages as $index => $page) {
+                $pages[$index]['content_status'] = $statuses[$ranks[(int)$page['post_id']] ?? 0] ?? 'draft';
+            }
+        }
+        return ['total' => (int)$total, 'pages' => $pages];
     } catch (Throwable $e) {
         error_log('Bonumark Stream post list query failed: ' . $e->getMessage());
         return ['total' => 0, 'pages' => []];

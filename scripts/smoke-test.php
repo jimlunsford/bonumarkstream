@@ -3704,7 +3704,7 @@ foreach (['bms_require_login();', 'bms_verify_csrf();', "bms_require_content_fil
         bm_smoke_fail($failures, 'Pinned-post endpoint security or action is missing: ' . $requiredPinnedEndpointText);
     }
 }
-foreach (['status=pinned', 'Pin to Stream', 'Unpin from Stream', 'Pinned <span><?= $pinnedCount ?>'] as $requiredPinnedAdminText) {
+foreach (['status=pinned', 'Pin to Stream', 'Unpin from Stream', 'Pinned <span><?= $counts[\'pinned\'] ?>'] as $requiredPinnedAdminText) {
     if (!str_contains($contentList, $requiredPinnedAdminText)) {
         bm_smoke_fail($failures, 'Pinned-post admin list behavior is missing: ' . $requiredPinnedAdminText);
     }
