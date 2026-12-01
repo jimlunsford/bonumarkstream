@@ -456,7 +456,10 @@ FIXTURE;
     $package=bms_system_test_zip($packageEntries);
     $uploadUpgrade=static function(string $bytes, string $name='synthetic-release.zip') use ($base,&$owner,$token):array{return bms_system_test_upload($base,'/admin/upgrade.php',$owner,['csrf_token'=>$token],'upgrade_zip',$name,$bytes);};
     bms_system_test_expect(str_contains($get('upgrade')['body'],'Not uploaded'),'Upgrade initial state has no pending package');
-    $response=$uploadUpgrade('not a zip');bms_system_test_expect($response['status']===302 && str_contains($get('upgrade')['body'],'Upgrade check failed'),'Invalid package fails precheck');
+    $response=$uploadUpgrade('not a zip');bms_system_test_expect($response['status']===302 && str_contains($get('upgrade')['body'],'Could not open the uploaded ZIP package.'),'Invalid package fails precheck and says why');
+    $olderEntries=['_bonumark_stream/VERSION'=>"0.4.0\n",'VERSION'=>"0.4.0\n",'_bonumark_stream/PACKAGE.json'=>json_encode(['name'=>'bonumark-stream','version'=>'0.4.0']),'admin/index.php'=>"<?php // Synthetic, never installed.\n"];$olderManifest=[];foreach($olderEntries as $path=>$bytes){$olderManifest[]=['path'=>$path,'sha256'=>hash('sha256',$bytes)];}
+    $olderEntries['_bonumark_stream/RELEASE-MANIFEST.json']=json_encode(['name'=>'bonumark-stream','version'=>'0.4.0','files'=>$olderManifest]);
+    $response=$uploadUpgrade(bms_system_test_zip($olderEntries));bms_system_test_expect($response['status']===302 && str_contains($get('upgrade')['body'],'This package is not newer than the installed version.'),'An older package is refused with the reason');
     $response=$uploadUpgrade($package);bms_system_test_expect($response['status']===200 && str_contains($response['body'],'99.0.0') && str_contains($response['body'],'9999_system_fixture'),'Valid manifest package and pending migration display');
     bms_system_test_expect(str_contains($response['body'],'Backup folder') && str_contains($response['body'],'Writable') && str_contains($response['body'],'does not verify an external database backup'),'Backup readiness language reflects directory capability only');
     bms_system_test_expect(!str_contains($response['body'],'/tmp/upgrades/pending/') && !str_contains($response['body'],'"zip_path"'),'Private pending package paths are not exposed');

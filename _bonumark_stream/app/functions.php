@@ -2576,6 +2576,30 @@ function bms_log_admin_exception(string $context, Throwable $e): void
     bms_log_sanitized_exception($context, $e);
 }
 
+/**
+ * The message an Admin screen shows for an action that failed. Bonumark
+ * throws a RuntimeException, or one of its own subclasses, with a message
+ * written for the owner, such as why a package or an image was refused, and
+ * that message is shown. A database error (PDOException, itself a
+ * RuntimeException), an error PHP raises, and anything else can carry
+ * internal detail, so the screen's general $fallback is shown instead. The
+ * error log keeps the detail either way.
+ */
+function bms_admin_exception_message(Throwable $e, string $fallback): string
+{
+    $class = get_class($e);
+    $ownMessage = $e instanceof RuntimeException && !$e instanceof PDOException
+        && ($class === RuntimeException::class || stripos($class, 'bms') === 0);
+    $message = $ownMessage ? trim($e->getMessage()) : '';
+    return $message !== '' ? $message : $fallback;
+}
+
+/** Flash bms_admin_exception_message() for a failed Admin action. */
+function bms_admin_flash_exception(Throwable $e, string $fallback, string $type = 'error'): void
+{
+    bms_flash(bms_admin_exception_message($e, $fallback), $type);
+}
+
 function bms_start_secure_session(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) {

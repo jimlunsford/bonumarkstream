@@ -78,11 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_log_admin_exception('upgrade', $e);
 
             $recovery = bms_upgrade_recovery_state_current();
-            $message = $recovery ? bms_upgrade_recovery_message($recovery) : trim($e->getMessage());
-            if ($message === '') {
-                $message = 'Upgrade failed before database migration began. Review System Check and the server error log before trying again.';
-            }
-            bms_flash($message, 'error');
+            $fallback = 'Upgrade failed before database migration began. Review System Check and the server error log before trying again.';
+            bms_flash($recovery ? bms_upgrade_recovery_message($recovery) : bms_admin_exception_message($e, $fallback), 'error');
             bms_redirect(bms_admin_url('upgrade.php'));
         }
     }
@@ -112,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_upgrade_clear_pending();
         bms_log_admin_exception('upgrade', $e);
 
-        bms_flash('Upgrade check failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Upgrade check failed. Please try again.');
         bms_redirect(bms_admin_url('upgrade.php'));
     }
 } elseif (!empty($_SESSION['pending_upgrade']) && is_array($_SESSION['pending_upgrade'])) {

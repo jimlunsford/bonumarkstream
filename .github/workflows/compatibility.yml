@@ -117,6 +117,7 @@ jobs:
           php scripts/security-hardening-test.php
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
+          php scripts/admin-flash-exception-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
@@ -813,6 +814,7 @@ jobs:
           php scripts/security-hardening-test.php
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
+          php scripts/admin-flash-exception-test.php
           php scripts/smoke-test.php
           php scripts/activitypub-foundation-test.php
           php scripts/activitypub-read-only-test.php
