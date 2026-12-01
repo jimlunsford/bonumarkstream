@@ -540,7 +540,42 @@
     updateLabel();
   }
 
+  // A form that needs the owner's confirmation names the question in
+  // data-confirm. One listener serves every Admin screen, including forms
+  // added after the page loads, and reads the question when the form is
+  // sent, so a form can change it first.
+  function attachConfirmations() {
+    document.addEventListener('submit', function (event) {
+      const form = event.target;
+      if (!form || typeof form.hasAttribute !== 'function' || !form.hasAttribute('data-confirm')) {
+        return;
+      }
+      if (!window.confirm(form.getAttribute('data-confirm') || 'Continue?')) {
+        event.preventDefault();
+      }
+    });
+  }
+
+  // A control with data-auto-submit sends its form when its value changes.
+  // The Content Security Policy blocks inline onchange handlers.
+  function attachAutoSubmit() {
+    document.addEventListener('change', function (event) {
+      const control = event.target && event.target.closest ? event.target.closest('[data-auto-submit]') : null;
+      const form = control ? control.form : null;
+      if (!form) {
+        return;
+      }
+      if (typeof form.requestSubmit === 'function') {
+        form.requestSubmit();
+      } else {
+        form.submit();
+      }
+    });
+  }
+
   attachAdminNavigation();
+  attachConfirmations();
+  attachAutoSubmit();
 
   document.addEventListener('DOMContentLoaded', function () {
     attachSettingsTimezoneLabel();

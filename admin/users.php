@@ -186,7 +186,7 @@ bms_admin_header('Commenter accounts', [
                   </form>
                 <?php endif; ?>
                 <?php if ($canChangeStatus && $rowStatus !== 'inactive'): ?>
-                  <form method="post" action="<?= htmlspecialchars($returnUrl, ENT_QUOTES, 'UTF-8') ?>" onsubmit="return confirm('Deactivate this commenter account?');">
+                  <form method="post" action="<?= htmlspecialchars($returnUrl, ENT_QUOTES, 'UTF-8') ?>" data-confirm="Deactivate this commenter account?">
                     <input type="hidden" name="csrf_token" value="<?= $csrf ?>">
                     <input type="hidden" name="action" value="set_status">
                     <input type="hidden" name="user_id" value="<?= $userId ?>">

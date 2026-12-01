@@ -2480,17 +2480,6 @@
     });
   }
 
-  function attachConfirmations() {
-    document.querySelectorAll('form[data-confirm]').forEach(function (form) {
-      form.addEventListener('submit', function (event) {
-        const message = form.getAttribute('data-confirm') || 'Continue?';
-        if (!window.confirm(message)) {
-          event.preventDefault();
-        }
-      });
-    });
-  }
-
   function attachSelectAll() {
     document.querySelectorAll('[data-select-all]').forEach(function (control) {
       control.addEventListener('change', function () {
@@ -2525,7 +2514,6 @@
     attachCopyButtons();
     attachOpenMediaButtons();
     attachMobileEditorActions();
-    attachConfirmations();
   });
 }());
 

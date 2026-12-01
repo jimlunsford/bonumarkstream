@@ -152,7 +152,7 @@ bms_admin_header('Analytics', [
 <section class="panel operations-panel analytics-report-panel">
   <div class="section-header-row analytics-report-header">
     <div><p class="eyebrow">Aggregate report</p><h2><?= bms_analytics_admin_escape($rangeOptions[$range]) ?></h2><p class="meta"><?= bms_analytics_admin_escape((string)$summary['dates']['start']) ?> through <?= bms_analytics_admin_escape((string)$summary['dates']['end']) ?>, using the configured site timezone.</p></div>
-    <form method="get" class="analytics-range-form"><label for="analytics-range" class="screen-reader-text">Date range</label><select id="analytics-range" name="range" onchange="this.form.submit()"><?php foreach ($rangeOptions as $key => $label): ?><option value="<?= bms_analytics_admin_escape($key) ?>" <?= $range === $key ? 'selected' : '' ?>><?= bms_analytics_admin_escape($label) ?></option><?php endforeach; ?></select><noscript><button type="submit">View</button></noscript></form>
+    <form method="get" class="analytics-range-form"><label for="analytics-range" class="screen-reader-text">Date range</label><select id="analytics-range" name="range" data-auto-submit><?php foreach ($rangeOptions as $key => $label): ?><option value="<?= bms_analytics_admin_escape($key) ?>" <?= $range === $key ? 'selected' : '' ?>><?= bms_analytics_admin_escape($label) ?></option><?php endforeach; ?></select><noscript><button type="submit">View</button></noscript></form>
   </div>
   <div class="dashboard-metric-grid analytics-metric-grid">
     <div class="dashboard-metric-card"><span><?= bms_analytics_admin_number($summary['total']) ?></span><strong>Page Views</strong></div>
