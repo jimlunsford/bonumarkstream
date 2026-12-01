@@ -237,7 +237,7 @@ function bms_normalize_navigation_item(array $item, int $position = 0): ?array
 
     return [
         'label' => substr($label, 0, 80),
-        'url' => bms_sanitize_navigation_url($url),
+        'url' => bms_navigation_site_relative_url(bms_sanitize_navigation_url($url)),
         'target' => $target === '_blank' ? '_blank' : '_self',
         'order' => ($position + 1) * 10,
         'source' => substr(strtolower($source), 0, 40),
@@ -245,6 +245,26 @@ function bms_normalize_navigation_item(array $item, int $position = 0): ?array
         'object_slug' => substr(strtolower($objectSlug), 0, 190),
         '_position' => $position,
     ];
+}
+
+/**
+ * A navigation path relative to the site, as items are kept. Items built at
+ * runtime with bms_url_path(), such as Sign in, Dashboard, My Profile, the
+ * owner's Profile, and Following, already start with the folder of a site
+ * installed in one, and so may a path the owner entered. The folder is
+ * removed here, and bms_resolve_navigation_url() adds it back once.
+ */
+function bms_navigation_site_relative_url(string $url): string
+{
+    $base = function_exists('bms_base_path') ? bms_base_path() : '';
+    if ($base === '' || !str_starts_with($url, '/')) {
+        return $url;
+    }
+    $rest = substr($url, strlen($base));
+    if (!str_starts_with($url, $base) || ($rest !== '' && !in_array($rest[0], ['/', '?', '#'], true))) {
+        return $url;
+    }
+    return $rest === '' || $rest[0] !== '/' ? '/' . $rest : $rest;
 }
 
 function bms_sort_navigation_items(array $items): array
@@ -363,7 +383,8 @@ function bms_public_navigation_account_items(): array
     $canViewAdmin = function_exists('bms_current_user_can') && bms_current_user_can('view_admin');
     $items[] = [
         'label' => $canViewAdmin ? 'Dashboard' : 'Account',
-        'url' => $canViewAdmin && function_exists('bms_admin_url') ? bms_admin_url() : bms_url_path('account.php'),
+        // The Admin folder with its slash, which web servers serve without a redirect.
+        'url' => $canViewAdmin ? bms_url_path('admin/') : bms_url_path('account.php'),
         'target' => '_self',
         'source' => 'system-account',
     ];
@@ -480,7 +501,8 @@ function bms_sanitize_navigation_url(string $url): string
 
 function bms_resolve_navigation_url(string $url): string
 {
-    $url = bms_sanitize_navigation_url($url);
+    // A path may already name the site's folder; it is named once.
+    $url = bms_navigation_site_relative_url(bms_sanitize_navigation_url($url));
     if ($url === '/') {
         return bms_url_path();
     }
@@ -516,6 +538,10 @@ function bms_current_navigation_path(?string $currentPath = null): string
     $base = parse_url(bms_url_path(), PHP_URL_PATH);
     $base = is_string($base) ? trim($base, '/') : '';
     $normalized = bms_normalize_navigation_path($path);
+    if ($base !== '' && trim($normalized, '/') === $base) {
+        // The site's folder itself is the site's home.
+        return '/';
+    }
     if ($base !== '' && str_starts_with(trim($normalized, '/'), $base . '/')) {
         $normalized = '/' . substr(trim($normalized, '/'), strlen($base) + 1);
         if ($normalized !== '/') {

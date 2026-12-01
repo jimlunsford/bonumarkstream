@@ -18,7 +18,11 @@
  * mail, each of which must also open; and the URLs the Remote API returns.
  * It also checks the Remote API media endpoints: POST /api/v1/media with a
  * valid token uploads (Apache used to answer 301), /api/v1/media.php still
- * uploads, and /api/v1/media/import still reaches the API.
+ * uploads, and /api/v1/media/import still reaches the API. With navigation
+ * on, the menu names the folder once in every link, each link opens, each
+ * destination appears once though stored items and the items Bonumark adds
+ * (Sign in, Dashboard, My Profile, the owner's Profile) overlap, and each
+ * page marks its own item as current.
  *
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
@@ -409,6 +413,15 @@ function ws_install(string $server, string $layout, int $port): array
         'sitemap_enabled' => '1', 'sitemap_include_stream_posts' => '1', 'sitemap_include_pages' => '1', 'sitemap_include_profiles' => '1',
         'remote_posting_enabled' => '1', 'remote_posting_direct_publish_enabled' => '1', 'remote_posting_publish_confirmation_required' => '1',
         'remote_media_upload_enabled' => '1', 'analytics_enabled' => '0',
+        // Navigation on, with stored items beside the ones Bonumark adds:
+        // the custom Owner item and the owner's Profile name one page.
+        'primary_navigation_enabled' => '1', 'public_navigation_account_links_enabled' => '1',
+        'primary_navigation' => (string)json_encode([
+            ['label' => 'Home', 'url' => '/', 'target' => '_self', 'order' => 10, 'source' => 'system'],
+            ['label' => 'Stream', 'url' => '/stream/', 'target' => '_self', 'order' => 20, 'source' => 'custom'],
+            ['label' => 'About', 'url' => '/pages/about-fixture/', 'target' => '_self', 'order' => 30, 'source' => 'page', 'object_type' => 'page', 'object_slug' => 'about-fixture'],
+            ['label' => 'Owner', 'url' => '/profile/owner', 'target' => '_self', 'order' => 40, 'source' => 'custom'],
+        ], JSON_UNESCAPED_SLASHES),
     ];
     $output = [];
     $code = 0;
@@ -606,6 +619,87 @@ function ws_multipart(string $field, string $filename, string $bytes, array $fie
     return [$body, 'Content-Type: multipart/form-data; boundary=' . $boundary];
 }
 
+/**
+ * The links of the primary navigation menu in a document, in order.
+ *
+ * @return list<array{label:string,href:string,active:bool}>
+ */
+function ws_navigation(string $html): array
+{
+    if (preg_match('#<nav[^>]*aria-label="Primary menu"[^>]*>(.*?)</nav>#s', $html, $nav) !== 1) {
+        return [];
+    }
+    preg_match_all('#<a\s([^>]*)>(.*?)</a>#s', $nav[1], $links, PREG_SET_ORDER);
+    return array_map(static fn(array $link): array => [
+        'label' => trim(html_entity_decode(strip_tags($link[2]), ENT_QUOTES, 'UTF-8')),
+        'href' => preg_match('/href="([^"]*)"/', $link[1], $href) === 1 ? html_entity_decode($href[1], ENT_QUOTES, 'UTF-8') : '',
+        'active' => str_contains($link[1], 'aria-current="page"'),
+    ], $links);
+}
+
+/** Navigation checks: links name the folder once and open, items appear once, and the current page is marked. */
+function ws_check_navigation(array $site, string $label): void
+{
+    $url = $site['url'];
+    $folder = $site['layout'];
+    $visitor = [];
+    $documents = [
+        'Home' => '',
+        'Stream' => 'stream/',
+        'About' => 'pages/about-fixture/',
+        'Owner' => 'profile/owner',
+        'Sign in' => 'account.php',
+    ];
+    $menus = [];
+    foreach ($documents as $item => $relative) {
+        $response = ws_request(ws_path($site, $relative), $visitor);
+        $menus[$item] = ws_navigation($response['body']);
+    }
+    $labels = array_column($menus['Home'], 'label');
+    $expectedLabels = ['Home', 'Stream', 'About', 'Owner', 'Sign in'];
+    $expected = ['Home' => $folder . '/', 'Stream' => $folder . '/stream/', 'About' => $folder . '/pages/about-fixture/', 'Owner' => $folder . '/profile/owner', 'Sign in' => $folder . '/account.php'];
+    if (in_array('Create account', $labels, true)) {
+        $expectedLabels[] = 'Create account';
+        $expected['Create account'] = $folder . '/account.php#create-account';
+    }
+    ws_expect($labels === $expectedLabels, "{$label}: Signed out, the menu lists each destination once: " . implode(', ', $labels));
+    $hrefs = array_column($menus['Home'], 'href', 'label');
+    ws_expect($hrefs === $expected, "{$label}: Every menu link names the folder once (" . implode(' ', $hrefs) . ')');
+    $broken = [];
+    foreach (array_unique(array_map(static fn(string $href): string => (string)strtok($href, '#'), $hrefs)) as $path) {
+        $opened = ws_request($site['origin'] . $path, $visitor);
+        if ($opened['status'] !== 200) {
+            $broken[] = $path . ' (HTTP ' . $opened['status'] . ')';
+        }
+    }
+    ws_expect($broken === [], "{$label}: Every menu link opens with HTTP 200" . ($broken === [] ? '' : ': ' . implode(', ', $broken)));
+    $marking = [];
+    foreach ($menus as $page => $menu) {
+        // Create account is Sign in's page with a fragment, so it is left out.
+        $active = [];
+        foreach ($menu as $link) {
+            if ($link['active'] && $link['label'] !== 'Create account') {
+                $active[] = $link['label'];
+            }
+        }
+        if ($active !== [$page]) {
+            $marking[] = $page . ': ' . ($active === [] ? 'none' : implode(', ', $active));
+        }
+    }
+    ws_expect($marking === [], "{$label}: Each page marks its own menu item as current, and only that one" . ($marking === [] ? '' : ' (' . implode('; ', $marking) . ')'));
+
+    // Signed in as the owner, Dashboard and My Profile join the menu, and My
+    // Profile is the Owner item already there.
+    $owner = [];
+    $login = ws_request($url . '/admin/login.php', $owner);
+    ws_request($url . '/admin/login.php', $owner, ['csrf_token' => ws_token($login['body']), 'username' => 'owner', 'password' => WS_PASSWORD]);
+    $menu = ws_navigation(ws_request(ws_path($site, ''), $owner)['body']);
+    $hrefs = array_column($menu, 'href', 'label');
+    ws_expect(array_keys($hrefs) === ['Home', 'Stream', 'About', 'Owner', 'Dashboard'] && ($hrefs['Dashboard'] ?? '') === $folder . '/admin/', "{$label}: Signed in, the menu adds Dashboard at {$folder}/admin/ and leaves out My Profile, which Owner already links (" . implode(' ', $hrefs) . ')');
+    $dashboard = ws_request($site['origin'] . (string)($hrefs['Dashboard'] ?? '/'), $owner);
+    ws_expect($dashboard['status'] === 200, "{$label}: The Dashboard menu link opens (HTTP {$dashboard['status']})");
+}
+
 /** Every check for one installed and running site. */
 function ws_check_site(array $site): void
 {
@@ -654,6 +748,8 @@ function ws_check_site(array $site): void
     ws_expect($sitemap['status'] === 200 && $locations === $expected, "{$label}: Sitemap lists Home, Stream, the post, the Page, and both public Profiles under {$url}");
     $robots = $fetch('robots.txt', 'robots.txt');
     ws_expect($robots['status'] === 200 && str_contains($robots['body'], "Sitemap: {$url}/sitemap.xml\n"), "{$label}: robots.txt names {$url}/sitemap.xml");
+
+    ws_check_navigation($site, $label);
 
     // Emailed links: verification, password reset, and email change.
     $mailDir = $site['directory'] . '/mail';
