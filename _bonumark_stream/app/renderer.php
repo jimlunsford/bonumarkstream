@@ -1097,7 +1097,35 @@ function bms_cdata(string $value): string
     return '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $value) . ']]>';
 }
 
+/** How many posts a feed lists: the posts-per-page setting, from 20 to 50. */
+function bms_rss_feed_item_count(): int
+{
+    return max(20, min(50, bms_stream_posts_per_page()));
+}
+
+/**
+ * A feed from a list of published records, all of them sorted here. Static
+ * Site Export passes the records it holds; a feed request uses
+ * bms_render_rss_feed_from_database(), which reads only the posts it lists.
+ */
 function bms_render_rss_feed(array $pages, string $feedType = 'stream'): string
+{
+    $items = bms_sort_stream_posts(bms_filter_stream_posts($pages));
+    return bms_render_rss_feed_items(array_slice($items, 0, bms_rss_feed_item_count()), $feedType);
+}
+
+/**
+ * A feed of the latest published Stream Posts, read from the database:
+ * the posts and order of bms_render_rss_feed() over every published record.
+ */
+function bms_render_rss_feed_from_database(string $feedType = 'stream'): string
+{
+    $items = bms_stream_query_page(['statuses' => ['published']], bms_rss_feed_item_count())['pages'];
+    return bms_render_rss_feed_items($items, $feedType);
+}
+
+/** The feed document for $items, already sorted and limited. */
+function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): string
 {
     $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
     $tagline = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
@@ -1105,8 +1133,6 @@ function bms_render_rss_feed(array $pages, string $feedType = 'stream'): string
     $feedDescription = bms_site_identity_plain_text($tagline) !== '' ? bms_site_identity_plain_text($tagline) : 'Short-form updates from ' . $siteName . '.';
     $feedLink = $feedType === 'root' ? bms_site_url() : bms_site_url('stream/');
     $selfLink = $feedType === 'root' ? bms_site_url('feed.xml') : bms_site_url('stream/feed.xml');
-    $items = bms_sort_stream_posts(bms_filter_stream_posts($pages));
-    $items = array_slice($items, 0, max(20, min(50, bms_stream_posts_per_page())));
 
     $xmlItems = '';
     foreach ($items as $page) {

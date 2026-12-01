@@ -495,7 +495,7 @@ function bms_handle_feed_route(string $feedType = 'root'): void
     require_once __DIR__ . '/renderer.php';
     header('Content-Type: application/rss+xml; charset=UTF-8');
     bms_send_public_cache_headers();
-    echo bms_render_rss_feed(bms_list_content_records('published'), $feedType === 'stream' ? 'stream' : 'root');
+    echo bms_render_rss_feed_from_database($feedType === 'stream' ? 'stream' : 'root');
 }
 
 function bms_handle_sitemap_route(): void
