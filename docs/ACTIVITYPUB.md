@@ -26,13 +26,23 @@ Published image posts include ActivityStreams image attachments. Bonumark preser
 
 v0.8.3 does not implement followers-only or private federation, direct messages, or another private-post visibility model. Federated Bonumark Stream Posts are public posts.
 
+### Posts followers never received
+
+Followers receive a Stream Post when it is published while ActivityPub is enabled and not paused, or when the owner sends it to them. A Stream Post published while ActivityPub was off or paused never reached followers, so Bonumark sends nothing for it later: no `Create`, `Update`, or `Delete` when it is edited, unpublished, republished, restored from Trash, trashed, or deleted. That includes a post moved to drafts or Trash before ActivityPub was enabled and published or restored afterwards, and any published Stream Post that never received a publication generation, such as a scheduled post an earlier version published from cron without federating it.
+
+A draft or scheduled post that was never published is not affected: it federates when it is first published.
+
+While ActivityPub is enabled, the editor marks such a post **Not sent to your fediverse followers**. For a published post, **Publish → More actions → Send to Followers as New Post** sends it once as a new post dated that day: a `Create` for a new publication generation. After that it federates like any other post. A post followers already have keeps the generation lifecycle below.
+
+Bonumark records this in `posts.federation_withheld`, the field imports use. Upgrading runs migration `0031`, which marks every Stream Post that has been published (it is published, keeps a publication time in drafts or Trash, or sits in Trash from the published state) and has no publication generation. The upgrade sends nothing. From then on, a post published while ActivityPub is off or paused is marked when it is published, and a never-federated post that is edited, unpublished, or deleted is marked then.
+
 ### Imported content
 
 Imports never federate by default. Admin → Import and Admin → Import → Markdown Folders send nothing to followers unless the owner turns on **Send imported posts to your fediverse followers** for that import. The option is off for every import and is offered only while ActivityPub is enabled and not paused; the server refuses it otherwise.
 
 The choice covers the Stream Posts that are already published when the import writes them. Without it, each of them is withheld from federation for good: no `Create`, `Update`, or `Delete` is recorded for it when it is imported, or later when it is edited, unpublished, republished, restored, or trashed, because it never receives a publication generation. With it, each of them is sent to followers as a new post dated the day it is sent, not its original date.
 
-Imported drafts and scheduled posts are never withheld. Whatever the choice, each one federates like a native post when the owner publishes it or the scheduler publishes it when it is due. Pages never federate. A Markdown Folders import that refreshes a post followers already have sends its `Update` only with the choice. Posts imported by versions before this change are not withheld.
+Imported drafts and scheduled posts are never withheld by the import. Whatever the choice, each one federates like a native post when the owner publishes it or the scheduler publishes it when it is due, unless it is published while ActivityPub is off or paused. Pages never federate. A Markdown Folders import that refreshes a post followers already have sends its `Update` only with the choice; refreshing a post followers never received sends nothing. A post an earlier version imported follows the rules above: one followers received keeps federating, and one that never federated is withheld. A withheld imported post can be sent with **Send to Followers as New Post** like any other.
 
 Withheld posts remain public Bonumark posts. Like posts published before ActivityPub was enabled, they appear in the read-only outbox and object routes, which a remote server may read; nothing is delivered to followers.
 
@@ -80,7 +90,7 @@ The following states are deliberately different:
 | Delivery suspended | Actor remains live | Active | Recorded | Not claimed | Preserved |
 | Permanently deactivated | Actor Tombstone | Gone | Off forever | Only final Actor Delete | Preserved as inactive history |
 
-Pause and delivery suspension are fully reversible and never send Actor Delete.
+Pause and delivery suspension are fully reversible and never send Actor Delete. A Stream Post published while federation is paused is not sent when it resumes, and later changes to it send nothing; **Send to Followers as New Post** sends it. Posts published while delivery is suspended are recorded and sent once delivery resumes.
 
 Permanent deactivation requires the exact Admin confirmation phrase `PERMANENTLY DELETE FEDERATED ACTOR`. The transaction records durable retirement state, stores one immutable Actor Delete payload, queues it to the accepted follower targets known at retirement, cancels unrelated unfinished federation work, and marks relationships inactive. The actor URI then returns `410 Gone`, WebFinger stops advertising it, and it cannot be re-enabled. Bonumark does not manufacture a replacement actor URI. Posts, comments, local likes, media, Profile data, Pages, themes, imports, exports, and other non-federation content are untouched.
 

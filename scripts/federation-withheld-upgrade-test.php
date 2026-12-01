@@ -12,6 +12,9 @@
  * repeated run and a run after an interrupted attempt both complete, and that
  * an existing federated post still sends Update after the upgrade.
  *
+ * Later migrations are left out of the disposable copy, so 0030 runs alone.
+ * scripts/federation-history-upgrade-test.php covers 0031.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_upgrade30_ci_* tables are created
  * and removed.
@@ -117,6 +120,12 @@ try {
     foreach ($iterator as $file) {
         $target = $temporary . substr($file->getPathname(), strlen($source));
         $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
+    }
+    // The package under test ends at 0030.
+    foreach (glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [] as $later) {
+        if (strcmp(basename($later, '.php'), BMS_UP30_MIGRATION) > 0) {
+            unlink($later);
+        }
     }
     foreach (['media', '_bonumark_stream/tmp', '_bonumark_stream/data', '_bonumark_stream/backups'] as $directory) {
         if (!is_dir($temporary . '/' . $directory)) {

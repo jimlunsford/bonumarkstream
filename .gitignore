@@ -14,6 +14,9 @@ _bonumark_stream/backups/*
 _bonumark_stream/backups/upgrades/*
 !_bonumark_stream/backups/upgrades/.gitkeep
 
+# Owner import files placed over FTP or SFTP
+_bonumark_stream/imports/
+
 # Public generated output and uploads
 index.html
 stream/

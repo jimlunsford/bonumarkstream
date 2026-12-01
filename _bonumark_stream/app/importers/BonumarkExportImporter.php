@@ -3,7 +3,6 @@
 class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 {
     private const MAX_MARKDOWN_BYTES = 4194304;
-    private const MAX_STAGED_MEDIA_BYTES = 134217728;
 
     public function label(): string
     {
@@ -53,6 +52,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             return $result;
         }
 
+        $library = [];
         try {
             $exportText = $this->readZipEntry($zip, 'EXPORT.txt', 32768);
             if (stripos($exportText, 'Bonumark Stream export') === false) {
@@ -75,9 +75,6 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $formatVersion = is_array($contentManifest) ? (int)($contentManifest['format_version'] ?? 1) : 1;
             $mediaIndex = $this->buildMediaIndex($zip);
             $mediaManifest = $this->readMediaManifest($zip);
-            $stagingToken = bms_import_staging_token();
-            $stagedMap = [];
-            $stagedBytes = 0;
             $contentCount = 0;
             $referenced = [];
 
@@ -154,22 +151,28 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             }
 
             if ($contentCount === 0) {
-                bms_import_cleanup_staging_token($stagingToken);
                 $result->addWarning('No readable Markdown content entries were found in this Bonumark export.');
                 return $result;
             }
 
-            $library = $this->prepareMediaLibrary($zip, $mediaIndex, $mediaManifest, $referenced, $stagingToken, $stagedMap, $stagedBytes, $result);
-            if ($library !== []) {
-                $result->mediaLibrary = ['token' => $stagingToken, 'items' => $library];
-            } else {
-                bms_import_cleanup_staging_token($stagingToken);
-            }
+            $library = $this->prepareMediaLibrary($zip, $mediaIndex, $mediaManifest, $referenced, $result);
             if ($formatVersion < 2) {
                 $result->addWarning('This export was made by an earlier version. Publication times come from each post\'s saved creation time, and pin state and media library details are not included.');
             }
         } finally {
             $zip->close();
+        }
+
+        // Media is read from the export one file at a time while the import
+        // is confirmed, so the export is kept until then.
+        if ($library !== []) {
+            $token = bms_import_staging_token();
+            try {
+                $result->mediaLibrary = ['token' => $token, 'archive' => bms_import_keep_archive($file, $token), 'items' => $library];
+            } catch (Throwable $e) {
+                bms_import_cleanup_staging_token($token);
+                $result->addError('Bonumark Stream could not keep the export for its media restore. Check that the private import staging folder is writable, then try again.');
+            }
         }
 
         return $result;
@@ -221,48 +224,52 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
     }
 
     /**
-     * Stage every media library file the export includes, whether or not a
-     * post uses it. Files listed in the media manifest keep their recorded
-     * details. Other library files keep their file name. Profile and account
-     * media is counted and left out; content import does not restore it.
+     * List every media library file the export includes, whether or not a
+     * post uses it, with the ZIP entry the restore reads it from. Files listed
+     * in the media manifest keep their recorded details. Other library files
+     * keep their file name. Profile and account media is counted and left
+     * out; content import does not restore it. Nothing is copied yet: the
+     * restore reads each file from the export when the import is confirmed.
      *
      * @param array<string,string> $mediaIndex
      * @param array<string,array<string,mixed>> $mediaManifest
      * @param array<string,string> $referenced
-     * @param array<string,string> $stagedMap
      * @return list<array<string,mixed>>
      */
-    private function prepareMediaLibrary(ZipArchive $zip, array $mediaIndex, array $mediaManifest, array $referenced, string $token, array &$stagedMap, int &$stagedBytes, BMS_ImportResult $result): array
+    private function prepareMediaLibrary(ZipArchive $zip, array $mediaIndex, array $mediaManifest, array $referenced, BMS_ImportResult $result): array
     {
         $library = [];
         $warnings = [];
         $listed = [];
+        $checked = [];
         $missing = 0;
         $profile = 0;
         $unsupported = 0;
+        $bytes = 0;
         $limit = bms_current_media_upload_limit_bytes();
 
         foreach ($mediaManifest as $path => $item) {
             $listed[$path] = true;
             $entry = $mediaIndex[substr($path, 6)] ?? '';
-            $staged = $entry !== '' ? $this->stageMediaEntry($zip, $entry, $token, $stagedMap, $stagedBytes, $warnings, $limit) : '';
-            if ($entry !== '' && $staged === '') {
+            $size = $entry !== '' ? $this->mediaEntrySize($zip, $entry, $warnings, $limit, $checked) : 0;
+            if ($entry !== '' && $size === 0) {
                 continue;
             }
             if ($entry === '') {
                 $missing++;
             }
+            $bytes += $size;
             $variants = [];
             foreach ($item['variants'] as $variant) {
                 $listed[$variant['path']] = true;
                 $variantEntry = $mediaIndex[substr($variant['path'], 6)] ?? '';
-                $variantStaged = $variantEntry !== '' && $staged !== '' ? $this->stageMediaEntry($zip, $variantEntry, $token, $stagedMap, $stagedBytes, $warnings, $limit) : '';
-                if ($variantStaged !== '') {
-                    $variants[] = ['label' => $variant['label'], 'path' => $variant['path'], 'staged' => $variantStaged];
+                if ($variantEntry !== '' && $entry !== '' && ($variantSize = $this->mediaEntrySize($zip, $variantEntry, $warnings, $limit, $checked)) > 0) {
+                    $variants[] = ['label' => $variant['label'], 'path' => $variant['path'], 'entry' => $variantEntry];
+                    $bytes += $variantSize;
                 }
             }
             $library[] = array_merge($item, [
-                'staged' => $staged,
+                'entry' => $entry,
                 'variants' => $variants,
                 'referenced' => isset($referenced[$path]),
                 'source' => 'manifest',
@@ -293,10 +300,11 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 $unsupported++;
                 continue;
             }
-            $staged = $this->stageMediaEntry($zip, $entry, $token, $stagedMap, $stagedBytes, $warnings, $limit);
-            if ($staged === '') {
+            $size = $this->mediaEntrySize($zip, $entry, $warnings, $limit, $checked);
+            if ($size === 0) {
                 continue;
             }
+            $bytes += $size;
             $library[] = [
                 'public_path' => $path,
                 'original_filename' => basename($path),
@@ -308,7 +316,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 'created_at' => '',
                 'updated_at' => '',
                 'trashed_at' => '',
-                'staged' => $staged,
+                'entry' => $entry,
                 'variants' => [],
                 'referenced' => isset($referenced[$path]),
                 'source' => 'archive',
@@ -318,10 +326,10 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
         foreach ($warnings as $warning) {
             $result->addWarning($warning);
         }
-        $staged = count(array_filter($library, static fn(array $item): bool => (string)$item['staged'] !== ''));
-        if ($staged > 0) {
-            $unused = count(array_filter($library, static fn(array $item): bool => (string)$item['staged'] !== '' && empty($item['referenced'])));
-            $result->addWarning('Prepared ' . $staged . ' media library file(s) for restore during confirmation' . ($unused > 0 ? ', including ' . $unused . ' that no post uses' : '') . '.');
+        $included = count(array_filter($library, static fn(array $item): bool => (string)$item['entry'] !== ''));
+        if ($included > 0) {
+            $unused = count(array_filter($library, static fn(array $item): bool => (string)$item['entry'] !== '' && empty($item['referenced'])));
+            $result->addWarning('Found ' . $included . ' media library file(s), ' . bms_format_bytes_compact($bytes) . ' in all, to restore during confirmation' . ($unused > 0 ? ', including ' . $unused . ' that no post uses' : '') . '.');
         }
         if ($missing > 0) {
             $result->addWarning($missing . ' media file(s) listed in this export are not included in it. A Markdown export carries media details only; use a Full export to move media files.');
@@ -333,6 +341,34 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $result->addWarning($unsupported . ' file(s) in the export media folder are not supported media and are not restored.');
         }
         return $library;
+    }
+
+    /**
+     * The size of a media file the restore can read from the export, or 0
+     * with a warning when it is skipped.
+     *
+     * @param list<string> $warnings
+     * @param array<string,int> $checked
+     */
+    private function mediaEntrySize(ZipArchive $zip, string $entry, array &$warnings, int $maxBytes, array &$checked): int
+    {
+        if (isset($checked[$entry])) {
+            return $checked[$entry];
+        }
+        $stat = $zip->statName($entry);
+        $size = is_array($stat) ? (int)($stat['size'] ?? 0) : 0;
+        $extension = strtolower(pathinfo($entry, PATHINFO_EXTENSION));
+        if ($size <= 0) {
+            $warnings[] = 'Skipped empty media file in export: ' . basename($entry) . '.';
+            $size = 0;
+        } elseif ($size > $maxBytes) {
+            $warnings[] = 'Skipped media file larger than this site\'s upload limit: ' . basename($entry) . '.';
+            $size = 0;
+        } elseif (!isset(bms_allowed_media_extensions()[$extension])) {
+            $warnings[] = 'Skipped unsupported media file in export: ' . basename($entry) . '.';
+            $size = 0;
+        }
+        return $checked[$entry] = $size;
     }
 
     /** @return array<string,string> */
@@ -414,64 +450,6 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             return '';
         }
         return $path;
-    }
-
-    /**
-     * Copy one media file from the export into private import staging and
-     * return its staged name, or '' with a warning when it is skipped.
-     *
-     * @param array<string,string> $stagedMap
-     * @param list<string> $warnings
-     */
-    private function stageMediaEntry(ZipArchive $zip, string $entry, string $token, array &$stagedMap, int &$stagedBytes, array &$warnings, int $maxBytes): string
-    {
-        if (isset($stagedMap[$entry])) {
-            return $stagedMap[$entry];
-        }
-
-        $stat = $zip->statName($entry);
-        $size = is_array($stat) ? (int)($stat['size'] ?? 0) : 0;
-        if ($size <= 0) {
-            $warnings[] = 'Skipped empty media file in export: ' . basename($entry) . '.';
-            return '';
-        }
-        if ($size > $maxBytes) {
-            $warnings[] = 'Skipped media file larger than this site\'s upload limit: ' . basename($entry) . '.';
-            return '';
-        }
-        if ($stagedBytes + $size > self::MAX_STAGED_MEDIA_BYTES) {
-            $warnings[] = 'Skipped media file because restore staging limit would be exceeded: ' . basename($entry) . '.';
-            return '';
-        }
-
-        $extension = strtolower(pathinfo($entry, PATHINFO_EXTENSION));
-        $allowed = bms_allowed_media_extensions();
-        if (!isset($allowed[$extension])) {
-            $warnings[] = 'Skipped unsupported media file in export: ' . basename($entry) . '.';
-            return '';
-        }
-
-        $data = $this->readZipEntry($zip, $entry, $maxBytes);
-        if ($data === '') {
-            $warnings[] = 'Could not read media file from export: ' . basename($entry) . '.';
-            return '';
-        }
-
-        $safeName = substr(sha1($entry), 0, 12) . '-' . preg_replace('/[^a-z0-9._-]/i', '-', basename($entry));
-        $destination = bms_import_staging_path($token, $safeName);
-        $dir = dirname($destination);
-        if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-            $warnings[] = 'Could not create import staging folder for Bonumark media.';
-            return '';
-        }
-        if (file_put_contents($destination, $data) === false) {
-            $warnings[] = 'Could not stage media file from export: ' . basename($entry) . '.';
-            return '';
-        }
-        @chmod($destination, 0600);
-        $stagedBytes += strlen($data);
-        $stagedMap[$entry] = $safeName;
-        return $safeName;
     }
 
     private function readZipEntry(ZipArchive $zip, string $entry, int $maxBytes): string

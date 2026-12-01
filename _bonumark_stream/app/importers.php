@@ -14,6 +14,29 @@ require_once __DIR__ . '/importers/BlueskyArchiveImporter.php';
 require_once __DIR__ . '/importers/BonumarkExportImporter.php';
 
 
+/** The export an import reads its media from is missing, changed, or unreadable. */
+class BMS_ImportSourceUnavailable extends RuntimeException
+{
+    public const CHANGED = 1;
+    public const MISSING = 2;
+    public const UNREADABLE = 3;
+}
+
+/** What to tell the owner when the export for an import cannot be read. */
+function bms_import_source_unavailable_message(int $reason): string
+{
+    return match ($reason) {
+        BMS_ImportSourceUnavailable::CHANGED => 'The export in the import folder is missing or has changed since the preview was created. Create a new preview.',
+        BMS_ImportSourceUnavailable::UNREADABLE => 'The export for this import could not be opened. Create a new preview.',
+        default => 'The export for this import is no longer available. Create a new preview.',
+    };
+}
+
+/**
+ * True for a file an importer may read: a browser upload, a file in the
+ * import folder, or an export Import keeps in private staging. The command
+ * line can read any file.
+ */
 function bms_import_uploaded_file_is_readable(string $path): bool
 {
     if ($path === '') {
@@ -22,12 +45,397 @@ function bms_import_uploaded_file_is_readable(string $path): bool
     if (is_uploaded_file($path)) {
         return true;
     }
-    return PHP_SAPI === 'cli' && is_file($path);
+    if (PHP_SAPI === 'cli' && is_file($path)) {
+        return true;
+    }
+    return bms_import_path_is_private_source($path);
 }
 
+/**
+ * The largest file Import reads in one piece. It applies to every format
+ * except a Bonumark export, whose media Import reads from the archive one
+ * file at a time.
+ */
 function bms_import_max_upload_bytes(): int
 {
     return 128 * 1024 * 1024;
+}
+
+/**
+ * The largest file this server accepts in a browser upload, from PHP's
+ * upload_max_filesize and post_max_size. bytes is 0 when PHP sets no limit.
+ * A web server or proxy in front of PHP, such as Nginx with
+ * client_max_body_size, can accept less, and PHP cannot see that limit.
+ *
+ * @return array{enabled:bool,bytes:int,upload_max:string,post_max:string}
+ */
+function bms_import_browser_upload_limit(): array
+{
+    $uploadRaw = trim((string)ini_get('upload_max_filesize'));
+    $postRaw = trim((string)ini_get('post_max_size'));
+    $limits = [];
+    foreach ([$uploadRaw, $postRaw] as $raw) {
+        $bytes = bms_php_ini_bytes($raw);
+        if ($bytes !== null && $bytes > 0) {
+            $limits[] = $bytes;
+        }
+    }
+    return [
+        'enabled' => in_array(strtolower(trim((string)ini_get('file_uploads'))), ['1', 'on', 'yes', 'true'], true),
+        'bytes' => $limits === [] ? 0 : min($limits),
+        'upload_max' => $uploadRaw,
+        'post_max' => $postRaw,
+    ];
+}
+
+/** True when this request's body was larger than PHP's post_max_size, so PHP discarded it. */
+function bms_import_request_exceeded_post_limit(): bool
+{
+    $length = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+    $limit = bms_php_ini_bytes(trim((string)ini_get('post_max_size')));
+    return ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $_POST === [] && $_FILES === []
+        && $length > 0 && $limit !== null && $limit > 0 && $length > $limit;
+}
+
+/**
+ * The private folder the owner fills over FTP or SFTP with an import file
+ * too large to upload in a browser. Import only reads from it. The owner
+ * creates it, so their FTP or SFTP account can write to it.
+ */
+function bms_import_folder_path(): string
+{
+    return bms_root_path('imports');
+}
+
+/** The import folder as the owner sees it, from the site's root folder. */
+function bms_import_folder_relative_path(): string
+{
+    return '_bonumark_stream/imports/';
+}
+
+/** @return list<string> */
+function bms_import_file_extensions(): array
+{
+    return ['md', 'markdown', 'txt', 'json', 'xml', 'zip', 'car'];
+}
+
+/**
+ * The file called $name directly inside the import folder, or null when
+ * Import must not read it. Hidden files, symbolic links, folders, names
+ * with a path, and unsupported file types are never read.
+ *
+ * @return array{name:string,path:string,size:int,modified:int,readable:bool}|null
+ */
+function bms_import_folder_entry(string $name): ?array
+{
+    if ($name === '' || strlen($name) > 255 || $name !== basename($name) || str_starts_with($name, '.')
+        || preg_match('/[\x00-\x1F\x7F\/\\\\]/', $name) === 1
+        || !in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), bms_import_file_extensions(), true)) {
+        return null;
+    }
+    $folder = realpath(bms_import_folder_path());
+    if ($folder === false || !is_dir($folder)) {
+        return null;
+    }
+    $path = $folder . DIRECTORY_SEPARATOR . $name;
+    clearstatcache(true, $path);
+    if (is_link($path) || !is_file($path)) {
+        return null;
+    }
+    $real = realpath($path);
+    if ($real === false || dirname($real) !== $folder) {
+        return null;
+    }
+    return ['name' => $name, 'path' => $real, 'size' => (int)filesize($real), 'modified' => (int)filemtime($real), 'readable' => is_readable($real)];
+}
+
+/**
+ * The files Import can read from the import folder, by name.
+ *
+ * @return array{exists:bool,readable:bool,files:list<array{name:string,path:string,size:int,modified:int,readable:bool}>}
+ */
+function bms_import_folder_listing(): array
+{
+    $folder = bms_import_folder_path();
+    if (!is_dir($folder)) {
+        return ['exists' => false, 'readable' => false, 'files' => []];
+    }
+    $names = @scandir($folder);
+    if (!is_array($names)) {
+        return ['exists' => true, 'readable' => false, 'files' => []];
+    }
+    $files = [];
+    foreach ($names as $name) {
+        $entry = bms_import_folder_entry((string)$name);
+        if ($entry !== null) {
+            $files[] = $entry;
+        }
+    }
+    usort($files, static fn(array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
+    return ['exists' => true, 'readable' => true, 'files' => $files];
+}
+
+/** Why Import cannot read the import folder file called $name, or '' when it can. */
+function bms_import_folder_file_problem(string $name): string
+{
+    $entry = bms_import_folder_entry($name);
+    if ($entry === null) {
+        return 'Choose a file from the import folder.';
+    }
+    if (!$entry['readable']) {
+        return 'Bonumark Stream cannot read ' . $entry['name'] . ' in the import folder. Give the web server read permission for the file and try again.';
+    }
+    return '';
+}
+
+/**
+ * An import folder file as Import reads an upload. Check it with
+ * bms_import_folder_file_problem() first.
+ *
+ * @return array<string,mixed>
+ */
+function bms_import_folder_file(string $name): array
+{
+    $entry = bms_import_folder_entry($name);
+    if ($entry === null || !$entry['readable']) {
+        throw new RuntimeException('The import folder file cannot be read.');
+    }
+    return [
+        'name' => $entry['name'],
+        'tmp_name' => $entry['path'],
+        'size' => $entry['size'],
+        'error' => UPLOAD_ERR_OK,
+        'bms_archive' => ['kind' => 'folder', 'name' => $entry['name'], 'size' => $entry['size'], 'modified' => $entry['modified']],
+    ];
+}
+
+/** True for a file in the import folder or an export kept in private import staging. */
+function bms_import_path_is_private_source(string $path): bool
+{
+    if (is_link($path) || !is_file($path)) {
+        return false;
+    }
+    $real = realpath($path);
+    if ($real === false) {
+        return false;
+    }
+    $folder = realpath(bms_import_folder_path());
+    if ($folder !== false && dirname($real) === $folder) {
+        return bms_import_folder_entry(basename($real)) !== null;
+    }
+    $staging = realpath(bms_import_staging_root());
+    return $staging !== false
+        && preg_match('#^' . preg_quote($staging, '#') . '/[a-f0-9]{24}/source\.zip$#', $real) === 1;
+}
+
+/**
+ * Keep the export a preview reads its media from until the import finishes.
+ * A file from the import folder stays there and is recorded by name, size,
+ * and time. Any other file, such as a browser upload, moves into private
+ * import staging under $token.
+ *
+ * @param array<string,mixed> $file
+ * @return array{kind:string,name:string,size:int,modified:int}
+ */
+function bms_import_keep_archive(array $file, string $token): array
+{
+    $archive = is_array($file['bms_archive'] ?? null) ? $file['bms_archive'] : [];
+    if (($archive['kind'] ?? '') === 'folder') {
+        return ['kind' => 'folder', 'name' => (string)$archive['name'], 'size' => (int)$archive['size'], 'modified' => (int)$archive['modified']];
+    }
+    $source = (string)($file['tmp_name'] ?? '');
+    $directory = bms_import_staging_root($token);
+    if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+        throw new RuntimeException('Could not create the private import staging folder.');
+    }
+    $destination = $directory . '/source.zip';
+    $kept = is_uploaded_file($source) ? move_uploaded_file($source, $destination) : copy($source, $destination);
+    if (!$kept || !is_file($destination)) {
+        throw new RuntimeException('Could not keep the export for the media restore.');
+    }
+    @chmod($destination, 0600);
+    clearstatcache(true, $destination);
+    return ['kind' => 'staged', 'name' => 'source.zip', 'size' => (int)filesize($destination), 'modified' => (int)filemtime($destination)];
+}
+
+/**
+ * Open the export a media library restore reads from, or null for a preview
+ * whose media was staged when it was created. A file in the import folder
+ * must be the one the preview read.
+ */
+function bms_import_open_media_archive(array $library): ?ZipArchive
+{
+    $archive = is_array($library['archive'] ?? null) ? $library['archive'] : [];
+    $kind = (string)($archive['kind'] ?? '');
+    if ($kind === '') {
+        return null;
+    }
+    if ($kind === 'folder') {
+        $entry = bms_import_folder_entry((string)($archive['name'] ?? ''));
+        if ($entry === null || $entry['size'] !== (int)($archive['size'] ?? -1) || $entry['modified'] !== (int)($archive['modified'] ?? -1)) {
+            throw new BMS_ImportSourceUnavailable(bms_import_source_unavailable_message(BMS_ImportSourceUnavailable::CHANGED), BMS_ImportSourceUnavailable::CHANGED);
+        }
+        $path = $entry['path'];
+    } elseif ($kind === 'staged') {
+        $path = bms_import_staging_path((string)($library['token'] ?? ''), 'source.zip');
+    } else {
+        throw new BMS_ImportSourceUnavailable(bms_import_source_unavailable_message(BMS_ImportSourceUnavailable::MISSING), BMS_ImportSourceUnavailable::MISSING);
+    }
+    if (!is_file($path) || !class_exists('ZipArchive')) {
+        throw new BMS_ImportSourceUnavailable(bms_import_source_unavailable_message(BMS_ImportSourceUnavailable::MISSING), BMS_ImportSourceUnavailable::MISSING);
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($path, defined('ZipArchive::RDONLY') ? ZipArchive::RDONLY : 0) !== true) {
+        throw new BMS_ImportSourceUnavailable(bms_import_source_unavailable_message(BMS_ImportSourceUnavailable::UNREADABLE), BMS_ImportSourceUnavailable::UNREADABLE);
+    }
+    return $zip;
+}
+
+/**
+ * Copy one ZIP entry into private import staging without reading it into
+ * memory, and return its staged name.
+ */
+function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string $token, int $maxBytes): string
+{
+    $entry = ltrim(str_replace('\\', '/', $entry), '/');
+    if ($entry === '' || !str_starts_with($entry, 'media/') || str_contains($entry, "\0") || preg_match('#(^|/)\.\.(/|$)#', $entry) === 1) {
+        throw new RuntimeException('The export names a media file outside its media folder.');
+    }
+    $stat = $zip->statName($entry);
+    $size = is_array($stat) ? (int)($stat['size'] ?? 0) : -1;
+    if ($size < 1 || $size > $maxBytes) {
+        throw new RuntimeException('The export does not include a readable copy of ' . basename($entry) . '.');
+    }
+    $staged = substr(sha1($entry), 0, 12) . '-' . preg_replace('/[^a-z0-9._-]/i', '-', basename($entry));
+    $destination = bms_import_staging_path($token, $staged);
+    $directory = dirname($destination);
+    if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+        throw new RuntimeException('Could not create the private import staging folder.');
+    }
+    $input = $zip->getStream($entry);
+    $output = $input ? fopen($destination, 'wb') : false;
+    if (!$input || !$output) {
+        if ($input) {
+            fclose($input);
+        }
+        throw new RuntimeException('Could not read ' . basename($entry) . ' from the export.');
+    }
+    try {
+        $copied = stream_copy_to_stream($input, $output, $maxBytes + 1);
+    } finally {
+        fclose($input);
+        fclose($output);
+    }
+    if ($copied !== $size) {
+        @unlink($destination);
+        throw new RuntimeException('Could not read ' . basename($entry) . ' from the export.');
+    }
+    @chmod($destination, 0600);
+    return $staged;
+}
+
+/**
+ * Restore one media library file from the export: it and its derivatives are
+ * copied into staging, restored, and removed from staging again.
+ *
+ * @return array{status:string,path:string,message:string}
+ */
+function bms_import_restore_archived_media_item(array $item, ?ZipArchive $zip, string $token): array
+{
+    $staged = [];
+    try {
+        $limit = bms_current_media_upload_limit_bytes();
+        $entry = (string)($item['entry'] ?? '');
+        if ($zip !== null && $entry !== '') {
+            $item['staged'] = $staged[] = bms_import_extract_archive_entry($zip, $entry, $token, $limit);
+            $variants = [];
+            foreach ((array)($item['variants'] ?? []) as $variant) {
+                if (!is_array($variant)) {
+                    continue;
+                }
+                $variantEntry = (string)($variant['entry'] ?? '');
+                if ($variantEntry !== '') {
+                    try {
+                        $variant['staged'] = $staged[] = bms_import_extract_archive_entry($zip, $variantEntry, $token, $limit);
+                    } catch (Throwable $e) {
+                        // A derivative that cannot be read is left out; Media → Regenerate can create it again.
+                        continue;
+                    }
+                }
+                $variants[] = $variant;
+            }
+            $item['variants'] = $variants;
+        }
+        return bms_portability_restore_media_item($item, $token);
+    } finally {
+        foreach ($staged as $name) {
+            @unlink(bms_import_staging_path($token, $name));
+        }
+    }
+}
+
+/**
+ * Restore the media library of a Bonumark export, starting with the item at
+ * $restore['media_next'], until every item is done or $deadline (a
+ * microtime) passes. Files return to their exported paths; the map lists each
+ * restored file by its exported path. Each file is read from the export one
+ * at a time, so memory use does not grow with the size of the export.
+ * Restoring an item again is safe: a file already in place with the same
+ * bytes keeps its record.
+ *
+ * @param array<string,mixed> $restore
+ * @return array<string,mixed> $restore with its media counts and next item updated
+ */
+function bms_import_restore_media_library_step(array $library, array $restore, ?float $deadline = null): array
+{
+    $token = (string)($library['token'] ?? '');
+    $items = array_values(is_array($library['items'] ?? null) ? $library['items'] : []);
+    $zip = bms_import_open_media_archive($library);
+    try {
+        for ($index = max(0, (int)($restore['media_next'] ?? 0)); $index < count($items); $index++) {
+            $item = $items[$index];
+            if (is_array($item)) {
+                $original = bms_portability_clean_media_path((string)($item['public_path'] ?? ''));
+                try {
+                    $result = bms_import_restore_archived_media_item($item, $zip, $token);
+                } catch (Throwable $e) {
+                    $result = ['status' => 'failed', 'path' => '', 'message' => 'Could not restore media ' . basename($original) . ': ' . $e->getMessage()];
+                }
+                $key = 'media_' . $result['status'];
+                $restore[$key] = (int)($restore[$key] ?? 0) + 1;
+                $warnings = is_array($restore['media_warnings'] ?? null) ? $restore['media_warnings'] : [];
+                if ($result['path'] !== '' && $original !== '') {
+                    $restore['media_map'][$original] = $result['path'];
+                    if ($result['path'] !== $original) {
+                        $warnings[] = 'Restored media ' . basename($original) . ' as ' . basename($result['path']) . ' because a different file already uses its name.';
+                    }
+                }
+                if ($result['message'] !== '') {
+                    $warnings[] = $result['message'];
+                }
+                $restore['media_warnings'] = array_slice($warnings, 0, 50);
+            }
+            $restore['media_next'] = $index + 1;
+            if ($deadline !== null && microtime(true) >= $deadline) {
+                break;
+            }
+        }
+    } finally {
+        if ($zip !== null) {
+            $zip->close();
+        }
+    }
+    return $restore;
+}
+
+/**
+ * The time a request may spend restoring media before it stops and lets the
+ * owner continue: about 10 seconds, less when PHP allows little time.
+ */
+function bms_import_step_seconds(): float
+{
+    $limit = (int)ini_get('max_execution_time');
+    return $limit > 0 ? max(2.0, min(10.0, $limit * 0.4)) : 10.0;
 }
 
 /** @return list<BMS_ImporterInterface> */
@@ -306,6 +714,8 @@ function bms_import_save_preview_payload(array $preview): void
     @chmod($file, 0600);
 
     if (isset($_SESSION[bms_import_preview_session_key()]) && is_array($_SESSION[bms_import_preview_session_key()])) {
+        // A preview in use stays available for another hour.
+        $_SESSION[bms_import_preview_session_key()]['created_at'] = time();
         $_SESSION[bms_import_preview_session_key()]['preview_file'] = $file;
         $_SESSION[bms_import_preview_session_key()]['item_count'] = is_array($preview['items'] ?? null) ? count($preview['items']) : 0;
         $_SESSION[bms_import_preview_session_key()]['warning_count'] = is_array($preview['warnings'] ?? null) ? count($preview['warnings']) : 0;
@@ -376,35 +786,47 @@ function bms_import_select_items(array $items, int $start, int $limit): array
 }
 
 /**
- * Work that runs once for an import preview before its first batch: restore
- * the media library a Bonumark export carries and keep Local Places
- * references safe. The result is stored with the preview, so later batches
- * reuse it instead of repeating the work.
+ * Work that runs for an import preview before its first batch: restore the
+ * media library a Bonumark export carries and keep Local Places references
+ * safe. The result is stored with the preview, so later batches reuse it
+ * instead of repeating the work.
+ *
+ * A large media library is restored over several requests: with $deadline
+ * (a microtime), the restore stops once it passes and 'prepared' stays false;
+ * the next call continues with the next file. The media choice made when the
+ * restore started is kept until it finishes.
  *
  * @return array<string,mixed>
  */
-function bms_import_prepare_restore(array $preview, string $mediaPolicy): array
+function bms_import_prepare_restore(array $preview, string $mediaPolicy, ?float $deadline = null): array
 {
     $restore = is_array($preview['restore'] ?? null) ? $preview['restore'] : [];
     if (!empty($restore['prepared'])) {
         return $restore;
     }
 
-    $restore = [
-        'prepared' => true,
-        'media_map' => [],
-        'media_removed' => [],
-        'place_map' => [],
-        'media_restored' => 0,
-        'media_reused' => 0,
-        'media_missing' => 0,
-        'media_failed' => 0,
-        'media_warnings' => [],
-    ];
+    if (!isset($restore['media_next'])) {
+        $restore = [
+            'prepared' => false,
+            'media_policy' => $mediaPolicy,
+            'media_next' => 0,
+            'media_total' => 0,
+            'media_map' => [],
+            'media_removed' => [],
+            'place_map' => [],
+            'media_restored' => 0,
+            'media_reused' => 0,
+            'media_missing' => 0,
+            'media_failed' => 0,
+            'media_warnings' => [],
+        ];
+    }
+    $mediaPolicy = (string)($restore['media_policy'] ?? $mediaPolicy);
 
     $library = is_array($preview['media_library'] ?? null) ? $preview['media_library'] : [];
-    $libraryItems = is_array($library['items'] ?? null) ? $library['items'] : [];
-    if ($libraryItems !== []) {
+    $libraryItems = array_values(is_array($library['items'] ?? null) ? $library['items'] : []);
+    $restore['media_total'] = count($libraryItems);
+    if ($libraryItems !== [] && (int)$restore['media_next'] < count($libraryItems)) {
         if ($mediaPolicy === 'skip') {
             foreach ($libraryItems as $libraryItem) {
                 $path = is_array($libraryItem) ? bms_portability_clean_media_path((string)($libraryItem['public_path'] ?? '')) : '';
@@ -412,15 +834,13 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy): array
                     $restore['media_removed'][] = $path;
                 }
             }
+            $restore['media_next'] = count($libraryItems);
         } else {
-            $result = bms_portability_restore_media_library($library);
-            $restore['media_map'] = $result['map'];
-            $restore['media_restored'] = $result['restored'];
-            $restore['media_reused'] = $result['reused'];
-            $restore['media_missing'] = $result['missing'];
-            $restore['media_failed'] = $result['failed'];
-            $restore['media_warnings'] = array_slice($result['warnings'], 0, 50);
+            $restore = bms_import_restore_media_library_step($library, $restore, $deadline);
         }
+    }
+    if ((int)$restore['media_next'] < count($libraryItems)) {
+        return $restore;
     }
 
     $references = [];
@@ -438,6 +858,7 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy): array
         $restore['place_map'][(string)$from] = (int)$to;
     }
 
+    $restore['prepared'] = true;
     return $restore;
 }
 

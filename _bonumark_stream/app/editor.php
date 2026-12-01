@@ -515,6 +515,9 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
     }
     $previewType = $isPageContent ? ($isPublished ? 'page-published' : 'page-draft') : ($isPublished ? 'published' : ($isScheduled ? 'scheduled' : 'draft'));
     $showScheduleControls = !$isPageContent && $canPublishThis && !$isPublished;
+    // Followers never received this Stream Post, so changes to it send them nothing.
+    $federationWithheld = !$isPageContent && !$isNew && $page !== [] && function_exists('bms_activitypub_post_federation_status')
+        && bms_activitypub_post_federation_status($page) === 'withheld';
     ?>
     <section class="side-card publish-card editor-publish-card" data-editor-card="publish" aria-label="Publish settings">
       <div class="publish-card-heading-row">
@@ -571,6 +574,10 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
           <p class="field-help publish-card-note">Preview uses the saved record. Save changes first when the <?= $isPageContent ? 'page' : 'post' ?> has unsaved edits.</p>
         <?php endif; ?>
 
+        <?php if ($federationWithheld): ?>
+          <p class="field-help publish-card-note" id="publish-federation-note">Not sent to your fediverse followers. <?= $isPublished ? 'Updating, moving it to drafts, or trashing it sends them nothing.' : 'Publishing it sends them nothing.' ?></p>
+        <?php endif; ?>
+
         <?php if ($showScheduleControls && !$isScheduled): ?>
           <?php bms_stream_schedule_fields($page, [
               'is_scheduled' => false,
@@ -584,6 +591,10 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
           <div class="publish-more-actions-body">
             <?php if ($isPublished && !$isPageContent && $file !== '' && $canPublishThis && function_exists('bms_is_pinned_stream_post')): ?>
               <button type="submit" class="secondary-button full-width-button" form="pin-post-action-form"><?= bms_is_pinned_stream_post($page) ? 'Unpin from Stream' : 'Pin to Stream' ?></button>
+            <?php endif; ?>
+            <?php if ($isPublished && $federationWithheld && $file !== '' && $canPublishThis): ?>
+              <button type="submit" class="secondary-button full-width-button" form="send-to-followers-action-form" aria-describedby="send-to-followers-help">Send to Followers as New Post</button>
+              <p class="field-help" id="send-to-followers-help">Your followers receive it as a new post dated today, and it can appear in their home timelines. After that, updates and removals reach them like any other post.</p>
             <?php endif; ?>
             <?php if ($isPublished && $canPublishThis): ?>
               <button type="submit" class="secondary-button full-width-button" form="unpublish-post-action-form"><?= $isPageContent ? 'Move Page to Drafts' : 'Move to Drafts' ?></button>

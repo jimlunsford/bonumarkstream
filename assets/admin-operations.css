@@ -892,6 +892,10 @@ body.bonumark-admin .system-export-row h3 { margin-bottom: 4px; }
 body.bonumark-admin .system-export-row p { color: var(--admin-muted); margin-bottom: 0; }
 body.bonumark-admin .system-stages { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 0 0 24px; padding-left: 20px; color: var(--admin-muted); }
 body.bonumark-admin .system-workspace .import-upload-form { max-width: 680px; }
+body.bonumark-admin .system-workspace .import-source + .import-source { border-top: 1px solid var(--admin-border); margin-top: 24px; padding-top: 24px; }
+body.bonumark-admin .system-workspace .import-source h3 { margin: 0; }
+body.bonumark-admin .system-workspace .import-source :is(code, small, .field-help) { overflow-wrap: anywhere; }
+body.bonumark-admin .system-workspace .import-source .import-source-warning { color: var(--admin-warning); font-weight: 700; }
 body.bonumark-admin .system-workspace :is(.import-preview-heading, .import-preview-meta) { flex-wrap: wrap; }
 body.bonumark-admin .system-workspace .import-preview-list { gap: 0; margin: 16px 0 24px; }
 body.bonumark-admin .system-workspace .import-preview-item { border-bottom: 1px solid var(--admin-border); padding: 16px 0; }

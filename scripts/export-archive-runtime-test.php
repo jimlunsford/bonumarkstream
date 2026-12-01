@@ -282,13 +282,20 @@ try {
         });
         bms_export_test_expect($unexpected === [], $label . ': existing archive category layout only');
         if ($kind === 'static' || $kind === 'full') {
-            foreach (['index.html', 'stream/index.html', 'stream/public-post/index.html', 'pages/public-page/index.html', 'feed.xml', 'stream/feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'assets/style.css', 'assets/stream.js', 'assets/themes/default/assets/css/theme.css', 'media/synthetic.png'] as $required) {
+            foreach (['index.html', 'stream/index.html', 'stream/public-post/index.html', 'pages/public-page/index.html', 'feed.xml', 'stream/feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'assets/style.css', 'assets/stream.js', 'assets/themes/default/assets/css/theme.css'] as $required) {
                 bms_export_test_expect(isset($entries['static/' . $required]) && $entries['static/' . $required] !== '', $label . ': includes ' . $required);
             }
             bms_export_test_expect(str_contains($entries['static/index.html'] ?? '', 'Published stream body with <strong>faithful words</strong>.'), $label . ': homepage faithful body');
             bms_export_test_expect(str_contains($entries['static/stream/public-post/index.html'] ?? '', 'Published Stream Title') && str_contains($entries['static/stream/public-post/index.html'] ?? '', 'Published stream body with <strong>faithful words</strong>.'), $label . ': Stream title and body');
             bms_export_test_expect(str_contains($entries['static/pages/public-page/index.html'] ?? '', 'Published Page Title') && str_contains($entries['static/pages/public-page/index.html'] ?? '', 'Published page body with <strong>faithful words</strong>.'), $label . ': Page title and body');
-            bms_export_test_expect(($entries['static/media/synthetic.png'] ?? '') === $media, $label . ': static media byte fidelity');
+            if ($kind === 'static') {
+                bms_export_test_expect(($entries['static/media/synthetic.png'] ?? '') === $media, $label . ': static media byte fidelity');
+            } else {
+                // A Full export carries each media file once, in media/.
+                $staticMedia = array_filter(array_keys($entries), static fn(string $name): bool => str_starts_with($name, 'static/media/'));
+                bms_export_test_expect($staticMedia === [], $label . ': media is stored once, not again under static/media/');
+                bms_export_test_expect(str_contains($entries['EXPORT.txt'] ?? '', 'copy media/ to static/media/'), $label . ': EXPORT.txt says where the static copy finds its media');
+            }
             bms_export_test_expect(str_contains($entries['static/index.html'] ?? '', 'href="/stream/public-post/"') && str_contains($entries['static/index.html'] ?? '', '/media/synthetic.png'), $label . ': existing root-relative public links');
             foreach (['static/feed.xml', 'static/stream/feed.xml', 'static/sitemap.xml'] as $xml) {
                 bms_export_test_expect(isset($entries[$xml]) && @simplexml_load_string($entries[$xml]) !== false, $label . ': valid ' . $xml);
