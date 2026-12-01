@@ -1,0 +1,168 @@
+<?php
+/*
+ * Abandoned temporary files.
+ *
+ * Import keeps a preview, and the files it staged, until the import finishes
+ * or the owner clears it. Upgrade keeps an uploaded package until the owner
+ * installs it or cancels. Export builds its ZIP in a temporary folder and
+ * removes it once the download is sent. A preview nobody continues, a package
+ * nobody installs, and whatever a request leaves when it stops partway stay
+ * behind, and an import of a Full export holds a private copy of the
+ * database.
+ *
+ * bms_sweep_stale_temporary_files() removes them once nothing has changed in
+ * them for a day. An import preview expires after an hour without use, a
+ * pending upgrade is installed or canceled within a visit, and an export is
+ * built and sent in one request, so nothing that old is still in use. While
+ * an upgrade waits for recovery, its package and folders stay. Only the
+ * names Bonumark gives these files are removed, symbolic links are never
+ * followed, and upgrade backups, the import folder, and media are never
+ * touched.
+ */
+
+/** Seconds without a change after which a temporary file counts as abandoned. */
+function bms_temporary_files_max_age(): int
+{
+    return 86400;
+}
+
+/**
+ * Remove abandoned import previews, upgrade packages, and export leftovers.
+ *
+ * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int}
+ */
+function bms_sweep_stale_temporary_files(?int $now = null): array
+{
+    $cutoff = ($now ?? time()) - bms_temporary_files_max_age();
+    $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0];
+
+    // Import previews, then the staged files no remaining preview uses.
+    $staging = bms_root_path('import-staging');
+    $inUse = [];
+    foreach (bms_temporary_files_entries($staging . '/previews', '/^[a-f0-9]{32}\.json$/') as $path) {
+        if (bms_temporary_files_last_change($path) < $cutoff) {
+            if (@unlink($path)) {
+                $removed['import_previews']++;
+            }
+            continue;
+        }
+        foreach (bms_temporary_files_preview_tokens($path) as $token) {
+            $inUse[$token] = true;
+        }
+    }
+    foreach (bms_temporary_files_entries($staging, '/^[a-f0-9]{24}$/') as $path) {
+        if (!isset($inUse[basename($path)]) && bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {
+            $removed['import_files']++;
+        }
+    }
+
+    // Upgrade packages nobody installed, and the folders of checks and
+    // installs that stopped partway, unless an upgrade waits for recovery.
+    if (!function_exists('bms_upgrade_recovery_state') || bms_upgrade_recovery_state() === []) {
+        $upgrades = bms_root_path('tmp/upgrades');
+        $candidates = array_merge(
+            bms_temporary_files_entries($upgrades . '/pending', '/^[a-f0-9]{32}\.zip$/'),
+            bms_temporary_files_entries($upgrades, '/^(?:precheck-[a-f0-9]{32}|\d{8}-\d{6}-[a-f0-9]{8})$/')
+        );
+        foreach ($candidates as $path) {
+            if (bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {
+                $removed['upgrade_files']++;
+            }
+        }
+    }
+
+    // Exports that stopped before their download was sent.
+    $exports = array_merge(
+        bms_temporary_files_entries(bms_root_path('tmp/exports'), '/^export-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$/'),
+        bms_temporary_files_entries(bms_root_path('tmp/static-site-exports'), '/^export-[a-f0-9]{24}$/'),
+        bms_temporary_files_entries(bms_root_path('tmp/profile-exports'), '/^bonumark-profile-[A-Za-z0-9._-]+\.zip$/')
+    );
+    foreach ($exports as $path) {
+        if (bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {
+            $removed['export_files']++;
+        }
+    }
+
+    return $removed;
+}
+
+/** One line for Scheduled Tasks, from the counts bms_sweep_stale_temporary_files() returns. */
+function bms_temporary_files_sweep_message(array $removed): string
+{
+    $total = array_sum(array_map('intval', $removed));
+    return $total === 0
+        ? 'No abandoned temporary files were found.'
+        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, and unfinished exports older than a day.';
+}
+
+/**
+ * The entries of $directory whose names match $pattern. Symbolic links are
+ * left out, so nothing outside the folder is ever reached.
+ *
+ * @return list<string>
+ */
+function bms_temporary_files_entries(string $directory, string $pattern): array
+{
+    if (!is_dir($directory) || is_link($directory)) {
+        return [];
+    }
+    $entries = [];
+    foreach (scandir($directory) ?: [] as $name) {
+        $path = $directory . '/' . $name;
+        if ($name !== '.' && $name !== '..' && preg_match($pattern, $name) === 1 && !is_link($path)) {
+            $entries[] = $path;
+        }
+    }
+    return $entries;
+}
+
+/** The newest modification time of a file, or of a folder and everything in it. */
+function bms_temporary_files_last_change(string $path): int
+{
+    $newest = (int)@filemtime($path);
+    if (is_dir($path) && !is_link($path)) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $item) {
+            if (!$item->isLink()) {
+                $newest = max($newest, (int)$item->getMTime());
+            }
+        }
+    }
+    return $newest;
+}
+
+/** Remove a file, or a folder and its contents, without following symbolic links. */
+function bms_temporary_files_remove(string $path): bool
+{
+    if (is_link($path)) {
+        return false;
+    }
+    if (!is_dir($path)) {
+        return @unlink($path);
+    }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
+        $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+    }
+    return @rmdir($path);
+}
+
+/**
+ * The staging tokens an import preview file refers to: the folders of its
+ * staged media and of the export it restores a media library from.
+ *
+ * @return list<string>
+ */
+function bms_temporary_files_preview_tokens(string $previewFile): array
+{
+    $decoded = json_decode((string)@file_get_contents($previewFile), true);
+    if (!is_array($decoded)) {
+        return [];
+    }
+    $text = (string)json_encode($decoded, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    preg_match_all('#bms-import-media://([a-f0-9]{24})/#i', $text, $matches);
+    $tokens = array_map('strtolower', $matches[1]);
+    $library = strtolower((string)($decoded['media_library']['token'] ?? ''));
+    if (preg_match('/^[a-f0-9]{24}$/', $library) === 1) {
+        $tokens[] = $library;
+    }
+    return array_values(array_unique($tokens));
+}

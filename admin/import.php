@@ -1,9 +1,11 @@
 <?php
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/importers.php';
+require_once __DIR__ . '/../_bonumark_stream/app/temporary-files.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('view_system');
+bms_sweep_stale_temporary_files();
 
 $previewResult = null;
 $previewToken = '';

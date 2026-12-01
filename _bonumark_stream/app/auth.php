@@ -1675,6 +1675,16 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
 function bms_logout(): void
 {
     bms_revoke_current_remember_token();
+    // An import preview, and the files it staged, belong to this session.
+    if (!empty($_SESSION['bms_import_preview'])) {
+        try {
+            require_once __DIR__ . '/importers.php';
+            bms_import_clear_preview();
+        } catch (Throwable $e) {
+            // Signing out never fails; the sweep removes what stays behind.
+            error_log('Bonumark Stream could not clear the import preview at sign-out: ' . $e->getMessage());
+        }
+    }
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $params = session_get_cookie_params();

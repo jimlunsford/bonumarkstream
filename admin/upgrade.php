@@ -3,8 +3,10 @@ require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
 require_once __DIR__ . '/../_bonumark_stream/app/upgrader.php';
 require_once __DIR__ . '/../_bonumark_stream/app/mail.php';
+require_once __DIR__ . '/../_bonumark_stream/app/temporary-files.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
+bms_sweep_stale_temporary_files();
 
 $precheck = null;
 $upgradeRecovery = bms_upgrade_recovery_state_current();
