@@ -12,8 +12,10 @@
  * a returning visitor who has only a remembered-login cookie. No response may
  * set a cookie or create a session file, and each must be cacheable: a public
  * Cache-Control with a max-age, an Expires time in the future, and no
- * no-cache Pragma. All three visitors get the same bytes, the signed-in
- * visitor stays signed in, and the remembered login keeps its token. The home
+ * no-cache Pragma. All three visitors get the same bytes, apart from a
+ * feed's lastBuildDate, which is the time of the request, so it differs
+ * when the requests fall in different seconds. The signed-in visitor stays
+ * signed in, and the remembered login keeps its token. The home
  * page, which uses the session, still sets a session cookie, so the cookie
  * checks can fail. The server log must show no PHP warning.
  *
@@ -132,7 +134,10 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
             }
         }
         bts_check($problems === [], "{$path} may be cached: public, with a max-age and an Expires time" . ($problems === [] ? ' (' . bts_header($visitorResponse, 'Cache-Control') . ')' : ' (' . implode('; ', $problems) . ')'));
-        $same = $responses['signed-in visitor']['body'] === $visitorResponse['body'] && $responses['remembered visitor']['body'] === $visitorResponse['body'];
+        // A feed's lastBuildDate is the time of its request, so requests a
+        // second apart differ there whoever makes them.
+        $body = static fn(array $response): string => (string)preg_replace('#<lastBuildDate>[^<]*</lastBuildDate>#', '<lastBuildDate/>', (string)$response['body']);
+        $same = $body($responses['signed-in visitor']) === $body($visitorResponse) && $body($responses['remembered visitor']) === $body($visitorResponse);
         bts_check($same, "{$path} is the same for every visitor");
     }
     clearstatcache();
