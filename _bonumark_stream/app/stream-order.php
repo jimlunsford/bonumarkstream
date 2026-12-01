@@ -701,8 +701,8 @@ function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?ca
         // Matching search text reads every post's text, so a search plans
         // from the posts it searches, without the text, and the ordered
         // query matches the text once and counts the results.
-        $searching = trim((string)($options['search'] ?? '')) !== '';
-        $plan = bms_stream_query_plan($searching ? bms_stream_query_filters(array_diff_key($options, ['search' => true])) : $filters, $clocks, $pdo);
+        $searching = trim((string)($options['search'] ?? '')) !== '' || (string)($options['admin_search'] ?? '') !== '';
+        $plan = bms_stream_query_plan($searching ? bms_stream_query_filters(array_diff_key($options, ['search' => true, 'admin_search' => true])) : $filters, $clocks, $pdo);
         if ($searching) {
             $plan['total'] = null;
         }
