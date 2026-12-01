@@ -3,6 +3,8 @@ require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/scheduler.php';
 require_once __DIR__ . '/../_bonumark_stream/app/analytics.php';
 require_once __DIR__ . '/../_bonumark_stream/app/api.php';
+// The System Check summary includes the SMTP password check, as System Check does.
+require_once __DIR__ . '/../_bonumark_stream/app/mail.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('view_system');

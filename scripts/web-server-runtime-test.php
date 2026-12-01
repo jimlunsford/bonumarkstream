@@ -21,8 +21,9 @@
  * uploads, and /api/v1/media/import still reaches the API. With navigation
  * on, the menu names the folder once in every link, each link opens, each
  * destination appears once though stored items and the items Bonumark adds
- * (Sign in, Dashboard, My Profile, the owner's Profile) overlap, and each
- * page marks its own item as current.
+ * (Sign in, Dashboard, My Profile, the owner's Profile) overlap, every page,
+ * the home page included, shows the same menu, with Create account while
+ * registration is open, and each page marks its own item as current.
  *
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
@@ -662,13 +663,17 @@ function ws_check_navigation(array $site, string $label): void
         $menus[$item] = ws_navigation($response['body']);
     }
     $labels = array_column($menus['Home'], 'label');
-    $expectedLabels = ['Home', 'Stream', 'About', 'Owner', 'Sign in'];
-    $expected = ['Home' => $folder . '/', 'Stream' => $folder . '/stream/', 'About' => $folder . '/pages/about-fixture/', 'Owner' => $folder . '/profile/owner', 'Sign in' => $folder . '/account.php'];
-    if (in_array('Create account', $labels, true)) {
-        $expectedLabels[] = 'Create account';
-        $expected['Create account'] = $folder . '/account.php#create-account';
-    }
+    // Registration is open, so the menu offers Create account.
+    $expectedLabels = ['Home', 'Stream', 'About', 'Owner', 'Sign in', 'Create account'];
+    $expected = ['Home' => $folder . '/', 'Stream' => $folder . '/stream/', 'About' => $folder . '/pages/about-fixture/', 'Owner' => $folder . '/profile/owner', 'Sign in' => $folder . '/account.php', 'Create account' => $folder . '/account.php#create-account'];
     ws_expect($labels === $expectedLabels, "{$label}: Signed out, the menu lists each destination once: " . implode(', ', $labels));
+    $differing = [];
+    foreach ($menus as $page => $menu) {
+        if (array_column($menu, 'label') !== $expectedLabels) {
+            $differing[] = $page . ': ' . implode(', ', array_column($menu, 'label'));
+        }
+    }
+    ws_expect($differing === [], "{$label}: Every page, the home page included, shows the same menu" . ($differing === [] ? '' : ' (' . implode('; ', $differing) . ')'));
     $hrefs = array_column($menus['Home'], 'href', 'label');
     ws_expect($hrefs === $expected, "{$label}: Every menu link names the folder once (" . implode(' ', $hrefs) . ')');
     $broken = [];

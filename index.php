@@ -52,6 +52,9 @@ if ($route !== '') {
 }
 
 require_once __DIR__ . '/_bonumark_stream/app/auth.php';
+// The menu's Create account item asks whether registration is open, as
+// it does on every other public page.
+require_once __DIR__ . '/_bonumark_stream/app/registration.php';
 require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
 
 if (bms_homepage_mode() === 'stream') {

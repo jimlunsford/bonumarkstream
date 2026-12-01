@@ -848,6 +848,20 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/public-header-count-runtime-test.php
 
+      - name: Run page dependencies HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/page-dependencies-runtime-test.php
+
       - name: Run deterministic Remote API server startup regression
         if: always()
         shell: bash
@@ -963,6 +977,7 @@ jobs:
           php scripts/importers-runtime-test.php
           php scripts/temporary-files-runtime-test.php
           php scripts/public-header-count-runtime-test.php
+          php scripts/page-dependencies-runtime-test.php
 
       - name: Record release package checksum
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}

@@ -131,8 +131,11 @@ function bts_free_address(): string
  * (extra configuration values), install (false to leave the database empty
  * for installer tests), php_ini (extra -d settings for the server),
  * request_hook (a PHP file the router includes at the start of every
- * request; PHP's built-in server does not apply auto_prepend_file to
- * requests a router handles).
+ * request). PHP's built-in server applies auto_prepend_file only to the
+ * files a router passes through, and the router's own shutdown functions
+ * run before such a file, so a hook that inspects a page uses request_hook
+ * for clean routes and php_ini auto_prepend_file for files such as
+ * admin/*.php.
  */
 function bts_site_start(array $options = []): string
 {
