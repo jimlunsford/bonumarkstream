@@ -463,6 +463,19 @@ bts_section('Stream order equivalence', static function () use ($source, $report
     bts_check($byLink === $byNumber, 'Load More reaches the same posts as /stream/page/N/');
     bts_check($actual['archive /stream/page/' . ($archivePages + 2) . '/'] === $actual['archive /stream/page/' . ($archivePages + 1) . '/'], 'A page past the last shows the last page');
 
+    // Search shows how many posts match in all, and a page past the last
+    // shows the last page, as the archive does.
+    if (is_file($source . '/_bonumark_stream/app/stream-order.php')) {
+        $visitor = [];
+        $first = bts_request($site, '/search.php?q=ordinary', $visitor)['body'];
+        $count = preg_match('/([0-9]+) results? for/', $first, $match) === 1 ? (int)$match[1] : -1;
+        bts_check($count === count($expected['search "ordinary"']), 'Search says how many posts match in all (' . $count . ')');
+        $pages = (int)ceil($count / EQUIVALENCE_PER_PAGE);
+        $last = equivalence_card_urls(bts_request($site, '/search.php?q=ordinary&page=' . $pages, $visitor)['body']);
+        $past = equivalence_card_urls(bts_request($site, '/search.php?q=ordinary&page=' . ($pages + 5), $visitor)['body']);
+        bts_check($pages > 1 && $last !== [] && $past === $last && $last === array_slice($expected['search "ordinary"'], ($pages - 1) * EQUIVALENCE_PER_PAGE), 'A search page past the last shows the last page');
+    }
+
     // Past the URL limit, sitemap.xml is an index of files that hold the
     // same URLs in the same order; other pages of it do not exist.
     if (function_exists('bms_sitemap_url_limit') || is_file($source . '/_bonumark_stream/app/stream-order.php')) {

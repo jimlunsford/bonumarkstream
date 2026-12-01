@@ -580,7 +580,8 @@ function bms_stream_query_timestamp_sql(array $plan, array $clocks): string
  * The ordered query of a list: SELECT clause $select over the derived table
  * k (joined to posts p when $joinPosts), in the order bms_sort_stream_posts()
  * gives, or for the Pinned tab newest pin first. When the plan has not
- * counted the irregular posts, every row carries the count as bms_irregular.
+ * counted the irregular posts, or the list, every row carries the count as
+ * bms_irregular, or bms_total.
  *
  * @return array{sql:string,params:array<string,mixed>}
  */
@@ -598,6 +599,9 @@ function bms_stream_query_ordered_sql(array $filters, array $options, array $pla
     }
     if ($plan['irregular'] === null && empty($options['pinned'])) {
         $select .= ', SUM(CASE WHEN (' . $timestamp . ') IS NULL OR (' . $file . ') IS NULL THEN 1 ELSE 0 END) OVER () AS bms_irregular';
+    }
+    if ($plan['total'] === null) {
+        $select .= ', COUNT(*) OVER () AS bms_total';
     }
     $sql = 'SELECT ' . $select . ' FROM (' . bms_stream_query_keys_sql($filters, $clocks) . ') k' . $join;
     if ($joinPosts) {
@@ -640,9 +644,11 @@ function bms_stream_query_paged(array $options, int $perPage, int $pageNumber): 
 /**
  * Run the ordered query of a list with $suffix (LIMIT and OFFSET), and
  * again with PHP's timestamps for irregular posts when it finds any, handing
- * each row to $row until it returns false.
+ * each row to $row until it returns false. Returns the size of the list
+ * when the query counted it (the plan did not), else the plan's; null when
+ * the query counted it but returned no row.
  */
-function bms_stream_query_run(array $filters, array $options, array $plan, array $clocks, string $select, bool $joinPosts, string $suffix, PDO $pdo, callable $row): void
+function bms_stream_query_run(array $filters, array $options, array $plan, array $clocks, string $select, bool $joinPosts, string $suffix, PDO $pdo, callable $row): ?int
 {
     $irregular = '';
     if (($plan['irregular'] ?? 0) > 0 && empty($options['pinned'])) {
@@ -661,15 +667,17 @@ function bms_stream_query_run(array $filters, array $options, array $plan, array
             $irregular = bms_stream_query_irregular_json($filters, $clocks);
             continue;
         }
+        $total = $plan['total'] ?? ($first !== false ? (int)$first['bms_total'] : null);
         for ($current = $first; $current !== false; $current = $statement->fetch(PDO::FETCH_ASSOC)) {
-            unset($current['bms_irregular']);
+            unset($current['bms_irregular'], $current['bms_total']);
             if ($row($current) === false) {
                 break;
             }
         }
         $statement->closeCursor();
-        return;
+        return $total;
     }
+    return $plan['total'];
 }
 
 /**
@@ -688,20 +696,41 @@ function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?ca
         $pdo = bms_db();
         $clocks = bms_stream_order_clocks();
         $filters = bms_stream_query_filters($options);
-        $plan = bms_stream_query_plan($filters, $clocks, $pdo);
+        // Matching search text reads every post's text, so a search plans
+        // from the posts it searches, without the text, and the ordered
+        // query matches the text once and counts the results.
+        $searching = trim((string)($options['search'] ?? '')) !== '';
+        $plan = bms_stream_query_plan($searching ? bms_stream_query_filters(array_diff_key($options, ['search' => true])) : $filters, $clocks, $pdo);
+        if ($searching) {
+            $plan['total'] = null;
+        }
         if ($offsetFor !== null) {
-            $offset = (int)$offsetFor($plan['total']);
+            // Until a search has counted its results, any page may exist; 2^52
+            // is past every page and still exact as a float.
+            $offset = (int)$offsetFor($plan['total'] ?? (1 << 52));
         }
-        if ($plan['total'] === 0 || ($limit !== null && $limit < 1) || $offset >= $plan['total']) {
-            return ['total' => $plan['total'], 'pages' => []];
+        if ($plan['total'] === 0 || ($limit !== null && $limit < 1) || ($plan['total'] !== null && $offset >= $plan['total'])) {
+            return ['total' => (int)$plan['total'], 'pages' => []];
         }
-        $suffix = $limit !== null ? ' LIMIT ' . max(0, $limit) . ' OFFSET ' . max(0, $offset)
-            : ($offset > 0 ? ' LIMIT 18446744073709551615 OFFSET ' . $offset : '');
-        $ids = [];
-        bms_stream_query_run($filters, $options, $plan, $clocks, 'k.id', false, $suffix, $pdo, static function (array $row) use (&$ids): void {
-            $ids[] = (int)$row['id'];
-        });
-        return ['total' => $plan['total'], 'pages' => bms_stream_records_by_id($ids)];
+        $read = static function (int $offset) use ($filters, $options, $plan, $clocks, $limit, $pdo): array {
+            $suffix = $limit !== null ? ' LIMIT ' . max(0, $limit) . ' OFFSET ' . max(0, $offset)
+                : ($offset > 0 ? ' LIMIT 18446744073709551615 OFFSET ' . $offset : '');
+            $ids = [];
+            $total = bms_stream_query_run($filters, $options, $plan, $clocks, 'k.id', false, $suffix, $pdo, static function (array $row) use (&$ids): void {
+                $ids[] = (int)$row['id'];
+            });
+            return [$total, $ids];
+        };
+        [$total, $ids] = $read($offset);
+        if ($total === null) {
+            // Nothing at this offset: count the results, and when the offset
+            // is past them, read the page the archive would show instead.
+            $total = $offset > 0 ? bms_stream_query_count($options) : 0;
+            if ($total > 0 && $offsetFor !== null) {
+                [, $ids] = $read((int)$offsetFor($total));
+            }
+        }
+        return ['total' => (int)$total, 'pages' => bms_stream_records_by_id($ids)];
     } catch (Throwable $e) {
         error_log('Bonumark Stream post list query failed: ' . $e->getMessage());
         return ['total' => 0, 'pages' => []];
