@@ -104,6 +104,7 @@ jobs:
           run_test scripts/activitypub-owner-test.php
           run_test scripts/activitypub-following-test.php
           run_test scripts/admin-comments-runtime-test.php
+          run_test scripts/stream-order-test.php
           exit "$failed"
 
   php-database-matrix:
@@ -205,6 +206,7 @@ jobs:
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
+          php scripts/stream-order-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
@@ -876,6 +878,48 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/protocol-responses-runtime-test.php
 
+      - name: Run Stream order equivalence HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/stream-order-equivalence-runtime-test.php
+
+      - name: Run large archive HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/large-archive-runtime-test.php
+
+      - name: Run migration 0032 upgrade test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/markdown-path-index-upgrade-test.php
+
       - name: Run deterministic Remote API server startup regression
         if: always()
         shell: bash
@@ -954,6 +998,7 @@ jobs:
           php scripts/activitypub-owner-test.php
           php scripts/activitypub-following-test.php
           php scripts/admin-comments-runtime-test.php
+          php scripts/stream-order-test.php
 
       - name: Run extracted release database and migration tests
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
@@ -993,6 +1038,9 @@ jobs:
           php scripts/public-header-count-runtime-test.php
           php scripts/page-dependencies-runtime-test.php
           php scripts/protocol-responses-runtime-test.php
+          php scripts/stream-order-equivalence-runtime-test.php
+          php scripts/large-archive-runtime-test.php
+          php scripts/markdown-path-index-upgrade-test.php
 
       - name: Record release package checksum
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
