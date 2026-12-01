@@ -129,7 +129,10 @@ function bts_free_address(): string
  *
  * Options: source (application tree), timezone (site timezone), config
  * (extra configuration values), install (false to leave the database empty
- * for installer tests), php_ini (extra -d settings for the server).
+ * for installer tests), php_ini (extra -d settings for the server),
+ * request_hook (a PHP file the router includes at the start of every
+ * request; PHP's built-in server does not apply auto_prepend_file to
+ * requests a router handles).
  */
 function bts_site_start(array $options = []): string
 {
@@ -186,7 +189,7 @@ function bts_site_start(array $options = []): string
         $command[] = $setting;
     }
     $router = $root . '-router.php';
-    file_put_contents($router, bts_router_source($root));
+    file_put_contents($router, bts_router_source($root, (string)($options['request_hook'] ?? '')));
     $GLOBALS['bts_sites'][$id]['router'] = $router;
     array_push($command, '-S', $address, '-t', $root, $router);
     $environment = array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4']);
@@ -213,7 +216,7 @@ function bts_site_start(array $options = []): string
  * /stream/<slug>/ and /feed.xml reach index.php. Other files are served as
  * they are.
  */
-function bts_router_source(string $root): string
+function bts_router_source(string $root, string $requestHook = ''): string
 {
     $rules = [];
     foreach (file($root . '/.htaccess') ?: [] as $line) {
@@ -221,7 +224,8 @@ function bts_router_source(string $root): string
             $rules[] = [$match[1], $match[2]];
         }
     }
-    return "<?php\n// Disposable test router: the shipped Apache rewrite rules on PHP's built-in server.\n"
+    return "<?php\n// Disposable test router: the shipped Apache rules on PHP's built-in server.\n"
+        . ($requestHook !== '' ? 'require ' . var_export($requestHook, true) . ";\n" : '')
         . '$rules = ' . var_export($rules, true) . ";\n" . <<<'PHP'
         $root = rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/');
         $relative = ltrim(rawurldecode((string)parse_url((string)$_SERVER['REQUEST_URI'], PHP_URL_PATH)), '/');

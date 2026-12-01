@@ -633,15 +633,22 @@ function bms_navigation_prepare_page_item(array $page, string $label = ''): ?arr
     ];
 }
 
+/**
+ * The number of published Stream Posts the public header shows. The database
+ * counts them: loading every published post to count it made each permalink,
+ * Page, and Profile read the whole archive.
+ */
 function bms_stream_published_count(?int $knownCount = null): int
 {
     if ($knownCount !== null) {
         return max(0, $knownCount);
     }
 
-    if (function_exists('bms_list_content_records') && function_exists('bms_filter_stream_posts')) {
+    if (function_exists('bms_database_content_enabled') && function_exists('bms_database_content_columns_ready')
+        && bms_database_content_enabled() && bms_database_content_columns_ready()) {
         try {
-            return count(bms_filter_stream_posts(bms_list_content_records('published')));
+            $stmt = bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " WHERE status = 'published' AND post_type = 'stream'");
+            return max(0, (int)$stmt->fetchColumn());
         } catch (Throwable $e) {
             return 0;
         }
