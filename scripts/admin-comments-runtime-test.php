@@ -23,6 +23,13 @@ if (!function_exists('bms_site_timezone')) {
     }
 }
 
+if (!function_exists('bms_utc_timezone')) {
+    function bms_utc_timezone(): DateTimeZone
+    {
+        return new DateTimeZone('UTC');
+    }
+}
+
 if (!function_exists('bms_admin_url')) {
     function bms_admin_url(string $path = ''): string
     {
@@ -32,9 +39,18 @@ if (!function_exists('bms_admin_url')) {
 
 require_once dirname(__DIR__) . '/admin/_comments-ui.php';
 
+// Comment times are stored in UTC. 21:31:50 UTC on August 5 is 5:31 PM on
+// the site's clock in New York, four hours behind in summer.
 $formatted = bms_comments_admin_date('2026-08-05 21:31:50');
-if ($formatted !== 'Aug 5, 2026 9:31 PM') {
+if ($formatted !== 'Aug 5, 2026 5:31 PM') {
     fwrite(STDERR, "Unexpected comment date output: {$formatted}\n");
+    exit(1);
+}
+// In winter New York is five hours behind: 03:15 UTC on January 10 is the
+// evening before.
+$formatted = bms_comments_admin_date('2026-01-10 03:15:00');
+if ($formatted !== 'Jan 9, 2026 10:15 PM') {
+    fwrite(STDERR, "Unexpected winter comment date output: {$formatted}\n");
     exit(1);
 }
 

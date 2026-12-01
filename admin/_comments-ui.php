@@ -1,5 +1,6 @@
 <?php
 
+/** A comment's stored time, which the database keeps in UTC, on the site's clock. */
 function bms_comments_admin_date(string $value): string
 {
     $value = trim($value);
@@ -8,7 +9,7 @@ function bms_comments_admin_date(string $value): string
     }
 
     try {
-        return (new DateTimeImmutable($value, bms_site_timezone()))->format('M j, Y g:i A');
+        return (new DateTimeImmutable($value, bms_utc_timezone()))->setTimezone(bms_site_timezone())->format('M j, Y g:i A');
     } catch (Throwable $e) {
         return $value;
     }
