@@ -65,6 +65,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         $remoteImageReferenceCount = 0;
         $skippedNonPosts = 0;
         $skippedStatuses = 0;
+        $passwordProtected = 0;
 
         foreach ($items as $index => $xmlItem) {
             $postType = trim($this->childValue($xmlItem, 'wp:post_type'));
@@ -99,6 +100,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
                 continue;
             }
 
+            if ($item->metaValue('password_protected') === '1') {
+                $passwordProtected++;
+            }
             $result->addItem($item);
         }
 
@@ -118,6 +122,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
         if ($skippedStatuses > 0) {
             $result->addWarning('Skipped ' . $skippedStatuses . ' trashed, inherited, or auto-draft WordPress item(s).');
+        }
+        if ($passwordProtected > 0) {
+            $result->addWarning($passwordProtected . ' WordPress post(s) have a password. Bonumark Stream has no post passwords, so they import as drafts, whatever status you choose below, and stay private until you publish them.');
         }
         if (!$result->hasItems()) {
             $result->addError('No importable WordPress posts were found. Bonumark Stream imports WordPress posts, not pages, attachments, revisions, or menus.');
@@ -202,6 +209,12 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
 
         $terms = $this->termsFromItem($xmlItem);
         $status = $this->normalizeWordPressStatus($this->childValue($xmlItem, 'wp:status'));
+        // WordPress shows a post with a password only to readers who enter it.
+        // Bonumark has no post passwords, so the post must not become public.
+        $passwordProtected = $this->childValue($xmlItem, 'wp:post_password') !== '';
+        if ($passwordProtected) {
+            $status = 'draft';
+        }
         $author = trim($this->childValue($xmlItem, 'dc:creator'));
         $source = $sourceName . ' post';
         if ($postId !== '') {
@@ -221,8 +234,12 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             'source' => $source,
             'featured_media' => $featuredImage,
             'tags' => $terms,
-            'meta' => ['published_at' => $dates['published_at']],
+            'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : ''],
         ]);
+
+        if ($passwordProtected) {
+            $item->warnings[] = 'This post has a password in WordPress. It imports as a draft, whatever status you choose.';
+        }
 
         $remoteImages = function_exists('bms_import_extract_remote_image_urls') ? bms_import_extract_remote_image_urls($body) : [];
         if ($remoteImages) {

@@ -56,6 +56,10 @@ function bms_import_item_flash_notes(array $summary): string
         $shown = array_slice($drafted, 0, 5);
         $notes .= ' ' . count($drafted) . ' scheduled item(s) were imported as drafts because their scheduled time was missing or had already passed: ' . implode(', ', $shown) . (count($drafted) > count($shown) ? ', and others' : '') . '.';
     }
+    $protected = array_map('strval', is_array($summary['protected_as_draft'] ?? null) ? $summary['protected_as_draft'] : []);
+    if ($protected !== []) {
+        $notes .= ' ' . count($protected) . ' password-protected item(s) were imported as drafts, because Bonumark Stream has no post passwords.';
+    }
     if ((int)($summary['times_approximate'] ?? 0) > 0) {
         $notes .= ' ' . (int)$summary['times_approximate'] . ' publication time(s) could not be stored exactly because of this site\'s pre-0.5.23 timestamp history.';
     }

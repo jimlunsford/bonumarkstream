@@ -185,7 +185,10 @@ function bts_site_start(array $options = []): string
         $command[] = '-d';
         $command[] = $setting;
     }
-    array_push($command, '-S', $address, '-t', $root);
+    $router = $root . '-router.php';
+    file_put_contents($router, bts_router_source($root));
+    $GLOBALS['bts_sites'][$id]['router'] = $router;
+    array_push($command, '-S', $address, '-t', $root, $router);
     $environment = array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4']);
     $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $root . '/http.log', 'a'], 2 => ['file', $root . '/http.log', 'a']], $pipes, $root, $environment);
     if (!is_resource($process)) {
@@ -202,6 +205,45 @@ function bts_site_start(array $options = []): string
         usleep(100000);
     }
     throw new RuntimeException('The loopback PHP server did not start.');
+}
+
+/**
+ * A router for PHP's built-in server that applies the shipped Apache rewrite
+ * rules, so clean routes such as /stream/<slug>/ and /feed.xml reach
+ * index.php as they do on Apache. Existing files are served as they are.
+ */
+function bts_router_source(string $root): string
+{
+    $rules = [];
+    foreach (file($root . '/.htaccess') ?: [] as $line) {
+        if (preg_match('/^\s*RewriteRule\s+(\S+)\s+(index\.php\?\S+)\s+\[/', $line, $match) === 1) {
+            $rules[] = [$match[1], $match[2]];
+        }
+    }
+    return "<?php\n// Disposable test router: the shipped Apache rewrite rules on PHP's built-in server.\n"
+        . '$rules = ' . var_export($rules, true) . ";\n" . <<<'PHP'
+        $root = rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/');
+        $relative = ltrim(rawurldecode((string)parse_url((string)$_SERVER['REQUEST_URI'], PHP_URL_PATH)), '/');
+        if ($relative !== '' && (is_file($root . '/' . $relative) || is_file($root . '/' . rtrim($relative, '/') . '/index.php'))) {
+            return false;
+        }
+        foreach ($rules as [$pattern, $target]) {
+            if (preg_match('#' . str_replace('#', '\#', $pattern) . '#', $relative, $match) !== 1) {
+                continue;
+            }
+            $target = preg_replace_callback('/\$(\d)/', static fn(array $group): string => (string)($match[(int)$group[1]] ?? ''), $target);
+            parse_str((string)parse_url($target, PHP_URL_QUERY), $rewritten);
+            $_GET = array_merge($rewritten, $_GET);
+            $_REQUEST = array_merge($_GET, $_POST);
+            $_SERVER['SCRIPT_NAME'] = '/index.php';
+            $_SERVER['PHP_SELF'] = '/index.php';
+            $_SERVER['SCRIPT_FILENAME'] = $root . '/index.php';
+            chdir($root);
+            require $root . '/index.php';
+            return true;
+        }
+        return false;
+        PHP;
 }
 
 function bts_site(string $id): array
@@ -233,6 +275,9 @@ function bts_site_stop(string $id): void
         }
     } catch (Throwable $e) {
         fwrite(STDERR, 'Could not remove the test tables: ' . $e->getMessage() . "\n");
+    }
+    if (isset($site['router'])) {
+        @unlink($site['router']);
     }
     if (getenv('BMS_TEST_SITE_KEEP') === '1') {
         fwrite(STDOUT, 'Kept ' . $site['root'] . "\n");

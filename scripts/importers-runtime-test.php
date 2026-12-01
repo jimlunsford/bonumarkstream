@@ -23,6 +23,12 @@
  * slugs", the default. A title with no Latin letter or digit gives a slug
  * named for the post's date, not one generic slug they would all share.
  *
+ * Password-protected WordPress posts. WordPress shows such a post only to
+ * readers who enter its password, and Bonumark has no post passwords. The
+ * preview says how many there are and why they import as drafts, and they do,
+ * even when the owner chooses "Import as published"; the public site never
+ * shows them. Posts without a password publish as chosen.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -262,6 +268,35 @@ bts_section('Slugs', static function () use ($source): void {
     bts_request($site, '/admin/edit.php?type=published&file=post-2024-03-10.md', $owner, $fields);
     $kept = bts_row($site, 'posts', 'title = ?', ['日本語のタイトル']);
     bts_check(($kept['slug'] ?? '') === 'post-2024-03-10', 'Saving that post in the editor keeps its slug (' . ($kept['slug'] ?? '(no post)') . ')');
+    bts_site_stop($site);
+});
+
+bts_section('Password-protected WordPress posts', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $export = importers_wxr([
+        ['id' => 21, 'title' => 'Open letter', 'slug' => 'open-letter', 'body' => 'Everyone may read this.', 'pubDate' => 'Fri, 01 Mar 2024 10:00:00 +0000', 'post_date' => '2024-03-01 10:00:00', 'post_date_gmt' => '2024-03-01 10:00:00', 'status' => 'publish'],
+        ['id' => 22, 'title' => 'Family news', 'slug' => 'family-news', 'body' => 'Only for the family.', 'pubDate' => 'Sat, 02 Mar 2024 10:00:00 +0000', 'post_date' => '2024-03-02 10:00:00', 'post_date_gmt' => '2024-03-02 10:00:00', 'status' => 'publish', 'password' => 'hunter2'],
+        ['id' => 23, 'title' => 'Draft with a password', 'slug' => 'draft-with-a-password', 'body' => 'Not finished.', 'pubDate' => 'Sun, 03 Mar 2024 10:00:00 +0000', 'post_date' => '2024-03-03 10:00:00', 'post_date_gmt' => '0000-00-00 00:00:00', 'status' => 'draft', 'password' => 'secret'],
+    ]);
+    $preview = importers_preview($site, $owner, 'protected.xml', 'text/xml', $export);
+    $text = html_entity_decode(strip_tags($preview['body']), ENT_QUOTES, 'UTF-8');
+    bts_check(str_contains($text, '2 WordPress post(s) have a password') && str_contains($text, 'Bonumark Stream has no post passwords') && str_contains($text, 'import as drafts'),
+        'The preview says that 2 posts have a password and import as drafts, and why');
+    $result = importers_confirm($site, $owner, $preview, ['target_status' => 'published', 'duplicate_policy' => 'skip']);
+    bts_check($result['status'] === 302, 'Admin Import accepts the export with "Import as published"');
+    $open = bts_row($site, 'posts', 'slug = ?', ['open-letter']);
+    $family = bts_row($site, 'posts', 'slug = ?', ['family-news']);
+    $draft = bts_row($site, 'posts', 'slug = ?', ['draft-with-a-password']);
+    bts_check(($open['status'] ?? '') === 'published', 'A post without a password is published as chosen (' . ($open['status'] ?? 'missing') . ')');
+    bts_check(($family['status'] ?? '') === 'draft' && ($draft['status'] ?? '') === 'draft', 'Both posts with a password are drafts despite "Import as published" (' . ($family['status'] ?? 'missing') . ', ' . ($draft['status'] ?? 'missing') . ')');
+    $visitor = [];
+    $home = bts_request($site, '/', $visitor);
+    $permalink = bts_request($site, '/stream/family-news/', $visitor);
+    $feed = bts_request($site, '/feed.xml', $visitor);
+    bts_check($home['status'] === 200 && str_contains($home['body'], 'Everyone may read this.') && !str_contains($home['body'], 'Only for the family'),
+        'The public Stream shows the open post and not the password-protected one');
+    bts_check($permalink['status'] === 404 && !str_contains($feed['body'], 'Only for the family'), 'The password-protected post has no public page (HTTP ' . $permalink['status'] . ') and is not in the feed');
     bts_site_stop($site);
 });
 
