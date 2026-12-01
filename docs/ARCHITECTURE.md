@@ -32,6 +32,12 @@ The publishing model is intentionally owner-controlled rather than multi-author.
 - Public rendering is dynamic by default.
 - Static Site Export reuses the normal core rendering path as optional tooling.
 
+## Lists of posts
+
+Home, the Stream archive and Load More, the feeds, search, the sitemap, and Admin → Content read only the posts they show, so their memory does not grow with the archive. `_bonumark_stream/app/stream-order.php` computes the Stream order of `bms_sort_stream_posts()` in SQL and returns one page of posts, with `COUNT(*)` for the page links. The sitemap reads its rows one at a time over an unbuffered connection and becomes a sitemap index past 50,000 URLs.
+
+`bms_sort_stream_posts()` and the renderers that take a list of records remain for Static Site Export, so the order exists twice. `scripts/stream-order-equivalence-runtime-test.php` checks that both list the same posts in the same order; a change to the order changes both.
+
 ## Core boundary
 
 Core owns:
