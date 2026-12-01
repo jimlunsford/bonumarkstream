@@ -538,7 +538,8 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
     {
         $text = str_replace(["\r\n", "\r"], "\n", (string)($record['text'] ?? ''));
         $createdAt = (string)($record['createdAt'] ?? '');
-        $date = bms_import_normalize_date($createdAt);
+        $dates = bms_import_date_fields(bms_import_utc_instant($createdAt), $createdAt);
+        $date = $dates['date'];
         $body = $this->applyFacetsToText($text, is_array($record['facets'] ?? null) ? $record['facets'] : []);
         $tags = $this->tagsFromPost($record, $text);
         $warnings = [];
@@ -567,13 +568,16 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
             $slug,
             trim($body),
             $date,
-            bms_import_normalize_datetime($createdAt),
+            $dates['created_at'],
             '',
             'published',
             $sourceName,
             '',
             $tags,
-            array_values(array_unique($warnings))
+            array_values(array_unique($warnings)),
+            'stream',
+            [],
+            ['published_at' => $dates['published_at']]
         );
     }
 

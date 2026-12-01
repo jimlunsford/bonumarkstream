@@ -1,0 +1,229 @@
+<?php
+/**
+ * Importer regression test (Work 51).
+ *
+ * Every file goes through the real Admin → Import screens of disposable
+ * installs over loopback HTTP: upload, preview, confirm.
+ *
+ * Publication dates. With "Preserve imported dates", every importer stores
+ * the item's own publication time, in UTC, as the post's publication time:
+ * Generic JSON (an offset, a Unix timestamp, and a time without an offset),
+ * WordPress (post_date_gmt, not the WordPress site's post_date), a Twitter/X
+ * archive, a Bluesky CAR, and Markdown (a Bonumark published_at, a creation
+ * time, a date alone). The sources sit in other timezones than the two
+ * target sites, Asia/Tokyo and America/Los_Angeles: a time that names its
+ * offset reads the same on both, and a time without one is read on the target
+ * site's clock. A WordPress draft that was never published gets no
+ * publication time, and an import without "Preserve imported dates" keeps the
+ * time of the import.
+ *
+ * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
+ * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
+ * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
+ * random bms_t* tables are created and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_IMPORTERS_TEST_SOURCE') ?: dirname(__DIR__);
+
+/** Upload a file to Admin → Import and return the preview page. */
+function importers_preview(string $site, array &$cookies, string $filename, string $type, string $bytes): array
+{
+    $page = bts_request($site, '/admin/import.php', $cookies);
+    $upload = bts_request($site, '/admin/import.php', $cookies, ['csrf_token' => bts_token($page['body']), 'import_action' => 'preview'], ['files' => ['import_file' => [$filename, $type, $bytes]], 'timeout' => 120]);
+    if (!in_array($upload['status'], [200, 302], true)) {
+        throw new RuntimeException('The preview upload of ' . $filename . ' answered HTTP ' . $upload['status'] . '.');
+    }
+    // The preview is kept with the session, so the Import screen shows it.
+    return bts_request($site, '/admin/import.php', $cookies);
+}
+
+/** Confirm the staged preview with the given options and return the response. */
+function importers_confirm(string $site, array &$cookies, array $preview, array $options): array
+{
+    if (preg_match('/name="preview_token"\s+value="([^"]+)"/', $preview['body'], $match) !== 1) {
+        preg_match('/<div class="flash[^"]*"[^>]*>(.*?)<\/div>\s*<\/div>/s', $preview['body'], $flash);
+        throw new RuntimeException('The import preview has no confirmation form: ' . trim(strip_tags($flash[1] ?? '')));
+    }
+    return bts_request($site, '/admin/import.php', $cookies, [
+        'csrf_token' => bts_token($preview['body']),
+        'import_action' => 'import',
+        'preview_token' => html_entity_decode($match[1], ENT_QUOTES, 'UTF-8'),
+    ] + $options + ['target_status' => 'original', 'duplicate_policy' => 'rename', 'media_policy' => 'remote', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0'], ['timeout' => 120]);
+}
+
+/** Import one file through Admin → Import. */
+function importers_import(string $site, array &$cookies, string $filename, string $type, string $bytes, array $options = []): array
+{
+    $result = importers_confirm($site, $cookies, importers_preview($site, $cookies, $filename, $type, $bytes), $options);
+    if ($result['status'] !== 302) {
+        throw new RuntimeException('Importing ' . $filename . ' answered HTTP ' . $result['status'] . '.');
+    }
+    return $result;
+}
+
+/**
+ * The posts with these slugs or titles as the site reads them: status, stored
+ * date, and the publication instant in UTC ('' when it has none).
+ *
+ * @return array<string,array{status:string,date:string,published:string}>
+ */
+function importers_posts(string $site, array $keys): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/portability.php';
+        $found = [];
+        $stmt = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE slug = ? OR title = ? ORDER BY id ASC LIMIT 1');
+        foreach ($arguments['keys'] as $key) {
+            $stmt->execute([$key, $key]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (is_array($row)) {
+                $instant = bms_portability_published_instant($row);
+                $found[$key] = ['status' => (string)$row['status'], 'date' => (string)$row['date_published'], 'published' => $instant === '' ? '' : str_replace(['T', 'Z'], [' ', ''], $instant)];
+            }
+        }
+        bts_out($found);
+        PHP, ['keys' => $keys]);
+}
+
+function importers_cbor(mixed $value): string
+{
+    $length = static fn(int $major, int $n): string => $n < 24 ? chr(($major << 5) | $n) : ($n < 256 ? chr(($major << 5) | 24) . chr($n) : chr(($major << 5) | 25) . pack('n', $n));
+    if (is_int($value)) {
+        return $length(0, $value);
+    }
+    if (is_string($value)) {
+        return $length(3, strlen($value)) . $value;
+    }
+    $out = $length(5, count($value));
+    foreach ($value as $key => $item) {
+        $out .= importers_cbor((string)$key) . importers_cbor($item);
+    }
+    return $out;
+}
+
+function importers_varint(int $value): string
+{
+    $out = '';
+    do {
+        $out .= chr(($value & 127) | ($value > 127 ? 128 : 0));
+        $value >>= 7;
+    } while ($value);
+    return $out;
+}
+
+/** A Bluesky repository CAR holding one app.bsky.feed.post record per [text, createdAt]. */
+function importers_car(array $posts): string
+{
+    $header = importers_cbor(['version' => 1]);
+    $out = importers_varint(strlen($header)) . $header;
+    foreach ($posts as [$text, $createdAt]) {
+        $data = importers_cbor(['$type' => 'app.bsky.feed.post', 'text' => $text, 'createdAt' => $createdAt]);
+        $block = "\x01\x71\x12\x20" . hash('sha256', $data, true) . $data;
+        $out .= importers_varint(strlen($block)) . $block;
+    }
+    return $out;
+}
+
+/** A Twitter/X archive ZIP with one data/tweets.js file. */
+function importers_twitter_zip(array $tweets): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'bms-tweets-');
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::OVERWRITE);
+    $zip->addFromString('data/tweets.js', 'window.YTD.tweets.part0 = ' . json_encode(array_map(static fn(array $tweet): array => ['tweet' => $tweet], $tweets), JSON_UNESCAPED_SLASHES) . ';');
+    $zip->close();
+    $bytes = (string)file_get_contents($path);
+    unlink($path);
+    return $bytes;
+}
+
+/** A WordPress WXR export of the given posts. */
+function importers_wxr(array $posts): string
+{
+    $items = '';
+    foreach ($posts as $post) {
+        $items .= "<item>\n<title>{$post['title']}</title>\n<pubDate>{$post['pubDate']}</pubDate>\n<dc:creator><![CDATA[writer]]></dc:creator>\n"
+            . "<content:encoded><![CDATA[<p>{$post['body']}</p>]]></content:encoded>\n<excerpt:encoded><![CDATA[]]></excerpt:encoded>\n"
+            . "<wp:post_id>{$post['id']}</wp:post_id>\n<wp:post_date><![CDATA[{$post['post_date']}]]></wp:post_date>\n<wp:post_date_gmt><![CDATA[{$post['post_date_gmt']}]]></wp:post_date_gmt>\n"
+            . "<wp:post_name><![CDATA[{$post['slug']}]]></wp:post_name>\n<wp:status><![CDATA[{$post['status']}]]></wp:status>\n<wp:post_type><![CDATA[post]]></wp:post_type>\n"
+            . "<wp:post_password><![CDATA[" . ($post['password'] ?? '') . "]]></wp:post_password>\n</item>\n";
+    }
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<rss version=\"2.0\" xmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:wp=\"http://wordpress.org/export/1.2/\">\n<channel>\n<title>Fixture blog</title>\n<wp:wxr_version>1.2</wp:wxr_version>\n{$items}</channel>\n</rss>\n";
+}
+
+/** Import one fixture of every format into a fresh site in $timezone and return what it stored. */
+function importers_import_dates(string $source, string $timezone): array
+{
+    $site = bts_site_start(['source' => $source, 'timezone' => $timezone]);
+    $owner = bts_login($site);
+
+    importers_import($site, $owner, 'posts.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON with an offset', 'slug' => 'json-offset', 'body' => 'From a JSON export.', 'date' => '2024-03-10T08:30:00-05:00', 'status' => 'published'],
+        ['title' => 'JSON with a Unix timestamp', 'slug' => 'json-timestamp', 'body' => 'Unix time.', 'timestamp' => 1700000000, 'status' => 'published'],
+        ['title' => 'JSON without an offset', 'slug' => 'json-local', 'body' => 'No offset.', 'date' => '2024-02-10 08:30:00', 'status' => 'published'],
+    ]]));
+    importers_import($site, $owner, 'wordpress.xml', 'text/xml', importers_wxr([
+        // Written at 22:00 in Los Angeles (UTC-8), which is 06:00 the next day in UTC.
+        ['id' => 11, 'title' => 'WordPress published', 'slug' => 'wordpress-published', 'body' => 'Written in Los Angeles.', 'pubDate' => 'Mon, 11 Mar 2024 06:00:00 +0000', 'post_date' => '2024-03-10 22:00:00', 'post_date_gmt' => '2024-03-11 06:00:00', 'status' => 'publish'],
+        ['id' => 12, 'title' => 'WordPress draft', 'slug' => 'wordpress-draft', 'body' => 'Never published.', 'pubDate' => 'Thu, 01 Jan 1970 00:00:00 +0000', 'post_date' => '2024-04-01 09:00:00', 'post_date_gmt' => '0000-00-00 00:00:00', 'status' => 'draft'],
+    ]));
+    importers_import($site, $owner, 'twitter-archive.zip', 'application/zip', importers_twitter_zip([
+        ['id_str' => '1050118621198921728', 'created_at' => 'Wed Oct 10 20:19:24 +0000 2018', 'full_text' => 'Hello from the Twitter archive.'],
+    ]));
+    importers_import($site, $owner, 'repo.car', 'application/vnd.ipld.car', importers_car([
+        ['Bluesky in UTC.', '2024-01-01T12:00:00.000Z'],
+        ['Bluesky with an offset.', '2024-01-02T09:15:30.123+02:00'],
+    ]));
+    importers_import($site, $owner, 'dated.md', 'text/markdown', "---\ntitle: Markdown dated\nslug: markdown-dated\nstatus: published\ndate: 2024-06-01\n---\n\nA date alone.\n");
+    importers_import($site, $owner, 'instant.md', 'text/markdown', "---\ntitle: Markdown instant\nslug: markdown-instant\nstatus: published\ndate: 2024-06-02\nstream_created_at: \"2024-06-02 09:00:00\"\npublished_at: \"2024-06-02T15:30:00Z\"\n---\n\nA Bonumark publication instant.\n");
+    importers_import($site, $owner, 'created.md', 'text/markdown', "---\ntitle: Markdown created\nslug: markdown-created\nstatus: published\ndate: 2024-06-03\nstream_created_at: \"2024-06-03 10:00:00\"\n---\n\nA creation time without an offset.\n");
+    $before = gmdate('Y-m-d H:i:s', time() - 5);
+    importers_import($site, $owner, 'undated-choice.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON without preserved dates', 'slug' => 'json-not-preserved', 'body' => 'Dates not preserved.', 'date' => '2020-05-05T05:05:05Z', 'status' => 'published'],
+    ]]), ['preserve_dates' => '0']);
+    $after = gmdate('Y-m-d H:i:s', time() + 5);
+
+    $posts = importers_posts($site, ['json-offset', 'json-timestamp', 'json-local', 'wordpress-published', 'wordpress-draft', 'twitter-x-1050118621198921728', 'Bluesky in UTC.', 'Bluesky with an offset.', 'markdown-dated', 'markdown-instant', 'markdown-created', 'json-not-preserved']);
+    bts_site_stop($site);
+    return ['posts' => $posts, 'window' => [$before, $after]];
+}
+
+bts_section('Publication dates', static function () use ($source): void {
+    $expected = [
+        // key => [label, UTC instant on a site in Asia/Tokyo, on a site in America/Los_Angeles]
+        'json-offset' => ['Generic JSON with an offset', '2024-03-10 13:30:00', '2024-03-10 13:30:00'],
+        'json-timestamp' => ['Generic JSON with a Unix timestamp', '2023-11-14 22:13:20', '2023-11-14 22:13:20'],
+        'json-local' => ['Generic JSON without an offset, read on the site clock', '2024-02-09 23:30:00', '2024-02-10 16:30:00'],
+        'wordpress-published' => ['WordPress, from post_date_gmt', '2024-03-11 06:00:00', '2024-03-11 06:00:00'],
+        'twitter-x-1050118621198921728' => ['Twitter/X archive', '2018-10-10 20:19:24', '2018-10-10 20:19:24'],
+        'Bluesky in UTC.' => ['Bluesky CAR in UTC', '2024-01-01 12:00:00', '2024-01-01 12:00:00'],
+        'Bluesky with an offset.' => ['Bluesky CAR with an offset', '2024-01-02 07:15:30', '2024-01-02 07:15:30'],
+        'markdown-dated' => ['Markdown with a date alone, read at midnight on the site clock', '2024-05-31 15:00:00', '2024-06-01 07:00:00'],
+        'markdown-instant' => ['Markdown with a Bonumark published_at', '2024-06-02 15:30:00', '2024-06-02 15:30:00'],
+        'markdown-created' => ['Markdown with a creation time, read on the site clock', '2024-06-03 01:00:00', '2024-06-03 17:00:00'],
+    ];
+    foreach (['Asia/Tokyo' => 1, 'America/Los_Angeles' => 2] as $timezone => $column) {
+        $result = importers_import_dates($source, $timezone);
+        $posts = $result['posts'];
+        foreach ($expected as $key => $values) {
+            $stored = $posts[$key]['published'] ?? '(no post)';
+            bts_check(($posts[$key]['status'] ?? '') === 'published' && $stored === $values[$column], $timezone . ' site: ' . $values[0] . ' is published at ' . $values[$column] . ' UTC (stored ' . $stored . ')');
+        }
+        $wordpressDate = $timezone === 'Asia/Tokyo' ? '2024-03-11' : '2024-03-10';
+        bts_check(($posts['wordpress-published']['date'] ?? '') === $wordpressDate, $timezone . ' site: the WordPress post is dated ' . $wordpressDate . ' on the site clock (stored ' . ($posts['wordpress-published']['date'] ?? '(no post)') . ')');
+        bts_check(($posts['wordpress-draft']['status'] ?? '') === 'draft' && ($posts['wordpress-draft']['published'] ?? 'x') === '', $timezone . ' site: a WordPress draft that was never published has no publication time (stored ' . ($posts['wordpress-draft']['published'] ?? '(no post)') . ')');
+        $notPreserved = $posts['json-not-preserved']['published'] ?? '';
+        bts_check($notPreserved >= $result['window'][0] && $notPreserved <= $result['window'][1], $timezone . ' site: without "Preserve imported dates" the post is published at the time of the import (stored ' . ($notPreserved ?: '(none)') . ')');
+    }
+});
+
+bts_finish('Importer test');

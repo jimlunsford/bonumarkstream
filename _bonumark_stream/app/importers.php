@@ -482,6 +482,60 @@ function bms_import_normalize_datetime(string $value): string
     return $time ? date('Y-m-d H:i:s', $time) : date('Y-m-d H:i:s');
 }
 
+/**
+ * The instant a source date names, as a UTC 'Y-m-d H:i:s' value, or '' when
+ * it names none. A value with an offset or zone keeps it, as ISO 8601,
+ * RFC 2822, and the Twitter/X archive format do. A value without one, such as
+ * a date alone, is read in $zone, this site's timezone unless given. Nine to
+ * eleven digits are a Unix timestamp. A date that does not exist, such as
+ * February 30, names nothing.
+ */
+function bms_import_utc_instant(string $value, ?DateTimeZone $zone = null): string
+{
+    $value = trim($value);
+    if ($value === '' || str_starts_with($value, '0000-00-00')) {
+        return '';
+    }
+    if (preg_match('/^\d{9,11}$/', $value) === 1) {
+        $value = '@' . $value;
+    } elseif (preg_match('/\d{4}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2}/', $value) !== 1) {
+        // Relative phrases such as "now" or "next week" are not dates.
+        return '';
+    }
+    try {
+        $date = new DateTimeImmutable($value, $zone ?? bms_site_timezone());
+    } catch (Throwable $e) {
+        return '';
+    }
+    $problems = DateTimeImmutable::getLastErrors();
+    if (is_array($problems) && ((int)$problems['warning_count'] > 0 || (int)$problems['error_count'] > 0)) {
+        return '';
+    }
+    $year = (int)$date->format('Y');
+    if ($year < 1970 || $year > 9999) {
+        return '';
+    }
+    return $date->setTimezone(bms_utc_timezone())->format('Y-m-d H:i:s');
+}
+
+/**
+ * The date fields of an imported item that names the UTC instant $utc: the
+ * date and creation time on this site's clock, and the instant itself, which
+ * a preserved-dates import stores as the publication time. Without an
+ * instant, the date and creation time are read from $raw as before and there
+ * is no publication time.
+ *
+ * @return array{date:string,created_at:string,published_at:string}
+ */
+function bms_import_date_fields(string $utc, string $raw = ''): array
+{
+    if ($utc === '') {
+        return ['date' => bms_import_normalize_date($raw), 'created_at' => bms_import_normalize_datetime($raw), 'published_at' => ''];
+    }
+    $local = (new DateTimeImmutable($utc, bms_utc_timezone()))->setTimezone(bms_site_timezone());
+    return ['date' => $local->format('Y-m-d'), 'created_at' => $local->format('Y-m-d H:i:s'), 'published_at' => $utc];
+}
+
 function bms_import_normalize_status(string $value): string
 {
     $value = strtolower(trim($value));

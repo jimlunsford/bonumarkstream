@@ -42,7 +42,19 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
         }
 
         $date = bms_import_normalize_date((string)($parsed['date'] ?? ''));
-        $createdAt = bms_import_normalize_datetime((string)($parsed['stream_created_at'] ?? $parsed['date'] ?? ''));
+        $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
+        // The file's creation time, or its date when it names none.
+        $createdRaw = trim((string)($parsed['stream_created_at'] ?? ''));
+        if ($createdRaw === '') {
+            $createdRaw = trim((string)($frontMatter['date'] ?? ''));
+        }
+        $createdAt = bms_import_normalize_datetime($createdRaw);
+        // A Bonumark document names its publication instant in UTC. Without
+        // one, the file's own time is read on this site's clock.
+        $publishedAt = bms_import_utc_instant((string)($frontMatter['published_at'] ?? ''), bms_utc_timezone());
+        if ($publishedAt === '') {
+            $publishedAt = bms_import_utc_instant($createdRaw);
+        }
         $status = bms_import_normalize_status((string)($parsed['status'] ?? 'draft'));
         $description = trim((string)($parsed['description'] ?? ''));
         $slug = trim((string)($parsed['slug'] ?? ''));
@@ -63,7 +75,7 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             'media_gallery' => $mediaGallery,
             'tags' => $tags,
             // A scheduled file keeps its time; without one it imports as a draft.
-            'meta' => ['scheduled_at' => bms_portability_utc_from_value((string)($parsed['front_matter']['scheduled_at'] ?? ''))],
+            'meta' => ['scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')), 'published_at' => $publishedAt],
         ]));
 
         return $result;

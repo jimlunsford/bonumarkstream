@@ -182,6 +182,10 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         if ($dateRaw === '' || str_starts_with($dateRaw, '0000-00-00')) {
             $dateRaw = trim($this->childValue($xmlItem, 'pubDate'));
         }
+        // post_date is the clock of the WordPress site, whose timezone the
+        // export does not name. post_date_gmt is the same moment in UTC; a
+        // draft that was never published has none.
+        $dates = bms_import_date_fields(bms_import_utc_instant(trim($this->childValue($xmlItem, 'wp:post_date_gmt')), bms_utc_timezone()), $dateRaw);
 
         $contentHtml = trim($this->childValue($xmlItem, 'content:encoded'));
         if ($contentHtml === '') {
@@ -210,13 +214,14 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             'title' => $title,
             'slug' => $slug,
             'body' => $body,
-            'date' => bms_import_normalize_date($dateRaw),
-            'created_at' => bms_import_normalize_datetime($dateRaw),
+            'date' => $dates['date'],
+            'created_at' => $dates['created_at'],
             'description' => $description,
             'status' => $status,
             'source' => $source,
             'featured_media' => $featuredImage,
             'tags' => $terms,
+            'meta' => ['published_at' => $dates['published_at']],
         ]);
 
         $remoteImages = function_exists('bms_import_extract_remote_image_urls') ? bms_import_extract_remote_image_urls($body) : [];
