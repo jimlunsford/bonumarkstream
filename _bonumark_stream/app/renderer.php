@@ -26,10 +26,14 @@ function bms_set_static_site_export_rendering(bool $enabled): void
     $GLOBALS['bms_static_site_export_rendering'] = $enabled;
 }
 
+/**
+ * Home or a page of the Stream archive from a list of published records,
+ * all of them sorted here. Static Site Export passes the records it holds;
+ * a page request uses bms_render_stream_index_from_database(), which reads
+ * only the page it shows.
+ */
 function bms_render_stream_index(array $pages, bool $includeComposer = false, int $pageNumber = 1, string $context = 'home'): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-    $taglineRaw = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
     $pageNumber = max(1, $pageNumber);
     $perPage = bms_stream_posts_per_page();
     $allStreamPosts = bms_sort_stream_posts(bms_filter_main_stream_posts($pages));
@@ -39,6 +43,29 @@ function bms_render_stream_index(array $pages, bool $includeComposer = false, in
         $pageNumber = $totalPages;
     }
     $streamPosts = array_slice($allStreamPosts, ($pageNumber - 1) * $perPage, $perPage);
+    return bms_render_stream_index_view($streamPosts, $totalPosts, $includeComposer, $pageNumber, $totalPages, $context);
+}
+
+/**
+ * Home or a page of the Stream archive, reading from the database only the
+ * posts that page shows and COUNT(*) for the page links. The posts and
+ * their order are those of bms_render_stream_index() over every published
+ * record; see stream-order.php.
+ */
+function bms_render_stream_index_from_database(bool $includeComposer = false, int $pageNumber = 1, string $context = 'home'): string
+{
+    $list = bms_stream_query_paged(['statuses' => ['published'], 'main_stream' => true], bms_stream_posts_per_page(), $pageNumber);
+    return bms_render_stream_index_view($list['pages'], $list['total'], $includeComposer, $list['page'], $list['total_pages'], $context);
+}
+
+/**
+ * The Home or archive document for one page of posts, already sorted and
+ * sliced, of $totalPosts main-stream posts.
+ */
+function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool $includeComposer, int $pageNumber, int $totalPages, string $context): string
+{
+    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $taglineRaw = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
     $isArchive = $context === 'archive';
     $pinnedPosts = (!$isArchive && $pageNumber === 1) ? bms_filter_main_stream_posts(bms_list_pinned_stream_posts()) : [];
     $pinnedSlugs = [];

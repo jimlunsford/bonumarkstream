@@ -2,6 +2,7 @@
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/publication.php';
 require_once __DIR__ . '/activitypub.php';
+require_once __DIR__ . '/stream-order.php';
 
 function bms_table_prefix(): string
 {
