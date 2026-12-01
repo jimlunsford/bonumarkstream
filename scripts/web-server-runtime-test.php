@@ -16,6 +16,8 @@
  * search, and a Profile; the RSS feeds; the sitemap and robots.txt; the
  * email verification, email change, and password reset links in captured
  * mail, each of which must also open; and the URLs the Remote API returns.
+ * The feeds, the sitemap and its stylesheet, and robots.txt must set no
+ * cookie and carry one five-minute expiry, which the web server leaves alone.
  * It also checks the Remote API media endpoints: POST /api/v1/media with a
  * valid token uploads (Apache used to answer 301), /api/v1/media.php still
  * uploads, and /api/v1/media/import still reaches the API. With navigation
@@ -759,6 +761,23 @@ function ws_check_site(array $site): void
     ws_expect($sitemap['status'] === 200 && $locations === $expected, "{$label}: Sitemap lists Home, Stream, the post, the Page, and both public Profiles under {$url}");
     $robots = $fetch('robots.txt', 'robots.txt');
     ws_expect($robots['status'] === 200 && str_contains($robots['body'], "Sitemap: {$url}/sitemap.xml\n"), "{$label}: robots.txt names {$url}/sitemap.xml");
+
+    // The feeds, the sitemap, and robots.txt start no session, so they set no
+    // cookie and caches may keep them. The web server must not add a second
+    // expiry, as Apache's mod_expires does to a response that names none.
+    $uncacheable = [];
+    foreach (['feed.xml', 'stream/feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt'] as $relative) {
+        $fresh = [];
+        $response = ws_request(ws_path($site, $relative), $fresh);
+        $lines = static fn(string $name): array => array_values(array_map(static fn(string $line): string => trim(substr($line, strlen($name) + 1)), array_filter($response['headers'], static fn(string $line): bool => stripos($line, $name . ':') === 0)));
+        $cookies = $lines('Set-Cookie');
+        $control = $lines('Cache-Control');
+        $expires = $lines('Expires');
+        if ($response['status'] !== 200 || $cookies !== [] || $control !== ['public, max-age=300'] || count($expires) !== 1 || (int)strtotime($expires[0]) <= time()) {
+            $uncacheable[] = $relative . ' (HTTP ' . $response['status'] . ($cookies === [] ? '' : ', sets a cookie') . ', Cache-Control: ' . implode(' | ', $control) . ', Expires: ' . implode(' | ', $expires) . ')';
+        }
+    }
+    ws_expect($uncacheable === [], "{$label}: The feeds, the sitemap, and robots.txt set no cookie and may be cached for five minutes" . ($uncacheable === [] ? '' : ': ' . implode('; ', $uncacheable)));
 
     ws_check_navigation($site, $label);
 
