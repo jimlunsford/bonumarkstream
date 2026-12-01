@@ -578,6 +578,21 @@ function bms_import_make_item(array $data): BMS_ImportItem
     $rawWarnings = $data['warnings'] ?? [];
     $warnings = is_array($rawWarnings) ? array_values(array_filter(array_map('strval', $rawWarnings))) : [];
 
+    // Without a slug from the source, one is made from the item's title or
+    // text. Text with no Latin letter or digit makes none, and every such item
+    // would get the same generic slug, so it is named for its date instead.
+    $slugGenerated = !$exact && ($contentType === 'page' ? bms_page_slug_needs_generation($slug) : bms_stream_slug_needs_generation($slug));
+    if ($slugGenerated) {
+        if ($contentType === 'page') {
+            $pageTitle = $title !== '' ? $title : (bms_first_heading($body) ?: 'Untitled Page');
+            if (bms_page_clean_slug_candidate($pageTitle) === '') {
+                $slug = bms_page_unique_slug('page-' . $date);
+            }
+        } elseif (bms_stream_slug_text_candidate($body, bms_stream_media_context_from_path($featuredMedia), $title) === '') {
+            $slug = bms_stream_unique_slug('post-' . $date);
+        }
+    }
+
     if ($contentType === 'page') {
         $fields = [
             'title' => $title,
@@ -617,7 +632,7 @@ function bms_import_make_item(array $data): BMS_ImportItem
     $itemTitle = $exact && $title !== '' ? $title : (string)$prepared['title'];
     $itemSlug = $exact && bms_slugify($slug) !== '' ? $slug : (string)$prepared['slug'];
 
-    return new BMS_ImportItem(
+    $item = new BMS_ImportItem(
         $itemTitle,
         $itemSlug,
         $body,
@@ -633,6 +648,35 @@ function bms_import_make_item(array $data): BMS_ImportItem
         $mediaGallery,
         $meta
     );
+    $item->slugGenerated = $slugGenerated;
+    return $item;
+}
+
+/**
+ * $slug, or the first of $slug-2, $slug-3, ... that is neither in $taken nor
+ * used by content on this site. A Page slug must also differ from every
+ * Stream Post slug.
+ *
+ * @param array<string,true> $taken
+ */
+function bms_import_unique_generated_slug(string $slug, string $contentType, array $taken): string
+{
+    if (!isset($taken[$slug])) {
+        return $slug;
+    }
+    for ($counter = 2; ; $counter++) {
+        $candidate = $slug . '-' . $counter;
+        if (isset($taken[$candidate])) {
+            continue;
+        }
+        $used = function_exists('bms_database_slug_exists')
+            && ($contentType === 'page'
+                ? bms_database_slug_exists($candidate, '', 'page') || bms_database_slug_exists($candidate, '', 'stream')
+                : bms_database_slug_exists($candidate, '', 'stream'));
+        if (!$used) {
+            return $candidate;
+        }
+    }
 }
 
 function bms_import_preview_session_key(): string

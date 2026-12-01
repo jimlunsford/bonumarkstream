@@ -17,6 +17,12 @@
  * publication time, and an import without "Preserve imported dates" keeps the
  * time of the import.
  *
+ * Slugs. Posts the source gives no slug for get one made from their title,
+ * and the import keeps them apart: three posts with the same title, and
+ * posts whose titles have no Latin letters, all import with "Skip duplicate
+ * slugs", the default. A title with no Latin letter or digit gives a slug
+ * named for the post's date, not one generic slug they would all share.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -224,6 +230,39 @@ bts_section('Publication dates', static function () use ($source): void {
         $notPreserved = $posts['json-not-preserved']['published'] ?? '';
         bts_check($notPreserved >= $result['window'][0] && $notPreserved <= $result['window'][1], $timezone . ' site: without "Preserve imported dates" the post is published at the time of the import (stored ' . ($notPreserved ?: '(none)') . ')');
     }
+});
+
+bts_section('Slugs', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $records = [
+        ['title' => 'Good morning', 'body' => 'First morning.', 'date' => '2024-03-01T07:00:00Z', 'status' => 'published'],
+        ['title' => 'Good morning', 'body' => 'Second morning.', 'date' => '2024-03-02T07:00:00Z', 'status' => 'published'],
+        ['title' => 'Good morning', 'body' => 'Third morning.', 'date' => '2024-03-03T07:00:00Z', 'status' => 'published'],
+        ['title' => '日本語のタイトル', 'body' => '本文です。', 'date' => '2024-03-10T09:00:00Z', 'status' => 'published'],
+        ['title' => 'Привет, мир', 'body' => 'Текст.', 'date' => '2024-03-10T18:00:00Z', 'status' => 'published'],
+        ['title' => '🎉🎉', 'body' => '🎂', 'date' => '2024-03-11T09:00:00Z', 'status' => 'published'],
+    ];
+    $response = importers_import($site, $owner, 'same-titles.json', 'application/json', (string)json_encode(['posts' => $records], JSON_UNESCAPED_UNICODE), ['duplicate_policy' => 'skip']);
+    $rows = bts_pdo()->query('SELECT slug, title, content_body FROM `' . bts_site($site)['prefix'] . "posts` WHERE post_type = 'stream' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $slugs = array_column($rows, 'slug');
+    bts_check(count($rows) === 6, 'All six posts import with "Skip duplicate slugs" (' . count($rows) . ' imported: ' . implode(', ', $slugs) . ')');
+    bts_check(count(array_unique($slugs)) === count($slugs), 'Every imported post has its own slug');
+    $morning = array_values(array_filter($rows, static fn(array $row): bool => $row['title'] === 'Good morning'));
+    bts_check(array_column($morning, 'slug') === ['good-morning', 'good-morning-2', 'good-morning-3'], 'Three posts titled "Good morning" become good-morning, good-morning-2, and good-morning-3 (' . implode(', ', array_column($morning, 'slug')) . ')');
+    $bySlug = array_column($rows, 'title', 'slug');
+    bts_check(($bySlug['post-2024-03-10'] ?? '') === '日本語のタイトル' && ($bySlug['post-2024-03-10-2'] ?? '') === 'Привет, мир' && ($bySlug['post-2024-03-11'] ?? '') === '🎉🎉',
+        'Titles with no Latin letters get slugs named for their dates: post-2024-03-10, post-2024-03-10-2, post-2024-03-11');
+    bts_check(!in_array('stream-post', $slugs, true), 'No imported post gets the generic slug stream-post');
+
+    // The slug made for a date stays put when the owner later saves the post.
+    $editor = bts_request($site, '/admin/edit.php?type=published&file=post-2024-03-10.md', $owner);
+    $fields = bts_form_fields($editor['body'], 'name="body_markdown"');
+    $fields['stream_submit_action'] = 'save';
+    bts_request($site, '/admin/edit.php?type=published&file=post-2024-03-10.md', $owner, $fields);
+    $kept = bts_row($site, 'posts', 'title = ?', ['日本語のタイトル']);
+    bts_check(($kept['slug'] ?? '') === 'post-2024-03-10', 'Saving that post in the editor keeps its slug (' . ($kept['slug'] ?? '(no post)') . ')');
+    bts_site_stop($site);
 });
 
 bts_finish('Importer test');

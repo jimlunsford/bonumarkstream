@@ -1552,6 +1552,17 @@ function bms_stream_generated_description(string $body, string $createdAt = '', 
 
 function bms_stream_slug_base(string $body, string $createdAt = '', array $media = [], string $title = ''): string
 {
+    $candidate = bms_stream_slug_text_candidate($body, $media, $title);
+    return $candidate !== '' ? $candidate : 'stream-post';
+}
+
+/**
+ * The slug a Stream Post's title, first heading, first sentence, or media
+ * file name gives, in that order, or '' when none of them has a Latin letter
+ * or digit to make one.
+ */
+function bms_stream_slug_text_candidate(string $body, array $media = [], string $title = ''): string
+{
     $titleCandidate = trim($title);
     if ($titleCandidate !== '' && !bms_stream_title_needs_generation($titleCandidate)) {
         $candidate = bms_stream_slug_candidate_from_text($titleCandidate, 10, 72);
@@ -1586,7 +1597,7 @@ function bms_stream_slug_base(string $body, string $createdAt = '', array $media
         }
     }
 
-    return 'stream-post';
+    return '';
 }
 
 function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): string

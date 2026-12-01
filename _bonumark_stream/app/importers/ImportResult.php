@@ -16,14 +16,27 @@ class BMS_ImportResult
      * @var array{token?:string,items?:list<array<string,mixed>>}
      */
     public array $mediaLibrary = [];
+    /** @var array<string,array<string,true>> slugs of the items so far, by content type */
+    private array $slugs = ['stream' => [], 'page' => []];
 
     public function __construct(string $importerName)
     {
         $this->importerName = $importerName;
     }
 
+    /**
+     * Add an item. A slug the import generated is changed, if it must be, so
+     * that no earlier item of this import has it: two posts with the same
+     * title, or two dated the same day, stay two posts.
+     */
     public function addItem(BMS_ImportItem $item): void
     {
+        $type = $item->contentType === 'page' ? 'page' : 'stream';
+        if ($item->slugGenerated) {
+            $taken = $type === 'page' ? $this->slugs['page'] + $this->slugs['stream'] : $this->slugs['stream'];
+            $item->slug = bms_import_unique_generated_slug($item->slug, $type, $taken);
+        }
+        $this->slugs[$type][$item->slug] = true;
         $this->items[] = $item;
     }
 

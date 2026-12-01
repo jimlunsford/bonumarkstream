@@ -19,6 +19,12 @@ class BMS_ImportItem
     /** @var list<string> */
     public array $warnings;
     /**
+     * True when the source gave no slug and the import made one from the
+     * item's title, text, or date. Such a slug names nothing in the source,
+     * so it must not coincide with another item's slug in the same import.
+     */
+    public bool $slugGenerated = false;
+    /**
      * Fields beyond the basic set, kept exactly as an importer read them:
      * SEO, link preview, location, publication, and pin values. Only the
      * keys in metaKeys() are kept.
