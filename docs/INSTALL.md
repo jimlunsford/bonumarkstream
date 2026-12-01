@@ -104,6 +104,8 @@ The `_bonumark_stream/` directory and `scripts/` directory are protected by `.ht
 
 The package also ships `media/.htaccess` and `assets/themes/.htaccess`. On Apache and LiteSpeed they stop PHP from running in `media/` and serve uploaded media and theme assets with a restrictive Content-Security-Policy and `X-Content-Type-Options: nosniff`. The Nginx example applies the same rules in its `/media/` and `/assets/themes/` locations.
 
+On Apache, `api/v1/media/.htaccess` turns off the trailing-slash redirect for that folder only, so `POST /api/v1/media` reaches the Remote API instead of being redirected to `/api/v1/media/`. Like the `DirectoryIndex` line in the root `.htaccess`, `DirectorySlash` needs `AllowOverride Indexes` (or `All`) for the site's folder, so it adds no requirement: without that permission the root `.htaccess` already fails with HTTP 500. Nginx does not need it.
+
 ## Mail and Sendmail
 
 Mail delivery is configured in **Admin → Settings → Mail**. When the Sendmail transport is selected, Bonumark runs the program named by `mail_sendmail_path` in `_bonumark_stream/config.php`. The installer writes the default:

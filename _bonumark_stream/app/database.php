@@ -834,6 +834,41 @@ function bms_database_content_columns_ready(): bool
     return $ready;
 }
 
+/**
+ * True once migration 0030 has added posts.federation_withheld. Only a found
+ * column is cached, so a site part way through its upgrade sees the column as
+ * soon as the migration adds it.
+ */
+function bms_posts_federation_withheld_ready(): bool
+{
+    static $ready = false;
+    if ($ready) {
+        return true;
+    }
+    if (!bms_is_installed() || !bms_has_database_config()) {
+        return false;
+    }
+    $stmt = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'federation_withheld'");
+    $ready = $stmt !== false && (bool)$stmt->fetch();
+    return $ready;
+}
+
+/**
+ * True when an import wrote this Stream Post already published, without the
+ * owner choosing to send it to followers. See bms_publication_import(). A
+ * database error is thrown, so a caller deciding whether to federate fails
+ * closed.
+ */
+function bms_post_federation_withheld(int $postId): bool
+{
+    if ($postId < 1 || !bms_posts_federation_withheld_ready()) {
+        return false;
+    }
+    $stmt = bms_db()->prepare('SELECT federation_withheld FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+    $stmt->execute(['id' => $postId]);
+    return (int)$stmt->fetchColumn() === 1;
+}
+
 function bms_content_front_matter_for_database(array $page): array
 {
     $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
@@ -1235,7 +1270,15 @@ function bms_upsert_database_content(array $page, string $section, string $filen
             $likeSlug->execute(['current_slug' => $currentSlug, 'post_id' => $postId]);
         }
     } else {
-        $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at) VALUES (:author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at)');
+        // A Stream Post an import writes already published, without the
+        // owner's choice to federate, is withheld from federation from the
+        // moment it exists. Imported drafts and scheduled posts are not: they
+        // federate when they are published, like native posts.
+        $withheld = bms_publication_import_withholds_federation()
+            && $record['status'] === 'published'
+            && $record['post_type'] === 'stream'
+            && bms_posts_federation_withheld_ready();
+        $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at' . ($withheld ? ', federation_withheld' : '') . ') VALUES (:author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at' . ($withheld ? ', 1' : '') . ')');
         $stmt->execute([
             'author_id' => $record['author_id'], 'title' => $record['title'], 'slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type'], 'description' => $record['description'],
             'content_body' => $record['content_body'], 'content_front_matter' => $record['content_front_matter'], 'content_source' => $record['content_source'], 'storage_mode' => $record['storage_mode'],
@@ -1255,7 +1298,12 @@ function bms_upsert_database_content(array $page, string $section, string $filen
     return $postId;
 }
 
-function bms_import_markdown_content_to_database(bool $force = false): int
+/**
+ * Import the private Markdown folders into database records. Like every
+ * import, it sends the Stream Posts it publishes to ActivityPub followers only
+ * when $federate is true; see bms_publication_import().
+ */
+function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false): int
 {
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return 0;
@@ -1266,14 +1314,17 @@ function bms_import_markdown_content_to_database(bool $force = false): int
     if (!function_exists('bms_list_import_markdown_files')) {
         return 0;
     }
-    $count = 0;
-    foreach (['drafts', 'published', 'pages/drafts', 'pages/published'] as $section) {
-        foreach (bms_list_import_markdown_files($section) as $page) {
-            $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
-            bms_upsert_database_content($page, $section, $filename, null);
-            $count++;
+    $count = bms_publication_import($federate, static function (): int {
+        $count = 0;
+        foreach (['drafts', 'published', 'pages/drafts', 'pages/published'] as $section) {
+            foreach (bms_list_import_markdown_files($section) as $page) {
+                $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
+                bms_upsert_database_content($page, $section, $filename, null);
+                $count++;
+            }
         }
-    }
+        return $count;
+    });
     bms_set_setting('database_first_import_complete', '1');
     bms_set_setting('content_storage_mode', 'database');
     return $count;

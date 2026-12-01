@@ -320,11 +320,12 @@ function bms_import_preview_is_bonumark_export(array $preview): bool
 
 /**
  * The import options preselected for a preview. A Bonumark export keeps its
- * detected status and dates; every other format imports as drafts. Choices
- * the owner made for an earlier batch of the same preview are kept, and the
- * owner can change either option before importing.
+ * detected status and dates; every other format imports as drafts. Sending
+ * the imported posts to ActivityPub followers is off for every format.
+ * Choices the owner made for an earlier batch of the same preview are kept,
+ * and the owner can change any option before importing.
  *
- * @return array{target_status:string,preserve_dates:bool}
+ * @return array{target_status:string,preserve_dates:bool,federate:bool}
  */
 function bms_import_default_options(array $preview): array
 {
@@ -334,6 +335,7 @@ function bms_import_default_options(array $preview): array
     return [
         'target_status' => in_array($status, ['draft', 'published', 'original'], true) ? $status : $formatDefault,
         'preserve_dates' => !isset($progress['last_preserve_dates']) || (int)$progress['last_preserve_dates'] === 1,
+        'federate' => (int)($progress['last_federate'] ?? 0) === 1,
     ];
 }
 
@@ -454,11 +456,17 @@ function bms_import_remove_media_references(string $body, array $paths): string
 }
 
 /**
+ * Stream Posts this import publishes reach ActivityPub followers only when
+ * $federate is true: see bms_publication_import(). Without it, no Create,
+ * Update, or Delete is recorded for them now or when they are later edited,
+ * unpublished, republished, or trashed. Imported drafts and scheduled posts
+ * federate when they are published, as native posts do.
+ *
  * @param list<array<string,mixed>> $items
  * @param array<string,mixed> $restore the result of bms_import_prepare_restore()
  * @return array{imported:int,skipped:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,times_approximate:int,details:list<string>}
  */
-function bms_import_commit_items(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = []): array
+function bms_import_commit_items(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = [], bool $federate = false): array
 {
     $targetStatus = in_array($targetStatus, ['draft', 'published', 'scheduled', 'original'], true) ? $targetStatus : 'draft';
     $duplicatePolicy = in_array($duplicatePolicy, ['skip', 'rename'], true) ? $duplicatePolicy : 'skip';
@@ -694,13 +702,16 @@ function bms_import_commit_items(array $items, string $targetStatus, bool $prese
             continue;
         }
 
-        if ($contentType === 'page') {
-            if (function_exists('bms_sync_page_metadata')) {
-                bms_sync_page_metadata($page, $databaseSection, $filename, $authorId);
+        // The record is written inside the import's federation choice.
+        bms_publication_import($federate, static function () use ($contentType, $page, $databaseSection, $filename, $authorId): void {
+            if ($contentType === 'page') {
+                if (function_exists('bms_sync_page_metadata')) {
+                    bms_sync_page_metadata($page, $databaseSection, $filename, $authorId);
+                }
+            } elseif (function_exists('bms_sync_stream_metadata')) {
+                bms_sync_stream_metadata($page, $databaseSection, $filename, $authorId);
             }
-        } elseif (function_exists('bms_sync_stream_metadata')) {
-            bms_sync_stream_metadata($page, $databaseSection, $filename, $authorId);
-        }
+        });
 
         // Columns the content record does not carry: the publication time, the
         // time a published post was scheduled for, and the pin state.

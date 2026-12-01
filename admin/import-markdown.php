@@ -13,8 +13,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Markdown importer is unavailable.');
         }
         $force = !empty($_POST['force_import']);
-        $imported = bms_import_markdown_content_to_database($force);
-        bms_flash('Markdown import complete. Imported or refreshed ' . (int)$imported . ' content record(s).', 'success');
+        // Imported posts reach followers only when the owner asks, and only
+        // while ActivityPub is recording publications.
+        $federationLive = bms_activitypub_records_publications();
+        $federate = $federationLive && !empty($_POST['federate']);
+        $imported = bms_import_markdown_content_to_database($force, $federate);
+        $message = 'Markdown import complete. Imported or refreshed ' . (int)$imported . ' content record(s).';
+        if ($federationLive) {
+            $message .= $federate
+                ? ' Published Stream Posts were queued for your fediverse followers.'
+                : ' Nothing was sent to your fediverse followers.';
+        }
+        bms_flash($message, 'success');
         bms_redirect(bms_admin_url('import-markdown.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('import-markdown', $e);
@@ -36,6 +46,10 @@ bms_admin_header('Import Markdown', [
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <label class="system-checkbox"><input type="checkbox" name="force_import" value="1" aria-describedby="force-import-help"><span>Force re-import</span></label>
       <p class="field-help" id="force-import-help">Re-read previously imported files. This may refresh existing database records from private files. Keep a backup before forcing a refresh.</p>
+      <?php if (bms_activitypub_records_publications()): ?>
+        <label class="system-checkbox"><input type="checkbox" name="federate" value="1" aria-describedby="import-federate-help"><span>Send imported posts to your fediverse followers</span></label>
+        <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers now, and the Stream Posts this import publishes stay on this site, even when you later edit, unpublish, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines, and followers who already have a refreshed post receive the update. Either way, imported drafts are sent when they are published, like your other posts. Pages are never sent.</p>
+      <?php endif; ?>
       <div class="operations-form-actions"><button type="submit">Import Markdown Folders</button><a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('tools.php'), ENT_QUOTES, 'UTF-8') ?>">Cancel</a></div>
     </form>
   </section>

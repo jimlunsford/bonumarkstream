@@ -26,6 +26,16 @@ Published image posts include ActivityStreams image attachments. Bonumark preser
 
 v0.8.3 does not implement followers-only or private federation, direct messages, or another private-post visibility model. Federated Bonumark Stream Posts are public posts.
 
+### Imported content
+
+Imports never federate by default. Admin → Import and Admin → Import → Markdown Folders send nothing to followers unless the owner turns on **Send imported posts to your fediverse followers** for that import. The option is off for every import and is offered only while ActivityPub is enabled and not paused; the server refuses it otherwise.
+
+The choice covers the Stream Posts that are already published when the import writes them. Without it, each of them is withheld from federation for good: no `Create`, `Update`, or `Delete` is recorded for it when it is imported, or later when it is edited, unpublished, republished, restored, or trashed, because it never receives a publication generation. With it, each of them is sent to followers as a new post dated the day it is sent, not its original date.
+
+Imported drafts and scheduled posts are never withheld. Whatever the choice, each one federates like a native post when the owner publishes it or the scheduler publishes it when it is due. Pages never federate. A Markdown Folders import that refreshes a post followers already have sends its `Update` only with the choice. Posts imported by versions before this change are not withheld.
+
+Withheld posts remain public Bonumark posts. Like posts published before ActivityPub was enabled, they appear in the read-only outbox and object routes, which a remote server may read; nothing is delivered to followers.
+
 ## Local identity and publication generations
 
 The site has one stable owner actor URI:

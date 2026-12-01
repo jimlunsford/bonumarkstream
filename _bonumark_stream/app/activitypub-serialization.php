@@ -195,6 +195,7 @@ function bms_activitypub_actor_document(array $owner, array $identity = [], ?arr
     if ($summarySource === '') {
         $summarySource = trim((string)($owner['bio'] ?? ''));
     }
+    bms_activitypub_load_post_renderers();
 
     $actor = [
         '@context' => bms_activitypub_context($signingKey !== null),
@@ -296,8 +297,21 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
     return $attachments;
 }
 
+/**
+ * Load what a post object needs to render its content: the Markdown renderer
+ * and the media helpers it uses for images. A publication can be recorded by
+ * any entry point that publishes a post, including server cron, web cron, and
+ * a public request, which load neither, so the serializer loads them itself.
+ */
+function bms_activitypub_load_post_renderers(): void
+{
+    require_once __DIR__ . '/markdown.php';
+    require_once __DIR__ . '/media.php';
+}
+
 function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool $includeContext = true): array
 {
+    bms_activitypub_load_post_renderers();
     $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
     $objectUri = trim((string)($page['activitypub_object_uri'] ?? ''));
     if ($objectUri === '') {

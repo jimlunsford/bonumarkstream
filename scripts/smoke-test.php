@@ -1794,6 +1794,13 @@ if (!str_contains($htaccess, 'api/v1/media/import')) {
 if (!str_contains($htaccess, '__bonumark_route=api_status') || !str_contains($htaccess, '__bonumark_route=api_stream_posts') || !str_contains($htaccess, '__bonumark_route=api_media') || !str_contains($htaccess, '__bonumark_route=api_media_import')) {
     bm_smoke_fail($failures, '.htaccess must route API clean URLs through index.php for upgrade compatibility.');
 }
+// api/v1/media/ is a real folder, so Apache's mod_dir would redirect
+// /api/v1/media to /api/v1/media/ with a 301 before the route answers (#58).
+$mediaFolderRules = @file_get_contents($root . '/api/v1/media/.htaccess') ?: '';
+if (preg_match('/<IfModule mod_dir\.c>\s*DirectorySlash Off\s*<\/IfModule>/', $mediaFolderRules) !== 1
+    || preg_match('/^\s*(?:RewriteEngine|RewriteRule|RewriteCond|RewriteOptions)\b/mi', $mediaFolderRules) === 1) {
+    bm_smoke_fail($failures, 'api/v1/media/.htaccess must turn DirectorySlash off for that folder only, without rewrite directives that would replace the root routes.');
+}
 if (!str_contains($frontController, 'bms_api_handle_status_endpoint') || !str_contains($frontController, 'bms_api_handle_stream_posts_endpoint') || !str_contains($frontController, 'bms_api_handle_media_endpoint') || !str_contains($frontController, 'bms_api_handle_media_import_endpoint')) {
     bm_smoke_fail($failures, 'index.php must dispatch API clean URL routes.');
 }
