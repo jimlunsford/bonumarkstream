@@ -266,7 +266,7 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
 
     $canvas = imagecreatetruecolor($size, $size);
     if (!$canvas) {
-        imagedestroy($image);
+        unset($image);
         return false;
     }
 
@@ -284,14 +284,14 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
     $sourceY = max(0, (int)floor(($sourceHeight - $cropHeight) / 2));
 
     $copied = imagecopyresampled($canvas, $image, 0, 0, $sourceX, $sourceY, $size, $size, $cropWidth, $cropHeight);
-    imagedestroy($image);
+    unset($image);
     if (!$copied) {
-        imagedestroy($canvas);
+        unset($canvas);
         return false;
     }
 
     $written = imagepng($canvas, null, 6);
-    imagedestroy($canvas);
+    unset($canvas);
     return (bool)$written;
 }
 

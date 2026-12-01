@@ -2835,7 +2835,7 @@ function bms_readonly_http_probe(string $url): array
             $body = curl_exec($handle);
             $error = curl_error($handle);
             $status = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-            curl_close($handle);
+            unset($handle);
             if ($body !== false) {
                 return ['ok' => true, 'status' => $status, 'body' => (string)$body, 'transport' => 'curl', 'error' => ''];
             }
@@ -2857,8 +2857,14 @@ function bms_readonly_http_probe(string $url): array
             'header' => "User-Agent: BonumarkStreamSecurityProbe/2.0\r\n",
         ],
     ]);
-    $body = @file_get_contents($url, false, $context);
-    $headers = is_array($http_response_header ?? null) ? $http_response_header : [];
+    // The response headers come from the stream itself; PHP 8.5 deprecates
+    // the $http_response_header variable that file_get_contents() fills.
+    $stream = @fopen($url, 'rb', false, $context);
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $headers = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
     $status = 0;
     foreach ($headers as $header) {
         if (preg_match('#^HTTP/\S+\s+(\d{3})#i', (string)$header, $matches) === 1) {

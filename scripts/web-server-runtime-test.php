@@ -187,14 +187,20 @@ function ws_request(string $url, array &$cookies, array|string|null $body = null
         $options['content'] = $body;
     }
     $options['header'] = implode("\r\n", $headers);
-    $result = @file_get_contents($url, false, stream_context_create(['http' => $options]));
-    if ($result === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($url, 'rb', false, stream_context_create(['http' => $options]));
+    $result = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($result === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $url);
     }
     // Nginx sends no reason phrase for some codes, such as "HTTP/1.1 422".
-    preg_match('#^HTTP/\S+\s+(\d{3})#', $http_response_header[0], $status);
+    preg_match('#^HTTP/\S+\s+(\d{3})#', $responseHeaders[0], $status);
     $location = '';
-    foreach ($http_response_header as $header) {
+    foreach ($responseHeaders as $header) {
         if (preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i', $header, $match)) {
             if ($match[2] === '' || $match[2] === 'deleted') {
                 unset($cookies[$match[1]]);
@@ -208,7 +214,7 @@ function ws_request(string $url, array &$cookies, array|string|null $body = null
     }
     // PHP's http wrapper already decodes a chunked body.
     $body = $result;
-    return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $http_response_header];
+    return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $responseHeaders];
 }
 
 function ws_token(string $html): string
@@ -604,7 +610,7 @@ function ws_png(): string
     imagefilledellipse($image, 48, 32, 40, 30, imagecolorallocate($image, 230, 200, 60));
     ob_start();
     imagepng($image);
-    imagedestroy($image);
+    unset($image);
     return (string)ob_get_clean();
 }
 

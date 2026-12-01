@@ -142,11 +142,17 @@ function bigimp_request(array $site, string $path, array &$cookies, ?array $form
         $options['content'] = http_build_query($form);
     }
     $options['header'] = implode("\r\n", $headers);
-    $body = @file_get_contents($site['base'] . $path, false, stream_context_create(['http' => $options]));
-    if ($body === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($site['base'] . $path, 'rb', false, stream_context_create(['http' => $options]));
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($body === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $path);
     }
-    return bigimp_headers($http_response_header, $cookies) + ['body' => $body];
+    return bigimp_headers($responseHeaders, $cookies) + ['body' => $body];
 }
 
 /** POST a form and stream the response body to $destination. */
@@ -156,10 +162,11 @@ function bigimp_download(array $site, string $path, array &$cookies, array $form
         'Cookie: ' . implode('; ', array_map(static fn(string $key, string $value): string => $key . '=' . $value, array_keys($cookies), $cookies))];
     $context = stream_context_create(['http' => ['method' => 'POST', 'content' => http_build_query($form), 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 600]]);
     $input = @fopen($site['base'] . $path, 'rb', false, $context);
-    if ($input === false || !isset($http_response_header[0])) {
+    $responseHeaders = $input === false ? [] : (array)(stream_get_meta_data($input)['wrapper_data'] ?? []);
+    if ($input === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('Download failed: ' . $path);
     }
-    $result = bigimp_headers($http_response_header, $cookies);
+    $result = bigimp_headers($responseHeaders, $cookies);
     $output = fopen($destination, 'wb');
     $bytes = stream_copy_to_stream($input, $output);
     fclose($input);
@@ -347,7 +354,7 @@ switch ((string)($argv[1] ?? '')) {
                 imagefilledrectangle($image, 0, $y, $width, $y + 15, imagecolorallocate($image, ($y * 3) % 256, 90, 200 - ($y % 150)));
             }
             imagejpeg($image, bms_public_path($path), 88);
-            imagedestroy($image);
+            unset($image);
         }
         file_put_contents(bms_public_path('media/2026/01/guide.pdf'), "%PDF-1.4\n" . random_bytes(120000));
         $addMedia('media/2026/01/photo.jpg', 'image/jpeg', 'IMG_0101.JPG', 'cleaned', ['320w' => ['path' => 'media/_generated/2026/01/photo-320w.jpg', 'width' => 320, 'height' => 240]]);

@@ -51,13 +51,19 @@ function bms_system_test_request(string $base, string $path, array &$cookies, ?a
         $options['content'] = http_build_query($form);
     }
     $options['header'] = implode("\r\n", $headers);
-    $body = file_get_contents($base . $path, false, stream_context_create(['http' => $options]));
-    if ($body === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => $options]));
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($body === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $path);
     }
-    preg_match('/\s(\d{3})\s/', $http_response_header[0], $status);
+    preg_match('/\s(\d{3})\s/', $responseHeaders[0], $status);
     $location = '';
-    foreach ($http_response_header as $header) {
+    foreach ($responseHeaders as $header) {
         if (preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i', $header, $match)) {
             $cookies[$match[1]] = $match[2];
         }
@@ -65,7 +71,7 @@ function bms_system_test_request(string $base, string $path, array &$cookies, ?a
             $location = trim(substr($header, 9));
         }
     }
-    return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $http_response_header];
+    return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $responseHeaders];
 }
 
 function bms_system_test_token(string $html): string
@@ -98,11 +104,17 @@ function bms_system_test_upload(string $base, string $path, array &$cookies, arr
     $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"$filename\"\r\nContent-Type: application/octet-stream\r\n\r\n$bytes\r\n--$boundary--\r\n";
     $headers = ['Content-Type: multipart/form-data; boundary=' . $boundary, 'Connection: close'];
     $headers[] = 'Cookie: ' . implode('; ', array_map(static fn($k, $v) => "$k=$v", array_keys($cookies), $cookies));
-    $result = file_get_contents($base . $path, false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 20]]));
-    preg_match('/\s(\d{3})\s/', $http_response_header[0], $match);
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 20]]));
+    $result = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    preg_match('/\s(\d{3})\s/', $responseHeaders[0], $match);
     $location = '';
-    foreach ($http_response_header as $header) { if (stripos($header, 'Location:') === 0) { $location = trim(substr($header, 9)); } }
-    return ['status' => (int)$match[1], 'body' => (string)$result, 'location' => $location, 'headers' => $http_response_header];
+    foreach ($responseHeaders as $header) { if (stripos($header, 'Location:') === 0) { $location = trim(substr($header, 9)); } }
+    return ['status' => (int)$match[1], 'body' => (string)$result, 'location' => $location, 'headers' => $responseHeaders];
 }
 function bms_system_test_zip(array $entries): string
 {

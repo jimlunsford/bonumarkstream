@@ -19,6 +19,93 @@ permissions:
   contents: read
 
 jobs:
+  # PHP 8.4 and 8.5: every PHP file must lint without a deprecation, and the
+  # tests that need no database must pass without printing one. Full
+  # database jobs on these versions come later.
+  php-next-lint:
+    name: PHP ${{ matrix.php }} / lint and database-free tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml
+          coverage: none
+
+      - name: Prepare clean tracked source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          clean_root="$RUNNER_TEMP/bonumark-stream-clean"
+          rm -rf "$clean_root"
+          mkdir -p "$clean_root"
+          git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean_root"
+          echo "BMS_CLEAN_ROOT=$clean_root" >> "$GITHUB_ENV"
+
+      - name: Lint PHP with deprecations as failures
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php -v
+          failed=0
+          while IFS= read -r -d '' file; do
+            output="$(php -d error_reporting=-1 -d display_errors=1 -l "$file" 2>&1)" || { echo "$output"; failed=1; continue; }
+            if grep -qi 'deprecated' <<<"$output"; then
+              echo "$output"
+              failed=1
+            fi
+          done < <(find . -type f -name '*.php' -print0)
+          exit "$failed"
+
+      - name: Run database-free tests with deprecations as failures
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          failed=0
+          run_test() {
+            local log
+            log="$(mktemp)"
+            if ! php -d error_reporting=-1 -d display_errors=stderr "$@" >"$log" 2>&1; then
+              echo "::error::php $* failed"
+              cat "$log"
+              failed=1
+            elif grep -qi 'deprecated' "$log"; then
+              echo "::error::php $* printed a deprecation"
+              grep -i 'deprecated' "$log"
+              failed=1
+            fi
+            rm -f "$log"
+          }
+          run_test scripts/activitypub-admin-ui-test.php
+          run_test scripts/public-semantics-test.php
+          run_test scripts/timestamp-regression-test.php
+          run_test scripts/unicode-metadata-test.php
+          run_test -n scripts/unicode-metadata-test.php
+          run_test scripts/security-hardening-test.php
+          run_test scripts/account-security-test.php
+          run_test scripts/content-portability-test.php
+          run_test scripts/admin-flash-exception-test.php
+          run_test scripts/smoke-test.php --source-tree
+          run_test scripts/activitypub-foundation-test.php
+          run_test scripts/activitypub-read-only-test.php
+          run_test scripts/activitypub-security-test.php
+          run_test scripts/activitypub-interactions-test.php
+          run_test scripts/activitypub-owner-test.php
+          run_test scripts/activitypub-following-test.php
+          run_test scripts/admin-comments-runtime-test.php
+          exit "$failed"
+
   php-database-matrix:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
     runs-on: ubuntu-latest
