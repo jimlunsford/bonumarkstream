@@ -19,6 +19,12 @@ class BMS_ImportItem
     /** @var list<string> */
     public array $warnings;
     /**
+     * True when the source gave no slug and the import made one from the
+     * item's title, text, or date. Such a slug names nothing in the source,
+     * so it must not coincide with another item's slug in the same import.
+     */
+    public bool $slugGenerated = false;
+    /**
      * Fields beyond the basic set, kept exactly as an importer read them:
      * SEO, link preview, location, publication, and pin values. Only the
      * keys in metaKeys() are kept.
@@ -67,7 +73,7 @@ class BMS_ImportItem
     public static function metaKeys(): array
     {
         return [
-            'exact', 'seo_title', 'robots', 'scheduled_at', 'published_at', 'published_at_source', 'is_pinned', 'pinned_at',
+            'exact', 'seo_title', 'robots', 'scheduled_at', 'published_at', 'published_at_source', 'is_pinned', 'pinned_at', 'password_protected', 'source_not_public',
             'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name',
             'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode',
         ];

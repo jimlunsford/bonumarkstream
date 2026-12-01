@@ -23,7 +23,7 @@ This is development evidence, not release preparation. The September 26 follow-u
 
 Core owns application state, interaction eligibility, federation semantics, public markup, accessibility, and Admin behavior. Themes remain presentation-only. The database remains the runtime source of truth; owner data and the supported upgrade history must survive.
 
-Use a separate development checkout. Keep dev.bonumark.org a deployed application and preserve its populated dataset, federated identity, signing key, and controlled relationships. Deploy tested exact commits after appropriate rollback checks. Do not wipe or reseed dev. Use the existing VPS-wide backup architecture for meaningful rollback needs.
+Use a separate development checkout. Keep dev.bonumark.org a deployed application and preserve its populated dataset, federated identity, signing key, and controlled relationships. Deploy tested exact commits after appropriate rollback checks. Do not wipe or reseed dev. Use the existing server backups for meaningful rollback needs.
 
 Public comments must count approved publicly visible local comments and eligible active remote replies for the current publication generation. Pending, private, deleted, blocked/ineligible, and stale-generation remote replies must not count. Inspect current local comment lifetime semantics before changing them.
 
@@ -33,7 +33,6 @@ Required acceptance includes initial render, asynchronous interaction changes, a
 
 ## Verified starting evidence (2026-09-25)
 
-- VPS hostname is vps1.phoenix233.com, active user jim.
 - GitHub main, develop, and v0.8.1 resolve to the starting commit.
 - No open pull requests or conflicting next-release feature branch existed.
 - The baseline checkout was clean. Every tracked file deployed on dev matched the baseline.
@@ -53,7 +52,7 @@ All 13 items are implemented and covered by automated tests. The September 26 re
 - Full remote handle, site-local display date and ISO datetime verified in the rendered DOM.
 - Existing remote reply restored to approved. No new federation publication or identity operation was required.
 - System Check: 39 PASS / 0 WARN / 0 FAIL. 49 posts, 15 media, 28 migrations preserved; comments increased 4 -> 6, local Likes 2 -> 3.
-- Private application, scripts and backup URLs reject HTTP access. Existing isolated FPM pool unchanged; existing VPS backup service succeeded September 25 at 11:17 UTC.
+- Private application, scripts and backup URLs reject HTTP access.
 - Strict release-manifest check intentionally reports development file drift against frozen v0.8.1. Exact Git comparison is the development integrity evidence; no future release manifest was generated.
 - Browser viewport was 1363 x 936. Exact 390 x 844 and 360 x 800 controls were unavailable, so mobile acceptance is not claimed.
 
@@ -182,7 +181,7 @@ Profile/avatar/cover fields and revision-only history are outside this contract.
 
 All 50 pre-pass posts, six comments, 15 media records, 28 migrations, three followers and one following record retained their original row hashes. The sole added publication is the controlled reply, bringing posts to 51 and owner reply targets to two. Remote reply and interaction counts remain one each; the tested remote interaction is active again. No migrations were added or run.
 
-The correction deployment preserved configuration, installed lock, frozen manifest and both version files, with scoped rollback copies under the existing test runtime. The existing VPS-wide backup service last reported success at 2026-09-26 06:35:01 UTC; backup payload contents were not independently reverified in this pass. No second backup system was introduced.
+The correction deployment preserved configuration, installed lock, frozen manifest and both version files, with scoped rollback copies under the existing test runtime. Server backups were not independently reverified in this pass. No second backup system was introduced.
 
 The frozen v0.8.1 manifest remains unchanged and is expected to report development source drift. Git-byte comparison supplies development deployment integrity. The pre-existing README public-release status inconsistency remains separately recorded and outside this pass.
 

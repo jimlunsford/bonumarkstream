@@ -114,11 +114,17 @@ function rt_request(string $base, string $path, array &$cookies, ?array $form = 
         $options['content'] = http_build_query($form);
     }
     $options['header'] = implode("\r\n", $headers);
-    $body = @file_get_contents($base . $path, false, stream_context_create(['http' => $options]));
-    if ($body === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => $options]));
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($body === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $path);
     }
-    return rt_response($http_response_header, $body, $cookies);
+    return rt_response($responseHeaders, $body, $cookies);
 }
 
 function rt_response(array $headerLines, string $body, array &$cookies): array
@@ -145,11 +151,17 @@ function rt_upload(string $base, array &$cookies, string $token, string $filenam
     }
     $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"import_file\"; filename=\"$filename\"\r\nContent-Type: application/zip\r\n\r\n$bytes\r\n--$boundary--\r\n";
     $headers = ['Content-Type: multipart/form-data; boundary=' . $boundary, 'Connection: close', 'Cookie: ' . implode('; ', array_map(static fn($key, $value) => "$key=$value", array_keys($cookies), $cookies))];
-    $result = @file_get_contents($base . '/admin/import.php', false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 120]]));
-    if ($result === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . '/admin/import.php', 'rb', false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 120]]));
+    $result = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($result === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('Import upload failed.');
     }
-    return rt_response($http_response_header, (string)$result, $cookies);
+    return rt_response($responseHeaders, (string)$result, $cookies);
 }
 
 function rt_token(string $html): string
@@ -210,7 +222,7 @@ function rt_image(string $path, int $width, int $height, string $type, array $rg
     $accent = imagecolorallocate($image, 255 - $rgb[0], 255 - $rgb[1], 255 - $rgb[2]);
     imagefilledellipse($image, intdiv($width, 2), intdiv($height, 2), intdiv($width, 3), intdiv($height, 3), $accent);
     $type === 'png' ? imagepng($image, $path) : imagejpeg($image, $path, 88);
-    imagedestroy($image);
+    unset($image);
 }
 function rt_upload_media(string $name, string $bytesPath, string $alt, string $caption, int $owner): array
 {

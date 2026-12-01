@@ -336,17 +336,19 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             $source .= ' #' . $id;
         }
 
+        $dates = bms_import_date_fields(bms_import_utc_instant($dateRaw), $dateRaw);
         $item = bms_import_make_item([
             'title' => $title,
             'slug' => $slug,
             'body' => $body,
-            'date' => bms_import_normalize_date($dateRaw),
-            'created_at' => bms_import_normalize_datetime($dateRaw),
+            'date' => $dates['date'],
+            'created_at' => $dates['created_at'],
             'description' => $this->descriptionFromText($text),
             'status' => 'published',
             'source' => $source,
             'featured_media' => '',
             'tags' => $hashtags,
+            'meta' => ['published_at' => $dates['published_at']],
         ]);
 
         foreach ($warnings as $warning) {

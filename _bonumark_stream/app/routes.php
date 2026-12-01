@@ -471,6 +471,21 @@ function bms_handle_comments_route(): void
 }
 
 
+/**
+ * Lets browsers and shared caches keep a response that is the same for every
+ * visitor, such as a feed, for $seconds. A request that started a session
+ * never qualifies: a response tied to a session must not be stored.
+ */
+function bms_send_public_cache_headers(int $seconds = 300): void
+{
+    if (headers_sent() || session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
+    header('Cache-Control: public, max-age=' . $seconds);
+    // With its own Expires, Apache's mod_expires leaves the response alone.
+    header('Expires: ' . gmdate('D, d M Y H:i:s', time() + $seconds) . ' GMT');
+}
+
 function bms_handle_feed_route(string $feedType = 'root'): void
 {
     if (!bms_is_installed()) {
@@ -479,6 +494,7 @@ function bms_handle_feed_route(string $feedType = 'root'): void
     bms_run_public_scheduled_posts_check('feed');
     require_once __DIR__ . '/renderer.php';
     header('Content-Type: application/rss+xml; charset=UTF-8');
+    bms_send_public_cache_headers();
     echo bms_render_rss_feed(bms_list_content_records('published'), $feedType === 'stream' ? 'stream' : 'root');
 }
 
@@ -495,6 +511,7 @@ function bms_handle_sitemap_route(): void
         return;
     }
     header('Content-Type: application/xml; charset=UTF-8');
+    bms_send_public_cache_headers();
     echo bms_render_xml_sitemap();
 }
 
@@ -504,6 +521,7 @@ function bms_handle_sitemap_xsl_route(): void
         bms_redirect(bms_url_path('install.php'));
     }
     header('Content-Type: text/xsl; charset=UTF-8');
+    bms_send_public_cache_headers();
     echo bms_render_sitemap_xsl();
 }
 
@@ -514,6 +532,7 @@ function bms_handle_robots_route(): void
     }
     bms_run_public_scheduled_posts_check('robots');
     header('Content-Type: text/plain; charset=UTF-8');
+    bms_send_public_cache_headers();
     echo bms_render_robots_txt();
 }
 

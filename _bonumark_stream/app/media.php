@@ -152,7 +152,7 @@ function bms_media_validate_upload(array $file): array
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
         if ($finfo) {
             $mime = (string)finfo_file($finfo, $tmp);
-            finfo_close($finfo);
+            unset($finfo);
         }
     }
 
@@ -324,7 +324,7 @@ function bms_media_apply_gd_orientation(GdImage $image, int $orientation): GdIma
     }
 
     if ($oriented instanceof GdImage) {
-        imagedestroy($image);
+        unset($image);
         return $oriented;
     }
 
@@ -350,13 +350,13 @@ function bms_media_privacy_clean_with_gd(string $source, string $destination, st
     $width = imagesx($image);
     $height = imagesy($image);
     if ($width < 1 || $height < 1) {
-        imagedestroy($image);
+        unset($image);
         return false;
     }
 
     $target = imagecreatetruecolor($width, $height);
     if (!$target) {
-        imagedestroy($image);
+        unset($image);
         return false;
     }
 
@@ -371,8 +371,8 @@ function bms_media_privacy_clean_with_gd(string $source, string $destination, st
 
     imagecopy($target, $image, 0, 0, 0, 0, $width, $height);
     $saved = (bool)@$capability['save']($target, $destination, (int)$capability['quality']);
-    imagedestroy($target);
-    imagedestroy($image);
+    unset($target);
+    unset($image);
 
     return $saved && is_file($destination) && filesize($destination) > 0;
 }
@@ -1219,9 +1219,9 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
                 }
                 imagecopyresampled($target, $source, 0, 0, 0, 0, $targetWidth, $targetHeight, $sourceWidth, $sourceHeight);
                 $saved = (bool)@$capability['save']($target, $generatedFile, (int)$capability['quality']);
-                imagedestroy($target);
+                unset($target);
             }
-            imagedestroy($source);
+            unset($source);
         }
     }
 

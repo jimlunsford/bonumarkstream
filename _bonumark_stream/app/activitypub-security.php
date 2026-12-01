@@ -222,7 +222,7 @@ function bms_activitypub_curl_transport(array $target, array $request): array
     $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
     $primaryIp = (string)curl_getinfo($curl, CURLINFO_PRIMARY_IP);
     $error = curl_error($curl);
-    curl_close($curl);
+    unset($curl);
     if ($ok === false) {
         throw new BmsActivityPubSecurityException('The remote request failed within the transport limits.' . ($error !== '' ? ' ' . $error : ''), 502);
     }

@@ -1,0 +1,396 @@
+<?php
+/**
+ * Importer regression test (Work 51).
+ *
+ * Every file goes through the real Admin → Import screens of disposable
+ * installs over loopback HTTP: upload, preview, confirm.
+ *
+ * Publication dates. With "Preserve imported dates", every importer stores
+ * the item's own publication time, in UTC, as the post's publication time:
+ * Generic JSON (an offset, a Unix timestamp, and a time without an offset),
+ * WordPress (post_date_gmt, not the WordPress site's post_date), a Twitter/X
+ * archive, a Bluesky CAR, and Markdown (a Bonumark published_at, a creation
+ * time, a date alone). The sources sit in other timezones than the two
+ * target sites, Asia/Tokyo and America/Los_Angeles: a time that names its
+ * offset reads the same on both, and a time without one is read on the target
+ * site's clock. A WordPress draft that was never published gets no
+ * publication time, and an import without "Preserve imported dates" keeps the
+ * time of the import.
+ *
+ * Slugs. Posts the source gives no slug for get one made from their title,
+ * and the import keeps them apart: three posts with the same title, and
+ * posts whose titles have no Latin letters, all import with "Skip duplicate
+ * slugs", the default. A title with no Latin letter or digit gives a slug
+ * named for the post's date, not one generic slug they would all share.
+ *
+ * Password-protected WordPress posts. WordPress shows such a post only to
+ * readers who enter its password, and Bonumark has no post passwords. The
+ * preview says how many there are and why they import as drafts, and they do,
+ * even when the owner chooses "Import as published"; the public site never
+ * shows them. Posts without a password publish as chosen.
+ *
+ * WordPress post status. WordPress shows everyone only a published post. An
+ * export with one published, private, draft, pending, and scheduled post is
+ * imported once with "Publish immediately" and once with "Use detected
+ * status". The preview counts the four that are not public and says why they
+ * import as drafts, and they do: only the published post is public, and a
+ * signed-out request for each of the others gets no post.
+ *
+ * Import preview warnings. The preview shows the importer's warnings in the
+ * Admin's warning notice, which the Admin stylesheet draws, with each
+ * warning, such as the password and status warnings, in its own paragraph.
+ *
+ * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
+ * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
+ * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
+ * random bms_t* tables are created and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_IMPORTERS_TEST_SOURCE') ?: dirname(__DIR__);
+
+/** Upload a file to Admin → Import and return the preview page. */
+function importers_preview(string $site, array &$cookies, string $filename, string $type, string $bytes): array
+{
+    $page = bts_request($site, '/admin/import.php', $cookies);
+    $upload = bts_request($site, '/admin/import.php', $cookies, ['csrf_token' => bts_token($page['body']), 'import_action' => 'preview'], ['files' => ['import_file' => [$filename, $type, $bytes]], 'timeout' => 120]);
+    if (!in_array($upload['status'], [200, 302], true)) {
+        throw new RuntimeException('The preview upload of ' . $filename . ' answered HTTP ' . $upload['status'] . '.');
+    }
+    // The preview is kept with the session, so the Import screen shows it.
+    return bts_request($site, '/admin/import.php', $cookies);
+}
+
+/** Confirm the staged preview with the given options and return the response. */
+function importers_confirm(string $site, array &$cookies, array $preview, array $options): array
+{
+    if (preg_match('/name="preview_token"\s+value="([^"]+)"/', $preview['body'], $match) !== 1) {
+        preg_match('/<div class="flash[^"]*"[^>]*>(.*?)<\/div>\s*<\/div>/s', $preview['body'], $flash);
+        throw new RuntimeException('The import preview has no confirmation form: ' . trim(strip_tags($flash[1] ?? '')));
+    }
+    return bts_request($site, '/admin/import.php', $cookies, [
+        'csrf_token' => bts_token($preview['body']),
+        'import_action' => 'import',
+        'preview_token' => html_entity_decode($match[1], ENT_QUOTES, 'UTF-8'),
+    ] + $options + ['target_status' => 'original', 'duplicate_policy' => 'rename', 'media_policy' => 'remote', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0'], ['timeout' => 120]);
+}
+
+/** Import one file through Admin → Import. */
+function importers_import(string $site, array &$cookies, string $filename, string $type, string $bytes, array $options = []): array
+{
+    $result = importers_confirm($site, $cookies, importers_preview($site, $cookies, $filename, $type, $bytes), $options);
+    if ($result['status'] !== 302) {
+        throw new RuntimeException('Importing ' . $filename . ' answered HTTP ' . $result['status'] . '.');
+    }
+    return $result;
+}
+
+/**
+ * The posts with these slugs or titles as the site reads them: status, stored
+ * date, and the publication instant in UTC ('' when it has none).
+ *
+ * @return array<string,array{status:string,date:string,published:string}>
+ */
+function importers_posts(string $site, array $keys): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/portability.php';
+        $found = [];
+        $stmt = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE slug = ? OR title = ? ORDER BY id ASC LIMIT 1');
+        foreach ($arguments['keys'] as $key) {
+            $stmt->execute([$key, $key]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (is_array($row)) {
+                $instant = bms_portability_published_instant($row);
+                $found[$key] = ['status' => (string)$row['status'], 'date' => (string)$row['date_published'], 'published' => $instant === '' ? '' : str_replace(['T', 'Z'], [' ', ''], $instant)];
+            }
+        }
+        bts_out($found);
+        PHP, ['keys' => $keys]);
+}
+
+function importers_cbor(mixed $value): string
+{
+    $length = static fn(int $major, int $n): string => $n < 24 ? chr(($major << 5) | $n) : ($n < 256 ? chr(($major << 5) | 24) . chr($n) : chr(($major << 5) | 25) . pack('n', $n));
+    if (is_int($value)) {
+        return $length(0, $value);
+    }
+    if (is_string($value)) {
+        return $length(3, strlen($value)) . $value;
+    }
+    $out = $length(5, count($value));
+    foreach ($value as $key => $item) {
+        $out .= importers_cbor((string)$key) . importers_cbor($item);
+    }
+    return $out;
+}
+
+function importers_varint(int $value): string
+{
+    $out = '';
+    do {
+        $out .= chr(($value & 127) | ($value > 127 ? 128 : 0));
+        $value >>= 7;
+    } while ($value);
+    return $out;
+}
+
+/** A Bluesky repository CAR holding one app.bsky.feed.post record per [text, createdAt]. */
+function importers_car(array $posts): string
+{
+    $header = importers_cbor(['version' => 1]);
+    $out = importers_varint(strlen($header)) . $header;
+    foreach ($posts as [$text, $createdAt]) {
+        $data = importers_cbor(['$type' => 'app.bsky.feed.post', 'text' => $text, 'createdAt' => $createdAt]);
+        $block = "\x01\x71\x12\x20" . hash('sha256', $data, true) . $data;
+        $out .= importers_varint(strlen($block)) . $block;
+    }
+    return $out;
+}
+
+/** A Twitter/X archive ZIP with one data/tweets.js file. */
+function importers_twitter_zip(array $tweets): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'bms-tweets-');
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::OVERWRITE);
+    $zip->addFromString('data/tweets.js', 'window.YTD.tweets.part0 = ' . json_encode(array_map(static fn(array $tweet): array => ['tweet' => $tweet], $tweets), JSON_UNESCAPED_SLASHES) . ';');
+    $zip->close();
+    $bytes = (string)file_get_contents($path);
+    unlink($path);
+    return $bytes;
+}
+
+/** A WordPress WXR export of the given posts. */
+function importers_wxr(array $posts): string
+{
+    $items = '';
+    foreach ($posts as $post) {
+        $items .= "<item>\n<title>{$post['title']}</title>\n<pubDate>{$post['pubDate']}</pubDate>\n<dc:creator><![CDATA[writer]]></dc:creator>\n"
+            . "<content:encoded><![CDATA[<p>{$post['body']}</p>]]></content:encoded>\n<excerpt:encoded><![CDATA[]]></excerpt:encoded>\n"
+            . "<wp:post_id>{$post['id']}</wp:post_id>\n<wp:post_date><![CDATA[{$post['post_date']}]]></wp:post_date>\n<wp:post_date_gmt><![CDATA[{$post['post_date_gmt']}]]></wp:post_date_gmt>\n"
+            . "<wp:post_name><![CDATA[{$post['slug']}]]></wp:post_name>\n<wp:status><![CDATA[{$post['status']}]]></wp:status>\n<wp:post_type><![CDATA[post]]></wp:post_type>\n"
+            . "<wp:post_password><![CDATA[" . ($post['password'] ?? '') . "]]></wp:post_password>\n</item>\n";
+    }
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<rss version=\"2.0\" xmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:wp=\"http://wordpress.org/export/1.2/\">\n<channel>\n<title>Fixture blog</title>\n<wp:wxr_version>1.2</wp:wxr_version>\n{$items}</channel>\n</rss>\n";
+}
+
+/** Import one fixture of every format into a fresh site in $timezone and return what it stored. */
+function importers_import_dates(string $source, string $timezone): array
+{
+    $site = bts_site_start(['source' => $source, 'timezone' => $timezone]);
+    $owner = bts_login($site);
+
+    importers_import($site, $owner, 'posts.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON with an offset', 'slug' => 'json-offset', 'body' => 'From a JSON export.', 'date' => '2024-03-10T08:30:00-05:00', 'status' => 'published'],
+        ['title' => 'JSON with a Unix timestamp', 'slug' => 'json-timestamp', 'body' => 'Unix time.', 'timestamp' => 1700000000, 'status' => 'published'],
+        ['title' => 'JSON without an offset', 'slug' => 'json-local', 'body' => 'No offset.', 'date' => '2024-02-10 08:30:00', 'status' => 'published'],
+    ]]));
+    importers_import($site, $owner, 'wordpress.xml', 'text/xml', importers_wxr([
+        // Written at 22:00 in Los Angeles (UTC-8), which is 06:00 the next day in UTC.
+        ['id' => 11, 'title' => 'WordPress published', 'slug' => 'wordpress-published', 'body' => 'Written in Los Angeles.', 'pubDate' => 'Mon, 11 Mar 2024 06:00:00 +0000', 'post_date' => '2024-03-10 22:00:00', 'post_date_gmt' => '2024-03-11 06:00:00', 'status' => 'publish'],
+        ['id' => 12, 'title' => 'WordPress draft', 'slug' => 'wordpress-draft', 'body' => 'Never published.', 'pubDate' => 'Thu, 01 Jan 1970 00:00:00 +0000', 'post_date' => '2024-04-01 09:00:00', 'post_date_gmt' => '0000-00-00 00:00:00', 'status' => 'draft'],
+    ]));
+    importers_import($site, $owner, 'twitter-archive.zip', 'application/zip', importers_twitter_zip([
+        ['id_str' => '1050118621198921728', 'created_at' => 'Wed Oct 10 20:19:24 +0000 2018', 'full_text' => 'Hello from the Twitter archive.'],
+    ]));
+    importers_import($site, $owner, 'repo.car', 'application/vnd.ipld.car', importers_car([
+        ['Bluesky in UTC.', '2024-01-01T12:00:00.000Z'],
+        ['Bluesky with an offset.', '2024-01-02T09:15:30.123+02:00'],
+    ]));
+    importers_import($site, $owner, 'dated.md', 'text/markdown', "---\ntitle: Markdown dated\nslug: markdown-dated\nstatus: published\ndate: 2024-06-01\n---\n\nA date alone.\n");
+    importers_import($site, $owner, 'instant.md', 'text/markdown', "---\ntitle: Markdown instant\nslug: markdown-instant\nstatus: published\ndate: 2024-06-02\nstream_created_at: \"2024-06-02 09:00:00\"\npublished_at: \"2024-06-02T15:30:00Z\"\n---\n\nA Bonumark publication instant.\n");
+    importers_import($site, $owner, 'created.md', 'text/markdown', "---\ntitle: Markdown created\nslug: markdown-created\nstatus: published\ndate: 2024-06-03\nstream_created_at: \"2024-06-03 10:00:00\"\n---\n\nA creation time without an offset.\n");
+    $before = gmdate('Y-m-d H:i:s', time() - 5);
+    importers_import($site, $owner, 'undated-choice.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON without preserved dates', 'slug' => 'json-not-preserved', 'body' => 'Dates not preserved.', 'date' => '2020-05-05T05:05:05Z', 'status' => 'published'],
+    ]]), ['preserve_dates' => '0']);
+    $after = gmdate('Y-m-d H:i:s', time() + 5);
+
+    $posts = importers_posts($site, ['json-offset', 'json-timestamp', 'json-local', 'wordpress-published', 'wordpress-draft', 'twitter-x-1050118621198921728', 'Bluesky in UTC.', 'Bluesky with an offset.', 'markdown-dated', 'markdown-instant', 'markdown-created', 'json-not-preserved']);
+    bts_site_stop($site);
+    return ['posts' => $posts, 'window' => [$before, $after]];
+}
+
+bts_section('Publication dates', static function () use ($source): void {
+    $expected = [
+        // key => [label, UTC instant on a site in Asia/Tokyo, on a site in America/Los_Angeles]
+        'json-offset' => ['Generic JSON with an offset', '2024-03-10 13:30:00', '2024-03-10 13:30:00'],
+        'json-timestamp' => ['Generic JSON with a Unix timestamp', '2023-11-14 22:13:20', '2023-11-14 22:13:20'],
+        'json-local' => ['Generic JSON without an offset, read on the site clock', '2024-02-09 23:30:00', '2024-02-10 16:30:00'],
+        'wordpress-published' => ['WordPress, from post_date_gmt', '2024-03-11 06:00:00', '2024-03-11 06:00:00'],
+        'twitter-x-1050118621198921728' => ['Twitter/X archive', '2018-10-10 20:19:24', '2018-10-10 20:19:24'],
+        'Bluesky in UTC.' => ['Bluesky CAR in UTC', '2024-01-01 12:00:00', '2024-01-01 12:00:00'],
+        'Bluesky with an offset.' => ['Bluesky CAR with an offset', '2024-01-02 07:15:30', '2024-01-02 07:15:30'],
+        'markdown-dated' => ['Markdown with a date alone, read at midnight on the site clock', '2024-05-31 15:00:00', '2024-06-01 07:00:00'],
+        'markdown-instant' => ['Markdown with a Bonumark published_at', '2024-06-02 15:30:00', '2024-06-02 15:30:00'],
+        'markdown-created' => ['Markdown with a creation time, read on the site clock', '2024-06-03 01:00:00', '2024-06-03 17:00:00'],
+    ];
+    foreach (['Asia/Tokyo' => 1, 'America/Los_Angeles' => 2] as $timezone => $column) {
+        $result = importers_import_dates($source, $timezone);
+        $posts = $result['posts'];
+        foreach ($expected as $key => $values) {
+            $stored = $posts[$key]['published'] ?? '(no post)';
+            bts_check(($posts[$key]['status'] ?? '') === 'published' && $stored === $values[$column], $timezone . ' site: ' . $values[0] . ' is published at ' . $values[$column] . ' UTC (stored ' . $stored . ')');
+        }
+        $wordpressDate = $timezone === 'Asia/Tokyo' ? '2024-03-11' : '2024-03-10';
+        bts_check(($posts['wordpress-published']['date'] ?? '') === $wordpressDate, $timezone . ' site: the WordPress post is dated ' . $wordpressDate . ' on the site clock (stored ' . ($posts['wordpress-published']['date'] ?? '(no post)') . ')');
+        bts_check(($posts['wordpress-draft']['status'] ?? '') === 'draft' && ($posts['wordpress-draft']['published'] ?? 'x') === '', $timezone . ' site: a WordPress draft that was never published has no publication time (stored ' . ($posts['wordpress-draft']['published'] ?? '(no post)') . ')');
+        $notPreserved = $posts['json-not-preserved']['published'] ?? '';
+        bts_check($notPreserved >= $result['window'][0] && $notPreserved <= $result['window'][1], $timezone . ' site: without "Preserve imported dates" the post is published at the time of the import (stored ' . ($notPreserved ?: '(none)') . ')');
+    }
+});
+
+bts_section('Slugs', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $records = [
+        ['title' => 'Good morning', 'body' => 'First morning.', 'date' => '2024-03-01T07:00:00Z', 'status' => 'published'],
+        ['title' => 'Good morning', 'body' => 'Second morning.', 'date' => '2024-03-02T07:00:00Z', 'status' => 'published'],
+        ['title' => 'Good morning', 'body' => 'Third morning.', 'date' => '2024-03-03T07:00:00Z', 'status' => 'published'],
+        ['title' => '日本語のタイトル', 'body' => '本文です。', 'date' => '2024-03-10T09:00:00Z', 'status' => 'published'],
+        ['title' => 'Привет, мир', 'body' => 'Текст.', 'date' => '2024-03-10T18:00:00Z', 'status' => 'published'],
+        ['title' => '🎉🎉', 'body' => '🎂', 'date' => '2024-03-11T09:00:00Z', 'status' => 'published'],
+    ];
+    $response = importers_import($site, $owner, 'same-titles.json', 'application/json', (string)json_encode(['posts' => $records], JSON_UNESCAPED_UNICODE), ['duplicate_policy' => 'skip']);
+    $rows = bts_pdo()->query('SELECT slug, title, content_body FROM `' . bts_site($site)['prefix'] . "posts` WHERE post_type = 'stream' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $slugs = array_column($rows, 'slug');
+    bts_check(count($rows) === 6, 'All six posts import with "Skip duplicate slugs" (' . count($rows) . ' imported: ' . implode(', ', $slugs) . ')');
+    bts_check(count(array_unique($slugs)) === count($slugs), 'Every imported post has its own slug');
+    $morning = array_values(array_filter($rows, static fn(array $row): bool => $row['title'] === 'Good morning'));
+    bts_check(array_column($morning, 'slug') === ['good-morning', 'good-morning-2', 'good-morning-3'], 'Three posts titled "Good morning" become good-morning, good-morning-2, and good-morning-3 (' . implode(', ', array_column($morning, 'slug')) . ')');
+    $bySlug = array_column($rows, 'title', 'slug');
+    bts_check(($bySlug['post-2024-03-10'] ?? '') === '日本語のタイトル' && ($bySlug['post-2024-03-10-2'] ?? '') === 'Привет, мир' && ($bySlug['post-2024-03-11'] ?? '') === '🎉🎉',
+        'Titles with no Latin letters get slugs named for their dates: post-2024-03-10, post-2024-03-10-2, post-2024-03-11');
+    bts_check(!in_array('stream-post', $slugs, true), 'No imported post gets the generic slug stream-post');
+
+    // The slug made for a date stays put when the owner later saves the post.
+    $editor = bts_request($site, '/admin/edit.php?type=published&file=post-2024-03-10.md', $owner);
+    $fields = bts_form_fields($editor['body'], 'name="body_markdown"');
+    $fields['stream_submit_action'] = 'save';
+    bts_request($site, '/admin/edit.php?type=published&file=post-2024-03-10.md', $owner, $fields);
+    $kept = bts_row($site, 'posts', 'title = ?', ['日本語のタイトル']);
+    bts_check(($kept['slug'] ?? '') === 'post-2024-03-10', 'Saving that post in the editor keeps its slug (' . ($kept['slug'] ?? '(no post)') . ')');
+    bts_site_stop($site);
+});
+
+bts_section('Password-protected WordPress posts', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $export = importers_wxr([
+        ['id' => 21, 'title' => 'Open letter', 'slug' => 'open-letter', 'body' => 'Everyone may read this.', 'pubDate' => 'Fri, 01 Mar 2024 10:00:00 +0000', 'post_date' => '2024-03-01 10:00:00', 'post_date_gmt' => '2024-03-01 10:00:00', 'status' => 'publish'],
+        ['id' => 22, 'title' => 'Family news', 'slug' => 'family-news', 'body' => 'Only for the family.', 'pubDate' => 'Sat, 02 Mar 2024 10:00:00 +0000', 'post_date' => '2024-03-02 10:00:00', 'post_date_gmt' => '2024-03-02 10:00:00', 'status' => 'publish', 'password' => 'hunter2'],
+        ['id' => 23, 'title' => 'Draft with a password', 'slug' => 'draft-with-a-password', 'body' => 'Not finished.', 'pubDate' => 'Sun, 03 Mar 2024 10:00:00 +0000', 'post_date' => '2024-03-03 10:00:00', 'post_date_gmt' => '0000-00-00 00:00:00', 'status' => 'draft', 'password' => 'secret'],
+    ]);
+    $preview = importers_preview($site, $owner, 'protected.xml', 'text/xml', $export);
+    $text = html_entity_decode(strip_tags($preview['body']), ENT_QUOTES, 'UTF-8');
+    bts_check(str_contains($text, '2 WordPress post(s) have a password') && str_contains($text, 'Bonumark Stream has no post passwords') && str_contains($text, 'import as drafts'),
+        'The preview says that 2 posts have a password and import as drafts, and why');
+    $result = importers_confirm($site, $owner, $preview, ['target_status' => 'published', 'duplicate_policy' => 'skip']);
+    bts_check($result['status'] === 302, 'Admin Import accepts the export with "Import as published"');
+    $open = bts_row($site, 'posts', 'slug = ?', ['open-letter']);
+    $family = bts_row($site, 'posts', 'slug = ?', ['family-news']);
+    $draft = bts_row($site, 'posts', 'slug = ?', ['draft-with-a-password']);
+    bts_check(($open['status'] ?? '') === 'published', 'A post without a password is published as chosen (' . ($open['status'] ?? 'missing') . ')');
+    bts_check(($family['status'] ?? '') === 'draft' && ($draft['status'] ?? '') === 'draft', 'Both posts with a password are drafts despite "Import as published" (' . ($family['status'] ?? 'missing') . ', ' . ($draft['status'] ?? 'missing') . ')');
+    $visitor = [];
+    $home = bts_request($site, '/', $visitor);
+    $permalink = bts_request($site, '/stream/family-news/', $visitor);
+    $feed = bts_request($site, '/feed.xml', $visitor);
+    bts_check($home['status'] === 200 && str_contains($home['body'], 'Everyone may read this.') && !str_contains($home['body'], 'Only for the family'),
+        'The public Stream shows the open post and not the password-protected one');
+    bts_check($permalink['status'] === 404 && !str_contains($feed['body'], 'Only for the family'), 'The password-protected post has no public page (HTTP ' . $permalink['status'] . ') and is not in the feed');
+    bts_site_stop($site);
+});
+
+bts_section('WordPress post status', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    // One post of each status WordPress gives a post, none with a password:
+    // [post_date_gmt, label]. Drafts and pending posts have no GMT date.
+    $statuses = [
+        'publish' => ['2024-04-01 10:00:00', 'published'],
+        'private' => ['2024-04-02 10:00:00', 'private'],
+        'draft' => ['0000-00-00 00:00:00', 'draft'],
+        'pending' => ['0000-00-00 00:00:00', 'pending'],
+        'future' => ['2031-04-05 10:00:00', 'scheduled'],
+    ];
+    $runs = ['a' => ['published', 'Publish immediately'], 'b' => ['original', 'Use detected status']];
+    $id = 30;
+    foreach ($runs as $run => [$target, $choice]) {
+        $posts = [];
+        foreach ($statuses as $status => [$gmt, $label]) {
+            $id++;
+            $date = $gmt === '0000-00-00 00:00:00' ? '2024-04-03 10:00:00' : $gmt;
+            $posts[] = ['id' => $id, 'title' => 'Status ' . $status . ' ' . $run, 'slug' => 'status-' . $status . '-' . $run, 'body' => 'The ' . $label . ' post of run ' . $run . '.',
+                'pubDate' => gmdate('D, d M Y H:i:s', (int)strtotime($date . ' UTC')) . ' +0000', 'post_date' => $date, 'post_date_gmt' => $gmt, 'status' => $status];
+        }
+        $preview = importers_preview($site, $owner, 'statuses-' . $run . '.xml', 'text/xml', importers_wxr($posts));
+        $text = preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($preview['body']), ENT_QUOTES, 'UTF-8')) ?? '';
+        bts_check(str_contains($text, '4 WordPress post(s) are not public in WordPress (1 private, 1 draft, 1 pending review, 1 scheduled), so they import as drafts, whatever status you choose below'),
+            'The preview counts the private, draft, pending, and scheduled posts and says why they import as drafts (' . $choice . ')');
+        $result = importers_confirm($site, $owner, $preview, ['target_status' => $target, 'duplicate_policy' => 'skip']);
+        bts_check($result['status'] === 302, 'Admin Import accepts the export with "' . $choice . '"');
+        if ($target === 'published') {
+            $landing = bts_request($site, '/admin/import.php', $owner);
+            $flash = preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($landing['body']), ENT_QUOTES, 'UTF-8')) ?? '';
+            bts_check(str_contains($flash, '4 item(s) that were not public in their source'), 'After the import, the notice says 4 posts became drafts because they were not public');
+        }
+
+        $stored = [];
+        foreach (array_keys($statuses) as $status) {
+            $stored[$status] = (string)(bts_row($site, 'posts', 'slug = ?', ['status-' . $status . '-' . $run])['status'] ?? 'missing');
+        }
+        $expected = ['publish' => 'published', 'private' => 'draft', 'draft' => 'draft', 'pending' => 'draft', 'future' => 'draft'];
+        bts_check($stored === $expected, 'With "' . $choice . '", only the published WordPress post is published; the others are drafts (' . implode(', ', array_map(static fn($k, $v) => $k . ': ' . $v, array_keys($stored), $stored)) . ')');
+
+        // A signed-out visitor.
+        $visitor = [];
+        $public = bts_request($site, '/stream/status-publish-' . $run . '/', $visitor);
+        bts_check($public['status'] === 200 && str_contains($public['body'], 'The published post of run ' . $run . '.'), 'Signed out, the published post has its public page (HTTP ' . $public['status'] . ', "' . $choice . '")');
+        $home = bts_request($site, '/', $visitor)['body'] . bts_request($site, '/stream/', $visitor)['body'] . bts_request($site, '/feed.xml', $visitor)['body'];
+        $shown = [];
+        foreach (['private', 'draft', 'pending', 'future'] as $status) {
+            $label = $statuses[$status][1];
+            $page = bts_request($site, '/stream/status-' . $status . '-' . $run . '/', $visitor);
+            if ($page['status'] !== 404 || str_contains($page['body'], 'The ' . $label . ' post of run ' . $run . '.') || str_contains($home, 'The ' . $label . ' post of run ' . $run . '.')) {
+                $shown[] = $status . ' (HTTP ' . $page['status'] . ')';
+            }
+        }
+        bts_check($shown === [], 'Signed out, a request for each private, draft, pending, or scheduled post gets no post, and none is listed or in the feed ("' . $choice . '")' . ($shown === [] ? '' : ': ' . implode(', ', $shown)));
+    }
+    bts_site_stop($site);
+});
+
+bts_section('Import preview warnings', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $preview = importers_preview($site, $owner, 'warnings.xml', 'text/xml', importers_wxr([
+        ['id' => 51, 'title' => 'Open post', 'slug' => 'open-post', 'body' => 'Open.', 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish'],
+        ['id' => 52, 'title' => 'Members post', 'slug' => 'members-post', 'body' => 'Members.', 'pubDate' => 'Tue, 02 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-02 10:00:00', 'post_date_gmt' => '2024-04-02 10:00:00', 'status' => 'publish', 'password' => 'secret'],
+        ['id' => 53, 'title' => 'Private post', 'slug' => 'private-post', 'body' => 'Private.', 'pubDate' => 'Wed, 03 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-03 10:00:00', 'post_date_gmt' => '2024-04-03 10:00:00', 'status' => 'private'],
+    ]));
+    // The Admin stylesheet draws a flash notice, not a bare notice: the box
+    // must be one, with each warning in its own paragraph.
+    $found = preg_match('#<div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong>((?:<p>[^<]*</p>)+)</div></div></div>#', $preview['body'], $box) === 1;
+    preg_match_all('#<p>([^<]*)</p>#', (string)($box[1] ?? ''), $paragraphs);
+    $messages = array_map(static fn(string $p): string => html_entity_decode($p, ENT_QUOTES, 'UTF-8'), $paragraphs[1]);
+    $password = array_values(array_filter($messages, static fn(string $m): bool => str_starts_with($m, '1 WordPress post(s) have a password.')));
+    $status = array_values(array_filter($messages, static fn(string $m): bool => str_starts_with($m, '1 WordPress post(s) are not public in WordPress (1 private)')));
+    bts_check($found, 'The preview shows its warnings in the Admin warning notice');
+    bts_check(count($messages) >= 3 && count($password) === 1 && count($status) === 1, 'Each warning has its own paragraph, the password and status warnings included (' . count($messages) . ' paragraphs)');
+    $css = (string)@file_get_contents(bts_site($site)['root'] . '/assets/admin-shell.css');
+    bts_check(preg_match('#body\.bonumark-admin \.flash\.notice\.warning\s*\{[^}]*border-left-color:\s*var\(--admin-warning\)#', $css) === 1 && preg_match('#body\.bonumark-admin \.flash\.notice\s*\{[^}]*background:\s*var\(--admin-surface-2\)#', $css) === 1,
+        'The Admin stylesheet draws that notice with the --admin-* tokens');
+    bts_site_stop($site);
+});
+
+bts_finish('Importer test');

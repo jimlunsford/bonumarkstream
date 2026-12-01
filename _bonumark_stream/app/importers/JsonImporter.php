@@ -112,19 +112,21 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         if (trim($title) === '') {
             $title = 'Imported post ' . $index;
         }
+        $dates = bms_import_date_fields(bms_import_utc_instant($dateRaw), $dateRaw);
 
         return bms_import_make_item([
             'title' => $title,
             'slug' => $slug,
             'body' => $body,
-            'date' => bms_import_normalize_date($dateRaw),
-            'created_at' => bms_import_normalize_datetime($dateRaw),
+            'date' => $dates['date'],
+            'created_at' => $dates['created_at'],
             'description' => $description,
             'status' => bms_import_normalize_status($status),
             'source' => $sourceName . ' #' . $index,
             'featured_media' => $featuredMedia,
             'media_gallery' => $mediaGallery,
             'tags' => $tags,
+            'meta' => ['published_at' => $dates['published_at']],
         ]);
     }
 

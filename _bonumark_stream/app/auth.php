@@ -959,8 +959,36 @@ function bms_update_user_role_status(int $id, string $role, string $status): voi
         // A deactivated account keeps no live verification or email-change link.
         $emailVerifiedSql = ', verification_token_hash = NULL, verification_token_expires_at = NULL' . bms_users_pending_email_clear_sql();
     }
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET role = :role, status = :status' . $emailVerifiedSql . ', updated_at = NOW() WHERE id = :id');
-    $stmt->execute(['role' => $role, 'status' => $status, 'id' => $id]);
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET role = :role, status = :status' . $emailVerifiedSql . ', updated_at = NOW() WHERE id = :id');
+        $stmt->execute(['role' => $role, 'status' => $status, 'id' => $id]);
+        bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
+ * Sign an account out everywhere when its status changes: every session
+ * moves to a stale credential generation and every remembered device is
+ * forgotten. Sessions and devices signed in before an account was
+ * deactivated must not come back when it is activated again.
+ */
+function bms_end_user_sessions_on_status_change(int $userId, string $previousStatus, string $newStatus): void
+{
+    if (bms_normalize_user_status($previousStatus) === bms_normalize_user_status($newStatus)) {
+        return;
+    }
+    bms_bump_user_session_version($userId);
+    bms_revoke_user_remember_tokens($userId);
 }
 
 
@@ -1058,12 +1086,26 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
         $claimSql = ', email_normalized = :email_normalized' . bms_users_pending_email_clear_sql();
         $params['email_normalized'] = $email !== '' ? $email : null;
     }
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id');
+    $pdo = bms_db();
+    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id');
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $stmt->execute($params);
+        bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
     } catch (PDOException $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         if (bms_is_duplicate_email_claim_error($e)) {
             throw new RuntimeException(bms_email_in_use_message());
+        }
+        throw $e;
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
         }
         throw $e;
     }
@@ -1675,6 +1717,16 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
 function bms_logout(): void
 {
     bms_revoke_current_remember_token();
+    // An import preview, and the files it staged, belong to this session.
+    if (!empty($_SESSION['bms_import_preview'])) {
+        try {
+            require_once __DIR__ . '/importers.php';
+            bms_import_clear_preview();
+        } catch (Throwable $e) {
+            // Signing out never fails; the sweep removes what stays behind.
+            error_log('Bonumark Stream could not clear the import preview at sign-out: ' . $e->getMessage());
+        }
+    }
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $params = session_get_cookie_params();

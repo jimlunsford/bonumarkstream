@@ -50,13 +50,19 @@ function bms_settings_test_request(string $base, string $path, array &$cookies, 
         $options['content'] = http_build_query($form);
     }
     $options['header'] = implode("\r\n", $headers);
-    $body = file_get_contents($base . $path, false, stream_context_create(['http' => $options]));
-    if ($body === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => $options]));
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($body === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $path);
     }
-    preg_match('/\s(\d{3})\s/', $http_response_header[0], $status);
+    preg_match('/\s(\d{3})\s/', $responseHeaders[0], $status);
     $location = '';
-    foreach ($http_response_header as $header) {
+    foreach ($responseHeaders as $header) {
         if (preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i', $header, $match)) {
             $cookies[$match[1]] = $match[2];
         }
@@ -271,7 +277,10 @@ try {
     $post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a><script>unsafe()</script>','homepage_eyebrow'=>'Hello','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
     bms_settings_test_expect($setting('site_name')==='New identity'&&$setting('homepage_eyebrow')==='Hello'&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&!str_contains($setting('site_tagline'),'<script'),'Site identity persists text, credit and sanitization');
     $post('site-identity',['site_name'=>'New identity','favicon_action'=>'remove']);bms_settings_test_expect($setting('site_favicon_media_id')==='0'&&$setting('site_favicon_path')===''&&$setting('show_powered_by')==='0','Favicon removal and absent credit checkbox work');
-    $get('site-identity');$r=$post('site-identity',['site_name'=>'New identity','favicon_action'=>'select','site_favicon_media_id'=>0]);bms_settings_test_expect(str_contains($r['body'],'Could not save site identity.')&&!str_contains($r['body'],'Site identity saved.'),'Invalid favicon selection reports error, no false success');
+    $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refused save','favicon_action'=>'select','site_favicon_media_id'=>0]);bms_settings_test_expect(str_contains($r['body'],'Choose an image from the Media Library or select Keep current favicon.')&&!str_contains($r['body'],'Site identity saved.'),'Invalid favicon selection says why, no false success');
+    bms_settings_test_expect($setting('site_name')==='New identity','A refused favicon leaves the site name unsaved');
+    $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refused save','favicon_action'=>'select','site_favicon_media_id'=>999999]);bms_settings_test_expect(str_contains($r['body'],'The selected favicon image could not be found.')&&$setting('site_name')==='New identity','A missing favicon image is named and nothing is saved');
+    $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refused save','favicon_action'=>'upload']);bms_settings_test_expect(str_contains($r['body'],'Choose a favicon image to upload, or select Keep current favicon.')&&$setting('site_name')==='New identity','Upload without a file says why and nothing is saved');
     $post('theme-settings',['active_public_theme'=>'default','theme_settings'=>['accent'=>'forest','density'=>'compact','content_width'=>'wide','show_page_updated_date'=>1,'menu_label'=>'Explore']]);
     $html=$get('theme-settings')['body'];bms_settings_test_expect(str_contains($html,'value="forest" selected')&&str_contains($html,'value="compact" selected')&&str_contains($html,'value="Explore"'),'Theme settings save their public presentation values');
     $post('theme',['theme_action'=>'activate','slug'=>'default']);bms_settings_test_expect($setting('active_public_theme')==='default','Bundled public theme activation remains available');

@@ -53,44 +53,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $eyebrow = 'Own your short-form publishing';
     }
     try {
-        bms_set_setting('site_name', $siteName);
-        bms_set_setting('site_tagline', $tagline);
-        bms_set_setting('homepage_eyebrow', $eyebrow);
-        bms_set_setting('site_footer_text', $footer);
-        bms_set_setting('show_powered_by', $powered);
-
+        // The favicon is checked first, so a refused favicon leaves every
+        // setting as it was.
+        $faviconMedia = null;
         $faviconMessage = '';
         $uploadedFile = is_array($_FILES['site_favicon_file'] ?? null) ? $_FILES['site_favicon_file'] : [];
         if ($uploadedFile && bms_site_identity_uploaded_favicon_present($uploadedFile)) {
             bms_site_identity_validate_favicon_upload_name($uploadedFile);
-            $uploadedMedia = bms_media_upload($uploadedFile, 'Site favicon', 'Site favicon used for browser tabs, saved bookmarks, and installed app icons.', ['generate_derivatives' => false]);
-            bms_site_identity_store_favicon_media($uploadedMedia);
+            $faviconMedia = bms_media_upload($uploadedFile, 'Site favicon', 'Site favicon used for browser tabs, saved bookmarks, and installed app icons.', ['generate_derivatives' => false]);
             $faviconMessage = ' Favicon uploaded.';
-            $faviconView = bms_site_favicon_view_data();
-            if (!empty($faviconView['id']) && empty($faviconView['is_square'])) {
-                bms_flash('Favicon saved. For best browser and mobile results, use a square image.', 'info');
-            }
         } elseif ($faviconAction === 'upload') {
             throw new RuntimeException('Choose a favicon image to upload, or select Keep current favicon.');
         } elseif ($faviconAction === 'remove') {
-            bms_set_setting('site_favicon_media_id', '0');
-            bms_set_setting('site_favicon_path', '');
             $faviconMessage = ' Favicon removed.';
         } elseif ($faviconAction === 'select') {
             $selectedId = max(0, (int)($_POST['site_favicon_media_id'] ?? 0));
             if ($selectedId <= 0) {
                 throw new RuntimeException('Choose an image from the Media Library or select Keep current favicon.');
             }
-            $selectedMedia = bms_media_find($selectedId);
-            if (!is_array($selectedMedia)) {
+            $faviconMedia = bms_media_find($selectedId);
+            if (!is_array($faviconMedia)) {
                 throw new RuntimeException('The selected favicon image could not be found.');
             }
-            bms_site_identity_store_favicon_media($selectedMedia);
             $faviconMessage = ' Favicon selected.';
+        }
+        if ($faviconMedia !== null && (!function_exists('bms_site_favicon_is_image') || !bms_site_favicon_is_image($faviconMedia))) {
+            throw new RuntimeException('Choose an active image from the Media Library.');
+        }
+
+        bms_set_setting('site_name', $siteName);
+        bms_set_setting('site_tagline', $tagline);
+        bms_set_setting('homepage_eyebrow', $eyebrow);
+        bms_set_setting('site_footer_text', $footer);
+        bms_set_setting('show_powered_by', $powered);
+        if ($faviconMedia !== null) {
+            bms_site_identity_store_favicon_media($faviconMedia);
             $faviconView = bms_site_favicon_view_data();
             if (!empty($faviconView['id']) && empty($faviconView['is_square'])) {
                 bms_flash('Favicon saved. For best browser and mobile results, use a square image.', 'info');
             }
+        } elseif ($faviconAction === 'remove') {
+            bms_set_setting('site_favicon_media_id', '0');
+            bms_set_setting('site_favicon_path', '');
         }
 
         bms_flash('Site identity saved. Dynamic public routes and admin pages use the updated identity immediately.' . $faviconMessage, 'success');
@@ -98,7 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('site-identity', $e);
 
-        bms_flash('Could not save site identity. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Could not save site identity. Please try again.');
     }
 }
 

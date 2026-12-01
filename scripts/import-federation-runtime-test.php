@@ -128,11 +128,17 @@ function impfed_request(string $path, array &$cookies, ?array $form = null, int 
         $options['content'] = http_build_query($form);
     }
     $options['header'] = implode("\r\n", $headers);
-    $body = @file_get_contents($base . $path, false, stream_context_create(['http' => $options]));
-    if ($body === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => $options]));
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($body === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $path);
     }
-    return impfed_response($http_response_header, $body, $cookies);
+    return impfed_response($responseHeaders, $body, $cookies);
 }
 
 /** Upload one file to Admin → Import and return the preview page. */
@@ -147,11 +153,17 @@ function impfed_preview(array &$cookies, string $filename, string $contentType, 
     }
     $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"import_file\"; filename=\"$filename\"\r\nContent-Type: $contentType\r\n\r\n$bytes\r\n--$boundary--\r\n";
     $headers = ['Content-Type: multipart/form-data; boundary=' . $boundary, 'Connection: close', 'Cookie: ' . implode('; ', array_map(static fn($key, $value) => "$key=$value", array_keys($cookies), $cookies))];
-    $result = @file_get_contents($base . '/admin/import.php', false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 120]]));
-    if ($result === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . '/admin/import.php', 'rb', false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 120]]));
+    $result = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($result === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('Import upload failed: ' . $filename);
     }
-    impfed_response($http_response_header, (string)$result, $cookies);
+    impfed_response($responseHeaders, (string)$result, $cookies);
     return impfed_request('/admin/import.php', $cookies);
 }
 

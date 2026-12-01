@@ -507,6 +507,12 @@ body.bonumark-admin .upgrade-confirm-actions {
   justify-content: space-between;
 }
 
+/* The importer's warnings follow the preview heading, which ends with Clear
+   Preview when it wraps or stacks, so they keep the heading's gap. */
+body.bonumark-admin .import-preview-heading + .notice-stack {
+  margin-top: 14px;
+}
+
 body.bonumark-admin .import-options-card {
   background: var(--admin-surface-2);
   border: 1px solid var(--admin-border-strong);

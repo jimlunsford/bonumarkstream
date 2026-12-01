@@ -51,6 +51,17 @@ Details that matter when restoring:
 - **Repeating an import** with **Skip duplicate slugs** adds no duplicate posts or media.
 - **Older exports.** An export made before this change has no publication times, pin state, or media library details. Its published posts take their time from the saved creation time, and its media files are restored under their file names.
 
+## Dates from other formats
+
+With **Preserve imported dates when available**, Generic JSON, WordPress, Twitter/X, Bluesky, and Markdown imports keep each item's own publication time and store it in UTC:
+
+- **Generic JSON** reads the first of `date`, `date_published`, `published_at`, `created_at`, `post_date`, and `timestamp`. A Unix timestamp is read as one.
+- **WordPress** reads `post_date_gmt`, the moment in UTC, not `post_date`, which is the WordPress site's clock. A draft that was never published has no publication time.
+- **Twitter/X** and **Bluesky** read each post's creation time.
+- **Markdown** reads a Bonumark `published_at` when the file has one, otherwise its `stream_created_at`, otherwise its `date`.
+
+A time that names its offset, as most of these formats do, is the same moment on every site. A time that names none, such as a Markdown `date`, is read on this site's clock. The post is dated on this site's clock. Without **Preserve imported dates when available**, an imported post is published at the time of the import.
+
 ## Import folder
 
 For a file larger than a browser upload, such as a Full export of a large media library:

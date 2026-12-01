@@ -139,7 +139,7 @@ function bms_link_preview_fetch_html(string $url, int $limit = 262144): string
     $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
     $primaryIp = defined('CURLINFO_PRIMARY_IP') ? (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP) : '';
-    curl_close($ch);
+    unset($ch);
 
     if ($primaryIp !== '' && (!bms_link_preview_ip_is_public($primaryIp) || !in_array($primaryIp, $resolved, true))) {
         throw new RuntimeException('Preview request connected to an unsafe address.');

@@ -51,13 +51,19 @@ function bms_system_test_request(string $base, string $path, array &$cookies, ?a
         $options['content'] = http_build_query($form);
     }
     $options['header'] = implode("\r\n", $headers);
-    $body = file_get_contents($base . $path, false, stream_context_create(['http' => $options]));
-    if ($body === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => $options]));
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($body === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $path);
     }
-    preg_match('/\s(\d{3})\s/', $http_response_header[0], $status);
+    preg_match('/\s(\d{3})\s/', $responseHeaders[0], $status);
     $location = '';
-    foreach ($http_response_header as $header) {
+    foreach ($responseHeaders as $header) {
         if (preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i', $header, $match)) {
             $cookies[$match[1]] = $match[2];
         }
@@ -65,7 +71,7 @@ function bms_system_test_request(string $base, string $path, array &$cookies, ?a
             $location = trim(substr($header, 9));
         }
     }
-    return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $http_response_header];
+    return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $responseHeaders];
 }
 
 function bms_system_test_token(string $html): string
@@ -98,11 +104,17 @@ function bms_system_test_upload(string $base, string $path, array &$cookies, arr
     $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"$filename\"\r\nContent-Type: application/octet-stream\r\n\r\n$bytes\r\n--$boundary--\r\n";
     $headers = ['Content-Type: multipart/form-data; boundary=' . $boundary, 'Connection: close'];
     $headers[] = 'Cookie: ' . implode('; ', array_map(static fn($k, $v) => "$k=$v", array_keys($cookies), $cookies));
-    $result = file_get_contents($base . $path, false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 20]]));
-    preg_match('/\s(\d{3})\s/', $http_response_header[0], $match);
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => ['method' => 'POST', 'content' => $body, 'header' => implode("\r\n", $headers), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 20]]));
+    $result = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    preg_match('/\s(\d{3})\s/', $responseHeaders[0], $match);
     $location = '';
-    foreach ($http_response_header as $header) { if (stripos($header, 'Location:') === 0) { $location = trim(substr($header, 9)); } }
-    return ['status' => (int)$match[1], 'body' => (string)$result, 'location' => $location, 'headers' => $http_response_header];
+    foreach ($responseHeaders as $header) { if (stripos($header, 'Location:') === 0) { $location = trim(substr($header, 9)); } }
+    return ['status' => (int)$match[1], 'body' => (string)$result, 'location' => $location, 'headers' => $responseHeaders];
 }
 function bms_system_test_zip(array $entries): string
 {
@@ -456,7 +468,10 @@ FIXTURE;
     $package=bms_system_test_zip($packageEntries);
     $uploadUpgrade=static function(string $bytes, string $name='synthetic-release.zip') use ($base,&$owner,$token):array{return bms_system_test_upload($base,'/admin/upgrade.php',$owner,['csrf_token'=>$token],'upgrade_zip',$name,$bytes);};
     bms_system_test_expect(str_contains($get('upgrade')['body'],'Not uploaded'),'Upgrade initial state has no pending package');
-    $response=$uploadUpgrade('not a zip');bms_system_test_expect($response['status']===302 && str_contains($get('upgrade')['body'],'Upgrade check failed'),'Invalid package fails precheck');
+    $response=$uploadUpgrade('not a zip');bms_system_test_expect($response['status']===302 && str_contains($get('upgrade')['body'],'Could not open the uploaded ZIP package.'),'Invalid package fails precheck and says why');
+    $olderEntries=['_bonumark_stream/VERSION'=>"0.4.0\n",'VERSION'=>"0.4.0\n",'_bonumark_stream/PACKAGE.json'=>json_encode(['name'=>'bonumark-stream','version'=>'0.4.0']),'admin/index.php'=>"<?php // Synthetic, never installed.\n"];$olderManifest=[];foreach($olderEntries as $path=>$bytes){$olderManifest[]=['path'=>$path,'sha256'=>hash('sha256',$bytes)];}
+    $olderEntries['_bonumark_stream/RELEASE-MANIFEST.json']=json_encode(['name'=>'bonumark-stream','version'=>'0.4.0','files'=>$olderManifest]);
+    $response=$uploadUpgrade(bms_system_test_zip($olderEntries));bms_system_test_expect($response['status']===302 && str_contains($get('upgrade')['body'],'This package is not newer than the installed version.'),'An older package is refused with the reason');
     $response=$uploadUpgrade($package);bms_system_test_expect($response['status']===200 && str_contains($response['body'],'99.0.0') && str_contains($response['body'],'9999_system_fixture'),'Valid manifest package and pending migration display');
     bms_system_test_expect(str_contains($response['body'],'Backup folder') && str_contains($response['body'],'Writable') && str_contains($response['body'],'does not verify an external database backup'),'Backup readiness language reflects directory capability only');
     bms_system_test_expect(!str_contains($response['body'],'/tmp/upgrades/pending/') && !str_contains($response['body'],'"zip_path"'),'Private pending package paths are not exposed');
@@ -500,8 +515,11 @@ FIXTURE;
     unlink($temporary.'/_bonumark_stream/data/upgrade-recovery.json');$uploadUpgrade($package);$post('upgrade',['confirm_upgrade'=>'1']);
     bms_system_test_expect(file_exists($temporary.'/_bonumark_stream/data/install-barrier.txt'),'Explicit valid confirmation reaches controlled installation barrier');
     bms_system_test_expect(hash_file('sha256',$temporary.'/VERSION')===$baselineVersion && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn()===$migrationCount,'Upgrade tests replace no software and run no migrations');
-    $pdo->exec("INSERT INTO `{$prefix}upgrade_history` (from_version,to_version,status,notes,ran_at) VALUES ('0.8.2','0.8.3','completed','Synthetic history',UTC_TIMESTAMP())");
-    bms_system_test_expect(str_contains($get('upgrade')['body'],'COMPLETED'),'Upgrade history shows recorded result');
+    // The upgrader and the owner-run helper record a finished upgrade as 'complete'.
+    $pdo->exec("INSERT INTO `{$prefix}upgrade_history` (from_version,to_version,status,notes,ran_at) VALUES ('0.8.2','0.8.3','complete','Synthetic history',UTC_TIMESTAMP()), ('0.8.3','0.8.4','recovery_required','Synthetic history',UTC_TIMESTAMP())");
+    $history=$get('upgrade')['body'];
+    bms_system_test_expect(str_contains($history,'<span class="static-pill generated">COMPLETE</span>'),'Upgrade history shows a finished upgrade with the success pill');
+    bms_system_test_expect(str_contains($history,'<span class="static-pill warning">RECOVERY_REQUIRED</span>'),'Upgrade history shows an upgrade awaiting recovery with the warning pill');
     $public=bms_system_test_request($base,'/',$guest);bms_system_test_expect($public['status']===200 && !str_contains($public['body'],'admin-operations.css'),'Public frontend is unaffected by System presentation');
     // Optional Chrome acceptance reuses only this disposable fixture and its
     // unconditional upgrade barrier. Reports contain no sessions or ZIP bytes.

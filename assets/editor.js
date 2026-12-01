@@ -524,15 +524,34 @@
     return normalizeMarkdownOutput(childrenToMarkdown(holder, 0));
   }
 
-  function updatePreview(root) {
+  // The Markdown field is the post body. The Visual pane is a lossy view of
+  // it: converting the pane back to Markdown drops what it cannot show, such
+  // as nested lists, list start numbers, link and image titles, and code fence
+  // languages. So the pane is written back only after the owner edits in it.
+  const visualEdits = new WeakMap();
+
+  function markVisualEdited(root) {
+    visualEdits.set(root, true);
+  }
+
+  function clearVisualEdited(root) {
+    visualEdits.delete(root);
+  }
+
+  function syncVisualToMarkdown(root) {
     const textarea = root.querySelector('#body_markdown');
     const visual = root.querySelector('#visual-editor');
+    if (!textarea || !visual || visualEdits.get(root) !== true) { return; }
+    if ((root.getAttribute('data-current-mode') || 'visual') !== 'visual') { return; }
+    textarea.value = htmlToMarkdown(visual.innerHTML);
+    clearVisualEdited(root);
+  }
+
+  function updatePreview(root) {
+    const textarea = root.querySelector('#body_markdown');
     const preview = root.querySelector('[data-editor-preview]');
-    const current = root.getAttribute('data-current-mode') || 'visual';
     if (!textarea || !preview) { return; }
-    if (current === 'visual' && visual) {
-      textarea.value = htmlToMarkdown(visual.innerHTML);
-    }
+    syncVisualToMarkdown(root);
     preview.innerHTML = markdownToHtml(textarea.value);
     scheduleComposerViewportFill(root);
   }
@@ -681,14 +700,12 @@
     mode = safeEditorMode(mode, 'visual');
     const textarea = root.querySelector('#body_markdown');
     const visual = root.querySelector('#visual-editor');
-    const current = root.getAttribute('data-current-mode') || 'visual';
 
-    if (current === 'visual' && textarea && visual) {
-      textarea.value = htmlToMarkdown(visual.innerHTML);
-    }
+    syncVisualToMarkdown(root);
 
     if (mode === 'visual' && textarea && visual) {
       visual.innerHTML = markdownToHtml(textarea.value);
+      clearVisualEdited(root);
     }
 
     if (mode === 'preview') {
@@ -1435,8 +1452,8 @@
       const url = window.prompt('Enter the link URL');
       if (url) {
         document.execCommand(command, false, cleanUrl(url));
+        visual.dispatchEvent(new Event('input', { bubbles: true }));
       }
-      visual.dispatchEvent(new Event('input', { bubbles: true }));
       return;
     }
 
@@ -1461,6 +1478,12 @@
     if (!textarea || !visual) {
       return;
     }
+
+    // Typing, toolbar commands, pasting, dropping, and media insertion all
+    // fire input on the Visual pane. Re-rendering it from Markdown does not.
+    visual.addEventListener('input', function () {
+      markVisualEdited(root);
+    });
 
     const form = root.closest('form');
     setupEditorPhotoGallery(form, root);
@@ -1849,9 +1872,7 @@
         return parseAutosaveTimestamp(saved.savedAt) > (savedBaselineTime + 1000);
       }
       function currentMarkdown() {
-        if ((root.getAttribute('data-current-mode') || 'visual') === 'visual') {
-          textarea.value = htmlToMarkdown(visual.innerHTML);
-        }
+        syncVisualToMarkdown(root);
         return textarea.value;
       }
       function snapshot() {
@@ -1884,6 +1905,7 @@
         if (slugField && saved.slug) { slugField.value = saved.slug; slugField.dispatchEvent(new Event('input', { bubbles: true })); }
         textarea.value = saved.markdown;
         visual.innerHTML = markdownToHtml(saved.markdown);
+        clearVisualEdited(root);
         scheduleComposerViewportFill(root);
         hideRestoreBanner(false);
         dirty = true;
@@ -2129,9 +2151,7 @@
           if (!existing) { form.appendChild(intent); }
         }
         const isPreviewSubmit = !!(submitter && submitter.hasAttribute && submitter.hasAttribute('data-public-preview-submit'));
-        if ((root.getAttribute('data-current-mode') || 'visual') === 'visual') {
-          textarea.value = htmlToMarkdown(visual.innerHTML);
-        }
+        syncVisualToMarkdown(root);
         if (isPreviewSubmit) {
           showSaveState('Opening current-content preview...', 'ready');
           return;
@@ -2460,17 +2480,6 @@
     });
   }
 
-  function attachConfirmations() {
-    document.querySelectorAll('form[data-confirm]').forEach(function (form) {
-      form.addEventListener('submit', function (event) {
-        const message = form.getAttribute('data-confirm') || 'Continue?';
-        if (!window.confirm(message)) {
-          event.preventDefault();
-        }
-      });
-    });
-  }
-
   function attachSelectAll() {
     document.querySelectorAll('[data-select-all]').forEach(function (control) {
       control.addEventListener('change', function () {
@@ -2505,7 +2514,6 @@
     attachCopyButtons();
     attachOpenMediaButtons();
     attachMobileEditorActions();
-    attachConfirmations();
   });
 }());
 

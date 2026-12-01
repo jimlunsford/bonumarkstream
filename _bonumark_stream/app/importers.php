@@ -482,6 +482,60 @@ function bms_import_normalize_datetime(string $value): string
     return $time ? date('Y-m-d H:i:s', $time) : date('Y-m-d H:i:s');
 }
 
+/**
+ * The instant a source date names, as a UTC 'Y-m-d H:i:s' value, or '' when
+ * it names none. A value with an offset or zone keeps it, as ISO 8601,
+ * RFC 2822, and the Twitter/X archive format do. A value without one, such as
+ * a date alone, is read in $zone, this site's timezone unless given. Nine to
+ * eleven digits are a Unix timestamp. A date that does not exist, such as
+ * February 30, names nothing.
+ */
+function bms_import_utc_instant(string $value, ?DateTimeZone $zone = null): string
+{
+    $value = trim($value);
+    if ($value === '' || str_starts_with($value, '0000-00-00')) {
+        return '';
+    }
+    if (preg_match('/^\d{9,11}$/', $value) === 1) {
+        $value = '@' . $value;
+    } elseif (preg_match('/\d{4}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2}/', $value) !== 1) {
+        // Relative phrases such as "now" or "next week" are not dates.
+        return '';
+    }
+    try {
+        $date = new DateTimeImmutable($value, $zone ?? bms_site_timezone());
+    } catch (Throwable $e) {
+        return '';
+    }
+    $problems = DateTimeImmutable::getLastErrors();
+    if (is_array($problems) && ((int)$problems['warning_count'] > 0 || (int)$problems['error_count'] > 0)) {
+        return '';
+    }
+    $year = (int)$date->format('Y');
+    if ($year < 1970 || $year > 9999) {
+        return '';
+    }
+    return $date->setTimezone(bms_utc_timezone())->format('Y-m-d H:i:s');
+}
+
+/**
+ * The date fields of an imported item that names the UTC instant $utc: the
+ * date and creation time on this site's clock, and the instant itself, which
+ * a preserved-dates import stores as the publication time. Without an
+ * instant, the date and creation time are read from $raw as before and there
+ * is no publication time.
+ *
+ * @return array{date:string,created_at:string,published_at:string}
+ */
+function bms_import_date_fields(string $utc, string $raw = ''): array
+{
+    if ($utc === '') {
+        return ['date' => bms_import_normalize_date($raw), 'created_at' => bms_import_normalize_datetime($raw), 'published_at' => ''];
+    }
+    $local = (new DateTimeImmutable($utc, bms_utc_timezone()))->setTimezone(bms_site_timezone());
+    return ['date' => $local->format('Y-m-d'), 'created_at' => $local->format('Y-m-d H:i:s'), 'published_at' => $utc];
+}
+
 function bms_import_normalize_status(string $value): string
 {
     $value = strtolower(trim($value));
@@ -524,6 +578,21 @@ function bms_import_make_item(array $data): BMS_ImportItem
     $rawWarnings = $data['warnings'] ?? [];
     $warnings = is_array($rawWarnings) ? array_values(array_filter(array_map('strval', $rawWarnings))) : [];
 
+    // Without a slug from the source, one is made from the item's title or
+    // text. Text with no Latin letter or digit makes none, and every such item
+    // would get the same generic slug, so it is named for its date instead.
+    $slugGenerated = !$exact && ($contentType === 'page' ? bms_page_slug_needs_generation($slug) : bms_stream_slug_needs_generation($slug));
+    if ($slugGenerated) {
+        if ($contentType === 'page') {
+            $pageTitle = $title !== '' ? $title : (bms_first_heading($body) ?: 'Untitled Page');
+            if (bms_page_clean_slug_candidate($pageTitle) === '') {
+                $slug = bms_page_unique_slug('page-' . $date);
+            }
+        } elseif (bms_stream_slug_text_candidate($body, bms_stream_media_context_from_path($featuredMedia), $title) === '') {
+            $slug = bms_stream_unique_slug('post-' . $date);
+        }
+    }
+
     if ($contentType === 'page') {
         $fields = [
             'title' => $title,
@@ -563,7 +632,7 @@ function bms_import_make_item(array $data): BMS_ImportItem
     $itemTitle = $exact && $title !== '' ? $title : (string)$prepared['title'];
     $itemSlug = $exact && bms_slugify($slug) !== '' ? $slug : (string)$prepared['slug'];
 
-    return new BMS_ImportItem(
+    $item = new BMS_ImportItem(
         $itemTitle,
         $itemSlug,
         $body,
@@ -579,6 +648,35 @@ function bms_import_make_item(array $data): BMS_ImportItem
         $mediaGallery,
         $meta
     );
+    $item->slugGenerated = $slugGenerated;
+    return $item;
+}
+
+/**
+ * $slug, or the first of $slug-2, $slug-3, ... that is neither in $taken nor
+ * used by content on this site. A Page slug must also differ from every
+ * Stream Post slug.
+ *
+ * @param array<string,true> $taken
+ */
+function bms_import_unique_generated_slug(string $slug, string $contentType, array $taken): string
+{
+    if (!isset($taken[$slug])) {
+        return $slug;
+    }
+    for ($counter = 2; ; $counter++) {
+        $candidate = $slug . '-' . $counter;
+        if (isset($taken[$candidate])) {
+            continue;
+        }
+        $used = function_exists('bms_database_slug_exists')
+            && ($contentType === 'page'
+                ? bms_database_slug_exists($candidate, '', 'page') || bms_database_slug_exists($candidate, '', 'stream')
+                : bms_database_slug_exists($candidate, '', 'stream'));
+        if (!$used) {
+            return $candidate;
+        }
+    }
 }
 
 function bms_import_preview_session_key(): string
@@ -885,14 +983,20 @@ function bms_import_remove_media_references(string $body, array $paths): string
  *
  * @param list<array<string,mixed>> $items
  * @param array<string,mixed> $restore the result of bms_import_prepare_restore()
- * @return array{imported:int,skipped:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,times_approximate:int,details:list<string>}
+ * An item with a password in its source, such as a password-protected
+ * WordPress post, is always written as a draft: Bonumark has no post
+ * passwords, so publishing it would show it to everyone. So is an item its
+ * source does not show to everyone, such as a private, draft, pending, or
+ * scheduled WordPress post, whatever $targetStatus asks for.
+ *
+ * @return array{imported:int,skipped:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,protected_as_draft:list<string>,not_public_as_draft:list<string>,times_approximate:int,details:list<string>}
  */
 function bms_import_commit_items(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = [], bool $federate = false): array
 {
     $targetStatus = in_array($targetStatus, ['draft', 'published', 'scheduled', 'original'], true) ? $targetStatus : 'draft';
     $duplicatePolicy = in_array($duplicatePolicy, ['skip', 'rename'], true) ? $duplicatePolicy : 'skip';
     $mediaPolicy = in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote';
-    $summary = ['imported' => 0, 'skipped' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'times_approximate' => 0, 'details' => []];
+    $summary = ['imported' => 0, 'skipped' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'times_approximate' => 0, 'details' => []];
     $mediaCache = [];
     $authorId = function_exists('bms_current_user_id') ? bms_current_user_id() : null;
     $mediaMap = is_array($restore['media_map'] ?? null) ? array_map('strval', $restore['media_map']) : [];
@@ -920,6 +1024,17 @@ function bms_import_commit_items(array $items, string $targetStatus, bool $prese
         $exact = $item->metaValue('exact') === '1';
         $contentType = bms_import_normalize_content_type($item->contentType);
         $status = $targetStatus === 'original' ? bms_import_normalize_status($item->status) : $targetStatus;
+        if ($item->metaValue('password_protected') === '1') {
+            if ($status !== 'draft') {
+                $summary['protected_as_draft'][] = $item->title !== '' ? $item->title : $item->slug;
+            }
+            $status = 'draft';
+        } elseif ($item->metaValue('source_not_public') === '1') {
+            if ($status !== 'draft') {
+                $summary['not_public_as_draft'][] = $item->title !== '' ? $item->title : $item->slug;
+            }
+            $status = 'draft';
+        }
         $scheduledAt = '';
         if ($status === 'scheduled' && $contentType === 'stream') {
             // A scheduled post needs a time still ahead. Without one it

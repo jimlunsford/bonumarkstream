@@ -1,9 +1,11 @@
 <?php
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/importers.php';
+require_once __DIR__ . '/../_bonumark_stream/app/temporary-files.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('view_system');
+bms_sweep_stale_temporary_files();
 
 $previewResult = null;
 $previewToken = '';
@@ -55,6 +57,14 @@ function bms_import_item_flash_notes(array $summary): string
     if ($drafted !== []) {
         $shown = array_slice($drafted, 0, 5);
         $notes .= ' ' . count($drafted) . ' scheduled item(s) were imported as drafts because their scheduled time was missing or had already passed: ' . implode(', ', $shown) . (count($drafted) > count($shown) ? ', and others' : '') . '.';
+    }
+    $protected = array_map('strval', is_array($summary['protected_as_draft'] ?? null) ? $summary['protected_as_draft'] : []);
+    if ($protected !== []) {
+        $notes .= ' ' . count($protected) . ' password-protected item(s) were imported as drafts, because Bonumark Stream has no post passwords.';
+    }
+    $notPublic = array_map('strval', is_array($summary['not_public_as_draft'] ?? null) ? $summary['not_public_as_draft'] : []);
+    if ($notPublic !== []) {
+        $notes .= ' ' . count($notPublic) . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.';
     }
     if ((int)($summary['times_approximate'] ?? 0) > 0) {
         $notes .= ' ' . (int)$summary['times_approximate'] . ' publication time(s) could not be stored exactly because of this site\'s pre-0.5.23 timestamp history.';
@@ -440,7 +450,7 @@ bms_admin_header('Import', [
     </div>
 
     <?php if ($warnings): ?>
-      <div class="notice warning"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong><p><?= htmlspecialchars(implode(' ', $warnings), ENT_QUOTES, 'UTF-8') ?></p></div></div>
+      <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong><?php foreach ($warnings as $warning): ?><p><?= htmlspecialchars((string)$warning, ENT_QUOTES, 'UTF-8') ?></p><?php endforeach; ?></div></div></div>
     <?php endif; ?>
 
     <p class="meta">Displaying <?= count($displayItems) ?> of <?= count($items) ?> staged item(s). <a class="system-text-link" href="#import-confirm">Go to import options</a></p>

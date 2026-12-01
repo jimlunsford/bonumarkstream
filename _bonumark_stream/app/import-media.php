@@ -189,7 +189,7 @@ function bms_import_fetch_remote_image_once(string $url, int $maxBytes): array
     $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     $mime = strtolower(trim((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)));
     $primaryIp = defined('CURLINFO_PRIMARY_IP') ? (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP) : '';
-    curl_close($ch);
+    unset($ch);
 
     if ($primaryIp !== '' && (!bms_import_remote_image_ip_is_public($primaryIp) || !in_array($primaryIp, $resolved, true))) {
         throw new RuntimeException('Remote image request connected to an unsafe address.');
@@ -279,7 +279,7 @@ function bms_import_download_remote_image(string $url): array
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
         if ($finfo) {
             $mime = strtolower((string)finfo_file($finfo, $tmp));
-            finfo_close($finfo);
+            unset($finfo);
         }
     }
 
@@ -479,7 +479,7 @@ function bms_import_staged_file_to_media(string $url, string $alt): string
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
         if ($finfo) {
             $detected = strtolower((string)finfo_file($finfo, $path));
-            finfo_close($finfo);
+            unset($finfo);
             if ($detected !== '') {
                 $mime = $detected;
             }

@@ -1552,6 +1552,17 @@ function bms_stream_generated_description(string $body, string $createdAt = '', 
 
 function bms_stream_slug_base(string $body, string $createdAt = '', array $media = [], string $title = ''): string
 {
+    $candidate = bms_stream_slug_text_candidate($body, $media, $title);
+    return $candidate !== '' ? $candidate : 'stream-post';
+}
+
+/**
+ * The slug a Stream Post's title, first heading, first sentence, or media
+ * file name gives, in that order, or '' when none of them has a Latin letter
+ * or digit to make one.
+ */
+function bms_stream_slug_text_candidate(string $body, array $media = [], string $title = ''): string
+{
     $titleCandidate = trim($title);
     if ($titleCandidate !== '' && !bms_stream_title_needs_generation($titleCandidate)) {
         $candidate = bms_stream_slug_candidate_from_text($titleCandidate, 10, 72);
@@ -1586,7 +1597,7 @@ function bms_stream_slug_base(string $body, string $createdAt = '', array $media
         }
     }
 
-    return 'stream-post';
+    return '';
 }
 
 function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): string
@@ -2565,6 +2576,30 @@ function bms_log_admin_exception(string $context, Throwable $e): void
     bms_log_sanitized_exception($context, $e);
 }
 
+/**
+ * The message an Admin screen shows for an action that failed. Bonumark
+ * throws a RuntimeException, or one of its own subclasses, with a message
+ * written for the owner, such as why a package or an image was refused, and
+ * that message is shown. A database error (PDOException, itself a
+ * RuntimeException), an error PHP raises, and anything else can carry
+ * internal detail, so the screen's general $fallback is shown instead. The
+ * error log keeps the detail either way.
+ */
+function bms_admin_exception_message(Throwable $e, string $fallback): string
+{
+    $class = get_class($e);
+    $ownMessage = $e instanceof RuntimeException && !$e instanceof PDOException
+        && ($class === RuntimeException::class || stripos($class, 'bms') === 0);
+    $message = $ownMessage ? trim($e->getMessage()) : '';
+    return $message !== '' ? $message : $fallback;
+}
+
+/** Flash bms_admin_exception_message() for a failed Admin action. */
+function bms_admin_flash_exception(Throwable $e, string $fallback, string $type = 'error'): void
+{
+    bms_flash(bms_admin_exception_message($e, $fallback), $type);
+}
+
 function bms_start_secure_session(): void
 {
     if (session_status() === PHP_SESSION_ACTIVE) {
@@ -2800,7 +2835,7 @@ function bms_readonly_http_probe(string $url): array
             $body = curl_exec($handle);
             $error = curl_error($handle);
             $status = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-            curl_close($handle);
+            unset($handle);
             if ($body !== false) {
                 return ['ok' => true, 'status' => $status, 'body' => (string)$body, 'transport' => 'curl', 'error' => ''];
             }
@@ -2822,8 +2857,14 @@ function bms_readonly_http_probe(string $url): array
             'header' => "User-Agent: BonumarkStreamSecurityProbe/2.0\r\n",
         ],
     ]);
-    $body = @file_get_contents($url, false, $context);
-    $headers = is_array($http_response_header ?? null) ? $http_response_header : [];
+    // The response headers come from the stream itself; PHP 8.5 deprecates
+    // the $http_response_header variable that file_get_contents() fills.
+    $stream = @fopen($url, 'rb', false, $context);
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $headers = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
     $status = 0;
     foreach ($headers as $header) {
         if (preg_match('#^HTTP/\S+\s+(\d{3})#i', (string)$header, $matches) === 1) {

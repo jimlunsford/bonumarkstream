@@ -85,4 +85,4 @@ A runner is marked as needing attention when no successful task activity has bee
 
 ## What Scheduled Tasks does today
 
-Today, the runner publishes due scheduled stream posts. It is intentionally a reusable core system, so future features can add their own due-task logic without relying on theme code, site traffic, or a separate scheduler.
+Today, the runner publishes due scheduled stream posts and removes abandoned temporary files: import previews and the files they staged, upgrade packages nobody installed, and exports that stopped partway, once nothing has changed in them for a day. It is intentionally a reusable core system, so future features can add their own due-task logic without relying on theme code, site traffic, or a separate scheduler.

@@ -77,11 +77,17 @@ function schedfed_request(string $path, array $headers = []): array
     global $base;
     $headers[] = 'User-Agent: Bonumark Scheduled Federation Regression';
     $headers[] = 'Connection: close';
-    $body = @file_get_contents($base . $path, false, stream_context_create(['http' => ['method' => 'GET', 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 60, 'header' => implode("\r\n", $headers)]]));
-    if ($body === false || !isset($http_response_header[0])) {
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($base . $path, 'rb', false, stream_context_create(['http' => ['method' => 'GET', 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 60, 'header' => implode("\r\n", $headers)]]));
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    if ($body === false || !isset($responseHeaders[0])) {
         throw new RuntimeException('HTTP request failed: ' . $path);
     }
-    preg_match('#^HTTP/\S+\s+(\d{3})#', $http_response_header[0], $status);
+    preg_match('#^HTTP/\S+\s+(\d{3})#', $responseHeaders[0], $status);
     return ['status' => (int)($status[1] ?? 0), 'body' => $body];
 }
 
@@ -162,7 +168,7 @@ imagefilledrectangle($image, 0, 0, 160, 120, imagecolorallocate($image, 20, 70, 
 imagefilledellipse($image, 80, 60, 70, 50, imagecolorallocate($image, 240, 190, 70));
 $file = sys_get_temp_dir() . '/bms-schedfed-photo-' . bin2hex(random_bytes(4)) . '.png';
 imagepng($image, $file);
-imagedestroy($image);
+unset($image);
 $media = bms_media_upload(['name' => 'harbor-at-dusk.png', 'type' => 'image/png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file)], 'A harbor at dusk', '', ['uploaded_by' => $ownerId, 'generate_derivatives' => false]);
 @unlink($file);
 echo json_encode(['owner_id' => $ownerId, 'media_path' => (string)($media['public_path'] ?? ''), 'database' => (string)$pdo->getAttribute(PDO::ATTR_SERVER_VERSION)]);

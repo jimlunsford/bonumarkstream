@@ -414,7 +414,9 @@ function bms_analytics_export_csv(string $range = '30d'): string
     if ($handle === false) {
         return '';
     }
-    fputcsv($handle, ['report_date', 'page_path', 'content_type', 'content_slug', 'referrer_domain', 'device_category', 'browser_family', 'utm_source', 'utm_medium', 'utm_campaign', 'page_views']);
+    // The escape character is named explicitly: PHP 8.4 deprecates relying on
+    // its default. A backslash keeps the output as before.
+    fputcsv($handle, ['report_date', 'page_path', 'content_type', 'content_slug', 'referrer_domain', 'device_category', 'browser_family', 'utm_source', 'utm_medium', 'utm_campaign', 'page_views'], ',', '"', '\\');
     foreach ($rows as $row) {
         fputcsv($handle, [
             (string)($row['report_date'] ?? ''),
@@ -428,7 +430,7 @@ function bms_analytics_export_csv(string $range = '30d'): string
             (string)($row['utm_medium'] ?? ''),
             (string)($row['utm_campaign'] ?? ''),
             (int)($row['page_views'] ?? 0),
-        ]);
+        ], ',', '"', '\\');
     }
     rewind($handle);
     $csv = stream_get_contents($handle);

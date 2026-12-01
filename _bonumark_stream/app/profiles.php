@@ -301,7 +301,7 @@ function bms_user_avatar_validate_upload(array $file): array
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
         if ($finfo) {
             $mime = (string)finfo_file($finfo, $tmp);
-            finfo_close($finfo);
+            unset($finfo);
         }
     }
 
@@ -1030,9 +1030,9 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
                 }
                 imagecopyresampled($target, $source, 0, 0, 0, 0, $targetWidth, $targetHeight, $sourceWidth, $sourceHeight);
                 $saved = (bool)@imagewebp($target, $generatedFile, $quality);
-                imagedestroy($target);
+                unset($target);
             }
-            imagedestroy($source);
+            unset($source);
         }
     }
 

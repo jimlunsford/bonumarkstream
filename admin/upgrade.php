@@ -3,8 +3,10 @@ require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
 require_once __DIR__ . '/../_bonumark_stream/app/upgrader.php';
 require_once __DIR__ . '/../_bonumark_stream/app/mail.php';
+require_once __DIR__ . '/../_bonumark_stream/app/temporary-files.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
+bms_sweep_stale_temporary_files();
 
 $precheck = null;
 $upgradeRecovery = bms_upgrade_recovery_state_current();
@@ -76,11 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_log_admin_exception('upgrade', $e);
 
             $recovery = bms_upgrade_recovery_state_current();
-            $message = $recovery ? bms_upgrade_recovery_message($recovery) : trim($e->getMessage());
-            if ($message === '') {
-                $message = 'Upgrade failed before database migration began. Review System Check and the server error log before trying again.';
-            }
-            bms_flash($message, 'error');
+            $fallback = 'Upgrade failed before database migration began. Review System Check and the server error log before trying again.';
+            bms_flash($recovery ? bms_upgrade_recovery_message($recovery) : bms_admin_exception_message($e, $fallback), 'error');
             bms_redirect(bms_admin_url('upgrade.php'));
         }
     }
@@ -110,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_upgrade_clear_pending();
         bms_log_admin_exception('upgrade', $e);
 
-        bms_flash('Upgrade check failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Upgrade check failed. Please try again.');
         bms_redirect(bms_admin_url('upgrade.php'));
     }
 } elseif (!empty($_SESSION['pending_upgrade']) && is_array($_SESSION['pending_upgrade'])) {
@@ -183,7 +182,7 @@ bms_admin_header('Upgrade', [
     <section class="system-section"><div class="operations-panel-heading"><div><p class="eyebrow">What is protected</p><h2>Runtime and owner data</h2></div></div><dl class="operations-fact-list"><div><dt>Protected</dt><dd>Config, install lock, runtime data, backups, uploads, media, and custom themes.</dd></div><div><dt>Replaced</dt><dd>Package-managed PHP, assets, docs, migrations, bundled themes, and version markers.</dd></div><div><dt>Before migrations</dt><dd>Software-copy failures restore the previous files.</dd></div><div><dt>After migrations begin</dt><dd>The newer files remain. Follow the recorded recovery guidance and retry the same target release; do not switch to an older package.</dd></div></dl></section>
     <section class="system-warning"><div class="operations-panel-heading"><div><p class="eyebrow">Trust boundary</p><h2>Release ZIPs contain executable PHP.</h2><p class="meta">Manifest and path validation cannot make a malicious trusted-admin package safe.</p></div></div></section>
   </aside>
-  <section class="system-section operations-workflow-history"><div class="operations-record-heading"><div><p class="eyebrow">History</p><h2>Recent upgrade attempts</h2><p class="meta">Recorded software updates and outcomes.</p></div><span class="static-pill draft"><?= count($upgradeHistory) ?> RECORD<?= count($upgradeHistory) === 1 ? '' : 'S' ?></span></div><?php if (!$upgradeHistory): ?><div class="operations-empty-state"><h3>No upgrade history returned.</h3><p class="meta">Recorded attempts appear here when available. An empty list does not verify that no prior upgrade occurred.</p></div><?php else: ?><div class="operations-record-header operations-upgrade-record"><span>Version change</span><span>Status</span><span>Ran</span></div><div class="operations-record-list"><?php foreach ($upgradeHistory as $row): ?><article class="operations-record operations-upgrade-record"><div class="operations-record-cell is-version-change"><span class="operations-mobile-label">Version change</span><strong><span>v<?= htmlspecialchars((string)$row['from_version'], ENT_QUOTES, 'UTF-8') ?></span><span aria-hidden="true">→</span><span>v<?= htmlspecialchars((string)$row['to_version'], ENT_QUOTES, 'UTF-8') ?></span></strong></div><div class="operations-record-cell"><span class="operations-mobile-label">Status</span><span class="static-pill <?= strtolower((string)$row['status']) === 'completed' ? 'generated' : 'warning' ?>"><?= htmlspecialchars(strtoupper((string)$row['status']), ENT_QUOTES, 'UTF-8') ?></span></div><div class="operations-record-cell"><span class="operations-mobile-label">Ran</span><?= htmlspecialchars((string)$row['ran_at'], ENT_QUOTES, 'UTF-8') ?></div></article><?php endforeach; ?></div><?php endif; ?></section>
+  <section class="system-section operations-workflow-history"><div class="operations-record-heading"><div><p class="eyebrow">History</p><h2>Recent upgrade attempts</h2><p class="meta">Recorded software updates and outcomes.</p></div><span class="static-pill draft"><?= count($upgradeHistory) ?> RECORD<?= count($upgradeHistory) === 1 ? '' : 'S' ?></span></div><?php if (!$upgradeHistory): ?><div class="operations-empty-state"><h3>No upgrade history returned.</h3><p class="meta">Recorded attempts appear here when available. An empty list does not verify that no prior upgrade occurred.</p></div><?php else: ?><div class="operations-record-header operations-upgrade-record"><span>Version change</span><span>Status</span><span>Ran</span></div><div class="operations-record-list"><?php foreach ($upgradeHistory as $row): ?><article class="operations-record operations-upgrade-record"><div class="operations-record-cell is-version-change"><span class="operations-mobile-label">Version change</span><strong><span>v<?= htmlspecialchars((string)$row['from_version'], ENT_QUOTES, 'UTF-8') ?></span><span aria-hidden="true">→</span><span>v<?= htmlspecialchars((string)$row['to_version'], ENT_QUOTES, 'UTF-8') ?></span></strong></div><div class="operations-record-cell"><span class="operations-mobile-label">Status</span><span class="static-pill <?= in_array(strtolower((string)$row['status']), ['complete', 'completed'], true) ? 'generated' : 'warning' ?>"><?= htmlspecialchars(strtoupper((string)$row['status']), ENT_QUOTES, 'UTF-8') ?></span></div><div class="operations-record-cell"><span class="operations-mobile-label">Ran</span><?= htmlspecialchars((string)$row['ran_at'], ENT_QUOTES, 'UTF-8') ?></div></article><?php endforeach; ?></div><?php endif; ?></section>
 </div>
 
 </div>

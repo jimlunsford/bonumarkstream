@@ -132,6 +132,38 @@ function bm_connect(array $db): PDO
     return $pdo;
 }
 
+/**
+ * The tables of an installed Bonumark Stream site that already exist under
+ * $prefix: its settings and users. The installer only creates a new site;
+ * run over an installed one it would replace that site's settings and add a
+ * second owner.
+ *
+ * @return list<string>
+ */
+function bm_existing_site_tables(PDO $pdo, string $prefix): array
+{
+    $prefix = bm_sanitize_prefix($prefix);
+    $stmt = $pdo->prepare('SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?)');
+    $stmt->execute([$prefix . 'settings', $prefix . 'users']);
+    $tables = array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    sort($tables);
+    return $tables;
+}
+
+/** Refuse to install over the tables of a site that already uses $prefix. */
+function bm_refuse_existing_site(PDO $pdo, string $prefix): void
+{
+    $tables = bm_existing_site_tables($pdo, $prefix);
+    if ($tables === []) {
+        return;
+    }
+    throw new RuntimeException('This database already holds Bonumark Stream tables with the prefix ' . bm_sanitize_prefix($prefix) . ': ' . implode(' and ', $tables) . '. '
+        . 'The installer only creates a new site, so it stopped and changed nothing. '
+        . 'To update an installed site, keep its _bonumark_stream/config.php and follow docs/UPGRADING.md. '
+        . 'To bring back a site whose files were lost, restore its _bonumark_stream/config.php and _bonumark_stream/installed.lock from your backup; docs/server/MANUAL-DEPLOYMENT.md lists the files a site keeps. '
+        . 'To install a separate site in this database, choose another table prefix. If an earlier install stopped before it finished, delete those tables first.');
+}
+
 function bm_write_config(array $db, array $site): void
 {
     $config = bms_default_config();
@@ -386,6 +418,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             } catch (PDOException $e) {
                 throw bm_installer_connection_failure($e);
             }
+            bm_refuse_existing_site(bm_connect($db), (string)$db['prefix']);
             $_SESSION['bm_install_db'] = $db;
             $_SESSION['bm_install_db_info'] = $dbInfo;
             bms_redirect(bm_install_url('setup'));
@@ -464,6 +497,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
 
             $pdo = bm_connect($db);
+            // Checked again here, before config.php or any table is
+            // written: the tables may have appeared since the database step.
+            bm_refuse_existing_site($pdo, (string)$db['prefix']);
             bm_write_config($db, $site);
             $userId = bm_seed_database($pdo, (string)$db['prefix'], $site, $admin);
 

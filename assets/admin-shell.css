@@ -845,6 +845,12 @@ body.bonumark-admin .notice-copy p {
   margin: 3px 0 0;
 }
 
+/* A notice with several messages, such as the importer's warnings, gives
+   each its own paragraph. */
+body.bonumark-admin .flash.notice .notice-copy p + p {
+  margin-top: 6px;
+}
+
 body.bonumark-admin .section-header-row {
   align-items: flex-start;
   gap: 14px;
