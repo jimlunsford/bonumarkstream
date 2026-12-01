@@ -66,6 +66,8 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         $skippedNonPosts = 0;
         $skippedStatuses = 0;
         $passwordProtected = 0;
+        /** @var array<string,int> posts that are not public in WordPress, by status */
+        $notPublic = [];
 
         foreach ($items as $index => $xmlItem) {
             $postType = trim($this->childValue($xmlItem, 'wp:post_type'));
@@ -103,6 +105,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             if ($item->metaValue('password_protected') === '1') {
                 $passwordProtected++;
             }
+            if ($item->metaValue('source_not_public') === '1') {
+                $notPublic[$wpStatus] = ($notPublic[$wpStatus] ?? 0) + 1;
+            }
             $result->addItem($item);
         }
 
@@ -125,6 +130,20 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
         if ($passwordProtected > 0) {
             $result->addWarning($passwordProtected . ' WordPress post(s) have a password. Bonumark Stream has no post passwords, so they import as drafts, whatever status you choose below, and stay private until you publish them.');
+        }
+        if ($notPublic !== []) {
+            $total = array_sum($notPublic);
+            $counts = [];
+            foreach (['private', 'draft', 'pending', 'future'] as $wpStatus) {
+                if (isset($notPublic[$wpStatus])) {
+                    $counts[] = $notPublic[$wpStatus] . ' ' . $this->wordPressStatusCountLabel($wpStatus);
+                    unset($notPublic[$wpStatus]);
+                }
+            }
+            if ($notPublic !== []) {
+                $counts[] = array_sum($notPublic) . ' ' . $this->wordPressStatusCountLabel('');
+            }
+            $result->addWarning($total . ' WordPress post(s) are not public in WordPress (' . implode(', ', $counts) . '), so they import as drafts, whatever status you choose below, and stay private until you publish them.');
         }
         if (!$result->hasItems()) {
             $result->addError('No importable WordPress posts were found. Bonumark Stream imports WordPress posts, not pages, attachments, revisions, or menus.');
@@ -208,7 +227,12 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
 
         $terms = $this->termsFromItem($xmlItem);
-        $status = $this->normalizeWordPressStatus($this->childValue($xmlItem, 'wp:status'));
+        $wordPressStatus = strtolower(trim($this->childValue($xmlItem, 'wp:status')));
+        $status = $this->normalizeWordPressStatus($wordPressStatus);
+        // WordPress shows everyone only a published post. A private, draft,
+        // pending, or scheduled post must not become public here, whatever
+        // status the owner chooses for the import.
+        $notPublic = $status !== 'published';
         // WordPress shows a post with a password only to readers who enter it.
         // Bonumark has no post passwords, so the post must not become public.
         $passwordProtected = $this->childValue($xmlItem, 'wp:post_password') !== '';
@@ -234,9 +258,12 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             'source' => $source,
             'featured_media' => $featuredImage,
             'tags' => $terms,
-            'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : ''],
+            'meta' => ['published_at' => $dates['published_at'], 'password_protected' => $passwordProtected ? '1' : '', 'source_not_public' => $notPublic ? '1' : ''],
         ]);
 
+        if ($notPublic) {
+            $item->warnings[] = 'This post is ' . $this->wordPressStatusPhrase($wordPressStatus) . ' in WordPress. It imports as a draft, whatever status you choose.';
+        }
         if ($passwordProtected) {
             $item->warnings[] = 'This post has a password in WordPress. It imports as a draft, whatever status you choose.';
         }
@@ -277,6 +304,30 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
     {
         $status = strtolower(trim($status));
         return $status === 'publish' || $status === 'published' ? 'published' : 'draft';
+    }
+
+    /** How a post that is not public in WordPress is described, as in "This post is private". */
+    private function wordPressStatusPhrase(string $status): string
+    {
+        return match ($status) {
+            'private' => 'private',
+            'draft' => 'a draft',
+            'pending' => 'pending review',
+            'future' => 'scheduled',
+            default => 'not published',
+        };
+    }
+
+    /** How a number of posts that are not public in WordPress is described, as in "2 private". */
+    private function wordPressStatusCountLabel(string $status): string
+    {
+        return match ($status) {
+            'private' => 'private',
+            'draft' => 'draft',
+            'pending' => 'pending review',
+            'future' => 'scheduled',
+            default => 'not published',
+        };
     }
 
     /** @return list<string> */

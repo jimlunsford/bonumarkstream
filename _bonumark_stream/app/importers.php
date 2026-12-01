@@ -985,16 +985,18 @@ function bms_import_remove_media_references(string $body, array $paths): string
  * @param array<string,mixed> $restore the result of bms_import_prepare_restore()
  * An item with a password in its source, such as a password-protected
  * WordPress post, is always written as a draft: Bonumark has no post
- * passwords, so publishing it would show it to everyone.
+ * passwords, so publishing it would show it to everyone. So is an item its
+ * source does not show to everyone, such as a private, draft, pending, or
+ * scheduled WordPress post, whatever $targetStatus asks for.
  *
- * @return array{imported:int,skipped:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,protected_as_draft:list<string>,times_approximate:int,details:list<string>}
+ * @return array{imported:int,skipped:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,protected_as_draft:list<string>,not_public_as_draft:list<string>,times_approximate:int,details:list<string>}
  */
 function bms_import_commit_items(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = [], bool $federate = false): array
 {
     $targetStatus = in_array($targetStatus, ['draft', 'published', 'scheduled', 'original'], true) ? $targetStatus : 'draft';
     $duplicatePolicy = in_array($duplicatePolicy, ['skip', 'rename'], true) ? $duplicatePolicy : 'skip';
     $mediaPolicy = in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote';
-    $summary = ['imported' => 0, 'skipped' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'times_approximate' => 0, 'details' => []];
+    $summary = ['imported' => 0, 'skipped' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'times_approximate' => 0, 'details' => []];
     $mediaCache = [];
     $authorId = function_exists('bms_current_user_id') ? bms_current_user_id() : null;
     $mediaMap = is_array($restore['media_map'] ?? null) ? array_map('strval', $restore['media_map']) : [];
@@ -1025,6 +1027,11 @@ function bms_import_commit_items(array $items, string $targetStatus, bool $prese
         if ($item->metaValue('password_protected') === '1') {
             if ($status !== 'draft') {
                 $summary['protected_as_draft'][] = $item->title !== '' ? $item->title : $item->slug;
+            }
+            $status = 'draft';
+        } elseif ($item->metaValue('source_not_public') === '1') {
+            if ($status !== 'draft') {
+                $summary['not_public_as_draft'][] = $item->title !== '' ? $item->title : $item->slug;
             }
             $status = 'draft';
         }

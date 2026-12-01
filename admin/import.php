@@ -62,6 +62,10 @@ function bms_import_item_flash_notes(array $summary): string
     if ($protected !== []) {
         $notes .= ' ' . count($protected) . ' password-protected item(s) were imported as drafts, because Bonumark Stream has no post passwords.';
     }
+    $notPublic = array_map('strval', is_array($summary['not_public_as_draft'] ?? null) ? $summary['not_public_as_draft'] : []);
+    if ($notPublic !== []) {
+        $notes .= ' ' . count($notPublic) . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.';
+    }
     if ((int)($summary['times_approximate'] ?? 0) > 0) {
         $notes .= ' ' . (int)$summary['times_approximate'] . ' publication time(s) could not be stored exactly because of this site\'s pre-0.5.23 timestamp history.';
     }

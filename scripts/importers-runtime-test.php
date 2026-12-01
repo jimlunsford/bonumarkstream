@@ -29,6 +29,13 @@
  * even when the owner chooses "Import as published"; the public site never
  * shows them. Posts without a password publish as chosen.
  *
+ * WordPress post status. WordPress shows everyone only a published post. An
+ * export with one published, private, draft, pending, and scheduled post is
+ * imported once with "Publish immediately" and once with "Use detected
+ * status". The preview counts the four that are not public and says why they
+ * import as drafts, and they do: only the published post is public, and a
+ * signed-out request for each of the others gets no post.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -297,6 +304,65 @@ bts_section('Password-protected WordPress posts', static function () use ($sourc
     bts_check($home['status'] === 200 && str_contains($home['body'], 'Everyone may read this.') && !str_contains($home['body'], 'Only for the family'),
         'The public Stream shows the open post and not the password-protected one');
     bts_check($permalink['status'] === 404 && !str_contains($feed['body'], 'Only for the family'), 'The password-protected post has no public page (HTTP ' . $permalink['status'] . ') and is not in the feed');
+    bts_site_stop($site);
+});
+
+bts_section('WordPress post status', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    // One post of each status WordPress gives a post, none with a password:
+    // [post_date_gmt, label]. Drafts and pending posts have no GMT date.
+    $statuses = [
+        'publish' => ['2024-04-01 10:00:00', 'published'],
+        'private' => ['2024-04-02 10:00:00', 'private'],
+        'draft' => ['0000-00-00 00:00:00', 'draft'],
+        'pending' => ['0000-00-00 00:00:00', 'pending'],
+        'future' => ['2031-04-05 10:00:00', 'scheduled'],
+    ];
+    $runs = ['a' => ['published', 'Publish immediately'], 'b' => ['original', 'Use detected status']];
+    $id = 30;
+    foreach ($runs as $run => [$target, $choice]) {
+        $posts = [];
+        foreach ($statuses as $status => [$gmt, $label]) {
+            $id++;
+            $date = $gmt === '0000-00-00 00:00:00' ? '2024-04-03 10:00:00' : $gmt;
+            $posts[] = ['id' => $id, 'title' => 'Status ' . $status . ' ' . $run, 'slug' => 'status-' . $status . '-' . $run, 'body' => 'The ' . $label . ' post of run ' . $run . '.',
+                'pubDate' => gmdate('D, d M Y H:i:s', (int)strtotime($date . ' UTC')) . ' +0000', 'post_date' => $date, 'post_date_gmt' => $gmt, 'status' => $status];
+        }
+        $preview = importers_preview($site, $owner, 'statuses-' . $run . '.xml', 'text/xml', importers_wxr($posts));
+        $text = preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($preview['body']), ENT_QUOTES, 'UTF-8')) ?? '';
+        bts_check(str_contains($text, '4 WordPress post(s) are not public in WordPress (1 private, 1 draft, 1 pending review, 1 scheduled), so they import as drafts, whatever status you choose below'),
+            'The preview counts the private, draft, pending, and scheduled posts and says why they import as drafts (' . $choice . ')');
+        $result = importers_confirm($site, $owner, $preview, ['target_status' => $target, 'duplicate_policy' => 'skip']);
+        bts_check($result['status'] === 302, 'Admin Import accepts the export with "' . $choice . '"');
+        if ($target === 'published') {
+            $landing = bts_request($site, '/admin/import.php', $owner);
+            $flash = preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($landing['body']), ENT_QUOTES, 'UTF-8')) ?? '';
+            bts_check(str_contains($flash, '4 item(s) that were not public in their source'), 'After the import, the notice says 4 posts became drafts because they were not public');
+        }
+
+        $stored = [];
+        foreach (array_keys($statuses) as $status) {
+            $stored[$status] = (string)(bts_row($site, 'posts', 'slug = ?', ['status-' . $status . '-' . $run])['status'] ?? 'missing');
+        }
+        $expected = ['publish' => 'published', 'private' => 'draft', 'draft' => 'draft', 'pending' => 'draft', 'future' => 'draft'];
+        bts_check($stored === $expected, 'With "' . $choice . '", only the published WordPress post is published; the others are drafts (' . implode(', ', array_map(static fn($k, $v) => $k . ': ' . $v, array_keys($stored), $stored)) . ')');
+
+        // A signed-out visitor.
+        $visitor = [];
+        $public = bts_request($site, '/stream/status-publish-' . $run . '/', $visitor);
+        bts_check($public['status'] === 200 && str_contains($public['body'], 'The published post of run ' . $run . '.'), 'Signed out, the published post has its public page (HTTP ' . $public['status'] . ', "' . $choice . '")');
+        $home = bts_request($site, '/', $visitor)['body'] . bts_request($site, '/stream/', $visitor)['body'] . bts_request($site, '/feed.xml', $visitor)['body'];
+        $shown = [];
+        foreach (['private', 'draft', 'pending', 'future'] as $status) {
+            $label = $statuses[$status][1];
+            $page = bts_request($site, '/stream/status-' . $status . '-' . $run . '/', $visitor);
+            if ($page['status'] !== 404 || str_contains($page['body'], 'The ' . $label . ' post of run ' . $run . '.') || str_contains($home, 'The ' . $label . ' post of run ' . $run . '.')) {
+                $shown[] = $status . ' (HTTP ' . $page['status'] . ')';
+            }
+        }
+        bts_check($shown === [], 'Signed out, a request for each private, draft, pending, or scheduled post gets no post, and none is listed or in the feed ("' . $choice . '")' . ($shown === [] ? '' : ': ' . implode(', ', $shown)));
+    }
     bts_site_stop($site);
 });
 
