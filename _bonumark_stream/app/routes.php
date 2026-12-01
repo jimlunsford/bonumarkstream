@@ -546,7 +546,7 @@ function bms_handle_search_route(): void
     require_once __DIR__ . '/renderer.php';
     require_once __DIR__ . '/pages.php';
     $query = trim((string)($_GET['q'] ?? $_GET['s'] ?? ''));
-    echo bms_render_stream_search($query);
+    echo bms_render_stream_search($query, bms_search_request_page_number());
 }
 
 function bms_dispatch_public_route(string $route): bool

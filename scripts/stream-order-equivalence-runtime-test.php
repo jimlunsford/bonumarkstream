@@ -19,9 +19,9 @@
  * sort, and search is fetched over HTTP, and the posts it lists are compared
  * with the posts the pre-Work 52 functions list for the same data, computed
  * inside the install: bms_render_stream_index(), bms_render_rss_feed(), and
- * bms_render_xml_sitemap() over bms_list_content_records(), and
- * bms_filter_stream_posts_for_search(), all of which remain for Static Site
- * Export, and the Admin -> Content filtering and sorting as it was.
+ * bms_render_xml_sitemap() over bms_list_content_records(), which remain for
+ * Static Site Export, bms_filter_stream_posts_for_search(), which remains,
+ * and the Admin -> Content filtering and sorting as it was.
  *
  * BMS_EQUIVALENCE_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. BMS_EQUIVALENCE_REPORT
@@ -45,7 +45,9 @@ $reportDirectory = (string)getenv('BMS_EQUIVALENCE_REPORT');
 const EQUIVALENCE_PER_PAGE = 7;
 const EQUIVALENCE_TIMEZONE = 'America/New_York';
 const EQUIVALENCE_CUTOVER = '2024-06-01 00:00:00';
-const EQUIVALENCE_SEARCHES = ['ordinary', 'tide report', '100%', 'snake_case', 'wow!', 'CAFÉ', 'zephyr', 'c:\\temp', 'nothing matches this', ''];
+// Text copied from a post finds it, in any script, as before; how the two
+// lowercase differs is reported in docs/UPGRADING.md.
+const EQUIVALENCE_SEARCHES = ['ordinary', 'tide report', '100%', 'snake_case', 'wow!', 'CAFÉ', 'zephyr', 'c:\\temp', 'İstanbul', 'ΟΔΟΣ', 'ᲐᲑᲒ', 'nothing matches this', ''];
 const EQUIVALENCE_ADMIN_SEARCHES = ['', 'ordinary', 'CAFÉ', '100%'];
 
 /** The posts of the fixture: slug => columns that differ from an ordinary published post. */
@@ -80,6 +82,7 @@ function equivalence_fixture_posts(): array
         'snake' => ['published_at' => '2024-06-13 10:00:00', 'content_body' => "\nThe snake_case value.\n"],
         'snake-x' => ['published_at' => '2024-06-13 11:00:00', 'content_body' => "\nThe snakeXcase value.\n"],
         'cafe' => ['published_at' => '2024-06-13 12:00:00', 'content_body' => "\nCafé ZEPHYR notes in C:\\temp.\n"],
+        'scripts' => ['published_at' => '2024-06-13 13:00:00', 'content_body' => "\nİstanbul, ΟΔΟΣ, and ᲐᲑᲒ.\n"],
         // Published on the site's clock, before the cutover.
         'late-may' => ['published_at' => '2024-05-31 23:00:00'],
         'fallback-early' => ['published_at' => '2023-11-05 01:10:00'],

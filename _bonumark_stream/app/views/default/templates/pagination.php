@@ -1,7 +1,7 @@
 <?php
 $data = is_array($bms_theme_data ?? null) ? $bms_theme_data : [];
 ?>
-<nav class="stream-pagination pagination-load-more" aria-label="Stream pagination">
+<nav class="stream-pagination pagination-load-more" aria-label="<?= htmlspecialchars((string)($data['navigation_label'] ?? 'Stream pagination'), ENT_QUOTES, 'UTF-8') ?>">
   <?php if (!empty($data['has_older'])): ?>
     <div class="pagination-older"><a href="<?= htmlspecialchars((string)($data['older_url'] ?? '#'), ENT_QUOTES, 'UTF-8') ?>" data-load-more-url="<?= htmlspecialchars((string)($data['older_ajax_url'] ?? $data['older_url'] ?? '#'), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string)($data['older_label'] ?? 'Load More'), ENT_QUOTES, 'UTF-8') ?></a></div>
   <?php else: ?>

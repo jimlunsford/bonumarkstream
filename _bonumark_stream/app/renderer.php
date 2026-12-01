@@ -160,6 +160,7 @@ function bms_stream_pagination_view_data(int $pageNumber, int $totalPages, strin
         'older_url' => $hasOlder ? bms_url_path($olderPath) : '',
         'older_ajax_url' => $hasOlder ? bms_url_path($olderAjaxPath) : '',
         'older_canonical_url' => $hasOlder ? bms_url_path($olderCanonicalPath) : '',
+        'navigation_label' => 'Stream pagination',
         'older_label' => 'Load More',
         'complete_label' => 'No more posts',
         'back_to_top_url' => '#site-main',
@@ -1042,11 +1043,23 @@ function bms_filter_stream_posts_for_search(array $pages, string $query): array
     return $matches;
 }
 
-function bms_render_stream_search(string $query = ''): string
+/**
+ * One page of public search results. The database matches the text and
+ * returns only the posts of the page, with COUNT(*) for the total; see
+ * bms_stream_search_sql() for how its matching compares with
+ * bms_filter_stream_posts_for_search(). Results keep the Stream order and
+ * page with the archive's posts-per-page setting and Load More.
+ */
+function bms_render_stream_search(string $query = '', int $pageNumber = 1): string
 {
     $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
     $query = trim($query);
-    $matches = bms_filter_stream_posts_for_search(bms_list_content_records('published'), $query);
+    $results = ['total' => 0, 'page' => 1, 'total_pages' => 1, 'pages' => []];
+    if ($query !== '') {
+        $results = bms_stream_query_paged(['statuses' => ['published'], 'search' => $query], bms_stream_posts_per_page(), $pageNumber);
+    }
+    $matches = $results['pages'];
+    $pageNumber = $results['page'];
     $items = $query !== '' ? bms_render_stream_cards($matches) : '';
     if ($query !== '' && $items === '') {
         $items = bms_render_public_theme_template('empty', [
@@ -1056,13 +1069,16 @@ function bms_render_stream_search(string $query = ''): string
             'message' => 'Try a different search term.',
         ]);
     }
+    $pagination = $query !== '' && $results['total_pages'] > 1
+        ? bms_render_public_theme_template('pagination', bms_search_pagination_view_data($query, $pageNumber, $results['total_pages']))
+        : '';
 
-    $titleText = $query !== '' ? 'Search results for ' . $query . ' | ' . $siteNameRaw : 'Search | ' . $siteNameRaw;
+    $titleText = $query !== '' ? 'Search results for ' . $query . ($pageNumber > 1 ? ', Page ' . $pageNumber : '') . ' | ' . $siteNameRaw : 'Search | ' . $siteNameRaw;
     $view = [
         'site_name' => $siteNameRaw,
         'title' => $titleText,
         'description' => 'Search stream posts from ' . $siteNameRaw . '.',
-        'canonical' => bms_site_url('search.php' . ($query !== '' ? '?q=' . rawurlencode($query) : '')),
+        'canonical' => bms_site_url('search.php' . ($query !== '' ? '?q=' . rawurlencode($query) . ($pageNumber > 1 ? '&page=' . $pageNumber : '') : '')),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
@@ -1073,12 +1089,40 @@ function bms_render_stream_search(string $query = ''): string
         'footer_html' => bms_render_public_footer('search.php'),
         'query' => $query,
         'items_html' => $items,
+        // The results on this page; result_count counts every match.
         'results' => $matches,
-        'result_count' => count($matches),
+        'result_count' => $results['total'],
+        'page_number' => $pageNumber,
+        'total_pages' => $results['total_pages'],
+        'pagination_html' => $pagination,
         'search_url' => bms_url_path('search.php'),
     ];
 
     return bms_render_public_theme_template('search', $view);
+}
+
+/**
+ * The archive's pagination for page $pageNumber of the results for $query:
+ * Load More fetches search.php?q=...&page=N, and without JavaScript the
+ * link opens that page.
+ */
+function bms_search_pagination_view_data(string $query, int $pageNumber, int $totalPages): array
+{
+    $data = bms_stream_pagination_view_data($pageNumber, $totalPages, 'search');
+    $olderUrl = $data['has_older'] ? bms_url_path('search.php?q=' . rawurlencode($query) . '&page=' . ($data['page_number'] + 1)) : '';
+    return array_replace($data, [
+        'older_url' => $olderUrl,
+        'older_ajax_url' => $olderUrl,
+        'older_canonical_url' => $olderUrl,
+        'navigation_label' => 'Search results pagination',
+    ]);
+}
+
+/** The results page a search request asks for, from ?page=N. */
+function bms_search_request_page_number(): int
+{
+    $page = $_GET['page'] ?? '1';
+    return is_string($page) && preg_match('/^[0-9]{1,9}$/D', $page) === 1 ? max(1, (int)$page) : 1;
 }
 
 function bms_xml_escape(string $value): string
