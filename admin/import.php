@@ -450,7 +450,7 @@ bms_admin_header('Import', [
     </div>
 
     <?php if ($warnings): ?>
-      <div class="notice warning"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong><p><?= htmlspecialchars(implode(' ', $warnings), ENT_QUOTES, 'UTF-8') ?></p></div></div>
+      <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong><?php foreach ($warnings as $warning): ?><p><?= htmlspecialchars((string)$warning, ENT_QUOTES, 'UTF-8') ?></p><?php endforeach; ?></div></div></div>
     <?php endif; ?>
 
     <p class="meta">Displaying <?= count($displayItems) ?> of <?= count($items) ?> staged item(s). <a class="system-text-link" href="#import-confirm">Go to import options</a></p>

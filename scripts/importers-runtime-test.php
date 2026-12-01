@@ -36,6 +36,10 @@
  * import as drafts, and they do: only the published post is public, and a
  * signed-out request for each of the others gets no post.
  *
+ * Import preview warnings. The preview shows the importer's warnings in the
+ * Admin's warning notice, which the Admin stylesheet draws, with each
+ * warning, such as the password and status warnings, in its own paragraph.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -363,6 +367,29 @@ bts_section('WordPress post status', static function () use ($source): void {
         }
         bts_check($shown === [], 'Signed out, a request for each private, draft, pending, or scheduled post gets no post, and none is listed or in the feed ("' . $choice . '")' . ($shown === [] ? '' : ': ' . implode(', ', $shown)));
     }
+    bts_site_stop($site);
+});
+
+bts_section('Import preview warnings', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $preview = importers_preview($site, $owner, 'warnings.xml', 'text/xml', importers_wxr([
+        ['id' => 51, 'title' => 'Open post', 'slug' => 'open-post', 'body' => 'Open.', 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish'],
+        ['id' => 52, 'title' => 'Members post', 'slug' => 'members-post', 'body' => 'Members.', 'pubDate' => 'Tue, 02 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-02 10:00:00', 'post_date_gmt' => '2024-04-02 10:00:00', 'status' => 'publish', 'password' => 'secret'],
+        ['id' => 53, 'title' => 'Private post', 'slug' => 'private-post', 'body' => 'Private.', 'pubDate' => 'Wed, 03 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-03 10:00:00', 'post_date_gmt' => '2024-04-03 10:00:00', 'status' => 'private'],
+    ]));
+    // The Admin stylesheet draws a flash notice, not a bare notice: the box
+    // must be one, with each warning in its own paragraph.
+    $found = preg_match('#<div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong>((?:<p>[^<]*</p>)+)</div></div></div>#', $preview['body'], $box) === 1;
+    preg_match_all('#<p>([^<]*)</p>#', (string)($box[1] ?? ''), $paragraphs);
+    $messages = array_map(static fn(string $p): string => html_entity_decode($p, ENT_QUOTES, 'UTF-8'), $paragraphs[1]);
+    $password = array_values(array_filter($messages, static fn(string $m): bool => str_starts_with($m, '1 WordPress post(s) have a password.')));
+    $status = array_values(array_filter($messages, static fn(string $m): bool => str_starts_with($m, '1 WordPress post(s) are not public in WordPress (1 private)')));
+    bts_check($found, 'The preview shows its warnings in the Admin warning notice');
+    bts_check(count($messages) >= 3 && count($password) === 1 && count($status) === 1, 'Each warning has its own paragraph, the password and status warnings included (' . count($messages) . ' paragraphs)');
+    $css = (string)@file_get_contents(bts_site($site)['root'] . '/assets/admin-shell.css');
+    bts_check(preg_match('#body\.bonumark-admin \.flash\.notice\.warning\s*\{[^}]*border-left-color:\s*var\(--admin-warning\)#', $css) === 1 && preg_match('#body\.bonumark-admin \.flash\.notice\s*\{[^}]*background:\s*var\(--admin-surface-2\)#', $css) === 1,
+        'The Admin stylesheet draws that notice with the --admin-* tokens');
     bts_site_stop($site);
 });
 
