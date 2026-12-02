@@ -8,8 +8,9 @@
  * slug in use, a bulk publish of a post that is gone), uploads (Upload
  * Media and the Media picker, with a file type that is not allowed),
  * Navigation (a Page already in the menu), accounts (a username in use, an
- * account that is not there), Upgrade (a ZIP that is not a release) and
- * Places (a coordinate out of range, a missing name).
+ * account that is not there), Upgrade (a ZIP that is not a release, and one
+ * with an unsafe path, which must leave nothing in tmp/upgrades/pending/)
+ * and Places (a coordinate out of range, a missing name).
  * Each must show Bonumark's reason, not "Please try again.", and leave
  * every record as it was. A database error must keep the page's general
  * message, on a form and in a list of results (a bulk media action), and
@@ -316,6 +317,22 @@ try {
     $refused($html, 'This does not look like a Bonumark Stream release package.', 'Upgrade package checked.', 'Upgrade');
     bms_refused_test_expect(!str_contains($html, 'name="confirm_upgrade"') && $count('upgrade_history') === $history && (string)file_get_contents($temporary . '/_bonumark_stream/VERSION') === $version, 'Upgrade: nothing is staged, run or recorded');
     bms_refused_test_expect(array_values(array_filter(bms_refused_test_files($temporary . '/_bonumark_stream/tmp'), static fn(string $file): bool => str_starts_with($file, 'upgrades/'))) === array_values(array_filter($upgradeFiles, static fn(string $file): bool => str_starts_with($file, 'upgrades/'))), 'Upgrade: the refused package leaves no file behind');
+
+    // Upgrade: a ZIP whose entries the safe extraction refuses. The uploaded
+    // ZIP must not stay in pending/, and the precheck folder must go too.
+    $zipPath = $temporary . '/unsafe-paths.zip';
+    $zip = new ZipArchive();
+    $zip->open($zipPath, ZipArchive::CREATE);
+    $zip->addFromString('bonumark-stream/VERSION', '9.9.9');
+    $zip->addFromString('../escape.txt', 'Outside the precheck folder.');
+    $zip->close();
+    $response = $post('/admin/upgrade.php', [], ['upgrade_zip' => ['unsafe-paths.zip', 'application/zip', (string)file_get_contents($zipPath)]]);
+    $html = $get('/admin/upgrade.php')['body'];
+    bms_refused_test_expect($response['status'] === 302, 'Upgrade, unsafe package: the refused package redirects to Upgrade');
+    $refused($html, 'Unsafe ZIP package path detected.', 'Upgrade package checked.', 'Upgrade, unsafe package');
+    bms_refused_test_expect(is_dir($temporary . '/_bonumark_stream/tmp/upgrades/pending') && bms_refused_test_files($temporary . '/_bonumark_stream/tmp/upgrades/pending') === [], 'Upgrade, unsafe package: nothing is left in pending/');
+    bms_refused_test_expect((glob($temporary . '/_bonumark_stream/tmp/upgrades/precheck-*') ?: []) === [] && !is_file($temporary . '/_bonumark_stream/tmp/upgrades/escape.txt'), 'Upgrade, unsafe package: no precheck folder or extracted file is left');
+    bms_refused_test_expect(!str_contains($html, 'name="confirm_upgrade"') && $count('upgrade_history') === $history && (string)file_get_contents($temporary . '/_bonumark_stream/VERSION') === $version, 'Upgrade, unsafe package: nothing is staged, run or recorded');
 
     // Places: a coordinate out of range and a missing name are validation
     // messages (InvalidArgumentException), shown like any other refusal; the

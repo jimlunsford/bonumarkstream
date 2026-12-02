@@ -1053,13 +1053,15 @@ function bms_upgrade_precheck_package(string $uploadedPath, string $uploadedName
         throw new RuntimeException('Could not open the uploaded ZIP package.');
     }
 
+    // A package the checks refuse, from its first entry on, leaves neither
+    // the uploaded ZIP in pending/ nor the precheck folder behind.
     try {
-        bms_upgrade_safe_extract($zip, $extractRoot);
-    } finally {
-        $zip->close();
-    }
+        try {
+            bms_upgrade_safe_extract($zip, $extractRoot);
+        } finally {
+            $zip->close();
+        }
 
-    try {
         $packageRoot = bms_upgrade_find_package_root($extractRoot);
         $packageVersion = bms_upgrade_package_version($packageRoot);
         bms_upgrade_verify_manifest($packageRoot);
