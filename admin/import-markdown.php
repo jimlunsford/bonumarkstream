@@ -17,7 +17,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // while ActivityPub is recording publications.
         $federationLive = bms_activitypub_records_publications();
         $federate = $federationLive && !empty($_POST['federate']);
-        $imported = bms_import_markdown_content_to_database($force, $federate);
+        $report = [];
+        $imported = bms_import_markdown_content_to_database($force, $federate, $report);
         $message = 'Markdown import complete. Imported or refreshed ' . (int)$imported . ' content record(s).';
         if ($federationLive) {
             $message .= $federate
@@ -25,6 +26,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 : ' Nothing was sent to your fediverse followers.';
         }
         bms_flash($message, 'success');
+        if (!empty($report['times_approximate'])) {
+            bms_flash('The publication time of ' . implode(', ', $report['times_approximate']) . ' could not be stored exactly on this site because of its pre-0.5.23 timestamp history.', 'warning');
+        }
         bms_redirect(bms_admin_url('import-markdown.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('import-markdown', $e);

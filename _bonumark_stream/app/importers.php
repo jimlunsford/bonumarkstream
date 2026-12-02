@@ -547,6 +547,34 @@ function bms_import_date_fields(string $utc, string $raw = ''): array
     return ['date' => $local->format('Y-m-d'), 'created_at' => $local->format('Y-m-d H:i:s'), 'published_at' => $utc];
 }
 
+/** The creation time a parsed Markdown file names, or its date when it names none. */
+function bms_import_markdown_created_raw(array $parsed): string
+{
+    $created = $parsed['stream_created_at'] ?? '';
+    $created = is_scalar($created) ? trim((string)$created) : '';
+    if ($created !== '') {
+        return $created;
+    }
+    $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
+    $date = $frontMatter['date'] ?? '';
+    return is_scalar($date) ? trim((string)$date) : '';
+}
+
+/**
+ * The publication time a parsed Markdown file names, as a UTC 'Y-m-d H:i:s'
+ * value, or '' when it names none. A Bonumark document names it in UTC as
+ * published_at. Without one, the file's creation time, or its date when it
+ * names none, is read on this site's clock unless it names an offset. An
+ * uploaded Markdown file and Markdown Folders read the same time.
+ */
+function bms_import_markdown_published_instant(array $parsed): string
+{
+    $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
+    $published = $frontMatter['published_at'] ?? '';
+    $publishedAt = is_scalar($published) ? bms_import_utc_instant((string)$published, bms_utc_timezone()) : '';
+    return $publishedAt !== '' ? $publishedAt : bms_import_utc_instant(bms_import_markdown_created_raw($parsed));
+}
+
 function bms_import_normalize_status(string $value): string
 {
     $value = strtolower(trim($value));
