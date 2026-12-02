@@ -746,7 +746,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     // Discovery is bounded and SSRF-safe, and every fetch passes the
     // pre-authentication lookup limits first. New documents are not cached
     // until their key has successfully authenticated the activity.
-    $discovery = ['client_address' => (string)($request['remote_address'] ?? ($_SERVER['REMOTE_ADDR'] ?? '')), 'reservations' => []];
+    $discovery = ['client_address' => (string)($request['remote_address'] ?? bms_client_address()), 'reservations' => []];
     $remoteActor = bms_activitypub_inbox_remote_actor($actorUri, false, $discovery, $fetcher, $resolver);
     $remoteActorWasCached = isset($remoteActor['id']);
     if (!hash_equals($actorUri, (string)$remoteActor['key_owner_uri'])) {

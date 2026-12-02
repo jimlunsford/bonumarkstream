@@ -18,7 +18,7 @@ function bms_stream_like_cookie_value(): string
     try {
         $value = bin2hex(random_bytes(32));
     } catch (Throwable $e) {
-        $value = hash('sha256', uniqid('bms-like-', true) . '|' . (string)($_SERVER['REMOTE_ADDR'] ?? '') . '|' . microtime(true));
+        $value = hash('sha256', uniqid('bms-like-', true) . '|' . bms_client_address() . '|' . microtime(true));
     }
 
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
@@ -42,7 +42,7 @@ function bms_stream_like_visitor_hash(): string
 
 function bms_stream_like_ip_hash(): string
 {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    $ip = bms_client_address();
     $salt = (string)(bms_config()['security_salt'] ?? 'bonumark-stream');
     return hash('sha256', $ip . '|' . $salt);
 }

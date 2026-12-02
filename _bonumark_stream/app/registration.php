@@ -92,7 +92,7 @@ function bms_registration_mail_ready(): bool
 
 function bms_registration_ip_hash(): string
 {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = bms_client_address() ?: 'unknown';
     return hash('sha256', $ip . '|registration|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 
@@ -199,7 +199,7 @@ function bms_registration_resend_identifier_hash(string $identifier): string
 
 function bms_registration_resend_ip_hash(): string
 {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = bms_client_address() ?: 'unknown';
     return hash('sha256', $ip . '|verification-resend|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 

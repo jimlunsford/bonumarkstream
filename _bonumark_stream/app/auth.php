@@ -613,24 +613,14 @@ function bms_sign_out_other_devices(): void
 }
 
 /**
- * The network a sign-in attempt comes from. IPv4 addresses are used as they
- * are. An IPv6 address counts as its /64 network, because one subscriber
- * usually controls a whole /64.
+ * The network a sign-in attempt comes from: the client's address, from
+ * bms_client_address(). IPv4 addresses are used as they are. An IPv6
+ * address counts as its /64 network, because one subscriber usually
+ * controls a whole /64.
  */
 function bms_login_network_address(): string
 {
-    $ip = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
-    $packed = $ip !== '' ? @inet_pton($ip) : false;
-    if (!is_string($packed)) {
-        return $ip !== '' ? $ip : 'unknown';
-    }
-    if (strlen($packed) === 16) {
-        if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
-            return (string)inet_ntop(substr($packed, 12));
-        }
-        return (string)inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
-    }
-    return (string)inet_ntop($packed);
+    return bms_client_network_key(bms_client_address());
 }
 
 function bms_login_ip_hash(): string

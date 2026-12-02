@@ -11,7 +11,7 @@ function bms_password_recovery_mail_ready(): bool
 
 function bms_password_recovery_ip_hash(): string
 {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = bms_client_address() ?: 'unknown';
     return hash('sha256', $ip . '|password-recovery|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 

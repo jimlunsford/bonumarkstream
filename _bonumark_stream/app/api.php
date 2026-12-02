@@ -186,7 +186,7 @@ function bms_api_token_preview(string $token): array
 
 function bms_api_hash_ip(string $value = ''): string
 {
-    $ip = $value !== '' ? $value : (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = $value !== '' ? $value : (bms_client_address() ?: 'unknown');
     return hash_hmac('sha256', $ip, (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 

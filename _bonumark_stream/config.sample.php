@@ -64,6 +64,20 @@ return [
     'mail_smtp_password' => '',
     'mail_sendmail_path' => '/usr/sbin/sendmail',
     'security_salt' => 'replace-during-install',
+    // Reverse proxies and load balancers in front of this site. Off (empty)
+    // by default. Rate limits, such as those for sign-in, comments,
+    // registration, password reset, the Remote API, and the ActivityPub
+    // inbox, count each visitor by address. Behind a proxy, every request
+    // arrives from the proxy, so the preferred fix is the web server's own
+    // setting that restores the visitor's address (Nginx real_ip, Apache
+    // mod_remoteip); see docs/INSTALL.md. When that is not available, list
+    // each proxy's address or CIDR range here, for example:
+    //     'trusted_proxies' => ['192.0.2.10', '10.0.0.0/8', '2001:db8::/32'],
+    // For a request from a listed address only, the visitor's address is
+    // read from X-Forwarded-For, right to left, skipping listed proxies.
+    // List only proxies you run or trust: a listed address can send any
+    // X-Forwarded-For value.
+    'trusted_proxies' => [],
     'database' => [
         'host' => 'localhost',
         'name' => '',

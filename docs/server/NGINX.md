@@ -80,6 +80,10 @@ fastcgi_param HTTP_CONTENT_DIGEST $http_content_digest;
 
 Keep the original `Host`, `Content-Type`, and `Content-Length` request values as well. Nginx normally passes them through the standard FastCGI parameters, but a reverse proxy or customized include must not remove or rewrite them. Bonumark rejects an inbox request when the signed host, body length, or digest no longer matches what PHP receives.
 
+## Behind a reverse proxy or load balancer
+
+When Nginx sits behind a CDN, another proxy, or a load balancer, restore each visitor's address with `ngx_http_realip_module` (`set_real_ip_from`, `real_ip_header X-Forwarded-For`, `real_ip_recursive on`), so Bonumark's rate limits count each visitor by their own address. [Behind a reverse proxy or load balancer](../INSTALL.md#behind-a-reverse-proxy-or-load-balancer) in the install guide has the example and the `trusted_proxies` setting for hosts where the server configuration cannot be changed.
+
 ## File permissions
 
 Nginx does not require the PHP-FPM user to own Bonumark application code. A locked-down deployment can keep package-managed software read-only to PHP while granting PHP write access only to the runtime paths reported by **Admin → System Check**.
