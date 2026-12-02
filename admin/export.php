@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/media.php';
 require_once __DIR__ . '/../_bonumark_stream/app/portability.php';
+require_once __DIR__ . '/../_bonumark_stream/app/export-builder.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('view_system');
@@ -11,11 +12,14 @@ $staticRendererReady = false;
 ob_start();
 try {
     if (is_file(__DIR__ . '/../_bonumark_stream/app/renderer.php')
-        && is_file(__DIR__ . '/../_bonumark_stream/app/pages.php')) {
+        && is_file(__DIR__ . '/../_bonumark_stream/app/pages.php')
+        && is_file(__DIR__ . '/../_bonumark_stream/app/sitemap.php')) {
         require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
         require_once __DIR__ . '/../_bonumark_stream/app/pages.php';
-        $staticRendererReady = function_exists('bms_generate_static_site_export')
-            && function_exists('bms_generate_static_page_exports');
+        require_once __DIR__ . '/../_bonumark_stream/app/sitemap.php';
+        $staticRendererReady = function_exists('bms_render_stream_index_from_database')
+            && function_exists('bms_render_page')
+            && function_exists('bms_send_xml_sitemap');
     }
 } catch (Throwable $e) {
     $staticRendererReady = false;
@@ -23,270 +27,108 @@ try {
     ob_end_clean();
 }
 
-/**
- * Add every file under $baseDir. With $storeCompressed, files whose format is
- * already compressed, such as photos, audio, and video, are stored as they
- * are instead of compressed again, which saves time on large media folders.
- */
-function bms_export_add_directory(ZipArchive $zip, string $baseDir, string $zipPrefix = '', bool $storeCompressed = false): void
-{
-    if (!is_dir($baseDir)) {
-        return;
-    }
-    $baseDir = rtrim($baseDir, '/\\');
-    $stored = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp3', 'm4a', 'ogg', 'mp4', 'webm', 'mov', 'pdf', 'docx', 'zip'];
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($baseDir, FilesystemIterator::SKIP_DOTS));
-    foreach ($iterator as $file) {
-        if (!$file->isFile()) {
-            continue;
-        }
-        $path = $file->getPathname();
-        $relative = ltrim(str_replace('\\', '/', substr($path, strlen($baseDir))), '/');
-        $name = trim($zipPrefix . '/' . $relative, '/');
-        if (!$zip->addFile($path, $name)) {
-            throw new RuntimeException('Could not add a file to the export ZIP.');
-        }
-        if ($storeCompressed && in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), $stored, true)) {
-            $zip->setCompressionName($name, ZipArchive::CM_STORE);
-        }
-    }
-}
-
-
-function bms_export_add_string(ZipArchive $zip, string $name, string $contents): void
-{
-    if (!$zip->addFromString($name, $contents)) {
-        throw new RuntimeException('Could not add content to the export ZIP.');
-    }
-}
-
-
-function bms_export_markdown_from_database(ZipArchive $zip): int
-{
-    $count = 0;
-    $manifest = [
-        'generated_at' => date('c'),
-        'source' => 'database-first-content-records',
-        'version' => bms_version(),
-        'format_version' => bms_portability_format_version(),
-        'items' => [],
-    ];
-    $sections = [
-        'published' => 'posts/published',
-        'drafts' => 'posts/drafts',
-        'scheduled' => 'posts/scheduled',
-        'pages/published' => 'pages/published',
-        'pages/drafts' => 'pages/drafts',
-    ];
-    foreach ($sections as $section => $zipDir) {
-        foreach (bms_list_content_records($section) as $page) {
-            $slug = bms_slugify((string)($page['slug'] ?? ''));
-            if ($slug === '') {
-                $slug = 'content-' . (++$count);
-            }
-            $filename = $slug . '.md';
-            // The stored document plus the publication fields kept in database
-            // columns: the publication instant and the pin state.
-            $raw = bms_portability_export_document($page);
-            $zipPath = 'markdown/' . trim($zipDir, '/') . '/' . $filename;
-            bms_export_add_string($zip, $zipPath, $raw);
-            $manifest['items'][] = [
-                'path' => $zipPath,
-                'title' => (string)($page['title'] ?? ''),
-                'slug' => $slug,
-                'status' => (string)($page['status'] ?? ''),
-                'content_type' => (string)($page['content_type'] ?? $page['post_type'] ?? 'stream'),
-                'date' => (string)($page['date'] ?? ''),
-            ];
-            $count++;
-        }
-    }
-    bms_export_add_string($zip, 'markdown/manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-    // Media library details, including files no post uses. A Full export also
-    // carries the files; Import restores both.
-    bms_export_add_string($zip, bms_portability_media_manifest_entry(), json_encode(bms_portability_media_manifest(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-    bms_export_add_string($zip, 'markdown/README.txt', "This Markdown export was generated from database-first Bonumark Stream content records. Markdown is export output and import material only.\n\nThis is a content-only export, not a backup. It carries Stream Posts, Pages, and media library details. It does not carry comments, commenter accounts, settings, analytics, Profiles, the Local Places directory, or ActivityPub state. Use server backups of the database and site files for full recovery.\n");
-    return $count;
-}
+$exportKindLabels = ['markdown' => 'Markdown', 'static' => 'Static Site', 'media' => 'Media', 'database' => 'Database', 'full' => 'Full package'];
 
 /**
- * Settings that hold secrets. Their values are never written to an export.
- *
- * @return list<string>
+ * Work on the export for about ten seconds. When it is finished, send the
+ * ZIP and remove it; otherwise come back to Export, where the owner
+ * continues. A failed step removes everything the export had written.
  */
-function bms_export_secret_setting_keys(): array
+function bms_export_run_and_respond(array $job): never
 {
-    return ['mail_smtp_password'];
-}
-
-function bms_export_database_tables(): array
-{
-    $prefix = bms_table_prefix();
-    $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $prefix) . '%';
-    try {
-        $stmt = bms_db()->query('SHOW TABLES LIKE ' . bms_db()->quote($like));
-        $tables = array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
-        sort($tables, SORT_NATURAL);
-        return $tables;
-    } catch (Throwable $e) {
-        $fallback = [
-            'settings', 'users', 'posts', 'terms', 'post_terms', 'revisions', 'login_attempts',
-            'upgrade_history', 'migrations', 'media', 'trash', 'autosaves', 'stream_likes',
-            'stream_like_attempts', 'comments', 'mail_test_deliveries', 'registration_invites',
-            'password_reset_tokens', 'password_reset_attempts', 'email_verification_attempts',
-            'api_tokens', 'api_audit_log', 'api_rate_limit_attempts', 'api_idempotency_keys',
-            'analytics_daily',
-        ];
-        return array_map('bms_table', $fallback);
-    }
-}
-
-function bms_export_database_sql(): string
-{
-    $tables = bms_export_database_tables();
-    $sql = "-- Bonumark Stream database export\n-- Generated: " . date('c') . "\n-- Warning: this private backup may contain password hashes, email addresses, API token hashes, security logs, and account data.\n-- The SMTP password is never included.\n\n";
-    $settingsTable = bms_table('settings');
-    $secretSettings = bms_export_secret_setting_keys();
-    foreach ($tables as $table) {
-        $safeTable = preg_replace('/[^A-Za-z0-9_]/', '', $table) ?: '';
-        if ($safeTable === '' || !str_starts_with($safeTable, bms_table_prefix())) {
-            continue;
-        }
-        try {
-            $rows = bms_db()->query('SELECT * FROM `' . $safeTable . '`')->fetchAll(PDO::FETCH_ASSOC) ?: [];
-        } catch (Throwable $e) {
-            continue;
-        }
-        $sql .= "-- Table: {$safeTable}\n";
-        foreach ($rows as $row) {
-            if ($safeTable === $settingsTable && in_array((string)($row['setting_key'] ?? ''), $secretSettings, true)) {
-                continue;
-            }
-            $columns = array_map(fn($c) => '`' . str_replace('`', '``', $c) . '`', array_keys($row));
-            $values = array_map(function ($value) {
-                if ($value === null) { return 'NULL'; }
-                return bms_db()->quote((string)$value);
-            }, array_values($row));
-            $sql .= 'INSERT INTO `' . $safeTable . '` (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $values) . ");\n";
-        }
-        $sql .= "\n";
-    }
-    return $sql;
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    bms_verify_csrf();
-    $kind = (string)($_POST['export_kind'] ?? '');
-    if (!class_exists('ZipArchive')) {
-        bms_flash('Export requires PHP ZipArchive. Ask the host to enable it.', 'error');
-        bms_redirect(bms_admin_url('export.php'));
-    }
-    $path = null;
-    $staticTargetRoot = null;
-    $zip = null;
     $download = null;
-    $exportError = null;
-    $filename = 'bonumark-stream-export-' . $kind . '-' . date('Ymd-His') . '.zip';
-    // Buffer diagnostics until generation and finalization have both succeeded.
-    // No download headers or bytes are emitted for a failed build.
+    $failure = null;
+    // Buffer diagnostics until the archive is finished. No download headers
+    // or bytes are sent for a failed build.
     ob_start();
     try {
-        if (!in_array($kind, ['markdown', 'static', 'media', 'database', 'full'], true)) {
-            throw new RuntimeException('Unknown export type.');
-        }
-        if (($kind === 'static' || $kind === 'full') && !$staticRendererReady) {
-            throw new RuntimeException('Static renderer unavailable.');
-        }
-        $tmp = bms_root_path('tmp/exports');
-        if (!is_dir($tmp) && !mkdir($tmp, 0755, true)) {
-            throw new RuntimeException('Could not create export directory.');
-        }
-        // Separate working names prevent simultaneous downloads from colliding.
-        $path = tempnam($tmp, 'export-');
-        if ($path === false || dirname($path) !== realpath($tmp)) {
-            throw new RuntimeException('Could not create temporary export file.');
-        }
-        $zip = new ZipArchive();
-        if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-            throw new RuntimeException('Could not create export ZIP.');
-        }
-        if ($kind === 'markdown' || $kind === 'full') {
-            bms_export_markdown_from_database($zip);
-            bms_export_add_directory($zip, bms_content_path('versions'), 'content/versions');
-        }
-        if ($kind === 'static' || $kind === 'full') {
-            $staticTargetRoot = bms_static_site_export_root('export-' . bin2hex(random_bytes(12)));
-            bms_generate_static_site_export($staticTargetRoot);
-            // Zero posts is valid, but even an empty site must have a homepage.
-            $index = bms_static_site_export_path('index.html', $staticTargetRoot);
-            if (!is_file($index) || filesize($index) === 0) {
-                throw new RuntimeException('Static generation did not produce a homepage.');
+        $job = bms_export_job_step($job, microtime(true) + bms_export_step_seconds());
+        if (!empty($job['done'])) {
+            $download = fopen(bms_export_job_archive_path($job), 'rb');
+            $stat = is_resource($download) ? fstat($download) : false;
+            if ($stat === false || $stat['size'] < 1) {
+                throw new RuntimeException('Could not read finalized export ZIP.');
             }
-            bms_export_add_directory($zip, $staticTargetRoot, 'static');
-            bms_export_add_directory($zip, bms_public_path('assets'), 'static/assets');
-            // A Full export carries the media files once, in media/ below.
-            if ($kind === 'static') {
-                bms_export_add_directory($zip, bms_public_path('media'), 'static/media', true);
-            }
-        }
-        if ($kind === 'media' || $kind === 'full') {
-            bms_export_add_directory($zip, bms_public_path('media'), 'media', true);
-        }
-        if ($kind === 'database' || $kind === 'full') {
-            bms_export_add_string($zip, 'database/bonumark.sql', bms_export_database_sql());
-        }
-        $exportNote = $kind === 'full'
-            ? "Media: stored once, in media/. To publish the static copy in static/, copy media/ to static/media/.\n"
-            : '';
-        bms_export_add_string($zip, 'EXPORT.txt', "Bonumark Stream export\nType: {$kind}\nVersion: " . bms_version() . "\nGenerated: " . date('c') . "\n" . $exportNote);
-        // addFile() reads source bytes at close(), not when it is queued.
-        if (!$zip->close()) {
-            throw new RuntimeException('Could not finalize export ZIP.');
-        }
-        $zip = null;
-        $download = fopen($path, 'rb');
-        $stat = is_resource($download) ? fstat($download) : false;
-        if ($stat === false || $stat['size'] < 1) {
-            throw new RuntimeException('Could not read finalized export ZIP.');
         }
     } catch (Throwable $e) {
-        bms_log_admin_exception('export', $e);
-        $exportError = 'Export failed. No download was created. Check available storage and the export renderer, then try again.';
+        $failure = $e;
     } finally {
-        // Release libzip before removing any queued files, including on failure.
-        try {
-            unset($zip);
-            if ($staticTargetRoot !== null && is_dir($staticTargetRoot)) {
-                bms_delete_directory($staticTargetRoot);
-                if (is_dir($staticTargetRoot)) {
-                    throw new RuntimeException('Could not clean static export output.');
-                }
-            }
-        } catch (Throwable $e) {
-            bms_log_admin_exception('export-cleanup', $e);
-            $exportError = 'Export failed. No download was created. Temporary output could not be cleaned up.';
-        } finally {
-            ob_end_clean();
-        }
+        ob_end_clean();
     }
-    if ($exportError !== null) {
-        if (is_resource($download)) { fclose($download); }
-        if (is_string($path) && is_file($path)) { unlink($path); }
-        bms_flash($exportError, 'error');
+    if ($failure !== null) {
+        if (is_resource($download)) {
+            fclose($download);
+        }
+        $busy = str_contains($failure->getMessage(), 'already running');
+        if (!$busy) {
+            bms_log_admin_exception('export', $failure);
+            bms_export_job_delete($job);
+            unset($_SESSION[bms_export_job_session_key()]);
+        }
+        bms_flash($busy ? $failure->getMessage() : 'Export failed. No download was created. Check available storage and the export renderer, then try again.', 'error');
         bms_redirect(bms_admin_url('export.php'));
     }
+    if (empty($job['done'])) {
+        bms_flash('Building the export: ' . bms_export_job_progress_text($job) . ' Select Continue Export to go on.', 'info');
+        bms_redirect(bms_admin_url('export.php') . '#export-progress');
+    }
+    unset($_SESSION[bms_export_job_session_key()]);
+    // The session is written now, so a long download keeps no lock on it.
+    session_write_close();
     try {
         header('Content-Type: application/zip');
-        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Content-Disposition: attachment; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '', (string)$job['filename']) . '"');
         header('Content-Length: ' . $stat['size']);
         fpassthru($download);
     } finally {
         fclose($download);
-        unlink($path);
+        bms_export_job_delete($job);
     }
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    bms_verify_csrf();
+    $action = (string)($_POST['export_action'] ?? 'start');
+    if (!class_exists('ZipArchive')) {
+        bms_flash('Export requires PHP ZipArchive. Ask the host to enable it.', 'error');
+        bms_redirect(bms_admin_url('export.php'));
+    }
+    if ($action === 'cancel') {
+        bms_export_job_clear();
+        bms_flash('Export canceled. Its temporary files were removed.', 'success');
+        bms_redirect(bms_admin_url('export.php'));
+    }
+    if ($action === 'continue') {
+        $job = bms_export_job_current();
+        if ($job === null || !hash_equals((string)$job['token'], (string)($_POST['export_token'] ?? ''))) {
+            bms_flash('This export is no longer available. Start the export again.', 'error');
+            bms_redirect(bms_admin_url('export.php'));
+        }
+        bms_export_run_and_respond($job);
+    }
+    $kind = (string)($_POST['export_kind'] ?? '');
+    if (!in_array($kind, bms_export_kinds(), true)) {
+        bms_flash('Export failed. No download was created. Check available storage and the export renderer, then try again.', 'error');
+        bms_redirect(bms_admin_url('export.php'));
+    }
+    if (($kind === 'static' || $kind === 'full') && !$staticRendererReady) {
+        bms_flash('Export failed. No download was created. Check available storage and the export renderer, then try again.', 'error');
+        bms_redirect(bms_admin_url('export.php'));
+    }
+    // One export at a time: an unfinished one is replaced.
+    bms_export_job_clear();
+    try {
+        $job = bms_export_job_start($kind);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('export', $e);
+        bms_flash('Export failed. No download was created. Check available storage and the export renderer, then try again.', 'error');
+        bms_redirect(bms_admin_url('export.php'));
+    }
+    bms_export_run_and_respond($job);
+}
+
+$exportJob = bms_export_job_current();
 bms_admin_header('Export');
 $zipReady = class_exists('ZipArchive');
 $staticReady = $staticRendererReady;
@@ -298,6 +140,25 @@ $staticReady = $staticRendererReady;
 <?php endif; ?>
 <?php if (!$staticReady): ?>
 <div class="system-warning"><h2>Static output unavailable</h2><p>The static renderer is unavailable in this request. Static Site and Full package downloads are disabled here because they cannot include the expected HTML output. Markdown, Media and Database remain available when ZipArchive is enabled.</p></div>
+<?php endif; ?>
+<?php if ($exportJob !== null): ?>
+<section class="system-section export-progress" id="export-progress">
+  <div class="operations-panel-heading"><div><h2><?= htmlspecialchars($exportKindLabels[(string)$exportJob['kind']] ?? 'Export', ENT_QUOTES, 'UTF-8') ?> export in progress</h2><p class="meta">A large export is built about ten seconds at a time, so each request stays within the server's time limits. Continue until the download starts. Edits made while it runs may not be in the export.</p></div><span class="operation-risk-label is-sensitive">In progress</span></div>
+  <p class="meta" role="status"><?= htmlspecialchars(bms_export_job_progress_text($exportJob), ENT_QUOTES, 'UTF-8') ?></p>
+  <div class="export-progress-actions">
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="export_action" value="continue">
+      <input type="hidden" name="export_token" value="<?= htmlspecialchars((string)$exportJob['token'], ENT_QUOTES, 'UTF-8') ?>">
+      <button type="submit"<?= $zipReady ? '' : ' disabled' ?>>Continue Export</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="export_action" value="cancel">
+      <button type="submit" class="secondary-button">Cancel Export</button>
+    </form>
+  </div>
+</section>
 <?php endif; ?>
 <section class="system-section export-scope"><h2>What Import can restore</h2>
 <dl class="system-facts">
@@ -336,6 +197,6 @@ $staticReady = $staticRendererReady;
 </form>
 <?php endforeach; ?>
 </div></section>
-<p class="system-note">Each export downloads as a ZIP. Bonumark removes its temporary export file after streaming the download. Import restores Stream Posts, Pages, and media from a Markdown or Full export; it does not execute the database SQL.</p>
+<p class="system-note">Each export downloads as a ZIP. A large site's export is built in steps of about ten seconds; select Continue Export until the download starts. Bonumark removes its temporary export files after streaming the download, when you cancel, and when an export fails. Import restores Stream Posts, Pages, and media from a Markdown or Full export; it does not execute the database SQL.</p>
 </div>
 <?php bms_admin_footer(); ?>

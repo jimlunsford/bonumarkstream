@@ -150,9 +150,9 @@ function bms_stream_search_fold_sql(string $expression, string $collation): stri
 
 /**
  * The public search condition: the text, lowercased, appears in the title,
- * slug, description, and body joined by spaces, lowercased, as
- * bms_filter_stream_posts_for_search() matched. Both sides are lowercased
- * by the database, so a post always matches text copied from it.
+ * slug, description, and body joined by spaces, lowercased, as the search
+ * over loaded posts matched before Work 52. Both sides are lowercased by
+ * the database, so a post always matches text copied from it.
  */
 function bms_stream_search_sql(string $alias): string
 {

@@ -1727,6 +1727,15 @@ function bms_logout(): void
             error_log('Bonumark Stream could not clear the import preview at sign-out: ' . $e->getMessage());
         }
     }
+    // So does an unfinished export, which can hold a private database copy.
+    if (!empty($_SESSION['bms_export_job'])) {
+        try {
+            require_once __DIR__ . '/export-builder.php';
+            bms_export_job_clear();
+        } catch (Throwable $e) {
+            error_log('Bonumark Stream could not remove the unfinished export at sign-out: ' . $e->getMessage());
+        }
+    }
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $params = session_get_cookie_params();

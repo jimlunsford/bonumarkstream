@@ -1173,6 +1173,7 @@ if (!is_file($root . '/scripts/api-database-smoke-test.php')) {
 $previewApp = @file_get_contents($root . '/_bonumark_stream/app/preview.php') ?: '';
 $functionsApp = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
 $rendererApp = @file_get_contents($root . '/_bonumark_stream/app/renderer.php') ?: '';
+$exportBuilderApp = @file_get_contents($root . '/_bonumark_stream/app/export-builder.php') ?: '';
 $appearanceApp = @file_get_contents($root . '/_bonumark_stream/app/appearance.php') ?: '';
 $commentsApp = @file_get_contents($root . '/_bonumark_stream/app/comments.php') ?: '';
 $cardTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/card.php') ?: '';
@@ -1772,9 +1773,9 @@ if (!str_contains($appearanceApp, 'function bms_public_navigation_items(bool $in
     || !str_contains($appearanceApp, '$includeAccountItems && bms_public_navigation_account_links_enabled()')
     || !str_contains($appearanceApp, '$includeAccountNavigation = !$staticExport')
     || !str_contains($rendererApp, 'function bms_static_site_export_rendering(): bool')
-    || !str_contains($rendererApp, 'bms_set_static_site_export_rendering(true)')
-    || !str_contains($rendererApp, 'finally {')
-    || !str_contains($rendererApp, 'bms_set_static_site_export_rendering($previousStaticRenderState)')) {
+    || !str_contains($exportBuilderApp, 'bms_set_static_site_export_rendering(true)')
+    || !str_contains($exportBuilderApp, 'finally {')
+    || !str_contains($exportBuilderApp, 'bms_set_static_site_export_rendering($previous)')) {
     bm_smoke_fail($failures, 'Static Site Export must render public navigation without session-specific account destinations and restore render state afterward.');
 }
 if (!str_contains($streamJs, 'function isPreviewMode') || !str_contains($streamJs, 'if (!isPreviewMode())')) {
@@ -3334,9 +3335,10 @@ if (!is_file($themeLayoutsPath)) {
         }
     }
 
-    if (!str_contains($profileRendererSource, 'function bms_generate_static_site_index')
-        || !str_contains($profileRendererSource, 'bms_render_stream_index($pages)')
-        || !str_contains($profileRendererSource, "bms_render_stream_index(\$pages, false, 1, 'archive')")) {
+    $exportBuilderSource = @file_get_contents($root . '/_bonumark_stream/app/export-builder.php') ?: '';
+    if (!str_contains($exportBuilderSource, "bms_render_stream_index_from_database(false, 1, 'home')")
+        || !str_contains($exportBuilderSource, "bms_render_stream_index_view(\$posts, (int)\$cursor['posts'], false, \$number, \$totalPages, 'archive')")
+        || !str_contains($exportBuilderSource, 'bms_render_public_content_page($page)')) {
         bm_smoke_fail($failures, 'Static Site Export must continue sharing the normal Home/Stream renderer rather than introducing a parallel declarative rendering path.');
     }
 }

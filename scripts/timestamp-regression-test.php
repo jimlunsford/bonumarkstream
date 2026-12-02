@@ -69,7 +69,7 @@ function timestamp_xml(string $xml): DOMDocument
 }
 function timestamp_feed_date(array $post): string
 {
-    return timestamp_xml(bms_render_rss_feed([$post]))->getElementsByTagName('pubDate')->item(0)->textContent;
+    return timestamp_xml(bms_render_rss_feed_items([$post]))->getElementsByTagName('pubDate')->item(0)->textContent;
 }
 function timestamp_near_now(string $value, int $before, string $label): void
 {
@@ -183,7 +183,8 @@ timestamp_check(strtotime(bms_rss_date('2026-09-26T09:12:31Z')) === 1790413951, 
 $older = timestamp_post(['slug' => 'older', 'title' => 'Older & first', 'published_at' => '2026-09-13 16:40:00', 'updated_at' => '2026-09-13 16:40:00']);
 $newer = timestamp_post(['slug' => 'newer', 'title' => 'Newer', 'published_at' => '2026-09-26 09:12:31', 'updated_at' => '2026-09-26 09:12:31']);
 foreach (['root', 'stream'] as $feedType) {
-    $doc = timestamp_xml(bms_render_rss_feed([$older, $newer], $feedType));
+    // A feed lists its posts in the Stream order, newest first.
+    $doc = timestamp_xml(bms_render_rss_feed_items(bms_sort_stream_posts([$older, $newer]), $feedType));
     timestamp_check($doc->documentElement->tagName === 'rss' && $doc->documentElement->getAttribute('version') === '2.0', 'RSS root/version');
     timestamp_check($doc->documentElement->lookupNamespaceURI('content') === 'http://purl.org/rss/1.0/modules/content/', 'RSS content namespace');
     timestamp_check($doc->documentElement->lookupNamespaceURI('atom') === 'http://www.w3.org/2005/Atom', 'RSS atom namespace');

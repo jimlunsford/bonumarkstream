@@ -1099,24 +1099,6 @@ function bms_static_site_export_root(string $name = ''): string
     return $root;
 }
 
-function bms_static_site_export_path(string $path = '', ?string $targetRoot = null): string
-{
-    $root = $targetRoot !== null && trim($targetRoot) !== ''
-        ? rtrim($targetRoot, '/\\')
-        : bms_static_site_export_root('current');
-    return $root . ($path !== '' ? '/' . ltrim($path, '/\\') : '');
-}
-
-function bms_stream_export_index_path_for_post(array $page, ?string $targetRoot = null): string
-{
-    return bms_static_site_export_path(bms_stream_relative_directory_for_post($page) . '/index.html', $targetRoot);
-}
-
-function bms_page_export_index_path_for_page(array $page, ?string $targetRoot = null): string
-{
-    return bms_static_site_export_path(bms_page_relative_directory_for_page($page) . '/index.html', $targetRoot);
-}
-
 /**
  * The configured site URL without the site's folder: https://example.com for
  * a site installed at https://example.com/blog.
@@ -2415,11 +2397,6 @@ function bms_sort_stream_posts(array $pages): array
         return strcmp((string)($b['filename'] ?? ''), (string)($a['filename'] ?? ''));
     });
     return $pages;
-}
-
-function bms_apply_stream_reading_settings(array $pages): array
-{
-    return array_slice(bms_sort_stream_posts($pages), 0, bms_stream_posts_per_page());
 }
 
 function bms_stream_preview_text(array $page, int $limit = 90): string

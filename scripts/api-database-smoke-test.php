@@ -739,7 +739,7 @@ function bms_api_smoke_verify_durable_post_lifecycle(): void
         throw new RuntimeException('Scheduled publication did not preserve durable identity.');
     }
 
-    $feed = bms_render_rss_feed(bms_list_content_records('published'), 'stream');
+    $feed = bms_render_rss_feed_from_database('stream');
     if (!str_contains($feed, '/stream/durable-identity-renamed/') || str_contains($feed, '/stream/durable-identity-post/')) {
         throw new RuntimeException('The public feed did not follow the canonical slug change.');
     }
@@ -1915,7 +1915,7 @@ function bms_api_smoke_verify_activitypub_stage6(): void
     if (!is_array($publicReplyPage) || !bms_is_stream_post($publicReplyPage)
         || bms_filter_main_stream_posts([$publicReplyPage]) !== []
         || !in_array((int)$reply['post_id'], array_column(bms_filter_stream_posts($publishedPages), 'post_id'), true)
-        || str_contains(bms_render_stream_index($publishedPages), bms_stream_url_for_post($publicReplyPage))) {
+        || str_contains(bms_render_stream_index_from_database(), bms_stream_url_for_post($publicReplyPage))) {
         throw new RuntimeException('A conversation reply appeared in the main Stream or lost normal content/permalink access.');
     }
     $replyTargets = $pdo->prepare('SELECT COUNT(*) FROM ' . bms_table('activitypub_deliveries') . ' d INNER JOIN ' . bms_table('activitypub_publication_events') . ' e ON e.id = d.event_id WHERE e.post_id = :post_id AND d.recipient_actor_ids_json = :recipient_actor_ids_json');
