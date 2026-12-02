@@ -1186,7 +1186,8 @@ try {
 }
 
 bms_sec_section('#49', static function (): void {
-    $export = bms_sec_file('admin/export.php');
+    // The export builder writes the database copy of Database and Full exports.
+    $export = bms_sec_file('_bonumark_stream/app/export-builder.php');
     bms_sec_check('#49', 'Database and Full exports leave out the SMTP password setting', str_contains($export, "return ['mail_smtp_password'];") && str_contains($export, 'in_array((string)($row[\'setting_key\'] ?? \'\'), $secretSettings, true)'));
     bms_sec_check('#49', 'Admin Mail stores a new SMTP password encrypted', str_contains(bms_sec_file('admin/mail.php'), "bms_set_setting('mail_smtp_password', bms_mail_encrypt_secret(\$smtpPassword));"));
 });
