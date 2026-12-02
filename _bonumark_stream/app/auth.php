@@ -783,8 +783,23 @@ function bms_login_throttle_state_fallback(string $username): array
     }
 }
 
+/**
+ * Remove sign-in attempts older than a day, as password reset attempts are.
+ * The throttle reads only its own window, so older rows serve nothing.
+ */
+function bms_login_attempts_cleanup(): void
+{
+    $keepSeconds = max(86400, (int)bms_login_throttle_policy()['window_seconds']);
+    try {
+        bms_db()->exec('DELETE FROM ' . bms_table('login_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL ' . $keepSeconds . ' SECOND)');
+    } catch (Throwable $e) {
+        // Cleanup should never block signing in.
+    }
+}
+
 function bms_record_login_attempt(string $username, bool $success): void
 {
+    bms_login_attempts_cleanup();
     try {
         $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('login_attempts') . ' (username, ip_hash, success, attempted_at) VALUES (:username, :ip_hash, :success, NOW())');
         $stmt->execute([

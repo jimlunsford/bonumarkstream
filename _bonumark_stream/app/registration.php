@@ -203,6 +203,16 @@ function bms_registration_resend_ip_hash(): string
     return hash('sha256', $ip . '|verification-resend|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 
+/** Remove verification resend attempts older than a day, as password reset attempts are. */
+function bms_registration_resend_cleanup(): void
+{
+    try {
+        bms_db()->exec('DELETE FROM ' . bms_table('email_verification_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL 24 HOUR)');
+    } catch (Throwable $e) {
+        // Cleanup should never block a verification email.
+    }
+}
+
 function bms_registration_resend_rate_limited(string $identifier): bool
 {
     try {
@@ -551,6 +561,8 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
     if ($needle === '') {
         throw new RuntimeException('Enter the username or email address for the pending account.');
     }
+
+    bms_registration_resend_cleanup();
 
     if (bms_registration_resend_rate_limited($needle)) {
         throw new RuntimeException('Too many verification email requests. Try again later.');
