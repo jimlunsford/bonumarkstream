@@ -1740,7 +1740,8 @@ function bms_api_handle_stream_posts_endpoint(): never
         $method = bms_api_request_method();
         if ($method !== 'POST') {
             if (!headers_sent()) {
-                header('Allow: POST');
+                // GET and HEAD were answered above; this resource serves all three.
+                header('Allow: GET, HEAD, POST');
             }
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
