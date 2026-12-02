@@ -958,6 +958,8 @@ function bms_render_stream_single(array $page): string
     $robotsMeta = $robotsDirective !== '' ? '<meta name="robots" content="' . htmlspecialchars($robotsDirective, ENT_QUOTES, 'UTF-8') . '">' : '';
 
     $previewMode = function_exists('bms_public_preview_mode') && bms_public_preview_mode();
+    // The message of an action taken on this page, such as Pin, shows here.
+    $notices = $previewMode ? '' : bms_render_public_flash_notices();
 
     $view = [
         'site_name' => $siteNameRaw,
@@ -977,6 +979,7 @@ function bms_render_stream_single(array $page): string
         'preview_mode' => $previewMode,
         'header_html' => bms_render_public_header($previewMode ? 'preview' : 'stream-single', null, $previewMode ? null : bms_stream_relative_directory_for_post($page) . '/'),
         'footer_html' => bms_render_public_footer($previewMode ? null : bms_stream_relative_directory_for_post($page) . '/'),
+        'notices_html' => $notices,
         'card_html' => bms_render_stream_card($page, true),
         'remote_reactions' => $remoteReactions,
         'comments_html' => function_exists('bms_render_comments_mount') ? bms_render_comments_mount($page) : '',
@@ -1041,6 +1044,8 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1): stri
         'body_class' => bms_public_theme_class('search-page'),
         'header_html' => bms_render_public_header('search', null, 'search.php'),
         'footer_html' => bms_render_public_footer('search.php'),
+        // The message of an action taken on a result, such as Pin, shows here.
+        'notices_html' => bms_render_public_flash_notices(),
         'query' => $query,
         'items_html' => $items,
         // The results on this page; result_count counts every match.

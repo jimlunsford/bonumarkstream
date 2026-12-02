@@ -9,6 +9,7 @@ ml_open_document($data, [
     'main_class' => 'site-main stream-shell timeline search-shell ledger-search-shell',
 ]);
 ?>
+        <?= (string)($data['notices_html'] ?? '') ?>
         <section class="stream-state-card search-card ledger-panel ledger-search-panel">
           <p class="eyebrow">Search</p>
           <h1>Search the stream</h1>

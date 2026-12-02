@@ -9,6 +9,7 @@ ml_open_document($data, [
     'main_class' => 'site-main stream-shell stream-single-shell timeline ledger-stream-shell ledger-single-shell',
 ]);
 ?>
+        <?= (string)($data['notices_html'] ?? '') ?>
         <?= (string)($data['card_html'] ?? '') ?>
         <?php if (!empty($data['remote_reactions'])): ?>
           <section class="stream-state-card stream-card-content" aria-labelledby="remote-reactions-title">
