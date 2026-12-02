@@ -129,22 +129,22 @@ function bms_stream_sort_keys_write(PDO $pdo, string $table, array $rows): void
     if ($rows === []) {
         return;
     }
-    $update = $pdo->prepare('UPDATE ' . $table . ' SET sort_time = ?, sort_file = ?, sort_tie = ?, in_sitemap = ? WHERE id = ?');
-    $transaction = !$pdo->inTransaction() && $pdo->beginTransaction();
-    try {
-        foreach ($rows as $row) {
-            [$time, $file, $tie, $listed] = bms_stream_sort_key($row);
-            $update->execute([$time, $file, $tie, $listed, (int)$row['id']]);
-        }
-        if ($transaction) {
-            $pdo->commit();
-        }
-    } catch (Throwable $e) {
-        if ($transaction && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $e;
+    // One statement for the batch: the keys as a derived table, joined to
+    // the rows by id. The ids again as a list keep MariaDB 10.6 reading the
+    // rows by their primary key rather than scanning the table.
+    $values = [];
+    $params = [];
+    $ids = [];
+    foreach ($rows as $row) {
+        [$time, $file, $tie, $listed] = bms_stream_sort_key($row);
+        $values[] = 'SELECT ? AS id, ? AS sort_time, ? AS sort_file, ? AS sort_tie, ? AS in_sitemap';
+        array_push($params, (int)$row['id'], $time, $file, $tie, $listed);
+        $ids[] = (int)$row['id'];
     }
+    $pdo->prepare('UPDATE ' . $table . ' p INNER JOIN (' . implode(' UNION ALL ', $values) . ') bms_key ON bms_key.id = p.id'
+        . ' SET p.sort_time = bms_key.sort_time, p.sort_file = CAST(bms_key.sort_file AS BINARY), p.sort_tie = bms_key.sort_tie, p.in_sitemap = bms_key.in_sitemap'
+        . ' WHERE p.id IN (' . implode(', ', $ids) . ')')
+        ->execute($params);
 }
 
 /**
@@ -173,13 +173,13 @@ function bms_stream_sort_key_refresh(int $id): void
 }
 
 /**
- * Compute and store the key of each post in $table that has none, or of
- * every post when $all, in batches of $batch rows by id, so a table of any
- * size takes constant memory. Returns how many keys it stored.
+ * Compute and store the key of each post in $table that has none, in
+ * batches of $batch rows by id, so a table of any size takes constant
+ * memory. Returns how many keys it stored.
  */
-function bms_stream_sort_keys_fill(PDO $pdo, string $table, bool $all = false, int $batch = 500): int
+function bms_stream_sort_keys_fill(PDO $pdo, string $table, int $batch = 500): int
 {
-    $statement = $pdo->prepare(bms_stream_sort_key_select($table) . ' WHERE id > ?' . ($all ? '' : ' AND sort_time IS NULL') . ' ORDER BY id LIMIT ' . max(1, $batch));
+    $statement = $pdo->prepare(bms_stream_sort_key_select($table) . ' WHERE id > ? AND sort_time IS NULL ORDER BY id LIMIT ' . max(1, $batch));
     $stored = 0;
     $after = 0;
     while (true) {
@@ -206,8 +206,10 @@ function bms_stream_sort_keys_migrate(PDO $pdo, string $prefix): void
 }
 
 /**
- * Recompute every post's key, after a setting it reads has changed. PHP's
- * own clock follows the site's timezone first.
+ * Recompute every post's key, after a setting it reads has changed. Every
+ * key is cleared first, in one statement, so a request that stops part way,
+ * at PHP's time limit say, leaves keys missing rather than wrong, and the
+ * next list fills them. PHP's own clock follows the site's timezone.
  */
 function bms_stream_sort_keys_refresh_all(): void
 {
@@ -215,7 +217,10 @@ function bms_stream_sort_keys_refresh_all(): void
         return;
     }
     bms_apply_site_timezone();
-    bms_stream_sort_keys_fill(bms_db(), bms_table('posts'), true);
+    $pdo = bms_db();
+    $table = bms_table('posts');
+    $pdo->exec('UPDATE ' . $table . ' SET sort_time = NULL');
+    bms_stream_sort_keys_fill($pdo, $table);
 }
 
 /**
@@ -228,7 +233,9 @@ function bms_stream_sort_keys_refresh_all(): void
 function bms_stream_sort_keys_fill_missing(): void
 {
     static $checked = false;
-    if ($checked || !bms_stream_sort_keys_ready()) {
+    // The write-path test turns this off, so a write that stores no key is
+    // seen rather than filled by the next list.
+    if ($checked || defined('BMS_STREAM_SORT_KEYS_NO_FILL') || !bms_stream_sort_keys_ready()) {
         return;
     }
     $checked = true;
