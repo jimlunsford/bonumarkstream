@@ -23,13 +23,21 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             return $result;
         }
 
-        $raw = (string)file_get_contents($path);
+        $parsed = bms_parse_markdown_string((string)file_get_contents($path));
+        if ($parsed['encoding_problem'] !== '') {
+            $result->addError($name . ' could not be imported. ' . $parsed['encoding_problem']);
+            return $result;
+        }
+        // The file's text as UTF-8, without a byte order mark.
+        $raw = (string)$parsed['raw'];
         if (trim($raw) === '') {
             $result->addError('The uploaded Markdown file is empty.');
             return $result;
         }
+        if ($parsed['encoding_converted'] !== '') {
+            $result->addWarning(bms_markdown_converted_notice($name, $parsed['encoding_converted']));
+        }
 
-        $parsed = bms_parse_markdown_string($raw);
         $body = trim((string)($parsed['body'] ?? ''));
         if ($body === '') {
             $body = trim($raw);

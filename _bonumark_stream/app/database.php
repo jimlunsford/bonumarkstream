@@ -1372,11 +1372,14 @@ function bms_upsert_database_content(array $page, string $section, string $filen
  * uploaded Markdown file is with "Preserve imported dates": see
  * bms_import_markdown_published_instant(). A file that names no time is
  * published at the time of the import, as before. $report['times_approximate']
- * names each file whose time could not be stored exactly on this site.
+ * names each file whose time could not be stored exactly on this site,
+ * $report['refused'] each file left out with the reason, and
+ * $report['converted'] each file converted to UTF-8; see
+ * bms_list_import_markdown_files().
  */
 function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false, ?array &$report = null): int
 {
-    $report = ['times_approximate' => []];
+    $report = ['times_approximate' => [], 'refused' => [], 'converted' => []];
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return 0;
     }
@@ -1389,7 +1392,11 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     require_once __DIR__ . '/importers.php';
     $files = [];
     foreach (array_keys(bms_markdown_folder_sections()) as $section) {
-        foreach (bms_list_import_markdown_files($section) as $page) {
+        $notes = [];
+        $pages = bms_list_import_markdown_files($section, $notes);
+        $report['refused'] += $notes['refused'];
+        $report['converted'] += $notes['converted'];
+        foreach ($pages as $page) {
             // The date is stored as an uploaded file's is: a date with a
             // time, such as 2024-03-10T08:30:00-05:00, by its day.
             $page['date'] = bms_import_normalize_date((string)($page['date'] ?? ''));

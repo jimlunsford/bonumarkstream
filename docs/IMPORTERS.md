@@ -90,6 +90,14 @@ A file in a `drafts/` folder imports as a draft, and one in a `published/` folde
 
 Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
 
+## Markdown text
+
+Markdown files are read as UTF-8, whether uploaded to Import, placed in the [Markdown Folders](#markdown-folders), or inside a Bonumark export:
+
+- **A UTF-8 byte order mark**, which some Windows editors add, is removed, and the file keeps its front matter.
+- **A file that is not UTF-8** is read as Windows-1252, which includes Latin-1, and converted to UTF-8. The import names each file it converted: check its accented letters and punctuation.
+- **A file saved as UTF-16 or UTF-32**, or one with NUL bytes, is not imported. The import names it with the reason; save it as UTF-8 and import it again. In Markdown Folders, select **Force re-import** to import it once it is fixed.
+
 ## Import folder
 
 For a file larger than a browser upload, such as a Full export of a large media library:

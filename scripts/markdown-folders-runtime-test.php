@@ -22,6 +22,12 @@
  * _bonumark_stream/content/import-markdown/, which earlier versions of the
  * check named but Markdown Folders has never read.
  *
+ * Markdown with a byte order mark or in Latin-1. The same files, as Windows
+ * editors save them, are imported through Admin → Import, Markdown Folders,
+ * and a Bonumark export: UTF-8 with a byte order mark keeps its front matter;
+ * Windows-1252 (Latin-1) with CRLF line ends keeps it and is converted to
+ * UTF-8, and the import says so; UTF-16 is refused with the reason.
+ *
  * BMS_MARKDOWN_FOLDERS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -207,6 +213,107 @@ bts_section('Markdown Folders reads the folders System Check names', static func
     mdf_write($site, 'import-markdown', 'left-behind.md', "---\ntitle: Left behind\nslug: left-behind\nstatus: published\n---\n\nPlaced where System Check used to point.\n");
     $row = mdf_markdown_row($site, $owner);
     bts_check(($row['status'] ?? '') === 'WARN' && str_contains((string)($row['message'] ?? ''), '1 Markdown file(s) in _bonumark_stream/content/import-markdown/ are not imported'), 'System Check warns that a file left in _bonumark_stream/content/import-markdown/ is not imported (' . ($row['status'] ?? 'no row') . ': ' . ($row['message'] ?? '') . ')');
+    bts_site_stop($site);
+});
+
+/** Upload a file to Admin → Import and return the page that shows its preview. */
+function mdf_preview(string $site, array &$cookies, string $filename, string $type, string $bytes): array
+{
+    $page = bts_request($site, '/admin/import.php', $cookies);
+    bts_request($site, '/admin/import.php', $cookies, ['csrf_token' => bts_token($page['body']), 'import_action' => 'preview'], ['files' => ['import_file' => [$filename, $type, $bytes]], 'timeout' => 120]);
+    return bts_request($site, '/admin/import.php', $cookies);
+}
+
+/** Confirm the preview on $page as published, keeping dates; false when it has no confirmation form. */
+function mdf_confirm(string $site, array &$cookies, array $page): bool
+{
+    if (preg_match('/name="preview_token"\s+value="([^"]+)"/', $page['body'], $match) !== 1) {
+        return false;
+    }
+    $result = bts_request($site, '/admin/import.php', $cookies, [
+        'csrf_token' => bts_token($page['body']), 'import_action' => 'import', 'preview_token' => html_entity_decode($match[1], ENT_QUOTES, 'UTF-8'),
+        'target_status' => 'original', 'duplicate_policy' => 'rename', 'media_policy' => 'remote', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0',
+    ], ['timeout' => 120]);
+    return $result['status'] === 302;
+}
+
+/** The import preview's warnings and errors, as text. */
+function mdf_preview_text(array $page): string
+{
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($page['body']), ENT_QUOTES, 'UTF-8')) ?? '');
+}
+
+/** UTF-16LE text with its byte order mark, for ASCII $text. */
+function mdf_utf16(string $text): string
+{
+    return "\xFF\xFE" . implode('', array_map(static fn(string $character): string => $character . "\x00", str_split($text)));
+}
+
+/** A minimal Bonumark export ZIP holding these content/published/ entries. */
+function mdf_export_zip(array $entries): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'bms-export-');
+    $zip = new ZipArchive();
+    $zip->open($path, ZipArchive::OVERWRITE);
+    $zip->addFromString('EXPORT.txt', "Bonumark Stream export\nType: markdown\nVersion: 0.8.7\n");
+    foreach ($entries as $name => $bytes) {
+        $zip->addFromString('content/published/' . $name, $bytes);
+    }
+    $zip->close();
+    $bytes = (string)file_get_contents($path);
+    unlink($path);
+    return $bytes;
+}
+
+bts_section('Markdown with a byte order mark or in Latin-1', static function () use ($source): void {
+    // The same three files, as Windows editors save them: UTF-8 with a byte
+    // order mark, Windows-1252 (Latin-1) with CRLF line ends, and UTF-16.
+    $bom = static fn(string $slug): string => "\xEF\xBB\xBF---\ntitle: Marked " . $slug . "\nslug: {$slug}\nstatus: published\ndate: 2024-06-05\ntags:\n  - alpha\n---\n\nBody after a byte order mark.\n";
+    $latin = static fn(string $slug): string => "---\r\ntitle: Caf\xE9 \x93{$slug}\x94\r\nslug: {$slug}\r\nstatus: published\r\ndate: 2024-06-06\r\n---\r\n\r\nNa\xEFve body \x96 en dash.\r\n";
+    $utf16 = static fn(string $slug): string => mdf_utf16("---\ntitle: Wide {$slug}\nslug: {$slug}\nstatus: published\n---\n\nUTF-16 body.\n");
+
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+
+    // Admin → Import, one upload each.
+    $page = mdf_preview($site, $owner, 'marked.md', 'text/markdown', $bom('upload-bom'));
+    mdf_confirm($site, $owner, $page);
+    $page = mdf_preview($site, $owner, 'latin.md', 'text/markdown', $latin('upload-latin'));
+    $latinPreview = mdf_preview_text($page);
+    mdf_confirm($site, $owner, $page);
+    $page = mdf_preview($site, $owner, 'wide.md', 'text/markdown', $utf16('upload-wide'));
+    $widePreview = mdf_preview_text($page);
+    $wideConfirmed = mdf_confirm($site, $owner, $page);
+
+    // Markdown Folders, the same files.
+    mdf_write($site, 'published', 'folder-bom.md', $bom('folder-bom'));
+    mdf_write($site, 'published', 'folder-latin.md', $latin('folder-latin'));
+    mdf_write($site, 'published', 'folder-wide.md', $utf16('folder-wide'));
+    $folders = mdf_notices(mdf_import_folders($site, $owner));
+
+    // A Bonumark export with the same entries.
+    $page = mdf_preview($site, $owner, 'bonumark-export.zip', 'application/zip', mdf_export_zip(['export-bom.md' => $bom('export-bom'), 'export-latin.md' => $latin('export-latin'), 'export-wide.md' => $utf16('export-wide')]));
+    $exportPreview = mdf_preview_text($page);
+    mdf_confirm($site, $owner, $page);
+
+    $posts = mdf_posts($site, ['upload-bom', 'upload-latin', 'upload-wide', 'folder-bom', 'folder-latin', 'folder-wide', 'export-bom', 'export-latin', 'export-wide']);
+    $slugs = (array)bts_run($site, 'bts_out($pdo->query("SELECT slug FROM `" . $prefix . "posts` ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));');
+    foreach (['upload' => 'Admin → Import', 'folder' => 'Markdown Folders', 'export' => 'A Bonumark export'] as $key => $label) {
+        $marked = $posts[$key . '-bom'] ?? null;
+        bts_check(is_array($marked) && $marked['title'] === 'Marked ' . $key . '-bom' && $marked['status'] === 'published' && $marked['tags'] === ['alpha'] && $marked['body'] === 'Body after a byte order mark.', $label . ': a file with a UTF-8 byte order mark keeps its front matter (' . (is_array($marked) ? $marked['title'] . ', ' . $marked['status'] . ', tags ' . implode(',', $marked['tags']) : 'not found by its slug') . ')');
+        $converted = $posts[$key . '-latin'] ?? null;
+        bts_check(is_array($converted) && $converted['title'] === 'Café “' . $key . '-latin”' && $converted['status'] === 'published' && $converted['body'] === 'Naïve body – en dash.', $label . ': a Windows-1252 (Latin-1) file keeps its front matter and is converted to UTF-8 (' . (is_array($converted) ? $converted['title'] . ' / ' . $converted['body'] : 'not found by its slug') . ')');
+        bts_check(!isset($posts[$key . '-wide']), $label . ': a UTF-16 file is not imported');
+    }
+    $expected = ['upload-bom', 'upload-latin', 'folder-bom', 'folder-latin', 'export-bom', 'export-latin'];
+    sort($expected);
+    $stored = array_map('strval', $slugs);
+    sort($stored);
+    bts_check($stored === $expected, 'Only those six posts were imported, nothing in their place (slugs: ' . implode(', ', array_map(static fn(string $slug): string => $slug === '' ? '(empty)' : $slug, $stored)) . ')');
+    bts_check(str_contains($latinPreview, 'latin.md is not UTF-8. It was read as Windows-1252 (Latin-1) and converted to UTF-8'), 'Admin → Import: the preview says the Latin-1 file was converted');
+    bts_check(!$wideConfirmed && str_contains($widePreview, 'wide.md could not be imported. It is saved as UTF-16. Save it as UTF-8 and import it again.'), 'Admin → Import: the UTF-16 file is refused with the reason');
+    bts_check(str_contains($folders, 'published/folder-wide.md: It is saved as UTF-16. Save it as UTF-8 and import it again.') && str_contains($folders, 'converted to UTF-8; check their accented letters and punctuation: published/folder-latin.md.'), 'Markdown Folders names the refused UTF-16 file with the reason, and the converted Latin-1 file (' . $folders . ')');
+    bts_check(str_contains($exportPreview, 'content/published/export-wide.md was not imported. It is saved as UTF-16.') && str_contains($exportPreview, 'content/published/export-latin.md is not UTF-8. It was read as Windows-1252'), 'A Bonumark export names the refused UTF-16 entry with the reason, and the converted Latin-1 entry');
     bts_site_stop($site);
 });
 

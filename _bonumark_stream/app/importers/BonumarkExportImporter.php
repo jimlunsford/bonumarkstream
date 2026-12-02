@@ -108,8 +108,9 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                     if (trim($raw) === '') {
                         continue;
                     }
-                    $this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $referenced);
-                    $contentCount++;
+                    if ($this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $referenced)) {
+                        $contentCount++;
+                    }
                 }
             }
             if (!$foundContent) {
@@ -149,12 +150,22 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
      * field. Its media keeps the exported paths, which the library restore
      * puts the files back at during confirmation.
      *
+     * An entry Bonumark cannot read as text is left out, and one it converted
+     * to UTF-8 is named, each with a warning.
+     *
      * @param array{content_type:string,status:string} $entryInfo
      * @param array<string,string> $referenced media path => alt text, filled here
      */
-    private function addContentItem(BMS_ImportResult $result, string $raw, string $entry, array $entryInfo, int $formatVersion, array &$referenced): void
+    private function addContentItem(BMS_ImportResult $result, string $raw, string $entry, array $entryInfo, int $formatVersion, array &$referenced): bool
     {
         $parsed = bms_parse_markdown_string($raw);
+        if ($parsed['encoding_problem'] !== '') {
+            $result->addWarning($entry . ' was not imported. ' . $parsed['encoding_problem']);
+            return false;
+        }
+        if ($parsed['encoding_converted'] !== '') {
+            $result->addWarning(bms_markdown_converted_notice($entry, $parsed['encoding_converted']));
+        }
         $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
         $section = $entryInfo['status'];
         $contentType = $entryInfo['content_type'];
@@ -216,6 +227,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             'tags' => $contentType === 'page' ? [] : $tags,
             'meta' => $meta,
         ]));
+        return true;
     }
 
     /**

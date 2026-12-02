@@ -1851,8 +1851,71 @@ function bms_parse_markdown_file(string $file): array
     return bms_parse_markdown_string($raw);
 }
 
+/** Windows-1252 text as UTF-8. Every byte has a character, so nothing is lost. */
+function bms_windows_1252_to_utf8(string $bytes): string
+{
+    static $map = null;
+    if ($map === null) {
+        // Windows-1252 differs from Latin-1 (ISO-8859-1) only in 0x80-0x9F,
+        // where it has typographic characters. Its five undefined bytes keep
+        // their Latin-1 meaning, as browsers read them.
+        $special = [0x80 => 0x20AC, 0x82 => 0x201A, 0x83 => 0x0192, 0x84 => 0x201E, 0x85 => 0x2026, 0x86 => 0x2020, 0x87 => 0x2021, 0x88 => 0x02C6, 0x89 => 0x2030, 0x8A => 0x0160, 0x8B => 0x2039, 0x8C => 0x0152, 0x8E => 0x017D,
+            0x91 => 0x2018, 0x92 => 0x2019, 0x93 => 0x201C, 0x94 => 0x201D, 0x95 => 0x2022, 0x96 => 0x2013, 0x97 => 0x2014, 0x98 => 0x02DC, 0x99 => 0x2122, 0x9A => 0x0161, 0x9B => 0x203A, 0x9C => 0x0153, 0x9E => 0x017E, 0x9F => 0x0178];
+        $map = [];
+        for ($byte = 0x80; $byte <= 0xFF; $byte++) {
+            $code = $special[$byte] ?? $byte;
+            $map[chr($byte)] = $code < 0x800
+                ? chr(0xC0 | ($code >> 6)) . chr(0x80 | ($code & 0x3F))
+                : chr(0xE0 | ($code >> 12)) . chr(0x80 | (($code >> 6) & 0x3F)) . chr(0x80 | ($code & 0x3F));
+        }
+    }
+    return strtr($bytes, $map);
+}
+
+/**
+ * Markdown bytes as UTF-8 text. A UTF-8 byte order mark is removed. Text
+ * that is not UTF-8 is read as Windows-1252, which includes Latin-1, and
+ * converted; 'converted' then names that encoding, so the owner can be told.
+ * Text Bonumark cannot read, such as UTF-16, is refused: 'problem' says why.
+ *
+ * @return array{text:string,converted:string,problem:string}
+ */
+function bms_markdown_text(string $bytes): array
+{
+    foreach (["\x00\x00\xFE\xFF" => 'UTF-32', "\xFF\xFE\x00\x00" => 'UTF-32', "\xFE\xFF" => 'UTF-16', "\xFF\xFE" => 'UTF-16'] as $mark => $encoding) {
+        if (str_starts_with($bytes, $mark)) {
+            return ['text' => $bytes, 'converted' => '', 'problem' => 'It is saved as ' . $encoding . '. Save it as UTF-8 and import it again.'];
+        }
+    }
+    $marked = str_starts_with($bytes, "\xEF\xBB\xBF");
+    $text = $marked ? substr($bytes, 3) : $bytes;
+    if (str_contains($text, "\x00")) {
+        return ['text' => $text, 'converted' => '', 'problem' => 'It contains NUL bytes, so it is not plain text. Save it as UTF-8 text and import it again.'];
+    }
+    if (preg_match('//u', $text) === 1) {
+        return ['text' => $text, 'converted' => '', 'problem' => ''];
+    }
+    if ($marked) {
+        return ['text' => $text, 'converted' => '', 'problem' => 'It starts with a UTF-8 byte order mark but is not valid UTF-8. Save it as UTF-8 and import it again.'];
+    }
+    return ['text' => bms_windows_1252_to_utf8($text), 'converted' => 'Windows-1252', 'problem' => ''];
+}
+
+/** What an import tells the owner about a Markdown file it converted from $encoding. */
+function bms_markdown_converted_notice(string $name, string $encoding): string
+{
+    return $name . ' is not UTF-8. It was read as ' . $encoding . ' (Latin-1) and converted to UTF-8; check its accented letters and punctuation.';
+}
+
+/**
+ * Parse a Markdown document with its front matter. A UTF-8 byte order mark
+ * and text in another encoding are handled by bms_markdown_text(); the
+ * result's 'encoding_converted' and 'encoding_problem' report what it did.
+ */
 function bms_parse_markdown_string(string $raw): array
 {
+    $decoded = bms_markdown_text($raw);
+    $raw = $decoded['text'];
     $frontMatter = [];
     $body = $raw;
 
@@ -1930,6 +1993,8 @@ function bms_parse_markdown_string(string $raw): array
         'location_country' => $locationCountry,
         'location_display_mode' => $locationDisplayMode,
         'raw' => $raw,
+        'encoding_converted' => $decoded['converted'],
+        'encoding_problem' => $decoded['problem'],
     ];
 }
 
@@ -2271,8 +2336,14 @@ function bms_markdown_folders_check_item(): array
     ];
 }
 
-function bms_list_import_markdown_files(string $section): array
+/**
+ * The Markdown files of one Markdown Folders folder, parsed. $notes names, by
+ * section/filename, each file left out with the reason ('refused') and each
+ * file converted to UTF-8 with the encoding it was read as ('converted').
+ */
+function bms_list_import_markdown_files(string $section, ?array &$notes = null): array
 {
+    $notes = ['refused' => [], 'converted' => []];
     $dir = bms_content_path($section);
     if (!is_dir($dir)) {
         return [];
@@ -2281,16 +2352,25 @@ function bms_list_import_markdown_files(string $section): array
     $files = glob($dir . '/*.md') ?: [];
     $items = [];
     foreach ($files as $file) {
+        $name = $section . '/' . basename($file);
         try {
             $parsed = bms_parse_markdown_file($file);
-            $parsed['filename'] = basename($file);
-            $parsed['path'] = $file;
-            $parsed['section'] = $section;
-            $parsed['content_storage'] = 'import-markdown';
-            $items[] = $parsed;
         } catch (Throwable $e) {
+            $notes['refused'][$name] = 'It could not be read. Check that the PHP process can read it.';
             continue;
         }
+        if ($parsed['encoding_problem'] !== '') {
+            $notes['refused'][$name] = $parsed['encoding_problem'];
+            continue;
+        }
+        if ($parsed['encoding_converted'] !== '') {
+            $notes['converted'][$name] = $parsed['encoding_converted'];
+        }
+        $parsed['filename'] = basename($file);
+        $parsed['path'] = $file;
+        $parsed['section'] = $section;
+        $parsed['content_storage'] = 'import-markdown';
+        $items[] = $parsed;
     }
 
     usort($items, function ($a, $b) {
