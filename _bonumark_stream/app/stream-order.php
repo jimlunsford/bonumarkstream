@@ -98,6 +98,21 @@ function bms_stream_query_order_sql(array $options, string $alias = 'p'): string
     return $alias . '.sort_time ' . $direction . ', ' . $alias . '.sort_file ' . $direction . ', ' . $alias . '.sort_tie ' . $direction . ', ' . $alias . '.id ' . $direction;
 }
 
+/**
+ * The index hint of a list. A list of one status reads the stream_order
+ * key, whose prefix is that status. MySQL picks it itself; MariaDB may pick
+ * stream_order_all and pass over every other status's posts above the page,
+ * or read a later batch of the sitemap from the top. A search reads every
+ * post's text whichever key it uses, and Pinned has a key of its own.
+ */
+function bms_stream_query_index_sql(array $options): string
+{
+    $statuses = array_values(array_intersect(bms_stream_order_statuses(), (array)($options['statuses'] ?? ['published'])));
+    $single = count($statuses) <= 1 && empty($options['pinned'])
+        && trim((string)($options['search'] ?? '')) === '' && (string)($options['admin_search'] ?? '') === '';
+    return $single && bms_stream_sort_keys_ready() ? ' FORCE INDEX (stream_order)' : '';
+}
+
 /** Escape LIKE's wildcards with '!', the escape character the queries name. */
 function bms_stream_like_escape(string $text): string
 {
@@ -226,7 +241,7 @@ function bms_stream_query_page(array $options, ?int $limit, int $offset = 0, ?ca
         $read = static function (int $offset) use ($pdo, $filters, $options, $limit, $searching): array {
             $sql = 'SELECT p.id, ' . "CASE WHEN p.status = 'draft' THEN 0 WHEN p.status = 'scheduled' THEN 1 ELSE 2 END AS bms_list"
                 . ($searching ? ', COUNT(*) OVER () AS bms_total' : '')
-                . ' FROM ' . bms_table('posts') . ' p WHERE ' . $filters['where'] . ' ORDER BY ' . bms_stream_query_order_sql($options)
+                . ' FROM ' . bms_table('posts') . ' p' . bms_stream_query_index_sql($options) . ' WHERE ' . $filters['where'] . ' ORDER BY ' . bms_stream_query_order_sql($options)
                 . ($limit !== null ? ' LIMIT ' . max(0, $limit) . ' OFFSET ' . max(0, $offset) : ($offset > 0 ? ' LIMIT 18446744073709551615 OFFSET ' . $offset : ''));
             $statement = $pdo->prepare($sql);
             bms_stream_query_execute($statement, $sql, $filters['params']);
@@ -323,10 +338,11 @@ function bms_stream_query_each(array $options, array $columns, callable $callbac
     $order = bms_stream_query_order_sql($options);
     $select = implode(', ', array_map(static fn(string $column): string => $column === '*' ? 'p.*' : 'p.' . preg_replace('/[^a-z_]/', '', $column), $columns));
     $table = bms_table('posts');
+    $index = bms_stream_query_index_sql($options);
     $keyed = bms_stream_sort_keys_ready() && empty($options['pinned']);
     $cursor = null;
     if ($keyed && $from > 0) {
-        $sql = 'SELECT p.sort_time, p.sort_file, p.sort_tie, p.id FROM ' . $table . ' p WHERE ' . $filters['where'] . ' ORDER BY ' . $order . ' LIMIT 1 OFFSET ' . ($from - 1);
+        $sql = 'SELECT p.sort_time, p.sort_file, p.sort_tie, p.id FROM ' . $table . ' p' . $index . ' WHERE ' . $filters['where'] . ' ORDER BY ' . $order . ' LIMIT 1 OFFSET ' . ($from - 1);
         $statement = $pdo->prepare($sql);
         bms_stream_query_execute($statement, $sql, $filters['params']);
         $cursor = $statement->fetch(PDO::FETCH_NUM);
@@ -349,7 +365,7 @@ function bms_stream_query_each(array $options, array $columns, callable $callbac
             $params += ['bms_k' => $cursor[0], 'bms_k0' => $cursor[0], 'bms_k1' => $cursor[0], 'bms_k2' => $cursor[1], 'bms_k3' => $cursor[1], 'bms_k4' => $cursor[2], 'bms_k5' => $cursor[2], 'bms_k6' => $cursor[3]];
         }
         $sql = 'SELECT ' . $select . ($keyed ? ', p.sort_time AS bms_k_time, p.sort_file AS bms_k_file, p.sort_tie AS bms_k_tie, p.id AS bms_k_id' : '')
-            . ' FROM ' . $table . ' p WHERE ' . $where . ' ORDER BY ' . $order
+            . ' FROM ' . $table . ' p' . $index . ' WHERE ' . $where . ' ORDER BY ' . $order
             . ' LIMIT ' . max(1, $batch) . ($keyed ? '' : ' OFFSET ' . ($from + $handed));
         $statement = $pdo->prepare($sql);
         bms_stream_query_execute($statement, $sql, $params);

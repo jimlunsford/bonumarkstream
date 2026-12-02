@@ -13,6 +13,7 @@ return [
     static function (PDO $pdo, string $prefix): void {
         bms_stream_sort_keys_migrate($pdo, $prefix);
     },
-    "ALTER TABLE `{{prefix}}posts` ADD KEY `stream_order` (`post_type`, `status`, `sort_time`, `sort_file`, `sort_tie`, `id`, `in_sitemap`)",
+    // Lists use the keys once stream_order exists, so it comes last.
     "ALTER TABLE `{{prefix}}posts` ADD KEY `stream_order_all` (`post_type`, `sort_time`, `sort_file`, `sort_tie`, `id`, `status`)",
+    "ALTER TABLE `{{prefix}}posts` ADD KEY `stream_order` (`post_type`, `status`, `sort_time`, `sort_file`, `sort_tie`, `id`, `in_sitemap`)",
 ];

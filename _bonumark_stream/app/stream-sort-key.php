@@ -34,9 +34,31 @@ function bms_stream_sort_key_settings(): array
 }
 
 /**
- * True once migration 0033 has added the key columns. Only a found column
- * is cached, so a site part way through its upgrade sees the columns as soon
- * as the migration adds them.
+ * True once migration 0033 has added the key columns, so a write stores its
+ * post's key. Only a found column is cached, so a site part way through its
+ * upgrade sees the columns as soon as the migration adds them.
+ */
+function bms_stream_sort_keys_stored(): bool
+{
+    static $stored = false;
+    if ($stored) {
+        return true;
+    }
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return false;
+    }
+    try {
+        $stored = (bool)bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'in_sitemap'")->fetch();
+    } catch (Throwable $e) {
+        $stored = false;
+    }
+    return $stored;
+}
+
+/**
+ * True once migration 0033 has also added the stream_order key, its last
+ * step, so lists read in the stored order and may name the key. Only a
+ * found key is cached.
  */
 function bms_stream_sort_keys_ready(): bool
 {
@@ -48,7 +70,7 @@ function bms_stream_sort_keys_ready(): bool
         return false;
     }
     try {
-        $ready = (bool)bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'in_sitemap'")->fetch();
+        $ready = (bool)bms_db()->query('SHOW INDEX FROM ' . bms_table('posts') . " WHERE Key_name = 'stream_order'")->fetch();
     } catch (Throwable $e) {
         $ready = false;
     }
@@ -132,7 +154,7 @@ function bms_stream_sort_keys_write(PDO $pdo, string $table, array $rows): void
  */
 function bms_stream_sort_key_refresh(int $id): void
 {
-    if ($id < 1 || !bms_stream_sort_keys_ready()) {
+    if ($id < 1 || !bms_stream_sort_keys_stored()) {
         return;
     }
     $pdo = bms_db();
@@ -189,7 +211,7 @@ function bms_stream_sort_keys_migrate(PDO $pdo, string $prefix): void
  */
 function bms_stream_sort_keys_refresh_all(): void
 {
-    if (!bms_stream_sort_keys_ready()) {
+    if (!bms_stream_sort_keys_stored()) {
         return;
     }
     bms_apply_site_timezone();
