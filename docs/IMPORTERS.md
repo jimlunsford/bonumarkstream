@@ -13,6 +13,18 @@ Supported importer families:
 
 Importers create database-first content records. Markdown import remains an ownership and portability path, not runtime fallback storage. Historical importer development notes belong in `docs/HISTORY.md`.
 
+## Preview, then import in steps
+
+Import first creates a private preview of every item in the file and writes nothing until you confirm it.
+
+- **The preview is kept in the database**, one row per item, so a file of any size makes a preview without holding it in memory. The preview lists 50 items a page; **Previous** and **Next** page through the rest.
+- **Items that cannot be stored are named before anything is written**, each with the reason: a title longer than 255 characters, a slug or tag longer than 190, a description larger than 64 KB, a date that is not a calendar date, or an item larger than the database server accepts in one statement (its `max_allowed_packet`). **Show every item that cannot be imported** lists them all. The import skips them and imports the rest.
+- **Every item is prepared and imported.** There is no limit on the number of items; JSON, WordPress, and Twitter/X files no longer stop at 5,000.
+- **Each item is written whole or not at all**, with its tags, in its own database transaction. An item the database refuses while it is written leaves nothing behind, and the import goes on with the next one. When the import ends, **item(s) could not be imported** names each item that was not imported, with the reason, until you select **Clear Preview**.
+- **A large import runs in steps** of about ten seconds, each well inside ordinary PHP time limits; select **Continue Import** to go on. Progress is saved after every item, so a step stopped by the host's time limit, a crash, or a closed browser loses nothing: the next step starts at the first item not yet done. No item is imported twice, whichever duplicate option you choose, **Rename duplicate slugs** included, and only one step of an import runs at a time.
+- **One preview at a time.** A new preview, **Clear Preview**, and signing out remove the current one with the files it staged. A preview unused for an hour expires, and one nobody has touched for a day is removed, with its staged files, when Import or Upgrade opens or Scheduled Tasks run. The source file in the [import folder](#import-folder) is never removed.
+- **Previews from an earlier version.** A preview created before an upgrade to a version that changes the preview format cannot be confirmed. Import discards it with the files it staged and asks you to create the preview again.
+
 ## Imports and ActivityPub followers
 
 An import sends nothing to ActivityPub followers when it runs. When ActivityPub is enabled, Import and Markdown Folders offer **Send imported posts to your fediverse followers**, off by default, for the Stream Posts the import publishes. Without it, those posts never federate, even when they are later edited, unpublished, or deleted; the editor can still send one later with **Send to Followers as New Post**. With it, each of them reaches followers as a new post. Imported drafts and scheduled posts federate when they are published, like any other post. See [ActivityPub](ACTIVITYPUB.md#imported-content).
@@ -38,10 +50,14 @@ A **Full** export stores each media file once, in `media/`; its static copy in `
 
 A **Markdown** export carries the same posts and Pages and the media library details, but not the media files. Use a Full export to move media.
 
+Every export runs in steps of about ten seconds. A small site's export downloads at once. For a larger one, Export shows the part it is writing and how much of it is done, such as "Writing the static copy of each published Stream Post (part 4 of 13): 2,000 of 5,000 done"; select **Continue Export** until the download starts, or **Cancel Export** to stop. The static site of a Static Site or Full export reads the posts in the order the Stream shows them, 50 at a time, so its memory does not grow with the archive, and the export has the same files as before. An export that fails, is canceled, or is replaced by a new one leaves no files behind, and so does signing out. One nobody continues for an hour is removed when Export opens, and anything an export leaves for a day is removed with the other [temporary files](UPGRADING.md#changes-after-v087-not-yet-in-a-build).
+
 Import does not restore comments, commenter accounts, settings, analytics, Profiles, the Local Places directory, or ActivityPub state. Database and Full exports include a private SQL copy of database records for reference; Import never runs it, and it never includes the SMTP password.
 
 Details that matter when restoring:
 
+- **Creation times.** Each post's creation time, which places drafts and posts without a publication time in the Stream, is exported with its UTC offset, such as `2026-01-05T23:45:00-07:00`, and imported as the same moment on this site's clock: a draft written at 23:45 in Phoenix is dated 12:15 the next day on a site in Kolkata. Exports made by earlier versions name no offset; their creation times are kept as written, as before.
+- **An export zipped again.** Unzipping an export and zipping it again, as macOS and Windows do from the file manager, puts everything inside one folder. Import finds the export inside that folder, ignoring the `__MACOSX` folder macOS adds, and imports it with its media.
 - **Scheduled posts.** A scheduled post whose time is still ahead stays scheduled. One whose time is missing or has already passed imports as a draft, and the import result names it.
 - **Publication times.** Sites upgraded from before v0.5.23 read older stored times as site-local clock values, and a fresh install records its install time as the start of UTC storage. Import moves that start back to the earliest imported time when no stored time would change meaning, so every imported time reads correctly. When it cannot, it stores the local clock value that reads back as the same instant, and names any time it could not store exactly.
 - **Media.** A file whose original path holds a different file on this site gets a new name, and the posts that use it follow. An image the export does not mark as privacy-cleaned is cleaned again under this site's media privacy mode. Profile and account media is not restored. Files larger than this site's upload limit are skipped with a warning.
@@ -49,7 +65,7 @@ Details that matter when restoring:
 - **Size.** A Bonumark export can be any size: its media is read from the export one file at a time, never the whole archive at once. Other formats can be up to 128 MB. A browser upload must also fit this server's upload limit, which Import shows: the smaller of PHP's `upload_max_filesize` and `post_max_size`. The web server can set a lower limit that PHP cannot see, such as Nginx's `client_max_body_size`. Use the [import folder](#import-folder) for anything larger. Each media file must fit this site's media upload limit, as before; a larger one is skipped with a warning.
 - **Large media libraries.** Confirming the import restores the media library first, about ten seconds at a time, so each request stays well inside ordinary PHP time limits. Until it finishes, Import shows how many files are done; select **Continue Import** to go on. Stopping and continuing later is safe: a file already restored is kept, not copied again. The media choice made when the restore started is kept until it finishes.
 - **Repeating an import** with **Skip duplicate slugs** adds no duplicate posts or media.
-- **Older exports.** An export made before this change has no publication times, pin state, or media library details. Its published posts take their time from the saved creation time, and its media files are restored under their file names.
+- **Older exports.** An export made before publication times were exported has no publication times, pin state, or media library details. Its published posts take their time from the saved creation time, and its media files are restored under their file names.
 
 ## Dates from other formats
 
