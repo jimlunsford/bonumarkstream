@@ -216,9 +216,23 @@ function bms_db_supports_mysql(): bool
     return extension_loaded('pdo') && in_array('mysql', PDO::getAvailableDrivers(), true);
 }
 
-function bms_setting(string $key, mixed $default = null): mixed
+/** The settings read in this request, by key, shared by bms_setting() and bms_set_setting(). */
+function &bms_setting_cache(): array
 {
     static $cache = [];
+    return $cache;
+}
+
+/** Forget the settings read in this request, so the next read asks the database. */
+function bms_setting_forget(): void
+{
+    $cache = &bms_setting_cache();
+    $cache = [];
+}
+
+function bms_setting(string $key, mixed $default = null): mixed
+{
+    $cache = &bms_setting_cache();
     if (array_key_exists($key, $cache)) {
         return $cache[$key];
     }
@@ -250,6 +264,9 @@ function bms_set_setting(string $key, string $value): void
         . 'ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()';
     $stmt = bms_db()->prepare($sql);
     $stmt->execute(['setting_key' => $key, 'setting_value' => $value]);
+    // A later read in this request returns what was written.
+    $cache = &bms_setting_cache();
+    $cache[$key] = $value;
 }
 
 function bms_migration_error_is_idempotent(Throwable $e, string $statement): bool
