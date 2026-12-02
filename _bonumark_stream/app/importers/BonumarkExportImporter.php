@@ -172,7 +172,10 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
         }
         $slug = trim((string)($parsed['slug'] ?? pathinfo($entry, PATHINFO_FILENAME)));
         $date = bms_import_normalize_date((string)($parsed['date'] ?? ''));
-        $createdAt = trim((string)($parsed['stream_created_at'] ?? ''));
+        // The creation time on this site's clock. An export names it with
+        // its offset; an earlier export wrote the clock of the site it came
+        // from, kept as it was. An empty one stays empty, as it was stored.
+        $createdAt = bms_portability_local_time_from_value(trim((string)($parsed['stream_created_at'] ?? '')));
         $description = trim((string)($parsed['description'] ?? ''));
         $tags = isset($parsed['tags']) && is_array($parsed['tags']) ? $parsed['tags'] : [];
 
