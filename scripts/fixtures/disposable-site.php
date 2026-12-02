@@ -367,6 +367,9 @@ function bts_request(string $id, string $path, array &$cookies, ?array $form = n
     } elseif ($form !== null) {
         $headers[] = 'Content-Type: application/x-www-form-urlencoded';
         $http['content'] = http_build_query($form);
+    } elseif (isset($options['body'])) {
+        // A raw body, such as JSON; the caller sends its Content-Type.
+        $http['content'] = (string)$options['body'];
     }
     $http['header'] = implode("\r\n", $headers);
     $stream = @fopen($site['base'] . $path, 'r', false, stream_context_create(['http' => $http]));

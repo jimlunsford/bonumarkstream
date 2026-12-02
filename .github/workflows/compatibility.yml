@@ -920,6 +920,34 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/markdown-path-index-upgrade-test.php
 
+      - name: Run migration 0033 upgrade test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/stream-order-upgrade-test.php
+
+      - name: Run Stream order keys HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/stream-sort-key-runtime-test.php
+
       - name: Run deterministic Remote API server startup regression
         if: always()
         shell: bash
@@ -1041,6 +1069,8 @@ jobs:
           php scripts/stream-order-equivalence-runtime-test.php
           php scripts/large-archive-runtime-test.php
           php scripts/markdown-path-index-upgrade-test.php
+          php scripts/stream-order-upgrade-test.php
+          php scripts/stream-sort-key-runtime-test.php
 
       - name: Record release package checksum
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}

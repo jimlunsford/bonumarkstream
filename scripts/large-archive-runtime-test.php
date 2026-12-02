@@ -69,6 +69,11 @@ function large_archive_seed_posts(string $site, int $from, int $to): void
             . 'DATE(' . $published . '), NULL, SHA2(CONCAT(\'archived-post-\', seq.n), 256), ' . $published . ', ' . $published . ', ' . $published . ' '
             . 'FROM ' . $sequence . ' WHERE seq.n >= ? AND seq.n < ?';
         $pdo->prepare($sql)->execute([$owner, (int)$arguments['from'], (int)$arguments['to']]);
+        // The posts' places in the Stream order, as migration 0033 stores
+        // them for an archive that exists when a site upgrades.
+        if (function_exists('bms_stream_sort_keys_fill')) {
+            bms_stream_sort_keys_fill($pdo, '`' . $prefix . 'posts`');
+        }
         bts_out(true);
         PHP, ['from' => $from, 'to' => $to]);
 }
@@ -100,6 +105,9 @@ function large_archive_seed_fixture(string $site): array
         $setting->execute(['remote_posting_enabled', '1']);
         $setting->execute(['sitemap_include_profiles', '1']);
         $token = bms_api_create_token('Large archive reader', ['status:read', 'stream:read'], null, $owner);
+        if (function_exists('bms_stream_sort_keys_fill')) {
+            bms_stream_sort_keys_fill($pdo, '`' . $prefix . 'posts`');
+        }
         bts_out(['token' => (string)($token['plain_token'] ?? '')]);
         PHP, ['per_page' => LARGE_ARCHIVE_PER_PAGE]);
 }
