@@ -502,6 +502,8 @@ Common error codes:
 | `scheduled_at_required` | A scheduled request did not include a future scheduled date/time. |
 | `remote_media_upload_disabled` | Remote image uploads are disabled in admin settings. |
 | `media_upload_invalid` | The uploaded media failed validation. |
+| `alt_text_invalid` | The alt text failed validation. |
+| `media_import_failed` | The image at `image_url` could not be imported, for the reason in the message. |
 | `media_too_large` | The uploaded media exceeded the configured upload limit. |
 | `content_required` | Content is empty. |
 | `content_too_large` | Content exceeds the API input size limit. |
@@ -509,6 +511,9 @@ Common error codes:
 | `idempotency_key_conflict` | The idempotency key was already used for a different request. |
 | `idempotency_key_processing` | A matching idempotent request is still processing. |
 | `rate_limited` | The IP address or token hit the configured rate limit. |
+| `server_error` | An error on the site stopped the request. |
+
+A `422` error's message is Bonumark's own reason, such as "The uploaded file does not appear to be a valid image." Any other failure, such as a database error, answers HTTP `500` with the code `server_error` and the message "The API request could not be completed."; the site's PHP error log keeps the detail.
 
 
 ## Client examples
