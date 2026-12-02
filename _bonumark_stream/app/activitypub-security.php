@@ -13,9 +13,9 @@ final class BmsActivityPubSecurityException extends RuntimeException
 {
     private string $securityReason;
 
-    public function __construct(string $message, int $httpStatus = 400, string $securityReason = '')
+    public function __construct(string $message, int $httpStatus = 400, string $securityReason = '', ?Throwable $previous = null)
     {
-        parent::__construct($message, $httpStatus);
+        parent::__construct($message, $httpStatus, $previous);
         $this->securityReason = $securityReason;
     }
 
@@ -221,10 +221,15 @@ function bms_activitypub_curl_transport(array $target, array $request): array
     $ok = curl_exec($curl);
     $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
     $primaryIp = (string)curl_getinfo($curl, CURLINFO_PRIMARY_IP);
+    $errno = curl_errno($curl);
     $error = curl_error($curl);
     unset($curl);
     if ($ok === false) {
-        throw new BmsActivityPubSecurityException('The remote request failed within the transport limits.' . ($error !== '' ? ' ' . $error : ''), 502);
+        // cURL's own error text can name local files, such as a missing CA
+        // bundle. The message carries cURL's general description of the
+        // error; the full text stays with the exception for the error log.
+        $reason = $errno > 0 ? trim((string)curl_strerror($errno)) : '';
+        throw new BmsActivityPubSecurityException('The remote request failed within the transport limits.' . ($reason !== '' ? ' ' . rtrim($reason, '.') . '.' : ''), 502, '', $error !== '' ? new RuntimeException($error) : null);
     }
     if (!bms_activitypub_ip_is_public($primaryIp) || !in_array(trim($primaryIp, '[]'), array_map(static fn(string $ip): string => trim($ip, '[]'), $target['addresses']), true)) {
         throw new BmsActivityPubSecurityException('The connected address did not match the validated public destination.', 502);

@@ -300,7 +300,8 @@ try {
             if ($nested) { $pdo->beginTransaction(); }
             BmsPageCreationTestPDO::$fault = 'terms-after'; BmsPageCreationTestPDO::$cleanupFault = $cleanup; BmsPageCreationTestPDO::$reached = []; $error = null;
             try { bms_insert_new_page($makePage($cleanup,'draft'), 'pages/drafts', $cleanup . '.md', 1); } catch (Throwable $e) { $error = $e; }
-            bms_creation_test_expect($error !== null && $error->getPrevious() !== null && str_contains($error->getPrevious()->getMessage(), 'terms-after') && str_contains($error->getMessage(), 'Cleanup:') && in_array($cleanup, BmsPageCreationTestPDO::$reached, true), "$cleanup: original error and reached cleanup failure remain observable");
+            bms_creation_test_expect($error !== null && $error->getPrevious() !== null && str_contains($error->getPrevious()->getMessage(), 'Page creation cleanup failed:') && $error->getPrevious()->getPrevious() !== null && str_contains($error->getPrevious()->getPrevious()->getMessage(), 'terms-after') && in_array($cleanup, BmsPageCreationTestPDO::$reached, true), "$cleanup: original error and reached cleanup failure remain observable");
+            bms_creation_test_expect(str_starts_with($error->getMessage(), 'Page creation failed. Its changes') && str_ends_with($error->getMessage(), 'Check Pages before trying again.') && !str_contains($error->getMessage(), 'terms-after'), "$cleanup: the owner-facing message names no internal failure");
             bms_creation_test_expect($pdo->inTransaction(), "$cleanup: no false commit after cleanup failure");
             $pdo->rollBack(); bms_creation_test_expect($snapshot() === $before, "$cleanup: explicit caller recovery rolls back uncertain cleanup");
         }

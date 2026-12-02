@@ -60,6 +60,24 @@ $expect(bms_admin_exception_message($chained, $fallback) === 'Could not save a f
 $expect(str_contains($logged, 'admin error [flash-test]: Could not save a file.') && str_contains($logged, 'Caused by RuntimeException: Could not write file: /srv/private/site/data/file.json') && str_contains($logged, 'Caused by PDOException: SQLSTATE[42S02]'), 'The error log keeps each cause with its class');
 $expect(!str_contains($logged, 'hunter2') && str_contains($logged, 'password=[redacted]'), 'The error log redacts secrets in causes too');
 
+// Work 54: a message the owner can see names a file by its place inside the
+// site, never by the server folders around it.
+$siteRoot = dirname(bms_root_path());
+$expect(bms_site_path_label($siteRoot . '/_bonumark_stream/backups/upgrades/20260101-120000') === '_bonumark_stream/backups/upgrades/20260101-120000', 'A path inside the site is named from the site root');
+$expect(bms_site_path_label('/var/tmp/phpA1B2C3') === 'phpA1B2C3', 'A path outside the site is named by its last part');
+$blocker = tempnam(sys_get_temp_dir(), 'bms-flash-block-');
+set_error_handler(static fn(): bool => true);
+try {
+    bms_write_file($blocker . '/folder/file.json', '{}');
+    $writeError = null;
+} catch (Throwable $e) {
+    $writeError = $e;
+} finally {
+    restore_error_handler();
+    unlink($blocker);
+}
+$expect($writeError instanceof RuntimeException && str_starts_with($writeError->getMessage(), 'Could not create the folder folder.') && !str_contains($writeError->getMessage(), sys_get_temp_dir()), 'A file that cannot be written is named without server folders');
+
 restore_error_handler();
 fwrite(STDOUT, "\nAdmin flash exception test: " . ($failures === 0 ? 'passed' : $failures . ' failed') . ".\n");
 exit($failures === 0 ? 0 : 1);

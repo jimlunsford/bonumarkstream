@@ -358,19 +358,26 @@ function bms_insert_new_page(array $page, string $section, string $filename, ?in
                 }
                 if ($ownsTransaction) {
                     if (!$pdo->rollBack()) {
-                        throw new RuntimeException('Page creation rollback failed.');
+                        throw new RuntimeException('Its changes could not be undone. Check Pages before trying again.');
                     }
                 } else {
                     if ($pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint) === false) {
-                        throw new RuntimeException('Page creation savepoint rollback failed.');
+                        throw new RuntimeException('Its changes could not be undone. Check Pages before trying again.');
                     }
                     if ($pdo->exec('RELEASE SAVEPOINT ' . $savepoint) === false) {
-                        throw new RuntimeException('Page creation savepoint cleanup failed.');
+                        throw new RuntimeException('Its changes were undone, but the database did not confirm the cleanup. Check Pages before trying again.');
                     }
                 }
             } catch (Throwable $cleanup) {
-                // Keep both failures observable, with the original as the cause.
-                throw new RuntimeException('Page creation failed: ' . $e->getMessage() . ' Cleanup: ' . $cleanup->getMessage(), 0, $e);
+                // The owner is told what to check: Bonumark's own cleanup
+                // message, or a general one for a database error. Both
+                // failures stay observable in the exception chain for the
+                // error log: the cleanup failure, caused by the original.
+                throw new RuntimeException(
+                    'Page creation failed. ' . bms_admin_exception_message($cleanup, 'Bonumark Stream could not confirm that its changes were undone. Check Pages before trying again.'),
+                    0,
+                    new RuntimeException('Page creation cleanup failed: ' . $cleanup->getMessage(), 0, $e)
+                );
             }
         }
         throw $e;

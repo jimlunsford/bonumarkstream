@@ -713,10 +713,10 @@ function bms_upgrade_copy_recursive(string $source, string $destination, ?array 
     if (is_file($source)) {
         $dir = dirname($destination);
         if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-            throw new RuntimeException('Could not create directory: ' . $dir);
+            throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '.');
         }
         if (!copy($source, $destination)) {
-            throw new RuntimeException('Could not copy file: ' . $source);
+            throw new RuntimeException('Could not copy a file to ' . bms_site_path_label($destination) . '.');
         }
         clearstatcache(true, $destination);
         bms_upgrade_invalidate_php_runtime_file($destination);
@@ -736,7 +736,7 @@ function bms_upgrade_copy_recursive(string $source, string $destination, ?array 
     }
 
     if (!is_dir($destination) && !mkdir($destination, 0755, true)) {
-        throw new RuntimeException('Could not create directory: ' . $destination);
+        throw new RuntimeException('Could not create the folder ' . bms_site_path_label($destination) . '.');
     }
 
     $items = array_diff(scandir($source) ?: [], ['.', '..']);
@@ -925,7 +925,7 @@ function bms_upgrade_inspect_package(string $zipPath): array
         throw new RuntimeException('The PHP ZipArchive extension is required for ZIP-based upgrades.');
     }
     if (!is_file($zipPath) || !is_readable($zipPath)) {
-        throw new RuntimeException('Upgrade ZIP is missing or not readable: ' . $zipPath);
+        throw new RuntimeException('The upgrade ZIP is missing or could not be read. Upload the package again.');
     }
 
     $currentVersion = bms_version();

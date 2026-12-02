@@ -419,6 +419,24 @@ function bms_public_path(string $path = ''): string
     return $publicRoot . ($path ? '/' . ltrim($path, '/') : '');
 }
 
+/**
+ * A file or folder named for the owner by its place inside the site, such
+ * as _bonumark_stream/backups/upgrades/20260101-120000, never by the server
+ * folders around the site. A path outside the site, such as the system
+ * temporary folder, is named by its last part only.
+ */
+function bms_site_path_label(string $path): string
+{
+    $path = rtrim(str_replace('\\', '/', $path), '/');
+    foreach ([dirname(bms_root_path()), bms_public_path()] as $root) {
+        $root = rtrim(str_replace('\\', '/', $root), '/');
+        if ($root !== '' && str_starts_with($path, $root . '/')) {
+            return substr($path, strlen($root) + 1);
+        }
+    }
+    return basename($path);
+}
+
 function bms_content_path(string $path = ''): string
 {
     return bms_root_path('content' . ($path ? '/' . ltrim($path, '/') : ''));
@@ -2242,10 +2260,10 @@ function bms_write_file(string $path, string $contents): void
 {
     $dir = dirname($path);
     if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-        throw new RuntimeException('Could not create directory: ' . $dir);
+        throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '. Check that its parent folder is writable.');
     }
     if (file_put_contents($path, $contents) === false) {
-        throw new RuntimeException('Could not write file: ' . $path);
+        throw new RuntimeException('Could not write ' . bms_site_path_label($path) . '. Check that its folder is writable and the server has free space.');
     }
 }
 
