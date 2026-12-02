@@ -506,12 +506,6 @@ function bms_runtime_directory_definitions(): array
             'path' => bms_root_path('backups/upgrades'),
             'purpose' => 'Pre-upgrade software backups.',
         ],
-        'markdown_imports' => [
-            'label' => 'Markdown import folder writable',
-            'relative_path' => '_bonumark_stream/content/import-markdown',
-            'path' => bms_content_path('import-markdown'),
-            'purpose' => 'Private Markdown import staging.',
-        ],
         'content_versions' => [
             'label' => 'Content versions writable',
             'relative_path' => '_bonumark_stream/content/versions',
@@ -2229,6 +2223,54 @@ function bms_first_heading(string $body): ?string
     return null;
 }
 
+/**
+ * The folders Markdown Folders imports, by the section each holds, with their
+ * paths from the site root. The import and System Check both read this list,
+ * so the folders System Check names are the folders that are imported.
+ *
+ * @return array<string,string>
+ */
+function bms_markdown_folder_sections(): array
+{
+    return [
+        'drafts' => '_bonumark_stream/content/drafts',
+        'published' => '_bonumark_stream/content/published',
+        'pages/drafts' => '_bonumark_stream/content/pages/drafts',
+        'pages/published' => '_bonumark_stream/content/pages/published',
+    ];
+}
+
+/**
+ * System Check's report of the folders Markdown Folders imports. It warns
+ * about a folder PHP cannot read, and about Markdown files left in
+ * _bonumark_stream/content/import-markdown/, which earlier versions of this
+ * check named but Markdown Folders has never read.
+ *
+ * @return array{label:string,status:string,message:string}
+ */
+function bms_markdown_folders_check_item(): array
+{
+    $folders = bms_markdown_folder_sections();
+    $message = 'Markdown Folders imports the .md files in ' . $folders['drafts'] . '/ and ' . $folders['published'] . '/ as Stream Posts, and in '
+        . $folders['pages/drafts'] . '/ and ' . $folders['pages/published'] . '/ as Pages, each as a draft or published by its folder. Create a folder with FTP or SFTP if it is not there yet.';
+    $problems = [];
+    foreach ($folders as $section => $relative) {
+        $path = bms_content_path($section);
+        if (is_dir($path) && !is_readable($path)) {
+            $problems[] = $relative . '/ is not readable by the PHP process, so its files are not imported.';
+        }
+    }
+    $unread = glob(bms_content_path('import-markdown') . '/*.md') ?: [];
+    if ($unread !== []) {
+        $problems[] = count($unread) . ' Markdown file(s) in _bonumark_stream/content/import-markdown/ are not imported. Move them into one of these folders.';
+    }
+    return [
+        'label' => 'Markdown Folders',
+        'status' => $problems === [] ? 'pass' : 'warn',
+        'message' => $message . ($problems === [] ? '' : ' ' . implode(' ', $problems)),
+    ];
+}
+
 function bms_list_import_markdown_files(string $section): array
 {
     $dir = bms_content_path($section);
@@ -3164,6 +3206,7 @@ function bms_security_status(): array
                 : $relativePath . ' is not writable by the PHP process.' . ($purpose !== '' ? ' ' . $purpose : ''),
         ];
     }
+    $items[] = bms_markdown_folders_check_item();
 
     $automaticUpgrade = bms_automatic_upgrade_capability();
     if (($automaticUpgrade['status'] ?? '') === 'available') {

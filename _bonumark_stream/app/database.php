@@ -1388,7 +1388,7 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     }
     require_once __DIR__ . '/importers.php';
     $files = [];
-    foreach (['drafts', 'published', 'pages/drafts', 'pages/published'] as $section) {
+    foreach (array_keys(bms_markdown_folder_sections()) as $section) {
         foreach (bms_list_import_markdown_files($section) as $page) {
             // The date is stored as an uploaded file's is: a date with a
             // time, such as 2024-03-10T08:30:00-05:00, by its day.

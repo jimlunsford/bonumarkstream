@@ -81,7 +81,12 @@ A time that names its offset, as most of these formats do, is the same moment on
 
 ## Markdown Folders
 
-**Admin → System → Import → Markdown Folders** imports Markdown files placed in the site's private content folders, without a preview.
+**Admin → System → Import → Markdown Folders** imports Markdown files placed in the site's private content folders, without a preview. It reads the `.md` files directly inside these folders:
+
+- `_bonumark_stream/content/drafts/` and `_bonumark_stream/content/published/`, as Stream Posts
+- `_bonumark_stream/content/pages/drafts/` and `_bonumark_stream/content/pages/published/`, as Pages
+
+A file in a `drafts/` folder imports as a draft, and one in a `published/` folder is published. Create a folder with FTP or SFTP if it is not there yet. **Admin → System Check** names the same folders. Earlier versions of System Check named `_bonumark_stream/content/import-markdown/`, which Markdown Folders has never read; System Check now warns when Markdown files are left there.
 
 Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
 

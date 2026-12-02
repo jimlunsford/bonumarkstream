@@ -15,6 +15,13 @@
  * time is published at the time of the import, and a forced re-import keeps
  * each file's own time.
  *
+ * The folders System Check names. System Check names the folders Markdown
+ * Folders reads, and a file placed in each of them is imported: drafts/ as a
+ * draft, published/ as published, pages/ as Pages. The Markdown Folders
+ * screen names the same folders, and System Check warns about a file left in
+ * _bonumark_stream/content/import-markdown/, which earlier versions of the
+ * check named but Markdown Folders has never read.
+ *
  * BMS_MARKDOWN_FOLDERS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -137,6 +144,70 @@ bts_section('Markdown Folders publication dates', static function () use ($sourc
         bts_check($kept && ($again['folder-undated']['published'] ?? '') === $undated, $timezone . ' site: a forced re-import keeps each file\'s publication time');
         bts_site_stop($site);
     }
+});
+
+/**
+ * The System Check rows of a page: status, label, and message.
+ *
+ * @return list<array{status:string,label:string,message:string}>
+ */
+function mdf_check_rows(array $page): array
+{
+    preg_match_all('/<article class="system-check-row">\s*<span[^>]*>(.*?)<\/span>\s*<div><h3>(.*?)<\/h3><p>(.*?)<\/p>/s', $page['body'], $matches, PREG_SET_ORDER);
+    return array_map(static fn(array $match): array => [
+        'status' => trim($match[1]),
+        'label' => html_entity_decode($match[2], ENT_QUOTES, 'UTF-8'),
+        'message' => html_entity_decode($match[3], ENT_QUOTES, 'UTF-8'),
+    ], $matches);
+}
+
+/** The System Check row about Markdown files, or null. */
+function mdf_markdown_row(string $site, array &$cookies): ?array
+{
+    foreach (mdf_check_rows(bts_request($site, '/admin/system-check.php', $cookies)) as $row) {
+        if (stripos($row['label'], 'markdown') !== false) {
+            return $row;
+        }
+    }
+    return null;
+}
+
+bts_section('Markdown Folders reads the folders System Check names', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $row = mdf_markdown_row($site, $owner);
+    bts_check($row !== null, 'System Check has a row about Markdown files (' . ($row['label'] ?? 'none') . ')');
+    preg_match_all('#_bonumark_stream/content/[a-z/-]*[a-z-]#', (string)($row['message'] ?? ''), $named);
+    $folders = array_values(array_unique($named[0]));
+    bts_check($folders !== [], 'That row names the folders to use: ' . implode(', ', $folders));
+
+    // A published file and a draft in every folder the row names.
+    $placed = [];
+    foreach ($folders as $index => $folder) {
+        $section = substr($folder, strlen('_bonumark_stream/content/'));
+        $slug = 'named-folder-' . ($index + 1);
+        mdf_write($site, $section, $slug . '.md', "---\ntitle: Named folder " . ($index + 1) . "\nslug: {$slug}\nstatus: published\ndate: 2024-05-05\n---\n\nPlaced in {$folder}/.\n");
+        $placed[$slug] = $folder;
+    }
+    $page = mdf_import_folders($site, $owner);
+    $posts = mdf_posts($site, array_keys($placed));
+    foreach ($placed as $slug => $folder) {
+        $type = str_contains($folder, '/pages/') ? 'page' : 'stream';
+        $status = str_ends_with($folder, 'drafts') ? 'draft' : 'published';
+        $found = $posts[$slug] ?? null;
+        bts_check(is_array($found) && $found['type'] === $type && $found['status'] === $status, 'Markdown Folders imports the file in ' . $folder . '/, which System Check names, as a ' . $status . ' ' . ($type === 'page' ? 'Page' : 'Stream Post') . ' (' . (is_array($found) ? $found['status'] . ' ' . $found['type'] : 'not imported: ' . mdf_notices($page)) . ')');
+    }
+
+    // Markdown Folders names the same folders on its own screen.
+    $screen = html_entity_decode(strip_tags(bts_request($site, '/admin/import-markdown.php', $owner)['body']), ENT_QUOTES, 'UTF-8');
+    $missing = array_values(array_filter($folders, static fn(string $folder): bool => !str_contains($screen, '_bonumark_stream/content/') || !str_contains($screen, ' ' . substr($folder, strlen('_bonumark_stream/content/')) . '/')));
+    bts_check($folders !== [] && $missing === [], 'The Markdown Folders screen names the same folders' . ($missing === [] ? '' : ' (missing ' . implode(', ', $missing) . ')'));
+
+    // Files left where earlier versions of System Check pointed are named.
+    mdf_write($site, 'import-markdown', 'left-behind.md', "---\ntitle: Left behind\nslug: left-behind\nstatus: published\n---\n\nPlaced where System Check used to point.\n");
+    $row = mdf_markdown_row($site, $owner);
+    bts_check(($row['status'] ?? '') === 'WARN' && str_contains((string)($row['message'] ?? ''), '1 Markdown file(s) in _bonumark_stream/content/import-markdown/ are not imported'), 'System Check warns that a file left in _bonumark_stream/content/import-markdown/ is not imported (' . ($row['status'] ?? 'no row') . ': ' . ($row['message'] ?? '') . ')');
+    bts_site_stop($site);
 });
 
 bts_finish('Markdown import test');
