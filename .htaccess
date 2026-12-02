@@ -48,6 +48,18 @@ DirectoryIndex index.php index.html
   </IfModule>
 </FilesMatch>
 
+# Admin partials (admin/_*.php) are included by Admin pages and are never
+# requested directly.
+<FilesMatch "^_[^/]*\.php$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order Allow,Deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
 
 <IfModule mod_rewrite.c>
   RewriteEngine On

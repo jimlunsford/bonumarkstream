@@ -26,7 +26,7 @@ An import file larger than `client_max_body_size` does not need a larger limit: 
 
 Without further configuration, a browser upload over `client_max_body_size` ends on Nginx's plain `413 Request Entity Too Large` page. The example includes an optional `location = /admin/import.php` block that sends that refusal back to Admin → Import with an explanation. It uses the same PHP-FPM listener as the main PHP location; keep their `fastcgi_pass` values the same. For a site in a folder, prefix both its path and its `error_page` target, as in `location = /blog/admin/import.php` and `error_page 413 /blog/admin/import.php?upload=too-large;`.
 
-The example assumes Bonumark is installed at the document root of its own virtual host. For a subdirectory install, prefix the route and deny locations with that subdirectory or use a dedicated virtual host. For a site in `/blog`, that means `rewrite ^/blog/feed\.xml$ /blog/index.php?__bonumark_route=feed&feed_type=root last;` for each route, `location /blog/ { try_files $uri $uri/ /blog/index.php?$query_string; }`, and `/blog/` in front of the `_bonumark_stream`, `scripts`, `media`, and `assets/themes` locations.
+The example assumes Bonumark is installed at the document root of its own virtual host. For a subdirectory install, prefix the route and deny locations with that subdirectory or use a dedicated virtual host. For a site in `/blog`, that means `rewrite ^/blog/feed\.xml$ /blog/index.php?__bonumark_route=feed&feed_type=root last;` for each route, `location /blog/ { try_files $uri $uri/ /blog/index.php?$query_string; }`, and `/blog/` in front of the `_bonumark_stream`, `scripts`, `media`, and `assets/themes` locations. The Admin partials location matches in any folder and needs no prefix.
 
 ## Required protections
 
@@ -35,6 +35,9 @@ At minimum, Nginx must reject direct HTTP access to:
 - `/_bonumark_stream/`
 - `/scripts/`
 - hidden files such as `.gitignore` and `.htaccess`
+- Admin partials, the `admin/_*.php` files that Admin pages include, such as `/admin/_layout.php`
+
+Admin partials also refuse a direct request themselves, so a configuration without that location still answers `403` for them.
 
 The example also refuses PHP execution from `/media/` as defense in depth.
 
@@ -43,6 +46,7 @@ After configuration, these checks should not return HTTP 200:
 ```sh
 curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/_bonumark_stream/VERSION
 curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/scripts/smoke-test.php
+curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/admin/_layout.php
 ```
 
 HTTP `403` or a deliberately protected `404` is acceptable.

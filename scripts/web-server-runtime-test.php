@@ -26,6 +26,7 @@
  * (Sign in, Dashboard, My Profile, the owner's Profile) overlap, every page,
  * the home page included, shows the same menu, with Create account while
  * registration is open, and each page marks its own item as current.
+ * A direct request for an Admin partial (admin/_*.php) is refused with 403.
  *
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
@@ -742,6 +743,14 @@ function ws_check_site(array $site): void
     ws_expect($search['status'] === 200 && ws_canonical($search['body']) === $url . '/search.php?q=fixture', "{$label}: Search canonical is {$url}/search.php?q=fixture");
     $profile = $fetch('profile.html', 'profile/owner');
     ws_expect($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
+
+    // Admin partials are included by Admin pages; a direct request is refused.
+    $partials = array_map('basename', glob($site['app'] . '/admin/_*.php') ?: []);
+    ws_expect($partials !== [], "{$label}: The Admin partials are found");
+    foreach ($partials as $partial) {
+        $direct = ws_request(ws_path($site, 'admin/' . $partial), $jar);
+        ws_expect($direct['status'] === 403, "{$label}: A direct request for admin/{$partial} is refused with 403 ({$direct['status']})");
+    }
 
     $feed = $fetch('feed.xml', 'feed.xml');
     $xml = @simplexml_load_string($feed['body']);

@@ -1,4 +1,9 @@
 <?php
+// Admin pages include this file; a direct request for it is refused.
+if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
+    http_response_code(403);
+    exit;
+}
 
 /** A comment's stored time, which the database keeps in UTC, on the site's clock. */
 function bms_comments_admin_date(string $value): string

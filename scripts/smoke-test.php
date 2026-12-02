@@ -308,6 +308,7 @@ if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
     foreach ([
         'location ^~ /_bonumark_stream/',
         'location ^~ /scripts/',
+        'location ~ /_[^/]*\.php$',
         'fastcgi_param HTTP_AUTHORIZATION $http_authorization;',
         'client_max_body_size',
         '__bonumark_route=stream',
