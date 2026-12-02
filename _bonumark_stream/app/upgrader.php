@@ -947,13 +947,15 @@ function bms_upgrade_inspect_package(string $zipPath): array
         throw new RuntimeException('Could not open the upgrade ZIP package.');
     }
 
+    // A package the checks refuse, from its first entry on, leaves no
+    // precheck folder behind. The ZIP itself is the owner's and stays.
     try {
-        bms_upgrade_safe_extract($zip, $extractRoot);
-    } finally {
-        $zip->close();
-    }
+        try {
+            bms_upgrade_safe_extract($zip, $extractRoot);
+        } finally {
+            $zip->close();
+        }
 
-    try {
         $packageRoot = bms_upgrade_find_package_root($extractRoot);
         $packageVersion = bms_upgrade_package_version($packageRoot);
         bms_upgrade_verify_manifest($packageRoot);

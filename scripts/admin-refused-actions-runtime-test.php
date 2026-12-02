@@ -9,8 +9,10 @@
  * Media and the Media picker, with a file type that is not allowed),
  * Navigation (a Page already in the menu), accounts (a username in use, an
  * account that is not there), Upgrade (a ZIP that is not a release, and one
- * with an unsafe path, which must leave nothing in tmp/upgrades/pending/)
- * and Places (a coordinate out of range, a missing name).
+ * with an unsafe path, which must leave nothing in tmp/upgrades/pending/, and
+ * which the command-line check must refuse without leaving its precheck
+ * folder in the temporary directory) and Places (a coordinate out of range,
+ * a missing name).
  * Each must show Bonumark's reason, not "Please try again.", and leave
  * every record as it was. A database error must keep the page's general
  * message, on a form and in a list of results (a bulk media action), and
@@ -333,6 +335,23 @@ try {
     bms_refused_test_expect(is_dir($temporary . '/_bonumark_stream/tmp/upgrades/pending') && bms_refused_test_files($temporary . '/_bonumark_stream/tmp/upgrades/pending') === [], 'Upgrade, unsafe package: nothing is left in pending/');
     bms_refused_test_expect((glob($temporary . '/_bonumark_stream/tmp/upgrades/precheck-*') ?: []) === [] && !is_file($temporary . '/_bonumark_stream/tmp/upgrades/escape.txt'), 'Upgrade, unsafe package: no precheck folder or extracted file is left');
     bms_refused_test_expect(!str_contains($html, 'name="confirm_upgrade"') && $count('upgrade_history') === $history && (string)file_get_contents($temporary . '/_bonumark_stream/VERSION') === $version, 'Upgrade, unsafe package: nothing is staged, run or recorded');
+
+    // The command-line check, scripts/deploy-update.php --check, refuses the
+    // same ZIP. It must leave no precheck folder in the temporary directory,
+    // here a private one; the ZIP is the owner's own file and stays.
+    $cliTemp = $temporary . '/cli-temp';
+    mkdir($cliTemp, 0700);
+    $isRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
+    $cli = proc_open(array_merge([PHP_BINARY, '-d', 'sys_temp_dir=' . $cliTemp, $temporary . '/scripts/deploy-update.php', '--check'], $isRoot ? ['--allow-root'] : [], [$zipPath]), [0 => ['pipe', 'r'], 1 => ['file', $temporary . '/cli.log', 'w'], 2 => ['file', $temporary . '/cli.log', 'a']], $pipes, $temporary);
+    if (!is_resource($cli)) {
+        throw new RuntimeException('Could not start the command-line check.');
+    }
+    fclose($pipes[0]);
+    $cliCode = proc_close($cli);
+    $cliOutput = (string)file_get_contents($temporary . '/cli.log');
+    bms_refused_test_expect($cliCode === 1 && str_contains($cliOutput, 'Upgrade precheck failed: Unsafe ZIP package path detected.'), 'Command-line check, unsafe package: refused with the reason');
+    bms_refused_test_expect((glob($cliTemp . '/*') ?: []) === [] && is_file($zipPath), 'Command-line check, unsafe package: no precheck folder is left, and the ZIP stays');
+    bms_refused_test_expect($count('upgrade_history') === $history && (string)file_get_contents($temporary . '/_bonumark_stream/VERSION') === $version, 'Command-line check, unsafe package: nothing is run or recorded');
 
     // Places: a coordinate out of range and a missing name are validation
     // messages (InvalidArgumentException), shown like any other refusal; the
