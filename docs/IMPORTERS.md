@@ -75,8 +75,15 @@ With **Preserve imported dates when available**, Generic JSON, WordPress, Twitte
 - **WordPress** reads `post_date_gmt`, the moment in UTC, not `post_date`, which is the WordPress site's clock. A draft that was never published has no publication time.
 - **Twitter/X** and **Bluesky** read each post's creation time.
 - **Markdown** reads a Bonumark `published_at` when the file has one, otherwise its `stream_created_at`, otherwise its `date`.
+- **Markdown Folders** reads each file the same way. It has no **Preserve imported dates when available** option: it always keeps each file's time. See [Markdown Folders](#markdown-folders).
 
 A time that names its offset, as most of these formats do, is the same moment on every site. A time that names none, such as a Markdown `date`, is read on this site's clock. The post is dated on this site's clock. Without **Preserve imported dates when available**, an imported post is published at the time of the import.
+
+## Markdown Folders
+
+**Admin → System → Import → Markdown Folders** imports Markdown files placed in the site's private content folders, without a preview.
+
+Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
 
 ## Import folder
 
