@@ -8,6 +8,11 @@ const result={mode,version:'',assertions:[],captures:[],csp:[],violations:[],dia
 fs.mkdirSync(out,{recursive:true});
 const expect=(ok,label)=>{if(!ok)throw Error(label);result.assertions.push(label);console.log('PASS '+label);};
 const snapshot=()=>JSON.parse(cp.execFileSync(process.env.BMS_PHP_BINARY||'php',[root+'/revocation-state.php'],{encoding:'utf8'}));
+// The scheduled-task check runs on the owner's Admin page loads, at most once
+// every 30 seconds, and records its own run in these five settings. Every
+// other setting must stay as it was.
+const schedulerKeys=['scheduled_tasks_last_run_at','scheduled_tasks_last_source','scheduled_tasks_last_status','scheduled_tasks_last_message','scheduled_posts_last_due_check'];
+const settingsOf=s=>JSON.stringify(s.settings.filter(r=>!schedulerKeys.includes(r.setting_key)));
 const route=k=>k==='token'?'remote-posting':'registration';
 const table=k=>k==='token'?'api_tokens':'registration_invites';
 const record=(s,k,id)=>s[table(k)].find(r=>Number(r.id)===Number(id));
@@ -121,7 +126,7 @@ async function api(ctx,f){return (await ctx.request.get(base+'/api/v1/status.php
          await navigate(p,confirm,width!==1440);
          const after=snapshot();expect(posts===1&&record(after,kind,f[kind+'_id']).status==='revoked',label+' one confirmed POST revokes target');
          expect(JSON.stringify(before[table(kind)].filter(r=>Number(r.id)!==f[kind+'_id']))===JSON.stringify(after[table(kind)].filter(r=>Number(r.id)!==f[kind+'_id'])),label+' unrelated records unchanged');
-         expect(JSON.stringify(before.settings)===JSON.stringify(after.settings),label+' settings unchanged');
+         expect(settingsOf(before)===settingsOf(after),label+' settings unchanged');
          expect((await p.textContent('main')).includes(kind==='token'?'API token revoked.':'Invite code revoked.'),label+' success feedback preserved');
          expect(kind==='token'?await api(ctx,f)===401:!after.invite_valid[name],label+' revoked credential cannot authorize');
          expect(await api(ctx,fixtures.unrelated)===200&&after.invite_valid.unrelated,label+' unrelated credentials remain valid');
@@ -132,7 +137,7 @@ async function api(ctx,f){return (await ctx.request.get(base+'/api/v1/status.php
    }
    expect(result.dialogs===0,'Server-rendered confirmation never triggers duplicate native dialogs');
    expect(result.violations.length===0,'Corrected actions have no CSP or JavaScript errors');
-   expect(JSON.stringify(initial.settings)===JSON.stringify(snapshot().settings),'All interactions preserve settings');
+   expect(settingsOf(initial)===settingsOf(snapshot()),'All interactions preserve settings');
  }
  }finally{await browser.close();}
  console.log('Revocation browser regression passed: '+result.assertions.length+' checks.');

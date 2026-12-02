@@ -188,6 +188,11 @@ try {
         $q=$pdo->prepare("SELECT setting_value FROM `{$prefix}settings` WHERE setting_key=?");$q->execute([$key]);return (string)$q->fetchColumn();
     };
     $snapshot = static function () use ($pdo,$prefix): array { return $pdo->query("SELECT setting_key,setting_value FROM `{$prefix}settings` ORDER BY setting_key")->fetchAll(PDO::FETCH_KEY_PAIR); };
+    // The scheduled-task check runs on the owner's Admin page loads, at most
+    // once every 30 seconds, and records its own run in these five settings.
+    // A comparison that spans the owner's page loads leaves out only those.
+    $schedulerKeys = ['scheduled_tasks_last_run_at', 'scheduled_tasks_last_source', 'scheduled_tasks_last_status', 'scheduled_tasks_last_message', 'scheduled_posts_last_due_check'];
+    $ownerSnapshot = static fn(): array => array_diff_key($snapshot(), array_flip($schedulerKeys));
     $owner=&$sessions['owner']; $csrf=bms_settings_test_token(bms_settings_test_request($base,'/admin/settings.php',$owner)['body']);
     $get=static function(string $route) use($base,&$owner):array{return bms_settings_test_request($base,'/admin/'.$route.'.php',$owner);};
     $post=static function(string $route,array $data) use($base,&$owner,$csrf):array{return bms_settings_test_request($base,'/admin/'.$route.'.php',$owner,['csrf_token'=>$csrf]+$data);};
@@ -252,9 +257,9 @@ try {
     bms_settings_test_expect(str_contains($html,'name="clear_smtp_password"'),'Saved password clearing remains available');
     bms_settings_test_expect(!str_contains($html,'name="mail_sendmail_path"')&&str_contains($html,'/usr/sbin/sendmail')&&$setting('mail_sendmail_path')!=='/nonexistent/disposable-sendmail','Sendmail path is read-only from config.php and a posted path is not stored');
     $post('mail',array_replace($mail,['mail_smtp_password'=>'']));bms_settings_test_expect($setting('mail_smtp_password')===$storedSecret,'Blank SMTP password keeps saved value');
-    $get('mail');$before=$snapshot();$post('mail',array_replace($mail,['mail_from_email'=>'invalid','mail_from_name'=>'must-not-save']));$html=$get('mail')['body'];
-    bms_settings_test_expect($snapshot()===$before&&str_contains($html,'Enter a valid From Email')&&!str_contains($html,'Mail settings saved.'),'Invalid mail address changes nothing and has no false success');
-    $post('mail',array_replace($mail,['mail_smtp_port'=>65536]));bms_settings_test_expect($snapshot()===$before,'Invalid SMTP port is rejected');
+    $get('mail');$before=$ownerSnapshot();$post('mail',array_replace($mail,['mail_from_email'=>'invalid','mail_from_name'=>'must-not-save']));$html=$get('mail')['body'];
+    bms_settings_test_expect($ownerSnapshot()===$before&&str_contains($html,'Enter a valid From Email')&&!str_contains($html,'Mail settings saved.'),'Invalid mail address changes nothing and has no false success');
+    $post('mail',array_replace($mail,['mail_smtp_port'=>65536]));bms_settings_test_expect($ownerSnapshot()===$before,'Invalid SMTP port is rejected');
     $post('mail',array_replace($mail,['mail_smtp_password'=>'','clear_smtp_password'=>1]));bms_settings_test_expect($setting('mail_smtp_password')==='','Explicit clearing removes saved SMTP password');
     $post('mail',['mail_action'=>'test','test_recipient'=>'test@example.test']);$html=$get('mail')['body'];
     bms_settings_test_expect(str_contains($html,'Test email failed.')&&!str_contains($html,'Test email sent.'),'Disabled test transport reports failure without sending');
