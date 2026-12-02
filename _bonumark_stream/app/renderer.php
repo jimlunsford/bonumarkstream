@@ -1179,6 +1179,7 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
     $selfLink = $feedType === 'root' ? bms_site_url('feed.xml') : bms_site_url('stream/feed.xml');
 
     $xmlItems = '';
+    $newest = null;
     foreach ($items as $page) {
         $title = bms_stream_seo_title($page);
         if ($title === '') {
@@ -1186,6 +1187,7 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
         }
         $link = bms_site_url(trim(bms_stream_relative_directory_for_post($page), '/') . '/');
         $publishedTime = bms_stream_public_datetime_timestamp($page) ?? time();
+        $newest = max($newest ?? $publishedTime, $publishedTime);
         $description = bms_stream_seo_description($page);
         $bodyHtml = bms_markdown_to_html((string)($page['body'] ?? ''));
         if ($bodyHtml === '') {
@@ -1209,7 +1211,8 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
         . '    <link>' . bms_xml_escape($feedLink) . '</link>' . "\n"
         . '    <description>' . bms_xml_escape($feedDescription) . '</description>' . "\n"
         . '    <language>en-us</language>' . "\n"
-        . '    <lastBuildDate>' . date(DATE_RSS) . '</lastBuildDate>' . "\n"
+        // The newest listed item's time, so the feed changes only with its content.
+        . ($newest !== null ? '    <lastBuildDate>' . bms_rss_date($newest) . '</lastBuildDate>' . "\n" : '')
         . '    <atom:link href="' . bms_xml_escape($selfLink) . '" rel="self" type="application/rss+xml" />' . "\n"
         . $xmlItems
         . '  </channel>' . "\n"
