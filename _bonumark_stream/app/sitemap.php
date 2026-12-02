@@ -344,6 +344,9 @@ function bms_sitemap_url_limit(): int
     return defined('BMS_SITEMAP_URL_LIMIT') ? max(1, (int)BMS_SITEMAP_URL_LIMIT) : 50000;
 }
 
+/** The rows the sitemap reads at a time, which bounds its memory. */
+const BMS_SITEMAP_BATCH = 200;
+
 /**
  * The columns the sitemap reads of a post: everything its URL and lastmod
  * need, and not the body.
@@ -354,13 +357,13 @@ function bms_sitemap_post_columns(): array
 }
 
 /**
- * Call $callback with each published row of $postType, in batches of 500
- * read by id, until it returns false. The order is the table's.
+ * Call $callback with each published row of $postType, in batches read by
+ * id, until it returns false. The order is the table's.
  */
 function bms_sitemap_each_published(string $postType, callable $callback): void
 {
     $statement = bms_db()->prepare('SELECT ' . implode(', ', bms_sitemap_post_columns()) . ' FROM ' . bms_table('posts')
-        . " WHERE status = 'published' AND post_type = ? AND id > ? ORDER BY id LIMIT 500");
+        . " WHERE status = 'published' AND post_type = ? AND id > ? ORDER BY id LIMIT " . BMS_SITEMAP_BATCH);
     $after = 0;
     do {
         $statement->execute([$postType, $after]);
@@ -371,17 +374,17 @@ function bms_sitemap_each_published(string $postType, callable $callback): void
             }
         }
         $after = $rows !== [] ? (int)$rows[count($rows) - 1]['id'] : $after;
-    } while (count($rows) === 500);
+    } while (count($rows) === BMS_SITEMAP_BATCH);
 }
 
 /**
  * Each published Page record, in the order bms_list_page_records('published')
- * lists them, read 500 at a time.
+ * lists them, a batch at a time.
  */
 function bms_sitemap_each_page(callable $callback): void
 {
     $statement = bms_db()->prepare('SELECT ' . implode(', ', bms_sitemap_post_columns()) . ' FROM ' . bms_table('posts')
-        . " WHERE status = 'published' AND post_type = 'page' ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT 500 OFFSET ?");
+        . " WHERE status = 'published' AND post_type = 'page' ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . BMS_SITEMAP_BATCH . " OFFSET ?");
     $offset = 0;
     do {
         $statement->execute([$offset]);
@@ -392,14 +395,14 @@ function bms_sitemap_each_page(callable $callback): void
                 return;
             }
         }
-        $offset += 500;
-    } while (count($rows) === 500);
+        $offset += BMS_SITEMAP_BATCH;
+    } while (count($rows) === BMS_SITEMAP_BATCH);
 }
 
 /**
  * The newest time of any published Stream Post or Page, as
  * bms_sitemap_latest_lastmod() computes it over all of them. Every row's
- * dates are read, 500 rows at a time; the bodies are not.
+ * dates are read, a batch at a time; the bodies are not.
  */
 function bms_sitemap_latest_from_database(): string
 {
@@ -556,7 +559,7 @@ function bms_send_xml_sitemap(array $plan): void
             $post = bms_database_row_to_content_page($row);
             echo bms_sitemap_url_xml(bms_site_url(bms_stream_relative_directory_for_post($post) . '/'), bms_sitemap_datetime(bms_sitemap_lastmod_from_content($post)), 'weekly', '0.8');
             return --$wanted > 0;
-        }, $first);
+        }, $first, BMS_SITEMAP_BATCH);
     }
     // The Pages and Profiles after them.
     foreach ($plan['tail'] as $index => [$loc, $lastmod, $changefreq, $priority]) {
