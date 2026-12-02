@@ -118,6 +118,8 @@ Preserve:
 - clear empty results
 - safe placement of destructive actions
 
+Show a stored time with `bms_format_stored_datetime()`. The database keeps times in UTC; it shows them on the site's clock, named with the site's timezone, as in `Jul 14, 2026 11:45 PM America/Phoenix`.
+
 ## Forms and settings
 
 Group fields by the decision the user is making, not by database storage or implementation order.
@@ -186,6 +188,8 @@ Review and implement the states that apply:
 Use existing notice, flash, status, badge, empty-state, and operation-risk treatments. Do not invent a new alert style for one message.
 
 Messages should explain what happened, why it matters, and what the user can do next.
+
+A catch that reports a failed action logs it with `bms_log_admin_exception()` and passes it to `bms_admin_flash_exception()`, or to `bms_admin_exception_message()` for a JSON answer or an error page, with the page's general message. The owner then sees Bonumark's own reason, and a database or PHP error keeps the general message. A message Bonumark throws names a file by its place in the site, with `bms_site_path_label()`, and never copies another error's text into itself. `scripts/admin-error-messages-test.php` checks both. A form that saves more than one value checks every value before it writes any.
 
 ## Responsive behavior
 
