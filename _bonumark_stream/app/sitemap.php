@@ -333,6 +333,244 @@ function bms_render_xml_sitemap(?array $streamPosts = null, ?array $pages = null
     return $xml . '</urlset>' . "\n";
 }
 
+/**
+ * The most URLs one sitemap file lists, as the sitemap protocol allows. A
+ * site with more is served a sitemap index whose files are
+ * sitemap.xml?page=1, ?page=2, and so on. Tests may define
+ * BMS_SITEMAP_URL_LIMIT to reach an index with a small site.
+ */
+function bms_sitemap_url_limit(): int
+{
+    return defined('BMS_SITEMAP_URL_LIMIT') ? max(1, (int)BMS_SITEMAP_URL_LIMIT) : 50000;
+}
+
+/** The rows the sitemap reads at a time, which bounds its memory. */
+const BMS_SITEMAP_BATCH = 200;
+
+/**
+ * The columns the sitemap reads of a post: everything its URL and lastmod
+ * need, and not the body.
+ */
+function bms_sitemap_post_columns(): array
+{
+    return ['id', 'author_id', 'title', 'slug', 'status', 'post_type', 'description', 'content_front_matter', 'category', 'category_slug', 'markdown_path', 'html_path', 'date_published', 'content_hash', 'created_at', 'updated_at', 'published_at', 'scheduled_at', 'is_pinned', 'pinned_at'];
+}
+
+/**
+ * Call $callback with each published row of $postType, in batches read by
+ * id, until it returns false. The order is the table's.
+ */
+function bms_sitemap_each_published(string $postType, callable $callback): void
+{
+    $statement = bms_db()->prepare('SELECT ' . implode(', ', bms_sitemap_post_columns()) . ' FROM ' . bms_table('posts')
+        . " WHERE status = 'published' AND post_type = ? AND id > ? ORDER BY id LIMIT " . BMS_SITEMAP_BATCH);
+    $after = 0;
+    do {
+        $statement->execute([$postType, $after]);
+        $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            if ($callback($row) === false) {
+                return;
+            }
+        }
+        $after = $rows !== [] ? (int)$rows[count($rows) - 1]['id'] : $after;
+    } while (count($rows) === BMS_SITEMAP_BATCH);
+}
+
+/**
+ * Each published Page record, in the order bms_list_page_records('published')
+ * lists them, a batch at a time.
+ */
+function bms_sitemap_each_page(callable $callback): void
+{
+    $statement = bms_db()->prepare('SELECT ' . implode(', ', bms_sitemap_post_columns()) . ' FROM ' . bms_table('posts')
+        . " WHERE status = 'published' AND post_type = 'page' ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT " . BMS_SITEMAP_BATCH . " OFFSET ?");
+    $offset = 0;
+    do {
+        $statement->execute([$offset]);
+        $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $page = bms_database_row_to_content_page($row);
+            if (bms_normalize_content_type((string)($page['content_type'] ?? $page['post_type'] ?? 'page')) === 'page' && $callback($page) === false) {
+                return;
+            }
+        }
+        $offset += BMS_SITEMAP_BATCH;
+    } while (count($rows) === BMS_SITEMAP_BATCH);
+}
+
+/**
+ * The newest time of any published Stream Post or Page, as
+ * bms_sitemap_latest_lastmod() computes it over all of them. Every row's
+ * dates are read, a batch at a time; the bodies are not.
+ */
+function bms_sitemap_latest_from_database(): string
+{
+    $latest = 0;
+    $read = static function (array $item) use (&$latest): bool {
+        foreach (['updated_at', 'published_at', 'stream_created_at', 'date_published', 'date', 'created_at'] as $key) {
+            $raw = trim((string)($item[$key] ?? ($item['front_matter'][$key] ?? '')));
+            if ($raw === '') {
+                continue;
+            }
+            $time = bms_sitemap_content_timestamp($item, $key);
+            if ($time !== null && $time > $latest) {
+                $latest = $time;
+            }
+        }
+        return true;
+    };
+    // The records of bms_list_content_records('published'), then those of
+    // bms_list_page_records('published'); order does not matter here.
+    bms_sitemap_each_published('stream', static fn(array $row): bool => $read(bms_database_row_to_content_page($row)));
+    bms_sitemap_each_published('page', static function (array $row) use ($read): bool {
+        $page = bms_database_row_to_content_page($row);
+        return bms_normalize_content_type((string)($page['content_type'] ?? $page['post_type'] ?? 'page')) === 'page' ? $read($page) : true;
+    });
+    return $latest > 0 ? date('c', $latest) : date('c');
+}
+
+/**
+ * The URLs that follow the posts, as [loc, lastmod, changefreq, priority]:
+ * the Pages, then the Profiles, without repeats, and without Home or the
+ * archive. A site has few of them, so they are held.
+ */
+function bms_sitemap_tail_urls(): array
+{
+    $seen = [strtolower(bms_site_url('')) => true, strtolower(bms_site_url('stream/')) => true];
+    $urls = [];
+    $add = static function (string $loc, string $lastmod, string $changefreq, string $priority) use (&$seen, &$urls): void {
+        $loc = trim($loc);
+        $key = strtolower($loc);
+        if ($loc === '' || isset($seen[$key])) {
+            return;
+        }
+        $seen[$key] = true;
+        $urls[] = [$loc, $lastmod !== '' ? bms_sitemap_datetime($lastmod) : '', $changefreq, $priority];
+    };
+    if (bms_sitemap_include_pages()) {
+        bms_sitemap_each_page(static function (array $page) use ($add): bool {
+            if (bms_sitemap_content_is_indexable($page, 'page') && bms_slugify((string)($page['slug'] ?? '')) !== '') {
+                $add(bms_site_url(bms_page_relative_directory_for_page($page) . '/'), bms_sitemap_lastmod_from_content($page), 'monthly', '0.7');
+            }
+            return true;
+        });
+    }
+    if (bms_sitemap_include_profiles()) {
+        foreach (bms_sitemap_public_users() as $user) {
+            $add(bms_sitemap_absolute_url(bms_public_profile_url_for_user($user)), bms_sitemap_profile_lastmod($user), 'monthly', '0.4');
+        }
+    }
+    return $urls;
+}
+
+/** One <url> entry, as bms_render_xml_sitemap() writes it. */
+function bms_sitemap_url_xml(string $loc, string $lastmod, string $changefreq, string $priority): string
+{
+    $xml = '  <url>' . "\n" . '    <loc>' . bms_xml_escape($loc) . '</loc>' . "\n";
+    if ($lastmod !== '') {
+        $xml .= '    <lastmod>' . bms_xml_escape($lastmod) . '</lastmod>' . "\n";
+    }
+    if ($changefreq !== '') {
+        $xml .= '    <changefreq>' . bms_xml_escape($changefreq) . '</changefreq>' . "\n";
+    }
+    if ($priority !== '') {
+        $xml .= '    <priority>' . bms_xml_escape($priority) . '</priority>' . "\n";
+    }
+    return $xml . '  </url>' . "\n";
+}
+
+/**
+ * What the sitemap route serves for ?page=$page (0 for no page): every URL,
+ * a sitemap index, one file of the index, or nothing. Its URLs are Home and
+ * the archive, then the posts the sitemap lists in the Stream order, then
+ * the Pages and Profiles, and each file of an index holds the next
+ * bms_sitemap_url_limit() of them. The posts it lists are counted from
+ * their stored in_sitemap flag, so the plan reads no post.
+ *
+ * @return array{kind:string,from:int,to:?int,files:int,posts:int,tail:array}
+ */
+function bms_sitemap_plan(int $page): array
+{
+    if (!bms_stream_sort_keys_ready()) {
+        // Until migration 0033 has run, the sitemap is built as before.
+        return ['kind' => $page <= 1 ? 'legacy' : 'missing', 'from' => 0, 'to' => null, 'files' => 1, 'posts' => 0, 'tail' => []];
+    }
+    bms_stream_sort_keys_fill_missing();
+    $limit = bms_sitemap_url_limit();
+    $posts = bms_sitemap_include_stream_posts() ? bms_stream_query_count(['statuses' => ['published'], 'in_sitemap' => true]) : 0;
+    $tail = bms_sitemap_tail_urls();
+    $files = max(1, (int)ceil((2 + $posts + count($tail)) / $limit));
+    $plan = ['kind' => 'urlset', 'from' => 0, 'to' => null, 'files' => $files, 'posts' => $posts, 'tail' => $tail];
+    if ($files === 1) {
+        return $page <= 1 ? $plan : ['kind' => 'missing'] + $plan;
+    }
+    if ($page === 0) {
+        return ['kind' => 'index'] + $plan;
+    }
+    if ($page > $files) {
+        return ['kind' => 'missing'] + $plan;
+    }
+    return ['from' => ($page - 1) * $limit, 'to' => $page * $limit] + $plan;
+}
+
+/**
+ * Send the sitemap document $plan describes, writing each entry as it is
+ * read, so the response takes constant memory however many posts there are.
+ * A file of an index starts at its first post through the index, without
+ * reading the posts before it.
+ */
+function bms_send_xml_sitemap(array $plan): void
+{
+    if ($plan['kind'] === 'legacy') {
+        echo bms_render_xml_sitemap();
+        return;
+    }
+    if ($plan['kind'] === 'index') {
+        $latest = bms_sitemap_latest_from_database();
+        echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+        for ($file = 1; $file <= $plan['files']; $file++) {
+            echo '  <sitemap>' . "\n" . '    <loc>' . bms_xml_escape(bms_site_url('sitemap.xml?page=' . $file)) . '</loc>' . "\n"
+                . '    <lastmod>' . bms_xml_escape(bms_sitemap_datetime($latest)) . '</lastmod>' . "\n" . '  </sitemap>' . "\n";
+        }
+        echo '</sitemapindex>' . "\n";
+        return;
+    }
+    echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
+        . '<?xml-stylesheet type="text/xsl" href="' . bms_xml_escape(bms_url_path('sitemap.xsl')) . '"?>' . "\n"
+        . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+    $from = (int)$plan['from'];
+    $to = $plan['to'] === null ? PHP_INT_MAX : (int)$plan['to'];
+    // Home and the archive, at positions 0 and 1.
+    if ($from < 2) {
+        $latest = bms_sitemap_latest_from_database();
+        foreach ([[bms_site_url(''), 'daily', '1.0'], [bms_site_url('stream/'), 'daily', '0.9']] as $position => [$loc, $changefreq, $priority]) {
+            if ($position >= $from && $position < $to) {
+                echo bms_sitemap_url_xml($loc, bms_sitemap_datetime($latest), $changefreq, $priority);
+            }
+        }
+    }
+    // The posts, from position 2.
+    $first = max(0, $from - 2);
+    $last = min((int)$plan['posts'], $to - 2);
+    if ($first < $last) {
+        $wanted = $last - $first;
+        bms_stream_query_each(['statuses' => ['published'], 'in_sitemap' => true], bms_sitemap_post_columns(), static function (array $row) use (&$wanted): bool {
+            $post = bms_database_row_to_content_page($row);
+            echo bms_sitemap_url_xml(bms_site_url(bms_stream_relative_directory_for_post($post) . '/'), bms_sitemap_datetime(bms_sitemap_lastmod_from_content($post)), 'weekly', '0.8');
+            return --$wanted > 0;
+        }, $first, BMS_SITEMAP_BATCH);
+    }
+    // The Pages and Profiles after them.
+    foreach ($plan['tail'] as $index => [$loc, $lastmod, $changefreq, $priority]) {
+        $position = 2 + (int)$plan['posts'] + $index;
+        if ($position >= $from && $position < $to) {
+            echo bms_sitemap_url_xml($loc, $lastmod, $changefreq, $priority);
+        }
+    }
+    echo '</urlset>' . "\n";
+}
+
 function bms_render_robots_txt(): string
 {
     $lines = [

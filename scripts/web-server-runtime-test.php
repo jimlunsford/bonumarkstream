@@ -442,7 +442,7 @@ function ws_install(string $server, string $layout, int $port): array
     }
     return [
         'id' => $id, 'server' => $server, 'layout' => $layout, 'directory' => $directory, 'docroot' => $docroot, 'app' => $appRoot,
-        'port' => $port, 'origin' => $origin, 'url' => $origin . $layout, 'token' => (string)$installed['token'],
+        'port' => $port, 'origin' => $origin, 'url' => $origin . $layout, 'token' => (string)$installed['token'], 'prefix' => $prefix,
         'database' => (string)$installed['database'], 'rules' => ws_rewrite_rules($appRoot),
     ];
 }
@@ -853,6 +853,67 @@ function ws_check_site(array $site): void
         ws_expect($refused['status'] === 413 && str_contains($refused['body'], 'The file was too large to upload') && str_contains($refused['body'], '_bonumark_stream/imports/'),
             "{$label}: An Import upload over client_max_body_size shows Admin → Import with an explanation (HTTP {$refused['status']})");
     }
+
+    // Pagination (Work 52). With two posts a page, Load More on Home and on
+    // each archive page, the archive's page addresses, and Load More on
+    // search results each open the next page, under this server and folder.
+    global $pdo;
+    $insert = $pdo->prepare('INSERT INTO `' . $site['prefix'] . "posts` (title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, date_published, content_hash, created_at, updated_at, published_at) VALUES (?, ?, 'published', 'stream', '', ?, '{\"scheduled_at\":\"\"}', 'Stream', 'stream', ?, '2026-03-01', 'x', ?, ?, ?)");
+    for ($index = 1; $index <= 5; $index++) {
+        $time = sprintf('2026-03-%02d 12:00:00', $index);
+        $insert->execute(['Paginated ' . $index, 'paginated-' . $index, "\nA paginated fixture post.\n", 'content/published/paginated-' . $index . '.md', $time, $time, $time]);
+    }
+    $pdo->prepare('INSERT INTO `' . $site['prefix'] . "settings` (setting_key, setting_value, updated_at) VALUES ('stream_posts_per_page', '2', UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = '2'")->execute();
+    $cards = static function (string $html): array {
+        preg_match_all('/\bdata-stream-card\b[^>]*\bdata-stream-url="([^"]*)"/', $html, $matches);
+        return $matches[1];
+    };
+    $older = static function (string $html): string {
+        return preg_match('/<div class="pagination-older"><a href="([^"]*)"/', $html, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+    };
+    $walk = static function (string $first, string $name) use ($site, $fetch, $cards, $older, &$jar): array {
+        $response = $fetch($name . '-1.html', $first);
+        $seen = $cards($response['body']);
+        $links = [];
+        $statuses = [$response['status']];
+        for ($page = 2, $link = $older($response['body']); $link !== '' && $page < 10; $page++, $link = $older($response['body'])) {
+            $links[] = $link;
+            $response = ws_request($site['origin'] . $link, $jar);
+            ws_record($site, $name . '-' . $page . '.html', $response['body']);
+            $statuses[] = $response['status'];
+            $seen = array_merge($seen, $cards($response['body']));
+        }
+        return ['cards' => $seen, 'links' => $links, 'statuses' => $statuses];
+    };
+    $folder = $site['layout'];
+    $everyPost = [];
+    foreach (['paginated-1', 'paginated-2', 'paginated-3', 'paginated-4', 'paginated-5', 'api-fixture', 'url-fixture'] as $slug) {
+        $everyPost[] = $folder . '/stream/' . $slug . '/';
+    }
+    sort($everyPost);
+    $home = $walk('', 'paginated-home');
+    $badLinks = array_filter($home['links'], static fn(string $link): bool => !str_starts_with($link, $folder . '/index.php?__bonumark_route=stream&stream_page='));
+    ws_expect(count($home['links']) === 3 && $badLinks === [] && array_unique($home['statuses']) === [200], "{$label}: Load More from Home opens three more pages, each under {$folder}/index.php (" . implode(' ', $home['links']) . ')');
+    $listed = $home['cards'];
+    sort($listed);
+    ws_expect($listed === $everyPost, "{$label}: Home and its Load More pages list every post once");
+    $byAddress = [];
+    $addressStatuses = [];
+    for ($page = 1; $page <= 5; $page++) {
+        $response = $fetch('paginated-stream-page-' . $page . '.html', 'stream/page/' . $page . '/');
+        $addressStatuses[] = $response['status'];
+        $byAddress[] = $cards($response['body']);
+    }
+    ws_expect(array_unique($addressStatuses) === [200] && array_merge(...array_slice($byAddress, 0, 4)) === $home['cards'] && $byAddress[4] === $byAddress[3], "{$label}: {$url}/stream/page/N/ lists the same pages in the same order, and a page past the last shows the last");
+    $search = $walk('search.php?q=paginated', 'paginated-search');
+    $badLinks = array_filter($search['links'], static fn(string $link): bool => !str_starts_with($link, $folder . '/search.php?q=paginated&page='));
+    $found = $search['cards'];
+    sort($found);
+    $paginated = array_values(array_filter($everyPost, static fn(string $path): bool => str_contains($path, '/paginated-')));
+    ws_expect(count($search['links']) === 2 && $badLinks === [] && array_unique($search['statuses']) === [200] && $found === $paginated && count($search['cards']) === 5, "{$label}: Search results page two at a time, and Load More opens {$folder}/search.php?q=paginated&page=N (" . implode(' ', $search['links']) . ')');
+    $first = ws_request(ws_path($site, 'sitemap.xml?page=1'), $jar);
+    $second = ws_request(ws_path($site, 'sitemap.xml?page=2'), $jar);
+    ws_expect($first['status'] === 200 && str_contains($first['body'], '<urlset') && $second['status'] === 404, "{$label}: sitemap.xml?page=N reaches Bonumark: page 1 of a one-file sitemap is the sitemap, page 2 answers 404 ({$first['status']}, {$second['status']})");
 
     if ($site['layout'] !== '') {
         $doubled = [];

@@ -25,6 +25,8 @@
  *   post sends Update when edited, and Send to Followers as New Post sends
  *   one Create.
  *
+ * Later migrations are left out of the disposable copy, so 0031 runs alone.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_upgrade31_ci_* tables are created
  * and removed.
@@ -210,6 +212,12 @@ try {
         $target = $temporary . substr($file->getPathname(), strlen($source));
         $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
     }
+    // The package under test ends at 0031.
+    foreach (glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [] as $later) {
+        if (strcmp(basename($later, '.php'), BMS_UP31_MIGRATION) > 0) {
+            unlink($later);
+        }
+    }
     foreach (['media', '_bonumark_stream/tmp', '_bonumark_stream/data', '_bonumark_stream/backups'] as $directory) {
         if (!is_dir($temporary . '/' . $directory)) {
             mkdir($temporary . '/' . $directory, 0700, true);
@@ -242,8 +250,8 @@ try {
         if (strcmp($name, BMS_UP31_MIGRATION) >= 0) {
             continue;
         }
-        foreach (require $file as $statement) {
-            bms_exec_migration_statement($pdo, (string)$statement, $prefix);
+        foreach (require $file as $step) {
+            bms_exec_migration_step($pdo, $step, $prefix, $name);
         }
         $ledger->execute([$name]);
     }

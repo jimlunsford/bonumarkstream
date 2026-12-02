@@ -2,6 +2,8 @@
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/publication.php';
 require_once __DIR__ . '/activitypub.php';
+require_once __DIR__ . '/stream-order.php';
+require_once __DIR__ . '/stream-sort-key.php';
 
 function bms_table_prefix(): string
 {
@@ -215,9 +217,23 @@ function bms_db_supports_mysql(): bool
     return extension_loaded('pdo') && in_array('mysql', PDO::getAvailableDrivers(), true);
 }
 
-function bms_setting(string $key, mixed $default = null): mixed
+/** The settings read in this request, by key, shared by bms_setting() and bms_set_setting(). */
+function &bms_setting_cache(): array
 {
     static $cache = [];
+    return $cache;
+}
+
+/** Forget the settings read in this request, so the next read asks the database. */
+function bms_setting_forget(): void
+{
+    $cache = &bms_setting_cache();
+    $cache = [];
+}
+
+function bms_setting(string $key, mixed $default = null): mixed
+{
+    $cache = &bms_setting_cache();
     if (array_key_exists($key, $cache)) {
         return $cache[$key];
     }
@@ -245,10 +261,19 @@ function bms_setting(string $key, mixed $default = null): mixed
 
 function bms_set_setting(string $key, string $value): void
 {
+    $recompute = in_array($key, bms_stream_sort_key_settings(), true) && (string)bms_setting($key, '') !== $value;
     $sql = 'INSERT INTO ' . bms_table('settings') . ' (setting_key, setting_value, updated_at) VALUES (:setting_key, :setting_value, NOW()) '
         . 'ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()';
     $stmt = bms_db()->prepare($sql);
     $stmt->execute(['setting_key' => $key, 'setting_value' => $value]);
+    // A later read in this request returns what was written.
+    $cache = &bms_setting_cache();
+    $cache[$key] = $value;
+    if ($recompute) {
+        // The timezone, the published-time cutover, and the indexing
+        // policy decide each post's stored place in the Stream order.
+        bms_stream_sort_keys_refresh_all();
+    }
 }
 
 function bms_migration_error_is_idempotent(Throwable $e, string $statement): bool
@@ -291,6 +316,25 @@ function bms_exec_migration_statement(PDO $pdo, string $statement, string $prefi
     }
 }
 
+/**
+ * Run one step of migration $name: an SQL statement, or a PHP step for
+ * work SQL cannot do, such as computing a value with the application's own
+ * functions. A PHP step is a closure that receives the connection and the
+ * table prefix. Like an SQL statement, it must be safe to run again after
+ * an interrupted attempt, because a migration is recorded only once every
+ * step has finished.
+ */
+function bms_exec_migration_step(PDO $pdo, mixed $step, string $prefix, string $name): void
+{
+    if ($step instanceof Closure) {
+        $step($pdo, $prefix);
+        return;
+    }
+    if (!is_string($step) || trim($step) === '') {
+        throw new RuntimeException('Migration must return a numeric list of SQL statements and PHP steps: ' . $name);
+    }
+    bms_exec_migration_statement($pdo, $step, $prefix);
+}
 
 /**
  * MySQL/MariaDB implicitly commit many DDL statements. Keep the migration
@@ -428,8 +472,8 @@ function bms_install_schema(PDO $pdo, string $prefix): void
         if (!is_array($sql)) {
             throw new RuntimeException('Migration did not return a statement list: ' . $name);
         }
-        foreach ($sql as $statement) {
-            bms_exec_migration_statement($pdo, (string)$statement, $prefix);
+        foreach ($sql as $step) {
+            bms_exec_migration_step($pdo, $step, $prefix, $name);
         }
         if ($name !== '0001_initial_schema') {
             $stmt = $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (:migration, NOW())');
@@ -537,7 +581,7 @@ function bms_run_migrations(string $fromVersion = ''): array
 
         // Repair the old 1970 timestamp marker before migrations run. This is
         // intentionally upgrade-safe and leaves valid current cutovers untouched.
-        bms_prepare_stream_published_at_utc_cutover($pdo, $prefix, $fromVersion);
+        $cutover = bms_prepare_stream_published_at_utc_cutover($pdo, $prefix, $fromVersion);
 
         $ran = [];
         $files = glob(bms_root_path('migrations/*.php')) ?: [];
@@ -564,10 +608,10 @@ function bms_run_migrations(string $fromVersion = ''): array
                     $startedTransaction = true;
                 }
                 foreach ($statements as $index => $statement) {
-                    if (!is_int($index) || !is_string($statement) || trim($statement) === '') {
-                        throw new RuntimeException('Migration must return a numeric list of SQL statement strings: ' . $name);
+                    if (!is_int($index)) {
+                        throw new RuntimeException('Migration must return a numeric list of SQL statements and PHP steps: ' . $name);
                     }
-                    bms_exec_migration_statement($pdo, $statement, $prefix);
+                    bms_exec_migration_step($pdo, $statement, $prefix, $name);
                 }
                 $stmt = $pdo->prepare('INSERT IGNORE INTO `' . $migrationTable . '` (migration, ran_at) VALUES (:migration, NOW())');
                 $stmt->execute(['migration' => $name]);
@@ -581,6 +625,12 @@ function bms_run_migrations(string $fromVersion = ''): array
                 throw $e;
             }
             $ran[] = $name;
+        }
+        // A changed cutover moves posts published before it. Migration 0033
+        // computes every key with the new one; after it, recompute them.
+        if (($cutover['source'] ?? 'preserved') !== 'preserved' && !in_array('0033_posts_stream_order', $ran, true)) {
+            bms_setting_forget();
+            bms_stream_sort_keys_refresh_all();
         }
         return $ran;
     } finally {
@@ -879,6 +929,7 @@ function bms_set_post_federation_withheld(int $postId, bool $withheld): void
     }
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET federation_withheld = :withheld WHERE id = :id AND post_type = 'stream'");
     $stmt->execute(['withheld' => $withheld ? 1 : 0, 'id' => $postId]);
+    bms_stream_sort_key_refresh($postId);
 }
 
 function bms_content_front_matter_for_database(array $page): array
@@ -1162,6 +1213,7 @@ function bms_set_stream_post_pinned_state(string $filename, bool $pinned): array
     if ($stmt->rowCount() < 1) {
         throw new RuntimeException('The published stream post could not be updated.');
     }
+    bms_stream_sort_key_refresh($postId);
 
     $page['is_pinned'] = $pinned;
     $page['pinned_at'] = $pinned ? gmdate('Y-m-d H:i:s') : '';
@@ -1298,6 +1350,7 @@ function bms_upsert_database_content(array $page, string $section, string $filen
         ]);
         $postId = (int)$pdo->lastInsertId();
     }
+    bms_stream_sort_key_refresh($postId);
     bms_sync_post_terms($postId, $page);
     try {
         $afterStmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
@@ -1573,6 +1626,7 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
         ]);
         $postId = (int)$pdo->lastInsertId();
     }
+    bms_stream_sort_key_refresh($postId);
 
     bms_sync_post_terms($postId, $page);
 }
@@ -1619,6 +1673,7 @@ function bms_update_stream_post_body(array $page, string $body): array
     if ($stmt->rowCount() < 1 && trim((string)($page['body'] ?? '')) !== $body) {
         throw new RuntimeException('Stream post could not be updated.');
     }
+    bms_stream_sort_key_refresh($postId);
 
     $updated['content_hash'] = $contentHash;
     $updated['updated_at'] = gmdate('Y-m-d H:i:s');
@@ -1701,6 +1756,7 @@ function bms_sync_page_metadata(array $page, string $section, string $filename, 
         ]);
         $postId = (int)$pdo->lastInsertId();
     }
+    bms_stream_sort_key_refresh($postId);
 
     bms_sync_post_terms($postId, array_replace($page, ['category' => 'Page', 'tags' => []]));
 }
@@ -1947,31 +2003,97 @@ function bms_list_trash_items(): array
         return [];
     }
 
-    $items = [];
-    foreach ($rows as $row) {
-        $parsed = bms_trash_row_to_content_page($row, 'stream');
-        $items[] = array_replace($parsed, [
-            'trash_id' => (int)$row['id'],
-            'title' => (string)($parsed['title'] ?? $row['title'] ?? 'Untitled'),
-            'slug' => (string)($parsed['slug'] ?? $row['slug'] ?? ''),
-            'filename' => (string)$row['trash_filename'],
-            'original_filename' => (string)$row['original_filename'],
-            'original_status' => (string)$row['original_status'],
-            'content_status' => 'trash',
-            'section' => 'trash',
-            'path' => bms_root_path((string)($row['markdown_path'] ?? '')),
-            'deleted_at' => (string)$row['deleted_at'],
-            'author_id' => (int)($row['original_author_id'] ?? 0),
-            'original_author_id' => (int)($row['original_author_id'] ?? 0),
-            'deleted_by' => (int)($row['deleted_by'] ?? 0),
-            'deleted_by_name' => (string)($row['deleted_by_name'] ?? ''),
-            'date' => (string)($parsed['date'] ?? substr((string)$row['deleted_at'], 0, 10)),
-            'category' => 'Stream',
-            'tags' => [],
-            'content_storage' => 'database-trash',
-        ]);
+    return array_map('bms_trash_list_item', $rows);
+}
+
+/** One Trash row as Admin -> Content lists it. */
+function bms_trash_list_item(array $row): array
+{
+    $parsed = bms_trash_row_to_content_page($row, 'stream');
+    return array_replace($parsed, [
+        'trash_id' => (int)$row['id'],
+        'title' => (string)($parsed['title'] ?? $row['title'] ?? 'Untitled'),
+        'slug' => (string)($parsed['slug'] ?? $row['slug'] ?? ''),
+        'filename' => (string)$row['trash_filename'],
+        'original_filename' => (string)$row['original_filename'],
+        'original_status' => (string)$row['original_status'],
+        'content_status' => 'trash',
+        'section' => 'trash',
+        'path' => bms_root_path((string)($row['markdown_path'] ?? '')),
+        'deleted_at' => (string)$row['deleted_at'],
+        'author_id' => (int)($row['original_author_id'] ?? 0),
+        'original_author_id' => (int)($row['original_author_id'] ?? 0),
+        'deleted_by' => (int)($row['deleted_by'] ?? 0),
+        'deleted_by_name' => (string)($row['deleted_by_name'] ?? ''),
+        'date' => (string)($parsed['date'] ?? substr((string)$row['deleted_at'], 0, 10)),
+        'category' => 'Stream',
+        'tags' => [],
+        'content_storage' => 'database-trash',
+    ]);
+}
+
+/**
+ * The Stream Post Trash filter of bms_list_trash_items(), with the Admin ->
+ * Content search over the fields that list searches: title, front matter
+ * description, body, and slug.
+ *
+ * @return array{where:string,params:array<string,mixed>}
+ */
+function bms_trash_query_filters(string $adminSearch): array
+{
+    $where = "t.original_status NOT IN ('page_draft', 'page_published')";
+    $params = [];
+    if ($adminSearch !== '') {
+        $description = 'CASE WHEN JSON_VALID(t.content_front_matter) = 1 AND JSON_TYPE(JSON_EXTRACT(t.content_front_matter, \'$.description\')) = \'STRING\''
+            . ' THEN JSON_UNQUOTE(JSON_EXTRACT(t.content_front_matter, \'$.description\')) ELSE \'\' END';
+        $where .= ' AND ' . bms_admin_content_search_sql("CONCAT(t.title, ' ', " . $description . ", ' ', COALESCE(t.content_body, ''), ' ', t.slug)");
+        $params['bms_admin_search'] = bms_stream_like_escape(strtolower($adminSearch));
     }
-    return $items;
+    return ['where' => $where, 'params' => $params];
+}
+
+/** How many Stream Posts are in Trash, as bms_list_trash_items() lists them. */
+function bms_trash_count(string $adminSearch = ''): int
+{
+    if (!bms_is_installed()) {
+        return 0;
+    }
+    try {
+        $filters = bms_trash_query_filters($adminSearch);
+        $statement = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('trash') . ' t WHERE ' . $filters['where']);
+        $statement->execute($filters['params']);
+        return max(0, (int)$statement->fetchColumn());
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
+/**
+ * One page of Trash as Admin -> Content lists it: latest deletion first, or
+ * earliest first, items deleted at the same moment by newest id either way,
+ * as the list sorted them. A page past the last shows the last page.
+ *
+ * @return array{total:int,page:int,total_pages:int,items:list<array>}
+ */
+function bms_trash_query_page(string $adminSearch, bool $oldestFirst, int $perPage, int $pageNumber): array
+{
+    $perPage = max(1, $perPage);
+    $total = bms_trash_count($adminSearch);
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $pageNumber = min($totalPages, max(1, $pageNumber));
+    $items = [];
+    if ($total > 0) {
+        try {
+            $filters = bms_trash_query_filters($adminSearch);
+            $statement = bms_db()->prepare('SELECT t.*, u.display_name AS deleted_by_name FROM ' . bms_table('trash') . ' t LEFT JOIN ' . bms_table('users') . ' u ON u.id = t.deleted_by WHERE ' . $filters['where']
+                . ' ORDER BY t.deleted_at ' . ($oldestFirst ? 'ASC' : 'DESC') . ', t.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($pageNumber - 1) * $perPage));
+            $statement->execute($filters['params']);
+            $items = array_map('bms_trash_list_item', $statement->fetchAll() ?: []);
+        } catch (Throwable $e) {
+            $items = [];
+        }
+    }
+    return ['total' => $total, 'page' => $pageNumber, 'total_pages' => $totalPages, 'items' => $items];
 }
 
 function bms_get_trash_item(int $id): ?array

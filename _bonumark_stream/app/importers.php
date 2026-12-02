@@ -1277,6 +1277,7 @@ function bms_import_commit_items(array $items, string $targetStatus, bool $prese
                 $assignments = implode(', ', array_map(static fn(string $column): string => $column . ' = :' . $column, array_keys($updates)));
                 $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . ' SET ' . $assignments . ' WHERE id = :id');
                 $stmt->execute($updates + ['id' => $postId]);
+                bms_stream_sort_key_refresh($postId);
             }
         }
 

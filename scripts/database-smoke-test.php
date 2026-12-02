@@ -117,10 +117,10 @@ try {
             throw new RuntimeException("Migration did not return an array: {$migration}");
         }
         foreach ($statements as $index => $statement) {
-            if (!is_int($index) || !is_string($statement) || trim($statement) === '') {
-                throw new RuntimeException("Migration must return a numeric list of SQL statement strings: {$migration}");
+            if (!is_int($index)) {
+                throw new RuntimeException("Migration must return a numeric list of SQL statements and PHP steps: {$migration}");
             }
-            bms_exec_migration_statement($pdo, $statement, $upgradePrefix);
+            bms_exec_migration_step($pdo, $statement, $upgradePrefix, $migration);
         }
         $ledger->execute(['migration' => $migration]);
     }

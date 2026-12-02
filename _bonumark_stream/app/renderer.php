@@ -26,10 +26,14 @@ function bms_set_static_site_export_rendering(bool $enabled): void
     $GLOBALS['bms_static_site_export_rendering'] = $enabled;
 }
 
+/**
+ * Home or a page of the Stream archive from a list of published records,
+ * all of them sorted here. Static Site Export passes the records it holds;
+ * a page request uses bms_render_stream_index_from_database(), which reads
+ * only the page it shows.
+ */
 function bms_render_stream_index(array $pages, bool $includeComposer = false, int $pageNumber = 1, string $context = 'home'): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-    $taglineRaw = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
     $pageNumber = max(1, $pageNumber);
     $perPage = bms_stream_posts_per_page();
     $allStreamPosts = bms_sort_stream_posts(bms_filter_main_stream_posts($pages));
@@ -39,6 +43,29 @@ function bms_render_stream_index(array $pages, bool $includeComposer = false, in
         $pageNumber = $totalPages;
     }
     $streamPosts = array_slice($allStreamPosts, ($pageNumber - 1) * $perPage, $perPage);
+    return bms_render_stream_index_view($streamPosts, $totalPosts, $includeComposer, $pageNumber, $totalPages, $context);
+}
+
+/**
+ * Home or a page of the Stream archive, reading from the database only the
+ * posts that page shows and COUNT(*) for the page links. The posts and
+ * their order are those of bms_render_stream_index() over every published
+ * record; see stream-order.php.
+ */
+function bms_render_stream_index_from_database(bool $includeComposer = false, int $pageNumber = 1, string $context = 'home'): string
+{
+    $list = bms_stream_query_paged(['statuses' => ['published'], 'main_stream' => true], bms_stream_posts_per_page(), $pageNumber);
+    return bms_render_stream_index_view($list['pages'], $list['total'], $includeComposer, $list['page'], $list['total_pages'], $context);
+}
+
+/**
+ * The Home or archive document for one page of posts, already sorted and
+ * sliced, of $totalPosts main-stream posts.
+ */
+function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool $includeComposer, int $pageNumber, int $totalPages, string $context): string
+{
+    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $taglineRaw = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
     $isArchive = $context === 'archive';
     $pinnedPosts = (!$isArchive && $pageNumber === 1) ? bms_filter_main_stream_posts(bms_list_pinned_stream_posts()) : [];
     $pinnedSlugs = [];
@@ -133,6 +160,7 @@ function bms_stream_pagination_view_data(int $pageNumber, int $totalPages, strin
         'older_url' => $hasOlder ? bms_url_path($olderPath) : '',
         'older_ajax_url' => $hasOlder ? bms_url_path($olderAjaxPath) : '',
         'older_canonical_url' => $hasOlder ? bms_url_path($olderCanonicalPath) : '',
+        'navigation_label' => 'Stream pagination',
         'older_label' => 'Load More',
         'complete_label' => 'No more posts',
         'back_to_top_url' => '#site-main',
@@ -1015,11 +1043,23 @@ function bms_filter_stream_posts_for_search(array $pages, string $query): array
     return $matches;
 }
 
-function bms_render_stream_search(string $query = ''): string
+/**
+ * One page of public search results. The database matches the text and
+ * returns only the posts of the page, with COUNT(*) for the total; see
+ * bms_stream_search_sql() for how its matching compares with
+ * bms_filter_stream_posts_for_search(). Results keep the Stream order and
+ * page with the archive's posts-per-page setting and Load More.
+ */
+function bms_render_stream_search(string $query = '', int $pageNumber = 1): string
 {
     $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
     $query = trim($query);
-    $matches = bms_filter_stream_posts_for_search(bms_list_content_records('published'), $query);
+    $results = ['total' => 0, 'page' => 1, 'total_pages' => 1, 'pages' => []];
+    if ($query !== '') {
+        $results = bms_stream_query_paged(['statuses' => ['published'], 'search' => $query], bms_stream_posts_per_page(), $pageNumber);
+    }
+    $matches = $results['pages'];
+    $pageNumber = $results['page'];
     $items = $query !== '' ? bms_render_stream_cards($matches) : '';
     if ($query !== '' && $items === '') {
         $items = bms_render_public_theme_template('empty', [
@@ -1029,13 +1069,16 @@ function bms_render_stream_search(string $query = ''): string
             'message' => 'Try a different search term.',
         ]);
     }
+    $pagination = $query !== '' && $results['total_pages'] > 1
+        ? bms_render_public_theme_template('pagination', bms_search_pagination_view_data($query, $pageNumber, $results['total_pages']))
+        : '';
 
-    $titleText = $query !== '' ? 'Search results for ' . $query . ' | ' . $siteNameRaw : 'Search | ' . $siteNameRaw;
+    $titleText = $query !== '' ? 'Search results for ' . $query . ($pageNumber > 1 ? ', Page ' . $pageNumber : '') . ' | ' . $siteNameRaw : 'Search | ' . $siteNameRaw;
     $view = [
         'site_name' => $siteNameRaw,
         'title' => $titleText,
         'description' => 'Search stream posts from ' . $siteNameRaw . '.',
-        'canonical' => bms_site_url('search.php' . ($query !== '' ? '?q=' . rawurlencode($query) : '')),
+        'canonical' => bms_site_url('search.php' . ($query !== '' ? '?q=' . rawurlencode($query) . ($pageNumber > 1 ? '&page=' . $pageNumber : '') : '')),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
@@ -1046,12 +1089,40 @@ function bms_render_stream_search(string $query = ''): string
         'footer_html' => bms_render_public_footer('search.php'),
         'query' => $query,
         'items_html' => $items,
+        // The results on this page; result_count counts every match.
         'results' => $matches,
-        'result_count' => count($matches),
+        'result_count' => $results['total'],
+        'page_number' => $pageNumber,
+        'total_pages' => $results['total_pages'],
+        'pagination_html' => $pagination,
         'search_url' => bms_url_path('search.php'),
     ];
 
     return bms_render_public_theme_template('search', $view);
+}
+
+/**
+ * The archive's pagination for page $pageNumber of the results for $query:
+ * Load More fetches search.php?q=...&page=N, and without JavaScript the
+ * link opens that page.
+ */
+function bms_search_pagination_view_data(string $query, int $pageNumber, int $totalPages): array
+{
+    $data = bms_stream_pagination_view_data($pageNumber, $totalPages, 'search');
+    $olderUrl = $data['has_older'] ? bms_url_path('search.php?q=' . rawurlencode($query) . '&page=' . ($data['page_number'] + 1)) : '';
+    return array_replace($data, [
+        'older_url' => $olderUrl,
+        'older_ajax_url' => $olderUrl,
+        'older_canonical_url' => $olderUrl,
+        'navigation_label' => 'Search results pagination',
+    ]);
+}
+
+/** The results page a search request asks for, from ?page=N. */
+function bms_search_request_page_number(): int
+{
+    $page = $_GET['page'] ?? '1';
+    return is_string($page) && preg_match('/^[0-9]{1,9}$/D', $page) === 1 ? max(1, (int)$page) : 1;
 }
 
 function bms_xml_escape(string $value): string
@@ -1070,7 +1141,35 @@ function bms_cdata(string $value): string
     return '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $value) . ']]>';
 }
 
+/** How many posts a feed lists: the posts-per-page setting, from 20 to 50. */
+function bms_rss_feed_item_count(): int
+{
+    return max(20, min(50, bms_stream_posts_per_page()));
+}
+
+/**
+ * A feed from a list of published records, all of them sorted here. Static
+ * Site Export passes the records it holds; a feed request uses
+ * bms_render_rss_feed_from_database(), which reads only the posts it lists.
+ */
 function bms_render_rss_feed(array $pages, string $feedType = 'stream'): string
+{
+    $items = bms_sort_stream_posts(bms_filter_stream_posts($pages));
+    return bms_render_rss_feed_items(array_slice($items, 0, bms_rss_feed_item_count()), $feedType);
+}
+
+/**
+ * A feed of the latest published Stream Posts, read from the database:
+ * the posts and order of bms_render_rss_feed() over every published record.
+ */
+function bms_render_rss_feed_from_database(string $feedType = 'stream'): string
+{
+    $items = bms_stream_query_page(['statuses' => ['published']], bms_rss_feed_item_count())['pages'];
+    return bms_render_rss_feed_items($items, $feedType);
+}
+
+/** The feed document for $items, already sorted and limited. */
+function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): string
 {
     $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
     $tagline = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
@@ -1078,10 +1177,9 @@ function bms_render_rss_feed(array $pages, string $feedType = 'stream'): string
     $feedDescription = bms_site_identity_plain_text($tagline) !== '' ? bms_site_identity_plain_text($tagline) : 'Short-form updates from ' . $siteName . '.';
     $feedLink = $feedType === 'root' ? bms_site_url() : bms_site_url('stream/');
     $selfLink = $feedType === 'root' ? bms_site_url('feed.xml') : bms_site_url('stream/feed.xml');
-    $items = bms_sort_stream_posts(bms_filter_stream_posts($pages));
-    $items = array_slice($items, 0, max(20, min(50, bms_stream_posts_per_page())));
 
     $xmlItems = '';
+    $newest = null;
     foreach ($items as $page) {
         $title = bms_stream_seo_title($page);
         if ($title === '') {
@@ -1089,6 +1187,7 @@ function bms_render_rss_feed(array $pages, string $feedType = 'stream'): string
         }
         $link = bms_site_url(trim(bms_stream_relative_directory_for_post($page), '/') . '/');
         $publishedTime = bms_stream_public_datetime_timestamp($page) ?? time();
+        $newest = max($newest ?? $publishedTime, $publishedTime);
         $description = bms_stream_seo_description($page);
         $bodyHtml = bms_markdown_to_html((string)($page['body'] ?? ''));
         if ($bodyHtml === '') {
@@ -1112,7 +1211,8 @@ function bms_render_rss_feed(array $pages, string $feedType = 'stream'): string
         . '    <link>' . bms_xml_escape($feedLink) . '</link>' . "\n"
         . '    <description>' . bms_xml_escape($feedDescription) . '</description>' . "\n"
         . '    <language>en-us</language>' . "\n"
-        . '    <lastBuildDate>' . date(DATE_RSS) . '</lastBuildDate>' . "\n"
+        // The newest listed item's time, so the feed changes only with its content.
+        . ($newest !== null ? '    <lastBuildDate>' . bms_rss_date($newest) . '</lastBuildDate>' . "\n" : '')
         . '    <atom:link href="' . bms_xml_escape($selfLink) . '" rel="self" type="application/rss+xml" />' . "\n"
         . $xmlItems
         . '  </channel>' . "\n"
@@ -1244,6 +1344,7 @@ function bms_delete_content_file(string $type, string $filename): array
         if ($update->rowCount() < 1) {
             throw new RuntimeException('The post could not be moved to Trash without changing its identity.');
         }
+        bms_stream_sort_key_refresh($postId);
         $after = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
         $after->execute(['id' => $postId]);
         $afterRow = $after->fetch();

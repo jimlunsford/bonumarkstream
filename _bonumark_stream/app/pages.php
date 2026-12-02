@@ -352,6 +352,7 @@ function bms_insert_new_page(array $page, string $section, string $filename, ?in
         if ($insert === false || !$insert->execute($record) || $insert->rowCount() !== 1 || ($postId = (int)$pdo->lastInsertId()) < 1) {
             throw new RuntimeException('The new Page could not be created.');
         }
+        bms_stream_sort_key_refresh($postId);
         bms_sync_post_terms($postId, $page);
         if ($ownsTransaction ? !$pdo->commit() : $pdo->exec('RELEASE SAVEPOINT ' . $savepoint) === false) {
             throw new RuntimeException('Page creation transaction could not be completed.');

@@ -1084,7 +1084,7 @@ function bms_upgrade_precheck_package(string $uploadedPath, string $uploadedName
         )));
         $automaticUpgrade = bms_automatic_upgrade_capability($candidateSoftwarePaths);
         $pendingMigrations = bms_upgrade_pending_migrations_from_package($packageRoot);
-        $publishedCount = count(bms_list_content_records('published'));
+        $publishedCount = bms_stream_query_count(['statuses' => ['published']]);
 
         $precheck = [
             'token' => $token,

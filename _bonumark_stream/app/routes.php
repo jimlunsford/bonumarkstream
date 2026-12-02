@@ -401,7 +401,7 @@ function bms_handle_stream_route(): void
     // Archive pagination must win over slug handling so /stream/page/2/
     // and the Load More query route stay archive requests, not single-post requests.
     if (bms_stream_route_is_archive_request($slug, $pageNumber)) {
-        echo bms_render_stream_index(bms_list_content_records('published'), false, $pageNumber, 'archive');
+        echo bms_render_stream_index_from_database(false, $pageNumber, 'archive');
         return;
     }
 
@@ -430,7 +430,7 @@ function bms_handle_stream_route(): void
         return;
     }
 
-    echo bms_render_stream_index(bms_list_content_records('published'), false, $pageNumber, 'archive');
+    echo bms_render_stream_index_from_database(false, $pageNumber, 'archive');
 }
 
 function bms_handle_page_public_route(): void
@@ -495,7 +495,7 @@ function bms_handle_feed_route(string $feedType = 'root'): void
     require_once __DIR__ . '/renderer.php';
     header('Content-Type: application/rss+xml; charset=UTF-8');
     bms_send_public_cache_headers();
-    echo bms_render_rss_feed(bms_list_content_records('published'), $feedType === 'stream' ? 'stream' : 'root');
+    echo bms_render_rss_feed_from_database($feedType === 'stream' ? 'stream' : 'root');
 }
 
 function bms_handle_sitemap_route(): void
@@ -510,9 +510,23 @@ function bms_handle_sitemap_route(): void
         echo 'Sitemap disabled.';
         return;
     }
+    // sitemap.xml lists every URL, or, past bms_sitemap_url_limit() URLs,
+    // is a sitemap index of sitemap.xml?page=1, ?page=2, and so on.
+    $pageParameter = $_GET['page'] ?? null;
+    $page = 0;
+    if ($pageParameter !== null) {
+        $page = is_string($pageParameter) && preg_match('/^[1-9][0-9]{0,8}$/D', $pageParameter) === 1 ? (int)$pageParameter : -1;
+    }
+    $plan = $page < 0 ? ['kind' => 'missing'] : bms_sitemap_plan($page);
+    if ($plan['kind'] === 'missing') {
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo 'Sitemap not found.';
+        return;
+    }
     header('Content-Type: application/xml; charset=UTF-8');
     bms_send_public_cache_headers();
-    echo bms_render_xml_sitemap();
+    bms_send_xml_sitemap($plan);
 }
 
 function bms_handle_sitemap_xsl_route(): void
@@ -546,7 +560,7 @@ function bms_handle_search_route(): void
     require_once __DIR__ . '/renderer.php';
     require_once __DIR__ . '/pages.php';
     $query = trim((string)($_GET['q'] ?? $_GET['s'] ?? ''));
-    echo bms_render_stream_search($query);
+    echo bms_render_stream_search($query, bms_search_request_page_number());
 }
 
 function bms_dispatch_public_route(string $route): bool

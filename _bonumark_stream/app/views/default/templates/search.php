@@ -25,5 +25,6 @@ ml_open_document($data, [
           <section class="stream-feed ledger-stream-feed" aria-label="Search results">
             <?= (string)($data['items_html'] ?? '') ?>
           </section>
+          <?= (string)($data['pagination_html'] ?? '') ?>
         <?php endif; ?>
 <?php ml_close_document($data); ?>
