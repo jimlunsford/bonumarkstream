@@ -1122,7 +1122,9 @@ function bms_activitypub_run_owner_deliveries(int $limit = 20, ?callable $transp
         } catch (Throwable $e) {
             $permanent = (int)$row['attempt_count'] >= 8;
             $delay = min(86400, 60 * (2 ** min(10, max(0, (int)$row['attempt_count'] - 1))));
-            $error = bms_text_substr($e->getMessage(), 0, 1000);
+            // Only a message Bonumark wrote is kept for Admin to show; the
+            // detail of anything else goes to the error log.
+            $error = bms_text_substr(bms_failure_message($e, 'The activity could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-owner-delivery'), 0, 1000);
             $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . $delay . " SECOND), http_status = NULL, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id");
             $update->execute(['status' => $permanent ? 'dead' : 'retry', 'last_error' => $error, 'id' => (int)$row['id']]);
             if ($permanent) {
