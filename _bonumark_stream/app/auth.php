@@ -1795,9 +1795,26 @@ function bms_require_login(): void
 {
     bms_require_installed();
     if (!bms_is_logged_in()) {
-        bms_redirect(bms_admin_url('login.php'));
+        bms_redirect(bms_login_url_for_request());
     }
     bms_enforce_admin_route_capability();
+}
+
+/**
+ * The sign-in page, asked to return to the page this request opened. Only a
+ * page that can be opened again is returned to: a GET or HEAD request for a
+ * path on this site. Anything else signs in to the Dashboard.
+ */
+function bms_login_url_for_request(): string
+{
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $requested = (string)($_SERVER['REQUEST_URI'] ?? '');
+    $returnTo = in_array($method, ['GET', 'HEAD'], true) ? bms_stream_safe_return_url($requested, '') : '';
+    $dashboard = bms_admin_url();
+    if ($returnTo === '' || in_array($returnTo, [$dashboard, $dashboard . '/', bms_admin_url('index.php')], true)) {
+        return bms_admin_url('login.php');
+    }
+    return bms_admin_url('login.php?return_to=' . rawurlencode($returnTo));
 }
 
 function bms_attempt_login(string $username, string $password, bool $remember = false): bool

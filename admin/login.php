@@ -5,8 +5,9 @@ require_once __DIR__ . '/../_bonumark_stream/app/pwa.php';
 
 bms_require_installed();
 
-$rawReturnTo = (string)($_POST['return_to'] ?? $_GET['return_to'] ?? '');
-$returnTo = $rawReturnTo !== '' ? bms_stream_safe_return_url($rawReturnTo) : bms_admin_url();
+// Return to the page that asked for sign-in when it is a path on this site;
+// otherwise, and by default, to the Dashboard.
+$returnTo = bms_stream_safe_return_url((string)($_POST['return_to'] ?? $_GET['return_to'] ?? ''), bms_admin_url());
 if (bms_is_logged_in()) {
     bms_redirect($returnTo);
 }

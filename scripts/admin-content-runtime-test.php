@@ -399,7 +399,7 @@ try {
     }
     foreach (['/admin/content.php', '/admin/analytics.php', '/admin/edit.php?type=published&file=alpha.md', '/admin/quick-edit.php?type=scheduled&file=bravo.md'] as $path) {
         $response = bms_content_test_request($base, $path, $guest);
-        bms_content_test_expect($response['status'] === 302 && str_ends_with($response['location'], '/admin/login.php'), $path . ' redirects an anonymous visitor to login');
+        bms_content_test_expect($response['status'] === 302 && str_ends_with((string)parse_url($response['location'], PHP_URL_PATH), '/admin/login.php'), $path . ' redirects an anonymous visitor to login');
         $response = bms_content_test_request($base, $path, $sessions['commenter']);
         bms_content_test_expect($response['status'] === 403, $path . ' denies commenter access');
     }

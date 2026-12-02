@@ -1012,21 +1012,27 @@ function bms_admin_url(string $path = ''): string
     return bms_url_path('admin' . ($path ? '/' . ltrim($path, '/') : ''));
 }
 
-function bms_stream_safe_return_url(string $returnTo = ''): string
+/**
+ * $returnTo as a path on this site, inside the site's folder, with its query
+ * and without a fragment; $fallback (the site's home by default) for
+ * anything else, such as another site's address.
+ */
+function bms_stream_safe_return_url(string $returnTo = '', ?string $fallback = null): string
 {
-    $fallback = bms_url_path();
+    $fallback ??= bms_url_path();
     $returnTo = trim(str_replace('\\', '/', $returnTo));
     if ($returnTo === '') {
         return $fallback;
     }
 
-    if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $returnTo) === 1 || str_starts_with($returnTo, '//')) {
+    // Only an absolute path: no scheme, no host, and no control characters.
+    if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $returnTo) === 1 || str_starts_with($returnTo, '//') || preg_match('/[\x00-\x1F\x7F]/', $returnTo) === 1) {
         return $fallback;
     }
 
     $base = bms_base_path();
     $path = parse_url($returnTo, PHP_URL_PATH);
-    if (!is_string($path) || $path === '') {
+    if (!is_string($path) || $path === '' || !str_starts_with($path, '/') || str_starts_with($path, '//')) {
         return $fallback;
     }
 
