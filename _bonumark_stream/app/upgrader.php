@@ -1540,15 +1540,113 @@ function bms_upgrade_remove_repository_only_leftovers(string $backupRoot = ''): 
     return $result;
 }
 
+/** How many upgrade backups are kept in backups/upgrades/. */
+function bms_upgrade_backups_kept(): int
+{
+    return 3;
+}
+
+/** A folder name the upgrader gives a backup: 20261202-063000, or 20261202-063000-finish-1a2b3c. */
+function bms_upgrade_is_backup_folder_name(string $name): bool
+{
+    return preg_match('/^\d{8}-\d{6}(?:-finish-[0-9a-f]{6})?$/D', $name) === 1;
+}
+
 /**
- * Finish the site files after an upgrade: install or repair media/.htaccess
- * and remove repository files that release packages no longer include.
+ * Remove one backup folder and everything in it. A symbolic link inside is
+ * removed itself and never followed. True when the folder is gone.
+ */
+function bms_upgrade_remove_backup_folder(string $path): bool
+{
+    clearstatcache(true, $path);
+    if (is_link($path) || !is_dir($path)) {
+        return false;
+    }
+    try {
+        $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($items as $item) {
+            $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+        }
+    } catch (Throwable $e) {
+        // A folder that cannot be read is reported as not removed.
+    }
+    @rmdir($path);
+    clearstatcache(true, $path);
+    return !file_exists($path) && !is_link($path);
+}
+
+/**
+ * Keep the newest upgrade backups and remove older ones, after an upgrade
+ * completes. Only folders the upgrader names, directly in backups/upgrades/,
+ * are counted or removed; any other file, folder, or symbolic link there is
+ * left alone. The folders named in $keep, such as the backup of the upgrade
+ * that just ran, and the backup an interrupted upgrade's recovery marker
+ * names are always kept. While a recovery marker cannot be read, nothing is
+ * removed.
  *
- * @return array{media_rules:array{status:string,backup:string}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}}
+ * @param list<string> $keep
+ * @return array{removed:list<string>, failed:list<string>}
+ */
+function bms_upgrade_prune_backups(array $keep = []): array
+{
+    $result = ['removed' => [], 'failed' => []];
+    $upgrades = bms_root_path('backups/upgrades');
+    clearstatcache(true, $upgrades);
+    if (!is_dir($upgrades)) {
+        return $result;
+    }
+
+    $marker = function_exists('bms_upgrade_recovery_marker_path') ? bms_upgrade_recovery_marker_path() : bms_root_path('data/upgrade-recovery.json');
+    if (file_exists($marker)) {
+        $recovery = json_decode((string)@file_get_contents($marker), true);
+        if (!is_array($recovery)) {
+            return $result;
+        }
+        $keep[] = (string)($recovery['backup_path'] ?? '');
+    }
+    $protected = [];
+    foreach ($keep as $path) {
+        $name = basename(str_replace('\\', '/', trim((string)$path)));
+        if (bms_upgrade_is_backup_folder_name($name)) {
+            $protected[$name] = true;
+        }
+    }
+
+    $names = [];
+    foreach (scandir($upgrades) ?: [] as $name) {
+        $path = $upgrades . '/' . $name;
+        if (bms_upgrade_is_backup_folder_name($name) && !is_link($path) && is_dir($path)) {
+            $names[] = $name;
+        }
+    }
+    // The name starts with the time the backup was made, so it sorts by age.
+    rsort($names, SORT_STRING);
+    foreach (array_slice($names, bms_upgrade_backups_kept()) as $name) {
+        if (isset($protected[$name])) {
+            continue;
+        }
+        if (bms_upgrade_remove_backup_folder($upgrades . '/' . $name)) {
+            $result['removed'][] = $name;
+        } else {
+            $result['failed'][] = $name;
+        }
+    }
+    sort($result['removed']);
+    sort($result['failed']);
+    return $result;
+}
+
+/**
+ * Finish the site files after an upgrade: install or repair media/.htaccess,
+ * remove repository files that release packages no longer include, and keep
+ * only the newest upgrade backups.
+ *
+ * @return array{media_rules:array{status:string,backup:string}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
  */
 function bms_upgrade_finish_site_files(string $backupRoot = ''): array
 {
-    $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => '']];
+    $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
+    $upgradeBackup = $backupRoot;
     try {
         $result['media_rules'] = bms_upgrade_install_media_rules($backupRoot);
     } catch (Throwable $e) {
@@ -1562,6 +1660,11 @@ function bms_upgrade_finish_site_files(string $backupRoot = ''): array
         $result['repository_only'] = bms_upgrade_remove_repository_only_leftovers($backupRoot);
     } catch (Throwable $e) {
         $result['repository_only']['failed'] = bms_upgrade_repository_only_leftovers();
+    }
+    try {
+        $result['backups'] = bms_upgrade_prune_backups([$upgradeBackup, $backupRoot, (string)($result['repository_only']['backup'] ?? '')]);
+    } catch (Throwable $e) {
+        $result['backups'] = ['removed' => [], 'failed' => []];
     }
     return $result;
 }
@@ -1600,6 +1703,15 @@ function bms_upgrade_finish_site_files_notices(array $result): array
     }
     if ($failed !== []) {
         $notices[] = ['type' => 'warning', 'message' => 'Could not remove ' . implode(' and ', $failed) . ' from the site root. Release packages no longer include ' . (count($failed) === 1 ? 'it' : 'them') . '; delete ' . (count($failed) === 1 ? 'it' : 'them') . ' by hand.'];
+    }
+    $kept = bms_upgrade_backups_kept();
+    $removedBackups = array_values((array)($result['backups']['removed'] ?? []));
+    $failedBackups = array_values((array)($result['backups']['failed'] ?? []));
+    if ($removedBackups !== []) {
+        $notices[] = ['type' => 'info', 'message' => 'Removed ' . count($removedBackups) . ' older upgrade backup' . (count($removedBackups) === 1 ? '' : 's') . ' from _bonumark_stream/backups/upgrades/: ' . implode(', ', $removedBackups) . '. The ' . $kept . ' newest are kept.'];
+    }
+    if ($failedBackups !== []) {
+        $notices[] = ['type' => 'warning', 'message' => 'Could not remove ' . count($failedBackups) . ' older upgrade backup' . (count($failedBackups) === 1 ? '' : 's') . ' from _bonumark_stream/backups/upgrades/: ' . implode(', ', $failedBackups) . '. Delete ' . (count($failedBackups) === 1 ? 'it' : 'them') . ' by hand when no longer needed.'];
     }
     return $notices;
 }

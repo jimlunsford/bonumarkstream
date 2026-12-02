@@ -255,6 +255,16 @@ function bms_finish_seed_repository_files(string $site): void
     file_put_contents($site . '/.gitattributes', "/CLAUDE.md export-ignore\n");
 }
 
+/** The upgrade backup folders in the site, oldest first. */
+function bms_finish_backup_folders(string $site): array
+{
+    $upgrades = $site . '/_bonumark_stream/backups/upgrades';
+    clearstatcache();
+    $folders = array_values(array_filter(scandir($upgrades) ?: [], static fn(string $name): bool => preg_match('/^\d{8}-\d{6}(?:-finish-[0-9a-f]{6})?$/', $name) === 1 && is_dir($upgrades . '/' . $name) && !is_link($upgrades . '/' . $name)));
+    sort($folders);
+    return $folders;
+}
+
 /** Run a PHP CLI script and return its exit code and output. */
 function bms_finish_cli(array $arguments, string $cwd): array
 {
@@ -349,6 +359,12 @@ try {
         throw new RuntimeException('Owner fixture could not sign in.');
     }
 
+    // Backups of four earlier upgrades, older than any this test makes.
+    foreach (['20010101-000000', '20010201-000000', '20010301-000000', '20010401-000000'] as $name) {
+        @mkdir($site . '/_bonumark_stream/backups/upgrades/' . $name, 0755, true);
+        file_put_contents($site . '/_bonumark_stream/backups/upgrades/' . $name . '/UPGRADE.txt', "Bonumark Stream upgrade\n");
+    }
+
     // Admin > Upgrade: upload, precheck, and run.
     $upgradePage = bms_finish_request($base, '/admin/upgrade.php', $owner);
     $precheck = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($upgradePage['body'])], ['field' => 'upgrade_zip', 'name' => 'bonumark-stream-v99.0.0.zip', 'bytes' => (string)file_get_contents($package['zip'])]);
@@ -370,6 +386,9 @@ try {
     bms_finish_expect(count($removedCopies) === 1 && (string)file_get_contents($removedCopies[0]) === "# Contributor notes from an earlier package\n", 'The removed CLAUDE.md is kept in the upgrade backup');
     $dashboard = bms_finish_request($base, '/admin/', $owner);
     bms_finish_expect(str_contains($dashboard['body'], 'Installed media/.htaccess from this release.') && str_contains($dashboard['body'], 'Removed CLAUDE.md and .gitattributes from the site root.'), 'The owner is told what the upgrade installed and removed');
+    $backups = bms_finish_backup_folders($site);
+    bms_finish_expect(count($backups) === 3 && array_slice($backups, 0, 2) === ['20010301-000000', '20010401-000000'] && is_file($site . '/_bonumark_stream/backups/upgrades/' . $backups[2] . '/UPGRADE.txt'), 'Admin > Upgrade keeps the three newest upgrade backups, its own included');
+    bms_finish_expect(str_contains($dashboard['body'], 'Removed 2 older upgrade backups from _bonumark_stream/backups/upgrades/: 20010101-000000, 20010201-000000.'), 'The owner is told which older upgrade backups were removed');
     $systemCheck = bms_finish_request($base, '/admin/system-check.php', $owner);
     bms_finish_expect(str_contains($systemCheck['body'], 'Media folder rules') && str_contains($systemCheck['body'], 'media/.htaccess matches this release.'), 'System Check reports media/.htaccess as current');
     $deployment = bms_finish_cli([$site . '/scripts/deployment-check.php'], $site);
@@ -429,6 +448,7 @@ PHP);
     bms_finish_expect($helper['code'] === 0 && str_contains($helper['output'], 'Deployment check passed.'), 'The owner-run helper upgrades and passes its deployment check');
     bms_finish_expect((string)@file_get_contents($site . '/media/.htaccess') === $rules && !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes') && str_contains($helper['output'], 'Removed CLAUDE.md and .gitattributes'), 'The owner-run helper leaves media/.htaccess current and removes the root repository files');
     bms_finish_expect(bms_finish_media_snapshot($site) === $media, 'The owner-run helper leaves uploaded media byte-identical');
+    bms_finish_expect(count(bms_finish_backup_folders($site)) === 3 && str_contains($helper['output'], 'older upgrade backup'), 'The owner-run helper keeps the three newest upgrade backups and says which it removed');
 
     // A media folder the upgrading account cannot write: the upgrade goes
     // ahead on both paths, and the post-upgrade step says so.
