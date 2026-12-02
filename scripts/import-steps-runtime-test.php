@@ -24,6 +24,8 @@
  * - A preview an earlier version wrote as a file, and a database preview of
  *   another format: each is refused, discarded with the files it staged, and
  *   the owner is asked to create it again.
+ * - A Full export unzipped and zipped again inside one folder, as macOS
+ *   does: imported with its media.
  *
  * BMS_IMPORT_STEPS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit, to record its numbers.
@@ -409,4 +411,57 @@ bts_section('Previews from earlier versions', static function () use ($source, $
     bts_site_stop($site);
 });
 
+bts_section('A Full export zipped again inside one folder', static function () use ($source, $limits, $work): void {
+    $origin = bts_site_start(['source' => $source]);
+    bts_run($origin, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        @mkdir(bms_public_path('media/2026/01'), 0755, true);
+        $image = imagecreatetruecolor(40, 30);
+        imagejpeg($image, bms_public_path('media/2026/01/photo.jpg'), 85);
+        $pdo->prepare('INSERT INTO `' . $prefix . "media` (filename, original_filename, public_path, mime_type, file_size, alt_text, caption, uploaded_by, file_hash, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at) VALUES ('photo.jpg', 'IMG_9.JPG', 'media/2026/01/photo.jpg', 'image/jpeg', ?, 'A photo', '', ?, ?, 'cleaned', '', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([filesize(bms_public_path('media/2026/01/photo.jpg')), $owner, hash_file('sha256', bms_public_path('media/2026/01/photo.jpg'))]);
+        $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, date_published, content_hash, created_at, updated_at, published_at) VALUES (?, 'With a photo', 'with-a-photo', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/with-a-photo.md', '2025-01-01', 'x', '2025-01-01 00:00:00', '2025-01-01 00:00:00', '2025-01-01 00:00:00')")
+            ->execute([$owner, "A photo.\n\n![A photo](/media/2026/01/photo.jpg)"]);
+        bms_stream_sort_keys_fill($pdo, '`' . $prefix . 'posts`');
+        bts_out(true);
+        PHP);
+    $owner = bts_login($origin);
+    $form = bts_request($origin, '/admin/export.php', $owner);
+    $export = bts_request($origin, '/admin/export.php', $owner, ['csrf_token' => bts_token($form['body']), 'export_kind' => 'full'], ['timeout' => 300]);
+    $photo = (string)file_get_contents(bts_site($origin)['root'] . '/media/2026/01/photo.jpg');
+    bts_site_stop($origin);
+    file_put_contents($work . '/full.zip', $export['body']);
+    $rezip = static function (array $folders) use ($work): string {
+        $in = new ZipArchive();
+        $in->open($work . '/full.zip');
+        $path = $work . '/rezipped-' . count($folders) . '.zip';
+        $out = new ZipArchive();
+        $out->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        foreach ($folders as $folder) {
+            $out->addEmptyDir($folder);
+            for ($index = 0; $index < $in->numFiles; $index++) {
+                $out->addFromString($folder . '/' . $in->getNameIndex($index), (string)$in->getFromIndex($index));
+            }
+            $out->addFromString('__MACOSX/' . $folder . '/._EXPORT.txt', 'resource fork');
+        }
+        $in->close();
+        $out->close();
+        return (string)file_get_contents($path);
+    };
+    $site = bts_site_start(['source' => $source, 'php_ini' => $limits]);
+    $cookies = bts_login($site);
+    $twoFolders = import_steps_preview($site, $cookies, 'two-exports.zip', $rezip(['first-export', 'second-export']));
+    $page = bts_request($site, '/admin/import.php', $cookies);
+    bts_check($twoFolders['status'] === 302 && str_contains(import_steps_notices($page['body']), 'Unsupported import file'), 'A ZIP with two exports in two folders is not read as one');
+    $preview = import_steps_preview($site, $cookies, 'bonumark-stream-export-full.zip', $rezip(['bonumark-stream-export-full']));
+    bts_check(str_contains($preview['body'], 'name="preview_token"') && str_contains($preview['body'], 'The export is inside the folder bonumark-stream-export-full in this ZIP'), 'An export zipped again inside one folder makes a preview');
+    $result = import_steps_confirm($site, $cookies, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'preserve_dates' => '1', 'media_policy' => 'import']);
+    $post = bts_row($site, 'posts', "slug = 'with-a-photo'");
+    bts_check(str_contains($result['final'], 'Restored 1 media library file(s)') && str_contains((string)($post['content_body'] ?? ''), '/media/2026/01/photo.jpg')
+        && (string)@file_get_contents(bts_site($site)['root'] . '/media/2026/01/photo.jpg') === $photo, 'It imports with its media, restored byte for byte at its path');
+    bts_site_stop($site);
+});
+
+@unlink($hook);
+bts_remove_tree($work);
 bts_finish('Import steps test');

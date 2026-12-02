@@ -86,6 +86,9 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $exportType = (string)($exportInfo['type'] ?? 'unknown');
             $exportVersion = (string)($exportInfo['version'] ?? 'unknown');
             $result->addWarning('Detected Bonumark Stream export type ' . $exportType . ' from version ' . $exportVersion . '. Database SQL is not executed during safe restore imports. Posts, Pages, and media library files are restored through the importer. Comments, accounts, settings, and analytics are not restored.');
+            if ($root !== '') {
+                $result->addWarning('The export is inside the folder ' . rtrim($root, '/') . ' in this ZIP, and is read from there.');
+            }
 
             $formatVersion = $this->formatVersion($zip, $root);
             $foundContent = false;
@@ -233,11 +236,28 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 
     /**
      * Where the export's files sit in the ZIP: '' when EXPORT.txt is at the
-     * top, or null when it is not there.
+     * top, or 'folder/' when the whole export is inside one folder, as when
+     * an export is unzipped and zipped again. Null when neither holds
+     * EXPORT.txt, or more than one folder does. The __MACOSX folder macOS
+     * adds is never the export.
      */
     private function rootFolder(ZipArchive $zip): ?string
     {
-        return $zip->statName('EXPORT.txt') !== false ? '' : null;
+        if ($zip->statName('EXPORT.txt') !== false) {
+            return '';
+        }
+        $found = null;
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            $name = $this->safeZipName((string)$zip->getNameIndex($index));
+            if (preg_match('#^([^/]+)/EXPORT\.txt$#D', $name, $match) !== 1 || strcasecmp($match[1], '__MACOSX') === 0) {
+                continue;
+            }
+            if ($found !== null && $found !== $match[1] . '/') {
+                return null;
+            }
+            $found = $match[1] . '/';
+        }
+        return $found;
     }
 
     /**
