@@ -29,7 +29,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         bms_redirect(bms_admin_url('places.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('place-delete', $e);
-        bms_flash('The saved place could not be deleted. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'The saved place could not be deleted. Please try again.');
         bms_redirect(bms_admin_url('place-delete.php?id=' . $id));
     }
 }

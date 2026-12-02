@@ -26,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('settings-writing.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('settings-writing', $e);
-        bms_flash('Could not save writing settings. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Could not save writing settings. Please try again.');
     }
 }
 

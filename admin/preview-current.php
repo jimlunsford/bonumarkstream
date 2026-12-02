@@ -15,5 +15,5 @@ try {
     echo bms_admin_preview_document($page, 'Current unsaved editor content');
 } catch (Throwable $e) {
     bms_log_admin_exception('preview-current', $e);
-    bms_admin_error_page('Preview failed', 'Bonumark could not build a preview from the current editor content. Please try again.', 500);
+    bms_admin_error_page('Preview failed', bms_admin_exception_message($e, 'Bonumark could not build a preview from the current editor content. Please try again.'), 500);
 }

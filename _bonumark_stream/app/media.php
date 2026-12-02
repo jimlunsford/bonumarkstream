@@ -863,7 +863,7 @@ function bms_media_bulk_action(array $ids, string $action): array
             $results['processed']++;
         } catch (Throwable $e) {
             $results['failed']++;
-            $results['messages'][] = $e->getMessage();
+            $results['messages'][] = bms_failure_message($e, 'An error on this site stopped the change. The server error log has the detail.', 'media-bulk-action');
         }
     }
 
@@ -1667,7 +1667,7 @@ function bms_media_regeneration_run_batch(string $mode = 'missing', int $afterId
                 'id' => $id,
                 'name' => $name,
                 'status' => 'failed',
-                'message' => $e->getMessage(),
+                'message' => bms_failure_message($e, 'Its image sizes could not be made because of an error on this site. The server error log has the detail.', 'media-regenerate'),
             ];
         }
     }

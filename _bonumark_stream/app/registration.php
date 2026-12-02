@@ -431,13 +431,7 @@ function bms_registration_format_invite_expiration(string $utc): string
         return 'Never';
     }
 
-    try {
-        return (new DateTimeImmutable($utc, bms_utc_timezone()))
-            ->setTimezone(bms_site_timezone())
-            ->format('M j, Y g:i A T');
-    } catch (Throwable $e) {
-        return 'Invalid date';
-    }
+    return bms_format_stored_datetime($utc);
 }
 
 function bms_registration_validate_invite_code(string $code): array

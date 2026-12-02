@@ -185,6 +185,7 @@ function bms_import_fetch_remote_image_once(string $url, int $maxBytes): array
 
     curl_setopt_array($ch, $curlOptions);
     curl_exec($ch);
+    $errno = curl_errno($ch);
     $error = curl_error($ch);
     $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     $mime = strtolower(trim((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)));
@@ -198,13 +199,11 @@ function bms_import_fetch_remote_image_once(string $url, int $maxBytes): array
         throw new RuntimeException('Remote image exceeds the import size limit.');
     }
     if ($error !== '') {
-        $safeError = trim(preg_replace('/\s+/', ' ', $error) ?? $error);
-        if (function_exists('mb_substr')) {
-            $safeError = bms_text_substr($safeError, 0, 160);
-        } else {
-            $safeError = substr($safeError, 0, 160);
-        }
-        throw new RuntimeException($safeError !== '' ? 'Remote image download failed: ' . $safeError . '.' : 'Remote image download failed.');
+        // cURL's own error text can name local files, such as a missing CA
+        // bundle. The message carries cURL's general description of the
+        // error; the full text stays with the exception for the error log.
+        $reason = $errno > 0 ? rtrim(trim((string)curl_strerror($errno)), '.') : '';
+        throw new RuntimeException($reason !== '' ? 'Remote image download failed: ' . $reason . '.' : 'Remote image download failed.', 0, new RuntimeException($error));
     }
 
     $location = '';
@@ -586,7 +585,7 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
             return '[' . $safeLabel . '](' . $cache[$url] . ')';
         } catch (Throwable $e) {
             $summary['failed']++;
-            $summary['warnings'][] = 'Could not import media ' . $url . ': ' . $e->getMessage();
+            $summary['warnings'][] = 'Could not import media ' . $url . ': ' . bms_failure_message($e, 'An error on this site stopped the copy. The server error log has the detail.', 'import-media');
             return $isStaged ? '' : (string)$matches[0];
         }
     }, $body) ?? $body;

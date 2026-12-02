@@ -65,7 +65,8 @@ function bms_export_run_and_respond(array $job): never
             bms_export_job_delete($job);
             unset($_SESSION[bms_export_job_session_key()]);
         }
-        bms_flash($busy ? $failure->getMessage() : 'Export failed. No download was created. Check available storage and the export renderer, then try again.', 'error');
+        $reason = bms_admin_exception_message($failure, '');
+        bms_flash($busy && $reason !== '' ? $reason : 'Export failed. No download was created. ' . ($reason !== '' ? $reason : 'Check available storage and the export renderer, then try again.'), 'error');
         bms_redirect(bms_admin_url('export.php'));
     }
     if (empty($job['done'])) {
@@ -122,7 +123,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $job = bms_export_job_start($kind);
     } catch (Throwable $e) {
         bms_log_admin_exception('export', $e);
-        bms_flash('Export failed. No download was created. Check available storage and the export renderer, then try again.', 'error');
+        $reason = bms_admin_exception_message($e, '');
+        bms_flash('Export failed. No download was created. ' . ($reason !== '' ? $reason : 'Check available storage and the export renderer, then try again.'), 'error');
         bms_redirect(bms_admin_url('export.php'));
     }
     bms_export_run_and_respond($job);

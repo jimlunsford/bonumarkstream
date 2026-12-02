@@ -20,6 +20,6 @@ try {
 } catch (Throwable $e) {
     bms_log_admin_exception('page-delete-permanent', $e);
 
-    bms_flash('Permanent delete failed. Please try again.', 'error');
+    bms_admin_flash_exception($e, 'Permanent delete failed. Please try again.');
 }
 bms_redirect(bms_admin_url('pages.php?status=trash'));

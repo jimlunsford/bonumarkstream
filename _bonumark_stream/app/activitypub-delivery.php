@@ -668,7 +668,10 @@ function bms_activitypub_run_publication_deliveries(int $limit = 20, ?callable $
             $attempts = (int)$row['attempt_count'];
             $delay = min(86400, 60 * (2 ** min(10, max(0, $attempts - 1))));
             $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_deliveries') . " SET status = :status, available_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . (int)$delay . " SECOND), http_status = NULL, last_error = :last_error, updated_at = UTC_TIMESTAMP() WHERE id = :id AND delivery_type = 'publication' AND event_id IS NOT NULL");
-            $update->execute(['status' => $attempts >= 8 ? 'dead' : 'retry', 'last_error' => bms_text_substr($e->getMessage(), 0, 1000), 'id' => (int)$row['id']]);
+            // Only a message Bonumark wrote is kept for Admin to show; the
+            // detail of anything else goes to the error log.
+            $lastError = bms_failure_message($e, 'The delivery stopped because of an error on this site. The server error log has the detail.', 'activitypub-delivery');
+            $update->execute(['status' => $attempts >= 8 ? 'dead' : 'retry', 'last_error' => bms_text_substr($lastError, 0, 1000), 'id' => (int)$row['id']]);
         }
         bms_activitypub_update_publication_event_status($eventId);
     }

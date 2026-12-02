@@ -162,7 +162,10 @@ function bms_activitypub_mark_remote_actor_fetch_failure(string $actorUri, Throw
         return;
     }
     $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = CASE WHEN :http_status = 404 THEN 'unavailable' ELSE lifecycle_state END, last_fetch_status = :stored_status, last_fetch_error = :last_error, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'");
-    $stmt->execute(['http_status' => $status, 'stored_status' => $status > 0 ? $status : null, 'last_error' => bms_text_substr($error->getMessage(), 0, 1000), 'actor_uri' => $actorUri]);
+    // Only a message Bonumark wrote is kept for Admin to show; the detail of
+    // anything else goes to the error log.
+    $lastError = bms_failure_message($error, 'The remote actor could not be fetched because of an error on this site. The server error log has the detail.', 'activitypub-actor-fetch');
+    $stmt->execute(['http_status' => $status, 'stored_status' => $status > 0 ? $status : null, 'last_error' => bms_text_substr($lastError, 0, 1000), 'actor_uri' => $actorUri]);
 }
 
 function bms_activitypub_store_remote_actor(array $actor): array
@@ -931,7 +934,8 @@ function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $tra
             $update->execute([
                 'status' => $permanent ? 'dead' : 'retry',
                 'http_status' => $statusCode > 0 ? $statusCode : null,
-                'last_error' => bms_text_substr($e->getMessage(), 0, 1000),
+                // Only a message Bonumark wrote is kept for Admin to show.
+                'last_error' => bms_text_substr(bms_failure_message($e, 'The follower response could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-follower-response'), 0, 1000),
                 'id' => (int)$row['id'],
             ]);
         }

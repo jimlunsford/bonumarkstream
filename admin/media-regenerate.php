@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('media-regenerate', $e);
 
-        bms_flash('Image optimization failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Image optimization failed. Please try again.');
     }
 }
 

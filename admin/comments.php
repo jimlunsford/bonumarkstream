@@ -93,7 +93,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         }
     } catch (Throwable $e) {
         bms_log_admin_exception('comments', $e);
-        bms_flash('The requested action could not be completed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'The requested action could not be completed. Please try again.');
     }
     bms_redirect($returnUrl);
 }

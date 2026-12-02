@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('theme-delete', $e);
 
-        bms_flash('Theme delete failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Theme delete failed. Please try again.');
         bms_redirect(bms_admin_url('theme-delete.php?slug=' . rawurlencode($slug)));
     }
 }

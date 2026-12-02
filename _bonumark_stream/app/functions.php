@@ -275,18 +275,34 @@ function bms_utc_to_scheduled_input(string $utc): string
     }
 }
 
-function bms_format_scheduled_datetime(string $utc): string
+/**
+ * A stored time, shown in the site's timezone: "Dec 2, 2026 1:30 PM
+ * America/Phoenix". Every Admin screen shows stored times through this.
+ *
+ * The database session is pinned to UTC, so stored times are UTC. A value
+ * stored on the site's clock instead, such as an API token's expiry, passes
+ * that zone as $storedIn. A value that names its own offset keeps it. An
+ * empty or zero time returns ''. A time that cannot be read is returned as
+ * stored, followed by the zone it was stored in.
+ */
+function bms_format_stored_datetime(string $value, ?DateTimeZone $storedIn = null): string
 {
-    $utc = trim($utc);
-    if ($utc === '' || $utc === '0000-00-00 00:00:00') {
+    $value = trim($value);
+    if ($value === '' || str_starts_with($value, '0000-00-00')) {
         return '';
     }
+    $storedIn ??= bms_utc_timezone();
     try {
-        $date = new DateTimeImmutable($utc, bms_utc_timezone());
+        $date = new DateTimeImmutable($value, $storedIn);
         return $date->setTimezone(bms_site_timezone())->format('M j, Y g:i A') . ' ' . bms_site_timezone_name();
     } catch (Throwable $e) {
-        return $utc . ' UTC';
+        return $value . ' ' . $storedIn->getName();
     }
+}
+
+function bms_format_scheduled_datetime(string $utc): string
+{
+    return bms_format_stored_datetime($utc);
 }
 
 function bms_scheduled_status_label(array $page): string
@@ -417,6 +433,24 @@ function bms_public_path(string $path = ''): string
     $configured = trim((string)bms_setting_or_config('public_path', ''));
     $publicRoot = $configured !== '' ? rtrim($configured, '/\\') : dirname(dirname(__DIR__));
     return $publicRoot . ($path ? '/' . ltrim($path, '/') : '');
+}
+
+/**
+ * A file or folder named for the owner by its place inside the site, such
+ * as _bonumark_stream/backups/upgrades/20260101-120000, never by the server
+ * folders around the site. A path outside the site, such as the system
+ * temporary folder, is named by its last part only.
+ */
+function bms_site_path_label(string $path): string
+{
+    $path = rtrim(str_replace('\\', '/', $path), '/');
+    foreach ([dirname(bms_root_path()), bms_public_path()] as $root) {
+        $root = rtrim(str_replace('\\', '/', $root), '/');
+        if ($root !== '' && str_starts_with($path, $root . '/')) {
+            return substr($path, strlen($root) + 1);
+        }
+    }
+    return basename($path);
 }
 
 function bms_content_path(string $path = ''): string
@@ -2242,10 +2276,10 @@ function bms_write_file(string $path, string $contents): void
 {
     $dir = dirname($path);
     if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-        throw new RuntimeException('Could not create directory: ' . $dir);
+        throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '. Check that its parent folder is writable.');
     }
     if (file_put_contents($path, $contents) === false) {
-        throw new RuntimeException('Could not write file: ' . $path);
+        throw new RuntimeException('Could not write ' . bms_site_path_label($path) . '. Check that its folder is writable and the server has free space.');
     }
 }
 
@@ -2530,16 +2564,26 @@ function bms_request_origin_is_same_site_or_absent(): bool
     return hash_equals($expected, rtrim($origin, '/'));
 }
 
+/**
+ * Log an exception without secrets. Admin screens show the owner a short
+ * reason, so the detail that explains a failure (a server path, a database
+ * error, a transport error) is kept here: each earlier exception it was
+ * thrown from is logged after it, with its class.
+ */
 function bms_log_sanitized_exception(string $context, Throwable $e): void
 {
     $context = preg_replace('/[^a-z0-9._-]+/i', '-', trim($context)) ?: 'application';
-    $message = str_replace(["\r", "\n"], ' ', trim($e->getMessage()));
-    $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
-    $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
-    if (strlen($message) > 900) {
-        $message = substr($message, 0, 900) . '…';
+    $parts = [];
+    for ($current = $e, $depth = 0; $current !== null && $depth < 5; $current = $current->getPrevious(), $depth++) {
+        $message = str_replace(["\r", "\n"], ' ', trim($current->getMessage()));
+        $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
+        $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
+        if (strlen($message) > 900) {
+            $message = substr($message, 0, 900) . '…';
+        }
+        $parts[] = $depth === 0 ? $message : 'Caused by ' . get_class($current) . ': ' . $message;
     }
-    error_log('Bonumark Stream admin error [' . $context . ']: ' . $message);
+    error_log('Bonumark Stream admin error [' . $context . ']: ' . implode(' | ', $parts));
 }
 
 function bms_log_admin_exception(string $context, Throwable $e): void
@@ -2548,21 +2592,52 @@ function bms_log_admin_exception(string $context, Throwable $e): void
 }
 
 /**
- * The message an Admin screen shows for an action that failed. Bonumark
- * throws a RuntimeException, or one of its own subclasses, with a message
- * written for the owner, such as why a package or an image was refused, and
- * that message is shown. A database error (PDOException, itself a
- * RuntimeException), an error PHP raises, and anything else can carry
- * internal detail, so the screen's general $fallback is shown instead. The
- * error log keeps the detail either way.
+ * The message of a failure that Bonumark wrote for people to read, or ''.
+ *
+ * Bonumark throws a RuntimeException or an InvalidArgumentException, or one
+ * of its own subclasses of either, with a message written for the owner or a
+ * Remote API client, such as why a package, an image or a field was refused.
+ * A database error (PDOException, itself a RuntimeException), another
+ * subclass PHP or a library raises, an error PHP raises, and anything else
+ * can carry internal detail, so its message is never shown or stored for
+ * people: Admin screens, Remote API answers, ActivityPub records, System
+ * Check and import results show a general message instead, and the error
+ * log keeps the detail.
+ */
+function bms_bonumark_exception_message(Throwable $e): string
+{
+    $class = get_class($e);
+    $bonumarkClass = stripos($class, 'bms') === 0;
+    $ownMessage = ($e instanceof RuntimeException && !$e instanceof PDOException && ($class === RuntimeException::class || $bonumarkClass))
+        || ($e instanceof InvalidArgumentException && ($class === InvalidArgumentException::class || $bonumarkClass));
+    return $ownMessage ? trim($e->getMessage()) : '';
+}
+
+/**
+ * The message an Admin screen shows for an action that failed: Bonumark's
+ * own (bms_bonumark_exception_message()), or the screen's general $fallback.
+ * The Admin catch that calls it logs the failure.
  */
 function bms_admin_exception_message(Throwable $e, string $fallback): string
 {
-    $class = get_class($e);
-    $ownMessage = $e instanceof RuntimeException && !$e instanceof PDOException
-        && ($class === RuntimeException::class || stripos($class, 'bms') === 0);
-    $message = $ownMessage ? trim($e->getMessage()) : '';
+    $message = bms_bonumark_exception_message($e);
     return $message !== '' ? $message : $fallback;
+}
+
+/**
+ * The message a record or a result keeps for a failure outside an Admin
+ * screen's own catch, such as an ActivityPub delivery or an import result:
+ * Bonumark's own message, or $fallback. A failure that gets $fallback is
+ * logged in full under $logContext, so its detail is not lost.
+ */
+function bms_failure_message(Throwable $e, string $fallback, string $logContext): string
+{
+    $message = bms_bonumark_exception_message($e);
+    if ($message !== '') {
+        return $message;
+    }
+    bms_log_sanitized_exception($logContext, $e);
+    return $fallback;
 }
 
 /** Flash bms_admin_exception_message() for a failed Admin action. */
@@ -2893,6 +2968,52 @@ function bms_probe_private_folder_exposure(?string $baseUrl = null): array
     );
 }
 
+/**
+ * A database failure described for System Check: the SQLSTATE code, the
+ * server's error number and a plain reason, as in "SQLSTATE[HY000] [1045]
+ * The database did not accept the user name and password in
+ * _bonumark_stream/config.php." The driver's own text is left out, because
+ * it can name the database user, the host, the database and its tables; the
+ * error log keeps it. A message Bonumark wrote is returned as it is.
+ */
+function bms_database_error_summary(Throwable $e): string
+{
+    $own = bms_bonumark_exception_message($e);
+    if ($own !== '') {
+        return $own;
+    }
+    bms_log_sanitized_exception('system-check', $e);
+    if (!$e instanceof PDOException) {
+        return 'An error on this site stopped the check. The server error log has the detail.';
+    }
+    // The SQLSTATE code and the error number come from errorInfo, or from
+    // the message when PDO left errorInfo empty. Nothing else is read.
+    $info = is_array($e->errorInfo) ? $e->errorInfo : [];
+    $state = preg_match('/^[0-9A-Z]{5}$/', (string)($info[0] ?? '')) === 1 ? (string)$info[0] : '';
+    $number = (int)($info[1] ?? 0);
+    $text = $e->getMessage();
+    if ($state === '' && preg_match('/SQLSTATE\[([0-9A-Z]{5})\]/', $text, $match) === 1) {
+        $state = $match[1];
+    }
+    if ($number === 0 && preg_match('/SQLSTATE\[[0-9A-Z]{5}\](?: \[(\d+)\]|:[^:]*: (\d+) )/', $text, $match) === 1) {
+        $number = (int)(($match[1] ?? '') !== '' ? $match[1] : ($match[2] ?? 0));
+    }
+    $reason = match ($number) {
+        1045 => 'The database did not accept the user name and password in _bonumark_stream/config.php.',
+        1044 => 'The database user may not use the database named in _bonumark_stream/config.php.',
+        1049 => 'The database named in _bonumark_stream/config.php does not exist.',
+        2002, 2003 => 'The database server did not answer at the host in _bonumark_stream/config.php.',
+        2005 => 'The database host in _bonumark_stream/config.php could not be found.',
+        2006, 2013 => 'The connection to the database server was lost.',
+        1040 => 'The database server has too many connections.',
+        1142, 1143 => 'The database user lacks a permission this check needs.',
+        1146 => 'A table is missing. Run the database upgrade, or restore the database from a backup.',
+        1054 => 'A column is missing. Run the database upgrade.',
+        default => 'The database reported an error. The server error log has the detail.',
+    };
+    return ($state !== '' ? 'SQLSTATE[' . $state . ']' . ($number > 0 ? ' [' . $number . ']' : '') . ' ' : '') . $reason;
+}
+
 function bms_security_status(): array
 {
     $items = [];
@@ -2929,7 +3050,7 @@ function bms_security_status(): array
             }
         } catch (Throwable $e) {
             $dbStatus = 'fail';
-            $dbMessage = 'Database connection failed: ' . $e->getMessage();
+            $dbMessage = 'Database connection failed: ' . bms_database_error_summary($e);
         }
     }
     $items[] = ['label' => 'Database connection', 'status' => $dbStatus, 'message' => $dbMessage];
@@ -2946,7 +3067,7 @@ function bms_security_status(): array
             }
         } catch (Throwable $e) {
             $databaseCompatibilityStatus = 'warn';
-            $databaseCompatibilityMessage = 'Database server version could not be determined: ' . $e->getMessage();
+            $databaseCompatibilityMessage = 'Database server version could not be determined: ' . bms_database_error_summary($e);
         }
     }
     $items[] = [
@@ -2975,7 +3096,7 @@ function bms_security_status(): array
             }
         } catch (Throwable $e) {
             $migrationStatus = 'warn';
-            $migrationMessage = 'Database migration state could not be verified: ' . $e->getMessage();
+            $migrationMessage = 'Database migration state could not be verified: ' . bms_database_error_summary($e);
         }
     }
     $items[] = [
@@ -3001,7 +3122,7 @@ function bms_security_status(): array
                 ];
             }
         } catch (Throwable $e) {
-            $items[] = ['label' => 'Account email addresses', 'status' => 'warn', 'message' => 'Account email addresses could not be checked: ' . $e->getMessage()];
+            $items[] = ['label' => 'Account email addresses', 'status' => 'warn', 'message' => 'Account email addresses could not be checked: ' . bms_database_error_summary($e)];
         }
     }
 

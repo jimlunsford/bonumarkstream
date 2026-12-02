@@ -44,10 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('user.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('user', $e);
-        // Validation messages tell the owner what to fix. Database and
-        // internal errors stay generic.
-        $reason = ($e instanceof RuntimeException && !$e instanceof PDOException) ? trim($e->getMessage()) : '';
-        bms_flash($reason !== '' ? $reason : 'The requested action could not be completed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'The requested action could not be completed. Please try again.');
         bms_redirect(bms_admin_url('user.php'));
     }
 }

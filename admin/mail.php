@@ -51,6 +51,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('mail.php'));
         }
         try {
+            // The password is encrypted before anything is written, so a
+            // password that cannot be stored leaves every setting as it was.
+            // Stored encrypted; see bms_mail_encrypt_secret().
+            $storedPassword = !$clearPassword && $smtpPassword !== '' ? bms_mail_encrypt_secret($smtpPassword) : '';
             bms_set_setting('mail_transport', $transport);
             bms_set_setting('mail_from_name', $fromName);
             bms_set_setting('mail_from_email', $fromEmail);
@@ -61,15 +65,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_set_setting('mail_smtp_username', $smtpUsername);
             if ($clearPassword) {
                 bms_set_setting('mail_smtp_password', '');
-            } elseif ($smtpPassword !== '') {
-                // Stored encrypted; see bms_mail_encrypt_secret().
-                bms_set_setting('mail_smtp_password', bms_mail_encrypt_secret($smtpPassword));
+            } elseif ($storedPassword !== '') {
+                bms_set_setting('mail_smtp_password', $storedPassword);
             }
             bms_flash('Mail settings saved.', 'success');
             bms_redirect(bms_admin_url('mail.php'));
         } catch (Throwable $e) {
             bms_log_admin_exception('mail', $e);
-            bms_flash('Could not save mail settings. Please try again.', 'error');
+            bms_admin_flash_exception($e, 'Could not save mail settings. Please try again.');
             bms_redirect(bms_admin_url('mail.php'));
         }
     }
@@ -101,7 +104,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } catch (Throwable $ignore) {
             }
             bms_log_admin_exception('mail', $e);
-            bms_flash('Test email failed. Please try again.', 'error');
+            $reason = bms_admin_exception_message($e, '');
+            bms_flash('Test email failed. ' . ($reason !== '' ? $reason : 'Please try again.'), 'error');
             bms_redirect(bms_admin_url('mail.php'));
         }
     }
@@ -206,7 +210,7 @@ bms_admin_header('Mail Settings', [
   <div class="settings-record-header settings-mail-record"><span>When</span><span>Recipient</span><span>Transport</span><span>Status</span><span>Details</span></div>
   <div class="settings-record-list"><?php foreach ($recentTests as $test): ?>
     <article class="settings-mail-record">
-      <div class="settings-record-cell"><span class="settings-mobile-label">When</span><?= htmlspecialchars((string)($test['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
+      <div class="settings-record-cell"><span class="settings-mobile-label">When</span><?= htmlspecialchars(bms_format_stored_datetime((string)($test['created_at'] ?? '')), ENT_QUOTES, 'UTF-8') ?></div>
       <div class="settings-record-cell"><span class="settings-mobile-label">Recipient</span><?= htmlspecialchars((string)($test['recipient_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
       <div class="settings-record-cell"><span class="settings-mobile-label">Transport</span><?= htmlspecialchars(bms_mail_transport_label((string)($test['transport'] ?? 'disabled')), ENT_QUOTES, 'UTF-8') ?></div>
       <div class="settings-record-cell"><span class="settings-mobile-label">Status</span><span class="static-pill <?= (string)($test['status'] ?? '') === 'sent' ? 'generated' : 'warning' ?>"><?= htmlspecialchars(strtoupper((string)($test['status'] ?? 'unknown')), ENT_QUOTES, 'UTF-8') ?></span></div>

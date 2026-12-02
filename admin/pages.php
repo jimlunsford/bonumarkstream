@@ -161,7 +161,7 @@ bms_admin_header('Pages', [
               ? bms_admin_url('page-edit.php?type=' . ($itemStatus === 'published' ? 'published' : 'draft') . '&file=' . rawurlencode($file))
               : '';
           $displayDate = $itemStatus === 'trash'
-              ? trim((string)($item['deleted_at'] ?? ''))
+              ? bms_format_stored_datetime((string)($item['deleted_at'] ?? ''))
               : trim((string)($item['date'] ?? ''));
           $statusLabel = $itemStatus === 'trash' ? 'Trash' : bms_pages_admin_status_label($itemStatus, $item);
         ?>

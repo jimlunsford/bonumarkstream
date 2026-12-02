@@ -11,9 +11,9 @@ class BMS_Api_Exception extends RuntimeException
     public int $statusCode;
     public string $apiCode;
 
-    public function __construct(string $message, int $statusCode = 400, string $apiCode = 'api_error')
+    public function __construct(string $message, int $statusCode = 400, string $apiCode = 'api_error', ?Throwable $previous = null)
     {
-        parent::__construct($message, $statusCode);
+        parent::__construct($message, $statusCode, $previous);
         $this->statusCode = $statusCode;
         $this->apiCode = $apiCode;
     }
@@ -22,6 +22,18 @@ class BMS_Api_Exception extends RuntimeException
 function bms_api_enabled(): bool
 {
     return (string)bms_setting_or_config('remote_posting_enabled', '0') === '1';
+}
+
+/**
+ * A refused request: a 422 with Bonumark's own reason, under the rule Admin
+ * uses (bms_bonumark_exception_message()). A failure whose message Bonumark
+ * did not write for people, such as a database error, is returned as it is,
+ * so the client gets the API's general 500 and the error log its detail.
+ */
+function bms_api_refused(Throwable $e, string $apiCode): Throwable
+{
+    $reason = bms_bonumark_exception_message($e);
+    return $reason !== '' ? new BMS_Api_Exception($reason, 422, $apiCode, $e) : $e;
 }
 
 function bms_api_rate_limit_per_minute(): int
@@ -252,11 +264,20 @@ function bms_api_json_response(array $payload, int $status = 200): never
     exit;
 }
 
+/**
+ * The answer to a failed API request. A BMS_Api_Exception carries a message
+ * Bonumark wrote for the client. Anything else, such as a database error,
+ * gets the general 500. The error log keeps the detail of every general 500
+ * and the cause of every other 5xx.
+ */
 function bms_api_error_response(Throwable $e): never
 {
     $status = $e instanceof BMS_Api_Exception ? $e->statusCode : 500;
     $code = $e instanceof BMS_Api_Exception ? $e->apiCode : 'server_error';
-    $message = $e instanceof BMS_Api_Exception ? $e->getMessage() : ($status >= 500 ? 'The API request could not be completed.' : $e->getMessage());
+    $message = $e instanceof BMS_Api_Exception ? $e->getMessage() : 'The API request could not be completed.';
+    if (!$e instanceof BMS_Api_Exception || $status >= 500) {
+        bms_log_sanitized_exception('api', $e);
+    }
     bms_api_json_response([
         'ok' => false,
         'error' => [
@@ -570,7 +591,7 @@ function bms_api_idempotency_begin(int $tokenId, string $key, string $requestHas
     } catch (BMS_Api_Exception $e) {
         throw $e;
     } catch (Throwable $e) {
-        throw new BMS_Api_Exception('Could not process the idempotency key.', 500, 'idempotency_failed');
+        throw new BMS_Api_Exception('Could not process the idempotency key.', 500, 'idempotency_failed', $e);
     }
 }
 
@@ -680,7 +701,7 @@ function bms_api_alt_text(array $payload, array $keys): string
     try {
         return bms_media_validate_alt_text(bms_api_string_field($payload, $keys, 0));
     } catch (InvalidArgumentException $e) {
-        throw new BMS_Api_Exception($e->getMessage(), 422, 'alt_text_invalid');
+        throw bms_api_refused($e, 'alt_text_invalid');
     }
 }
 
@@ -825,8 +846,8 @@ function bms_api_create_remote_media(array $payload, array $token, array $file):
             'image_only' => true,
             'uploaded_by' => $uploadedBy,
         ]);
-    } catch (RuntimeException $e) {
-        throw new BMS_Api_Exception($e->getMessage(), 422, 'media_upload_invalid');
+    } catch (RuntimeException|InvalidArgumentException $e) {
+        throw bms_api_refused($e, 'media_upload_invalid');
     }
     return bms_api_media_response($media);
 }
@@ -868,8 +889,8 @@ function bms_api_import_remote_media(array $payload, array $token): array
         return $media;
     } catch (BMS_Api_Exception $e) {
         throw $e;
-    } catch (RuntimeException $e) {
-        throw new BMS_Api_Exception($e->getMessage(), 422, 'media_import_failed');
+    } catch (RuntimeException|InvalidArgumentException $e) {
+        throw bms_api_refused($e, 'media_import_failed');
     } finally {
         if (is_array($download) && !empty($download['path']) && is_file((string)$download['path'])) {
             @unlink((string)$download['path']);
@@ -1480,7 +1501,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         try {
             $scheduledAtUtc = (string)bms_scheduled_input_to_utc(bms_api_string_field($payload, ['scheduled_at', 'publish_at'], 32));
         } catch (RuntimeException $e) {
-            throw new BMS_Api_Exception($e->getMessage(), 422, 'invalid_scheduled_at');
+            throw bms_api_refused($e, 'invalid_scheduled_at');
         }
         if ($scheduledAtUtc === '') {
             throw new BMS_Api_Exception('scheduled_at is required when status is scheduled.', 422, 'scheduled_at_required');

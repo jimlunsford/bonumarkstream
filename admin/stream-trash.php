@@ -83,5 +83,5 @@ try {
     ], 200, $returnTo);
 } catch (Throwable $e) {
     bms_log_admin_exception('stream-trash', $e);
-    bms_stream_trash_finish(['ok' => false, 'message' => 'Post could not be moved to Trash. Please try again.'], 500, $returnTo);
+    bms_stream_trash_finish(['ok' => false, 'message' => bms_admin_exception_message($e, 'Post could not be moved to Trash. Please try again.')], 500, $returnTo);
 }

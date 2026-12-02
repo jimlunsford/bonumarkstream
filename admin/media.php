@@ -120,7 +120,7 @@ bms_admin_header('Media');
             $privacyLabel = (string)($privacy['label'] ?? 'Not checked');
             $privacyClass = preg_replace('/[^a-z0-9_-]+/i', '', (string)($privacy['class'] ?? 'draft')) ?: 'draft';
             $privacyNote = (string)($privacy['note'] ?? 'Privacy status unavailable.');
-            $trashedAt = $status === 'trash' ? trim((string)($media['trashed_at'] ?? '')) : '';
+            $trashedAt = $status === 'trash' ? bms_format_stored_datetime((string)($media['trashed_at'] ?? '')) : '';
           ?>
           <article
             class="media-library-card<?= $status === 'trash' ? ' media-library-card-trashed' : '' ?>"

@@ -27,6 +27,6 @@ try {
 } catch (Throwable $e) {
     bms_log_admin_exception('restore-revision', $e);
 
-    bms_flash('Revision restore failed. Please try again.', 'error');
+    bms_admin_flash_exception($e, 'Revision restore failed. Please try again.');
     bms_redirect(bms_admin_url('revisions.php'));
 }

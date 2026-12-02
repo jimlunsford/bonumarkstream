@@ -197,7 +197,7 @@ try {
     }
     bms_log_admin_exception('quick-post', $e);
 
-    $message = ($e instanceof InvalidArgumentException || ($e instanceof RuntimeException && !$e instanceof PDOException)) ? trim($e->getMessage()) : '';
+    $message = bms_admin_exception_message($e, '');
     if (!$safeToRetry && $requestStarted) {
         $message = 'The save result could not be confirmed. Check your Stream and Drafts before starting another post. Your text is preserved.';
     }

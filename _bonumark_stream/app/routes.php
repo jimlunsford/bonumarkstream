@@ -17,13 +17,22 @@ function bms_run_public_scheduled_posts_check(string $context): void
     }
 }
 
+/**
+ * The notice a visitor sees when a public action fails. Only a message
+ * Bonumark wrote is shown, under the rule Admin uses
+ * (bms_bonumark_exception_message()), and only when it matches none of the
+ * patterns of internal detail below. Anything else gets the general notice;
+ * the error log keeps the detail.
+ */
 function bms_public_safe_exception_notice(Throwable $e, string $fallback = 'The request could not be completed. Try again or contact the site admin.'): string
 {
-    $message = trim((string)$e->getMessage());
+    $message = bms_bonumark_exception_message($e);
     if ($message === '') {
+        bms_log_sanitized_exception('public-route', $e);
         return $fallback;
     }
 
+    // A second check: a message Bonumark wrote that names internal detail.
     $unsafePatterns = [
         '/SQLSTATE\[/i',
         '/PDO/i',

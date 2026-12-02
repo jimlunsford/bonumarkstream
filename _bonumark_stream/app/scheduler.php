@@ -187,11 +187,7 @@ function bms_scheduled_tasks_format_timestamp(int $timestamp): string
     if ($timestamp < 1) {
         return 'Not recorded yet';
     }
-    try {
-        return (new DateTimeImmutable('@' . $timestamp))->setTimezone(bms_site_timezone())->format('M j, Y, g:i A T');
-    } catch (Throwable $e) {
-        return gmdate('M j, Y, g:i A \\U\\T\\C', $timestamp);
-    }
+    return bms_format_stored_datetime(gmdate('Y-m-d H:i:s', $timestamp));
 }
 
 function bms_scheduled_tasks_cron_expression(int $minutes): string

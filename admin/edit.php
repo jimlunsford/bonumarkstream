@@ -48,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Throwable $e) {
             bms_log_admin_exception('edit', $e);
 
-            bms_flash('Scheduling failed. Please try again.', 'error');
+            bms_admin_flash_exception($e, 'Scheduling failed. Please try again.');
             bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
         }
     }
@@ -131,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('edit', $e);
 
-        bms_flash('Save failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Save failed. Please try again.');
         bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
     }
 }

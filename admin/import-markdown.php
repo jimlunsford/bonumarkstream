@@ -28,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('import-markdown.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('import-markdown', $e);
-        $error = 'Markdown import could not be completed. Please try again.';
+        $error = bms_admin_exception_message($e, 'Markdown import could not be completed. Please try again.');
         bms_flash($error, 'error');
     }
 }

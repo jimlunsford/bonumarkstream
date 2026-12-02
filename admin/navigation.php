@@ -144,7 +144,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('navigation', $e);
 
-        bms_flash('Could not update navigation. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Could not update navigation. Please try again.');
     }
 }
 

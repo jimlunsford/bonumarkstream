@@ -13,6 +13,6 @@ try {
 } catch (Throwable $e) {
     bms_log_admin_exception('unpublish', $e);
 
-    bms_flash('Move to drafts failed. Please try again.', 'error');
+    bms_admin_flash_exception($e, 'Move to drafts failed. Please try again.');
     bms_redirect(bms_admin_url('content.php?status=published'));
 }

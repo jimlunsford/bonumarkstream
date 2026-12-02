@@ -19,8 +19,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $place = bms_place_save($_POST, $id);
         bms_flash($id > 0 ? 'Place updated.' : 'Place saved.', 'success');
         bms_redirect(bms_admin_url('place-edit.php?id=' . (int)$place['id']));
-    } catch (InvalidArgumentException $e) {
-        bms_flash('The place name and coordinates are required and must be valid.', 'error');
+    } catch (Throwable $e) {
+        bms_log_admin_exception('place-edit', $e);
+        bms_admin_flash_exception($e, 'The place could not be saved. Please try again.');
+        // The form keeps what the owner entered.
         $place = [
             'id' => $id,
             'name' => (string)($_POST['name'] ?? ''),
@@ -33,9 +35,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             'longitude' => (string)($_POST['longitude'] ?? ''),
             'default_display_mode' => bms_place_normalize_display_mode((string)($_POST['default_display_mode'] ?? 'exact')),
         ];
-    } catch (Throwable $e) {
-        bms_log_admin_exception('place-edit', $e);
-        bms_flash('The place could not be saved. Please try again.', 'error');
     }
 }
 

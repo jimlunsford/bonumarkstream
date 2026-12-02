@@ -465,7 +465,7 @@ function bms_mail_send_php_mail(array $message): array
     $sent = mail($to, $subject, $body, $headers);
 
     if (!$sent) {
-        throw new RuntimeException('PHP mail() returned false.');
+        throw new RuntimeException('PHP Mail could not send the message. Ask your host whether PHP mail is enabled, or choose SMTP.');
     }
 
     return [
@@ -500,7 +500,7 @@ function bms_mail_send_sendmail(array $settings, array $message): array
     }
 
     if (!is_file($path) || !is_executable($path)) {
-        throw new RuntimeException('Sendmail path is not executable: ' . $path);
+        throw new RuntimeException('The sendmail program set as mail_sendmail_path in config.php is missing or cannot be run.');
     }
 
     $recipients = array_merge($message['to'] ?? [], $message['cc'] ?? [], $message['bcc'] ?? []);
@@ -542,7 +542,10 @@ function bms_mail_send_sendmail(array $settings, array $message): array
     $exitCode = proc_close($process);
 
     if ($exitCode !== 0) {
-        throw new RuntimeException('Sendmail failed with exit code ' . $exitCode . '. ' . trim((string)$stderr));
+        // Sendmail's own output can name server files and accounts, so it
+        // goes to the error log with this failure, not to the owner.
+        $stderr = trim((string)$stderr);
+        throw new RuntimeException('Sendmail failed with exit code ' . $exitCode . '.', 0, $stderr !== '' ? new RuntimeException('Sendmail output: ' . $stderr) : null);
     }
 
     return [
@@ -631,7 +634,8 @@ function bms_mail_send_smtp(array $settings, array $message): array
     $socket = @stream_socket_client($remote, $errno, $errstr, 20, STREAM_CLIENT_CONNECT);
 
     if (!$socket) {
-        throw new RuntimeException('Could not connect to SMTP server: ' . $errstr);
+        $reason = trim(preg_replace('/^php_network_getaddresses:\s*/i', '', (string)$errstr) ?? '');
+        throw new RuntimeException('Could not connect to SMTP server' . ($reason !== '' ? ': ' . $reason : '.'));
     }
 
     stream_set_timeout($socket, 20);

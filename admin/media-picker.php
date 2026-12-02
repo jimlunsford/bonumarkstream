@@ -55,5 +55,5 @@ try {
     bms_media_picker_json(['ok' => false, 'message' => 'Method not allowed.'], 405);
 } catch (Throwable $e) {
     bms_log_admin_exception('media-picker', $e);
-    bms_media_picker_json(['ok' => false, 'message' => 'Could not process the media request. Please try again.'], 400);
+    bms_media_picker_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Could not process the media request. Please try again.')], 400);
 }

@@ -66,7 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('page-edit.php?type=draft&file=' . urlencode($newFilename)));
     } catch (Throwable $e) {
         bms_log_admin_exception('page-edit', $e);
-        bms_flash('Save failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Save failed. Please try again.');
         bms_redirect(bms_admin_url('page-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
     }
 }

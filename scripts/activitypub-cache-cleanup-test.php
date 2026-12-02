@@ -687,7 +687,7 @@ try {
     $response = bms_cache_test_request($base, '/admin/activitypub.php', $owner, ['csrf_token' => $csrf, 'activitypub_action' => 'cleanup_remote_cache']);
     bms_cache_test_expect($response['status'] === 302 && str_ends_with($response['location'], '/admin/activitypub.php'), 'Successful cleanup redirects to ActivityPub');
     $html = bms_cache_test_request($base, '/admin/activitypub.php', $owner)['body'];
-    bms_cache_test_expect(str_contains($html, 'Remote cache cleanup cleared ' . $expectedBlocked . ' blocked object(s) and removed 1 expired, unreferenced object(s).') && !str_contains($html, 'could not be completed'), 'Successful POST reports exact actual operation counts');
+    bms_cache_test_expect(str_contains($html, 'Remote cache cleanup cleared ' . $expectedBlocked . ' blocked object(s) and removed 1 expired, unreferenced object(s).') && !str_contains($html, 'class="flash notice error"'), 'Successful POST reports exact actual operation counts');
     bms_cache_test_expect(count($rows('activitypub_remote_objects')) === count($beforeHttpSuccess) - 1 && $object($httpExpired) === null && $object($httpBlocked)['lifecycle_state'] === 'blocked', 'Successful HTTP retry clears content and deletes the one eligible object');
     bms_cache_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}activitypub_deliveries`")->fetchColumn() === 0, 'All cleanup tests create no federation deliveries');
     bms_cache_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Cleanup introduces no schema migration');

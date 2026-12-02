@@ -8,11 +8,7 @@ function bms_comments_admin_date(string $value): string
         return 'Unknown';
     }
 
-    try {
-        return (new DateTimeImmutable($value, bms_utc_timezone()))->setTimezone(bms_site_timezone())->format('M j, Y g:i A');
-    } catch (Throwable $e) {
-        return $value;
-    }
+    return bms_format_stored_datetime($value);
 }
 
 function bms_comments_admin_status_class(string $status): string

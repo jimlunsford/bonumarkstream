@@ -33,7 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('settings.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('settings', $e);
-        bms_flash('Could not save settings. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Could not save settings. Please try again.');
     }
 }
 

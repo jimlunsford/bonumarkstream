@@ -58,7 +58,7 @@ bms_admin_header('Compare Revision', [
     ['label' => 'Revisions', 'href' => bms_admin_url('revisions.php?slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
 ]);
 ?>
-<section class="panel page-intro-panel"><p class="eyebrow">Revision comparison</p><h2><?= htmlspecialchars((string)($revision['title'] ?: $revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars((string)$revision['created_at'], ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>
+<section class="panel page-intro-panel"><p class="eyebrow">Revision comparison</p><h2><?= htmlspecialchars((string)($revision['title'] ?: $revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>
 <section class="panel revision-diff-panel">
   <?php if ($revisionSource === '' || $currentSource === ''): ?><p class="notice warning">One side of the comparison is missing. The available content is shown below.</p><?php endif; ?>
   <pre class="diff-view"><?php foreach ($diff as [$type, $line]): ?><span class="diff-line <?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>"><?= $type === 'added' ? '+ ' : ($type === 'removed' ? '- ' : '  ') ?><?= htmlspecialchars($line, ENT_QUOTES, 'UTF-8') ?></span>
