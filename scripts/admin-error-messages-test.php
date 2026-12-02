@@ -82,7 +82,6 @@ function bms_error_messages_test_catches(string $source): array
 // so a changed or added catch is checked again.
 $listed = [
     ['admin/_activitypub-ui.php', 'return bms_ap_admin_h($value);', 1, 'A stored time that cannot be read is shown as stored.'],
-    ['admin/_comments-ui.php', 'return $value;', 1, 'A stored time that cannot be read is shown as stored.'],
     ['admin/_system-ui.php', 'return null;', 1, 'System Check shows its results as unavailable, never as an all-clear.'],
     ['admin/tools.php', '$taskStatus = [];', 1, 'Tools shows the scheduled task status as not yet checked.'],
     ['admin/export.php', '$staticRendererReady = false;', 1, 'Export reports the renderer as unavailable with its own message.'],

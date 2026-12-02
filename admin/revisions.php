@@ -30,7 +30,7 @@ bms_admin_header($title, [
     <div class="section-header-row">
       <div>
         <h2>Revision Content</h2>
-        <p class="meta"><?= htmlspecialchars((string)$viewRevision['created_at'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars((string)($viewRevision['status'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
+        <p class="meta"><?= htmlspecialchars(bms_format_stored_datetime((string)$viewRevision['created_at']), ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars((string)($viewRevision['status'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
       </div>
       <form method="post" action="<?= htmlspecialchars(bms_admin_url('restore-revision.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
@@ -95,7 +95,7 @@ bms_admin_header($title, [
           </td>
           <td><span class="status-pill <?= htmlspecialchars((string)($revision['status'] ?? 'draft'), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(ucfirst((string)($revision['status'] ?? 'draft')), ENT_QUOTES, 'UTF-8') ?></span></td>
           <td><?= htmlspecialchars((string)($revision['author_name'] ?? 'Unknown'), ENT_QUOTES, 'UTF-8') ?></td>
-          <td><?= htmlspecialchars((string)$revision['created_at'], ENT_QUOTES, 'UTF-8') ?></td>
+          <td><?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?></td>
           <td><?= $exists ? '<span class="static-pill generated">Available</span>' : '<span class="static-pill warning">Unavailable</span>' ?></td>
         </tr>
       <?php endforeach; ?>

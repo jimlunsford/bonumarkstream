@@ -20,7 +20,7 @@ function bms_ap_admin_time(string $value): string {
     if (trim($value)==='') { return ''; }
     try { $date=new DateTimeImmutable($value,new DateTimeZone('UTC')); }
     catch (Throwable $e) { return bms_ap_admin_h($value); }
-    return '<time datetime="'.bms_ap_admin_h($date->format(DATE_ATOM)).'">'.bms_ap_admin_h($date->format('M j, Y, g:i A T')).'</time>';
+    return '<time datetime="'.bms_ap_admin_h($date->format(DATE_ATOM)).'">'.bms_ap_admin_h(bms_format_stored_datetime($value)).'</time>';
 }
 function bms_ap_admin_attention(array $checks, array $queueSummary, array $queueIssues): array {
     $failures=array_values(array_filter($checks, static fn(array $c): bool => ($c['status']??'')!=='pass'));

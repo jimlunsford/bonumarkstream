@@ -279,7 +279,7 @@ bms_admin_header('Content');
           $hasMedia = trim((string)($item['featured_media'] ?? $item['front_matter']['featured_media'] ?? '')) !== '';
           $isPinned = function_exists('bms_is_pinned_stream_post') && bms_is_pinned_stream_post($item);
           $displayDate = $itemStatus === 'trash'
-              ? trim((string)($item['deleted_at'] ?? ''))
+              ? bms_format_stored_datetime((string)($item['deleted_at'] ?? ''))
               : bms_stream_display_date($item);
           $editUrl = $itemStatus === 'trash' ? '' : bms_admin_url('edit.php?type=' . urlencode($itemType) . '&file=' . urlencode($file));
         ?>

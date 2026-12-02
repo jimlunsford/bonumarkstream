@@ -210,7 +210,7 @@ bms_admin_header('Mail Settings', [
   <div class="settings-record-header settings-mail-record"><span>When</span><span>Recipient</span><span>Transport</span><span>Status</span><span>Details</span></div>
   <div class="settings-record-list"><?php foreach ($recentTests as $test): ?>
     <article class="settings-mail-record">
-      <div class="settings-record-cell"><span class="settings-mobile-label">When</span><?= htmlspecialchars((string)($test['created_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
+      <div class="settings-record-cell"><span class="settings-mobile-label">When</span><?= htmlspecialchars(bms_format_stored_datetime((string)($test['created_at'] ?? '')), ENT_QUOTES, 'UTF-8') ?></div>
       <div class="settings-record-cell"><span class="settings-mobile-label">Recipient</span><?= htmlspecialchars((string)($test['recipient_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
       <div class="settings-record-cell"><span class="settings-mobile-label">Transport</span><?= htmlspecialchars(bms_mail_transport_label((string)($test['transport'] ?? 'disabled')), ENT_QUOTES, 'UTF-8') ?></div>
       <div class="settings-record-cell"><span class="settings-mobile-label">Status</span><span class="static-pill <?= (string)($test['status'] ?? '') === 'sent' ? 'generated' : 'warning' ?>"><?= htmlspecialchars(strtoupper((string)($test['status'] ?? 'unknown')), ENT_QUOTES, 'UTF-8') ?></span></div>

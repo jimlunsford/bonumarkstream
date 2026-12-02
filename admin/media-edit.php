@@ -106,7 +106,7 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
           <div><span>Optimized variants</span><strong><?= htmlspecialchars($variantSummary, ENT_QUOTES, 'UTF-8') ?></strong></div>
         <?php endif; ?>
         <?php if ($isTrashed): ?>
-          <div><span>Trashed</span><strong><?= htmlspecialchars((string)($media['trashed_at'] ?? ''), ENT_QUOTES, 'UTF-8') ?></strong></div>
+          <div><span>Trashed</span><strong><?= htmlspecialchars(bms_format_stored_datetime((string)($media['trashed_at'] ?? '')), ENT_QUOTES, 'UTF-8') ?></strong></div>
         <?php endif; ?>
       </div>
     </div>
@@ -124,7 +124,7 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
           <div><span>Public filename</span><strong><?= htmlspecialchars((string)($media['filename'] ?? ''), ENT_QUOTES, 'UTF-8') ?></strong></div>
           <div><span>Original filename</span><strong><?= htmlspecialchars((string)($media['original_filename'] ?? ''), ENT_QUOTES, 'UTF-8') ?></strong></div>
           <div><span>Privacy mode</span><strong><?= htmlspecialchars(bms_media_privacy_mode() === 'strict' ? 'Strict privacy' : 'Best effort', ENT_QUOTES, 'UTF-8') ?></strong></div>
-          <div><span>Checked</span><strong><?= htmlspecialchars((string)($privacy['checked_at'] ?: 'Not recorded'), ENT_QUOTES, 'UTF-8') ?></strong></div>
+          <div><span>Checked</span><strong><?= htmlspecialchars(bms_format_stored_datetime((string)($privacy['checked_at'] ?? '')) ?: 'Not recorded', ENT_QUOTES, 'UTF-8') ?></strong></div>
         </div>
         <?php if (($privacy['status'] ?? '') === 'unconfirmed'): ?>
           <div class="notice warning media-privacy-notice"><p>Metadata warning: this image may still contain camera, device, date, editing, or location metadata. The public filename was randomized.</p></div>

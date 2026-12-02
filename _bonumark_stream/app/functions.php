@@ -275,18 +275,34 @@ function bms_utc_to_scheduled_input(string $utc): string
     }
 }
 
-function bms_format_scheduled_datetime(string $utc): string
+/**
+ * A stored time, shown in the site's timezone: "Dec 2, 2026 1:30 PM
+ * America/Phoenix". Every Admin screen shows stored times through this.
+ *
+ * The database session is pinned to UTC, so stored times are UTC. A value
+ * stored on the site's clock instead, such as an API token's expiry, passes
+ * that zone as $storedIn. A value that names its own offset keeps it. An
+ * empty or zero time returns ''. A time that cannot be read is returned as
+ * stored, followed by the zone it was stored in.
+ */
+function bms_format_stored_datetime(string $value, ?DateTimeZone $storedIn = null): string
 {
-    $utc = trim($utc);
-    if ($utc === '' || $utc === '0000-00-00 00:00:00') {
+    $value = trim($value);
+    if ($value === '' || str_starts_with($value, '0000-00-00')) {
         return '';
     }
+    $storedIn ??= bms_utc_timezone();
     try {
-        $date = new DateTimeImmutable($utc, bms_utc_timezone());
+        $date = new DateTimeImmutable($value, $storedIn);
         return $date->setTimezone(bms_site_timezone())->format('M j, Y g:i A') . ' ' . bms_site_timezone_name();
     } catch (Throwable $e) {
-        return $utc . ' UTC';
+        return $value . ' ' . $storedIn->getName();
     }
+}
+
+function bms_format_scheduled_datetime(string $utc): string
+{
+    return bms_format_stored_datetime($utc);
 }
 
 function bms_scheduled_status_label(array $page): string
