@@ -4,7 +4,6 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
 {
     private const MAX_DATA_FILE_BYTES = 32_000_000;
     private const MAX_STAGED_MEDIA_BYTES = 64_000_000;
-    private const MAX_IMPORT_ITEMS = 5000;
 
     public function label(): string
     {
@@ -43,9 +42,9 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         return false;
     }
 
-    public function importPreview(array $file): BMS_ImportResult
+    public function importPreview(array $file, ?BMS_ImportPreviewWriter $writer = null): BMS_ImportResult
     {
-        $result = new BMS_ImportResult($this->label());
+        $result = new BMS_ImportResult($this->label(), $writer);
         $path = (string)($file['tmp_name'] ?? '');
         $sourceName = (string)($file['name'] ?? 'twitter-archive.zip');
 
@@ -101,10 +100,6 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             $stagedBytes = 0;
 
             foreach ($tweetDataEntries as $entry) {
-                if (count($result->items) >= self::MAX_IMPORT_ITEMS) {
-                    break;
-                }
-
                 $raw = $this->readZipEntry($zip, $entry, self::MAX_DATA_FILE_BYTES);
                 if ($raw === '') {
                     $result->addWarning('Skipped empty tweet data file: ' . $entry . '.');
@@ -118,9 +113,6 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
                 }
 
                 foreach ($decoded as $record) {
-                    if (count($result->items) >= self::MAX_IMPORT_ITEMS) {
-                        break 2;
-                    }
                     $tweet = $this->extractTweetRecord($record);
                     if (!$tweet) {
                         continue;
@@ -141,11 +133,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
                 }
             }
 
-            if (count($result->items) >= self::MAX_IMPORT_ITEMS) {
-                $result->addWarning('Prepared the first ' . self::MAX_IMPORT_ITEMS . ' Twitter/X posts. The archive is larger than Bonumark Stream\'s safety limit for one import preview, so use the original archive again after importing this range if you need the rest.');
-            } else {
-                $result->addWarning('Prepared ' . count($result->items) . ' Twitter/X post(s) for import. The preview screen may show only a sample, but confirmation can import the full prepared set.');
-            }
+            $result->addWarning('Prepared ' . number_format($result->itemCount()) . ' Twitter/X post(s) for import.');
             if ($skippedRetweets > 0) {
                 $result->addWarning('Skipped ' . $skippedRetweets . ' retweet(s) so only authored posts are imported.');
             }

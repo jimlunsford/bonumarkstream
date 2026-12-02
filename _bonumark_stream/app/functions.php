@@ -490,12 +490,6 @@ function bms_runtime_directory_definitions(): array
             'path' => bms_root_path('import-staging'),
             'purpose' => 'Private media and archive staging during imports.',
         ],
-        'import_previews' => [
-            'label' => 'Import preview staging writable',
-            'relative_path' => '_bonumark_stream/import-staging/previews',
-            'path' => bms_root_path('import-staging/previews'),
-            'purpose' => 'Private serialized import previews.',
-        ],
         'public_media' => [
             'label' => 'Public media writable',
             'relative_path' => 'media',

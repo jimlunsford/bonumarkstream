@@ -2,8 +2,6 @@
 
 class BMS_WordPressWxrImporter implements BMS_ImporterInterface
 {
-    private const MAX_IMPORT_ITEMS = 5000;
-
     public function label(): string
     {
         return 'WordPress WXR';
@@ -33,9 +31,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             || str_contains($sample, '<wp:post_type>');
     }
 
-    public function importPreview(array $file): BMS_ImportResult
+    public function importPreview(array $file, ?BMS_ImportPreviewWriter $writer = null): BMS_ImportResult
     {
-        $result = new BMS_ImportResult($this->label());
+        $result = new BMS_ImportResult($this->label(), $writer);
         $path = (string)($file['tmp_name'] ?? '');
         $name = (string)($file['name'] ?? 'wordpress-export.xml');
         if ($path === '' || !bms_import_uploaded_file_is_readable($path)) {
@@ -82,10 +80,6 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
                 continue;
             }
 
-            if (count($result->items) >= self::MAX_IMPORT_ITEMS) {
-                break;
-            }
-
             $item = $this->postToItem($xmlItem, $attachments, $name, $index + 1);
             if ($item->featuredMedia !== '') {
                 $featuredImageCount++;
@@ -111,11 +105,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             $result->addItem($item);
         }
 
-        if (count($result->items) >= self::MAX_IMPORT_ITEMS) {
-            $result->addWarning('Prepared the first ' . self::MAX_IMPORT_ITEMS . ' WordPress post(s). The export is larger than Bonumark Stream\'s safety limit for one import preview, so use the original export again after importing this range if you need the rest.');
-        } else {
-            $result->addWarning('Prepared ' . count($result->items) . ' WordPress post(s) for import. The preview screen may show only a sample, but confirmation can import the full prepared set.');
-        }
+        $result->addWarning('Prepared ' . number_format($result->itemCount()) . ' WordPress post(s) for import.');
         if ($featuredImageCount > 0) {
             $result->addWarning('Detected ' . $featuredImageCount . ' WordPress featured image reference(s). Choose Import media into Media during confirmation to copy supported images into Bonumark Stream.');
         }

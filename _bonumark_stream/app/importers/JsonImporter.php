@@ -2,8 +2,6 @@
 
 class BMS_JsonImporter implements BMS_ImporterInterface
 {
-    private const MAX_IMPORT_ITEMS = 5000;
-
     public function label(): string
     {
         return 'Generic JSON';
@@ -15,9 +13,9 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         return str_ends_with($name, '.json');
     }
 
-    public function importPreview(array $file): BMS_ImportResult
+    public function importPreview(array $file, ?BMS_ImportPreviewWriter $writer = null): BMS_ImportResult
     {
-        $result = new BMS_ImportResult($this->label());
+        $result = new BMS_ImportResult($this->label(), $writer);
         $path = (string)($file['tmp_name'] ?? '');
         $name = (string)($file['name'] ?? 'import.json');
         if ($path === '' || !bms_import_uploaded_file_is_readable($path)) {
@@ -45,9 +43,6 @@ class BMS_JsonImporter implements BMS_ImporterInterface
                 $skippedInvalid++;
                 continue;
             }
-            if (count($result->items) >= self::MAX_IMPORT_ITEMS) {
-                break;
-            }
             $item = $this->recordToItem($record, $name, $index + 1);
             if (trim($item->body) === '' && trim($item->featuredMedia) === '') {
                 $skippedEmpty++;
@@ -56,11 +51,7 @@ class BMS_JsonImporter implements BMS_ImporterInterface
             $result->addItem($item);
         }
 
-        if (count($result->items) >= self::MAX_IMPORT_ITEMS) {
-            $result->addWarning('Prepared the first ' . self::MAX_IMPORT_ITEMS . ' JSON record(s). The file is larger than Bonumark Stream\'s safety limit for one import preview, so use the original JSON file again after importing this range if you need the rest.');
-        } else {
-            $result->addWarning('Prepared ' . count($result->items) . ' JSON record(s) for import. The preview screen may show only a sample, but confirmation can import the full prepared set.');
-        }
+        $result->addWarning('Prepared ' . number_format($result->itemCount()) . ' JSON record(s) for import.');
         if ($skippedInvalid > 0) {
             $result->addWarning('Skipped ' . $skippedInvalid . ' JSON record(s) because they were not objects.');
         }

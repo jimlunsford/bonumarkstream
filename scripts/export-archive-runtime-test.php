@@ -462,7 +462,7 @@ try {
         $count = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts`")->fetchColumn();
         bms_export_test_expect($imported['status'] === 302 && $count > $before, 'Explicit confirmation imports exported Markdown through existing importer');
         bms_export_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE content_body LIKE '%faithful words%' AND status='draft'")->fetchColumn() > 0, 'Markdown round trip retains content in database records');
-        bms_export_test_expect((glob($temporary . '/_bonumark_stream/import-staging/previews/*') ?: []) === [], 'Confirmed import cleans private preview files');
+        bms_export_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_previews`")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_preview_items`")->fetchColumn() === 0, 'Confirmed import removes its private preview rows');
     }
     bms_export_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Export adds no migrations');
     $report['completed'] = true;

@@ -194,7 +194,6 @@ $runtimeDirectoryTokens = [
     "'_bonumark_stream/tmp'",
     "'_bonumark_stream/content/versions'",
     "'_bonumark_stream/import-staging'",
-    "'_bonumark_stream/import-staging/previews'",
     "'media'",
 ];
 foreach ($runtimeDirectoryTokens as $runtimeDirectoryToken) {
