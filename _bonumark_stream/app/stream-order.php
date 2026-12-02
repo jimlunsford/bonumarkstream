@@ -303,55 +303,69 @@ function bms_stream_query_count(array $options): int
 }
 
 /**
- * A second connection whose results PHP reads one row at a time, so a list
- * of any length takes constant memory. Code that runs for each row may
- * still query bms_db().
- */
-function bms_stream_unbuffered_db(): PDO
-{
-    $db = bms_db_config();
-    // PHP 8.4 added Pdo\Mysql's name for the attribute; 8.5 deprecates PDO's.
-    $buffered = defined('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY') ? constant('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY') : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
-    $pdo = new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-        $buffered => false,
-    ]);
-    $pdo->exec("SET time_zone = '+00:00'");
-    return $pdo;
-}
-
-/**
- * Call $callback with each post of a list, in list order, reading the
- * columns $columns of posts p ('*' for all) one row at a time over a second
- * connection, until it returns false. Returns how many posts it handed over.
+ * Call $callback with each post of a list, in list order, until it returns
+ * false, reading the columns $columns of posts p ('*' for all) in batches
+ * of $batch rows. Each batch seeks past the last post of the one before on
+ * the stored order, so it reads only its own rows, and a list of any length
+ * takes constant memory. $from first passes over that many posts through
+ * the index, without reading them. Returns how many posts it handed over.
  *
  * @param list<string> $columns
  */
-function bms_stream_query_each(array $options, array $columns, callable $callback): int
+function bms_stream_query_each(array $options, array $columns, callable $callback, int $from = 0, int $batch = 500): int
 {
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return 0;
     }
     bms_stream_sort_keys_fill_missing();
+    $pdo = bms_db();
     $filters = bms_stream_query_filters($options);
+    $order = bms_stream_query_order_sql($options);
     $select = implode(', ', array_map(static fn(string $column): string => $column === '*' ? 'p.*' : 'p.' . preg_replace('/[^a-z_]/', '', $column), $columns));
-    $sql = 'SELECT ' . $select . ' FROM ' . bms_table('posts') . ' p WHERE ' . $filters['where'] . ' ORDER BY ' . bms_stream_query_order_sql($options);
-    $handed = 0;
-    $pdo = bms_stream_unbuffered_db();
-    try {
+    $table = bms_table('posts');
+    $keyed = bms_stream_sort_keys_ready() && empty($options['pinned']);
+    $cursor = null;
+    if ($keyed && $from > 0) {
+        $sql = 'SELECT p.sort_time, p.sort_file, p.sort_tie, p.id FROM ' . $table . ' p WHERE ' . $filters['where'] . ' ORDER BY ' . $order . ' LIMIT 1 OFFSET ' . ($from - 1);
         $statement = $pdo->prepare($sql);
         bms_stream_query_execute($statement, $sql, $filters['params']);
-        while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
+        $cursor = $statement->fetch(PDO::FETCH_NUM);
+        if ($cursor === false) {
+            return 0;
+        }
+    }
+    $compare = !empty($options['oldest_first']) ? '>' : '<';
+    $handed = 0;
+    while (true) {
+        $where = $filters['where'];
+        $params = $filters['params'];
+        if ($cursor !== null) {
+            // The rows after the cursor in the order. The first condition alone
+            // starts the index range at the cursor's time, which MariaDB does
+            // not derive from the second.
+            $where .= ' AND p.sort_time ' . $compare . '= :bms_k'
+                . ' AND (p.sort_time ' . $compare . ' :bms_k0 OR (p.sort_time = :bms_k1 AND (p.sort_file ' . $compare . ' CAST(:bms_k2 AS BINARY)'
+                . ' OR (p.sort_file = CAST(:bms_k3 AS BINARY) AND (p.sort_tie ' . $compare . ' :bms_k4 OR (p.sort_tie = :bms_k5 AND p.id ' . $compare . ' :bms_k6))))))';
+            $params += ['bms_k' => $cursor[0], 'bms_k0' => $cursor[0], 'bms_k1' => $cursor[0], 'bms_k2' => $cursor[1], 'bms_k3' => $cursor[1], 'bms_k4' => $cursor[2], 'bms_k5' => $cursor[2], 'bms_k6' => $cursor[3]];
+        }
+        $sql = 'SELECT ' . $select . ($keyed ? ', p.sort_time AS bms_k_time, p.sort_file AS bms_k_file, p.sort_tie AS bms_k_tie, p.id AS bms_k_id' : '')
+            . ' FROM ' . $table . ' p WHERE ' . $where . ' ORDER BY ' . $order
+            . ' LIMIT ' . max(1, $batch) . ($keyed ? '' : ' OFFSET ' . ($from + $handed));
+        $statement = $pdo->prepare($sql);
+        bms_stream_query_execute($statement, $sql, $params);
+        $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            if ($keyed) {
+                $cursor = [$row['bms_k_time'], $row['bms_k_file'], $row['bms_k_tie'], $row['bms_k_id']];
+                unset($row['bms_k_time'], $row['bms_k_file'], $row['bms_k_tie'], $row['bms_k_id']);
+            }
             $handed++;
             if ($callback($row) === false) {
-                break;
+                return $handed;
             }
         }
-        $statement->closeCursor();
-    } finally {
-        $pdo = null;
+        if (count($rows) < max(1, $batch)) {
+            return $handed;
+        }
     }
-    return $handed;
 }
