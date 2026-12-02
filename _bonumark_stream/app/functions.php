@@ -2592,23 +2592,52 @@ function bms_log_admin_exception(string $context, Throwable $e): void
 }
 
 /**
- * The message an Admin screen shows for an action that failed. Bonumark
- * throws a RuntimeException or an InvalidArgumentException, or one of its
- * own subclasses of either, with a message written for the owner, such as
- * why a package, an image or a field was refused, and that message is shown.
+ * The message of a failure that Bonumark wrote for people to read, or ''.
+ *
+ * Bonumark throws a RuntimeException or an InvalidArgumentException, or one
+ * of its own subclasses of either, with a message written for the owner or a
+ * Remote API client, such as why a package, an image or a field was refused.
  * A database error (PDOException, itself a RuntimeException), another
  * subclass PHP or a library raises, an error PHP raises, and anything else
- * can carry internal detail, so the screen's general $fallback is shown
- * instead. The error log keeps the detail either way.
+ * can carry internal detail, so its message is never shown or stored for
+ * people: Admin screens, Remote API answers, ActivityPub records, System
+ * Check and import results show a general message instead, and the error
+ * log keeps the detail.
  */
-function bms_admin_exception_message(Throwable $e, string $fallback): string
+function bms_bonumark_exception_message(Throwable $e): string
 {
     $class = get_class($e);
     $bonumarkClass = stripos($class, 'bms') === 0;
     $ownMessage = ($e instanceof RuntimeException && !$e instanceof PDOException && ($class === RuntimeException::class || $bonumarkClass))
         || ($e instanceof InvalidArgumentException && ($class === InvalidArgumentException::class || $bonumarkClass));
-    $message = $ownMessage ? trim($e->getMessage()) : '';
+    return $ownMessage ? trim($e->getMessage()) : '';
+}
+
+/**
+ * The message an Admin screen shows for an action that failed: Bonumark's
+ * own (bms_bonumark_exception_message()), or the screen's general $fallback.
+ * The Admin catch that calls it logs the failure.
+ */
+function bms_admin_exception_message(Throwable $e, string $fallback): string
+{
+    $message = bms_bonumark_exception_message($e);
     return $message !== '' ? $message : $fallback;
+}
+
+/**
+ * The message a record or a result keeps for a failure outside an Admin
+ * screen's own catch, such as an ActivityPub delivery or an import result:
+ * Bonumark's own message, or $fallback. A failure that gets $fallback is
+ * logged in full under $logContext, so its detail is not lost.
+ */
+function bms_failure_message(Throwable $e, string $fallback, string $logContext): string
+{
+    $message = bms_bonumark_exception_message($e);
+    if ($message !== '') {
+        return $message;
+    }
+    bms_log_sanitized_exception($logContext, $e);
+    return $fallback;
 }
 
 /** Flash bms_admin_exception_message() for a failed Admin action. */

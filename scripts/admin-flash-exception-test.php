@@ -62,6 +62,20 @@ $expect(bms_admin_exception_message(new LibraryFlashTestArgumentException('Libra
 $expect(bms_admin_exception_message(new DomainException('Domain detail'), $fallback) === $fallback && bms_admin_exception_message(new LogicException('Logic detail'), $fallback) === $fallback, 'Other logic exceptions show the general message');
 $expect(bms_admin_exception_message(new InvalidArgumentException('  '), $fallback) === $fallback, 'An empty validation message shows the general message');
 
+// The same rule outside Admin. A record or a result keeps Bonumark's own
+// message, or a general one, and a failure that gets the general one is
+// logged in full.
+$expect(bms_bonumark_exception_message(new BmsFlashTestException('Own reason.')) === 'Own reason.' && bms_bonumark_exception_message(new PDOException('SQLSTATE[42S02]: Base table or view not found')) === '' && bms_bonumark_exception_message(new TypeError('Type detail')) === '', 'The rule outside Admin is the rule Admin uses');
+$recordLog = tempnam(sys_get_temp_dir(), 'bms-flash-record-');
+$previousRecordLog = ini_set('error_log', $recordLog);
+$kept = bms_failure_message(new BmsFlashTestException('The remote inbox returned HTTP 500.'), 'The delivery stopped because of an error on this site.', 'flash-test-record');
+$general = bms_failure_message(new PDOException("SQLSTATE[HY000] [1045] Access denied for user 'site'@'db.internal' (using password: YES)"), 'The delivery stopped because of an error on this site.', 'flash-test-record');
+ini_set('error_log', $previousRecordLog === false ? '' : $previousRecordLog);
+$recordLogged = (string)file_get_contents($recordLog);
+unlink($recordLog);
+$expect($kept === 'The remote inbox returned HTTP 500.' && $general === 'The delivery stopped because of an error on this site.', "A record keeps Bonumark's own message, or the general one");
+$expect(substr_count($recordLogged, 'admin error [flash-test-record]') === 1 && str_contains($recordLogged, 'SQLSTATE[HY000] [1045]'), 'Only the failure that gets the general message is logged, in full');
+
 // Work 54: the owner sees the short reason; the error log keeps the detail
 // it was thrown from, without secrets.
 $log = tempnam(sys_get_temp_dir(), 'bms-flash-log-');
