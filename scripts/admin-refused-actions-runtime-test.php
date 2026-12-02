@@ -12,7 +12,8 @@
  * Places (a coordinate out of range, a missing name).
  * Each must show Bonumark's reason, not "Please try again.", and leave
  * every record as it was. A database error must keep the page's general
- * message and reach the error log with its detail.
+ * message, on a form and in a list of results (a bulk media action), and
+ * reach the error log with its detail.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_refused_ci_* tables are created and
@@ -342,6 +343,26 @@ try {
     bms_refused_test_expect(str_contains($response['body'], 'The place could not be saved. Please try again.') && !str_contains($response['body'], 'SQLSTATE') && !str_contains($response['body'], 'Unknown column') && !str_contains($response['body'], 'refused_unavailable_column'), 'A database error shows the general message, not its detail');
     bms_refused_test_expect(str_contains($log, 'Bonumark Stream admin error [place-edit]') && str_contains($log, 'SQLSTATE') && str_contains($log, 'locality'), 'A database error reaches the error log with its detail');
     bms_refused_test_expect($count('places') === $places, 'A database error saves no place');
+
+    // A result list follows the same rule: a media item that a database
+    // error stopped is reported with a general reason, and the error log
+    // keeps the detail.
+    $ownerId = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+    $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, file_size, uploaded_by, created_at, updated_at) VALUES ('refused-bulk.png', 'refused-bulk.png', 'media/refused-bulk.png', 'image/png', 1, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute([$ownerId]);
+    $mediaId = (int)$pdo->lastInsertId();
+    clearstatcache(true, $temporary . '/http.log');
+    $logOffset = (int)filesize($temporary . '/http.log');
+    $pdo->exec("ALTER TABLE `{$prefix}media` RENAME COLUMN `trashed_by` TO `refused_unavailable_column`");
+    try {
+        $response = $post('/admin/media.php', ['bulk_action' => 'trash', 'media_ids' => [$mediaId]]);
+    } finally {
+        $pdo->exec("ALTER TABLE `{$prefix}media` RENAME COLUMN `refused_unavailable_column` TO `trashed_by`");
+    }
+    $html = $get('/admin/media.php')['body'];
+    $log = substr((string)file_get_contents($temporary . '/http.log'), $logOffset);
+    bms_refused_test_expect($response['status'] === 302 && str_contains($html, '1 media item(s) could not be processed. An error on this site stopped the change. The server error log has the detail.') && !str_contains($html, 'SQLSTATE') && !str_contains($html, 'Unknown column') && !str_contains($html, 'refused_unavailable_column'), 'A media item a database error stopped is reported with a general reason, not its detail');
+    bms_refused_test_expect(str_contains($log, 'Bonumark Stream admin error [media-bulk-action]') && str_contains($log, 'SQLSTATE') && str_contains($log, 'trashed_by'), 'The media database error reaches the error log with its detail');
+    bms_refused_test_expect($pdo->query("SELECT trashed_at FROM `{$prefix}media` WHERE id = " . $mediaId)->fetchColumn() === null, 'The media item a database error stopped is not trashed');
 
     fwrite(STDOUT, 'Refused Admin actions runtime regression passed: ' . $checks . " checks.\n");
 } finally {

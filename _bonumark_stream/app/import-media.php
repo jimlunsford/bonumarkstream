@@ -585,7 +585,7 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
             return '[' . $safeLabel . '](' . $cache[$url] . ')';
         } catch (Throwable $e) {
             $summary['failed']++;
-            $summary['warnings'][] = 'Could not import media ' . $url . ': ' . $e->getMessage();
+            $summary['warnings'][] = 'Could not import media ' . $url . ': ' . bms_failure_message($e, 'An error on this site stopped the copy. The server error log has the detail.', 'import-media');
             return $isStaged ? '' : (string)$matches[0];
         }
     }, $body) ?? $body;

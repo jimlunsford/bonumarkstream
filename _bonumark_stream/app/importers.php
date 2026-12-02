@@ -412,7 +412,7 @@ function bms_import_restore_media_library_step(array $preview, array $restore, ?
                 try {
                     $result = bms_import_restore_archived_media_item($item, $zip, $token, $root);
                 } catch (Throwable $e) {
-                    $result = ['status' => 'failed', 'path' => '', 'message' => 'Could not restore media ' . basename($original) . ': ' . $e->getMessage()];
+                    $result = ['status' => 'failed', 'path' => '', 'message' => 'Could not restore media ' . basename($original) . ': ' . bms_failure_message($e, 'An error on this site stopped the restore. The server error log has the detail.', 'import-media-restore')];
                 }
                 $record->execute([$result['status'], $result['path'] !== '' ? $result['path'] : null, $previewId, (int)$row['position']]);
                 $key = 'media_' . $result['status'];

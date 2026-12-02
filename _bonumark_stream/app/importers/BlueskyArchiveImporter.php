@@ -72,7 +72,7 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
                 $result->addError('Bluesky imports must be a .car repository export. ZIP archives containing a repository CAR file are still supported for compatibility.');
             }
         } catch (Throwable $e) {
-            $result->addError('Bluesky archive import failed during preview: ' . $e->getMessage());
+            $result->addError('Bluesky archive import failed during preview: ' . bms_failure_message($e, 'An error on this site stopped the preview. The server error log has the detail.', 'import-preview'));
         }
 
         if (!$result->hasItems() && !$result->errors) {

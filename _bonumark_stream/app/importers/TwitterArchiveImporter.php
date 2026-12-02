@@ -153,7 +153,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
                 $result->addError('No importable authored Twitter/X posts were found. Retweets and empty records are skipped.');
             }
         } catch (Throwable $e) {
-            $result->addError('Twitter/X archive import failed during preview: ' . $e->getMessage());
+            $result->addError('Twitter/X archive import failed during preview: ' . bms_failure_message($e, 'An error on this site stopped the preview. The server error log has the detail.', 'import-preview'));
         } finally {
             $zip->close();
         }
