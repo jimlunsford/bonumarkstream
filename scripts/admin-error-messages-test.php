@@ -14,9 +14,9 @@
  * 3. Outside Admin, the same rule: every place shipped code reads an
  *    exception's text either writes it only to the error log or is listed
  *    below with the reason, and no caught exception is turned into text.
- *    The Remote API, the ActivityPub error records, System Check and the
- *    import and media results each keep only a message that meets the
- *    rule, or a general one.
+ *    The Remote API, public notices, the ActivityPub error records, System
+ *    Check and the import and media results each keep only a message that
+ *    meets the rule, or a general one.
  *
  * No database or server is used.
  */
@@ -282,7 +282,6 @@ $textReads = [
     ['admin/export.php', "str_contains(\$failure->getMessage(), 'already running')", 1, 'Export compares the text to tell an export in progress from a failure.'],
     ['_bonumark_stream/app/pages.php', "'Page creation cleanup failed: ' . \$cleanup->getMessage()", 1, 'The cause in the exception chain, for the error log; the owner sees the outer message only.'],
     ['_bonumark_stream/app/registration.php', '$mailError = $e->getMessage();', 1, 'The registration route writes it only to the error log.'],
-    ['_bonumark_stream/app/routes.php', '$message = trim((string)$e->getMessage());', 1, 'A public notice: a message is shown only when it matches none of the patterns of internal detail; any other gets the general notice, and the error log keeps it.'],
     ['_bonumark_stream/app/routes.php', '$notice = $e->getMessage();', 1, "A comment rate limit: Bonumark's own message (BmsCommentRateLimitException) for the visitor."],
 ];
 $textReadsFound = array_fill(0, count($textReads), 0);
@@ -370,6 +369,15 @@ $statusStart = strpos($functionsSource, 'function bms_security_status(): array')
 $statusEnd = $statusStart === false ? false : strpos($functionsSource, "\nfunction ", $statusStart + 1);
 $statusSource = $statusStart === false ? '' : substr($functionsSource, $statusStart, $statusEnd === false ? null : $statusEnd - $statusStart);
 $expect(substr_count($statusSource, '. bms_database_error_summary($e)') === 4 && !str_contains($statusSource, 'getMessage('), 'System Check names each database failure by its code and a plain reason');
+
+// Public notices: the rule first, then the patterns of internal detail as a
+// second check on a message Bonumark wrote.
+$noticeStart = strpos($routesSource, 'function bms_public_safe_exception_notice(');
+$noticeEnd = $noticeStart === false ? false : strpos($routesSource, "\nfunction ", $noticeStart + 1);
+$noticeSource = $noticeStart === false ? '' : substr($routesSource, $noticeStart, $noticeEnd === false ? null : $noticeEnd - $noticeStart);
+$ruleAt = strpos($noticeSource, "\$message = bms_bonumark_exception_message(\$e);\n    if (\$message === '') {\n        bms_log_sanitized_exception('public-route', \$e);\n        return \$fallback;\n    }");
+$patternsAt = strpos($noticeSource, '$unsafePatterns = [');
+$expect($ruleAt !== false && $patternsAt !== false && $ruleAt < $patternsAt && !str_contains($noticeSource, 'getMessage('), 'A public notice shows only a message that meets the rule, then checks it against the patterns');
 
 fwrite(STDOUT, "\nAdmin error messages test: " . ($failures === 0 ? 'passed, ' . $checks . ' checks' : $failures . ' failed of ' . $checks) . ".\n");
 exit($failures === 0 ? 0 : 1);
