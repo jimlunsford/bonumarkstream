@@ -106,6 +106,9 @@ jobs:
           run_test scripts/activitypub-following-test.php
           run_test scripts/admin-comments-runtime-test.php
           run_test scripts/stream-order-test.php
+          # The terminal check must run here, not be skipped.
+          export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
+          run_test scripts/password-hash-tool-test.php
           exit "$failed"
 
   php-database-matrix:
