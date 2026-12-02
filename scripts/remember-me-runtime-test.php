@@ -9,6 +9,12 @@
  * the other device. Resetting another account's password forgets every
  * device that account remembered.
  *
+ * A remembered device is bound to its browser family and platform: a
+ * browser update keeps it signed in, and its cookie in another browser or on
+ * another platform does not sign in. A device remembered before the upgrade,
+ * stored with the hash of its whole User-Agent, still signs in from that
+ * browser and is bound to the family and platform on that first use.
+ *
  * BMS_REMEMBER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -167,6 +173,61 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_request($site, $editor, $thisBrowser, ['csrf_token' => bts_token($page['body']), 'action' => 'reset_password', 'user_id' => (string)$readerId, 'new_password' => $temporary, 'confirm_password' => $temporary], ['user_agent' => $here]);
     bts_check(rm_selectors($site, $readerId) === [] && !rm_remembered_signs_in($site, $readerDevice, $here), 'Account editor: resetting another account\'s password forgets every device it remembered');
     bts_check(rm_selectors($site, $ownerId) === [rm_selector($thisDevice)], 'Account editor: resetting another account\'s password leaves the owner\'s remembered device alone');
+});
+
+bts_section('A browser update keeps a device remembered; another browser does not', static function () use ($source): void {
+    [$site, , $readerId] = rm_site($source);
+    $chrome120 = RM_CHROME_WINDOWS;
+    $chrome131 = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36';
+    $chrome132 = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36';
+
+    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    bts_check(rm_remembered_signs_in($site, $device, $chrome131), 'After Chrome updates from 120 to 131, the remembered device still signs in');
+    bts_check(rm_remembered_signs_in($site, $device, $chrome132), 'After the next update, to 132, it still signs in');
+
+    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    $selector = rm_selector($device);
+    bts_check(!rm_remembered_signs_in($site, $device, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'), 'Its cookie in Firefox on the same computer does not sign in');
+    bts_check(!in_array($selector, rm_selectors($site, $readerId), true), 'A cookie used from another browser family is forgotten');
+
+    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    bts_check(!rm_remembered_signs_in($site, $device, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.2210.91'), 'Its cookie in Edge, which also names Chrome, does not sign in');
+
+    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    bts_check(!rm_remembered_signs_in($site, $device, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'), 'Its cookie in Chrome on another platform does not sign in');
+
+    $iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_1_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1.2 Mobile/15E148 Safari/604.1';
+    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $iphone));
+    bts_check(rm_remembered_signs_in($site, $device, str_replace(['17_1_2', '17.1.2'], ['18_2', '18.2'], $iphone)), 'After an iOS update, Safari on the iPhone still signs in');
+});
+
+bts_section('A device remembered before the upgrade keeps working', static function () use ($source): void {
+    [$site, , $readerId] = rm_site($source);
+    // Devices remembered by earlier versions are stored with the hash of the
+    // whole User-Agent.
+    $store = static function (string $agent) use ($site, $readerId): array {
+        $cookie = (string)bts_run($site, <<<'PHP'
+            $selector = bin2hex(random_bytes(12));
+            $validator = bin2hex(random_bytes(32));
+            $pdo->prepare('INSERT INTO `' . $prefix . 'remember_tokens` (user_id, selector, token_hash, user_agent_hash, expires_at, created_at) VALUES (?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 10 DAY), UTC_TIMESTAMP())')
+                ->execute([(int)$arguments['user'], $selector, hash('sha256', $validator), hash('sha256', (string)$arguments['agent'] . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'))]);
+            bts_out($selector . ':' . $validator);
+            PHP, ['user' => $readerId, 'agent' => $agent]);
+        return ['bms_remember' => rawurlencode($cookie)];
+    };
+    $hash = static function (string $selector) use ($site): string {
+        return (string)(bts_row($site, 'remember_tokens', 'selector = ?', [$selector])['user_agent_hash'] ?? '');
+    };
+
+    $device = $store(RM_CHROME_WINDOWS);
+    $selector = rm_selector($device);
+    $before = $hash($selector);
+    bts_check(rm_remembered_signs_in($site, $device, RM_CHROME_WINDOWS), 'A device remembered before the upgrade signs in from the same browser');
+    bts_check($hash($selector) !== '' && $hash($selector) !== $before, 'Its first use binds it to the browser family and platform');
+    bts_check(rm_remembered_signs_in($site, $device, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36'), 'After that, a browser update keeps it signed in');
+
+    $device = $store(RM_CHROME_WINDOWS);
+    bts_check(!rm_remembered_signs_in($site, $device, RM_FIREFOX_LINUX), 'A device remembered before the upgrade does not sign in from another browser');
 });
 
 bts_finish('Remembered devices runtime test');

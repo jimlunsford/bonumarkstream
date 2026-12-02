@@ -197,7 +197,74 @@ function bms_remember_cookie_path(): string
     return $base !== '' ? rtrim($base, '/') . '/' : '/';
 }
 
+/**
+ * What a remembered device is bound to: the browser family and the platform
+ * its User-Agent names, never a version, so a browser update keeps the
+ * device remembered and another browser or platform does not. A client of
+ * no known family is bound to its User-Agent without version numbers.
+ *
+ * @return array{family:string,platform:string}
+ */
+function bms_remember_user_agent_binding(string $agent): array
+{
+    // Most specific first: Edge, Opera, and Samsung Internet also name
+    // Chrome, and every Chromium browser also names Safari.
+    $families = [
+        'edge' => '#\b(?:Edg|EdgA|EdgiOS|Edge)/#',
+        'opera' => '#\b(?:OPR|OPT|OPiOS)/|\bOpera\b#',
+        'samsung-internet' => '#\bSamsungBrowser/#',
+        'yandex' => '#\bYaBrowser/#',
+        'uc-browser' => '#\bUCBrowser/#',
+        'vivaldi' => '#\bVivaldi/#',
+        'firefox' => '#\b(?:Firefox|FxiOS)/#',
+        'chrome' => '#\b(?:Chrome|CriOS|Chromium)/#',
+        'safari' => '#\bSafari/#',
+        'internet-explorer' => '#\bMSIE\b|\bTrident/#',
+    ];
+    $family = '';
+    foreach ($families as $name => $pattern) {
+        if (preg_match($pattern, $agent) === 1) {
+            $family = $name;
+            break;
+        }
+    }
+    if ($family === '') {
+        $unversioned = (string)preg_replace('/[0-9]+(?:[._][0-9]+)*/', '', $agent);
+        $family = 'other:' . strtolower(trim((string)preg_replace('/\s+/', ' ', $unversioned)));
+    }
+
+    // iOS before macOS, which iPhone and iPad User-Agents also name, and
+    // Android and Chrome OS before Linux.
+    $platforms = [
+        'ios' => '#\b(?:iPhone|iPad|iPod)\b#',
+        'android' => '#\bAndroid\b#',
+        'windows' => '#\bWindows\b#',
+        'chrome-os' => '#\bCrOS\b#',
+        'macos' => '#\bMac(?:intosh|\s?OS\s?X)\b#',
+        'linux' => '#\bLinux\b|\bX11\b#',
+    ];
+    $platform = 'other';
+    foreach ($platforms as $name => $pattern) {
+        if (preg_match($pattern, $agent) === 1) {
+            $platform = $name;
+            break;
+        }
+    }
+    return ['family' => $family, 'platform' => $platform];
+}
+
+/** The hash a remembered device is stored with, of this request's browser family and platform. */
 function bms_remember_user_agent_hash(): string
+{
+    $binding = bms_remember_user_agent_binding((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+    return hash('sha256', "remembered-device\0" . $binding['family'] . "\0" . $binding['platform'] . "\0" . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+}
+
+/**
+ * The hash of the whole User-Agent, which remembered devices were stored
+ * with before they were bound to the browser family and platform.
+ */
+function bms_remember_legacy_user_agent_hash(): string
 {
     $agent = (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown');
     return hash('sha256', $agent . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
@@ -363,7 +430,11 @@ function bms_restore_remembered_login(): bool
             bms_revoke_current_remember_token();
             return false;
         }
-        if ((string)($row['user_agent_hash'] ?? '') !== bms_remember_user_agent_hash()) {
+        // A device remembered before devices were bound to the browser family
+        // holds the hash of its whole User-Agent. It still signs in from that
+        // same browser, and is bound to the family and platform below.
+        $binding = (string)($row['user_agent_hash'] ?? '');
+        if (!hash_equals($binding, bms_remember_user_agent_hash()) && !hash_equals($binding, bms_remember_legacy_user_agent_hash())) {
             bms_revoke_current_remember_token();
             return false;
         }
@@ -379,9 +450,10 @@ function bms_restore_remembered_login(): bool
 
         $newValidator = bin2hex(random_bytes(32));
         $expires = time() + (bms_remember_login_days() * 86400);
-        $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector');
+        $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, user_agent_hash = :user_agent_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector');
         $update->execute([
             'token_hash' => hash('sha256', $newValidator),
+            'user_agent_hash' => bms_remember_user_agent_hash(),
             'expires_at' => bms_remember_expires_at_utc($expires),
             'selector' => $selector,
         ]);
