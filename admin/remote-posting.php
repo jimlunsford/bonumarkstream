@@ -68,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } catch (Throwable $e) {
         bms_log_admin_exception('remote-posting', $e);
-        bms_flash('Remote posting action failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Remote posting action failed. Please try again.');
     }
 }
 

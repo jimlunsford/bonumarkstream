@@ -351,9 +351,9 @@ try {
         ->execute(['collision-draft', 'content/pages/published/collision-draft.md', $collisionPublished['id']]);
     $collisionPublished = $row((int)$collisionPublished['id']);
     $before = $snapshot();
-    $notice($action('page-publish', $collisionDraft), 'Publish failed.');
+    $notice($action('page-publish', $collisionDraft), 'A published page already uses this slug.');
     bms_page_test_expect($snapshot() === $before, 'Dedicated publish rejects occupied destination without changing either Page');
-    $notice($action('page-unpublish', $collisionPublished), 'Unpublish failed.');
+    $notice($action('page-unpublish', $collisionPublished), 'A draft page already uses this slug.');
     bms_page_test_expect($snapshot() === $before, 'Dedicated unpublish rejects occupied destination without changing either Page');
 
     // HTTP-supplied IDs and authors must not replace trusted route identity.
@@ -447,7 +447,7 @@ try {
     $before = $snapshot();
     $pageAttack = bms_page_test_request($base, '/admin/page-edit.php?type=draft&file=stream-isolation-fixture.md', $owner, $fields('stream-isolation-fixture') + ['csrf_token' => $token]);
     bms_page_test_expect($pageAttack['status'] === 404 && $snapshot() === $before, 'Page editor cannot address a Stream record');
-    $notice($action('page-publish', $stream), 'Publish failed.');
+    $notice($action('page-publish', $stream), 'Draft page not found.');
     bms_page_test_expect($snapshot() === $before, 'Page publisher cannot address a Stream record');
     $streamResponse = bms_page_test_request($base, '/admin/publish.php', $owner, ['csrf_token' => $token, 'file' => 'stream-isolation-fixture.md']);
     bms_page_test_expect($streamResponse['status'] === 302 && $row($streamId)['status'] === 'published' && $row($streamId)['post_type'] === 'stream', 'Dedicated Stream publication preserves its original identity');

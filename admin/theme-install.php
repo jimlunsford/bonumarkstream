@@ -30,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Package validation messages tell the owner what to fix. Database
         // and internal errors stay generic.
-        $reason = ($e instanceof RuntimeException && !$e instanceof PDOException) ? trim($e->getMessage()) : '';
+        $reason = bms_admin_exception_message($e, '');
         bms_flash($reason !== '' ? 'Theme install failed. ' . $reason : 'Theme install failed. Please try again.', 'error');
         bms_redirect(bms_admin_url('theme-install.php'));
     }

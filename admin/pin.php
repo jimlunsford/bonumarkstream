@@ -27,7 +27,7 @@ try {
 } catch (Throwable $e) {
     bms_log_admin_exception('pin', $e);
 
-    bms_flash('Pinned post update failed. Please try again.', 'error');
+    bms_admin_flash_exception($e, 'Pinned post update failed. Please try again.');
 }
 
 bms_redirect($returnTo);

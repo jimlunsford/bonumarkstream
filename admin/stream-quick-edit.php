@@ -89,5 +89,5 @@ try {
     ]);
 } catch (Throwable $e) {
     bms_log_admin_exception('stream-quick-edit', $e);
-    bms_stream_quick_edit_json(['ok' => false, 'message' => 'Quick edit could not be saved. Please try again.'], 500);
+    bms_stream_quick_edit_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Quick edit could not be saved. Please try again.')], 500);
 }

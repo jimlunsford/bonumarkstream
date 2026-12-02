@@ -69,7 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('mail.php'));
         } catch (Throwable $e) {
             bms_log_admin_exception('mail', $e);
-            bms_flash('Could not save mail settings. Please try again.', 'error');
+            bms_admin_flash_exception($e, 'Could not save mail settings. Please try again.');
             bms_redirect(bms_admin_url('mail.php'));
         }
     }
@@ -101,7 +101,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } catch (Throwable $ignore) {
             }
             bms_log_admin_exception('mail', $e);
-            bms_flash('Test email failed. Please try again.', 'error');
+            $reason = bms_admin_exception_message($e, '');
+            bms_flash('Test email failed. ' . ($reason !== '' ? $reason : 'Please try again.'), 'error');
             bms_redirect(bms_admin_url('mail.php'));
         }
     }

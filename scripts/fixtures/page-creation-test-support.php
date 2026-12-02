@@ -1,5 +1,9 @@
 <?php
-/** Test-only PDO instrumentation, loaded only into disposable copies. */
+/**
+ * Test-only PDO instrumentation, loaded only into disposable copies.
+ * Injected failures are PDOExceptions, as a failed statement raises them,
+ * so Admin shows its general message for them, not their text.
+ */
 declare(strict_types=1);
 class BmsPageCreationTestPDO extends PDO
 {
@@ -30,7 +34,7 @@ class BmsPageCreationTestPDO extends PDO
     public function commit(): bool
     {
         if (self::hit('commit-false')) { return false; }
-        if (self::hit('commit-throw')) { throw new RuntimeException('Injected failure BEFORE COMMIT'); }
+        if (self::hit('commit-throw')) { throw new PDOException('Injected failure BEFORE COMMIT'); }
         return parent::commit();
     }
     public function rollBack(): bool
@@ -95,11 +99,11 @@ class BmsPageCreationTestStatement extends PDOStatement
         if ($match) {
             BmsPageCreationTestPDO::hit($fault);
             if (str_ends_with($fault, '-false')) { return false; }
-            if ($fault === 'transaction-lost') { bms_db()->rollBack(); throw new RuntimeException('Injected transaction-wide rollback'); }
-            if (!str_ends_with($fault, '-after')) { throw new RuntimeException('Injected ' . $fault); }
+            if ($fault === 'transaction-lost') { bms_db()->rollBack(); throw new PDOException('Injected transaction-wide rollback'); }
+            if (!str_ends_with($fault, '-after')) { throw new PDOException('Injected ' . $fault); }
         }
         $result = parent::execute($params);
-        if ($match) { throw new RuntimeException('Injected ' . $fault); }
+        if ($match) { throw new PDOException('Injected ' . $fault); }
         return $result;
     }
 }

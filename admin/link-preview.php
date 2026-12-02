@@ -33,5 +33,5 @@ try {
     bms_link_preview_json(['ok' => true, 'preview' => $preview]);
 } catch (Throwable $e) {
     bms_log_admin_exception('link-preview', $e);
-    bms_link_preview_json(['ok' => false, 'message' => 'Could not load a link preview. Please try again.'], 422);
+    bms_link_preview_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Could not load a link preview. Please try again.')], 422);
 }

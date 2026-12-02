@@ -78,5 +78,5 @@ try {
 } catch (Throwable $e) {
     bms_log_admin_exception('autosave', $e);
     http_response_code(400);
-    echo json_encode(['ok' => false, 'error' => 'Could not save the editor backup. Please try again.']);
+    echo json_encode(['ok' => false, 'error' => bms_admin_exception_message($e, 'Could not save the editor backup. Please try again.')]);
 }

@@ -25,7 +25,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('media-upload', $e);
 
-        $message = trim($e->getMessage());
+        // Upload checks tell the owner what to fix. Database and internal
+        // errors stay generic.
+        $message = $e instanceof InvalidArgumentException ? trim($e->getMessage()) : bms_admin_exception_message($e, '');
         bms_flash($message !== '' ? ('Media upload failed. ' . $message) : 'Media upload failed. Please try again.', 'error');
         http_response_code(422);
     }

@@ -40,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_redirect(bms_admin_url('settings-reading.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('settings-reading', $e);
-        bms_flash('Could not save reading settings. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Could not save reading settings. Please try again.');
     }
 }
 

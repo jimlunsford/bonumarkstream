@@ -90,7 +90,7 @@ async function api(ctx,f){return (await ctx.request.get(base+'/api/v1/status.php
    for(const kind of ['token','invite']){
      await visit(p,kind);const csrf=await p.locator('[name=csrf_token]').first().inputValue();
      const error=await ctx.request.post(base+'/admin/'+route(kind)+'.php',{form:{csrf_token:csrf,action:'revoke_'+kind,[kind+'_id']:0}});
-     expect((await error.text()).includes(kind==='token'?'Remote posting action failed.':'Could not update commenter registration controls.'),kind+' existing error feedback preserved');
+     expect((await error.text()).includes(kind==='token'?'API token was not found.':'Invite code was not found.'),kind+' error feedback says why');
    }
    await ctx.close();
    for(const js of [true,false]){

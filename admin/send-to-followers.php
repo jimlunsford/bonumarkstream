@@ -31,7 +31,7 @@ try {
 } catch (Throwable $e) {
     bms_log_admin_exception('send-to-followers', $e);
 
-    bms_flash('The post could not be sent to your fediverse followers. Please try again.', 'error');
+    bms_admin_flash_exception($e, 'The post could not be sent to your fediverse followers. Please try again.');
 }
 
 bms_redirect($returnTo);

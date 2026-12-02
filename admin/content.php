@@ -57,6 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $selected = bms_content_selected_items();
     $done = 0;
     $failed = 0;
+    $failedReason = '';
 
     if (!in_array($bulkAction, $allowedBulkActions, true)) {
         bms_flash('Nothing changed. Choose a bulk action first.', 'info');
@@ -91,11 +92,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $done++;
             }
         } catch (Throwable $e) {
+            bms_log_admin_exception('content-bulk', $e);
             $failed++;
+            if ($failedReason === '') {
+                $failedReason = bms_admin_exception_message($e, '');
+            }
         }
     }
 
 
+    $failedText = $failed . ' selected item' . ($failed === 1 ? '' : 's') . ' could not be changed.'
+        . ($failedReason !== '' ? ' ' . ($failed === 1 ? '' : 'The first reason: ') . $failedReason : '');
     if ($done > 0) {
         $label = match ($bulkAction) {
             'publish' => 'published',
@@ -107,11 +114,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         };
         $message = 'Bulk action complete. ' . $done . ' post' . ($done === 1 ? '' : 's') . ' ' . $label . '.';
         if ($failed > 0) {
-            $message .= ' ' . $failed . ' selected item' . ($failed === 1 ? '' : 's') . ' could not be changed.';
+            $message .= ' ' . $failedText;
         }
         bms_flash($message, $failed > 0 ? 'warning' : 'success');
+    } elseif ($failed > 0) {
+        bms_flash('Nothing changed. ' . $failedText, 'warning');
     } else {
-        bms_flash('Nothing changed. Select stream posts first, then choose a bulk action.', $failed > 0 ? 'warning' : 'info');
+        bms_flash('Nothing changed. Select stream posts first, then choose a bulk action.', 'info');
     }
     bms_redirect(bms_admin_url('content.php' . $statusRedirect));
 }

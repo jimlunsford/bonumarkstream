@@ -199,7 +199,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Throwable $e) {
             $discard();
             bms_log_admin_exception('import', $e);
-            bms_flash('Import preview could not be staged. Please try again.', 'error');
+            bms_admin_flash_exception($e, 'Import preview could not be staged. Please try again.');
             bms_redirect(bms_admin_url('import.php'));
         }
         bms_flash('Import preview created. Review the items before confirming the import.', 'success');

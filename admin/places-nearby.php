@@ -34,5 +34,5 @@ try {
     bms_places_nearby_json(['ok' => false, 'message' => $e->getMessage()], 422);
 } catch (Throwable $e) {
     bms_log_admin_exception('places-nearby', $e);
-    bms_places_nearby_json(['ok' => false, 'message' => 'Nearby places could not be loaded.'], 500);
+    bms_places_nearby_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Nearby places could not be loaded.')], 500);
 }

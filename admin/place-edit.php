@@ -35,7 +35,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         ];
     } catch (Throwable $e) {
         bms_log_admin_exception('place-edit', $e);
-        bms_flash('The place could not be saved. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'The place could not be saved. Please try again.');
     }
 }
 

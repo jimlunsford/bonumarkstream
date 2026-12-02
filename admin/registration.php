@@ -49,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } catch (Throwable $e) {
         bms_log_admin_exception('registration', $e);
-        bms_flash('Could not update commenter registration controls. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Could not update commenter registration controls. Please try again.');
         bms_redirect(bms_admin_url('registration.php'));
     }
 }

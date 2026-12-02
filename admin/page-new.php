@@ -57,7 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('page-new', $e);
 
-        bms_flash('Page creation failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Page creation failed. Please try again.');
     }
 }
 

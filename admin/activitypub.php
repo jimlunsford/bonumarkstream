@@ -100,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } catch (Throwable $e) {
         bms_log_admin_exception('activitypub', $e);
-        bms_flash('The ActivityPub change could not be completed. Review federation readiness and try again.', 'error');
+        bms_admin_flash_exception($e, 'The ActivityPub change could not be completed. Review federation readiness and try again.');
     }
     bms_redirect(bms_admin_url('activitypub.php'));
 }

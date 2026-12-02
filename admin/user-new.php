@@ -19,7 +19,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         bms_redirect(bms_admin_url('user-edit.php?id=' . (int)($user['id'] ?? 0)));
     } catch (Throwable $e) {
         bms_log_admin_exception('user-new', $e);
-        bms_flash('The commenter account could not be created. Check the account details and try again.', 'error');
+        bms_admin_flash_exception($e, 'The commenter account could not be created. Check the account details and try again.');
     }
 }
 

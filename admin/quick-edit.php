@@ -50,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Throwable $e) {
             bms_log_admin_exception('quick-edit', $e);
 
-            bms_flash('Quick edit failed. Please try again.', 'error');
+            bms_admin_flash_exception($e, 'Quick edit failed. Please try again.');
             bms_redirect(bms_admin_url('quick-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
         }
     }
@@ -119,7 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $e) {
         bms_log_admin_exception('quick-edit', $e);
 
-        bms_flash('Quick edit failed. Please try again.', 'error');
+        bms_admin_flash_exception($e, 'Quick edit failed. Please try again.');
         bms_redirect(bms_admin_url('quick-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
     }
 }

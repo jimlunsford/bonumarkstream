@@ -26,5 +26,5 @@ try {
     bms_places_save_json(['ok' => false, 'message' => $e->getMessage()], 422);
 } catch (Throwable $e) {
     bms_log_admin_exception('places-save', $e);
-    bms_places_save_json(['ok' => false, 'message' => 'The place could not be saved.'], 500);
+    bms_places_save_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'The place could not be saved.')], 500);
 }
