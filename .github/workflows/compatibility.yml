@@ -96,6 +96,7 @@ jobs:
           run_test scripts/account-security-test.php
           run_test scripts/content-portability-test.php
           run_test scripts/admin-flash-exception-test.php
+          run_test scripts/admin-error-messages-test.php
           run_test scripts/smoke-test.php --source-tree
           run_test scripts/activitypub-foundation-test.php
           run_test scripts/activitypub-read-only-test.php
@@ -206,6 +207,7 @@ jobs:
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
+          php scripts/admin-error-messages-test.php
           php scripts/stream-order-test.php
 
       - name: Run development source-tree smoke test
@@ -463,6 +465,34 @@ jobs:
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
           php scripts/admin-settings-detail-runtime-test.php
+
+      - name: Run refused Admin actions HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/admin-refused-actions-runtime-test.php
+
+      - name: Run Admin times HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/admin-site-times-runtime-test.php
 
       - name: Prepare Chrome acceptance
         shell: bash
@@ -1074,6 +1104,7 @@ jobs:
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
+          php scripts/admin-error-messages-test.php
           php scripts/smoke-test.php
           php scripts/activitypub-foundation-test.php
           php scripts/activitypub-read-only-test.php
@@ -1131,6 +1162,8 @@ jobs:
           php scripts/import-steps-runtime-test.php
           php scripts/export-steps-runtime-test.php
           php scripts/export-import-sites-runtime-test.php
+          php scripts/admin-refused-actions-runtime-test.php
+          php scripts/admin-site-times-runtime-test.php
 
       - name: Record release package checksum
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
