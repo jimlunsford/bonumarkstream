@@ -3,6 +3,7 @@ require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/publication.php';
 require_once __DIR__ . '/activitypub.php';
 require_once __DIR__ . '/stream-order.php';
+require_once __DIR__ . '/stream-sort-key.php';
 
 function bms_table_prefix(): string
 {
@@ -260,6 +261,7 @@ function bms_setting(string $key, mixed $default = null): mixed
 
 function bms_set_setting(string $key, string $value): void
 {
+    $recompute = in_array($key, bms_stream_sort_key_settings(), true) && (string)bms_setting($key, '') !== $value;
     $sql = 'INSERT INTO ' . bms_table('settings') . ' (setting_key, setting_value, updated_at) VALUES (:setting_key, :setting_value, NOW()) '
         . 'ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()';
     $stmt = bms_db()->prepare($sql);
@@ -267,6 +269,11 @@ function bms_set_setting(string $key, string $value): void
     // A later read in this request returns what was written.
     $cache = &bms_setting_cache();
     $cache[$key] = $value;
+    if ($recompute) {
+        // The timezone, the published-time cutover, and the indexing
+        // policy decide each post's stored place in the Stream order.
+        bms_stream_sort_keys_refresh_all();
+    }
 }
 
 function bms_migration_error_is_idempotent(Throwable $e, string $statement): bool
@@ -574,7 +581,7 @@ function bms_run_migrations(string $fromVersion = ''): array
 
         // Repair the old 1970 timestamp marker before migrations run. This is
         // intentionally upgrade-safe and leaves valid current cutovers untouched.
-        bms_prepare_stream_published_at_utc_cutover($pdo, $prefix, $fromVersion);
+        $cutover = bms_prepare_stream_published_at_utc_cutover($pdo, $prefix, $fromVersion);
 
         $ran = [];
         $files = glob(bms_root_path('migrations/*.php')) ?: [];
@@ -618,6 +625,12 @@ function bms_run_migrations(string $fromVersion = ''): array
                 throw $e;
             }
             $ran[] = $name;
+        }
+        // A changed cutover moves posts published before it. Migration 0033
+        // computes every key with the new one; after it, recompute them.
+        if (($cutover['source'] ?? 'preserved') !== 'preserved' && !in_array('0033_posts_stream_order', $ran, true)) {
+            bms_setting_forget();
+            bms_stream_sort_keys_refresh_all();
         }
         return $ran;
     } finally {
@@ -916,6 +929,7 @@ function bms_set_post_federation_withheld(int $postId, bool $withheld): void
     }
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET federation_withheld = :withheld WHERE id = :id AND post_type = 'stream'");
     $stmt->execute(['withheld' => $withheld ? 1 : 0, 'id' => $postId]);
+    bms_stream_sort_key_refresh($postId);
 }
 
 function bms_content_front_matter_for_database(array $page): array
@@ -1199,6 +1213,7 @@ function bms_set_stream_post_pinned_state(string $filename, bool $pinned): array
     if ($stmt->rowCount() < 1) {
         throw new RuntimeException('The published stream post could not be updated.');
     }
+    bms_stream_sort_key_refresh($postId);
 
     $page['is_pinned'] = $pinned;
     $page['pinned_at'] = $pinned ? gmdate('Y-m-d H:i:s') : '';
@@ -1335,6 +1350,7 @@ function bms_upsert_database_content(array $page, string $section, string $filen
         ]);
         $postId = (int)$pdo->lastInsertId();
     }
+    bms_stream_sort_key_refresh($postId);
     bms_sync_post_terms($postId, $page);
     try {
         $afterStmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
@@ -1610,6 +1626,7 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
         ]);
         $postId = (int)$pdo->lastInsertId();
     }
+    bms_stream_sort_key_refresh($postId);
 
     bms_sync_post_terms($postId, $page);
 }
@@ -1656,6 +1673,7 @@ function bms_update_stream_post_body(array $page, string $body): array
     if ($stmt->rowCount() < 1 && trim((string)($page['body'] ?? '')) !== $body) {
         throw new RuntimeException('Stream post could not be updated.');
     }
+    bms_stream_sort_key_refresh($postId);
 
     $updated['content_hash'] = $contentHash;
     $updated['updated_at'] = gmdate('Y-m-d H:i:s');
@@ -1738,6 +1756,7 @@ function bms_sync_page_metadata(array $page, string $section, string $filename, 
         ]);
         $postId = (int)$pdo->lastInsertId();
     }
+    bms_stream_sort_key_refresh($postId);
 
     bms_sync_post_terms($postId, array_replace($page, ['category' => 'Page', 'tags' => []]));
 }

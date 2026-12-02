@@ -1341,6 +1341,7 @@ function bms_delete_content_file(string $type, string $filename): array
         if ($update->rowCount() < 1) {
             throw new RuntimeException('The post could not be moved to Trash without changing its identity.');
         }
+        bms_stream_sort_key_refresh($postId);
         $after = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
         $after->execute(['id' => $postId]);
         $afterRow = $after->fetch();

@@ -367,6 +367,7 @@ function bms_publish_due_scheduled_posts(int $limit = 20): int
             ]);
             if ($update->rowCount() > 0) {
                 $published++;
+                bms_stream_sort_key_refresh($id);
                 try {
                     $afterSelect = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
                     $afterSelect->execute(['id' => $id]);
