@@ -51,6 +51,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('mail.php'));
         }
         try {
+            // The password is encrypted before anything is written, so a
+            // password that cannot be stored leaves every setting as it was.
+            // Stored encrypted; see bms_mail_encrypt_secret().
+            $storedPassword = !$clearPassword && $smtpPassword !== '' ? bms_mail_encrypt_secret($smtpPassword) : '';
             bms_set_setting('mail_transport', $transport);
             bms_set_setting('mail_from_name', $fromName);
             bms_set_setting('mail_from_email', $fromEmail);
@@ -61,9 +65,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_set_setting('mail_smtp_username', $smtpUsername);
             if ($clearPassword) {
                 bms_set_setting('mail_smtp_password', '');
-            } elseif ($smtpPassword !== '') {
-                // Stored encrypted; see bms_mail_encrypt_secret().
-                bms_set_setting('mail_smtp_password', bms_mail_encrypt_secret($smtpPassword));
+            } elseif ($storedPassword !== '') {
+                bms_set_setting('mail_smtp_password', $storedPassword);
             }
             bms_flash('Mail settings saved.', 'success');
             bms_redirect(bms_admin_url('mail.php'));

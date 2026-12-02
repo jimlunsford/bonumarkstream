@@ -1189,7 +1189,13 @@ bms_sec_section('#49', static function (): void {
     // The export builder writes the database copy of Database and Full exports.
     $export = bms_sec_file('_bonumark_stream/app/export-builder.php');
     bms_sec_check('#49', 'Database and Full exports leave out the SMTP password setting', str_contains($export, "return ['mail_smtp_password'];") && str_contains($export, 'in_array((string)($row[\'setting_key\'] ?? \'\'), $secretSettings, true)'));
-    bms_sec_check('#49', 'Admin Mail stores a new SMTP password encrypted', str_contains(bms_sec_file('admin/mail.php'), "bms_set_setting('mail_smtp_password', bms_mail_encrypt_secret(\$smtpPassword));"));
+    // Work 54: the password is encrypted before any mail setting is
+    // written, so a password that cannot be stored changes nothing.
+    $mailAdmin = bms_sec_file('admin/mail.php');
+    $encryptAt = strpos($mailAdmin, "bms_mail_encrypt_secret(\$smtpPassword)");
+    bms_sec_check('#49', 'Admin Mail stores a new SMTP password encrypted, encrypted before any mail setting is saved', $encryptAt !== false
+        && str_contains($mailAdmin, "bms_set_setting('mail_smtp_password', \$storedPassword);")
+        && $encryptAt < (int)strpos($mailAdmin, "bms_set_setting('mail_transport', \$transport);"));
 });
 
 bms_sec_section('L13', static function (): void {
