@@ -85,7 +85,7 @@ ActivityPub requires a root-level HTTPS site, domain-root WebFinger routing, Ope
 - Canonical Profile URLs plus Open Graph, Twitter, and structured identity metadata
 - Optional Commenter accounts
 - Public comments with moderation and rate limits
-- Public likes with rate limiting
+- Public likes with rate limiting. The like cookie, `bms_stream_like_key`, is set only when a visitor likes a post, so the site can show which posts that browser liked; viewing pages does not set it
 - Password reset and verification flows
 - Remember-this-device login persistence
 - Profile portability export to JSON, Markdown, and original local Profile media
