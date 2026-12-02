@@ -34,9 +34,11 @@ The publishing model is intentionally owner-controlled rather than multi-author.
 
 ## Lists of posts
 
-Home, the Stream archive and Load More, the feeds, search, the sitemap, and Admin → Content read only the posts they show, so their memory does not grow with the archive. `_bonumark_stream/app/stream-order.php` computes the Stream order of `bms_sort_stream_posts()` in SQL and returns one page of posts, with `COUNT(*)` for the page links. The sitemap reads its rows one at a time over an unbuffered connection and becomes a sitemap index past 50,000 URLs.
+Home, the Stream archive and Load More, the feeds, search, the sitemap, and Admin → Content read only the posts they show, so their memory does not grow with the archive. `_bonumark_stream/app/stream-order.php` returns one page of a list, with `COUNT(*)` for the page links.
 
-`bms_sort_stream_posts()` and the renderers that take a list of records remain for Static Site Export, so the order exists twice. `scripts/stream-order-equivalence-runtime-test.php` checks that both list the same posts in the same order; a change to the order changes both.
+The Stream order has one definition, in PHP: `bms_sort_stream_posts()` orders posts by `bms_stream_sort_timestamp()`, newest first, then by file name, then in the order the database listed them. Each post stores its place in that order on its row (`sort_time`, `sort_file`, `sort_tie`), with `in_sitemap`, all computed by `bms_stream_sort_key()` in `_bonumark_stream/app/stream-sort-key.php`. Lists order by those columns, and the keys `stream_order` and `stream_order_all` serve each list's `ORDER BY … LIMIT` without sorting the archive. The sitemap reads its posts in batches on the stored order and becomes a sitemap index past 50,000 URLs; a file of the index finds its first post through `stream_order`.
+
+Code that writes a posts row calls `bms_stream_sort_key_refresh()` for it. A change to a setting the key reads (the timezone, the published-time cutover, or the single-post indexing policy) recomputes every post. Static Site Export still sorts its records with `bms_sort_stream_posts()`. `scripts/stream-sort-key-runtime-test.php` checks that each path that writes a post stores what PHP computes, and `scripts/stream-order-equivalence-runtime-test.php` that every list matches the order before the keys were stored.
 
 ## Core boundary
 
