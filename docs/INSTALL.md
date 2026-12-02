@@ -159,7 +159,7 @@ RemoteIPInternalProxy 10.0.0.0/8
 
 ## Install as app after setup
 
-After installation, open **Admin → Settings → Stream** to confirm the installable app and mobile share settings.
+After installation, open **Admin → Settings → Reading** to confirm the installable app and mobile share settings.
 
 When PWA support is enabled, Bonumark Stream exposes `manifest.php`, a conservative service worker, and install icons. A favicon selected in Admin → Site Identity becomes the installed-app icon source. Servers with GD or Imagick receive generated versioned 192 × 192 and 512 × 512 PNG icons. Servers without those extensions use the selected favicon directly with its real image type and dimensions. Use a square 512 × 512 PNG for best results. The bundled Bonumark B remains the fallback only when no usable favicon is selected. Supported browsers may show an install option from the browser menu.
 
@@ -169,7 +169,7 @@ Image/file sharing through Web Share Target is not enabled in this release. Once
 
 ## Remember this device
 
-Bonumark Stream supports app-friendly login persistence through a Remember this device checkbox on login forms. The feature stores a rotating device token in the database, keeps the cookie HttpOnly, uses SameSite=Lax, uses Secure on HTTPS, and revokes remembered devices on logout, password changes and resets, and Sign out all other devices. The default remembered-device window is 30 days and can be adjusted in Settings > Stream.
+Bonumark Stream supports app-friendly login persistence through a Remember this device checkbox on login forms. The feature stores a rotating device token in the database, keeps the cookie HttpOnly, uses SameSite=Lax, uses Secure on HTTPS, and revokes remembered devices on logout, password changes and resets, and Sign out all other devices. The default remembered-device window is 30 days and can be adjusted in **Admin → Settings → Reading**.
 
 ## Pinned posts
 
@@ -181,7 +181,7 @@ Pins do not change a post’s original publish date or its place in RSS, sitemap
 
 The stream composer schedules new Stream Posts. The full editor reschedules saved posts, publishes drafts immediately, or cancels scheduled posts back to drafts. Schedule fields display the configured site timezone, while Bonumark stores the canonical scheduled time in UTC.
 
-Open **Admin → Settings → Scheduled Tasks** after install. Server cron is the recommended runner. Shared-hosting and external services can use the protected web cron endpoint. Public traffic and signed-in browser heartbeat checks remain optional fallback paths. The same shared task runner handles every path and records health plus manual/cron history.
+Open **Admin → System → Scheduled tasks** after install. Server cron is the recommended runner. Shared-hosting and external services can use the protected web cron endpoint. Public traffic and signed-in browser heartbeat checks remain optional fallback paths. The same shared task runner handles every path and records health plus manual/cron history.
 
 ## Optional ActivityPub hosting
 

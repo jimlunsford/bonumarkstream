@@ -49,7 +49,7 @@ Only files actually declared by `theme.json` should be copied to the public asse
 3. Copy the private theme package to `_bonumark_stream/themes/<slug>/`.
 4. Copy the declared public assets to `assets/themes/<slug>/`.
 5. Preserve the site's existing ownership model. PHP only needs read access to an externally deployed theme.
-6. Open **Admin → Appearance**.
+6. Open **Admin → Settings → Themes**.
 7. Run **Theme Health** for the theme.
 8. Activate the theme only after Theme Health passes.
 
