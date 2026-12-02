@@ -309,6 +309,25 @@ function bms_exec_migration_statement(PDO $pdo, string $statement, string $prefi
     }
 }
 
+/**
+ * Run one step of migration $name: an SQL statement, or a PHP step for
+ * work SQL cannot do, such as computing a value with the application's own
+ * functions. A PHP step is a closure that receives the connection and the
+ * table prefix. Like an SQL statement, it must be safe to run again after
+ * an interrupted attempt, because a migration is recorded only once every
+ * step has finished.
+ */
+function bms_exec_migration_step(PDO $pdo, mixed $step, string $prefix, string $name): void
+{
+    if ($step instanceof Closure) {
+        $step($pdo, $prefix);
+        return;
+    }
+    if (!is_string($step) || trim($step) === '') {
+        throw new RuntimeException('Migration must return a numeric list of SQL statements and PHP steps: ' . $name);
+    }
+    bms_exec_migration_statement($pdo, $step, $prefix);
+}
 
 /**
  * MySQL/MariaDB implicitly commit many DDL statements. Keep the migration
@@ -446,8 +465,8 @@ function bms_install_schema(PDO $pdo, string $prefix): void
         if (!is_array($sql)) {
             throw new RuntimeException('Migration did not return a statement list: ' . $name);
         }
-        foreach ($sql as $statement) {
-            bms_exec_migration_statement($pdo, (string)$statement, $prefix);
+        foreach ($sql as $step) {
+            bms_exec_migration_step($pdo, $step, $prefix, $name);
         }
         if ($name !== '0001_initial_schema') {
             $stmt = $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (:migration, NOW())');
@@ -582,10 +601,10 @@ function bms_run_migrations(string $fromVersion = ''): array
                     $startedTransaction = true;
                 }
                 foreach ($statements as $index => $statement) {
-                    if (!is_int($index) || !is_string($statement) || trim($statement) === '') {
-                        throw new RuntimeException('Migration must return a numeric list of SQL statement strings: ' . $name);
+                    if (!is_int($index)) {
+                        throw new RuntimeException('Migration must return a numeric list of SQL statements and PHP steps: ' . $name);
                     }
-                    bms_exec_migration_statement($pdo, $statement, $prefix);
+                    bms_exec_migration_step($pdo, $statement, $prefix, $name);
                 }
                 $stmt = $pdo->prepare('INSERT IGNORE INTO `' . $migrationTable . '` (migration, ran_at) VALUES (:migration, NOW())');
                 $stmt->execute(['migration' => $name]);

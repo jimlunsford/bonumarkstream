@@ -1838,8 +1838,9 @@ foreach ($migrationFiles as $file) {
         continue;
     }
     foreach ($migration as $statement) {
-        if (!is_string($statement)) {
-            bm_smoke_fail($failures, 'Migration statement is not a string: ' . $base);
+        // An SQL statement, or a PHP step: see bms_exec_migration_step().
+        if (!($statement instanceof Closure) && (!is_string($statement) || trim($statement) === '')) {
+            bm_smoke_fail($failures, 'Migration step is neither an SQL statement nor a PHP step: ' . $base);
         }
     }
 }

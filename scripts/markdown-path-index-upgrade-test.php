@@ -154,8 +154,8 @@ try {
         if ($name === BMS_UP32_MIGRATION) {
             continue;
         }
-        foreach (require $file as $statement) {
-            bms_exec_migration_statement($pdo, (string)$statement, $prefix);
+        foreach (require $file as $step) {
+            bms_exec_migration_step($pdo, $step, $prefix, $name);
         }
         $ledger->execute([$name]);
     }
