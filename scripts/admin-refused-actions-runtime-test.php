@@ -8,7 +8,8 @@
  * slug in use, a bulk publish of a post that is gone), uploads (Upload
  * Media and the Media picker, with a file type that is not allowed),
  * Navigation (a Page already in the menu), accounts (a username in use, an
- * account that is not there) and Upgrade (a ZIP that is not a release).
+ * account that is not there), Upgrade (a ZIP that is not a release) and
+ * Places (a coordinate out of range, a missing name).
  * Each must show Bonumark's reason, not "Please try again.", and leave
  * every record as it was. A database error must keep the page's general
  * message and reach the error log with its detail.
@@ -314,6 +315,17 @@ try {
     $refused($html, 'This does not look like a Bonumark Stream release package.', 'Upgrade package checked.', 'Upgrade');
     bms_refused_test_expect(!str_contains($html, 'name="confirm_upgrade"') && $count('upgrade_history') === $history && (string)file_get_contents($temporary . '/_bonumark_stream/VERSION') === $version, 'Upgrade: nothing is staged, run or recorded');
     bms_refused_test_expect(array_values(array_filter(bms_refused_test_files($temporary . '/_bonumark_stream/tmp'), static fn(string $file): bool => str_starts_with($file, 'upgrades/'))) === array_values(array_filter($upgradeFiles, static fn(string $file): bool => str_starts_with($file, 'upgrades/'))), 'Upgrade: the refused package leaves no file behind');
+
+    // Places: a coordinate out of range and a missing name are validation
+    // messages (InvalidArgumentException), shown like any other refusal; the
+    // form keeps what was entered, and the editor's endpoint answers 422.
+    $places = $count('places');
+    $response = $post('/admin/place-edit.php', ['name' => 'Refused Range', 'category' => 'other', 'latitude' => '95', 'longitude' => '-112.0740', 'default_display_mode' => 'exact']);
+    $refused($response['body'], 'The latitude is outside the valid range.', 'Place saved.', 'Place');
+    bms_refused_test_expect(str_contains($response['body'], 'value="Refused Range"') && $count('places') === $places, 'Place: no place is saved and the form keeps what was entered');
+    $response = $post('/admin/places-save.php', ['name' => '', 'latitude' => '33.4484', 'longitude' => '-112.0740']);
+    $json = json_decode($response['body'], true);
+    bms_refused_test_expect($response['status'] === 422 && is_array($json) && ($json['ok'] ?? true) === false && ($json['message'] ?? '') === 'Place name is required.' && $count('places') === $places, 'Places in the editor: a refused place answers 422 with the reason and saves nothing');
 
     // A database error keeps the page's general message; its detail goes to
     // the error log, not to the owner.

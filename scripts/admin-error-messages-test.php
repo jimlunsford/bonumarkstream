@@ -2,12 +2,12 @@
 /**
  * Admin error messages (Work 54): a static check of the source.
  *
- * 1. Every catch in admin/ that catches any error goes through
- *    bms_admin_flash_exception() or bms_admin_exception_message(), so the
- *    owner sees Bonumark's own reason and a database or PHP error keeps the
- *    general message, and it logs the failure. The few that report no
- *    failure of their own are listed below with the reason. A catch of one
- *    exception type with a message of its own is left as it is.
+ * 1. Every catch in admin/ goes through bms_admin_flash_exception() or
+ *    bms_admin_exception_message(), so the owner sees Bonumark's own reason
+ *    (a RuntimeException or an InvalidArgumentException) and a database or
+ *    PHP error keeps the general message, and it logs the failure. The few
+ *    that report no failure of their own, or show a message of their own for
+ *    one Bonumark exception, are listed below with the reason.
  * 2. No message that Admin can show copies another error's text, the
  *    output of a transport or program, or a server path into itself.
  *
@@ -75,12 +75,13 @@ function bms_error_messages_test_catches(string $source): array
     return $catches;
 }
 
-// Every catch in admin/ that catches any error either goes through the
-// helper and logs, or is listed here with the reason it reports no failure
-// of its own. Each listed catch is found by its file and a fragment of its
-// body (an empty fragment means an empty body), and the count must match,
-// so a changed or added catch is checked again.
+// Every catch in admin/ either goes through the helper and logs, or is
+// listed here with the reason. Each listed catch is found by its file and a
+// fragment of its body (an empty fragment means an empty body), and the
+// count must match, so a changed or added catch is checked again.
 $listed = [
+    ['admin/upgrade.php', 'bms_upgrade_recovery_different_package_message()', 1, 'A package that is not the one recovery started with: its own message, and the package stays staged for the owner to confirm.'],
+    ['admin/import.php', 'bms_import_source_unavailable_message(', 1, 'A staged export that is gone or changed: its own message, which says what to do.'],
     ['admin/_activitypub-ui.php', 'return bms_ap_admin_h($value);', 1, 'A stored time that cannot be read is shown as stored.'],
     ['admin/_system-ui.php', 'return null;', 1, 'System Check shows its results as unavailable, never as an all-clear.'],
     ['admin/tools.php', '$taskStatus = [];', 1, 'Tools shows the scheduled task status as not yet checked.'],
@@ -92,7 +93,6 @@ $listed = [
     ['admin/scheduled-runner.php', "'Scheduled task check failed.'", 1, 'The browser heartbeat ignores this response; the owner never sees it.'],
 ];
 $listedFound = array_fill(0, count($listed), 0);
-$generic = ['Throwable', 'Exception', 'RuntimeException', 'ErrorException'];
 $helper = '/\bbms_admin_(flash_exception|exception_message)\s*\(/';
 $catchCount = 0;
 $helperCount = 0;
@@ -102,11 +102,6 @@ foreach (glob($root . '/admin/*.php') as $path) {
         $catchCount++;
         $usesHelper = preg_match($helper, $catch['body']) === 1;
         $helperCount += $usesHelper ? 1 : 0;
-        if (array_intersect($catch['types'], $generic) === []) {
-            // One exception type with a message of its own, such as a
-            // validation message or a staged import that is gone.
-            continue;
-        }
         $listedIndex = null;
         foreach ($listed as $index => [$listedFile, $fragment]) {
             $body = trim($catch['body']);
@@ -122,10 +117,7 @@ foreach (glob($root . '/admin/*.php') as $path) {
         $label = $file . ':' . $catch['line'];
         $expect($usesHelper, $label . ' reports a failure through bms_admin_flash_exception() or bms_admin_exception_message()');
         $expect(str_contains($catch['body'], 'bms_log_admin_exception(') || str_contains($catch['body'], 'bms_log_sanitized_exception('), $label . ' logs the failure');
-        // A validation message (InvalidArgumentException) is shown where the
-        // page showed it before the helper existed; nothing else directly.
-        $direct = preg_replace('/\$e instanceof InvalidArgumentException \? (?:trim\()?\$e->getMessage\(\)\)?/', '', $catch['body']) ?? $catch['body'];
-        $expect($catch['variable'] === '' || !preg_match('/' . preg_quote($catch['variable'], '/') . '->getMessage\(\)/', $direct), $label . ' shows no other exception message directly');
+        $expect($catch['variable'] === '' || !preg_match('/' . preg_quote($catch['variable'], '/') . '->getMessage\(\)/', $catch['body']), $label . ' shows no exception message directly');
     }
 }
 foreach ($listed as $index => [$file, $fragment, $expectedCount, $reason]) {
@@ -157,7 +149,7 @@ function bms_error_messages_test_throws(string $source): array
             $j++;
         }
         $class = is_array($tokens[$j]) ? ltrim($tokens[$j][1], '\\') : '';
-        if ($class !== 'RuntimeException' && stripos($class, 'bms') !== 0) {
+        if (!in_array($class, ['RuntimeException', 'InvalidArgumentException'], true) && stripos($class, 'bms') !== 0) {
             continue;
         }
         $line = $tokens[$j][2];

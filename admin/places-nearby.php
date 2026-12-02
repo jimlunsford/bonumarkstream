@@ -30,9 +30,8 @@ try {
         'radius_meters' => $radius,
         'places' => $places,
     ]);
-} catch (InvalidArgumentException $e) {
-    bms_places_nearby_json(['ok' => false, 'message' => $e->getMessage()], 422);
 } catch (Throwable $e) {
     bms_log_admin_exception('places-nearby', $e);
-    bms_places_nearby_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Nearby places could not be loaded.')], 500);
+    // Coordinates that are not valid are refused with 422, as before.
+    bms_places_nearby_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Nearby places could not be loaded.')], $e instanceof InvalidArgumentException ? 422 : 500);
 }

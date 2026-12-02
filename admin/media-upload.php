@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Upload checks tell the owner what to fix. Database and internal
         // errors stay generic.
-        $message = $e instanceof InvalidArgumentException ? trim($e->getMessage()) : bms_admin_exception_message($e, '');
+        $message = bms_admin_exception_message($e, '');
         bms_flash($message !== '' ? ('Media upload failed. ' . $message) : 'Media upload failed. Please try again.', 'error');
         http_response_code(422);
     }

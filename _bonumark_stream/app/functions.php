@@ -2593,18 +2593,20 @@ function bms_log_admin_exception(string $context, Throwable $e): void
 
 /**
  * The message an Admin screen shows for an action that failed. Bonumark
- * throws a RuntimeException, or one of its own subclasses, with a message
- * written for the owner, such as why a package or an image was refused, and
- * that message is shown. A database error (PDOException, itself a
- * RuntimeException), an error PHP raises, and anything else can carry
- * internal detail, so the screen's general $fallback is shown instead. The
- * error log keeps the detail either way.
+ * throws a RuntimeException or an InvalidArgumentException, or one of its
+ * own subclasses of either, with a message written for the owner, such as
+ * why a package, an image or a field was refused, and that message is shown.
+ * A database error (PDOException, itself a RuntimeException), another
+ * subclass PHP or a library raises, an error PHP raises, and anything else
+ * can carry internal detail, so the screen's general $fallback is shown
+ * instead. The error log keeps the detail either way.
  */
 function bms_admin_exception_message(Throwable $e, string $fallback): string
 {
     $class = get_class($e);
-    $ownMessage = $e instanceof RuntimeException && !$e instanceof PDOException
-        && ($class === RuntimeException::class || stripos($class, 'bms') === 0);
+    $bonumarkClass = stripos($class, 'bms') === 0;
+    $ownMessage = ($e instanceof RuntimeException && !$e instanceof PDOException && ($class === RuntimeException::class || $bonumarkClass))
+        || ($e instanceof InvalidArgumentException && ($class === InvalidArgumentException::class || $bonumarkClass));
     $message = $ownMessage ? trim($e->getMessage()) : '';
     return $message !== '' ? $message : $fallback;
 }

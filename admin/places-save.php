@@ -22,9 +22,8 @@ try {
     bms_verify_csrf();
     $place = bms_place_save($_POST);
     bms_places_save_json(['ok' => true, 'place' => $place]);
-} catch (InvalidArgumentException $e) {
-    bms_places_save_json(['ok' => false, 'message' => $e->getMessage()], 422);
 } catch (Throwable $e) {
     bms_log_admin_exception('places-save', $e);
-    bms_places_save_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'The place could not be saved.')], 500);
+    // A name or coordinates that are not valid are refused with 422, as before.
+    bms_places_save_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'The place could not be saved.')], $e instanceof InvalidArgumentException ? 422 : 500);
 }

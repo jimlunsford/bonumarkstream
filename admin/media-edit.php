@@ -57,9 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $media['caption'] = (string)($_POST['caption'] ?? '');
         }
         http_response_code(422);
-        $fallback = 'Media update failed. Your entered details are preserved. Please try again.';
-        $message = $e instanceof InvalidArgumentException ? $e->getMessage() : bms_admin_exception_message($e, $fallback);
-        bms_flash($message, 'error');
+        bms_admin_flash_exception($e, 'Media update failed. Your entered details are preserved. Please try again.');
     }
 }
 

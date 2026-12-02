@@ -55,7 +55,5 @@ try {
     bms_media_picker_json(['ok' => false, 'message' => 'Method not allowed.'], 405);
 } catch (Throwable $e) {
     bms_log_admin_exception('media-picker', $e);
-    // Upload checks tell the owner what to fix, as on Upload Media.
-    $fallback = 'Could not process the media request. Please try again.';
-    bms_media_picker_json(['ok' => false, 'message' => $e instanceof InvalidArgumentException ? $e->getMessage() : bms_admin_exception_message($e, $fallback)], 400);
+    bms_media_picker_json(['ok' => false, 'message' => bms_admin_exception_message($e, 'Could not process the media request. Please try again.')], 400);
 }

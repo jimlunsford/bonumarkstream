@@ -7,7 +7,8 @@
  * general message for a database error, a RuntimeException subclass that PHP
  * raises, and any other error. No database or server is used.
  *
- * Work 54: the error log keeps each exception a failure was thrown from.
+ * Work 54: the error log keeps each exception a failure was thrown from,
+ * and an InvalidArgumentException follows the RuntimeException rule.
  */
 declare(strict_types=1);
 
@@ -28,6 +29,16 @@ final class BmsFlashTestException extends RuntimeException
 {
 }
 
+/** Stands in for a validation exception class of Bonumark's own. */
+final class BmsFlashTestArgumentException extends InvalidArgumentException
+{
+}
+
+/** Stands in for a validation exception a library raises. */
+final class LibraryFlashTestArgumentException extends InvalidArgumentException
+{
+}
+
 $failures = 0;
 $expect = static function (bool $condition, string $label) use (&$failures): void {
     fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
@@ -44,6 +55,12 @@ $expect(bms_admin_exception_message(new UnexpectedValueException('RecursiveDirec
 $expect(bms_admin_exception_message(new TypeError('Argument #1 must be of type string'), $fallback) === $fallback, 'A PHP error shows the general message');
 $expect(bms_admin_exception_message(new Exception('Generic exception'), $fallback) === $fallback, 'A plain Exception shows the general message');
 $expect(bms_admin_exception_message(new RuntimeException('   '), $fallback) === $fallback, 'An empty message shows the general message');
+// Work 54: a validation message follows the same rule.
+$expect(bms_admin_exception_message(new InvalidArgumentException('Alt text must be 255 characters or fewer. Shorten the description and try again.'), $fallback) === 'Alt text must be 255 characters or fewer. Shorten the description and try again.', 'An InvalidArgumentException Bonumark throws shows its message');
+$expect(bms_admin_exception_message(new BmsFlashTestArgumentException('Bonumark validation subclass message.'), $fallback) === 'Bonumark validation subclass message.', "A validation subclass of Bonumark's own shows its message");
+$expect(bms_admin_exception_message(new LibraryFlashTestArgumentException('Library detail: /srv/site/vendor/lib.php'), $fallback) === $fallback, 'An InvalidArgumentException subclass a library raises shows the general message');
+$expect(bms_admin_exception_message(new DomainException('Domain detail'), $fallback) === $fallback && bms_admin_exception_message(new LogicException('Logic detail'), $fallback) === $fallback, 'Other logic exceptions show the general message');
+$expect(bms_admin_exception_message(new InvalidArgumentException('  '), $fallback) === $fallback, 'An empty validation message shows the general message');
 
 // Work 54: the owner sees the short reason; the error log keeps the detail
 // it was thrown from, without secrets.
