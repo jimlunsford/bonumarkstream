@@ -1982,8 +1982,8 @@ if (!str_contains($accountTemplate, 'method="post"') || !str_contains($accountTe
 if (!str_contains($readingSettings, 'remember_login_enabled') || !str_contains($readingSettings, 'remember_login_days')) {
     bm_smoke_fail($failures, 'Settings > Stream must expose remember-me login controls.');
 }
-if (!str_contains($authRuntime, 'bms_revoke_user_remember_tokens($currentId)') || !str_contains($authRuntime, 'bms_revoke_user_remember_tokens($id)')) {
-    bm_smoke_fail($failures, 'Remembered devices must be revoked on password changes and admin password resets.');
+if (!str_contains($authRuntime, 'bms_revoke_other_remember_tokens($currentId)') || !str_contains($authRuntime, 'bms_revoke_other_remember_tokens($id)') || !str_contains($authRuntime, 'bms_revoke_user_remember_tokens($id)')) {
+    bm_smoke_fail($failures, 'A password change must revoke every other remembered device, and resetting another account\'s password must revoke all of its remembered devices.');
 }
 if (!str_contains($functionsSource, 'function bms_session_cookie_name') || !str_contains($functionsSource, 'function bms_session_cookie_path') || !str_contains($functionsSource, 'session_name(bms_session_cookie_name())')) {
     bm_smoke_fail($failures, 'Sessions must use a Bonumark-specific cookie name and install-scoped cookie path.');

@@ -388,14 +388,15 @@ function bts_run(string $id, string $code, array $arguments = []): mixed
 
 /**
  * One HTTP request to a site. $form posts urlencoded fields; $options['files']
- * (name => [filename, content type, bytes]) posts multipart instead.
+ * (name => [filename, content type, bytes]) posts multipart instead, and
+ * $options['user_agent'] replaces the default User-Agent.
  *
  * @return array{status:int,headers:list<string>,body:string,location:string}
  */
 function bts_request(string $id, string $path, array &$cookies, ?array $form = null, array $options = []): array
 {
     $site = bts_site($id);
-    $headers = ['User-Agent: Bonumark Disposable Site Regression', 'Connection: close'];
+    $headers = ['User-Agent: ' . (string)($options['user_agent'] ?? 'Bonumark Disposable Site Regression'), 'Connection: close'];
     foreach ((array)($options['headers'] ?? []) as $header) {
         $headers[] = (string)$header;
     }

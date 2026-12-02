@@ -276,6 +276,32 @@ function bms_revoke_user_remember_tokens(int $userId): void
     }
 }
 
+/**
+ * Forget every remembered device of an account except this browser's, when
+ * this browser is signed in to that account. A password changed here keeps
+ * this browser remembered, as "Sign out all other devices" does. Any other
+ * request forgets every remembered device of the account.
+ */
+function bms_revoke_other_remember_tokens(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    // The session's own account, read without the credential-generation
+    // check: the caller has just moved the account to a new generation.
+    $selector = (int)($_SESSION['bms_user_id'] ?? 0) === $userId ? bms_current_remember_selector() : '';
+    if ($selector === '') {
+        bms_revoke_user_remember_tokens($userId);
+        return;
+    }
+    try {
+        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id AND selector <> :selector');
+        $stmt->execute(['user_id' => $userId, 'selector' => $selector]);
+    } catch (Throwable $e) {
+        // Token cleanup should not block the account action that requested it.
+    }
+}
+
 function bms_remember_expires_at_utc(int $unixTimestamp): string
 {
     return gmdate('Y-m-d H:i:s', $unixTimestamp);
@@ -1130,7 +1156,8 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     }
     // Resetting your own password needs your current password, as changing
     // it from Account does. Resetting another account's password does not.
-    if ($id === (int)(bms_current_user()['id'] ?? 0)) {
+    $resettingOwnPassword = $id === (int)(bms_current_user()['id'] ?? 0);
+    if ($resettingOwnPassword) {
         $hash = (string)($user['password_hash'] ?? '');
         if ($hash === '' || !password_verify($currentPassword, $hash)) {
             throw new RuntimeException('Enter your current password to reset your own password.');
@@ -1143,7 +1170,13 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
 
     $pdo = bms_db();
     $version = bms_store_user_password($id, $password);
-    bms_revoke_user_remember_tokens($id);
+    // Your own reset keeps this browser remembered, as the screen says.
+    // Another account's reset forgets every device it remembered.
+    if ($resettingOwnPassword) {
+        bms_revoke_other_remember_tokens($id);
+    } else {
+        bms_revoke_user_remember_tokens($id);
+    }
 
     try {
         $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
@@ -1660,8 +1693,9 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
     }
 
     $version = bms_store_user_password($currentId, $newPassword);
-    bms_revoke_user_remember_tokens($currentId);
-    // This session made the change, so it stays signed in.
+    // This session made the change, so it stays signed in, and this browser
+    // stays remembered when it was.
+    bms_revoke_other_remember_tokens($currentId);
     bms_rebind_current_session($currentId, $version);
 }
 
