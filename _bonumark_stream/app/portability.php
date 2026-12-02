@@ -77,6 +77,55 @@ function bms_portability_utc_from_value(string $value): string
 }
 
 /**
+ * A creation time read from an export, as this site's clock value
+ * ('Y-m-d H:i:s'), or '' when it is empty. Exports name it with its UTC
+ * offset, so it is the same instant here as on the site it came from. A value
+ * without an offset, as earlier versions exported it, is the clock of the
+ * site it came from and is kept as it is, so older exports read as before.
+ */
+function bms_portability_local_time_from_value(string $value): string
+{
+    $value = trim($value);
+    if ($value === '' || preg_match('/^(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/', $value, $match) !== 1) {
+        return $value;
+    }
+    try {
+        $date = new DateTimeImmutable($value);
+    } catch (Throwable $e) {
+        return $value;
+    }
+    // A date PHP would roll over, such as February 30, is kept as written.
+    if ($date->format('Y-m-d') !== $match[1]) {
+        return $value;
+    }
+    return $date->setTimezone(bms_site_timezone())->format('Y-m-d H:i:s');
+}
+
+/**
+ * A stored creation time, a clock value of this site, as ISO 8601 with this
+ * site's UTC offset at that time, so another site reads the same instant.
+ * A value that is not a clock value is returned as it is.
+ */
+function bms_portability_local_time_with_offset(string $value): string
+{
+    $value = trim($value);
+    if (preg_match('/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/', $value, $match) !== 1) {
+        return $value;
+    }
+    try {
+        $date = new DateTimeImmutable($value, bms_site_timezone());
+    } catch (Throwable $e) {
+        return $value;
+    }
+    if ($date->format('Y-m-d H:i:s') !== $value) {
+        // A clock value the site's timezone skips, such as one inside a
+        // daylight saving change, names no instant; it is kept as stored.
+        return $value;
+    }
+    return $date->format('Y-m-d\TH:i:sP');
+}
+
+/**
  * The instant a post's stored published_at stands for, as ISO 8601 UTC.
  * Values from before the v0.5.23 storage change are site-local clock values.
  */
@@ -184,9 +233,10 @@ function bms_portability_export_document(array $page): string
     $exportPage = $page;
     // Stored values, not the values derived when the record is read: the
     // stored creation time (reading a published record replaces it with the
-    // publication time) and the tags kept in the term tables.
+    // publication time), with this site's UTC offset so another site reads
+    // the same instant, and the tags kept in the term tables.
     $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
-    $exportPage['stream_created_at'] = (string)($frontMatter['stream_created_at'] ?? '');
+    $exportPage['stream_created_at'] = bms_portability_local_time_with_offset((string)($frontMatter['stream_created_at'] ?? ''));
     $postId = (int)($page['post_id'] ?? 0);
     if ((string)($page['content_type'] ?? $page['post_type'] ?? 'stream') === 'stream' && empty($page['tags']) && $postId > 0) {
         $exportPage['tags'] = bms_portability_post_tags($postId);
@@ -260,51 +310,65 @@ function bms_portability_media_category(string $publicPath): string
 /** The media library records an export lists, with their derivatives. */
 function bms_portability_media_manifest(): array
 {
-    try {
-        $rows = bms_db()->query('SELECT * FROM ' . bms_table('media') . ' ORDER BY id ASC')->fetchAll() ?: [];
-    } catch (Throwable $e) {
-        $rows = [];
-    }
-
-    $items = [];
-    foreach ($rows as $row) {
-        $path = bms_portability_clean_media_path((string)($row['public_path'] ?? ''));
-        if ($path === '' || bms_portability_media_category($path) !== 'library') {
-            continue;
-        }
-        $variants = [];
-        foreach (bms_media_decode_image_variants($row) as $label => $variant) {
-            $variantPath = is_array($variant) ? bms_portability_clean_media_path((string)($variant['path'] ?? '')) : '';
-            if ($variantPath === '' || bms_portability_media_category($variantPath) !== 'derivative') {
-                continue;
-            }
-            $variants[] = ['label' => (string)$label, 'path' => $variantPath];
-        }
-        $items[] = [
-            'public_path' => $path,
-            'original_filename' => (string)($row['original_filename'] ?? ''),
-            'mime_type' => (string)($row['mime_type'] ?? ''),
-            'file_size' => (int)($row['file_size'] ?? 0),
-            'width' => isset($row['width']) ? (int)$row['width'] : null,
-            'height' => isset($row['height']) ? (int)$row['height'] : null,
-            'alt_text' => (string)($row['alt_text'] ?? ''),
-            'caption' => (string)($row['caption'] ?? ''),
-            'file_hash' => (string)($row['file_hash'] ?? ''),
-            'privacy_status' => (string)($row['privacy_status'] ?? ''),
-            'privacy_note' => (string)($row['privacy_note'] ?? ''),
-            'created_at' => bms_portability_iso_from_utc((string)($row['created_at'] ?? '')),
-            'updated_at' => bms_portability_iso_from_utc((string)($row['updated_at'] ?? '')),
-            'trashed_at' => bms_portability_iso_from_utc((string)($row['trashed_at'] ?? '')),
-            'variants' => $variants,
-        ];
-    }
-
     return [
         'format' => 'bonumark-media-library',
         'version' => 1,
         'generated_at' => gmdate('c'),
-        'items' => $items,
+        'items' => iterator_to_array(bms_portability_media_manifest_items(), false),
     ];
+}
+
+/**
+ * Each media library record an export lists, with its derivatives, read
+ * from the database 500 at a time, so a library of any size takes little
+ * memory.
+ *
+ * @return Generator<int,array<string,mixed>>
+ */
+function bms_portability_media_manifest_items(): Generator
+{
+    $after = 0;
+    do {
+        try {
+            $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('media') . ' WHERE id > ? ORDER BY id ASC LIMIT 500');
+            $statement->execute([$after]);
+            $rows = $statement->fetchAll() ?: [];
+        } catch (Throwable $e) {
+            $rows = [];
+        }
+        foreach ($rows as $row) {
+            $after = (int)($row['id'] ?? $after);
+            $path = bms_portability_clean_media_path((string)($row['public_path'] ?? ''));
+            if ($path === '' || bms_portability_media_category($path) !== 'library') {
+                continue;
+            }
+            $variants = [];
+            foreach (bms_media_decode_image_variants($row) as $label => $variant) {
+                $variantPath = is_array($variant) ? bms_portability_clean_media_path((string)($variant['path'] ?? '')) : '';
+                if ($variantPath === '' || bms_portability_media_category($variantPath) !== 'derivative') {
+                    continue;
+                }
+                $variants[] = ['label' => (string)$label, 'path' => $variantPath];
+            }
+            yield [
+                'public_path' => $path,
+                'original_filename' => (string)($row['original_filename'] ?? ''),
+                'mime_type' => (string)($row['mime_type'] ?? ''),
+                'file_size' => (int)($row['file_size'] ?? 0),
+                'width' => isset($row['width']) ? (int)$row['width'] : null,
+                'height' => isset($row['height']) ? (int)$row['height'] : null,
+                'alt_text' => (string)($row['alt_text'] ?? ''),
+                'caption' => (string)($row['caption'] ?? ''),
+                'file_hash' => (string)($row['file_hash'] ?? ''),
+                'privacy_status' => (string)($row['privacy_status'] ?? ''),
+                'privacy_note' => (string)($row['privacy_note'] ?? ''),
+                'created_at' => bms_portability_iso_from_utc((string)($row['created_at'] ?? '')),
+                'updated_at' => bms_portability_iso_from_utc((string)($row['updated_at'] ?? '')),
+                'trashed_at' => bms_portability_iso_from_utc((string)($row['trashed_at'] ?? '')),
+                'variants' => $variants,
+            ];
+        }
+    } while (count($rows) === 500);
 }
 
 /* -------------------------------------------------------------------------

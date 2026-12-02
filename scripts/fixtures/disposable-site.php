@@ -142,9 +142,15 @@ function bts_site_start(array $options = []): string
     bts_require_database();
     $id = 's' . bin2hex(random_bytes(4));
     $source = rtrim((string)($options['source'] ?? dirname(__DIR__, 2)), '/');
-    $root = sys_get_temp_dir() . '/bms-test-site-' . $id;
+    // The folder the site is installed in, such as /blog; '' for the root.
+    $path = (string)($options['path'] ?? '');
+    if ($path !== '' && preg_match('#^/[a-z0-9-]+$#D', $path) !== 1) {
+        throw new InvalidArgumentException('A site folder is one name after a slash, such as /blog.');
+    }
+    $docroot = sys_get_temp_dir() . '/bms-test-site-' . $id;
+    $root = $docroot . $path;
     $prefix = 'bms_t' . substr($id, 1) . '_';
-    mkdir($root, 0700);
+    mkdir($root, 0700, true);
     bts_copy_tree($source, $root);
     foreach (['sessions', 'media', '_bonumark_stream/tmp', '_bonumark_stream/data', '_bonumark_stream/backups', '_bonumark_stream/content/published'] as $directory) {
         if (!is_dir($root . '/' . $directory)) {
@@ -152,14 +158,14 @@ function bts_site_start(array $options = []): string
         }
     }
     $address = bts_free_address();
-    $base = 'http://' . $address;
-    $site = ['id' => $id, 'source' => $source, 'root' => $root, 'prefix' => $prefix, 'address' => $address, 'base' => $base, 'process' => null];
+    $base = 'http://' . $address . $path;
+    $site = ['id' => $id, 'source' => $source, 'root' => $root, 'docroot' => $docroot, 'path' => $path, 'prefix' => $prefix, 'address' => $address, 'origin' => 'http://' . $address, 'base' => $base, 'process' => null];
     $GLOBALS['bts_sites'][$id] = $site;
 
     if (($options['install'] ?? true) !== false) {
         $config = array_merge([
             'site_name' => 'Disposable Test Site', 'site_tagline' => 'Disposable', 'site_admin_email' => 'owner@example.test',
-            'timezone' => (string)($options['timezone'] ?? 'UTC'), 'base_url' => $base, 'base_path' => '', 'security_salt' => bin2hex(random_bytes(24)),
+            'timezone' => (string)($options['timezone'] ?? 'UTC'), 'base_url' => $base, 'base_path' => $path, 'security_salt' => bin2hex(random_bytes(24)),
             'scheduled_tasks_public_traffic_enabled' => '0', 'scheduled_tasks_heartbeat_enabled' => '0',
             'activitypub_enabled' => '0', 'pwa_enabled' => '0', 'mail_transport' => 'disabled', 'remote_media_import_enabled' => '0',
         ], (array)($options['config'] ?? []));
@@ -191,22 +197,31 @@ function bts_site_start(array $options = []): string
         $command[] = '-d';
         $command[] = $setting;
     }
-    $router = $root . '-router.php';
-    file_put_contents($router, bts_router_source($root, (string)($options['request_hook'] ?? '')));
+    $router = $docroot . '-router.php';
+    file_put_contents($router, bts_router_source($root, (string)($options['request_hook'] ?? ''), $path));
     $GLOBALS['bts_sites'][$id]['router'] = $router;
-    array_push($command, '-S', $address, '-t', $root, $router);
+    array_push($command, '-S', $address, '-t', $docroot, $router);
+    $GLOBALS['bts_sites'][$id]['command'] = $command;
+    bts_server_launch($id);
+    return $id;
+}
+
+/** Start the site's loopback server with its command, and wait until it answers. */
+function bts_server_launch(string $id): void
+{
+    $site = bts_site($id);
     $environment = array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4']);
-    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $root . '/http.log', 'a'], 2 => ['file', $root . '/http.log', 'a']], $pipes, $root, $environment);
+    $process = proc_open($site['command'], [0 => ['pipe', 'r'], 1 => ['file', $site['root'] . '/http.log', 'a'], 2 => ['file', $site['root'] . '/http.log', 'a']], $pipes, $site['root'], $environment);
     if (!is_resource($process)) {
         throw new RuntimeException('Could not start the loopback PHP server.');
     }
     fclose($pipes[0]);
     $GLOBALS['bts_sites'][$id]['process'] = $process;
     for ($attempt = 0; $attempt < 50; $attempt++) {
-        $socket = @stream_socket_client('tcp://' . $address, $error, $message, 0.1);
+        $socket = @stream_socket_client('tcp://' . $site['address'], $error, $message, 0.1);
         if ($socket !== false) {
             fclose($socket);
-            return $id;
+            return;
         }
         usleep(100000);
     }
@@ -214,12 +229,38 @@ function bts_site_start(array $options = []): string
 }
 
 /**
+ * Stop the site's loopback server and start it again with all its workers,
+ * as a host restarts PHP. PHP's built-in server also answers requests from
+ * its first process, and its workers end with that process, so a test that
+ * stops the process of a request restarts the server afterwards.
+ */
+function bts_site_restart(string $id): void
+{
+    $site = bts_site($id);
+    if (is_resource($site['process'])) {
+        proc_terminate($site['process']);
+        proc_close($site['process']);
+    }
+    // The workers end with the first process; wait until none answers.
+    for ($attempt = 0; $attempt < 100; $attempt++) {
+        $socket = @stream_socket_client('tcp://' . $site['address'], $error, $message, 0.1);
+        if ($socket === false) {
+            break;
+        }
+        fclose($socket);
+        usleep(50000);
+    }
+    bts_server_launch($id);
+}
+
+/**
  * A router for PHP's built-in server that applies the shipped Apache rules:
  * the private folders and dot files are refused, and clean routes such as
  * /stream/<slug>/ and /feed.xml reach index.php. Other files are served as
- * they are.
+ * they are. For a site in a folder ($path, such as /blog), the rules apply
+ * below that folder and other addresses are not found.
  */
-function bts_router_source(string $root, string $requestHook = ''): string
+function bts_router_source(string $root, string $requestHook = '', string $path = ''): string
 {
     $rules = [];
     foreach (file($root . '/.htaccess') ?: [] as $line) {
@@ -229,9 +270,19 @@ function bts_router_source(string $root, string $requestHook = ''): string
     }
     return "<?php\n// Disposable test router: the shipped Apache rules on PHP's built-in server.\n"
         . ($requestHook !== '' ? 'require ' . var_export($requestHook, true) . ";\n" : '')
-        . '$rules = ' . var_export($rules, true) . ";\n" . <<<'PHP'
-        $root = rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/');
-        $relative = ltrim(rawurldecode((string)parse_url((string)$_SERVER['REQUEST_URI'], PHP_URL_PATH)), '/');
+        . '$rules = ' . var_export($rules, true) . ";\n"
+        . '$folder = ' . var_export($path, true) . ";\n" . <<<'PHP'
+        $root = rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/') . $folder;
+        $requested = rawurldecode((string)parse_url((string)$_SERVER['REQUEST_URI'], PHP_URL_PATH));
+        if ($folder !== '') {
+            if ($requested !== $folder && !str_starts_with($requested, $folder . '/')) {
+                http_response_code(404);
+                echo 'Not Found';
+                return true;
+            }
+            $requested = substr($requested, strlen($folder));
+        }
+        $relative = ltrim($requested, '/');
         // The private folders and dot files the shipped .htaccess files deny.
         if (preg_match('#^(?:_bonumark_stream|scripts)(?:/|$)|(?:^|/)\.(?!well-known(?:/|$))#', $relative) === 1) {
             http_response_code(403);
@@ -249,8 +300,8 @@ function bts_router_source(string $root, string $requestHook = ''): string
             parse_str((string)parse_url($target, PHP_URL_QUERY), $rewritten);
             $_GET = array_merge($rewritten, $_GET);
             $_REQUEST = array_merge($_GET, $_POST);
-            $_SERVER['SCRIPT_NAME'] = '/index.php';
-            $_SERVER['PHP_SELF'] = '/index.php';
+            $_SERVER['SCRIPT_NAME'] = $folder . '/index.php';
+            $_SERVER['PHP_SELF'] = $folder . '/index.php';
             $_SERVER['SCRIPT_FILENAME'] = $root . '/index.php';
             chdir($root);
             require $root . '/index.php';
@@ -297,7 +348,7 @@ function bts_site_stop(string $id): void
         fwrite(STDOUT, 'Kept ' . $site['root'] . "\n");
         return;
     }
-    bts_remove_tree($site['root']);
+    bts_remove_tree($site['docroot'] ?? $site['root']);
 }
 
 /**

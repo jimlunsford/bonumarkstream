@@ -583,15 +583,3 @@ function bms_render_robots_txt(): string
     }
     return implode("\n", $lines) . "\n";
 }
-
-function bms_generate_static_sitemap(?array $streamPosts = null, ?array $pages = null, ?string $targetRoot = null): void
-{
-    if (!bms_sitemap_enabled()) {
-        return;
-    }
-    $streamPosts = $streamPosts ?? bms_list_content_records('published');
-    $pages = $pages ?? bms_list_page_records('published');
-    bms_write_file(bms_static_site_export_path('sitemap.xml', $targetRoot), bms_render_xml_sitemap($streamPosts, $pages));
-    bms_write_file(bms_static_site_export_path('sitemap.xsl', $targetRoot), bms_render_sitemap_xsl());
-    bms_write_file(bms_static_site_export_path('robots.txt', $targetRoot), bms_render_robots_txt());
-}

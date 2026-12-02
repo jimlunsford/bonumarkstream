@@ -189,17 +189,6 @@ function bms_handle_page_route(): void
 }
 
 
-function bms_generate_static_page_exports(?string $targetRoot = null): int
-{
-    $count = 0;
-    bms_delete_directory(bms_static_site_export_path('pages', $targetRoot));
-    foreach (bms_list_page_records('published') as $page) {
-        bms_write_file(bms_page_export_index_path_for_page($page, $targetRoot), bms_render_page($page));
-        $count++;
-    }
-    return $count;
-}
-
 function bms_page_trash_original_status(string $status): string
 {
     return $status === 'published' ? 'page_published' : 'page_draft';

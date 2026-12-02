@@ -385,63 +385,37 @@ try {
             bms_export_test_expect(str_contains($form['body'], 'Export failed. No download was created.'), $label . ': error shown to owner');
             $clean($label);
         };
-        // All fault doubles are installed in the temporary application only.
-        $faultClass = <<<'PHP'
-
-class BmsExportFaultZip extends ZipArchive
-{
-    public function open(string $filename, int $flags = 0): bool|int
-    {
-        if (trim((string)@file_get_contents(__DIR__ . '/../fault.txt')) === 'open') { return ZipArchive::ER_OPEN; }
-        return parent::open($filename, $flags);
-    }
-    public function close(): bool
-    {
-        $roots = glob(bms_static_site_export_root() . '/export-*') ?: [];
-        $index = $roots !== [] ? $roots[0] . '/index.html' : '';
-        $state = ['index_exists_before_close' => is_file($index)];
-        $fault = trim((string)@file_get_contents(__DIR__ . '/../fault.txt'));
-        if ($fault === 'missing-file' && is_file($index)) { unlink($index); }
-        $result = $fault === 'close' ? false : parent::close();
-        $state['close_succeeded'] = $result;
-        $state['index_exists_after_close'] = is_file($index);
-        file_put_contents(__DIR__ . '/../close-trace.json', json_encode($state));
-        return $result;
-    }
-}
-PHP;
-        $instrumented = str_replace('$zip = new ZipArchive();', '$zip = new BmsExportFaultZip();', $originalExport, $replaced);
-        if ($replaced !== 1) { throw new RuntimeException('Cannot instrument exact export constructor.'); }
-        $instrumented = str_replace("bms_require_capability('view_system');", "bms_require_capability('view_system');\n" . $faultClass, $instrumented);
+        // All fault doubles are installed in the temporary application only:
+        // each replaces one exact line of the export builder.
+        $builderPath = $temporary . '/_bonumark_stream/app/export-builder.php';
+        $originalBuilder = (string)file_get_contents($builderPath);
+        $fault = static function (string $search, string $replace) use ($builderPath, $originalBuilder): void {
+            $instrumented = str_replace($search, $replace, $originalBuilder, $replaced);
+            if ($replaced !== 1) { throw new RuntimeException('Cannot instrument the export builder at: ' . $search); }
+            file_put_contents($builderPath, $instrumented);
+        };
+        $faults = [
+            // The renderer throws after part of the static site is written.
+            'generation throws after partial output' => ["                \$cursor['done'] = (int)\$cursor['done'] + 1;\n                return true;\n            }, (int)\$cursor['done'], 50);", "                \$cursor['done'] = (int)\$cursor['done'] + 1;\n                throw new RuntimeException('Injected renderer failure after partial output.');\n            }, (int)\$cursor['done'], 50);"],
+            // The renderer returns without a homepage.
+            'generation returns without homepage' => ["\$home = bms_render_stream_index_from_database(false, 1, 'home');", "\$home = '';"],
+            // The archive cannot be opened, a listed file is gone when it is
+            // added, and the archive cannot be finished.
+            'ZIP open' => ["\$archive = fopen(\$archivePath, 'c+b');", "\$archive = false;"],
+            'ZIP missing-file' => ["\$zip->addFile(\$entry, \$base . '/' . \$relative, \$compress);", "\$zip->addFile(\$entry, \$base . '/missing-' . \$relative, \$compress);"],
+            'ZIP close' => ["\$copied = stream_copy_to_stream(\$this->central, \$this->archive);", "\$copied = -1;"],
+        ];
         foreach (['static', 'full'] as $kind) {
             rename($rendererPath, $rendererPath . '.held');
             try {
                 $reject($kind, $kind . ' renderer unavailable');
                 bms_export_test_expect($post('media')['status'] === 200, 'Missing renderer does not block Media export');
             } finally { rename($rendererPath . '.held', $rendererPath); }
-            // Block the core renderer's Stream directory with a real file. Its
-            // normal write helper must throw after creating partial output.
-            $broken = str_replace('        bms_delete_directory($targetRoot);', "        bms_delete_directory(\$targetRoot);\n        bms_write_file(\$targetRoot . '/stream', 'blocked directory');", $originalRenderer, $replaced);
-            if ($replaced !== 1) { throw new RuntimeException('Cannot instrument exact renderer directory preparation.'); }
-            file_put_contents($rendererPath, $broken);
-            try { $reject($kind, $kind . ' generation throws after partial output'); } finally { file_put_contents($rendererPath, $originalRenderer); }
-            file_put_contents($rendererPath, str_replace("function bms_generate_static_site_export(?string \$targetRoot = null): int\n{", "function bms_generate_static_site_export(?string \$targetRoot = null): int\n{\n    return 0;", $originalRenderer));
-            try { $reject($kind, $kind . ' generation returns without homepage'); } finally { file_put_contents($rendererPath, $originalRenderer); }
-            file_put_contents($exportPath, $instrumented);
-            foreach (['open', 'missing-file', 'close'] as $fault) {
-                file_put_contents($temporary . '/fault.txt', $fault);
-                $reject($kind, $kind . ' ZIP ' . $fault);
-                if ($fault !== 'open') {
-                    $trace = json_decode((string)file_get_contents($temporary . '/close-trace.json'), true);
-                    bms_export_test_expect(($trace['index_exists_before_close'] ?? false) === true, $kind . ' ' . $fault . ': generated input survived until close');
-                    bms_export_test_expect(($trace['close_succeeded'] ?? true) === false, $kind . ' ' . $fault . ': finalization failure actually observed');
-                }
+            foreach ($faults as $label => [$search, $replace]) {
+                $fault($search, $replace);
+                try { $reject($kind, $kind . ' ' . $label); } finally { file_put_contents($builderPath, $originalBuilder); }
             }
-            unlink($temporary . '/fault.txt');
             $inspect($post($kind), $kind, $kind . ' recovery after failure');
-            $trace = json_decode((string)file_get_contents($temporary . '/close-trace.json'), true);
-            bms_export_test_expect($trace === ['index_exists_before_close' => true, 'close_succeeded' => true, 'index_exists_after_close' => true], $kind . ': successful close completes before input cleanup');
-            file_put_contents($exportPath, $originalExport);
         }
         // Empty Stream still produces the index, Page, feeds and discovery files.
         $pdo->exec("UPDATE `{$prefix}posts` SET status='draft' WHERE slug='public-post'");
@@ -488,7 +462,7 @@ PHP;
         $count = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts`")->fetchColumn();
         bms_export_test_expect($imported['status'] === 302 && $count > $before, 'Explicit confirmation imports exported Markdown through existing importer');
         bms_export_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE content_body LIKE '%faithful words%' AND status='draft'")->fetchColumn() > 0, 'Markdown round trip retains content in database records');
-        bms_export_test_expect((glob($temporary . '/_bonumark_stream/import-staging/previews/*') ?: []) === [], 'Confirmed import cleans private preview files');
+        bms_export_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_previews`")->fetchColumn() === 0 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_preview_items`")->fetchColumn() === 0, 'Confirmed import removes its private preview rows');
     }
     bms_export_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Export adds no migrations');
     $report['completed'] = true;

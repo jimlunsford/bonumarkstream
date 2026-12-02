@@ -13,9 +13,9 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
         return preg_match('/\.(md|markdown|txt)$/', $name) === 1;
     }
 
-    public function importPreview(array $file): BMS_ImportResult
+    public function importPreview(array $file, ?BMS_ImportPreviewWriter $writer = null): BMS_ImportResult
     {
-        $result = new BMS_ImportResult($this->label());
+        $result = new BMS_ImportResult($this->label(), $writer);
         $path = (string)($file['tmp_name'] ?? '');
         $name = (string)($file['name'] ?? 'import.md');
         if ($path === '' || !bms_import_uploaded_file_is_readable($path)) {

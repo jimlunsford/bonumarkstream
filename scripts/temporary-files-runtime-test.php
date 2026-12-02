@@ -2,12 +2,13 @@
 /**
  * Abandoned temporary files regression test (Work 51).
  *
- * A disposable install holds, in its private folders, the files Import,
- * Upgrade, and Export leave behind: import previews and the media they
- * staged, uploaded upgrade packages and the folders of upgrade checks and
- * installs, and unfinished exports. Some are two days old, some were just
- * written. Opening Admin → Import, opening Admin → Upgrade, and running the
- * scheduled tasks each remove the old ones and keep the rest:
+ * A disposable install holds what Import, Upgrade, and Export leave behind:
+ * import previews in the database, with their items and media rows, the
+ * media they staged, preview files earlier versions wrote, uploaded upgrade
+ * packages and the folders of upgrade checks and installs, and unfinished
+ * exports. Some are two days old, some were just written. Opening Admin →
+ * Import, opening Admin → Upgrade, and running the scheduled tasks each
+ * remove the old ones and keep the rest:
  *
  * - a fresh preview, and staged media it uses even when that media is old,
  * - upgrade backups, the import folder, and names Bonumark did not give,
@@ -61,11 +62,12 @@ function tempfiles_plant_all(string $site, string $outside): array
 {
     $private = bts_site($site)['root'] . '/_bonumark_stream';
     $old = 2 * 86400;
-    $livePreview = str_repeat('a', 32);
     $liveToken = str_repeat('b', 24);
+    $staleToken = str_repeat('5', 24);
     $remove = [
         'import-staging/previews/' . str_repeat('c', 32) . '.json' => false,
         'import-staging/' . str_repeat('d', 24) => true,
+        'import-staging/' . $staleToken => true,
         'tmp/upgrades/pending/' . str_repeat('e', 32) . '.zip' => false,
         'tmp/upgrades/precheck-' . str_repeat('f', 32) => true,
         'tmp/upgrades/20261101-101010-0a1b2c3d' => true,
@@ -90,23 +92,60 @@ function tempfiles_plant_all(string $site, string $outside): array
     foreach ($keep as $path => [$folder, $age]) {
         tempfiles_plant($private . '/' . $path, $age, $folder);
     }
-    // A preview in use, written a minute ago, whose staged media is old.
-    $preview = $private . '/import-staging/previews/' . $livePreview . '.json';
-    file_put_contents($preview, json_encode(['token' => $livePreview, 'items' => [['body' => '![Photo](bms-import-media://' . $liveToken . '/photo.jpg)']]], JSON_UNESCAPED_SLASHES));
-    touch($preview, time() - 60);
+    // A preview in use, last used a minute ago, whose staged media is old,
+    // and a preview nobody has used for two days, with its rows and media.
+    tempfiles_plant_preview($site, str_repeat('a', 32), 60, $liveToken);
+    tempfiles_plant_preview($site, str_repeat('6', 32), $old, $staleToken);
+    // A preview file an earlier version wrote a minute ago is never used
+    // again; it no longer keeps the media it names.
+    $legacy = $private . '/import-staging/previews/' . str_repeat('8', 32) . '.json';
+    file_put_contents($legacy, json_encode(['token' => str_repeat('8', 32), 'items' => [['body' => '![Photo](bms-import-media://' . str_repeat('d', 24) . '/photo.jpg)']]], JSON_UNESCAPED_SLASHES));
+    touch($legacy, time() - 60);
     // A symbolic link to old files elsewhere, under a staging name.
     tempfiles_plant($outside, $old, true);
     @symlink($outside, $private . '/import-staging/' . str_repeat('7', 24));
     return [
         'remove' => array_keys($remove),
-        'keep' => array_merge(array_keys($keep), ['import-staging/previews/' . $livePreview . '.json', 'import-staging/' . str_repeat('7', 24)]),
+        'keep' => array_merge(array_keys($keep), ['import-staging/previews/' . str_repeat('8', 32) . '.json', 'import-staging/' . str_repeat('7', 24)]),
     ];
+}
+
+/**
+ * A preview in the database, last used $age seconds ago, with two items and
+ * one media library file, whose files are staged under $token.
+ */
+function tempfiles_plant_preview(string $site, string $previewToken, int $age, string $token): void
+{
+    $prefix = bts_site($site)['prefix'];
+    $pdo = bts_pdo();
+    $when = gmdate('Y-m-d H:i:s', time() - $age);
+    $details = json_encode(['staging_tokens' => [$token], 'media_library' => ['token' => $token]], JSON_UNESCAPED_SLASHES);
+    $pdo->prepare('INSERT INTO `' . $prefix . "import_previews` (token, user_id, format_version, state, filename, importer, item_count, media_count, details_json, created_at, updated_at) VALUES (?, 1, 1, 'ready', 'planted.zip', 'Bonumark Stream Export', 2, 1, ?, ?, ?)")
+        ->execute([$previewToken, $details, $when, $when]);
+    $id = (int)$pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO `' . $prefix . "import_preview_items` (preview_id, position, slug, label, item_json) VALUES (?, 1, 'one', 'One', '{}'), (?, 2, 'two', 'Two', '{}')")->execute([$id, $id]);
+    $pdo->prepare('INSERT INTO `' . $prefix . "import_preview_media` (preview_id, position, public_path, item_json) VALUES (?, 1, 'media/2026/01/photo.jpg', '{}')")->execute([$id]);
+}
+
+/** The previews in the database, by token, with how many item and media rows each has. */
+function tempfiles_previews(string $site): array
+{
+    $prefix = bts_site($site)['prefix'];
+    $previews = [];
+    foreach (bts_pdo()->query('SELECT p.token, (SELECT COUNT(*) FROM `' . $prefix . 'import_preview_items` i WHERE i.preview_id = p.id) AS items, (SELECT COUNT(*) FROM `' . $prefix . 'import_preview_media` m WHERE m.preview_id = p.id) AS media FROM `' . $prefix . 'import_previews` p')->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $previews[(string)$row['token']] = [(int)$row['items'], (int)$row['media']];
+    }
+    $orphans = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'import_preview_items` i LEFT JOIN `' . $prefix . 'import_previews` p ON p.id = i.preview_id WHERE p.id IS NULL')->fetchColumn()
+        + (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . $prefix . 'import_preview_media` m LEFT JOIN `' . $prefix . 'import_previews` p ON p.id = m.preview_id WHERE p.id IS NULL')->fetchColumn();
+    return ['previews' => $previews, 'orphans' => $orphans];
 }
 
 /** Check the planted files after one sweep. */
 function tempfiles_check(string $site, string $outside, array $planted, string $label): void
 {
     $private = bts_site($site)['root'] . '/_bonumark_stream';
+    $previews = tempfiles_previews($site);
+    bts_check($previews['previews'] === [str_repeat('a', 32) => [2, 1]] && $previews['orphans'] === 0, $label . ' removes the preview unused for two days with its item and media rows, and keeps the preview in use (' . json_encode($previews) . ')');
     $left = array_values(array_filter($planted['remove'], static fn(string $path): bool => file_exists($private . '/' . $path) || is_link($private . '/' . $path)));
     $gone = array_values(array_filter($planted['keep'], static fn(string $path): bool => !file_exists($private . '/' . $path) && !is_link($private . '/' . $path)));
     bts_check($left === [], $label . ' removes abandoned previews, staged media, upgrade packages and folders, and unfinished exports' . ($left === [] ? '' : ' (left: ' . implode(', ', $left) . ')'));
@@ -125,6 +164,10 @@ function tempfiles_reset(string $site, string $outside): void
         bts_remove_tree($private . '/' . $folder);
     }
     bts_remove_tree($outside);
+    $prefix = bts_site($site)['prefix'];
+    foreach (['import_preview_items', 'import_preview_media', 'import_previews'] as $table) {
+        bts_pdo()->exec('DELETE FROM `' . $prefix . $table . '`');
+    }
 }
 
 bts_section('Admin → Import, Admin → Upgrade, and the scheduler', static function () use ($source, $outside): void {
@@ -165,7 +208,7 @@ bts_section('Admin → Import, Admin → Upgrade, and the scheduler', static fun
     $upgradeFiles = array_values(array_filter($planted['remove'], static fn(string $path): bool => str_starts_with($path, 'tmp/upgrades/')));
     $kept = array_values(array_filter($upgradeFiles, static fn(string $path): bool => file_exists($private . '/' . $path)));
     bts_check($kept === $upgradeFiles, 'While an upgrade waits for recovery, its old package and folders stay (' . count($kept) . ' of ' . count($upgradeFiles) . ')');
-    bts_check(!file_exists($private . '/import-staging/previews/' . str_repeat('c', 32) . '.json'), 'Abandoned import previews are still removed then');
+    bts_check(!file_exists($private . '/import-staging/previews/' . str_repeat('c', 32) . '.json') && !isset(tempfiles_previews($site)['previews'][str_repeat('6', 32)]), 'Abandoned import previews are still removed then');
     unlink($private . '/data/upgrade-recovery.json');
     tempfiles_reset($site, $outside);
     bts_site_stop($site);
@@ -194,7 +237,7 @@ bts_section('Sign-out and an import in progress', static function () use ($sourc
         bts_request($site, '/admin/import.php', $cookies, ['csrf_token' => bts_token($page['body']), 'import_action' => 'preview'], ['files' => ['import_file' => ['twitter.zip', 'application/zip', $archive]]]);
         return bts_request($site, '/admin/import.php', $cookies);
     };
-    $previews = static fn(): array => glob($private . '/import-staging/previews/*.json') ?: [];
+    $previews = static fn(): array => array_keys(tempfiles_previews($site)['previews']);
     $staged = static fn(): array => array_values(array_filter(glob($private . '/import-staging/*') ?: [], static fn(string $path): bool => preg_match('/\/[a-f0-9]{24}$/', $path) === 1));
 
     $preview = $upload($owner);

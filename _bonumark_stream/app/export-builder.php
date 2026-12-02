@@ -1,0 +1,1085 @@
+<?php
+/**
+ * Exports built in steps.
+ *
+ * An export is a job: a private folder under tmp/exports/ that holds the ZIP
+ * as it grows, its central directory, and a small state file. Each request
+ * works on the job for about ten seconds and stops at the next boundary, so a
+ * large site's export completes over several requests, each well inside
+ * ordinary PHP time limits. A small site's export finishes in the first
+ * request and downloads at once, as before.
+ *
+ * BMS_ZipWriter appends entries to the ZIP and records each one's central
+ * directory entry; the archive is finished, with its central directory, only
+ * once every entry is written. The state names how many bytes of each file
+ * are complete, so a request stopped part way, at PHP's time limit say,
+ * leaves at most a partial entry that the next step cuts off and writes
+ * again.
+ *
+ * Posts are read a batch at a time: Markdown in the order the export has
+ * always listed them, and the static site through the stored Stream order
+ * (see stream-order.php), so no request holds the archive. The contents are
+ * those of the single-request export this replaces.
+ *
+ * A job belongs to the session that started it. Cancelling it, starting
+ * another, a failed step, and signing out remove it at once; one nobody
+ * continues for an hour is removed on the next visit to Export, and
+ * bms_sweep_stale_temporary_files() removes any left for a day.
+ */
+require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/media.php';
+require_once __DIR__ . '/portability.php';
+
+/**
+ * Writes a ZIP archive an entry at a time, across requests. Entries are
+ * written with their sizes and CRC in the local header; ZIP64 records are
+ * added when an archive, an entry, or the number of entries needs them.
+ */
+final class BMS_ZipWriter
+{
+
+    /** @var resource */
+    private $archive;
+    /** @var resource */
+    private $central;
+    private int $offset;
+    private int $entries;
+    private int $centralBytes;
+
+    /** @param resource $archive @param resource $central */
+    private function __construct($archive, $central, int $offset, int $entries, int $centralBytes)
+    {
+        $this->archive = $archive;
+        $this->central = $central;
+        $this->offset = $offset;
+        $this->entries = $entries;
+        $this->centralBytes = $centralBytes;
+    }
+
+    /**
+     * Open the archive at $archivePath with its central directory at
+     * $centralPath, as $state left them. Bytes past the state, written by a
+     * step that stopped part way, are cut off.
+     *
+     * @param array{offset?:int,entries?:int,central_bytes?:int} $state
+     */
+    public static function open(string $archivePath, string $centralPath, array $state): self
+    {
+        $archive = fopen($archivePath, 'c+b');
+        $central = $archive !== false ? fopen($centralPath, 'c+b') : false;
+        if ($archive === false || $central === false) {
+            throw new RuntimeException('Could not open the export ZIP.');
+        }
+        $offset = max(0, (int)($state['offset'] ?? 0));
+        $centralBytes = max(0, (int)($state['central_bytes'] ?? 0));
+        if (!ftruncate($archive, $offset) || !ftruncate($central, $centralBytes)) {
+            throw new RuntimeException('Could not prepare the export ZIP.');
+        }
+        fseek($archive, $offset);
+        fseek($central, $centralBytes);
+        return new self($archive, $central, $offset, max(0, (int)($state['entries'] ?? 0)), $centralBytes);
+    }
+
+    /**
+     * The size or offset from which ZIP64 fields are written: just under
+     * the 4 GB the classic fields hold. Tests may define
+     * BMS_ZIP_WRITER_ZIP64_FROM to reach every ZIP64 record with a small
+     * archive.
+     */
+    private static function zip64From(): int
+    {
+        return defined('BMS_ZIP_WRITER_ZIP64_FROM') ? max(1, (int)BMS_ZIP_WRITER_ZIP64_FROM) : 0xFFFF0000;
+    }
+
+    /** @return array{offset:int,entries:int,central_bytes:int} */
+    public function state(): array
+    {
+        return ['offset' => $this->offset, 'entries' => $this->entries, 'central_bytes' => $this->centralBytes];
+    }
+
+    /** Write what is buffered, so the state names only bytes on disk. */
+    public function flush(): void
+    {
+        if (!fflush($this->archive) || !fflush($this->central)) {
+            throw new RuntimeException('Could not write the export ZIP. Check the available storage.');
+        }
+    }
+
+    public function close(): void
+    {
+        if (is_resource($this->archive)) {
+            fclose($this->archive);
+        }
+        if (is_resource($this->central)) {
+            fclose($this->central);
+        }
+    }
+
+    /** Add $data as the entry $name, compressed unless that would not make it smaller. */
+    public function addString(string $name, string $data, bool $compress = true, ?int $time = null): void
+    {
+        // One time for both headers: the local header and the central
+        // directory must agree.
+        $time = $time ?? time();
+        $crc = crc32($data);
+        $size = strlen($data);
+        $method = 0;
+        $payload = $data;
+        if ($compress && $size > 0) {
+            $deflated = gzdeflate($data, 6);
+            if ($deflated !== false && strlen($deflated) < $size) {
+                $payload = $deflated;
+                $method = 8;
+            }
+        }
+        $headerAt = $this->offset;
+        $zip64 = $size >= self::zip64From();
+        $this->write($this->localHeader($name, $method, $time, $crc, strlen($payload), $size, $zip64));
+        $this->write($payload);
+        $this->record($name, $method, $time, $crc, strlen($payload), $size, $headerAt, $zip64);
+    }
+
+    /**
+     * Add the file at $path as the entry $name, read a block at a time, so a
+     * file of any size takes little memory. With $compress false it is
+     * stored as it is, as already-compressed media should be.
+     */
+    public function addFile(string $name, string $path, bool $compress, ?int $time = null): void
+    {
+        clearstatcache(true, $path);
+        $size = @filesize($path);
+        $input = $size !== false ? @fopen($path, 'rb') : false;
+        if ($input === false) {
+            throw new RuntimeException('Could not read a file for the export ZIP.');
+        }
+        $time = $time ?? ((int)@filemtime($path) ?: time());
+        $zip64 = (int)$size >= self::zip64From();
+        $headerAt = $this->offset;
+        try {
+            if (!$compress || (int)$size === 0) {
+                $crc = (int)hexdec((string)hash_file('crc32b', $path));
+                $this->write($this->localHeader($name, 0, $time, $crc, (int)$size, (int)$size, $zip64));
+                $copied = stream_copy_to_stream($input, $this->archive);
+                if ($copied !== (int)$size) {
+                    throw new RuntimeException('Could not copy a file into the export ZIP.');
+                }
+                $this->offset += $copied;
+                $this->record($name, 0, $time, $crc, (int)$size, (int)$size, $headerAt, $zip64);
+                return;
+            }
+            // The local header is written first and completed once the
+            // compressed size and CRC are known.
+            $this->write($this->localHeader($name, 8, $time, 0, 0, 0, $zip64));
+            $context = deflate_init(ZLIB_ENCODING_RAW, ['level' => 6]);
+            $hash = hash_init('crc32b');
+            $read = 0;
+            $written = 0;
+            while (!feof($input)) {
+                $chunk = (string)fread($input, 1048576);
+                if ($chunk === '') {
+                    continue;
+                }
+                $read += strlen($chunk);
+                hash_update($hash, $chunk);
+                $out = deflate_add($context, $chunk, ZLIB_NO_FLUSH);
+                $written += strlen($out);
+                $this->write($out);
+            }
+            $out = deflate_add($context, '', ZLIB_FINISH);
+            $written += strlen($out);
+            $this->write($out);
+            if ($read !== (int)$size) {
+                throw new RuntimeException('A file changed while it was added to the export ZIP.');
+            }
+            $crc = (int)hexdec(hash_final($hash));
+            $end = $this->offset;
+            fseek($this->archive, $headerAt + 14);
+            fwrite($this->archive, $zip64 ? pack('V', $crc) : pack('VVV', $crc, $written, $read));
+            if ($zip64) {
+                fseek($this->archive, $headerAt + 30 + strlen($name) + 4);
+                fwrite($this->archive, pack('PP', $read, $written));
+            }
+            fseek($this->archive, $end);
+            $this->record($name, 8, $time, $crc, $written, $read, $headerAt, $zip64);
+        } finally {
+            fclose($input);
+        }
+    }
+
+    /** Write the central directory and the end records. The archive is complete afterwards. */
+    public function finish(): void
+    {
+        $this->flush();
+        $centralAt = $this->offset;
+        fseek($this->central, 0);
+        $copied = stream_copy_to_stream($this->central, $this->archive);
+        if ($copied !== $this->centralBytes) {
+            throw new RuntimeException('Could not finish the export ZIP.');
+        }
+        $this->offset += $copied;
+        $needs64 = $this->entries >= 0xFFFF || $centralAt >= self::zip64From() || $this->centralBytes >= self::zip64From();
+        if ($needs64) {
+            // The ZIP64 end record holds the real values; the classic one
+            // says so with its largest values.
+            $record64At = $this->offset;
+            $this->write(pack('VPvvVVPPPP', 0x06064b50, 44, 0x0314, 45, 0, 0, $this->entries, $this->entries, $this->centralBytes, $centralAt));
+            $this->write(pack('VVPV', 0x07064b50, 0, $record64At, 1));
+        }
+        $this->write(pack('VvvvvVVv',
+            0x06054b50, 0, 0,
+            $needs64 ? 0xFFFF : $this->entries, $needs64 ? 0xFFFF : $this->entries,
+            $needs64 ? 0xFFFFFFFF : $this->centralBytes, $needs64 ? 0xFFFFFFFF : $centralAt, 0));
+        $this->flush();
+    }
+
+    private function write(string $bytes): void
+    {
+        if ($bytes === '') {
+            return;
+        }
+        $length = strlen($bytes);
+        $done = 0;
+        while ($done < $length) {
+            $wrote = fwrite($this->archive, $done === 0 ? $bytes : substr($bytes, $done));
+            if ($wrote === false || $wrote === 0) {
+                throw new RuntimeException('Could not write the export ZIP. Check the available storage.');
+            }
+            $done += $wrote;
+        }
+        $this->offset += $length;
+    }
+
+    /** DOS time and date of a Unix time, as ZIP headers hold them. @return array{int,int} */
+    private static function dosTime(int $time): array
+    {
+        $parts = getdate(max($time, mktime(0, 0, 0, 1, 1, 1980)));
+        return [
+            ($parts['hours'] << 11) | ($parts['minutes'] << 5) | intdiv($parts['seconds'], 2),
+            (($parts['year'] - 1980) << 9) | ($parts['mon'] << 5) | $parts['mday'],
+        ];
+    }
+
+    private static function flags(string $name): int
+    {
+        // Names with bytes outside ASCII are UTF-8.
+        return preg_match('/[\x80-\xFF]/', $name) === 1 ? 0x0800 : 0;
+    }
+
+    private function localHeader(string $name, int $method, int $time, int $crc, int $compressed, int $size, bool $zip64): string
+    {
+        [$dosTime, $dosDate] = self::dosTime($time);
+        $extra = $zip64 ? pack('vvPP', 0x0001, 16, $size, $compressed) : '';
+        return pack('VvvvvvVVVvv',
+            0x04034b50, $zip64 ? 45 : 20, self::flags($name), $method, $dosTime, $dosDate, $crc,
+            $zip64 ? 0xFFFFFFFF : $compressed, $zip64 ? 0xFFFFFFFF : $size,
+            strlen($name), strlen($extra)) . $name . $extra;
+    }
+
+    private function record(string $name, int $method, int $time, int $crc, int $compressed, int $size, int $headerAt, bool $zip64): void
+    {
+        [$dosTime, $dosDate] = self::dosTime($time);
+        $farOffset = $headerAt >= self::zip64From();
+        $extra = '';
+        if ($zip64 || $farOffset) {
+            $fields = ($zip64 ? pack('PP', $size, $compressed) : '') . ($farOffset ? pack('P', $headerAt) : '');
+            $extra = pack('vv', 0x0001, strlen($fields)) . $fields;
+        }
+        $entry = pack('VvvvvvvVVVvvvvvVV',
+            0x02014b50, 0x0314, ($zip64 || $farOffset) ? 45 : 20, self::flags($name), $method, $dosTime, $dosDate, $crc,
+            $zip64 ? 0xFFFFFFFF : $compressed, $zip64 ? 0xFFFFFFFF : $size,
+            strlen($name), strlen($extra), 0, 0, 0, 0100644 << 16,
+            $farOffset ? 0xFFFFFFFF : $headerAt) . $name . $extra;
+        if (fwrite($this->central, $entry) !== strlen($entry)) {
+            throw new RuntimeException('Could not write the export ZIP. Check the available storage.');
+        }
+        $this->centralBytes += strlen($entry);
+        $this->entries++;
+    }
+}
+
+/** The kinds of export Admin → Export builds. */
+function bms_export_kinds(): array
+{
+    return ['markdown', 'static', 'media', 'database', 'full'];
+}
+
+/** The work of each kind of export, in the order its entries are written. */
+function bms_export_job_phases(string $kind): array
+{
+    return match ($kind) {
+        'markdown' => ['markdown', 'markdown_files', 'versions', 'export_txt', 'finish'],
+        'static' => ['static_posts', 'static_archive', 'static_index', 'static_pages', 'static_assets', 'static_media', 'export_txt', 'finish'],
+        'media' => ['media', 'export_txt', 'finish'],
+        'database' => ['database', 'database_file', 'export_txt', 'finish'],
+        'full' => ['markdown', 'markdown_files', 'versions', 'static_posts', 'static_archive', 'static_index', 'static_pages', 'static_assets', 'media', 'database', 'database_file', 'export_txt', 'finish'],
+        default => throw new RuntimeException('Unknown export type.'),
+    };
+}
+
+/** The time one request may spend on an export before it stops and lets the owner continue. */
+function bms_export_step_seconds(): float
+{
+    $limit = (int)ini_get('max_execution_time');
+    return $limit > 0 ? max(2.0, min(10.0, $limit * 0.4)) : 10.0;
+}
+
+/** Seconds without a step after which an export the owner started is abandoned. */
+function bms_export_job_idle_seconds(): int
+{
+    return 3600;
+}
+
+function bms_export_job_session_key(): string
+{
+    return 'bms_export_job';
+}
+
+/** The folder of the export job $token, or of all of them. */
+function bms_export_job_directory(string $token = ''): string
+{
+    $root = bms_root_path('tmp/exports');
+    $token = preg_replace('/[^a-f0-9]/', '', strtolower($token)) ?? '';
+    return $token !== '' ? $root . '/export-' . $token : $root;
+}
+
+/** Start an export of $kind for the signed-in owner. */
+function bms_export_job_start(string $kind): array
+{
+    bms_export_job_phases($kind);
+    $token = bin2hex(random_bytes(12));
+    $directory = bms_export_job_directory($token);
+    if (!is_dir($directory) && !mkdir($directory, 0700, true)) {
+        throw new RuntimeException('Could not create export directory.');
+    }
+    $job = [
+        'version' => 1,
+        'token' => $token,
+        'kind' => $kind,
+        'user_id' => (int)(bms_current_user_id() ?? 0),
+        'filename' => 'bonumark-stream-export-' . $kind . '-' . date('Ymd-His') . '.zip',
+        'started_at' => time(),
+        'updated_at' => time(),
+        'phase' => 0,
+        'cursor' => [],
+        'zip' => ['offset' => 0, 'entries' => 0, 'central_bytes' => 0],
+        'done' => false,
+        'steps' => 0,
+    ];
+    bms_export_job_save($job);
+    $_SESSION[bms_export_job_session_key()] = ['token' => $token];
+    return $job;
+}
+
+/** Save a job's state, replacing the earlier one in one rename. */
+function bms_export_job_save(array $job): void
+{
+    $directory = bms_export_job_directory((string)$job['token']);
+    $job['updated_at'] = time();
+    $temporary = $directory . '/state.json.' . bin2hex(random_bytes(4));
+    $encoded = json_encode($job, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (!is_string($encoded) || file_put_contents($temporary, $encoded) === false || !rename($temporary, $directory . '/state.json')) {
+        @unlink($temporary);
+        throw new RuntimeException('Could not save the export progress.');
+    }
+}
+
+/** The job with token $token, or null. */
+function bms_export_job_load(string $token): ?array
+{
+    if (preg_match('/^[a-f0-9]{24}$/', $token) !== 1) {
+        return null;
+    }
+    $directory = bms_export_job_directory($token);
+    if (is_link($directory) || !is_file($directory . '/state.json')) {
+        return null;
+    }
+    $job = json_decode((string)file_get_contents($directory . '/state.json'), true);
+    return is_array($job) && (string)($job['token'] ?? '') === $token ? $job : null;
+}
+
+/**
+ * The session's unfinished export, or null. One that belongs to another
+ * owner is not returned; one nobody has continued for an hour is removed.
+ */
+function bms_export_job_current(): ?array
+{
+    $entry = $_SESSION[bms_export_job_session_key()] ?? null;
+    if (!is_array($entry)) {
+        return null;
+    }
+    $job = bms_export_job_load((string)($entry['token'] ?? ''));
+    if ($job === null || (int)($job['user_id'] ?? -1) !== (int)(bms_current_user_id() ?? 0)) {
+        unset($_SESSION[bms_export_job_session_key()]);
+        return null;
+    }
+    if (time() - (int)($job['updated_at'] ?? 0) > bms_export_job_idle_seconds()) {
+        bms_export_job_delete($job);
+        unset($_SESSION[bms_export_job_session_key()]);
+        return null;
+    }
+    return $job;
+}
+
+/** Remove a job's folder and everything in it. */
+function bms_export_job_delete(array $job): void
+{
+    $directory = bms_export_job_directory((string)($job['token'] ?? ''));
+    if ($directory === bms_export_job_directory() || is_link($directory) || !is_dir($directory)) {
+        return;
+    }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
+        $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+    }
+    @rmdir($directory);
+}
+
+/** Remove the session's export, finished or not. */
+function bms_export_job_clear(): void
+{
+    $entry = $_SESSION[bms_export_job_session_key()] ?? null;
+    unset($_SESSION[bms_export_job_session_key()]);
+    if (is_array($entry)) {
+        $job = bms_export_job_load((string)($entry['token'] ?? ''));
+        if ($job !== null) {
+            bms_export_job_delete($job);
+        }
+    }
+}
+
+/** The finished archive of a job. */
+function bms_export_job_archive_path(array $job): string
+{
+    return bms_export_job_directory((string)$job['token']) . '/export.zip';
+}
+
+/**
+ * Work on a job until $deadline (a microtime) passes or the export is
+ * finished, at least one unit of work in either case, and save where it
+ * stopped. Only one request works on a job at a time.
+ */
+function bms_export_job_step(array $job, float $deadline): array
+{
+    $directory = bms_export_job_directory((string)$job['token']);
+    $lock = fopen($directory . '/lock', 'c');
+    if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+        if ($lock !== false) {
+            fclose($lock);
+        }
+        throw new RuntimeException('This export is already running in another window or tab. Wait for it to finish, then reload this page.');
+    }
+    $zip = null;
+    try {
+        $zip = BMS_ZipWriter::open($directory . '/export.zip', $directory . '/central.bin', (array)$job['zip']);
+        $phases = bms_export_job_phases((string)$job['kind']);
+        $job['steps'] = (int)($job['steps'] ?? 0) + 1;
+        $worked = false;
+        while (!$job['done']) {
+            $phase = $phases[(int)$job['phase']] ?? 'finish';
+            $finished = bms_export_run_phase($phase, $job, $zip, $deadline, $worked);
+            $worked = true;
+            if ($finished) {
+                $job['phase'] = (int)$job['phase'] + 1;
+                $job['cursor'] = [];
+                $job['done'] = $phase === 'finish';
+            }
+            $zip->flush();
+            $job['zip'] = $zip->state();
+            bms_export_job_save($job);
+            if (!$job['done'] && microtime(true) >= $deadline) {
+                break;
+            }
+        }
+        return $job;
+    } finally {
+        $zip?->close();
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+/**
+ * Run phase $phase of a job until it finishes or $deadline passes. Returns
+ * true when the phase is finished. $job['cursor'] holds where it stopped.
+ */
+function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, float $deadline, bool $worked): bool
+{
+    $cursor = &$job['cursor'];
+    // A step does at least one unit of work before it stops for time.
+    $timeUp = static function () use ($deadline, &$worked): bool {
+        if (!$worked) {
+            $worked = true;
+            return false;
+        }
+        return microtime(true) >= $deadline;
+    };
+    $directory = bms_export_job_directory((string)$job['token']);
+    switch ($phase) {
+        case 'markdown':
+            return bms_export_markdown_phase($cursor, $zip, $directory, $timeUp);
+        case 'markdown_files':
+            return bms_export_markdown_files_phase($cursor, $zip, $directory);
+        case 'versions':
+            return bms_export_directory_phase($cursor, $zip, $directory, 'versions', bms_content_path('versions'), 'content/versions', false, $timeUp);
+        case 'static_posts':
+        case 'static_archive':
+        case 'static_index':
+        case 'static_pages':
+            return bms_export_static_phase($phase, $cursor, $zip, $directory, $timeUp);
+        case 'static_assets':
+            return bms_export_directory_phase($cursor, $zip, $directory, 'assets', bms_public_path('assets'), 'static/assets', false, $timeUp);
+        case 'static_media':
+            return bms_export_directory_phase($cursor, $zip, $directory, 'static-media', bms_public_path('media'), 'static/media', true, $timeUp);
+        case 'media':
+            return bms_export_directory_phase($cursor, $zip, $directory, 'media', bms_public_path('media'), 'media', true, $timeUp);
+        case 'database':
+            return bms_export_database_phase($cursor, $directory, $timeUp);
+        case 'database_file':
+            $zip->addFile('database/bonumark.sql', $directory . '/database.sql', true);
+            @unlink($directory . '/database.sql');
+            return true;
+        case 'export_txt':
+            $kind = (string)$job['kind'];
+            $note = $kind === 'full' ? "Media: stored once, in media/. To publish the static copy in static/, copy media/ to static/media/.\n" : '';
+            $zip->addString('EXPORT.txt', "Bonumark Stream export\nType: {$kind}\nVersion: " . bms_version() . "\nGenerated: " . date('c') . "\n" . $note);
+            return true;
+        case 'finish':
+            $zip->finish();
+            return true;
+    }
+    throw new RuntimeException('Unknown export step.');
+}
+
+/** What a job has done and is doing, for the owner. */
+function bms_export_job_progress_text(array $job): string
+{
+    $labels = [
+        'markdown' => 'Writing Stream Posts and Pages as Markdown',
+        'markdown_files' => 'Writing the Markdown manifest and media library details',
+        'versions' => 'Adding stored content versions',
+        'static_posts' => 'Writing the static copy of each published Stream Post',
+        'static_archive' => 'Writing the static Stream archive',
+        'static_index' => 'Writing the static home page, feeds, and sitemap',
+        'static_pages' => 'Writing the static copy of each Page',
+        'static_assets' => 'Adding the static site\'s assets',
+        'static_media' => 'Adding media files to the static copy',
+        'media' => 'Adding media files',
+        'database' => 'Writing the private database copy',
+        'database_file' => 'Adding the private database copy',
+        'export_txt' => 'Finishing the export',
+        'finish' => 'Finishing the export',
+    ];
+    $phases = bms_export_job_phases((string)$job['kind']);
+    $phase = $phases[(int)$job['phase']] ?? 'finish';
+    $cursor = is_array($job['cursor'] ?? null) ? $job['cursor'] : [];
+    $text = ($labels[$phase] ?? 'Building the export') . ' (part ' . min(count($phases), (int)$job['phase'] + 1) . ' of ' . count($phases) . ')';
+    if (isset($cursor['done'], $cursor['total']) && (int)$cursor['total'] > 0) {
+        $text .= ': ' . number_format((int)$cursor['done']) . ' of ' . number_format((int)$cursor['total']) . ' done';
+    }
+    return $text . '.';
+}
+
+/**
+ * The Markdown export: each Stream Post and Page in the database, with its
+ * front matter, by status, in the order the export has always listed them.
+ * Its manifest entry is kept in a file and joined into manifest.json later.
+ */
+function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $directory, callable $timeUp): bool
+{
+    $sections = [
+        'published' => 'posts/published',
+        'drafts' => 'posts/drafts',
+        'scheduled' => 'posts/scheduled',
+        'pages/published' => 'pages/published',
+        'pages/drafts' => 'pages/drafts',
+    ];
+    $keys = array_keys($sections);
+    if (!isset($cursor['section'])) {
+        $cursor = ['section' => 0, 'after' => null, 'count' => 0, 'done' => 0, 'total' => 0];
+        if (bms_database_content_enabled() && bms_database_content_columns_ready()) {
+            $cursor['total'] = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " WHERE (post_type = 'stream' AND status IN ('published', 'draft', 'scheduled')) OR (post_type = 'page' AND status IN ('published', 'draft'))")->fetchColumn();
+        }
+        @unlink($directory . '/manifest-items.json');
+    }
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return true;
+    }
+    $items = fopen($directory . '/manifest-items.json', 'ab');
+    if ($items === false) {
+        throw new RuntimeException('Could not write the export manifest.');
+    }
+    $order = "CASE WHEN status = 'scheduled' THEN COALESCE(scheduled_at, created_at) ELSE COALESCE(published_at, created_at) END";
+    try {
+        while ((int)$cursor['section'] < count($keys)) {
+            $section = $keys[(int)$cursor['section']];
+            $status = bms_content_status_for_section($section);
+            $postType = bms_content_type_for_section($section);
+            $where = 'status = ? AND post_type = ?';
+            $parameters = [$status, $postType];
+            if (is_array($cursor['after'])) {
+                // The rows after the last one written, in the list's order.
+                $where .= ' AND (' . $order . ' < ? OR (' . $order . ' = ? AND id < ?))';
+                array_push($parameters, $cursor['after'][0], $cursor['after'][0], (int)$cursor['after'][1]);
+            }
+            $statement = bms_db()->prepare('SELECT *, ' . $order . ' AS bms_list_order FROM ' . bms_table('posts') . ' WHERE ' . $where . ' ORDER BY ' . $order . ' DESC, id DESC LIMIT 100');
+            $statement->execute($parameters);
+            $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
+            if ($rows === []) {
+                $cursor['section'] = (int)$cursor['section'] + 1;
+                $cursor['after'] = null;
+                continue;
+            }
+            foreach ($rows as $row) {
+                if ($timeUp()) {
+                    return false;
+                }
+                $listOrder = (string)$row['bms_list_order'];
+                unset($row['bms_list_order']);
+                $page = bms_database_row_to_content_page($row);
+                $slug = bms_slugify((string)($page['slug'] ?? ''));
+                if ($slug === '') {
+                    $slug = 'content-' . ((int)$cursor['count'] + 1);
+                }
+                $zipPath = 'markdown/' . $sections[$section] . '/' . $slug . '.md';
+                // The stored document plus the publication fields kept in
+                // database columns: the publication instant and the pin state.
+                $zip->addString($zipPath, bms_portability_export_document($page));
+                $item = [
+                    'path' => $zipPath,
+                    'title' => (string)($page['title'] ?? ''),
+                    'slug' => $slug,
+                    'status' => (string)($page['status'] ?? ''),
+                    'content_type' => (string)($page['content_type'] ?? $page['post_type'] ?? 'stream'),
+                    'date' => (string)($page['date'] ?? ''),
+                ];
+                fwrite($items, (string)json_encode($item, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+                $cursor['count'] = (int)$cursor['count'] + 1;
+                $cursor['done'] = (int)$cursor['done'] + 1;
+                $cursor['after'] = [$listOrder, (int)$row['id']];
+            }
+        }
+        return true;
+    } finally {
+        fclose($items);
+    }
+}
+
+/**
+ * Write a JSON document $head with the list $list . "\n" names, one encoded
+ * item a line, as its last member $key, formatted exactly as json_encode()
+ * with JSON_PRETTY_PRINT writes the whole document, a line at a time.
+ *
+ * @param resource $output
+ * @param iterable<array<string,mixed>> $items
+ */
+function bms_export_write_pretty_json($output, array $head, string $key, iterable $items): void
+{
+    $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+    $opening = (string)json_encode($head + [$key => []], $flags);
+    $marker = '"' . $key . '": []' . "\n}";
+    if (!str_ends_with($opening, $marker)) {
+        throw new RuntimeException('Could not write the export manifest.');
+    }
+    $first = true;
+    foreach ($items as $item) {
+        if ($first) {
+            fwrite($output, substr($opening, 0, -strlen('[]' . "\n}")) . "[\n");
+        } else {
+            fwrite($output, ",\n");
+        }
+        $first = false;
+        fwrite($output, '        ' . str_replace("\n", "\n        ", (string)json_encode($item, $flags)));
+    }
+    fwrite($output, $first ? $opening : "\n    ]\n}");
+}
+
+/** markdown/manifest.json, markdown/media.json, and markdown/README.txt. */
+function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, string $directory): bool
+{
+    $manifest = $directory . '/manifest.json';
+    $output = fopen($manifest, 'wb');
+    if ($output === false) {
+        throw new RuntimeException('Could not write the export manifest.');
+    }
+    try {
+        $lines = static function () use ($directory): Generator {
+            $input = @fopen($directory . '/manifest-items.json', 'rb');
+            if ($input === false) {
+                return;
+            }
+            try {
+                while (($line = fgets($input)) !== false) {
+                    $item = json_decode($line, true);
+                    if (is_array($item)) {
+                        yield $item;
+                    }
+                }
+            } finally {
+                fclose($input);
+            }
+        };
+        bms_export_write_pretty_json($output, [
+            'generated_at' => date('c'),
+            'source' => 'database-first-content-records',
+            'version' => bms_version(),
+            'format_version' => bms_portability_format_version(),
+        ], 'items', $lines());
+    } finally {
+        fclose($output);
+    }
+    $zip->addFile('markdown/manifest.json', $manifest, true);
+    @unlink($manifest);
+    @unlink($directory . '/manifest-items.json');
+
+    // Media library details, including files no post uses. A Full export also
+    // carries the files; Import restores both.
+    $mediaManifest = $directory . '/media.json';
+    $output = fopen($mediaManifest, 'wb');
+    if ($output === false) {
+        throw new RuntimeException('Could not write the media library details.');
+    }
+    try {
+        bms_export_write_pretty_json($output, [
+            'format' => 'bonumark-media-library',
+            'version' => 1,
+            'generated_at' => gmdate('c'),
+        ], 'items', bms_portability_media_manifest_items());
+    } finally {
+        fclose($output);
+    }
+    $zip->addFile(bms_portability_media_manifest_entry(), $mediaManifest, true);
+    @unlink($mediaManifest);
+    $zip->addString('markdown/README.txt', "This Markdown export was generated from database-first Bonumark Stream content records. Markdown is export output and import material only.\n\nThis is a content-only export, not a backup. It carries Stream Posts, Pages, and media library details. It does not carry comments, commenter accounts, settings, analytics, Profiles, the Local Places directory, or ActivityPub state. Use server backups of the database and site files for full recovery.\n");
+    return true;
+}
+
+/**
+ * Add every file under $source as $prefix/..., a few at a time. The files
+ * are listed once, into the job's folder, so a long list is read a line at a
+ * time. With $storeCompressed, files whose format is already compressed,
+ * such as photos, audio, and video, are stored as they are instead of
+ * compressed again.
+ */
+function bms_export_directory_phase(array &$cursor, BMS_ZipWriter $zip, string $directory, string $name, string $source, string $prefix, bool $storeCompressed, callable $timeUp): bool
+{
+    $list = $directory . '/list-' . $name . '.txt';
+    if (!isset($cursor['position'])) {
+        $output = fopen($list, 'wb');
+        if ($output === false) {
+            throw new RuntimeException('Could not list the files to export.');
+        }
+        $total = 0;
+        try {
+            $base = rtrim($source, '/\\');
+            if (is_dir($base)) {
+                foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS)) as $file) {
+                    if (!$file->isFile()) {
+                        continue;
+                    }
+                    $relative = ltrim(str_replace('\\', '/', substr($file->getPathname(), strlen($base))), '/');
+                    if (preg_match('/[\r\n]/', $relative) === 1) {
+                        // A name with a line break cannot be listed safely.
+                        continue;
+                    }
+                    fwrite($output, $relative . "\n");
+                    $total++;
+                }
+            }
+        } finally {
+            fclose($output);
+        }
+        $cursor = ['position' => 0, 'done' => 0, 'total' => $total];
+    }
+    $stored = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp3', 'm4a', 'ogg', 'mp4', 'webm', 'mov', 'pdf', 'docx', 'zip'];
+    $input = fopen($list, 'rb');
+    if ($input === false) {
+        throw new RuntimeException('Could not list the files to export.');
+    }
+    try {
+        fseek($input, (int)$cursor['position']);
+        $base = rtrim($source, '/\\');
+        while (($line = fgets($input)) !== false) {
+            if ($timeUp()) {
+                return false;
+            }
+            $relative = rtrim($line, "\n");
+            if ($relative !== '') {
+                $entry = trim($prefix . '/' . $relative, '/');
+                $compress = !($storeCompressed && in_array(strtolower(pathinfo($entry, PATHINFO_EXTENSION)), $stored, true));
+                $zip->addFile($entry, $base . '/' . $relative, $compress);
+            }
+            $cursor['position'] = ftell($input);
+            $cursor['done'] = (int)$cursor['done'] + 1;
+        }
+    } finally {
+        fclose($input);
+    }
+    @unlink($list);
+    return true;
+}
+
+/**
+ * The static site, rendered by the public renderer as Static Site Export
+ * always did: the page of each published Stream Post, the Stream archive a
+ * page at a time, the home page, the feeds and sitemap, and each Page. Posts
+ * are read through the stored Stream order a batch at a time.
+ */
+function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $zip, string $directory, callable $timeUp): bool
+{
+    require_once __DIR__ . '/renderer.php';
+    require_once __DIR__ . '/pages.php';
+    require_once __DIR__ . '/sitemap.php';
+    $previous = bms_static_site_export_rendering();
+    bms_set_static_site_export_rendering(true);
+    try {
+        if ($phase === 'static_posts') {
+            if (!isset($cursor['done'])) {
+                $cursor = ['done' => 0, 'total' => bms_stream_query_count(['statuses' => ['published']])];
+            }
+            $stopped = false;
+            bms_stream_query_each(['statuses' => ['published']], ['*'], static function (array $row) use (&$cursor, &$stopped, $zip, $timeUp): bool {
+                if ($timeUp()) {
+                    $stopped = true;
+                    return false;
+                }
+                $page = bms_database_row_to_content_page($row);
+                $zip->addString('static/' . bms_stream_relative_directory_for_post($page) . '/index.html', bms_render_public_content_page($page));
+                $cursor['done'] = (int)$cursor['done'] + 1;
+                return true;
+            }, (int)$cursor['done'], 50);
+            return !$stopped;
+        }
+
+        if ($phase === 'static_archive') {
+            $perPage = max(1, bms_stream_posts_per_page());
+            $options = ['statuses' => ['published'], 'main_stream' => true];
+            if (!isset($cursor['page'])) {
+                $count = bms_stream_query_count($options);
+                $cursor = ['page' => 1, 'posts' => $count, 'done' => 0, 'total' => max(1, (int)ceil($count / $perPage))];
+            }
+            $totalPages = (int)$cursor['total'];
+            if ((int)$cursor['posts'] === 0) {
+                $zip->addString('static/stream/index.html', bms_render_stream_index_view([], 0, false, 1, 1, 'archive'));
+                return true;
+            }
+            $stopped = false;
+            $batch = [];
+            $write = static function (array $posts) use (&$cursor, $zip, $totalPages): void {
+                $number = (int)$cursor['page'];
+                $html = bms_render_stream_index_view($posts, (int)$cursor['posts'], false, $number, $totalPages, 'archive');
+                $zip->addString($number === 1 ? 'static/stream/index.html' : 'static/stream/page/' . $number . '/index.html', $html);
+                $cursor['page'] = $number + 1;
+                $cursor['done'] = $number;
+            };
+            // One read through the order, from the first post of the next
+            // page; each page is written when its posts are in.
+            bms_stream_query_each($options, ['*'], static function (array $row) use (&$batch, &$stopped, &$cursor, $perPage, $totalPages, $write, $timeUp): bool {
+                if ($batch === [] && $timeUp()) {
+                    $stopped = true;
+                    return false;
+                }
+                $batch[] = bms_database_row_to_content_page($row);
+                if (count($batch) >= $perPage) {
+                    $write($batch);
+                    $batch = [];
+                    if ((int)$cursor['page'] > $totalPages) {
+                        return false;
+                    }
+                }
+                return true;
+            }, ((int)$cursor['page'] - 1) * $perPage, $perPage);
+            if ($batch !== [] && !$stopped && (int)$cursor['page'] <= $totalPages) {
+                $write($batch);
+            }
+            return !$stopped;
+        }
+
+        if ($phase === 'static_index') {
+            $home = bms_render_stream_index_from_database(false, 1, 'home');
+            // Zero posts is valid, but even an empty site must have a homepage.
+            if (trim($home) === '') {
+                throw new RuntimeException('Static generation did not produce a homepage.');
+            }
+            $zip->addString('static/index.html', $home);
+            $zip->addString('static/stream/feed.xml', bms_render_rss_feed_from_database('stream'));
+            $zip->addString('static/feed.xml', bms_render_rss_feed_from_database('root'));
+            if (bms_sitemap_enabled()) {
+                $sitemap = $directory . '/sitemap.xml';
+                bms_export_write_static_sitemap($sitemap);
+                $zip->addFile('static/sitemap.xml', $sitemap, true);
+                @unlink($sitemap);
+                $zip->addString('static/sitemap.xsl', bms_render_sitemap_xsl());
+                $zip->addString('static/robots.txt', bms_render_robots_txt());
+            }
+            return true;
+        }
+
+        // static_pages
+        if (!isset($cursor['done'])) {
+            $cursor = ['done' => 0, 'total' => count(bms_list_page_records('published'))];
+        }
+        foreach (array_slice(bms_list_page_records('published'), (int)$cursor['done']) as $page) {
+            if ($timeUp()) {
+                return false;
+            }
+            $zip->addString('static/' . bms_page_relative_directory_for_page($page) . '/index.html', bms_render_page($page));
+            $cursor['done'] = (int)$cursor['done'] + 1;
+        }
+        return true;
+    } finally {
+        bms_set_static_site_export_rendering($previous);
+    }
+}
+
+/**
+ * The static copy's sitemap.xml at $path: every URL in one file, as the
+ * static copy has no sitemap index. It is written as it is read, so a large
+ * site takes little memory.
+ */
+function bms_export_write_static_sitemap(string $path): void
+{
+    $output = fopen($path, 'wb');
+    if ($output === false) {
+        throw new RuntimeException('Could not write the static sitemap.');
+    }
+    $plan = bms_sitemap_plan(0);
+    if ($plan['kind'] !== 'legacy') {
+        $plan = ['kind' => 'urlset', 'from' => 0, 'to' => null] + $plan;
+    }
+    ob_start(static function (string $buffer) use ($output): string {
+        fwrite($output, $buffer);
+        return '';
+    }, 65536);
+    try {
+        bms_send_xml_sitemap($plan);
+    } finally {
+        ob_end_flush();
+        fclose($output);
+    }
+}
+
+/**
+ * Settings that hold secrets. Their values are never written to an export.
+ *
+ * @return list<string>
+ */
+function bms_export_secret_setting_keys(): array
+{
+    return ['mail_smtp_password'];
+}
+
+function bms_export_database_tables(): array
+{
+    $prefix = bms_table_prefix();
+    $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $prefix) . '%';
+    try {
+        $stmt = bms_db()->query('SHOW TABLES LIKE ' . bms_db()->quote($like));
+        $tables = array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        sort($tables, SORT_NATURAL);
+        return $tables;
+    } catch (Throwable $e) {
+        $fallback = [
+            'settings', 'users', 'posts', 'terms', 'post_terms', 'revisions', 'login_attempts',
+            'upgrade_history', 'migrations', 'media', 'trash', 'autosaves', 'stream_likes',
+            'stream_like_attempts', 'comments', 'mail_test_deliveries', 'registration_invites',
+            'password_reset_tokens', 'password_reset_attempts', 'email_verification_attempts',
+            'api_tokens', 'api_audit_log', 'api_rate_limit_attempts', 'api_idempotency_keys',
+            'analytics_daily',
+        ];
+        return array_map('bms_table', $fallback);
+    }
+}
+
+/** The columns of $table's primary key, in key order. @return list<string> */
+function bms_export_primary_key(string $table): array
+{
+    $columns = [];
+    try {
+        foreach (bms_db()->query('SHOW KEYS FROM `' . $table . "` WHERE Key_name = 'PRIMARY'")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $columns[(int)$row['Seq_in_index']] = (string)$row['Column_name'];
+        }
+    } catch (Throwable $e) {
+        return [];
+    }
+    ksort($columns);
+    return array_values($columns);
+}
+
+/**
+ * The private database copy: every table's rows as SQL INSERT records,
+ * written to the job's folder a table and a batch of rows at a time. A
+ * table with a one-column key resumes after its last row; another resumes
+ * by count. The SMTP password is never written.
+ */
+function bms_export_database_phase(array &$cursor, string $directory, callable $timeUp): bool
+{
+    $path = $directory . '/database.sql';
+    if (!isset($cursor['tables'])) {
+        $tables = array_values(array_filter(bms_export_database_tables(), static fn(string $table): bool => ($safe = preg_replace('/[^A-Za-z0-9_]/', '', $table) ?: '') !== '' && str_starts_with($safe, bms_table_prefix())));
+        $cursor = ['tables' => $tables, 'table' => 0, 'rows' => 0, 'after' => null, 'started' => false, 'done' => 0, 'total' => count($tables)];
+        file_put_contents($path, "-- Bonumark Stream database export\n-- Generated: " . date('c') . "\n-- Warning: this private backup may contain password hashes, email addresses, API token hashes, security logs, and account data.\n-- The SMTP password is never included.\n\n");
+    }
+    $output = fopen($path, 'ab');
+    if ($output === false) {
+        throw new RuntimeException('Could not write the private database copy.');
+    }
+    $pdo = bms_db();
+    $settingsTable = bms_table('settings');
+    $secretSettings = bms_export_secret_setting_keys();
+    try {
+        while ((int)$cursor['table'] < count($cursor['tables'])) {
+            $table = preg_replace('/[^A-Za-z0-9_]/', '', (string)$cursor['tables'][(int)$cursor['table']]) ?: '';
+            $key = bms_export_primary_key($table);
+            $sql = 'SELECT * FROM `' . $table . '`';
+            if (count($key) === 1) {
+                if ($cursor['after'] !== null) {
+                    $sql .= ' WHERE `' . $key[0] . '` > ' . $pdo->quote((string)$cursor['after']);
+                }
+                $sql .= ' ORDER BY `' . $key[0] . '` LIMIT 500';
+            } else {
+                $sql .= ($key !== [] ? ' ORDER BY ' . implode(', ', array_map(static fn(string $column): string => '`' . $column . '`', $key)) : '')
+                    . ' LIMIT 500 OFFSET ' . (int)$cursor['rows'];
+            }
+            try {
+                $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            } catch (Throwable $e) {
+                // A table that cannot be read is left out, as it always was.
+                $cursor['table'] = (int)$cursor['table'] + 1;
+                $cursor['rows'] = 0;
+                $cursor['after'] = null;
+                $cursor['started'] = false;
+                $cursor['done'] = (int)$cursor['table'];
+                continue;
+            }
+            if (!$cursor['started']) {
+                fwrite($output, "-- Table: {$table}\n");
+                $cursor['started'] = true;
+            }
+            foreach ($rows as $row) {
+                if ($table === $settingsTable && in_array((string)($row['setting_key'] ?? ''), $secretSettings, true)) {
+                    continue;
+                }
+                $columns = array_map(static fn($column): string => '`' . str_replace('`', '``', (string)$column) . '`', array_keys($row));
+                $values = array_map(static fn($value): string => $value === null ? 'NULL' : $pdo->quote((string)$value), array_values($row));
+                fwrite($output, 'INSERT INTO `' . $table . '` (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $values) . ");\n");
+            }
+            $cursor['rows'] = (int)$cursor['rows'] + count($rows);
+            if (count($key) === 1 && $rows !== []) {
+                $cursor['after'] = (string)$rows[count($rows) - 1][$key[0]];
+            }
+            if (count($rows) < 500) {
+                fwrite($output, "\n");
+                $cursor['table'] = (int)$cursor['table'] + 1;
+                $cursor['rows'] = 0;
+                $cursor['after'] = null;
+                $cursor['started'] = false;
+                $cursor['done'] = (int)$cursor['table'];
+            }
+            if ($timeUp()) {
+                return (int)$cursor['table'] >= count($cursor['tables']);
+            }
+        }
+        return true;
+    } finally {
+        fclose($output);
+    }
+}

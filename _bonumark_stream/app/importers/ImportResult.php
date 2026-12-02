@@ -2,26 +2,42 @@
 
 class BMS_ImportResult
 {
+    /** Warnings kept from the start and from the end of a long list. */
+    private const WARNINGS_KEPT = 100;
+
     public string $importerName;
-    /** @var list<BMS_ImportItem> */
+    /**
+     * The items, when the result holds them. With a preview writer, each item
+     * goes to the database as it is added and this stays empty.
+     *
+     * @var list<BMS_ImportItem>
+     */
     public array $items = [];
-    /** @var list<string> */
+    /** @var list<string> the first warnings; see allWarnings() */
     public array $warnings = [];
     /** @var list<string> */
     public array $errors = [];
     /**
-     * Media library files an importer staged for restore: the staging token
-     * and one entry per file. Empty for importers that restore no library.
+     * Media library files an importer staged for restore: the staging token,
+     * where the export is kept, and, without a preview writer, one entry per
+     * file. Empty for importers that restore no library.
      *
-     * @var array{token?:string,items?:list<array<string,mixed>>}
+     * @var array{token?:string,archive?:array<string,mixed>,items?:list<array<string,mixed>>}
      */
     public array $mediaLibrary = [];
-    /** @var array<string,array<string,true>> slugs of the items so far, by content type */
+    /** @var array<string,array<string,true>> slugs of the items so far, by content type, without a writer */
     private array $slugs = ['stream' => [], 'page' => []];
+    private ?BMS_ImportPreviewWriter $writer;
+    private int $itemCount = 0;
+    private int $mediaCount = 0;
+    /** @var list<string> the latest warnings past the first WARNINGS_KEPT */
+    private array $warningTail = [];
+    private int $warningsOmitted = 0;
 
-    public function __construct(string $importerName)
+    public function __construct(string $importerName, ?BMS_ImportPreviewWriter $writer = null)
     {
         $this->importerName = $importerName;
+        $this->writer = $writer;
     }
 
     /**
@@ -32,6 +48,15 @@ class BMS_ImportResult
     public function addItem(BMS_ImportItem $item): void
     {
         $type = $item->contentType === 'page' ? 'page' : 'stream';
+        $this->itemCount++;
+        if ($this->writer !== null) {
+            if ($item->slugGenerated) {
+                $writer = $this->writer;
+                $item->slug = bms_import_unique_generated_slug($item->slug, $type, static fn(string $candidate): bool => $writer->slugTaken($candidate, $type));
+            }
+            $this->writer->addItem($item);
+            return;
+        }
         if ($item->slugGenerated) {
             $taken = $type === 'page' ? $this->slugs['page'] + $this->slugs['stream'] : $this->slugs['stream'];
             $item->slug = bms_import_unique_generated_slug($item->slug, $type, $taken);
@@ -40,12 +65,57 @@ class BMS_ImportResult
         $this->items[] = $item;
     }
 
+    /** How many items have been added. */
+    public function itemCount(): int
+    {
+        return $this->itemCount;
+    }
+
+    /** Add one media library file the import restores during confirmation. */
+    public function addMediaLibraryItem(array $media): void
+    {
+        $this->mediaCount++;
+        if ($this->writer !== null) {
+            $this->writer->addMedia($media);
+            return;
+        }
+        $this->mediaLibrary['items'][] = $media;
+    }
+
+    /** How many media library files have been added. */
+    public function mediaLibraryCount(): int
+    {
+        return $this->mediaCount;
+    }
+
+    /**
+     * Add a warning. A long list keeps its first and its latest warnings,
+     * so an importer's closing summary is never lost.
+     */
     public function addWarning(string $warning): void
     {
         $warning = trim($warning);
-        if ($warning !== '') {
-            $this->warnings[] = $warning;
+        if ($warning === '') {
+            return;
         }
+        if (count($this->warnings) < self::WARNINGS_KEPT) {
+            $this->warnings[] = $warning;
+            return;
+        }
+        $this->warningTail[] = $warning;
+        if (count($this->warningTail) > self::WARNINGS_KEPT) {
+            array_shift($this->warningTail);
+            $this->warningsOmitted++;
+        }
+    }
+
+    /** @return list<string> every kept warning, with a note where some were left out */
+    public function allWarnings(): array
+    {
+        $omitted = $this->warningsOmitted > 0
+            ? [number_format($this->warningsOmitted) . ' more warning(s) like these are not shown.']
+            : [];
+        return array_merge($this->warnings, $omitted, $this->warningTail);
     }
 
     public function addError(string $error): void
@@ -58,7 +128,7 @@ class BMS_ImportResult
 
     public function hasItems(): bool
     {
-        return count($this->items) > 0;
+        return $this->itemCount > 0;
     }
 
     /** @return array<string,mixed> */
@@ -67,7 +137,7 @@ class BMS_ImportResult
         return [
             'importer' => $this->importerName,
             'items' => array_map(static fn(BMS_ImportItem $item): array => $item->toArray(), $this->items),
-            'warnings' => $this->warnings,
+            'warnings' => $this->allWarnings(),
             'errors' => $this->errors,
             'media_library' => $this->mediaLibrary,
         ];

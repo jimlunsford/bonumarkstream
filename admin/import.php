@@ -7,9 +7,6 @@ bms_require_login();
 bms_require_capability('view_system');
 bms_sweep_stale_temporary_files();
 
-$previewResult = null;
-$previewToken = '';
-
 /** @param list<string> $details */
 function bms_import_flash_detail_summary(array $details): string
 {
@@ -37,7 +34,7 @@ function bms_import_restore_flash_notes(array $restore): string
     if ($restored > 0) {
         $notes .= ' Restored ' . $restored . ' media library file(s).';
     }
-    $removed = count(is_array($restore['media_removed'] ?? null) ? $restore['media_removed'] : []);
+    $removed = (int)($restore['media_removed'] ?? 0);
     if ($removed > 0) {
         $notes .= ' Left out ' . $removed . ' media library file(s) and removed references to them, as chosen.';
     }
@@ -72,6 +69,21 @@ function bms_import_item_flash_notes(array $summary): string
     return $notes;
 }
 
+/**
+ * Items that could not be imported, by number and name with the reason, for
+ * a flash message.
+ *
+ * @param list<array{position:int,label:string,reason:string}> $failures
+ */
+function bms_import_failure_flash_notes(array $failures, int $total): string
+{
+    if ($total < 1) {
+        return '';
+    }
+    $shown = array_map(static fn(array $failure): string => '#' . (int)$failure['position'] . ' “' . $failure['label'] . '”: ' . rtrim($failure['reason'], '.') . '.', array_slice($failures, 0, 5));
+    return ' ' . $total . ' item(s) could not be imported and were skipped: ' . implode(' ', $shown) . ($total > count($shown) ? ' The list below names every one.' : '');
+}
+
 /** The message for a browser upload PHP did not accept. */
 function bms_import_upload_error_message(int $error): string
 {
@@ -87,6 +99,19 @@ function bms_import_upload_error_message(int $error): string
         return 'Choose a Markdown, JSON, WordPress XML, Bonumark export ZIP, Twitter/X archive ZIP, or Bluesky archive file to import.';
     }
     return 'The server could not store the upload. Ask your host to check PHP\'s upload settings, or ' . $folder . '.';
+}
+
+/** The Import page, showing page $page of the preview's items, filtered by $filter. */
+function bms_import_page_url(int $page = 1, string $filter = '', string $anchor = 'import-preview'): string
+{
+    $query = [];
+    if ($filter !== '') {
+        $query['items'] = $filter;
+    }
+    if ($page > 1) {
+        $query['preview_page'] = $page;
+    }
+    return bms_admin_url('import.php' . ($query !== [] ? '?' . http_build_query($query) : '')) . ($anchor !== '' ? '#' . $anchor : '');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -136,50 +161,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('import.php'));
         }
 
-        $result = $importer->importPreview($file);
-        // An export kept for its media restore is removed when no preview is stored.
-        $discardKeptExport = static function () use ($result): void {
-            $token = (string)($result->mediaLibrary['token'] ?? '');
-            if (preg_match('/^[a-f0-9]{24}$/', $token) === 1) {
-                bms_import_cleanup_staging_token($token);
-            }
-        };
-        if ($result->errors) {
-            $discardKeptExport();
-            bms_import_clear_preview();
-            bms_flash(implode(' ', $result->errors), 'error');
-            bms_redirect(bms_admin_url('import.php'));
-        }
-        if (!$result->hasItems()) {
-            $discardKeptExport();
-            bms_import_clear_preview();
-            bms_flash('The file was readable, but no importable stream posts were found.', 'error');
-            bms_redirect(bms_admin_url('import.php'));
-        }
-
+        // The session's earlier preview goes first. The new one is bound to
+        // the session as soon as it starts, so a preview that stops part way,
+        // at a time or memory limit, is found and removed.
+        bms_import_clear_preview();
         try {
-            $previewToken = bms_import_store_preview($result, (string)($file['name'] ?? 'import'));
+            $writer = BMS_ImportPreviewWriter::begin((string)($file['name'] ?? 'import'), $importer->label());
         } catch (Throwable $e) {
-            $discardKeptExport();
-            bms_import_clear_preview();
             bms_log_admin_exception('import', $e);
-
+            bms_admin_flash_exception($e, 'Import preview could not be staged. Please try again.');
+            bms_redirect(bms_admin_url('import.php'));
+        }
+        bms_import_preview_bind($writer->token());
+        $result = null;
+        $discard = static function () use ($writer, &$result): void {
+            $tokens = $writer->stagingTokens();
+            $libraryToken = $result instanceof BMS_ImportResult ? (string)($result->mediaLibrary['token'] ?? '') : '';
+            if (preg_match('/^[a-f0-9]{24}$/', $libraryToken) === 1) {
+                $tokens[] = $libraryToken;
+            }
+            bms_import_preview_discard_unfinished($writer->previewId(), $tokens);
+            unset($_SESSION[bms_import_preview_session_key()]);
+        };
+        try {
+            $result = $importer->importPreview($file, $writer);
+            if ($result->errors) {
+                $discard();
+                bms_flash(implode(' ', $result->errors), 'error');
+                bms_redirect(bms_admin_url('import.php'));
+            }
+            if (!$result->hasItems()) {
+                $discard();
+                bms_flash('The file was readable, but no importable stream posts were found.', 'error');
+                bms_redirect(bms_admin_url('import.php'));
+            }
+            $writer->finish($result);
+        } catch (Throwable $e) {
+            $discard();
+            bms_log_admin_exception('import', $e);
             bms_flash('Import preview could not be staged. Please try again.', 'error');
             bms_redirect(bms_admin_url('import.php'));
         }
-        bms_flash('Import preview created. Review the sample before confirming the import.', 'success');
+        bms_flash('Import preview created. Review the items before confirming the import.', 'success');
     }
 
     if ($action === 'import') {
         $preview = bms_import_get_preview();
         $token = (string)($_POST['preview_token'] ?? '');
         if (!$preview || !hash_equals((string)($preview['token'] ?? ''), $token)) {
-            bms_flash('Import preview expired. Upload the file again and create a fresh preview.', 'error');
+            // A preview from an earlier version has already said why it was discarded.
+            if (empty($_SESSION['flash'])) {
+                bms_flash('Import preview expired. Upload the file again and create a fresh preview.', 'error');
+            }
             bms_redirect(bms_admin_url('import.php'));
         }
-
-        $items = $preview['items'] ?? [];
-        if (!is_array($items) || !$items) {
+        $totalItems = (int)$preview['item_count'];
+        if ($totalItems < 1) {
             bms_flash('Import preview has no items to import.', 'error');
             bms_redirect(bms_admin_url('import.php'));
         }
@@ -191,13 +228,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $federationLive = bms_activitypub_records_publications();
         $federate = $federationLive && !empty($_POST['federate']);
         $duplicatePolicy = (string)($_POST['duplicate_policy'] ?? 'skip');
-        $progress = is_array($preview['progress'] ?? null) ? $preview['progress'] : [];
+        $previewId = (int)$preview['id'];
         $isBlueskyImport = stripos((string)($preview['importer'] ?? ''), 'Bluesky') !== false;
-        $defaultStart = max(1, (int)($progress['next_start'] ?? 1));
-        $rangeStart = $isBlueskyImport ? 1 : max(1, (int)($_POST['range_start'] ?? $defaultStart));
+        // A Bluesky CAR file is imported as one set, from where it stopped.
+        $rangeStart = $isBlueskyImport ? max(1, (int)$preview['next_position']) : max(1, (int)($_POST['range_start'] ?? $preview['next_position']));
         $batchSize = $isBlueskyImport ? 0 : max(0, (int)($_POST['batch_size'] ?? ($_POST['range_limit'] ?? 0)));
-        $selectedItems = bms_import_select_items($items, $rangeStart, $batchSize);
-        if (!$selectedItems) {
+        if ($rangeStart > $totalItems) {
             bms_flash('The selected import batch has no items. Adjust the start item or batch size and try again.', 'error');
             bms_redirect(bms_admin_url('import.php'));
         }
@@ -205,27 +241,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $mediaPolicy = $isBlueskyImport ? 'remote' : (string)($_POST['media_policy'] ?? 'remote');
             $mediaPolicy = in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote';
+            $started = microtime(true);
+            $deadline = $started + bms_import_step_seconds();
+            $choices = [
+                'last_target_status' => $targetStatus,
+                'last_duplicate_policy' => $duplicatePolicy,
+                'last_preserve_dates' => $preserveDates ? 1 : 0,
+                'last_federate' => $federate ? 1 : 0,
+                'last_batch_size' => $batchSize,
+            ];
             // The media library and Local Places references are prepared before
-            // the first batch and reused by later batches. A large media library
-            // is restored over several requests, each stopping after about ten
+            // the first item and reused by later steps. A large media library is
+            // restored over several requests, each stopping after about ten
             // seconds; the owner continues until it is done.
             $firstRestore = empty($preview['restore']['prepared']);
             if ($firstRestore) {
-                $started = microtime(true);
                 $mediaBefore = (int)($preview['restore']['media_next'] ?? 0);
-                $restore = bms_import_prepare_restore($preview, $mediaPolicy, $started + bms_import_step_seconds());
-                $preview['restore'] = $restore;
+                $restore = bms_import_prepare_restore($preview, $mediaPolicy, $deadline);
+                bms_import_preview_save_restore($previewId, $restore);
                 $mediaWork = (int)($restore['media_next'] ?? 0) > $mediaBefore;
                 if (empty($restore['prepared']) || ($mediaWork && microtime(true) - $started > bms_import_step_seconds() / 2)) {
                     // Keep the choices, so Continue Import uses them again.
-                    bms_import_update_preview_progress($preview, [
-                        'last_target_status' => $targetStatus,
-                        'last_duplicate_policy' => $duplicatePolicy,
-                        'last_media_policy' => (string)($restore['media_policy'] ?? $mediaPolicy),
-                        'last_preserve_dates' => $preserveDates ? 1 : 0,
-                        'last_federate' => $federate ? 1 : 0,
-                        'last_batch_size' => $batchSize,
-                    ]);
+                    bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => (string)($restore['media_policy'] ?? $mediaPolicy)]));
                     if (empty($restore['prepared'])) {
                         bms_flash('Restoring the media library: ' . (int)$restore['media_next'] . ' of ' . (int)$restore['media_total'] . ' file(s) done. Select Continue Import to restore the rest.', 'info');
                     } else {
@@ -233,71 +270,70 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     bms_redirect(bms_admin_url('import.php') . '#import-confirm');
                 }
-                bms_import_save_preview_payload($preview);
             } else {
                 $restore = $preview['restore'];
             }
-            $summary = bms_import_commit_items($selectedItems, $targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate);
+            $context = bms_import_commit_context($targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate, [(string)($preview['details']['earliest_published_at'] ?? '')], $previewId);
+            $step = bms_import_commit_step($preview, $context, $rangeStart, $batchSize, $deadline);
+            $summary = $step['summary'];
+            bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'last_batch_end' => $step['last']]));
+            $counts = bms_import_preview_status_counts($previewId);
+            $processed = $counts['imported'] + $counts['skipped'] + $counts['failed'];
+
             $restoreNotes = $firstRestore ? bms_import_restore_flash_notes($restore) : '';
             $itemNotes = bms_import_item_flash_notes($summary);
             if ($federationLive) {
                 $itemNotes .= $federate
-                    ? ' Published Stream Posts from this batch were queued for your fediverse followers.'
-                    : ' Nothing from this batch was sent to your fediverse followers.';
+                    ? ' Published Stream Posts from this step were queued for your fediverse followers.'
+                    : ' Nothing from this step was sent to your fediverse followers.';
             }
-            $totalItems = count($items);
-            $batchCount = count($selectedItems);
-            $batchEnd = min($totalItems, $rangeStart + $batchCount - 1);
-            $nextStart = $batchEnd + 1;
-            $processedTotal = max((int)($progress['processed_total'] ?? 0), $batchEnd);
-            $importedTotal = (int)($progress['imported_total'] ?? 0) + (int)$summary['imported'];
-            $skippedTotal = (int)($progress['skipped_total'] ?? 0) + (int)$summary['skipped'];
-            $message = 'Import batch complete. Processed item ' . $rangeStart . ' through ' . $batchEnd . ' of ' . $totalItems . '. Imported ' . $summary['imported'] . ' item(s).';
-            if ($summary['skipped'] > 0) {
-                $message .= ' Skipped ' . $summary['skipped'] . ' duplicate item(s).';
-            }
+            $stepFailures = bms_import_failure_flash_notes($summary['failures'], (int)$summary['failed']);
+            $mediaNotes = '';
             if (($summary['media_imported'] ?? 0) > 0) {
-                $message .= ' Imported ' . $summary['media_imported'] . ' image file(s).';
+                $mediaNotes .= ' Imported ' . $summary['media_imported'] . ' image file(s).';
             }
             if (($summary['media_removed'] ?? 0) > 0) {
-                $message .= ' Removed ' . $summary['media_removed'] . ' image reference(s).';
-            }
-            if (($summary['media_failed'] ?? 0) > 0) {
-                $message .= ' Could not import ' . $summary['media_failed'] . ' image file(s); details: ' . bms_import_flash_detail_summary($summary['details'] ?? []);
-            }
-            $message .= $restoreNotes . $itemNotes;
-
-            if ($nextStart <= $totalItems) {
-                bms_import_update_preview_progress($preview, [
-                    'next_start' => $nextStart,
-                    'processed_total' => $processedTotal,
-                    'imported_total' => $importedTotal,
-                    'skipped_total' => $skippedTotal,
-                    'last_batch_size' => $batchSize,
-                    'last_batch_end' => $batchEnd,
-                    'last_target_status' => $targetStatus,
-                    'last_duplicate_policy' => $duplicatePolicy,
-                    'last_media_policy' => $mediaPolicy,
-                    'last_preserve_dates' => $preserveDates ? 1 : 0,
-                    'last_federate' => $federate ? 1 : 0,
-                ]);
-                $message .= ' Continue with item ' . $nextStart . ' when ready. Total imported so far: ' . $importedTotal . '.';
-                bms_flash($message, 'success');
-                bms_redirect(bms_admin_url('import.php'));
+                $mediaNotes .= ' Removed ' . $summary['media_removed'] . ' image reference(s).';
             }
 
-            bms_import_clear_preview();
-            $message = 'Import complete. Processed all ' . $totalItems . ' prepared item(s). Imported ' . $importedTotal . ' item(s).';
-            if ($skippedTotal > 0) {
-                $message .= ' Skipped ' . $skippedTotal . ' duplicate item(s).';
+            if ($step['next'] <= $totalItems) {
+                $message = ($batchSize > 0 ? 'Import batch complete.' : 'Import step complete.') . ' Processed item ' . max(1, $step['first']) . ' through ' . max($step['first'], $step['last']) . ' of ' . $totalItems . '. Imported ' . $summary['imported'] . ' item(s).';
+                if ($summary['skipped'] > 0) {
+                    $message .= ' Skipped ' . $summary['skipped'] . ' duplicate item(s).';
+                }
+                $message .= $mediaNotes;
+                if (($summary['media_failed'] ?? 0) > 0) {
+                    $message .= ' Could not import ' . $summary['media_failed'] . ' image file(s); details: ' . bms_import_flash_detail_summary($summary['details'] ?? []);
+                }
+                $message .= $stepFailures . $restoreNotes . $itemNotes;
+                $message .= ' Select Continue Import to go on from item ' . $step['next'] . '. Total imported so far: ' . $counts['imported'] . '.';
+                bms_flash($message, $summary['failed'] > 0 ? 'warning' : 'success');
+                bms_redirect(bms_admin_url('import.php') . '#import-confirm');
+            }
+
+            $message = 'Import complete. Processed all ' . $totalItems . ' prepared item(s). Imported ' . $counts['imported'] . ' item(s).';
+            if ($counts['skipped'] > 0) {
+                $message .= ' Skipped ' . $counts['skipped'] . ' duplicate item(s).';
+            }
+            if ($counts['pending'] > 0) {
+                $message .= ' ' . $counts['pending'] . ' item(s) before the chosen start item were not imported.';
             }
             if (($summary['media_imported'] ?? 0) > 0) {
-                $message .= ' Imported ' . $summary['media_imported'] . ' image file(s) in the final batch.';
+                $message .= ' Imported ' . $summary['media_imported'] . ' image file(s) in the final step.';
             }
             if (($summary['media_failed'] ?? 0) > 0) {
                 $message .= ' Some media could not be imported; details: ' . bms_import_flash_detail_summary($summary['details'] ?? []);
             }
             $message .= $restoreNotes . $itemNotes;
+            if ($counts['failed'] > 0) {
+                // The preview stays, so the owner can see every item that was
+                // not imported, and why.
+                $message .= bms_import_failure_flash_notes(bms_import_preview_failures($previewId, 5), $counts['failed']);
+                bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'finished' => 1]));
+                bms_flash($message, 'warning');
+                bms_redirect(bms_import_page_url(1, 'failed'));
+            }
+            bms_import_clear_preview();
             bms_flash($message, 'success');
             $redirectStatus = $targetStatus === 'original' ? 'all' : ($targetStatus === 'published' ? 'published' : 'draft');
             bms_redirect(bms_admin_url('content.php' . ($redirectStatus === 'all' ? '' : '?status=' . $redirectStatus)));
@@ -306,9 +342,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('import.php'));
         } catch (Throwable $e) {
             bms_log_admin_exception('import', $e);
-
-            bms_flash('Import failed. Please try again.', 'error');
-            bms_redirect(bms_admin_url('import.php'));
+            bms_admin_flash_exception($e, 'The import stopped before it finished. Items already imported are kept; select Continue Import to go on.');
+            bms_redirect(bms_admin_url('import.php') . '#import-confirm');
         }
     }
 }
@@ -347,7 +382,7 @@ bms_admin_header('Import', [
       <small id="import-upload-help"><?php if (!$uploadLimit['enabled']): ?>Browser uploads are turned off on this server. Use the import folder.<?php else: ?>This server accepts browser uploads <?= $uploadLimitLabel !== '' ? 'up to ' . htmlspecialchars($uploadLimitLabel, ENT_QUOTES, 'UTF-8') : 'without a PHP size limit' ?> (<?= htmlspecialchars($uploadLimitSource, ENT_QUOTES, 'UTF-8') ?>). Your web server can allow less, which Bonumark Stream cannot detect. For a larger file, use the import folder.<?php endif; ?></small>
     </label>
     <p class="field-help import-source-warning" data-import-upload-message role="alert" hidden></p>
-    <p class="field-help">Use exports you control. The importer reads the file, normalizes items, and stores a private temporary preview outside the browser session.</p>
+    <p class="field-help">Use exports you control. The importer reads the file, normalizes items, and stores a private preview in the database. Nothing is published until you confirm.</p>
     <button type="submit"<?= $uploadLimit['enabled'] ? '' : ' disabled' ?>>Create Preview</button>
   </form>
   <form method="post" class="settings-form import-upload-form import-source">
@@ -379,35 +414,21 @@ bms_admin_header('Import', [
 
 <?php if ($preview): ?>
   <?php
-  $items = is_array($preview['items'] ?? null) ? $preview['items'] : [];
-  $warnings = is_array($preview['warnings'] ?? null) ? $preview['warnings'] : [];
-  $token = (string)($preview['token'] ?? '');
-  $previewRemoteImageCount = 0;
-  $previewStagedImageCount = 0;
-  foreach ($items as $previewItem) {
-      if (is_array($previewItem)) {
-          $previewBody = (string)($previewItem['body'] ?? '');
-          $previewRemoteImageCount += count(bms_import_extract_remote_image_urls($previewBody));
-          $previewStagedImageCount += count(bms_import_extract_staged_media_urls($previewBody));
-          $previewFeaturedMedia = trim((string)($previewItem['featured_media'] ?? ''));
-          if ($previewFeaturedMedia !== '') {
-              if (bms_import_is_staged_media_url($previewFeaturedMedia)) {
-                  $previewStagedImageCount++;
-              } elseif (bms_import_is_remote_http_url($previewFeaturedMedia)) {
-                  $previewRemoteImageCount++;
-              }
-          }
-      }
-  }
-  $previewLibraryCount = count(is_array($preview['media_library']['items'] ?? null) ? $preview['media_library']['items'] : []);
-  $previewImageCount = $previewRemoteImageCount + $previewStagedImageCount + $previewLibraryCount;
+  $previewId = (int)$preview['id'];
+  bms_import_preview_touch($previewId);
+  $totalItems = (int)$preview['item_count'];
+  $details = is_array($preview['details'] ?? null) ? $preview['details'] : [];
+  $warnings = array_map('strval', is_array($details['warnings'] ?? null) ? $details['warnings'] : []);
+  $token = (string)$preview['token'];
+  $previewLibraryCount = (int)$preview['media_count'];
+  $previewImageCount = (int)($details['remote_images'] ?? 0) + (int)($details['staged_images'] ?? 0) + $previewLibraryCount;
   $defaultMediaPolicy = $previewImageCount > 0 ? 'import' : 'remote';
   $progress = is_array($preview['progress'] ?? null) ? $preview['progress'] : [];
   $isBlueskyPreview = stripos((string)($preview['importer'] ?? ''), 'Bluesky') !== false;
-  $nextStart = max(1, min(max(1, count($items)), (int)($progress['next_start'] ?? 1)));
-  $processedTotal = max(0, min(count($items), (int)($progress['processed_total'] ?? 0)));
-  $importedTotal = max(0, (int)($progress['imported_total'] ?? 0));
-  $skippedTotal = max(0, (int)($progress['skipped_total'] ?? 0));
+  $counts = bms_import_preview_status_counts($previewId);
+  $processedTotal = $counts['imported'] + $counts['skipped'] + $counts['failed'];
+  $nextStart = max(1, min(max(1, $totalItems), (int)$preview['next_position']));
+  $finished = !empty($progress['finished']) || (int)$preview['next_position'] > $totalItems;
   $defaultOptions = bms_import_default_options($preview);
   $isBonumarkPreview = bms_import_preview_is_bonumark_export($preview);
   $selectedTargetStatus = $defaultOptions['target_status'];
@@ -421,25 +442,30 @@ bms_admin_header('Import', [
   $restoreState = is_array($preview['restore'] ?? null) ? $preview['restore'] : [];
   $restoreStarted = isset($restoreState['media_next']);
   $restoreInProgress = $restoreStarted && empty($restoreState['prepared']);
-  $buttonLabel = $nextStart > 1 && !$isBlueskyPreview ? 'Import Next Batch' : ($restoreStarted ? 'Continue Import' : 'Confirm Import');
-  $previewDisplayLimit = 50;
-  $displayItems = array_slice($items, 0, $previewDisplayLimit);
-  $hiddenPreviewCount = max(0, count($items) - count($displayItems));
+  $buttonLabel = $processedTotal > 0 && $defaultBatchSize > 0 && !$isBlueskyPreview ? 'Import Next Batch' : ($restoreStarted || $processedTotal > 0 ? 'Continue Import' : 'Confirm Import');
+  $filter = in_array((string)($_GET['items'] ?? ''), ['problems', 'failed'], true) ? (string)$_GET['items'] : '';
+  if ($filter === 'problems' && (int)$preview['problem_count'] === 0) {
+      $filter = '';
+  }
+  if ($filter === 'failed' && $counts['failed'] === 0) {
+      $filter = '';
+  }
+  $requestedPage = isset($_GET['preview_page']) && preg_match('/^[0-9]{1,9}$/D', (string)$_GET['preview_page']) === 1 ? (int)$_GET['preview_page'] : 1;
+  $itemsPage = bms_import_preview_items_page($preview, $requestedPage, $filter);
+  $displayItems = $itemsPage['items'];
+  $pageFirst = $displayItems !== [] ? (int)$displayItems[0]['position'] : 0;
+  $pageLast = $displayItems !== [] ? (int)$displayItems[count($displayItems) - 1]['position'] : 0;
+  $problemList = (int)$preview['problem_count'] > 0 ? bms_import_preview_failures($previewId, 10, true) : [];
+  $failedList = $counts['failed'] > 0 ? bms_import_preview_failures($previewId, 10) : [];
+  $statusLabels = ['imported' => 'Imported', 'skipped' => 'Skipped', 'failed' => 'Not imported'];
   ?>
-  <section class="system-section import-preview-panel">
+  <section class="system-section import-preview-panel" id="import-preview">
     <div class="import-preview-heading">
       <div>
-        <h2>2. Review <?= count($items) ?> prepared item(s)</h2>
+        <h2>2. Review <?= $totalItems ?> prepared item(s)</h2>
         <p class="meta">Source: <?= htmlspecialchars((string)($preview['filename'] ?? 'import'), ENT_QUOTES, 'UTF-8') ?> via <?= htmlspecialchars((string)($preview['importer'] ?? 'Importer'), ENT_QUOTES, 'UTF-8') ?>.</p>
         <?php if ($processedTotal > 0): ?>
-          <p class="meta">Progress: <?= (int)$processedTotal ?> of <?= count($items) ?> prepared item(s) processed. Imported so far: <?= (int)$importedTotal ?>. Skipped so far: <?= (int)$skippedTotal ?>.</p>
-        <?php endif; ?>
-        <?php if ($hiddenPreviewCount > 0): ?>
-          <?php if ($isBlueskyPreview): ?>
-            <p class="meta">Showing the first <?= count($displayItems) ?> item(s) as a sample. Confirm Import will import all <?= count($items) ?> prepared Bluesky post(s) without splitting the CAR file.</p>
-          <?php else: ?>
-            <p class="meta">Showing the first <?= count($displayItems) ?> item(s) as a sample. Optional batch controls below can import the prepared set without splitting the archive.</p>
-          <?php endif; ?>
+          <p class="meta">Progress: <?= (int)$processedTotal ?> of <?= $totalItems ?> prepared item(s) processed. Imported so far: <?= (int)$counts['imported'] ?>. Skipped so far: <?= (int)$counts['skipped'] ?>.<?= $counts['failed'] > 0 ? ' Not imported: ' . (int)$counts['failed'] . '.' : '' ?></p>
         <?php endif; ?>
       </div>
       <form method="post">
@@ -450,20 +476,34 @@ bms_admin_header('Import', [
     </div>
 
     <?php if ($warnings): ?>
-      <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong><?php foreach ($warnings as $warning): ?><p><?= htmlspecialchars((string)$warning, ENT_QUOTES, 'UTF-8') ?></p><?php endforeach; ?></div></div></div>
+      <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Importer warnings</strong><?php foreach ($warnings as $warning): ?><p><?= htmlspecialchars($warning, ENT_QUOTES, 'UTF-8') ?></p><?php endforeach; ?></div></div></div>
     <?php endif; ?>
 
-    <p class="meta">Displaying <?= count($displayItems) ?> of <?= count($items) ?> staged item(s). <a class="system-text-link" href="#import-confirm">Go to import options</a></p>
+    <?php if ($failedList !== []): ?>
+      <div class="notice-stack"><div class="flash notice error" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong><?= (int)$counts['failed'] ?> item(s) could not be imported</strong>
+        <ul class="import-problem-list">
+          <?php foreach ($failedList as $failure): ?><li><span class="import-problem-name">#<?= (int)$failure['position'] ?> <?= htmlspecialchars($failure['label'], ENT_QUOTES, 'UTF-8') ?></span> <?= htmlspecialchars($failure['reason'], ENT_QUOTES, 'UTF-8') ?></li><?php endforeach; ?>
+        </ul>
+        <?php if ($counts['failed'] > count($failedList) && $filter !== 'failed'): ?><p><a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(1, 'failed'), ENT_QUOTES, 'UTF-8') ?>">Show every item that was not imported</a></p><?php endif; ?>
+        <?php if ($finished): ?><p>Everything else was imported. Fix these items in the source file and import it again; with Skip duplicate slugs, the items already imported are not repeated. Clear Preview when you are done.</p><?php endif; ?>
+      </div></div></div>
+    <?php elseif ($problemList !== []): ?>
+      <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong><?= (int)$preview['problem_count'] ?> item(s) cannot be imported as they are</strong><p>The import skips them and imports the rest. To import them, fix them in the source file and create the preview again.</p>
+        <ul class="import-problem-list">
+          <?php foreach ($problemList as $problem): ?><li><span class="import-problem-name">#<?= (int)$problem['position'] ?> <?= htmlspecialchars($problem['label'], ENT_QUOTES, 'UTF-8') ?></span> <?= htmlspecialchars($problem['reason'], ENT_QUOTES, 'UTF-8') ?></li><?php endforeach; ?>
+        </ul>
+        <?php if ((int)$preview['problem_count'] > count($problemList) && $filter !== 'problems'): ?><p><a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(1, 'problems'), ENT_QUOTES, 'UTF-8') ?>">Show every item that cannot be imported</a></p><?php endif; ?>
+      </div></div></div>
+    <?php endif; ?>
+
+    <p class="meta">Displaying <?= count($displayItems) ?> of <?= $filter === '' ? $totalItems . ' staged item(s)' : $itemsPage['total'] . ' ' . ($filter === 'failed' ? 'item(s) that were not imported' : 'item(s) that cannot be imported') ?><?= $displayItems !== [] && ($itemsPage['pages'] > 1 || $filter !== '') ? ': item ' . $pageFirst . ($pageLast !== $pageFirst ? ' to ' . $pageLast : '') : '' ?>.<?php if ($filter !== ''): ?> <a class="system-text-link" href="<?= htmlspecialchars(bms_import_page_url(), ENT_QUOTES, 'UTF-8') ?>">Show all items</a><?php endif; ?> <a class="system-text-link" href="#import-confirm">Go to import options</a></p>
     <div class="import-preview-list">
-      <?php foreach ($displayItems as $index => $item): ?>
+      <?php foreach ($displayItems as $entry): ?>
         <?php
+        $item = $entry['item'];
         $body = (string)($item['body'] ?? '');
         $excerpt = trim(preg_replace('/\s+/', ' ', strip_tags($body)) ?? $body);
-        if (function_exists('mb_substr')) {
-            $excerpt = bms_text_substr($excerpt, 0, 220);
-        } else {
-            $excerpt = substr($excerpt, 0, 220);
-        }
+        $excerpt = bms_text_substr($excerpt, 0, 220);
         $itemWarnings = is_array($item['warnings'] ?? null) ? $item['warnings'] : [];
         $remoteImages = bms_import_extract_remote_image_urls($body);
         $stagedImages = bms_import_extract_staged_media_urls($body);
@@ -471,35 +511,36 @@ bms_admin_header('Import', [
         $featuredRemoteImage = $previewFeaturedMedia !== '' && bms_import_is_remote_http_url($previewFeaturedMedia);
         $featuredStagedImage = $previewFeaturedMedia !== '' && bms_import_is_staged_media_url($previewFeaturedMedia);
         ?>
-        <article class="import-preview-item">
+        <article class="import-preview-item<?= $entry['problems'] !== [] || $entry['status'] === 'failed' ? ' has-problem' : '' ?>">
           <div class="import-preview-meta">
-            <span>#<?= (int)$index + 1 ?></span>
+            <span>#<?= (int)$entry['position'] ?></span>
             <span><?= htmlspecialchars((string)($item['date'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
             <span><?= htmlspecialchars((string)($item['source'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
             <span>Status: <?= htmlspecialchars((string)($item['status'] ?? 'draft'), ENT_QUOTES, 'UTF-8') ?></span>
+            <?php if ($entry['status'] !== ''): ?><span class="import-result-label is-<?= htmlspecialchars($entry['status'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($statusLabels[$entry['status']] ?? $entry['status'], ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
           </div>
-          <h3><?= htmlspecialchars((string)($item['title'] ?? 'Untitled'), ENT_QUOTES, 'UTF-8') ?></h3>
+          <h3><?= htmlspecialchars((string)($item['title'] ?? '') !== '' ? (string)$item['title'] : 'Untitled', ENT_QUOTES, 'UTF-8') ?></h3>
           <p class="meta">Slug: <?= htmlspecialchars((string)($item['slug'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
-          <?php if ($excerpt !== ''): ?><p><?= htmlspecialchars($excerpt, ENT_QUOTES, 'UTF-8') ?><?= strlen($excerpt) >= 220 ? '…' : '' ?></p><?php endif; ?>
+          <?php if ($excerpt !== ''): ?><p><?= htmlspecialchars($excerpt, ENT_QUOTES, 'UTF-8') ?><?= bms_text_length($excerpt) >= 220 ? '…' : '' ?></p><?php endif; ?>
           <?php if ($remoteImages): ?><p class="meta">Inline remote images detected: <?= count($remoteImages) ?></p><?php endif; ?>
           <?php if ($featuredRemoteImage): ?><p class="meta">Featured remote image detected</p><?php endif; ?>
           <?php if ($stagedImages): ?><p class="meta">Archive media staged: <?= count($stagedImages) ?></p><?php endif; ?>
           <?php if ($featuredStagedImage): ?><p class="meta">Featured archive media staged</p><?php endif; ?>
           <?php if ($itemWarnings): ?><p class="meta warning-text"><?= htmlspecialchars(implode(' ', array_map('strval', $itemWarnings)), ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
+          <?php if ($entry['problems'] !== [] && $entry['status'] === ''): ?><p class="import-item-problem"><strong>Cannot be imported as it is.</strong> <?= htmlspecialchars(implode(' ', $entry['problems']), ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
+          <?php if ($entry['status'] === 'failed'): ?><p class="import-item-problem"><strong>Not imported.</strong> <?= htmlspecialchars($entry['result'], ENT_QUOTES, 'UTF-8') ?></p><?php elseif ($entry['result'] !== ''): ?><p class="meta"><?= htmlspecialchars($entry['result'], ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
         </article>
       <?php endforeach; ?>
-      <?php if ($hiddenPreviewCount > 0): ?>
-        <article class="import-preview-item import-preview-more">
-          <h3><?= (int)$hiddenPreviewCount ?> additional item(s) prepared</h3>
-          <?php if ($isBlueskyPreview): ?>
-            <p class="meta">They are not displayed here to keep the admin screen responsive, but Confirm Import will process the full prepared Bluesky set.</p>
-          <?php else: ?>
-            <p class="meta">They are not displayed here to keep the admin screen responsive, but the optional batch controls can continue through the full prepared set.</p>
-          <?php endif; ?>
-        </article>
-      <?php endif; ?>
     </div>
-    <div class="import-options-card system-confirm" id="import-confirm"><div class="operations-panel-heading"><div><h2>3. Confirm the database import</h2><p class="meta">Publishing immediately, renaming duplicates, importing remote media, or forcing a large batch changes what is written. Review each choice before continuing.</p></div><span class="operation-risk-label is-sensitive">Writes database</span></div>
+    <?php if ($itemsPage['pages'] > 1): ?>
+      <nav class="import-pagination" aria-label="Preview pages">
+        <?php if ($itemsPage['page'] > 1): ?><a class="button-link secondary" rel="prev" href="<?= htmlspecialchars(bms_import_page_url($itemsPage['page'] - 1, $filter), ENT_QUOTES, 'UTF-8') ?>">Previous</a><?php endif; ?>
+        <span>Page <?= (int)$itemsPage['page'] ?> of <?= (int)$itemsPage['pages'] ?></span>
+        <?php if ($itemsPage['page'] < $itemsPage['pages']): ?><a class="button-link secondary" rel="next" href="<?= htmlspecialchars(bms_import_page_url($itemsPage['page'] + 1, $filter), ENT_QUOTES, 'UTF-8') ?>">Next</a><?php endif; ?>
+      </nav>
+    <?php endif; ?>
+    <?php if (!$finished): ?>
+    <div class="import-options-card system-confirm" id="import-confirm"><div class="operations-panel-heading"><div><h2>3. Confirm the database import</h2><p class="meta">Publishing immediately, renaming duplicates, importing remote media, or forcing a large batch changes what is written. Review each choice before continuing. A large import runs in steps of about ten seconds; each item is written once, even when a step stops part way.</p></div><span class="operation-risk-label is-sensitive">Writes database</span></div>
       <form method="post" class="settings-form import-confirm-form">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="import_action" value="import">
@@ -522,7 +563,7 @@ bms_admin_header('Import', [
             </select>
           </label>
           <?php if ($isBlueskyPreview): ?>
-            <input type="hidden" name="range_start" value="1">
+            <input type="hidden" name="range_start" value="<?= (int)$nextStart ?>">
             <input type="hidden" name="batch_size" value="0">
             <input type="hidden" name="media_policy" value="remote">
             <div class="settings-field import-note-field">
@@ -532,13 +573,13 @@ bms_admin_header('Import', [
           <?php else: ?>
             <label class="settings-field">
               <span>Start item</span>
-              <input type="number" name="range_start" value="<?= (int)$nextStart ?>" min="1" max="<?= max(1, count($items)) ?>">
-              <small>This automatically advances after each batch. Leave it alone unless you intentionally want to retry or skip to a different prepared item.</small>
+              <input type="number" name="range_start" value="<?= (int)$nextStart ?>" min="1" max="<?= max(1, $totalItems) ?>">
+              <small>This advances after each step. Items already imported are never imported again, so starting earlier only retries items that were not imported.</small>
             </label>
             <label class="settings-field">
               <span>Batch size</span>
-              <input type="number" name="batch_size" value="<?= (int)$defaultBatchSize ?>" min="0" max="<?= max(0, count($items)) ?>">
-              <small>Use 0 to import all remaining prepared items.</small>
+              <input type="number" name="batch_size" value="<?= (int)$defaultBatchSize ?>" min="0" max="<?= max(0, $totalItems) ?>">
+              <small>Use 0 to import all remaining prepared items, about ten seconds at a time.</small>
             </label>
             <?php if ($restoreInProgress): ?>
               <input type="hidden" name="media_policy" value="<?= htmlspecialchars($selectedMediaPolicy, ENT_QUOTES, 'UTF-8') ?>">
@@ -580,17 +621,19 @@ bms_admin_header('Import', [
         <button type="submit"><?= htmlspecialchars($buttonLabel, ENT_QUOTES, 'UTF-8') ?></button>
       </form>
     </div>
+    <?php endif; ?>
 
   </section>
 <?php endif; ?>
 
 <details class="system-section import-format-panel"><summary>Supported formats and limitations</summary>
   <div class="operations-panel-heading"><div><h2>Import formats</h2><p class="meta">Use archives you created, exported, or trust. Unsupported executable files are not accepted.</p></div><span class="operation-risk-label">Reference</span></div>
-  <p class="meta">The Bonumark importer accepts Bonumark Stream export ZIP files created by System > Export. It restores Stream Posts and Pages from <code>markdown/posts</code> and <code>markdown/pages</code> with their slugs, statuses, dates and publication times, descriptions, tags, SEO title and robots setting, link previews, locations, galleries, and pin state. From a Full export it restores every media library file, including files no post uses, at its original path with its original file name, description, and caption. Use detected status and Preserve imported dates are preselected for a Bonumark export, so published, draft, and scheduled states and their dates are kept; a scheduled post whose time is missing or has passed imports as a draft. Other formats import as drafts unless you choose otherwise.</p>
+  <p class="meta">The Bonumark importer accepts Bonumark Stream export ZIP files created by System > Export, including an export that was unzipped and zipped again inside one folder. It restores Stream Posts and Pages from <code>markdown/posts</code> and <code>markdown/pages</code> with their slugs, statuses, dates and publication times, descriptions, tags, SEO title and robots setting, link previews, locations, galleries, and pin state. From a Full export it restores every media library file, including files no post uses, at its original path with its original file name, description, and caption. Use detected status and Preserve imported dates are preselected for a Bonumark export, so published, draft, and scheduled states and their dates are kept; a scheduled post whose time is missing or has passed imports as a draft. Other formats import as drafts unless you choose otherwise.</p>
   <p class="meta">Import is content-only, not a restore from backup. Comments, commenter accounts, settings, analytics, Profiles, and the Local Places directory are not restored, and the database SQL in an export is never executed. Use server backups of the database and site files for full recovery.</p>
-  <p class="meta">The WordPress importer accepts standard WordPress export XML files from Tools > Export in WordPress. It imports posts only, skips pages, attachments, revisions, menu items, trashed posts, and auto-drafts, converts common HTML into Markdown-style content, preserves WordPress categories and tags as Bonumark Stream tags, and can optionally import remote WordPress images into Bonumark Stream Media during confirmed import. Large exports no longer need to be split manually; Bonumark stores the full prepared import privately and shows a smaller preview sample with optional batch controls.</p>
-  <p class="meta">The Twitter/X importer accepts downloaded archive ZIP files. It looks for tweet data files such as <code>data/tweets.js</code>, imports authored posts, skips retweets and unsupported account data, preserves original dates, converts tweet text into Markdown-style content, turns hashtags into tags, and stages supported local archive images for Media import during confirmation. Large archives no longer need to be split manually; Bonumark stores the full prepared import privately and shows a smaller preview sample with optional batch controls.</p>
-  <p class="meta">The Bluesky importer treats AT Protocol repository <code>.car</code> files as the primary export format. It reads <code>app.bsky.feed.post</code> records, skips replies and repost records, preserves original dates, converts post text into Markdown-style content, turns hashtags into tags, and preserves links found in post text or external link cards. Large Bluesky archives do not need to be split manually; Bonumark stores the full prepared import privately, shows a smaller preview sample, and imports the prepared posts when confirmed. Bluesky CAR exports currently import text, timestamps, hashtags, and links only. Media import is not available from Bluesky CAR exports at this time.</p>
+  <p class="meta">Before you confirm, the preview checks each item against what Bonumark Stream stores: titles up to 255 characters, slugs and tags up to 190, and descriptions up to 64 KB. An item that does not fit is named with the reason and skipped, and the rest are imported.</p>
+  <p class="meta">The WordPress importer accepts standard WordPress export XML files from Tools > Export in WordPress. It imports posts only, skips pages, attachments, revisions, menu items, trashed posts, and auto-drafts, converts common HTML into Markdown-style content, preserves WordPress categories and tags as Bonumark Stream tags, and can optionally import remote WordPress images into Bonumark Stream Media during confirmed import. Large exports do not need to be split; every post in the export is prepared, and the preview shows them 50 at a time.</p>
+  <p class="meta">The Twitter/X importer accepts downloaded archive ZIP files. It looks for tweet data files such as <code>data/tweets.js</code>, imports authored posts, skips retweets and unsupported account data, preserves original dates, converts tweet text into Markdown-style content, turns hashtags into tags, and stages supported local archive images for Media import during confirmation. Large archives do not need to be split; every authored post is prepared, and the preview shows them 50 at a time.</p>
+  <p class="meta">The Bluesky importer treats AT Protocol repository <code>.car</code> files as the primary export format. It reads <code>app.bsky.feed.post</code> records, skips replies and repost records, preserves original dates, converts post text into Markdown-style content, turns hashtags into tags, and preserves links found in post text or external link cards. Large Bluesky archives do not need to be split. Bluesky CAR exports currently import text, timestamps, hashtags, and links only. Media import is not available from Bluesky CAR exports at this time.</p>
   <p class="meta">The JSON importer accepts an array of posts or an object containing <code>posts</code>, <code>items</code>, <code>entries</code>, <code>data</code>, or <code>records</code>. Common fields like <code>title</code>, <code>slug</code>, <code>body</code>, <code>content</code>, <code>text</code>, <code>date</code>, <code>created_at</code>, <code>status</code>, and <code>tags</code> are normalized.</p>
 </details>
 </div>

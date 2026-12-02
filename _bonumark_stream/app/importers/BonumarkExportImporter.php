@@ -4,6 +4,22 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 {
     private const MAX_MARKDOWN_BYTES = 4194304;
 
+    /**
+     * The folders that hold content, in the order their items are prepared:
+     * the older content/ layout, then Pages, then Stream Posts, each by
+     * status, as the folder names sort.
+     */
+    private const CONTENT_SECTIONS = [
+        'content/drafts/' => ['content_type' => 'stream', 'status' => 'draft'],
+        'content/published/' => ['content_type' => 'stream', 'status' => 'published'],
+        'content/scheduled/' => ['content_type' => 'stream', 'status' => 'scheduled'],
+        'markdown/pages/drafts/' => ['content_type' => 'page', 'status' => 'draft'],
+        'markdown/pages/published/' => ['content_type' => 'page', 'status' => 'published'],
+        'markdown/posts/drafts/' => ['content_type' => 'stream', 'status' => 'draft'],
+        'markdown/posts/published/' => ['content_type' => 'stream', 'status' => 'published'],
+        'markdown/posts/scheduled/' => ['content_type' => 'stream', 'status' => 'scheduled'],
+    ];
+
     public function label(): string
     {
         return 'Bonumark Stream Export';
@@ -27,14 +43,17 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
         if ($zip->open($path) !== true) {
             return false;
         }
-        $export = $this->readZipEntry($zip, 'EXPORT.txt', 32768);
-        $zip->close();
-        return stripos($export, 'Bonumark Stream export') !== false;
+        try {
+            $root = $this->rootFolder($zip);
+            return $root !== null && stripos($this->readZipEntry($zip, $root . 'EXPORT.txt', 32768), 'Bonumark Stream export') !== false;
+        } finally {
+            $zip->close();
+        }
     }
 
-    public function importPreview(array $file): BMS_ImportResult
+    public function importPreview(array $file, ?BMS_ImportPreviewWriter $writer = null): BMS_ImportResult
     {
-        $result = new BMS_ImportResult($this->label());
+        $result = new BMS_ImportResult($this->label(), $writer);
         if (!class_exists('ZipArchive')) {
             $result->addError('Bonumark export restore requires PHP ZipArchive. Ask the host to enable it.');
             return $result;
@@ -52,9 +71,12 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             return $result;
         }
 
-        $library = [];
+        $library = ['count' => 0];
+        $root = '';
+        $stagingToken = '';
         try {
-            $exportText = $this->readZipEntry($zip, 'EXPORT.txt', 32768);
+            $root = $this->rootFolder($zip) ?? '';
+            $exportText = $this->readZipEntry($zip, $root . 'EXPORT.txt', 32768);
             if (stripos($exportText, 'Bonumark Stream export') === false) {
                 $result->addError('This ZIP does not appear to be a Bonumark Stream export.');
                 return $result;
@@ -64,98 +86,43 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $exportType = (string)($exportInfo['type'] ?? 'unknown');
             $exportVersion = (string)($exportInfo['version'] ?? 'unknown');
             $result->addWarning('Detected Bonumark Stream export type ' . $exportType . ' from version ' . $exportVersion . '. Database SQL is not executed during safe restore imports. Posts, Pages, and media library files are restored through the importer. Comments, accounts, settings, and analytics are not restored.');
-
-            $contentEntries = $this->contentEntries($zip);
-            if (!$contentEntries) {
-                $result->addWarning('The export did not contain Bonumark Markdown content entries. Media-only, static-only, and database-only exports cannot restore content through the Import screen.');
-                return $result;
+            if ($root !== '') {
+                $result->addWarning('The export is inside the folder ' . rtrim($root, '/') . ' in this ZIP, and is read from there.');
             }
 
-            $contentManifest = json_decode($this->readZipEntry($zip, 'markdown/manifest.json', self::MAX_MARKDOWN_BYTES), true);
-            $formatVersion = is_array($contentManifest) ? (int)($contentManifest['format_version'] ?? 1) : 1;
-            $mediaIndex = $this->buildMediaIndex($zip);
-            $mediaManifest = $this->readMediaManifest($zip);
+            $formatVersion = $this->formatVersion($zip, $root);
+            $foundContent = false;
             $contentCount = 0;
             $referenced = [];
 
-            foreach ($contentEntries as $entry) {
-                $raw = $this->readZipEntry($zip, $entry, self::MAX_MARKDOWN_BYTES);
-                if (trim($raw) === '') {
-                    continue;
-                }
-
-                $parsed = bms_parse_markdown_string($raw);
-                $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
-                $entryInfo = $this->contentEntryInfo($entry);
-                $section = $entryInfo['status'];
-                $contentType = $entryInfo['content_type'];
-                $body = trim((string)($parsed['body'] ?? ''));
-
-                // Media keeps its exported paths. The library restore puts the
-                // files back at those paths during confirmation.
-                $featuredMedia = trim((string)($parsed['featured_media'] ?? ''));
-                $mediaGallery = bms_normalize_media_gallery($parsed['media_gallery'] ?? [], $featuredMedia);
-                $featuredMedia = $mediaGallery[0] ?? '';
-                foreach (bms_portability_referenced_media($body, $mediaGallery) as $mediaPath => $altText) {
-                    if (!isset($referenced[$mediaPath]) || ($referenced[$mediaPath] === '' && $altText !== '')) {
-                        $referenced[$mediaPath] = $altText;
+            // Each folder is read in turn, its entries in the order the ZIP
+            // holds them, so no list of every post is kept in memory.
+            foreach (self::CONTENT_SECTIONS as $section => $entryInfo) {
+                for ($index = 0; $index < $zip->numFiles; $index++) {
+                    $entry = $this->safeZipName((string)$zip->getNameIndex($index));
+                    if ($entry === '' || !str_starts_with($entry, $root . $section) || !str_ends_with(strtolower($entry), '.md')) {
+                        continue;
                     }
+                    $foundContent = true;
+                    $raw = $this->readZipEntry($zip, $entry, self::MAX_MARKDOWN_BYTES);
+                    if (trim($raw) === '') {
+                        continue;
+                    }
+                    $this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $referenced);
+                    $contentCount++;
                 }
-
-                $title = trim((string)($parsed['title'] ?? ''));
-                if ($title === '') {
-                    $title = $contentType === 'page' ? 'Restored Bonumark Page' : 'Restored Bonumark Post';
-                }
-                $slug = trim((string)($parsed['slug'] ?? pathinfo($entry, PATHINFO_FILENAME)));
-                $date = bms_import_normalize_date((string)($parsed['date'] ?? ''));
-                // An empty creation time stays empty, as it was stored.
-                $createdAt = trim((string)($parsed['stream_created_at'] ?? ''));
-                $description = trim((string)($parsed['description'] ?? ''));
-                $tags = isset($parsed['tags']) && is_array($parsed['tags']) ? $parsed['tags'] : [];
-
-                $meta = [
-                    'exact' => '1',
-                    'seo_title' => (string)($parsed['seo_title'] ?? ''),
-                    'robots' => (string)($parsed['robots'] ?? ''),
-                    'scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')),
-                    'published_at' => bms_portability_utc_from_value((string)($frontMatter['published_at'] ?? '')),
-                    'is_pinned' => trim((string)($frontMatter['pinned'] ?? '')) === '1' ? '1' : '0',
-                    'pinned_at' => bms_portability_utc_from_value((string)($frontMatter['pinned_at'] ?? '')),
-                ];
-                foreach (array_merge(bms_portability_link_preview_keys(), bms_portability_location_keys()) as $key) {
-                    $meta[$key] = (string)($parsed[$key] ?? '');
-                }
-                if ($formatVersion < 2 && $section === 'published' && $meta['published_at'] === '') {
-                    // Earlier exports had no publication time. Their
-                    // stream_created_at holds the stored published time.
-                    $meta['published_at'] = bms_portability_utc_from_value((string)($parsed['stream_created_at'] ?? ''));
-                    $meta['published_at_source'] = 'stream_created_at';
-                }
-
-                $result->addItem(bms_import_make_item([
-                    'title' => $title,
-                    'slug' => $slug,
-                    'body' => $body,
-                    'date' => $date,
-                    'created_at' => $createdAt,
-                    'description' => $description,
-                    'status' => $section,
-                    'source' => 'Bonumark export: ' . $entry,
-                    'featured_media' => $featuredMedia,
-                    'media_gallery' => $mediaGallery,
-                    'content_type' => $contentType,
-                    'tags' => $contentType === 'page' ? [] : $tags,
-                    'meta' => $meta,
-                ]));
-                $contentCount++;
             }
-
+            if (!$foundContent) {
+                $result->addWarning('The export did not contain Bonumark Markdown content entries. Media-only, static-only, and database-only exports cannot restore content through the Import screen.');
+                return $result;
+            }
             if ($contentCount === 0) {
                 $result->addWarning('No readable Markdown content entries were found in this Bonumark export.');
                 return $result;
             }
 
-            $library = $this->prepareMediaLibrary($zip, $mediaIndex, $mediaManifest, $referenced, $result);
+            $stagingToken = bms_import_staging_token();
+            $library = $this->prepareMediaLibrary($zip, $root, $referenced, $result);
             if ($formatVersion < 2) {
                 $result->addWarning('This export was made by an earlier version. Publication times come from each post\'s saved creation time, and pin state and media library details are not included.');
             }
@@ -165,12 +132,11 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 
         // Media is read from the export one file at a time while the import
         // is confirmed, so the export is kept until then.
-        if ($library !== []) {
-            $token = bms_import_staging_token();
+        if ($library['count'] > 0) {
             try {
-                $result->mediaLibrary = ['token' => $token, 'archive' => bms_import_keep_archive($file, $token), 'items' => $library];
+                $result->mediaLibrary = ['token' => $stagingToken, 'archive' => bms_import_keep_archive($file, $stagingToken), 'root' => $root] + $result->mediaLibrary;
             } catch (Throwable $e) {
-                bms_import_cleanup_staging_token($token);
+                bms_import_cleanup_staging_token($stagingToken);
                 $result->addError('Bonumark Stream could not keep the export for its media restore. Check that the private import staging folder is writable, then try again.');
             }
         }
@@ -179,78 +145,205 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
     }
 
     /**
-     * Read the media library list an export includes, keyed by media path.
+     * Prepare one content entry: a Stream Post or Page with every carried
+     * field. Its media keeps the exported paths, which the library restore
+     * puts the files back at during confirmation.
      *
-     * @return array<string,array<string,mixed>>
+     * @param array{content_type:string,status:string} $entryInfo
+     * @param array<string,string> $referenced media path => alt text, filled here
      */
-    private function readMediaManifest(ZipArchive $zip): array
+    private function addContentItem(BMS_ImportResult $result, string $raw, string $entry, array $entryInfo, int $formatVersion, array &$referenced): void
     {
-        $decoded = json_decode($this->readZipEntry($zip, bms_portability_media_manifest_entry(), self::MAX_MARKDOWN_BYTES * 2), true);
-        if (!is_array($decoded) || (string)($decoded['format'] ?? '') !== 'bonumark-media-library' || !is_array($decoded['items'] ?? null)) {
-            return [];
+        $parsed = bms_parse_markdown_string($raw);
+        $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
+        $section = $entryInfo['status'];
+        $contentType = $entryInfo['content_type'];
+        $body = trim((string)($parsed['body'] ?? ''));
+
+        $featuredMedia = trim((string)($parsed['featured_media'] ?? ''));
+        $mediaGallery = bms_normalize_media_gallery($parsed['media_gallery'] ?? [], $featuredMedia);
+        $featuredMedia = $mediaGallery[0] ?? '';
+        foreach (bms_portability_referenced_media($body, $mediaGallery) as $mediaPath => $altText) {
+            if (!isset($referenced[$mediaPath]) || ($referenced[$mediaPath] === '' && $altText !== '')) {
+                $referenced[$mediaPath] = $altText;
+            }
         }
-        $items = [];
-        foreach ($decoded['items'] as $item) {
-            if (!is_array($item)) {
+
+        $title = trim((string)($parsed['title'] ?? ''));
+        if ($title === '') {
+            $title = $contentType === 'page' ? 'Restored Bonumark Page' : 'Restored Bonumark Post';
+        }
+        $slug = trim((string)($parsed['slug'] ?? pathinfo($entry, PATHINFO_FILENAME)));
+        $date = bms_import_normalize_date((string)($parsed['date'] ?? ''));
+        // The creation time on this site's clock. An export names it with
+        // its offset; an earlier export wrote the clock of the site it came
+        // from, kept as it was. An empty one stays empty, as it was stored.
+        $createdAt = bms_portability_local_time_from_value(trim((string)($parsed['stream_created_at'] ?? '')));
+        $description = trim((string)($parsed['description'] ?? ''));
+        $tags = isset($parsed['tags']) && is_array($parsed['tags']) ? $parsed['tags'] : [];
+
+        $meta = [
+            'exact' => '1',
+            'seo_title' => (string)($parsed['seo_title'] ?? ''),
+            'robots' => (string)($parsed['robots'] ?? ''),
+            'scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')),
+            'published_at' => bms_portability_utc_from_value((string)($frontMatter['published_at'] ?? '')),
+            'is_pinned' => trim((string)($frontMatter['pinned'] ?? '')) === '1' ? '1' : '0',
+            'pinned_at' => bms_portability_utc_from_value((string)($frontMatter['pinned_at'] ?? '')),
+        ];
+        foreach (array_merge(bms_portability_link_preview_keys(), bms_portability_location_keys()) as $key) {
+            $meta[$key] = (string)($parsed[$key] ?? '');
+        }
+        if ($formatVersion < 2 && $section === 'published' && $meta['published_at'] === '') {
+            // Earlier exports had no publication time. Their
+            // stream_created_at holds the stored published time.
+            $meta['published_at'] = bms_portability_utc_from_value((string)($parsed['stream_created_at'] ?? ''));
+            $meta['published_at_source'] = 'stream_created_at';
+        }
+
+        $result->addItem(bms_import_make_item([
+            'title' => $title,
+            'slug' => $slug,
+            'body' => $body,
+            'date' => $date,
+            'created_at' => $createdAt,
+            'description' => $description,
+            'status' => $section,
+            'source' => 'Bonumark export: ' . $entry,
+            'featured_media' => $featuredMedia,
+            'media_gallery' => $mediaGallery,
+            'content_type' => $contentType,
+            'tags' => $contentType === 'page' ? [] : $tags,
+            'meta' => $meta,
+        ]));
+    }
+
+    /**
+     * The export layout version its manifest names, 1 when it names none.
+     * The manifest lists every post, so only its opening, where the version
+     * is written, is read: a manifest of any length takes little memory.
+     */
+    private function formatVersion(ZipArchive $zip, string $root): int
+    {
+        $stream = $zip->getStream($this->safeZipName($root . 'markdown/manifest.json'));
+        if (!$stream) {
+            return 1;
+        }
+        $opening = (string)fread($stream, 65536);
+        fclose($stream);
+        return preg_match('/"format_version"\s*:\s*(\d+)/', $opening, $match) === 1 ? max(1, (int)$match[1]) : 1;
+    }
+
+    /**
+     * Where the export's files sit in the ZIP: '' when EXPORT.txt is at the
+     * top, or 'folder/' when the whole export is inside one folder, as when
+     * an export is unzipped and zipped again. Null when neither holds
+     * EXPORT.txt, or more than one folder does. The __MACOSX folder macOS
+     * adds is never the export.
+     */
+    private function rootFolder(ZipArchive $zip): ?string
+    {
+        if ($zip->statName('EXPORT.txt') !== false) {
+            return '';
+        }
+        $found = null;
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            $name = $this->safeZipName((string)$zip->getNameIndex($index));
+            if (preg_match('#^([^/]+)/EXPORT\.txt$#D', $name, $match) !== 1 || strcasecmp($match[1], '__MACOSX') === 0) {
                 continue;
             }
-            $path = bms_portability_clean_media_path((string)($item['public_path'] ?? ''));
-            if ($path === '' || bms_portability_media_category($path) !== 'library' || isset($items[$path])) {
-                continue;
+            if ($found !== null && $found !== $match[1] . '/') {
+                return null;
             }
-            $variants = [];
-            foreach (is_array($item['variants'] ?? null) ? $item['variants'] : [] as $variant) {
-                $variantPath = is_array($variant) ? bms_portability_clean_media_path((string)($variant['path'] ?? '')) : '';
-                if ($variantPath !== '' && bms_portability_media_category($variantPath) === 'derivative') {
-                    $variants[] = ['label' => substr(preg_replace('/[^a-z0-9_-]/i', '', (string)($variant['label'] ?? '')) ?? '', 0, 40), 'path' => $variantPath];
-                }
-            }
-            $text = static fn(string $key, int $limit): string => is_scalar($item[$key] ?? null) ? substr((string)$item[$key], 0, $limit) : '';
-            $items[$path] = [
-                'public_path' => $path,
-                'original_filename' => $text('original_filename', 1024),
-                'alt_text' => $text('alt_text', 2048),
-                'caption' => $text('caption', 65535),
-                'file_hash' => strtolower(preg_replace('/[^a-f0-9]/i', '', $text('file_hash', 64)) ?? ''),
-                'privacy_status' => preg_replace('/[^a-z_]/', '', $text('privacy_status', 30)) ?? '',
-                'privacy_note' => $text('privacy_note', 1024),
-                'created_at' => $text('created_at', 40),
-                'updated_at' => $text('updated_at', 40),
-                'trashed_at' => $text('trashed_at', 40),
-                'variants' => array_slice($variants, 0, 8),
-            ];
+            $found = $match[1] . '/';
         }
-        return $items;
+        return $found;
+    }
+
+    /**
+     * One media library file the export's manifest lists, cleaned, or null
+     * when it names no library file.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function cleanManifestItem(mixed $item): ?array
+    {
+        if (!is_array($item)) {
+            return null;
+        }
+        $path = bms_portability_clean_media_path((string)($item['public_path'] ?? ''));
+        if ($path === '' || bms_portability_media_category($path) !== 'library') {
+            return null;
+        }
+        $variants = [];
+        foreach (is_array($item['variants'] ?? null) ? $item['variants'] : [] as $variant) {
+            $variantPath = is_array($variant) ? bms_portability_clean_media_path((string)($variant['path'] ?? '')) : '';
+            if ($variantPath !== '' && bms_portability_media_category($variantPath) === 'derivative') {
+                $variants[] = ['label' => substr(preg_replace('/[^a-z0-9_-]/i', '', (string)($variant['label'] ?? '')) ?? '', 0, 40), 'path' => $variantPath];
+            }
+        }
+        $text = static fn(string $key, int $limit): string => is_scalar($item[$key] ?? null) ? substr((string)$item[$key], 0, $limit) : '';
+        return [
+            'public_path' => $path,
+            'original_filename' => $text('original_filename', 1024),
+            'alt_text' => $text('alt_text', 2048),
+            'caption' => $text('caption', 65535),
+            'file_hash' => strtolower(preg_replace('/[^a-f0-9]/i', '', $text('file_hash', 64)) ?? ''),
+            'privacy_status' => preg_replace('/[^a-z_]/', '', $text('privacy_status', 30)) ?? '',
+            'privacy_note' => $text('privacy_note', 1024),
+            'created_at' => $text('created_at', 40),
+            'updated_at' => $text('updated_at', 40),
+            'trashed_at' => $text('trashed_at', 40),
+            'variants' => array_slice($variants, 0, 8),
+        ];
     }
 
     /**
      * List every media library file the export includes, whether or not a
-     * post uses it, with the ZIP entry the restore reads it from. Files listed
-     * in the media manifest keep their recorded details. Other library files
-     * keep their file name. Profile and account media is counted and left
-     * out; content import does not restore it. Nothing is copied yet: the
-     * restore reads each file from the export when the import is confirmed.
+     * post uses it, with the ZIP entry the restore reads it from, and hand
+     * each to the result as it is found. Files listed in the media manifest
+     * keep their recorded details. Other library files keep their file name.
+     * Profile and account media is counted and left out; content import
+     * does not restore it. Nothing is copied yet: the restore reads each
+     * file from the export when the import is confirmed.
      *
-     * @param array<string,string> $mediaIndex
-     * @param array<string,array<string,mixed>> $mediaManifest
      * @param array<string,string> $referenced
-     * @return list<array<string,mixed>>
+     * @return array{count:int}
      */
-    private function prepareMediaLibrary(ZipArchive $zip, array $mediaIndex, array $mediaManifest, array $referenced, BMS_ImportResult $result): array
+    private function prepareMediaLibrary(ZipArchive $zip, string $root, array $referenced, BMS_ImportResult $result): array
     {
-        $library = [];
         $warnings = [];
         $listed = [];
         $checked = [];
+        $counts = ['all' => 0, 'included' => 0, 'unused' => 0];
         $missing = 0;
         $profile = 0;
         $unsupported = 0;
         $bytes = 0;
         $limit = bms_current_media_upload_limit_bytes();
+        $add = static function (array $item) use ($result, &$counts): void {
+            $result->addMediaLibraryItem($item);
+            $counts['all']++;
+            if ((string)$item['entry'] !== '') {
+                $counts['included']++;
+                if (empty($item['referenced'])) {
+                    $counts['unused']++;
+                }
+            }
+        };
 
-        foreach ($mediaManifest as $path => $item) {
+        $decoded = json_decode($this->readZipEntry($zip, $root . bms_portability_media_manifest_entry(), self::MAX_MARKDOWN_BYTES * 2), true);
+        $manifestItems = is_array($decoded) && (string)($decoded['format'] ?? '') === 'bonumark-media-library' && is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
+        unset($decoded);
+        foreach (array_keys($manifestItems) as $key) {
+            $item = $this->cleanManifestItem($manifestItems[$key]);
+            unset($manifestItems[$key]);
+            if ($item === null || isset($listed[$item['public_path']])) {
+                continue;
+            }
+            $path = $item['public_path'];
             $listed[$path] = true;
-            $entry = $mediaIndex[substr($path, 6)] ?? '';
+            $entry = $this->mediaEntry($zip, $root, $path);
             $size = $entry !== '' ? $this->mediaEntrySize($zip, $entry, $warnings, $limit, $checked) : 0;
             if ($entry !== '' && $size === 0) {
                 continue;
@@ -262,21 +355,29 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $variants = [];
             foreach ($item['variants'] as $variant) {
                 $listed[$variant['path']] = true;
-                $variantEntry = $mediaIndex[substr($variant['path'], 6)] ?? '';
+                $variantEntry = $this->mediaEntry($zip, $root, $variant['path']);
                 if ($variantEntry !== '' && $entry !== '' && ($variantSize = $this->mediaEntrySize($zip, $variantEntry, $warnings, $limit, $checked)) > 0) {
                     $variants[] = ['label' => $variant['label'], 'path' => $variant['path'], 'entry' => $variantEntry];
                     $bytes += $variantSize;
                 }
             }
-            $library[] = array_merge($item, [
+            $add(array_merge($item, [
                 'entry' => $entry,
                 'variants' => $variants,
                 'referenced' => isset($referenced[$path]),
                 'source' => 'manifest',
-            ]);
+            ]));
         }
 
-        foreach ($mediaIndex as $relative => $entry) {
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            $entry = $this->safeZipName((string)$zip->getNameIndex($index));
+            if ($entry === '' || !str_starts_with($entry, $root . 'media/') || str_ends_with($entry, '/')) {
+                continue;
+            }
+            $relative = $this->normalizeMediaRelative(substr($entry, strlen($root) + 6));
+            if ($relative === '') {
+                continue;
+            }
             $path = bms_portability_clean_media_path('media/' . $relative);
             if ($path === '') {
                 if (!str_starts_with(basename($relative), '.')) {
@@ -300,12 +401,13 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 $unsupported++;
                 continue;
             }
+            $listed[$path] = true;
             $size = $this->mediaEntrySize($zip, $entry, $warnings, $limit, $checked);
             if ($size === 0) {
                 continue;
             }
             $bytes += $size;
-            $library[] = [
+            $add([
                 'public_path' => $path,
                 'original_filename' => basename($path),
                 'alt_text' => (string)($referenced[$path] ?? ''),
@@ -320,16 +422,14 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                 'variants' => [],
                 'referenced' => isset($referenced[$path]),
                 'source' => 'archive',
-            ];
+            ]);
         }
 
         foreach ($warnings as $warning) {
             $result->addWarning($warning);
         }
-        $included = count(array_filter($library, static fn(array $item): bool => (string)$item['entry'] !== ''));
-        if ($included > 0) {
-            $unused = count(array_filter($library, static fn(array $item): bool => (string)$item['entry'] !== '' && empty($item['referenced'])));
-            $result->addWarning('Found ' . $included . ' media library file(s), ' . bms_format_bytes_compact($bytes) . ' in all, to restore during confirmation' . ($unused > 0 ? ', including ' . $unused . ' that no post uses' : '') . '.');
+        if ($counts['included'] > 0) {
+            $result->addWarning('Found ' . $counts['included'] . ' media library file(s), ' . bms_format_bytes_compact($bytes) . ' in all, to restore during confirmation' . ($counts['unused'] > 0 ? ', including ' . $counts['unused'] . ' that no post uses' : '') . '.');
         }
         if ($missing > 0) {
             $result->addWarning($missing . ' media file(s) listed in this export are not included in it. A Markdown export carries media details only; use a Full export to move media files.');
@@ -340,7 +440,14 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
         if ($unsupported > 0) {
             $result->addWarning($unsupported . ' file(s) in the export media folder are not supported media and are not restored.');
         }
-        return $library;
+        return ['count' => $counts['all']];
+    }
+
+    /** The ZIP entry that holds the media file at $path ("media/..."), or ''. */
+    private function mediaEntry(ZipArchive $zip, string $root, string $path): string
+    {
+        $entry = $root . $path;
+        return $zip->statName($entry) !== false ? $entry : '';
     }
 
     /**
@@ -382,63 +489,6 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             }
         }
         return $info;
-    }
-
-    /** @return list<string> */
-    private function contentEntries(ZipArchive $zip): array
-    {
-        $entries = [];
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $name = $this->safeZipName((string)$zip->getNameIndex($i));
-            if ($name === '' || !str_ends_with(strtolower($name), '.md')) {
-                continue;
-            }
-            if ($this->contentEntryInfo($name)['content_type'] !== '') {
-                $entries[] = $name;
-            }
-        }
-        sort($entries, SORT_NATURAL | SORT_FLAG_CASE);
-        return $entries;
-    }
-
-    /** @return array{content_type:string,status:string} */
-    private function contentEntryInfo(string $name): array
-    {
-        $name = $this->safeZipName($name);
-        $map = [
-            'content/published/' => ['content_type' => 'stream', 'status' => 'published'],
-            'content/drafts/' => ['content_type' => 'stream', 'status' => 'draft'],
-            'content/scheduled/' => ['content_type' => 'stream', 'status' => 'scheduled'],
-            'markdown/posts/published/' => ['content_type' => 'stream', 'status' => 'published'],
-            'markdown/posts/drafts/' => ['content_type' => 'stream', 'status' => 'draft'],
-            'markdown/posts/scheduled/' => ['content_type' => 'stream', 'status' => 'scheduled'],
-            'markdown/pages/published/' => ['content_type' => 'page', 'status' => 'published'],
-            'markdown/pages/drafts/' => ['content_type' => 'page', 'status' => 'draft'],
-        ];
-        foreach ($map as $prefix => $info) {
-            if (str_starts_with($name, $prefix)) {
-                return $info;
-            }
-        }
-        return ['content_type' => '', 'status' => 'draft'];
-    }
-
-    /** @return array<string,string> */
-    private function buildMediaIndex(ZipArchive $zip): array
-    {
-        $media = [];
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $name = $this->safeZipName((string)$zip->getNameIndex($i));
-            if ($name === '' || !str_starts_with($name, 'media/') || str_ends_with($name, '/')) {
-                continue;
-            }
-            $relative = substr($name, 6);
-            $normalized = $this->normalizeMediaRelative($relative);
-            if ($normalized !== '') {
-                $media[$normalized] = $name;
-            }
-        }
-        return $media;
     }
 
     private function normalizeMediaRelative(string $path): string

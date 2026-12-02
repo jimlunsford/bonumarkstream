@@ -17,11 +17,13 @@
  * posts, drafts, scheduled posts, and Trash. Every page of Home, the
  * archive, both feeds, the sitemap, search, and each Admin -> Content tab,
  * sort, and search is fetched over HTTP, and the posts it lists are compared
- * with the posts the pre-Work 52 functions list for the same data, computed
- * inside the install: bms_render_stream_index(), bms_render_rss_feed(), and
- * bms_render_xml_sitemap() over bms_list_content_records(), which remain for
- * Static Site Export, bms_filter_stream_posts_for_search(), which remains,
- * and the Admin -> Content filtering and sorting as it was.
+ * with the posts the pre-Work 52 code lists for the same data, computed
+ * inside the install: Home, the archive, the feeds, and search over every
+ * record of bms_list_content_records() sorted with bms_sort_stream_posts(),
+ * as the functions Work 53 removed with Static Site Export's full-array
+ * path computed them (they are kept here as the reference),
+ * bms_render_xml_sitemap() over those records, and the Admin -> Content
+ * filtering and sorting as it was.
  *
  * BMS_EQUIVALENCE_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. BMS_EQUIVALENCE_REPORT
@@ -333,18 +335,36 @@ function equivalence_expected_lists(string $site, int $archivePages): array
             }
             return $list;
         };
+        // The reference: every record loaded and sorted in PHP, as
+        // bms_render_stream_index(), bms_render_rss_feed(), and
+        // bms_filter_stream_posts_for_search() did before Work 53 removed them.
+        $streamIndex = static function (array $pages, int $pageNumber, string $context): string {
+            $perPage = bms_stream_posts_per_page();
+            $all = bms_sort_stream_posts(bms_filter_main_stream_posts($pages));
+            $totalPages = max(1, (int)ceil(count($all) / max(1, $perPage)));
+            $pageNumber = min(max(1, $pageNumber), $totalPages);
+            return bms_render_stream_index_view(array_slice($all, ($pageNumber - 1) * $perPage, $perPage), count($all), false, $pageNumber, $totalPages, $context);
+        };
+        $rssFeed = static fn(array $pages, string $type): string => bms_render_rss_feed_items(array_slice(bms_sort_stream_posts(bms_filter_stream_posts($pages)), 0, bms_rss_feed_item_count()), $type);
+        $search = static function (array $pages, string $query): array {
+            $needle = mb_strtolower(trim($query));
+            return array_values(array_filter(bms_sort_stream_posts(bms_filter_stream_posts($pages)), static function (array $page) use ($needle): bool {
+                $haystack = mb_strtolower(implode(' ', [(string)($page['title'] ?? ''), (string)($page['slug'] ?? ''), (string)($page['description'] ?? ''), (string)($page['body'] ?? '')]));
+                return $needle !== '' && str_contains($haystack, $needle);
+            }));
+        };
         $published = bms_list_content_records('published');
         $lists = [];
-        $lists['home'] = $cards(bms_render_stream_index($published, false, 1, 'home'));
-        $lists['archive /stream/'] = $cards(bms_render_stream_index($published, false, 1, 'archive'));
+        $lists['home'] = $cards($streamIndex($published, 1, 'home'));
+        $lists['archive /stream/'] = $cards($streamIndex($published, 1, 'archive'));
         for ($number = 1; $number <= $arguments['archive_pages'] + 2; $number++) {
-            $lists['archive /stream/page/' . $number . '/'] = $cards(bms_render_stream_index($published, false, $number, 'archive'));
+            $lists['archive /stream/page/' . $number . '/'] = $cards($streamIndex($published, $number, 'archive'));
         }
-        $lists['feed.xml'] = $xml(bms_render_rss_feed($published, 'root'), 'feed');
-        $lists['stream/feed.xml'] = $xml(bms_render_rss_feed($published, 'stream'), 'feed');
+        $lists['feed.xml'] = $xml($rssFeed($published, 'root'), 'feed');
+        $lists['stream/feed.xml'] = $xml($rssFeed($published, 'stream'), 'feed');
         $lists['sitemap.xml'] = $xml(bms_render_xml_sitemap($published, bms_list_page_records('published')), 'sitemap');
         foreach ($arguments['searches'] as $query) {
-            $lists['search "' . $query . '"'] = array_map(static fn(array $post): string => bms_stream_url_for_post($post), bms_filter_stream_posts_for_search($published, $query));
+            $lists['search "' . $query . '"'] = array_map(static fn(array $post): string => bms_stream_url_for_post($post), $search($published, $query));
         }
 
         // Admin -> Content as it filtered and sorted before Work 52.

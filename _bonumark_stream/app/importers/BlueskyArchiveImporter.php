@@ -50,9 +50,9 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         return false;
     }
 
-    public function importPreview(array $file): BMS_ImportResult
+    public function importPreview(array $file, ?BMS_ImportPreviewWriter $writer = null): BMS_ImportResult
     {
-        $result = new BMS_ImportResult($this->label());
+        $result = new BMS_ImportResult($this->label(), $writer);
         $path = (string)($file['tmp_name'] ?? '');
         $name = (string)($file['name'] ?? 'bluesky-archive');
 
@@ -194,7 +194,7 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
             $result->addItem($item);
         }
 
-        $result->addWarning('Prepared ' . count($result->items) . ' Bluesky post(s) for import from the CAR file. The preview screen may show only a sample, but the full prepared set can be imported without splitting the archive.');
+        $result->addWarning('Prepared ' . number_format($result->itemCount()) . ' Bluesky post(s) for import from the CAR file.');
         if ($skippedReplies > 0) {
             $result->addWarning('Skipped ' . $skippedReplies . ' Bluesky reply post(s) so the import stays focused on authored top-level posts.');
         }

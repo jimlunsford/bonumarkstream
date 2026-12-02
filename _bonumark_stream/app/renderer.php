@@ -27,30 +27,9 @@ function bms_set_static_site_export_rendering(bool $enabled): void
 }
 
 /**
- * Home or a page of the Stream archive from a list of published records,
- * all of them sorted here. Static Site Export passes the records it holds;
- * a page request uses bms_render_stream_index_from_database(), which reads
- * only the page it shows.
- */
-function bms_render_stream_index(array $pages, bool $includeComposer = false, int $pageNumber = 1, string $context = 'home'): string
-{
-    $pageNumber = max(1, $pageNumber);
-    $perPage = bms_stream_posts_per_page();
-    $allStreamPosts = bms_sort_stream_posts(bms_filter_main_stream_posts($pages));
-    $totalPosts = count($allStreamPosts);
-    $totalPages = max(1, (int)ceil($totalPosts / max(1, $perPage)));
-    if ($pageNumber > $totalPages) {
-        $pageNumber = $totalPages;
-    }
-    $streamPosts = array_slice($allStreamPosts, ($pageNumber - 1) * $perPage, $perPage);
-    return bms_render_stream_index_view($streamPosts, $totalPosts, $includeComposer, $pageNumber, $totalPages, $context);
-}
-
-/**
  * Home or a page of the Stream archive, reading from the database only the
- * posts that page shows and COUNT(*) for the page links. The posts and
- * their order are those of bms_render_stream_index() over every published
- * record; see stream-order.php.
+ * posts that page shows and COUNT(*) for the page links, in the stored
+ * Stream order; see stream-order.php.
  */
 function bms_render_stream_index_from_database(bool $includeComposer = false, int $pageNumber = 1, string $context = 'home'): string
 {
@@ -1019,36 +998,11 @@ function bms_render_public_content_page(array $page): string
 
 
 
-function bms_filter_stream_posts_for_search(array $pages, string $query): array
-{
-    $query = trim($query);
-    if ($query === '') {
-        return [];
-    }
-
-    $needle = function_exists('mb_strtolower') ? mb_strtolower($query) : strtolower($query);
-    $matches = [];
-    foreach (bms_sort_stream_posts(bms_filter_stream_posts($pages)) as $page) {
-        $haystack = implode(' ', [
-            (string)($page['title'] ?? ''),
-            (string)($page['slug'] ?? ''),
-            (string)($page['description'] ?? ''),
-            (string)($page['body'] ?? ''),
-        ]);
-        $haystack = function_exists('mb_strtolower') ? mb_strtolower($haystack) : strtolower($haystack);
-        if ($needle !== '' && str_contains($haystack, $needle)) {
-            $matches[] = $page;
-        }
-    }
-    return $matches;
-}
-
 /**
  * One page of public search results. The database matches the text and
  * returns only the posts of the page, with COUNT(*) for the total; see
- * bms_stream_search_sql() for how its matching compares with
- * bms_filter_stream_posts_for_search(). Results keep the Stream order and
- * page with the archive's posts-per-page setting and Load More.
+ * bms_stream_search_sql(). Results keep the Stream order and page with the
+ * archive's posts-per-page setting and Load More.
  */
 function bms_render_stream_search(string $query = '', int $pageNumber = 1): string
 {
@@ -1148,19 +1102,8 @@ function bms_rss_feed_item_count(): int
 }
 
 /**
- * A feed from a list of published records, all of them sorted here. Static
- * Site Export passes the records it holds; a feed request uses
- * bms_render_rss_feed_from_database(), which reads only the posts it lists.
- */
-function bms_render_rss_feed(array $pages, string $feedType = 'stream'): string
-{
-    $items = bms_sort_stream_posts(bms_filter_stream_posts($pages));
-    return bms_render_rss_feed_items(array_slice($items, 0, bms_rss_feed_item_count()), $feedType);
-}
-
-/**
- * A feed of the latest published Stream Posts, read from the database:
- * the posts and order of bms_render_rss_feed() over every published record.
+ * A feed of the latest published Stream Posts, read from the database in
+ * the stored Stream order.
  */
 function bms_render_rss_feed_from_database(string $feedType = 'stream'): string
 {
@@ -1219,69 +1162,6 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
         . '</rss>' . "\n";
 }
 
-
-function bms_clean_static_export_stream_output(array $streamPosts, ?string $targetRoot = null): void
-{
-    $streamRoot = bms_static_site_export_path('stream', $targetRoot);
-    if (!is_dir($streamRoot)) {
-        return;
-    }
-
-    $currentSlugs = [];
-    foreach ($streamPosts as $post) {
-        $slug = bms_slugify((string)($post['slug'] ?? ''));
-        if ($slug !== '') {
-            $currentSlugs[$slug] = true;
-        }
-    }
-
-    foreach (array_diff(scandir($streamRoot) ?: [], ['.', '..']) as $item) {
-        $path = $streamRoot . '/' . $item;
-        if (!is_dir($path) || $item === 'page') {
-            continue;
-        }
-        if (!isset($currentSlugs[$item])) {
-            bms_delete_directory($path);
-        }
-    }
-}
-
-function bms_generate_static_stream_archive(?array $pages = null, ?string $targetRoot = null): void
-{
-    $pages = $pages ?? bms_list_content_records('published');
-    $streamPosts = bms_sort_stream_posts(bms_filter_main_stream_posts($pages));
-    $perPage = bms_stream_posts_per_page();
-    $totalPages = max(1, (int)ceil(count($streamPosts) / max(1, $perPage)));
-
-    bms_delete_directory(bms_static_site_export_path('stream/page', $targetRoot));
-    bms_clean_static_export_stream_output(bms_filter_stream_posts($pages), $targetRoot);
-    bms_write_file(bms_static_site_export_path('stream/index.html', $targetRoot), bms_render_stream_index($pages, false, 1, 'archive'));
-
-    for ($page = 2; $page <= $totalPages; $page++) {
-        bms_write_file(bms_static_site_export_path('stream/page/' . $page . '/index.html', $targetRoot), bms_render_stream_index($pages, false, $page, 'archive'));
-    }
-}
-
-function bms_generate_static_feeds(?array $pages = null, ?string $targetRoot = null): void
-{
-    $pages = $pages ?? bms_list_content_records('published');
-    bms_write_file(bms_static_site_export_path('stream/feed.xml', $targetRoot), bms_render_rss_feed($pages, 'stream'));
-    bms_write_file(bms_static_site_export_path('feed.xml', $targetRoot), bms_render_rss_feed($pages, 'root'));
-}
-
-function bms_generate_static_discovery_files(?array $streamPosts = null, ?array $pages = null, ?string $targetRoot = null): void
-{
-    if (!is_file(__DIR__ . '/sitemap.php')) {
-        return;
-    }
-    if (is_file(__DIR__ . '/pages.php')) {
-        require_once __DIR__ . '/pages.php';
-    }
-    require_once __DIR__ . '/sitemap.php';
-    if (function_exists('bms_generate_static_sitemap')) {
-        bms_generate_static_sitemap($streamPosts, $pages, $targetRoot);
-    }
-}
 
 function bms_unpublish_file(string $publishedFilename): array
 {
@@ -1390,44 +1270,4 @@ function bms_publish_file(string $draftFilename): array
     }
 
     return $published + ['filename' => $publishedFilename];
-}
-
-function bms_generate_static_site_index(?array $pages = null, ?string $targetRoot = null): void
-{
-    $pages = $pages ?? bms_list_content_records('published');
-    bms_write_file(bms_static_site_export_path('index.html', $targetRoot), bms_render_stream_index($pages));
-    bms_generate_static_stream_archive($pages, $targetRoot);
-    bms_generate_static_feeds($pages, $targetRoot);
-    bms_generate_static_discovery_files($pages, null, $targetRoot);
-    bms_delete_directory(bms_static_site_export_path('categories', $targetRoot));
-    bms_delete_directory(bms_static_site_export_path('tags', $targetRoot));
-}
-
-
-function bms_generate_static_site_export(?string $targetRoot = null): int
-{
-    $targetRoot = $targetRoot !== null && trim($targetRoot) !== '' ? $targetRoot : bms_static_site_export_root('current');
-    $previousStaticRenderState = bms_static_site_export_rendering();
-    bms_set_static_site_export_rendering(true);
-
-    try {
-        bms_delete_directory($targetRoot);
-        $pages = bms_list_content_records('published');
-        $count = 0;
-        foreach ($pages as $page) {
-            $pageIndexPath = bms_stream_export_index_path_for_post($page, $targetRoot);
-            bms_write_file($pageIndexPath, bms_render_public_content_page($page));
-            $count++;
-        }
-        bms_generate_static_site_index($pages, $targetRoot);
-        if (is_file(__DIR__ . '/pages.php')) {
-            require_once __DIR__ . '/pages.php';
-            if (function_exists('bms_generate_static_page_exports')) {
-                $count += bms_generate_static_page_exports($targetRoot);
-            }
-        }
-        return $count;
-    } finally {
-        bms_set_static_site_export_rendering($previousStaticRenderState);
-    }
 }

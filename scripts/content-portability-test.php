@@ -133,6 +133,25 @@ bms_port_section('Media paths', static function (): void {
     bms_port_check('A gallery media path stays a media path', bms_portability_rewrite_media_value('media/2026/11/b.pdf', ['media/2026/11/b.pdf' => 'media/2026/11/new.pdf']) === 'media/2026/11/new.pdf' && bms_portability_rewrite_media_value('media/2026/11/a.jpg', ['media/2026/11/a.jpg' => 'media/2026/11/a.jpg']) === 'media/2026/11/a.jpg');
 });
 
+bms_port_section('Creation times between sites', static function (): void {
+    if (!function_exists('bms_portability_local_time_from_value') || !function_exists('bms_portability_local_time_with_offset')) {
+        bms_port_check('Creation times are exported with their UTC offset and read as the same moment', false);
+        return;
+    }
+    // Without a database the site's timezone is the configured default,
+    // UTC. The HTTP test of exports between sites covers other timezones.
+    $site = bms_site_timezone();
+    $clock = static fn(string $instant): string => (new DateTimeImmutable($instant))->setTimezone($site)->format('Y-m-d H:i:s');
+    bms_port_check('A stored creation time is exported with the site\'s UTC offset', bms_portability_local_time_with_offset('2026-01-05 23:45:00') === '2026-01-05T23:45:00' . (new DateTimeImmutable('2026-01-05 23:45:00', $site))->format('P'));
+    bms_port_check('An exported creation time is read as the same moment on this site\'s clock', bms_portability_local_time_from_value('2026-01-05T23:45:00-07:00') === $clock('2026-01-05T23:45:00-07:00')
+        && bms_portability_local_time_from_value('2026-01-06T12:15:00+05:30') === $clock('2026-01-06T12:15:00+05:30')
+        && bms_portability_local_time_from_value('2026-01-06T06:45:00Z') === $clock('2026-01-06T06:45:00Z'));
+    bms_port_check('A creation time without an offset, as earlier exports wrote it, is kept as written', bms_portability_local_time_from_value('2026-01-05 23:45:00') === '2026-01-05 23:45:00'
+        && bms_portability_local_time_from_value('') === '' && bms_portability_local_time_from_value('tomorrow') === 'tomorrow');
+    bms_port_check('A creation time that names no real date is kept as written', bms_portability_local_time_from_value('2026-02-30T10:00:00+00:00') === '2026-02-30T10:00:00+00:00'
+        && bms_portability_local_time_with_offset('2026-02-30 10:00:00') === '2026-02-30 10:00:00');
+});
+
 bms_port_section('Export document', static function (): void {
     if (!function_exists('bms_portability_export_document')) {
         bms_port_check('The export document carries publication fields', false);
@@ -147,7 +166,11 @@ bms_port_section('Export document', static function (): void {
     $parsed = bms_parse_markdown_string($raw);
     bms_port_check('The export document reads back as Markdown with its body', trim((string)$parsed['body']) === 'Body text.' && $parsed['title'] === 'Pinned "post"' && $parsed['seo_title'] === 'SEO "x"');
     bms_port_check('The export document carries the publication instant and pin state', ($parsed['front_matter']['published_at'] ?? '') === '2025-03-04T05:06:07Z' && ($parsed['front_matter']['pinned'] ?? '') === '1' && ($parsed['front_matter']['pinned_at'] ?? '') === '2025-03-05T06:07:08Z');
-    bms_port_check('The export document carries the stored creation time, not the publication time', $parsed['stream_created_at'] === '2025-03-04 00:06:07');
+    // The stored creation time is a clock value of this site; the export
+    // names it with the site's UTC offset, so another site reads the same
+    // moment.
+    $offset = (new DateTimeImmutable('2025-03-04 00:06:07', bms_site_timezone()))->format('P');
+    bms_port_check('The export document carries the stored creation time with this site\'s UTC offset, not the publication time', $parsed['stream_created_at'] === '2025-03-04T00:06:07' . $offset);
     $draft = bms_portability_export_document(['status' => 'draft', 'is_pinned' => true, 'published_at' => '', 'pinned_at' => '2025-03-05 06:07:08'] + $page);
     bms_port_check('A draft carries no pin state or publication instant it does not have', !str_contains($draft, 'pinned:') && !str_contains($draft, 'published_at:'));
 });

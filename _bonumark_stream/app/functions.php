@@ -490,12 +490,6 @@ function bms_runtime_directory_definitions(): array
             'path' => bms_root_path('import-staging'),
             'purpose' => 'Private media and archive staging during imports.',
         ],
-        'import_previews' => [
-            'label' => 'Import preview staging writable',
-            'relative_path' => '_bonumark_stream/import-staging/previews',
-            'path' => bms_root_path('import-staging/previews'),
-            'purpose' => 'Private serialized import previews.',
-        ],
         'public_media' => [
             'label' => 'Public media writable',
             'relative_path' => 'media',
@@ -1097,24 +1091,6 @@ function bms_static_site_export_root(string $name = ''): string
         $root .= '/' . trim($name, '-');
     }
     return $root;
-}
-
-function bms_static_site_export_path(string $path = '', ?string $targetRoot = null): string
-{
-    $root = $targetRoot !== null && trim($targetRoot) !== ''
-        ? rtrim($targetRoot, '/\\')
-        : bms_static_site_export_root('current');
-    return $root . ($path !== '' ? '/' . ltrim($path, '/\\') : '');
-}
-
-function bms_stream_export_index_path_for_post(array $page, ?string $targetRoot = null): string
-{
-    return bms_static_site_export_path(bms_stream_relative_directory_for_post($page) . '/index.html', $targetRoot);
-}
-
-function bms_page_export_index_path_for_page(array $page, ?string $targetRoot = null): string
-{
-    return bms_static_site_export_path(bms_page_relative_directory_for_page($page) . '/index.html', $targetRoot);
 }
 
 /**
@@ -2415,11 +2391,6 @@ function bms_sort_stream_posts(array $pages): array
         return strcmp((string)($b['filename'] ?? ''), (string)($a['filename'] ?? ''));
     });
     return $pages;
-}
-
-function bms_apply_stream_reading_settings(array $pages): array
-{
-    return array_slice(bms_sort_stream_posts($pages), 0, bms_stream_posts_per_page());
 }
 
 function bms_stream_preview_text(array $page, int $limit = 90): string

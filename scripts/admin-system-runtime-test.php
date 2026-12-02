@@ -426,7 +426,7 @@ FIXTURE;
     foreach($sources as $name=>$bytes){$before=$countPosts();$response=$stage($name,$bytes);
         bms_system_test_expect($response['status']===200 && str_contains($response['body'],'name="preview_token"'),'Import '.$name.': real parser creates preview');
         bms_system_test_expect($countPosts()===$before,'Import '.$name.': preview makes no content commit');
-        bms_system_test_expect(count(glob($temporary.'/_bonumark_stream/import-staging/previews/*')?:[])>0,'Import '.$name.': private preview storage inspected');
+        bms_system_test_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_previews` WHERE state='ready'")->fetchColumn()===1 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_preview_items`")->fetchColumn()>0,'Import '.$name.': private preview storage inspected');
         if($name==='fixture.car'){
             bms_system_test_expect(str_contains($response['body'],'name="batch_size" value="0"') && str_contains($response['body'],'name="media_policy" value="remote"'),'Bluesky preserves whole-set and media restrictions');
             $confirm($response['body'],['batch_size'=>'1','range_start'=>'2','media_policy'=>'import']);bms_system_test_expect($countPosts()===$before+2,'Bluesky ignores incompatible batch/media overrides and imports full text set');
@@ -436,7 +436,7 @@ FIXTURE;
     $response=$stage('empty.json','[]');bms_system_test_expect($response['status']===302,'Empty source does not masquerade as a usable preview');
     $response=$stage('fixture.md',$markdown);$before=$countPosts();$post('import',['import_action'=>'import','preview_token'=>'invalid']);
     bms_system_test_expect($countPosts()===$before && str_contains($get('import')['body'],'preview expired'),'Invalid preview token rejects content commit');
-    bms_system_test_session($owner,'foreach ($_SESSION as &$value) { if (is_array($value) && isset($value["preview_file"])) { $value["created_at"] = 1; } } unset($value);');
+    $pdo->exec("UPDATE `{$prefix}import_previews` SET updated_at=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 2 HOUR)");
     bms_system_test_expect(!str_contains($get('import')['body'],'name="preview_token"'),'Expired preview removes confirmation controls');
     $response=$stage('fixture.md',$markdown);$confirm($response['body']);
     bms_system_test_expect($pdo->query("SELECT status FROM `{$prefix}posts` WHERE slug='system-markdown'")->fetchColumn()==='draft','Draft is the default confirmed target');

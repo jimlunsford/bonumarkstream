@@ -2,6 +2,7 @@
 require_once __DIR__ . '/renderer.php';
 require_once __DIR__ . '/pages.php';
 require_once __DIR__ . '/import-media.php';
+require_once __DIR__ . '/import-preview.php';
 require_once __DIR__ . '/portability.php';
 require_once __DIR__ . '/importers/ImportItem.php';
 require_once __DIR__ . '/importers/ImportResult.php';
@@ -293,12 +294,13 @@ function bms_import_open_media_archive(array $library): ?ZipArchive
 
 /**
  * Copy one ZIP entry into private import staging without reading it into
- * memory, and return its staged name.
+ * memory, and return its staged name. The entry must be in the export's
+ * media folder: media/, or $root . 'media/' for an export inside a folder.
  */
-function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string $token, int $maxBytes): string
+function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string $token, int $maxBytes, string $root = ''): string
 {
     $entry = ltrim(str_replace('\\', '/', $entry), '/');
-    if ($entry === '' || !str_starts_with($entry, 'media/') || str_contains($entry, "\0") || preg_match('#(^|/)\.\.(/|$)#', $entry) === 1) {
+    if ($entry === '' || !str_starts_with($entry, $root . 'media/') || str_contains($entry, "\0") || preg_match('#(^|/)\.\.(/|$)#', $entry) === 1) {
         throw new RuntimeException('The export names a media file outside its media folder.');
     }
     $stat = $zip->statName($entry);
@@ -340,14 +342,14 @@ function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string
  *
  * @return array{status:string,path:string,message:string}
  */
-function bms_import_restore_archived_media_item(array $item, ?ZipArchive $zip, string $token): array
+function bms_import_restore_archived_media_item(array $item, ?ZipArchive $zip, string $token, string $root = ''): array
 {
     $staged = [];
     try {
         $limit = bms_current_media_upload_limit_bytes();
         $entry = (string)($item['entry'] ?? '');
         if ($zip !== null && $entry !== '') {
-            $item['staged'] = $staged[] = bms_import_extract_archive_entry($zip, $entry, $token, $limit);
+            $item['staged'] = $staged[] = bms_import_extract_archive_entry($zip, $entry, $token, $limit, $root);
             $variants = [];
             foreach ((array)($item['variants'] ?? []) as $variant) {
                 if (!is_array($variant)) {
@@ -356,7 +358,7 @@ function bms_import_restore_archived_media_item(array $item, ?ZipArchive $zip, s
                 $variantEntry = (string)($variant['entry'] ?? '');
                 if ($variantEntry !== '') {
                     try {
-                        $variant['staged'] = $staged[] = bms_import_extract_archive_entry($zip, $variantEntry, $token, $limit);
+                        $variant['staged'] = $staged[] = bms_import_extract_archive_entry($zip, $variantEntry, $token, $limit, $root);
                     } catch (Throwable $e) {
                         // A derivative that cannot be read is left out; Media → Regenerate can create it again.
                         continue;
@@ -375,49 +377,58 @@ function bms_import_restore_archived_media_item(array $item, ?ZipArchive $zip, s
 }
 
 /**
- * Restore the media library of a Bonumark export, starting with the item at
- * $restore['media_next'], until every item is done or $deadline (a
- * microtime) passes. Files return to their exported paths; the map lists each
- * restored file by its exported path. Each file is read from the export one
- * at a time, so memory use does not grow with the size of the export.
- * Restoring an item again is safe: a file already in place with the same
- * bytes keeps its record.
+ * Restore the media library of a Bonumark export, from the file after
+ * position $restore['media_next'], until every file is done or $deadline (a
+ * microtime) passes. Each file returns to its exported path, and its row
+ * records where it was restored, so the posts that use it follow. Files are
+ * read from the export one at a time and rows a few at a time, so memory use
+ * does not grow with the export. Restoring a file again is safe: a file
+ * already in place with the same bytes keeps its record.
  *
  * @param array<string,mixed> $restore
- * @return array<string,mixed> $restore with its media counts and next item updated
+ * @return array<string,mixed> $restore with its media counts and next file updated
  */
-function bms_import_restore_media_library_step(array $library, array $restore, ?float $deadline = null): array
+function bms_import_restore_media_library_step(array $preview, array $restore, ?float $deadline = null): array
 {
+    $previewId = (int)($preview['id'] ?? 0);
+    $library = is_array($preview['details']['media_library'] ?? null) ? $preview['details']['media_library'] : [];
     $token = (string)($library['token'] ?? '');
-    $items = array_values(is_array($library['items'] ?? null) ? $library['items'] : []);
+    $root = (string)($library['root'] ?? '');
     $zip = bms_import_open_media_archive($library);
+    $pdo = bms_db();
+    $select = $pdo->prepare('SELECT position, item_json FROM ' . bms_table('import_preview_media') . ' WHERE preview_id = ? AND position > ? ORDER BY position LIMIT 20');
+    $record = $pdo->prepare('UPDATE ' . bms_table('import_preview_media') . ' SET status = ?, restored_path = ? WHERE preview_id = ? AND position = ?');
     try {
-        for ($index = max(0, (int)($restore['media_next'] ?? 0)); $index < count($items); $index++) {
-            $item = $items[$index];
-            if (is_array($item)) {
+        while (true) {
+            $select->execute([$previewId, (int)($restore['media_next'] ?? 0)]);
+            $rows = $select->fetchAll(PDO::FETCH_ASSOC);
+            if ($rows === []) {
+                break;
+            }
+            foreach ($rows as $row) {
+                $item = json_decode((string)$row['item_json'], true);
+                $item = is_array($item) ? $item : [];
                 $original = bms_portability_clean_media_path((string)($item['public_path'] ?? ''));
                 try {
-                    $result = bms_import_restore_archived_media_item($item, $zip, $token);
+                    $result = bms_import_restore_archived_media_item($item, $zip, $token, $root);
                 } catch (Throwable $e) {
                     $result = ['status' => 'failed', 'path' => '', 'message' => 'Could not restore media ' . basename($original) . ': ' . $e->getMessage()];
                 }
+                $record->execute([$result['status'], $result['path'] !== '' ? $result['path'] : null, $previewId, (int)$row['position']]);
                 $key = 'media_' . $result['status'];
                 $restore[$key] = (int)($restore[$key] ?? 0) + 1;
                 $warnings = is_array($restore['media_warnings'] ?? null) ? $restore['media_warnings'] : [];
-                if ($result['path'] !== '' && $original !== '') {
-                    $restore['media_map'][$original] = $result['path'];
-                    if ($result['path'] !== $original) {
-                        $warnings[] = 'Restored media ' . basename($original) . ' as ' . basename($result['path']) . ' because a different file already uses its name.';
-                    }
+                if ($result['path'] !== '' && $original !== '' && $result['path'] !== $original) {
+                    $warnings[] = 'Restored media ' . basename($original) . ' as ' . basename($result['path']) . ' because a different file already uses its name.';
                 }
                 if ($result['message'] !== '') {
                     $warnings[] = $result['message'];
                 }
                 $restore['media_warnings'] = array_slice($warnings, 0, 50);
-            }
-            $restore['media_next'] = $index + 1;
-            if ($deadline !== null && microtime(true) >= $deadline) {
-                break;
+                $restore['media_next'] = (int)$row['position'];
+                if ($deadline !== null && microtime(true) >= $deadline) {
+                    break 2;
+                }
             }
         }
     } finally {
@@ -653,20 +664,22 @@ function bms_import_make_item(array $data): BMS_ImportItem
 }
 
 /**
- * $slug, or the first of $slug-2, $slug-3, ... that is neither in $taken nor
- * used by content on this site. A Page slug must also differ from every
- * Stream Post slug.
+ * $slug, or the first of $slug-2, $slug-3, ... that is neither taken by an
+ * earlier item of the import nor used by content on this site. A Page slug
+ * must also differ from every Stream Post slug. $taken lists the earlier
+ * items' slugs, or answers for one slug whether an earlier item has it.
  *
- * @param array<string,true> $taken
+ * @param array<string,true>|Closure(string):bool $taken
  */
-function bms_import_unique_generated_slug(string $slug, string $contentType, array $taken): string
+function bms_import_unique_generated_slug(string $slug, string $contentType, array|Closure $taken): string
 {
-    if (!isset($taken[$slug])) {
+    $isTaken = $taken instanceof Closure ? $taken : static fn(string $candidate): bool => isset($taken[$candidate]);
+    if (!$isTaken($slug)) {
         return $slug;
     }
     for ($counter = 2; ; $counter++) {
         $candidate = $slug . '-' . $counter;
-        if (isset($taken[$candidate])) {
+        if ($isTaken($candidate)) {
             continue;
         }
         $used = function_exists('bms_database_slug_exists')
@@ -679,147 +692,6 @@ function bms_import_unique_generated_slug(string $slug, string $contentType, arr
     }
 }
 
-function bms_import_preview_session_key(): string
-{
-    return 'bms_import_preview';
-}
-
-function bms_import_preview_storage_root(): string
-{
-    return bms_import_staging_root('') . '/previews';
-}
-
-function bms_import_preview_storage_path(string $token): string
-{
-    $token = preg_replace('/[^a-f0-9]/i', '', $token) ?? '';
-    return bms_import_preview_storage_root() . '/' . $token . '.json';
-}
-
-function bms_import_delete_preview_file(?array $preview): void
-{
-    if (!is_array($preview)) {
-        return;
-    }
-    $path = (string)($preview['preview_file'] ?? '');
-    if ($path === '') {
-        $token = (string)($preview['token'] ?? '');
-        $path = $token !== '' ? bms_import_preview_storage_path($token) : '';
-    }
-    if ($path !== '' && is_file($path)) {
-        @unlink($path);
-    }
-}
-
-function bms_import_store_preview(BMS_ImportResult $result, string $filename): string
-{
-    $existingPreview = bms_import_get_preview();
-    foreach (bms_import_extract_staging_tokens_from_preview($existingPreview) as $oldToken) {
-        bms_import_cleanup_staging_token($oldToken);
-    }
-    bms_import_delete_preview_file($existingPreview);
-
-    $token = bin2hex(random_bytes(16));
-    $items = array_map(static fn(BMS_ImportItem $item): array => $item->toArray(), $result->items);
-    $payload = [
-        'token' => $token,
-        'filename' => $filename,
-        'importer' => $result->importerName,
-        'created_at' => time(),
-        'items' => $items,
-        'warnings' => $result->warnings,
-        'errors' => $result->errors,
-        'media_library' => $result->mediaLibrary,
-    ];
-
-    $storageRoot = bms_import_preview_storage_root();
-    if (!is_dir($storageRoot) && !mkdir($storageRoot, 0755, true)) {
-        throw new RuntimeException('Could not create the private import preview staging folder.');
-    }
-    $previewFile = bms_import_preview_storage_path($token);
-    $encoded = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    if (!is_string($encoded) || file_put_contents($previewFile, $encoded) === false) {
-        throw new RuntimeException('Could not write the private import preview file.');
-    }
-    @chmod($previewFile, 0600);
-
-    $_SESSION[bms_import_preview_session_key()] = [
-        'token' => $token,
-        'filename' => $filename,
-        'importer' => $result->importerName,
-        'created_at' => time(),
-        'preview_file' => $previewFile,
-        'item_count' => count($items),
-        'warning_count' => count($result->warnings),
-        'error_count' => count($result->errors),
-    ];
-    return $token;
-}
-
-/** @return array<string,mixed>|null */
-function bms_import_get_preview(): ?array
-{
-    $preview = $_SESSION[bms_import_preview_session_key()] ?? null;
-    if (!is_array($preview)) {
-        return null;
-    }
-    if ((int)($preview['created_at'] ?? 0) < time() - 3600) {
-        $loaded = bms_import_load_preview_payload($preview);
-        foreach (bms_import_extract_staging_tokens_from_preview($loaded) as $token) {
-            bms_import_cleanup_staging_token($token);
-        }
-        bms_import_delete_preview_file($preview);
-        unset($_SESSION[bms_import_preview_session_key()]);
-        return null;
-    }
-    return bms_import_load_preview_payload($preview);
-}
-
-/** @return array<string,mixed>|null */
-function bms_import_load_preview_payload(array $preview): ?array
-{
-    $file = (string)($preview['preview_file'] ?? '');
-    if ($file !== '' && is_file($file)) {
-        $raw = file_get_contents($file);
-        $decoded = is_string($raw) ? json_decode($raw, true) : null;
-        if (is_array($decoded)) {
-            $decoded['preview_file'] = $file;
-            return $decoded;
-        }
-    }
-    if (isset($preview['items']) && is_array($preview['items'])) {
-        return $preview;
-    }
-    return null;
-}
-
-function bms_import_save_preview_payload(array $preview): void
-{
-    $token = (string)($preview['token'] ?? '');
-    $file = (string)($preview['preview_file'] ?? '');
-    if ($file === '' && $token !== '') {
-        $file = bms_import_preview_storage_path($token);
-    }
-    if ($token === '' || $file === '') {
-        throw new RuntimeException('Import preview could not be updated because the preview token was missing.');
-    }
-
-    $payload = $preview;
-    unset($payload['preview_file']);
-    $encoded = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    if (!is_string($encoded) || file_put_contents($file, $encoded) === false) {
-        throw new RuntimeException('Import preview progress could not be saved.');
-    }
-    @chmod($file, 0600);
-
-    if (isset($_SESSION[bms_import_preview_session_key()]) && is_array($_SESSION[bms_import_preview_session_key()])) {
-        // A preview in use stays available for another hour.
-        $_SESSION[bms_import_preview_session_key()]['created_at'] = time();
-        $_SESSION[bms_import_preview_session_key()]['preview_file'] = $file;
-        $_SESSION[bms_import_preview_session_key()]['item_count'] = is_array($preview['items'] ?? null) ? count($preview['items']) : 0;
-        $_SESSION[bms_import_preview_session_key()]['warning_count'] = is_array($preview['warnings'] ?? null) ? count($preview['warnings']) : 0;
-        $_SESSION[bms_import_preview_session_key()]['error_count'] = is_array($preview['errors'] ?? null) ? count($preview['errors']) : 0;
-    }
-}
 
 function bms_import_preview_is_bonumark_export(array $preview): bool
 {
@@ -830,7 +702,7 @@ function bms_import_preview_is_bonumark_export(array $preview): bool
  * The import options preselected for a preview. A Bonumark export keeps its
  * detected status and dates; every other format imports as drafts. Sending
  * the imported posts to ActivityPub followers is off for every format.
- * Choices the owner made for an earlier batch of the same preview are kept,
+ * Choices the owner made for an earlier step of the same preview are kept,
  * and the owner can change any option before importing.
  *
  * @return array{target_status:string,preserve_dates:bool,federate:bool}
@@ -847,46 +719,10 @@ function bms_import_default_options(array $preview): array
     ];
 }
 
-function bms_import_update_preview_progress(array $preview, array $progress): void
-{
-    $existing = is_array($preview['progress'] ?? null) ? $preview['progress'] : [];
-    $preview['progress'] = array_merge($existing, $progress);
-    bms_import_save_preview_payload($preview);
-}
-
-function bms_import_clear_preview(): void
-{
-    $sessionPreview = $_SESSION[bms_import_preview_session_key()] ?? null;
-    $preview = bms_import_get_preview();
-    foreach (bms_import_extract_staging_tokens_from_preview($preview) as $token) {
-        bms_import_cleanup_staging_token($token);
-    }
-    if (is_array($sessionPreview)) {
-        bms_import_delete_preview_file($sessionPreview);
-    } else {
-        bms_import_delete_preview_file($preview);
-    }
-    unset($_SESSION[bms_import_preview_session_key()]);
-}
-
 /**
- * @param list<array<string,mixed>> $items
- * @return list<array<string,mixed>>
- */
-function bms_import_select_items(array $items, int $start, int $limit): array
-{
-    $start = max(1, $start);
-    $offset = $start - 1;
-    if ($limit > 0) {
-        return array_slice($items, $offset, $limit);
-    }
-    return array_slice($items, $offset);
-}
-
-/**
- * Work that runs for an import preview before its first batch: restore the
+ * Work that runs for an import preview before its first item: restore the
  * media library a Bonumark export carries and keep Local Places references
- * safe. The result is stored with the preview, so later batches reuse it
+ * safe. The result is stored with the preview, so later steps reuse it
  * instead of repeating the work.
  *
  * A large media library is restored over several requests: with $deadline
@@ -909,8 +745,7 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy, ?float 
             'media_policy' => $mediaPolicy,
             'media_next' => 0,
             'media_total' => 0,
-            'media_map' => [],
-            'media_removed' => [],
+            'media_removed' => 0,
             'place_map' => [],
             'media_restored' => 0,
             'media_reused' => 0,
@@ -920,36 +755,27 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy, ?float 
         ];
     }
     $mediaPolicy = (string)($restore['media_policy'] ?? $mediaPolicy);
-
-    $library = is_array($preview['media_library'] ?? null) ? $preview['media_library'] : [];
-    $libraryItems = array_values(is_array($library['items'] ?? null) ? $library['items'] : []);
-    $restore['media_total'] = count($libraryItems);
-    if ($libraryItems !== [] && (int)$restore['media_next'] < count($libraryItems)) {
+    $previewId = (int)($preview['id'] ?? 0);
+    $total = (int)($preview['media_count'] ?? 0);
+    $restore['media_total'] = $total;
+    if ($total > 0 && (int)$restore['media_next'] < $total) {
         if ($mediaPolicy === 'skip') {
-            foreach ($libraryItems as $libraryItem) {
-                $path = is_array($libraryItem) ? bms_portability_clean_media_path((string)($libraryItem['public_path'] ?? '')) : '';
-                if ($path !== '') {
-                    $restore['media_removed'][] = $path;
-                }
-            }
-            $restore['media_next'] = count($libraryItems);
+            // Every file is left out, and references to them are removed.
+            bms_db()->prepare('UPDATE ' . bms_table('import_preview_media') . " SET status = 'removed', restored_path = NULL WHERE preview_id = ?")->execute([$previewId]);
+            $restore['media_removed'] = $total;
+            $restore['media_next'] = $total;
         } else {
-            $restore = bms_import_restore_media_library_step($library, $restore, $deadline);
+            $restore = bms_import_restore_media_library_step($preview, $restore, $deadline);
         }
     }
-    if ((int)$restore['media_next'] < count($libraryItems)) {
+    if ((int)$restore['media_next'] < $total) {
         return $restore;
     }
 
     $references = [];
-    foreach (is_array($preview['items'] ?? null) ? $preview['items'] : [] as $rawItem) {
-        if (!is_array($rawItem)) {
-            continue;
-        }
-        $meta = BMS_ImportItem::cleanMeta($rawItem['meta'] ?? []);
-        $placeId = (int)($meta['location_place_id'] ?? 0);
-        if (($meta['exact'] ?? '') === '1' && $placeId > 0 && !isset($references[$placeId])) {
-            $references[$placeId] = ['name' => (string)($meta['location_name'] ?? ''), 'locality' => (string)($meta['location_locality'] ?? '')];
+    foreach (is_array($preview['details']['place_references'] ?? null) ? $preview['details']['place_references'] : [] as $placeId => $snapshot) {
+        if ((int)$placeId > 0 && is_array($snapshot)) {
+            $references[(int)$placeId] = ['name' => (string)($snapshot['name'] ?? ''), 'locality' => (string)($snapshot['locality'] ?? '')];
         }
     }
     foreach (bms_portability_prepare_place_references($references) as $from => $to) {
@@ -975,319 +801,621 @@ function bms_import_remove_media_references(string $body, array $paths): string
 }
 
 /**
- * Stream Posts this import publishes reach ActivityPub followers only when
- * $federate is true: see bms_publication_import(). Without it, no Create,
- * Update, or Delete is recorded for them now or when they are later edited,
- * unpublished, republished, or trashed. Imported drafts and scheduled posts
- * federate when they are published, as native posts do.
+ * What an import writes for every item, and what its items share in one
+ * request: the owner's choices, the media library restore, and the media
+ * already copied in this request.
  *
- * @param list<array<string,mixed>> $items
  * @param array<string,mixed> $restore the result of bms_import_prepare_restore()
+ * @param list<string> $instants the publication times of the items, as UTC values
+ * @return array<string,mixed>
+ */
+function bms_import_commit_context(string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = [], bool $federate = false, array $instants = [], int $previewId = 0): array
+{
+    // Publication times are restored as exact instants. Let this site read
+    // them as UTC first; see bms_portability_prepare_publication_cutover().
+    $cutover = '';
+    $instants = array_values(array_filter(array_map('strval', $instants), static fn(string $instant): bool => $instant !== ''));
+    if ($preserveDates && $instants !== []) {
+        $cutover = bms_portability_prepare_publication_cutover($instants);
+    }
+    return [
+        'target_status' => in_array($targetStatus, ['draft', 'published', 'scheduled', 'original'], true) ? $targetStatus : 'draft',
+        'preserve_dates' => $preserveDates,
+        'duplicate_policy' => in_array($duplicatePolicy, ['skip', 'rename'], true) ? $duplicatePolicy : 'skip',
+        'media_policy' => in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote',
+        'federate' => $federate,
+        'cutover' => $cutover,
+        'preview_id' => $previewId,
+        'media_map' => is_array($restore['media_map'] ?? null) ? array_map('strval', $restore['media_map']) : [],
+        'media_removed' => is_array($restore['media_removed'] ?? null) ? array_values(array_map('strval', $restore['media_removed'])) : [],
+        'place_map' => is_array($restore['place_map'] ?? null) ? $restore['place_map'] : [],
+        'media_cache' => [],
+        'author_id' => function_exists('bms_current_user_id') ? bms_current_user_id() : null,
+    ];
+}
+
+/** An empty import summary, as bms_import_commit_items() and each import step return it. */
+function bms_import_empty_summary(): array
+{
+    return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
+}
+
+/** Add one item's summary to the summary of its step. */
+function bms_import_merge_summary(array $summary, array $item): array
+{
+    foreach ($item as $key => $value) {
+        if (is_int($value)) {
+            $summary[$key] = (int)($summary[$key] ?? 0) + $value;
+        } elseif (is_array($value)) {
+            $summary[$key] = array_merge(is_array($summary[$key] ?? null) ? $summary[$key] : [], $value);
+        }
+    }
+    return $summary;
+}
+
+/**
+ * Where the media library restore put the files an item uses: restored
+ * files by their exported path, and the paths left out, as chosen.
+ *
+ * @return array{map:array<string,string>,removed:list<string>}
+ */
+function bms_import_item_media_changes(array $context, string $body, array $gallery): array
+{
+    $previewId = (int)($context['preview_id'] ?? 0);
+    if ($previewId < 1) {
+        return ['map' => $context['media_map'], 'removed' => $context['media_removed']];
+    }
+    $paths = array_keys(bms_portability_referenced_media($body, $gallery));
+    if ($paths === []) {
+        return ['map' => [], 'removed' => []];
+    }
+    $map = [];
+    $removed = [];
+    foreach (array_chunk($paths, 200) as $chunk) {
+        $statement = bms_db()->prepare('SELECT public_path, status, restored_path FROM ' . bms_table('import_preview_media') . ' WHERE preview_id = ? AND public_path IN (' . implode(', ', array_fill(0, count($chunk), '?')) . ')');
+        $statement->execute(array_merge([$previewId], $chunk));
+        foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if ((string)$row['status'] === 'removed') {
+                $removed[] = (string)$row['public_path'];
+            } elseif ((string)($row['restored_path'] ?? '') !== '') {
+                $map[(string)$row['public_path']] = (string)$row['restored_path'];
+            }
+        }
+    }
+    return ['map' => $map, 'removed' => $removed];
+}
+
+/**
+ * Write one prepared item. Stream Posts this import publishes reach
+ * ActivityPub followers only when the context's federate choice is true:
+ * see bms_publication_import(). Without it, no Create, Update, or Delete is
+ * recorded for them now or when they are later edited, unpublished,
+ * republished, or trashed. Imported drafts and scheduled posts federate
+ * when they are published, as native posts do.
+ *
  * An item with a password in its source, such as a password-protected
  * WordPress post, is always written as a draft: Bonumark has no post
  * passwords, so publishing it would show it to everyone. So is an item its
  * source does not show to everyone, such as a private, draft, pending, or
- * scheduled WordPress post, whatever $targetStatus asks for.
+ * scheduled WordPress post, whatever the target status asks for.
  *
- * @return array{imported:int,skipped:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,protected_as_draft:list<string>,not_public_as_draft:list<string>,times_approximate:int,details:list<string>}
+ * Returns what happened, 'imported' or 'skipped' with the post written and a
+ * note, and adds to $summary. Throws when the item cannot be written; the
+ * caller rolls back what it wrote.
+ *
+ * @return array{status:string,post_id:int,message:string}
  */
-function bms_import_commit_items(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = [], bool $federate = false): array
+function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$summary): array
 {
-    $targetStatus = in_array($targetStatus, ['draft', 'published', 'scheduled', 'original'], true) ? $targetStatus : 'draft';
-    $duplicatePolicy = in_array($duplicatePolicy, ['skip', 'rename'], true) ? $duplicatePolicy : 'skip';
-    $mediaPolicy = in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote';
-    $summary = ['imported' => 0, 'skipped' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'times_approximate' => 0, 'details' => []];
-    $mediaCache = [];
-    $authorId = function_exists('bms_current_user_id') ? bms_current_user_id() : null;
-    $mediaMap = is_array($restore['media_map'] ?? null) ? array_map('strval', $restore['media_map']) : [];
-    $mediaRemoved = is_array($restore['media_removed'] ?? null) ? array_values(array_map('strval', $restore['media_removed'])) : [];
-    $placeMap = is_array($restore['place_map'] ?? null) ? $restore['place_map'] : [];
-
-    // Publication times are restored as exact instants. Let this site read
-    // them as UTC first; see bms_portability_prepare_publication_cutover().
-    $cutover = '';
-    if ($preserveDates) {
-        $instants = [];
-        foreach ($items as $rawItem) {
-            $meta = is_array($rawItem) ? BMS_ImportItem::cleanMeta($rawItem['meta'] ?? []) : [];
-            if (($meta['published_at'] ?? '') !== '') {
-                $instants[] = (string)$meta['published_at'];
-            }
+    $targetStatus = (string)$context['target_status'];
+    $preserveDates = (bool)$context['preserve_dates'];
+    $duplicatePolicy = (string)$context['duplicate_policy'];
+    $mediaPolicy = (string)$context['media_policy'];
+    $exact = $item->metaValue('exact') === '1';
+    $contentType = bms_import_normalize_content_type($item->contentType);
+    $label = $item->title !== '' ? $item->title : $item->slug;
+    $status = $targetStatus === 'original' ? bms_import_normalize_status($item->status) : $targetStatus;
+    if ($item->metaValue('password_protected') === '1') {
+        if ($status !== 'draft') {
+            $summary['protected_as_draft'][] = $label;
         }
-        if ($instants !== []) {
-            $cutover = bms_portability_prepare_publication_cutover($instants);
+        $status = 'draft';
+    } elseif ($item->metaValue('source_not_public') === '1') {
+        if ($status !== 'draft') {
+            $summary['not_public_as_draft'][] = $label;
+        }
+        $status = 'draft';
+    }
+    $scheduledAt = '';
+    if ($status === 'scheduled' && $contentType === 'stream') {
+        // A scheduled post needs a time still ahead. Without one it
+        // would never publish, or publish at once, so it waits as a draft.
+        $scheduledAt = bms_portability_utc_from_value($item->metaValue('scheduled_at'));
+        $due = $scheduledAt !== '' ? (new DateTimeImmutable($scheduledAt, bms_utc_timezone()))->getTimestamp() : 0;
+        if ($scheduledAt === '' || $due <= time()) {
+            $summary['scheduled_as_draft'][] = $label;
+            $summary['details'][] = 'Imported “' . $label . '” as a draft because its scheduled time ' . ($scheduledAt === '' ? 'is missing.' : 'has already passed.');
+            $status = 'draft';
+            $scheduledAt = '';
+        }
+    }
+    $section = $status === 'published' ? 'published' : ($status === 'scheduled' ? 'scheduled' : 'drafts');
+    if ($contentType === 'page' && $section === 'scheduled') {
+        $section = 'drafts';
+        $status = 'draft';
+    }
+    $databaseSection = $contentType === 'page' ? 'pages/' . $section : $section;
+    $date = $preserveDates ? bms_import_normalize_date($item->date) : date('Y-m-d');
+    $createdAt = date('Y-m-d H:i:s');
+    if ($preserveDates) {
+        $createdAt = $exact && (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $item->createdAt) === 1 || $item->createdAt === '')
+            ? $item->createdAt
+            : bms_import_normalize_datetime($item->createdAt);
+    }
+    $slug = $contentType === 'page' ? bms_page_clean_slug_candidate($item->slug) : bms_slugify($item->slug);
+    if ($slug === '') {
+        $slug = $contentType === 'page'
+            ? bms_page_unique_slug($item->title !== '' ? $item->title : 'Imported Page')
+            : bms_stream_unique_slug(bms_stream_slug_base($item->body, $createdAt, bms_stream_media_context_from_path($item->featuredMedia)));
+    }
+
+    $duplicateExists = function_exists('bms_find_database_content_by_slug_status')
+        && (bms_find_database_content_by_slug_status($slug, 'published', $contentType) || bms_find_database_content_by_slug_status($slug, 'draft', $contentType) || bms_find_database_content_by_slug_status($slug, 'scheduled', $contentType));
+    if (!$duplicateExists) {
+        if ($contentType === 'page') {
+            $publishedPath = bms_content_path('pages/published/' . $slug . '.md');
+            $draftPath = bms_content_path('pages/drafts/' . $slug . '.md');
+        } else {
+            $publishedPath = bms_content_path('published/' . $slug . '.md');
+            $draftPath = bms_content_path('drafts/' . $slug . '.md');
+            $scheduledPath = bms_content_path('scheduled/' . $slug . '.md');
+        }
+        $duplicateExists = is_file($publishedPath) || is_file($draftPath) || (!empty($scheduledPath) && is_file($scheduledPath));
+    }
+    if ($duplicateExists) {
+        if ($duplicatePolicy === 'skip') {
+            $summary['skipped']++;
+            $summary['details'][] = 'Skipped duplicate slug: ' . $slug;
+            return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $slug . ' already exists.'];
+        }
+        $slug = $contentType === 'page' ? bms_page_unique_slug($slug) : bms_stream_unique_slug($slug);
+        if (strlen($slug) > 190) {
+            throw new RuntimeException('Renaming its duplicate slug would make the slug longer than the 190 characters Bonumark Stream stores.');
         }
     }
 
-    foreach ($items as $rawItem) {
-        $item = BMS_ImportItem::fromArray($rawItem);
-        $exact = $item->metaValue('exact') === '1';
-        $contentType = bms_import_normalize_content_type($item->contentType);
-        $status = $targetStatus === 'original' ? bms_import_normalize_status($item->status) : $targetStatus;
-        if ($item->metaValue('password_protected') === '1') {
-            if ($status !== 'draft') {
-                $summary['protected_as_draft'][] = $item->title !== '' ? $item->title : $item->slug;
-            }
-            $status = 'draft';
-        } elseif ($item->metaValue('source_not_public') === '1') {
-            if ($status !== 'draft') {
-                $summary['not_public_as_draft'][] = $item->title !== '' ? $item->title : $item->slug;
-            }
-            $status = 'draft';
-        }
-        $scheduledAt = '';
-        if ($status === 'scheduled' && $contentType === 'stream') {
-            // A scheduled post needs a time still ahead. Without one it
-            // would never publish, or publish at once, so it waits as a draft.
-            $scheduledAt = bms_portability_utc_from_value($item->metaValue('scheduled_at'));
-            $due = $scheduledAt !== '' ? (new DateTimeImmutable($scheduledAt, bms_utc_timezone()))->getTimestamp() : 0;
-            if ($scheduledAt === '' || $due <= time()) {
-                $label = $item->title !== '' ? $item->title : $item->slug;
-                $summary['scheduled_as_draft'][] = $label;
-                $summary['details'][] = 'Imported “' . $label . '” as a draft because its scheduled time ' . ($scheduledAt === '' ? 'is missing.' : 'has already passed.');
-                $status = 'draft';
-                $scheduledAt = '';
-            }
-        }
-        $section = $status === 'published' ? 'published' : ($status === 'scheduled' ? 'scheduled' : 'drafts');
-        if ($contentType === 'page' && $section === 'scheduled') {
-            $section = 'drafts';
-            $status = 'draft';
-        }
-        $databaseSection = $contentType === 'page' ? 'pages/' . $section : $section;
-        $date = $preserveDates ? bms_import_normalize_date($item->date) : date('Y-m-d');
-        $createdAt = date('Y-m-d H:i:s');
-        if ($preserveDates) {
-            $createdAt = $exact && (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $item->createdAt) === 1 || $item->createdAt === '')
-                ? $item->createdAt
-                : bms_import_normalize_datetime($item->createdAt);
-        }
-        $slug = $contentType === 'page' ? bms_page_clean_slug_candidate($item->slug) : bms_slugify($item->slug);
-        if ($slug === '') {
-            $slug = $contentType === 'page'
-                ? bms_page_unique_slug($item->title !== '' ? $item->title : 'Imported Page')
-                : bms_stream_unique_slug(bms_stream_slug_base($item->body, $createdAt, bms_stream_media_context_from_path($item->featuredMedia)));
-        }
+    $body = $item->body;
+    $featuredMedia = $item->featuredMedia;
+    $mediaGallery = bms_normalize_media_gallery($item->mediaGallery, $featuredMedia);
+    if ($mediaGallery) {
+        $featuredMedia = (string)$mediaGallery[0];
+    }
 
-        $duplicateExists = function_exists('bms_find_database_content_by_slug_status')
-            && (bms_find_database_content_by_slug_status($slug, 'published', $contentType) || bms_find_database_content_by_slug_status($slug, 'draft', $contentType) || bms_find_database_content_by_slug_status($slug, 'scheduled', $contentType));
-        if (!$duplicateExists) {
-            if ($contentType === 'page') {
-                $publishedPath = bms_content_path('pages/published/' . $slug . '.md');
-                $draftPath = bms_content_path('pages/drafts/' . $slug . '.md');
-            } else {
-                $publishedPath = bms_content_path('published/' . $slug . '.md');
-                $draftPath = bms_content_path('drafts/' . $slug . '.md');
-                $scheduledPath = bms_content_path('scheduled/' . $slug . '.md');
-            }
-            $duplicateExists = is_file($publishedPath) || is_file($draftPath) || (!empty($scheduledPath) && is_file($scheduledPath));
+    if ($exact) {
+        // A Bonumark export restores its own media library. Its posts keep
+        // their bodies; only references to restored or removed library
+        // files change. Remote images stay remote unless media is skipped.
+        $changes = bms_import_item_media_changes($context, $body, $mediaGallery);
+        if ($changes['removed'] !== []) {
+            $body = bms_import_remove_media_references($body, $changes['removed']);
+            $removedLookup = array_fill_keys($changes['removed'], true);
+            $mediaGallery = array_values(array_filter($mediaGallery, static fn($media): bool => !isset($removedLookup[bms_portability_media_path_from_url((string)$media)])));
         }
-        if ($duplicateExists) {
-            if ($duplicatePolicy === 'skip') {
-                $summary['skipped']++;
-                $summary['details'][] = 'Skipped duplicate slug: ' . $slug;
-                continue;
-            }
-            $slug = $contentType === 'page' ? bms_page_unique_slug($slug) : bms_stream_unique_slug($slug);
-        }
+        $body = bms_portability_rewrite_media_references($body, $changes['map']);
+        $mediaGallery = array_map(static fn($media): string => bms_portability_rewrite_media_value((string)$media, $changes['map']), $mediaGallery);
+    }
 
-        $body = $item->body;
-        $featuredMedia = $item->featuredMedia;
-        $mediaGallery = bms_normalize_media_gallery($item->mediaGallery, $featuredMedia);
-        if ($mediaGallery) {
-            $featuredMedia = (string)$mediaGallery[0];
+    $hasStagedMedia = function_exists('bms_import_extract_staged_media_urls') && count(bms_import_extract_staged_media_urls($body)) > 0;
+    if (($mediaPolicy !== 'remote' && (!$exact || $mediaPolicy === 'skip')) || $hasStagedMedia) {
+        $mediaResult = bms_import_apply_media_policy_to_body($body, $mediaPolicy, $context['media_cache']);
+        $body = $mediaResult['body'];
+        $summary['media_imported'] += (int)$mediaResult['imported'];
+        $summary['media_removed'] += (int)$mediaResult['removed'];
+        $summary['media_failed'] += (int)$mediaResult['failed'];
+        foreach ($mediaResult['warnings'] as $warning) {
+            $summary['details'][] = $warning;
         }
+    }
 
-        if ($exact) {
-            // A Bonumark export restores its own media library. Its posts keep
-            // their bodies; only references to restored or removed library
-            // files change. Remote images stay remote unless media is skipped.
-            if ($mediaRemoved !== []) {
-                $body = bms_import_remove_media_references($body, $mediaRemoved);
-                $removedLookup = array_fill_keys($mediaRemoved, true);
-                $mediaGallery = array_values(array_filter($mediaGallery, static fn($media): bool => !isset($removedLookup[bms_portability_media_path_from_url((string)$media)])));
-            }
-            $body = bms_portability_rewrite_media_references($body, $mediaMap);
-            $mediaGallery = array_map(static fn($media): string => bms_portability_rewrite_media_value((string)$media, $mediaMap), $mediaGallery);
+    $galleryCandidates = $mediaGallery ?: ($featuredMedia !== '' ? [$featuredMedia] : []);
+    $processedGallery = [];
+    foreach ($galleryCandidates as $galleryIndex => $galleryMedia) {
+        $galleryMedia = trim((string)$galleryMedia);
+        if ($galleryMedia === '') {
+            continue;
         }
-
-        $hasStagedMedia = function_exists('bms_import_extract_staged_media_urls') && count(bms_import_extract_staged_media_urls($body)) > 0;
-        if (($mediaPolicy !== 'remote' && (!$exact || $mediaPolicy === 'skip')) || $hasStagedMedia) {
-            $mediaResult = bms_import_apply_media_policy_to_body($body, $mediaPolicy, $mediaCache);
-            $body = $mediaResult['body'];
+        $isStaged = function_exists('bms_import_is_staged_media_url') && bms_import_is_staged_media_url($galleryMedia);
+        $isRemote = function_exists('bms_import_is_remote_http_url') && bms_import_is_remote_http_url($galleryMedia);
+        $mediaNeedsProcessing = $isStaged
+            || ($mediaPolicy === 'import' && $isRemote && !$exact)
+            || ($mediaPolicy === 'skip' && ($isStaged || $isRemote));
+        if ($mediaNeedsProcessing) {
+            $mediaProbe = '![Gallery photo ' . ($galleryIndex + 1) . '](' . $galleryMedia . ')';
+            $mediaResult = bms_import_apply_media_policy_to_body($mediaProbe, $mediaPolicy, $context['media_cache']);
             $summary['media_imported'] += (int)$mediaResult['imported'];
             $summary['media_removed'] += (int)$mediaResult['removed'];
             $summary['media_failed'] += (int)$mediaResult['failed'];
             foreach ($mediaResult['warnings'] as $warning) {
                 $summary['details'][] = $warning;
             }
+            if (preg_match('/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
+                $mediaPath = function_exists('bms_import_local_url_to_media_path') ? bms_import_local_url_to_media_path((string)$mediaMatch[1]) : '';
+                $galleryMedia = $mediaPath !== '' ? $mediaPath : (string)$mediaMatch[1];
+            } elseif ($mediaPolicy === 'skip') {
+                $galleryMedia = '';
+            }
         }
+        if ($galleryMedia !== '') {
+            $processedGallery[] = $galleryMedia;
+        }
+    }
+    $mediaGallery = bms_normalize_media_gallery($processedGallery);
+    $featuredMedia = $mediaGallery[0] ?? '';
 
-        $galleryCandidates = $mediaGallery ?: ($featuredMedia !== '' ? [$featuredMedia] : []);
-        $processedGallery = [];
-        foreach ($galleryCandidates as $galleryIndex => $galleryMedia) {
-            $galleryMedia = trim((string)$galleryMedia);
-            if ($galleryMedia === '') {
-                continue;
-            }
-            $isStaged = function_exists('bms_import_is_staged_media_url') && bms_import_is_staged_media_url($galleryMedia);
-            $isRemote = function_exists('bms_import_is_remote_http_url') && bms_import_is_remote_http_url($galleryMedia);
-            $mediaNeedsProcessing = $isStaged
-                || ($mediaPolicy === 'import' && $isRemote && !$exact)
-                || ($mediaPolicy === 'skip' && ($isStaged || $isRemote));
-            if ($mediaNeedsProcessing) {
-                $mediaProbe = '![Gallery photo ' . ($galleryIndex + 1) . '](' . $galleryMedia . ')';
-                $mediaResult = bms_import_apply_media_policy_to_body($mediaProbe, $mediaPolicy, $mediaCache);
-                $summary['media_imported'] += (int)$mediaResult['imported'];
-                $summary['media_removed'] += (int)$mediaResult['removed'];
-                $summary['media_failed'] += (int)$mediaResult['failed'];
-                foreach ($mediaResult['warnings'] as $warning) {
-                    $summary['details'][] = $warning;
-                }
-                if (preg_match('/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
-                    $mediaPath = function_exists('bms_import_local_url_to_media_path') ? bms_import_local_url_to_media_path((string)$mediaMatch[1]) : '';
-                    $galleryMedia = $mediaPath !== '' ? $mediaPath : (string)$mediaMatch[1];
-                } elseif ($mediaPolicy === 'skip') {
-                    $galleryMedia = '';
-                }
-            }
-            if ($galleryMedia !== '') {
-                $processedGallery[] = $galleryMedia;
-            }
-        }
-        $mediaGallery = bms_normalize_media_gallery($processedGallery);
-        $featuredMedia = $mediaGallery[0] ?? '';
+    // Fields carried by the importer: SEO, link preview, location, and the
+    // schedule. Importers that read none of them leave these empty.
+    $carried = [
+        'seo_title' => $item->metaValue('seo_title'),
+        'robots' => $item->metaValue('robots'),
+    ];
+    foreach (bms_portability_link_preview_keys() as $key) {
+        $carried[$key] = $item->metaValue($key);
+    }
+    foreach (bms_portability_location_keys() as $key) {
+        $carried[$key] = $item->metaValue($key);
+    }
+    $placeId = (int)$carried['location_place_id'];
+    if ($placeId > 0 && isset($context['place_map'][(string)$placeId])) {
+        $carried['location_place_id'] = (string)(int)$context['place_map'][(string)$placeId];
+    }
+    $exportedScheduledAt = bms_portability_utc_from_value($item->metaValue('scheduled_at'));
+    $publishedScheduledAt = $status === 'published' && $contentType === 'stream' && $preserveDates ? $exportedScheduledAt : '';
+    $carried['scheduled_at'] = $status === 'scheduled' ? $scheduledAt : $publishedScheduledAt;
 
-        // Fields carried by the importer: SEO, link preview, location, and the
-        // schedule. Importers that read none of them leave these empty.
-        $carried = [
-            'seo_title' => $item->metaValue('seo_title'),
-            'robots' => $item->metaValue('robots'),
-        ];
-        foreach (bms_portability_link_preview_keys() as $key) {
-            $carried[$key] = $item->metaValue($key);
+    if ($contentType === 'page') {
+        $fields = array_merge([
+            'title' => $item->title,
+            'slug' => $slug,
+            'status' => $status,
+            'date' => $date,
+            'content_type' => 'page',
+            'description' => $item->description,
+            'featured_media' => $featuredMedia,
+            'media_gallery' => $mediaGallery,
+            'stream_created_at' => $createdAt,
+        ], $carried);
+        $fields = bms_page_prepare_metadata_fields($fields, $body, '');
+        $fields['slug'] = $slug;
+        $fields['status'] = $status;
+        $fields['date'] = $date;
+    } else {
+        $fields = array_merge([
+            'title' => $item->title,
+            'slug' => $slug,
+            'status' => $status,
+            'date' => $date,
+            'content_type' => 'stream',
+            'description' => $item->description,
+            'category' => 'Stream',
+            'tags' => $item->tags,
+            'featured_media' => $featuredMedia,
+            'media_gallery' => $mediaGallery,
+            'stream_created_at' => $createdAt,
+        ], $carried);
+        $fields = bms_stream_prepare_metadata_fields($fields, $body, '');
+        $fields['slug'] = $slug;
+        $fields['status'] = $status;
+        $fields['date'] = $date;
+        $fields['stream_created_at'] = $createdAt;
+    }
+    if ($exact) {
+        // Keep the exported values, empty ones included, instead of the
+        // titles and descriptions the editor would generate.
+        if (trim($item->title) !== '') {
+            $fields['title'] = $item->title;
         }
-        foreach (bms_portability_location_keys() as $key) {
-            $carried[$key] = $item->metaValue($key);
-        }
-        $placeId = (int)$carried['location_place_id'];
-        if ($placeId > 0 && isset($placeMap[(string)$placeId])) {
-            $carried['location_place_id'] = (string)(int)$placeMap[(string)$placeId];
-        }
-        $exportedScheduledAt = bms_portability_utc_from_value($item->metaValue('scheduled_at'));
-        $publishedScheduledAt = $status === 'published' && $contentType === 'stream' && $preserveDates ? $exportedScheduledAt : '';
-        $carried['scheduled_at'] = $status === 'scheduled' ? $scheduledAt : $publishedScheduledAt;
-
-        if ($contentType === 'page') {
-            $fields = array_merge([
-                'title' => $item->title,
-                'slug' => $slug,
-                'status' => $status,
-                'date' => $date,
-                'content_type' => 'page',
-                'description' => $item->description,
-                'featured_media' => $featuredMedia,
-                'media_gallery' => $mediaGallery,
-                'stream_created_at' => $createdAt,
-            ], $carried);
-            $fields = bms_page_prepare_metadata_fields($fields, $body, '');
-            $fields['slug'] = $slug;
-            $fields['status'] = $status;
-            $fields['date'] = $date;
-        } else {
-            $fields = array_merge([
-                'title' => $item->title,
-                'slug' => $slug,
-                'status' => $status,
-                'date' => $date,
-                'content_type' => 'stream',
-                'description' => $item->description,
-                'category' => 'Stream',
-                'tags' => $item->tags,
-                'featured_media' => $featuredMedia,
-                'media_gallery' => $mediaGallery,
-                'stream_created_at' => $createdAt,
-            ], $carried);
-            $fields = bms_stream_prepare_metadata_fields($fields, $body, '');
-            $fields['slug'] = $slug;
-            $fields['status'] = $status;
-            $fields['date'] = $date;
-            $fields['stream_created_at'] = $createdAt;
-        }
-        if ($exact) {
-            // Keep the exported values, empty ones included, instead of the
-            // titles and descriptions the editor would generate.
-            if (trim($item->title) !== '') {
-                $fields['title'] = $item->title;
-            }
-            $fields['description'] = $item->description;
-            $fields['seo_title'] = $carried['seo_title'];
-        }
-
-        $raw = bms_build_markdown_document($fields, $body);
-        $page = bms_parse_markdown_string($raw);
-        $page['content_type'] = $contentType;
-        $page['post_type'] = $contentType;
-        if ($carried['scheduled_at'] !== '') {
-            $page['scheduled_at'] = $carried['scheduled_at'];
-        }
-        $filename = $page['slug'] . '.md';
-        if (function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status((string)$page['slug'], $status, $contentType)) {
-            $summary['skipped']++;
-            $summary['details'][] = 'Skipped duplicate content record: ' . $filename;
-            continue;
-        }
-
-        // The record is written inside the import's federation choice.
-        bms_publication_import($federate, static function () use ($contentType, $page, $databaseSection, $filename, $authorId): void {
-            if ($contentType === 'page') {
-                if (function_exists('bms_sync_page_metadata')) {
-                    bms_sync_page_metadata($page, $databaseSection, $filename, $authorId);
-                }
-            } elseif (function_exists('bms_sync_stream_metadata')) {
-                bms_sync_stream_metadata($page, $databaseSection, $filename, $authorId);
-            }
-        });
-
-        // Columns the content record does not carry: the publication time, the
-        // time a published post was scheduled for, and the pin state.
-        $post = function_exists('bms_find_post_by_slug_status') ? bms_find_post_by_slug_status((string)$page['slug'], $status, $contentType) : null;
-        $postId = is_array($post) ? (int)($post['id'] ?? 0) : 0;
-        if ($postId > 0) {
-            $updates = [];
-            $publishedAt = $preserveDates && $status !== 'scheduled' ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
-            if ($publishedAt !== '') {
-                $storage = bms_portability_published_at_storage($publishedAt, $cutover !== '' ? $cutover : bms_portability_current_cutover());
-                $updates['published_at'] = $storage['value'];
-                if (!$storage['exact']) {
-                    $summary['times_approximate']++;
-                    $summary['details'][] = 'The publication time of “' . $item->title . '” could not be stored exactly on this site because of its pre-0.5.23 timestamp history.';
-                }
-            }
-            if ($publishedScheduledAt !== '') {
-                $updates['scheduled_at'] = $publishedScheduledAt;
-            }
-            if ($status === 'published' && $contentType === 'stream' && $item->metaValue('is_pinned') === '1') {
-                $pinnedAt = $preserveDates ? bms_portability_utc_from_value($item->metaValue('pinned_at')) : '';
-                $updates['is_pinned'] = 1;
-                $updates['pinned_at'] = $pinnedAt !== '' ? $pinnedAt : gmdate('Y-m-d H:i:s');
-                $summary['pinned']++;
-            }
-            if ($updates !== []) {
-                $assignments = implode(', ', array_map(static fn(string $column): string => $column . ' = :' . $column, array_keys($updates)));
-                $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . ' SET ' . $assignments . ' WHERE id = :id');
-                $stmt->execute($updates + ['id' => $postId]);
-                bms_stream_sort_key_refresh($postId);
-            }
-        }
-
-        if ($status === 'published') {
-            $summary['published']++;
-        } else {
-            $summary['drafted']++;
-        }
-        $summary['imported']++;
+        $fields['description'] = $item->description;
+        $fields['seo_title'] = $carried['seo_title'];
     }
 
+    $raw = bms_build_markdown_document($fields, $body);
+    $page = bms_parse_markdown_string($raw);
+    $page['content_type'] = $contentType;
+    $page['post_type'] = $contentType;
+    if ($carried['scheduled_at'] !== '') {
+        $page['scheduled_at'] = $carried['scheduled_at'];
+    }
+    $filename = $page['slug'] . '.md';
+    if (function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status((string)$page['slug'], $status, $contentType)) {
+        $summary['skipped']++;
+        $summary['details'][] = 'Skipped duplicate content record: ' . $filename;
+        return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $page['slug'] . ' already exists.'];
+    }
+
+    // The record is written inside the import's federation choice.
+    $authorId = $context['author_id'];
+    bms_publication_import((bool)$context['federate'], static function () use ($contentType, $page, $databaseSection, $filename, $authorId): void {
+        if ($contentType === 'page') {
+            if (function_exists('bms_sync_page_metadata')) {
+                bms_sync_page_metadata($page, $databaseSection, $filename, $authorId);
+            }
+        } elseif (function_exists('bms_sync_stream_metadata')) {
+            bms_sync_stream_metadata($page, $databaseSection, $filename, $authorId);
+        }
+    });
+
+    // Columns the content record does not carry: the publication time, the
+    // time a published post was scheduled for, and the pin state.
+    $post = function_exists('bms_find_post_by_slug_status') ? bms_find_post_by_slug_status((string)$page['slug'], $status, $contentType) : null;
+    $postId = is_array($post) ? (int)($post['id'] ?? 0) : 0;
+    if ($postId < 1) {
+        throw new RuntimeException('The post was not found after it was written.');
+    }
+    $updates = [];
+    $publishedAt = $preserveDates && $status !== 'scheduled' ? bms_portability_utc_from_value($item->metaValue('published_at')) : '';
+    if ($publishedAt !== '') {
+        $cutover = (string)$context['cutover'];
+        $storage = bms_portability_published_at_storage($publishedAt, $cutover !== '' ? $cutover : bms_portability_current_cutover());
+        $updates['published_at'] = $storage['value'];
+        if (!$storage['exact']) {
+            $summary['times_approximate']++;
+            $summary['details'][] = 'The publication time of “' . $item->title . '” could not be stored exactly on this site because of its pre-0.5.23 timestamp history.';
+        }
+    }
+    if ($publishedScheduledAt !== '') {
+        $updates['scheduled_at'] = $publishedScheduledAt;
+    }
+    if ($status === 'published' && $contentType === 'stream' && $item->metaValue('is_pinned') === '1') {
+        $pinnedAt = $preserveDates ? bms_portability_utc_from_value($item->metaValue('pinned_at')) : '';
+        $updates['is_pinned'] = 1;
+        $updates['pinned_at'] = $pinnedAt !== '' ? $pinnedAt : gmdate('Y-m-d H:i:s');
+        $summary['pinned']++;
+    }
+    if ($updates !== []) {
+        $assignments = implode(', ', array_map(static fn(string $column): string => $column . ' = :' . $column, array_keys($updates)));
+        $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . ' SET ' . $assignments . ' WHERE id = :id');
+        $stmt->execute($updates + ['id' => $postId]);
+        bms_stream_sort_key_refresh($postId);
+    }
+
+    if ($status === 'published') {
+        $summary['published']++;
+    } else {
+        $summary['drafted']++;
+    }
+    $summary['imported']++;
+    $sourceSlug = bms_import_slug_key($item->slug);
+    $renamed = $sourceSlug !== '' && $slug !== $sourceSlug;
+    return ['status' => 'imported', 'post_id' => $postId, 'message' => $renamed ? 'Imported with the slug ' . $slug . '.' : ''];
+}
+
+/**
+ * Why an item could not be written, for the owner. Bonumark's own messages
+ * are shown as they are; a database error is named by what it means, never
+ * by its internal detail, which the error log keeps.
+ */
+function bms_import_failure_reason(Throwable $e): string
+{
+    if ($e instanceof PDOException) {
+        $message = $e->getMessage();
+        $state = (string)$e->getCode();
+        if (preg_match("/Data too long for column '([a-z_]+)'/i", $message, $match) === 1) {
+            return 'Its ' . str_replace('_', ' ', $match[1]) . ' is longer than the database stores.';
+        }
+        if (str_contains($message, '1062') || str_contains($message, 'Duplicate entry')) {
+            return 'Another post already uses its slug.';
+        }
+        if ($state === '22007' || $state === '22008' || str_contains($message, 'Incorrect datetime') || str_contains($message, 'Incorrect date')) {
+            return 'One of its dates is not one the database can store.';
+        }
+        if (str_contains($message, 'Incorrect string value')) {
+            return 'Its text has characters the database cannot store.';
+        }
+        if (str_contains($message, 'max_allowed_packet') || str_contains($message, 'gone away')) {
+            return 'It is larger than this database server accepts in one statement. Ask your host to raise max_allowed_packet.';
+        }
+        return 'The database did not accept it (error ' . preg_replace('/[^A-Z0-9]/', '', $state) . ').';
+    }
+    return bms_admin_exception_message($e, 'It could not be written.');
+}
+
+/**
+ * Remove the media files an item copied in before it failed. Their records
+ * were rolled back with the item, and a later item must not reuse them.
+ *
+ * @param list<string> $before the media cache's keys before the item
+ */
+function bms_import_forget_item_media(array &$context, array $before): void
+{
+    $kept = array_fill_keys($before, true);
+    foreach ($context['media_cache'] as $url => $localUrl) {
+        if (isset($kept[$url])) {
+            continue;
+        }
+        unset($context['media_cache'][$url]);
+        $path = bms_import_local_url_to_media_path((string)$localUrl);
+        if ($path !== '' && bms_portability_clean_media_path($path) !== '' && bms_media_find_by_public_path($path) === null) {
+            $file = bms_public_path($path);
+            if (is_file($file) && !is_link($file)) {
+                @unlink($file);
+            }
+        }
+    }
+}
+
+/**
+ * Write prepared items as one batch, each in its own transaction: an item
+ * that fails is rolled back, named with the reason in 'failures', and the
+ * rest continue.
+ *
+ * @param list<array<string,mixed>> $items
+ * @param array<string,mixed> $restore the result of bms_import_prepare_restore()
+ * @return array{imported:int,skipped:int,failed:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,protected_as_draft:list<string>,not_public_as_draft:list<string>,times_approximate:int,details:list<string>,failures:list<array{position:int,label:string,reason:string}>}
+ */
+function bms_import_commit_items(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = [], bool $federate = false): array
+{
+    $instants = [];
+    foreach ($items as $rawItem) {
+        $meta = is_array($rawItem) ? BMS_ImportItem::cleanMeta($rawItem['meta'] ?? []) : [];
+        if (($meta['published_at'] ?? '') !== '') {
+            $instants[] = (string)$meta['published_at'];
+        }
+    }
+    $context = bms_import_commit_context($targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate, $instants);
+    $summary = bms_import_empty_summary();
+    $pdo = bms_db();
+    foreach (array_values($items) as $index => $rawItem) {
+        $item = BMS_ImportItem::fromArray(is_array($rawItem) ? $rawItem : []);
+        $label = bms_import_item_label($item->title, $item->slug, $index + 1);
+        $problems = bms_import_item_problems($item);
+        if ($problems !== []) {
+            $summary['failed']++;
+            $summary['failures'][] = ['position' => $index + 1, 'label' => $label, 'reason' => implode(' ', $problems)];
+            continue;
+        }
+        $itemSummary = bms_import_empty_summary();
+        $cacheBefore = array_keys($context['media_cache']);
+        // Inside a caller's transaction, a savepoint undoes just this item.
+        $owns = !$pdo->inTransaction();
+        $owns ? $pdo->beginTransaction() : $pdo->exec('SAVEPOINT bms_import_item');
+        try {
+            bms_import_commit_item($item, $context, $itemSummary);
+            $owns ? $pdo->commit() : $pdo->exec('RELEASE SAVEPOINT bms_import_item');
+            $summary = bms_import_merge_summary($summary, $itemSummary);
+        } catch (Throwable $e) {
+            if ($owns && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            } elseif (!$owns && $pdo->inTransaction()) {
+                $pdo->exec('ROLLBACK TO SAVEPOINT bms_import_item');
+            }
+            bms_import_forget_item_media($context, $cacheBefore);
+            bms_log_admin_exception('import-item', $e);
+            $summary['failed']++;
+            $summary['failures'][] = ['position' => $index + 1, 'label' => $label, 'reason' => bms_import_failure_reason($e)];
+        }
+    }
     return $summary;
+}
+
+/**
+ * Write one item of a preview, and record what happened to it, in one
+ * transaction: a request stopped at any point leaves the item either
+ * written and recorded or neither, so continuing never writes it twice. An
+ * item that cannot be written is rolled back and recorded as failed, with
+ * the reason, and the import goes on.
+ *
+ * @param array<string,mixed> $row a row of import_preview_items
+ */
+function bms_import_commit_preview_item(int $previewId, array $row, array &$context, array &$summary): void
+{
+    $pdo = bms_db();
+    $position = (int)$row['position'];
+    $label = (string)($row['label'] ?? ('Item ' . $position));
+    $items = bms_table('import_preview_items');
+    $record = $pdo->prepare('UPDATE ' . $items . ' SET status = ?, post_id = ?, result = ? WHERE preview_id = ? AND position = ?');
+    $advance = $pdo->prepare('UPDATE ' . bms_table('import_previews') . ' SET next_position = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?');
+    $fail = static function (string $reason) use ($pdo, $record, $advance, $previewId, $position, $label, &$summary): void {
+        $owns = !$pdo->inTransaction();
+        if ($owns) {
+            $pdo->beginTransaction();
+        }
+        $record->execute(['failed', null, $reason, $previewId, $position]);
+        $advance->execute([$position + 1, $previewId]);
+        if ($owns) {
+            $pdo->commit();
+        }
+        $summary['failed']++;
+        $summary['failures'][] = ['position' => $position, 'label' => $label, 'reason' => $reason];
+    };
+
+    $problems = json_decode((string)($row['problems'] ?? ''), true);
+    if (is_array($problems) && $problems !== []) {
+        $fail(implode(' ', array_map('strval', $problems)));
+        return;
+    }
+    $data = json_decode((string)($row['item_json'] ?? ''), true);
+    if (!is_array($data)) {
+        $fail('Its prepared copy could not be read. Create the preview again.');
+        return;
+    }
+    $item = BMS_ImportItem::fromArray($data);
+    $itemSummary = bms_import_empty_summary();
+    $cacheBefore = array_keys($context['media_cache']);
+    $pdo->beginTransaction();
+    try {
+        // The row is locked, so two requests never write the same item.
+        $lock = $pdo->prepare('SELECT status FROM ' . $items . ' WHERE preview_id = ? AND position = ? FOR UPDATE');
+        $lock->execute([$previewId, $position]);
+        $current = $lock->fetchColumn();
+        if (in_array($current, ['imported', 'skipped'], true)) {
+            $pdo->commit();
+            return;
+        }
+        $outcome = bms_import_commit_item($item, $context, $itemSummary);
+        $record->execute([$outcome['status'], $outcome['post_id'] > 0 ? $outcome['post_id'] : null, $outcome['message'], $previewId, $position]);
+        $advance->execute([$position + 1, $previewId]);
+        $pdo->commit();
+        $summary = bms_import_merge_summary($summary, $itemSummary);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        bms_import_forget_item_media($context, $cacheBefore);
+        bms_log_admin_exception('import-item', $e);
+        $fail(bms_import_failure_reason($e));
+    }
+}
+
+/**
+ * One step of a preview's import: write the items from position $start
+ * onward, in order, until $limit items have been attempted (0 for no limit),
+ * $deadline (a microtime) passes, or none are left. An item already
+ * imported or skipped is never written again. At least one item is
+ * attempted, so every step makes progress. Only one step of a preview runs
+ * at a time.
+ *
+ * @param array<string,mixed> $context from bms_import_commit_context()
+ * @return array{summary:array<string,mixed>,first:int,last:int,attempted:int,next:int}
+ */
+function bms_import_commit_step(array $preview, array $context, int $start, int $limit, float $deadline): array
+{
+    $previewId = (int)$preview['id'];
+    $pdo = bms_db();
+    $lock = $pdo->quote('bms_import_' . substr(hash('sha256', (string)(bms_db_config()['name'] ?? '') . '|' . bms_table_prefix() . '|' . $preview['token']), 0, 40));
+    if ((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn() !== 1) {
+        throw new RuntimeException('This import is already running in another window or tab. Wait for it to finish, then reload this page.');
+    }
+    $summary = bms_import_empty_summary();
+    $attempted = 0;
+    $first = 0;
+    $last = $start - 1;
+    $cursor = max(1, $start);
+    try {
+        $select = $pdo->prepare('SELECT position, label, item_json, problems, status FROM ' . bms_table('import_preview_items') . ' WHERE preview_id = ? AND position >= ? ORDER BY position LIMIT 50');
+        while (true) {
+            $select->execute([$previewId, $cursor]);
+            $rows = $select->fetchAll(PDO::FETCH_ASSOC);
+            if ($rows === []) {
+                break;
+            }
+            foreach ($rows as $row) {
+                if (($limit > 0 && $attempted >= $limit) || ($attempted > 0 && microtime(true) >= $deadline)) {
+                    break 2;
+                }
+                $cursor = (int)$row['position'] + 1;
+                if (in_array($row['status'], ['imported', 'skipped'], true)) {
+                    continue;
+                }
+                $attempted++;
+                $first = $first ?: (int)$row['position'];
+                $last = (int)$row['position'];
+                bms_import_commit_preview_item($previewId, $row, $context, $summary);
+            }
+        }
+        // Items passed over because they were done before count as processed.
+        $pdo->prepare('UPDATE ' . bms_table('import_previews') . ' SET next_position = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$cursor, $previewId]);
+    } finally {
+        $pdo->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
+    }
+    return ['summary' => $summary, 'first' => $first, 'last' => $last, 'attempted' => $attempted, 'next' => $cursor];
 }
