@@ -2530,16 +2530,26 @@ function bms_request_origin_is_same_site_or_absent(): bool
     return hash_equals($expected, rtrim($origin, '/'));
 }
 
+/**
+ * Log an exception without secrets. Admin screens show the owner a short
+ * reason, so the detail that explains a failure (a server path, a database
+ * error, a transport error) is kept here: each earlier exception it was
+ * thrown from is logged after it, with its class.
+ */
 function bms_log_sanitized_exception(string $context, Throwable $e): void
 {
     $context = preg_replace('/[^a-z0-9._-]+/i', '-', trim($context)) ?: 'application';
-    $message = str_replace(["\r", "\n"], ' ', trim($e->getMessage()));
-    $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
-    $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
-    if (strlen($message) > 900) {
-        $message = substr($message, 0, 900) . '…';
+    $parts = [];
+    for ($current = $e, $depth = 0; $current !== null && $depth < 5; $current = $current->getPrevious(), $depth++) {
+        $message = str_replace(["\r", "\n"], ' ', trim($current->getMessage()));
+        $message = preg_replace('/\b(password|pass|token|secret|api[_ -]?key|cron[_ -]?key|authorization|cookie|session(?:[_ -]?id)?)\s*[:=]\s*(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1=[redacted]', $message) ?? $message;
+        $message = preg_replace('/\b(?:bms[a-z0-9_-]{10,}|[a-f0-9]{48,})\b/i', '[redacted]', $message) ?? $message;
+        if (strlen($message) > 900) {
+            $message = substr($message, 0, 900) . '…';
+        }
+        $parts[] = $depth === 0 ? $message : 'Caused by ' . get_class($current) . ': ' . $message;
     }
-    error_log('Bonumark Stream admin error [' . $context . ']: ' . $message);
+    error_log('Bonumark Stream admin error [' . $context . ']: ' . implode(' | ', $parts));
 }
 
 function bms_log_admin_exception(string $context, Throwable $e): void

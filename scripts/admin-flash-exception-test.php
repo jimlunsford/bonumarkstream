@@ -6,6 +6,8 @@
  * Bonumark throws, or one of Bonumark's own subclasses, and the screen's
  * general message for a database error, a RuntimeException subclass that PHP
  * raises, and any other error. No database or server is used.
+ *
+ * Work 54: the error log keeps each exception a failure was thrown from.
  */
 declare(strict_types=1);
 
@@ -42,6 +44,21 @@ $expect(bms_admin_exception_message(new UnexpectedValueException('RecursiveDirec
 $expect(bms_admin_exception_message(new TypeError('Argument #1 must be of type string'), $fallback) === $fallback, 'A PHP error shows the general message');
 $expect(bms_admin_exception_message(new Exception('Generic exception'), $fallback) === $fallback, 'A plain Exception shows the general message');
 $expect(bms_admin_exception_message(new RuntimeException('   '), $fallback) === $fallback, 'An empty message shows the general message');
+
+// Work 54: the owner sees the short reason; the error log keeps the detail
+// it was thrown from, without secrets.
+$log = tempnam(sys_get_temp_dir(), 'bms-flash-log-');
+$previousLog = ini_set('error_log', $log);
+$chained = new RuntimeException('Could not save a file. Check that the site folders are writable.', 0,
+    new RuntimeException('Could not write file: /srv/private/site/data/file.json password=hunter2', 0,
+        new PDOException('SQLSTATE[42S02]: Base table or view not found: bms_settings')));
+bms_log_admin_exception('flash-test', $chained);
+ini_set('error_log', $previousLog === false ? '' : $previousLog);
+$logged = (string)file_get_contents($log);
+unlink($log);
+$expect(bms_admin_exception_message($chained, $fallback) === 'Could not save a file. Check that the site folders are writable.', 'The owner sees only the outer reason of a chained failure');
+$expect(str_contains($logged, 'admin error [flash-test]: Could not save a file.') && str_contains($logged, 'Caused by RuntimeException: Could not write file: /srv/private/site/data/file.json') && str_contains($logged, 'Caused by PDOException: SQLSTATE[42S02]'), 'The error log keeps each cause with its class');
+$expect(!str_contains($logged, 'hunter2') && str_contains($logged, 'password=[redacted]'), 'The error log redacts secrets in causes too');
 
 restore_error_handler();
 fwrite(STDOUT, "\nAdmin flash exception test: " . ($failures === 0 ? 'passed' : $failures . ' failed') . ".\n");
