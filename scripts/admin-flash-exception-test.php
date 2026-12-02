@@ -76,6 +76,38 @@ unlink($recordLog);
 $expect($kept === 'The remote inbox returned HTTP 500.' && $general === 'The delivery stopped because of an error on this site.', "A record keeps Bonumark's own message, or the general one");
 $expect(substr_count($recordLogged, 'admin error [flash-test-record]') === 1 && str_contains($recordLogged, 'SQLSTATE[HY000] [1045]'), 'Only the failure that gets the general message is logged, in full');
 
+// System Check names a database failure by its SQLSTATE code, the server's
+// error number and a plain reason, never by the user, host, database or
+// table the driver names. The error log keeps the driver's text.
+$pdoFailure = static function (string $message, ?array $errorInfo = null): PDOException {
+    $e = new PDOException($message);
+    $e->errorInfo = $errorInfo;
+    return $e;
+};
+$checkLog = tempnam(sys_get_temp_dir(), 'bms-flash-check-');
+$previousCheckLog = ini_set('error_log', $checkLog);
+$summaries = [
+    'credentials' => bms_database_error_summary($pdoFailure("SQLSTATE[HY000] [1045] Access denied for user 'site_user'@'db.internal' (using password: YES)")),
+    'database' => bms_database_error_summary($pdoFailure("SQLSTATE[HY000] [1049] Unknown database 'site_db'")),
+    'unreachable' => bms_database_error_summary($pdoFailure('SQLSTATE[HY000] [2002] php_network_getaddresses: getaddrinfo for db.internal failed: Name or service not known')),
+    'table' => bms_database_error_summary($pdoFailure("SQLSTATE[42S02]: Base table or view not found: 1146 Table 'site_db.bms_users' doesn't exist", ['42S02', 1146, "Table 'site_db.bms_users' doesn't exist"])),
+    'permission' => bms_database_error_summary($pdoFailure("SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'site_user'@'db.internal' for table 'bms_users'")),
+    'other' => bms_database_error_summary($pdoFailure("SQLSTATE[HY000]: General error: 1205 Lock wait timeout for user 'site_user'@'db.internal'")),
+    'php' => bms_database_error_summary(new TypeError('bms_db(): Return value must be of type PDO, null returned in /srv/site/_bonumark_stream/app/database.php')),
+    'own' => bms_database_error_summary(new RuntimeException('Bonumark Stream is not connected to a database yet. Run the installer.')),
+];
+ini_set('error_log', $previousCheckLog === false ? '' : $previousCheckLog);
+$checkLogged = (string)file_get_contents($checkLog);
+unlink($checkLog);
+$expect($summaries['credentials'] === 'SQLSTATE[HY000] [1045] The database did not accept the user name and password in _bonumark_stream/config.php.', 'System Check names a refused login by its code and a plain reason');
+$expect($summaries['database'] === 'SQLSTATE[HY000] [1049] The database named in _bonumark_stream/config.php does not exist.' && $summaries['unreachable'] === 'SQLSTATE[HY000] [2002] The database server did not answer at the host in _bonumark_stream/config.php.', 'System Check names a missing database and an unreachable server by code and reason');
+$expect($summaries['table'] === 'SQLSTATE[42S02] [1146] A table is missing. Run the database upgrade, or restore the database from a backup.' && $summaries['permission'] === 'SQLSTATE[42000] [1142] The database user lacks a permission this check needs.', 'System Check reads the error number of a query failure from errorInfo or from the message');
+$expect($summaries['other'] === 'SQLSTATE[HY000] [1205] The database reported an error. The server error log has the detail.' && $summaries['php'] === 'An error on this site stopped the check. The server error log has the detail.', 'Any other failure gets a general reason');
+$expect($summaries['own'] === 'Bonumark Stream is not connected to a database yet. Run the installer.', "System Check keeps Bonumark's own message");
+$named = array_filter($summaries, static fn(string $summary): bool => preg_match('/site_user|db\.internal|site_db|bms_users|getaddrinfo|Access denied|\/srv\//', $summary) === 1);
+$expect($named === [], 'No summary names the database user, host, database, table or a server path');
+$expect(substr_count($checkLogged, 'admin error [system-check]') === 7 && str_contains($checkLogged, "Access denied for user 'site_user'@'db.internal'"), 'The error log keeps the driver text of each database failure');
+
 // Work 54: the owner sees the short reason; the error log keeps the detail
 // it was thrown from, without secrets.
 $log = tempnam(sys_get_temp_dir(), 'bms-flash-log-');

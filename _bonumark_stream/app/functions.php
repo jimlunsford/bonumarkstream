@@ -2968,6 +2968,52 @@ function bms_probe_private_folder_exposure(?string $baseUrl = null): array
     );
 }
 
+/**
+ * A database failure described for System Check: the SQLSTATE code, the
+ * server's error number and a plain reason, as in "SQLSTATE[HY000] [1045]
+ * The database did not accept the user name and password in
+ * _bonumark_stream/config.php." The driver's own text is left out, because
+ * it can name the database user, the host, the database and its tables; the
+ * error log keeps it. A message Bonumark wrote is returned as it is.
+ */
+function bms_database_error_summary(Throwable $e): string
+{
+    $own = bms_bonumark_exception_message($e);
+    if ($own !== '') {
+        return $own;
+    }
+    bms_log_sanitized_exception('system-check', $e);
+    if (!$e instanceof PDOException) {
+        return 'An error on this site stopped the check. The server error log has the detail.';
+    }
+    // The SQLSTATE code and the error number come from errorInfo, or from
+    // the message when PDO left errorInfo empty. Nothing else is read.
+    $info = is_array($e->errorInfo) ? $e->errorInfo : [];
+    $state = preg_match('/^[0-9A-Z]{5}$/', (string)($info[0] ?? '')) === 1 ? (string)$info[0] : '';
+    $number = (int)($info[1] ?? 0);
+    $text = $e->getMessage();
+    if ($state === '' && preg_match('/SQLSTATE\[([0-9A-Z]{5})\]/', $text, $match) === 1) {
+        $state = $match[1];
+    }
+    if ($number === 0 && preg_match('/SQLSTATE\[[0-9A-Z]{5}\](?: \[(\d+)\]|:[^:]*: (\d+) )/', $text, $match) === 1) {
+        $number = (int)(($match[1] ?? '') !== '' ? $match[1] : ($match[2] ?? 0));
+    }
+    $reason = match ($number) {
+        1045 => 'The database did not accept the user name and password in _bonumark_stream/config.php.',
+        1044 => 'The database user may not use the database named in _bonumark_stream/config.php.',
+        1049 => 'The database named in _bonumark_stream/config.php does not exist.',
+        2002, 2003 => 'The database server did not answer at the host in _bonumark_stream/config.php.',
+        2005 => 'The database host in _bonumark_stream/config.php could not be found.',
+        2006, 2013 => 'The connection to the database server was lost.',
+        1040 => 'The database server has too many connections.',
+        1142, 1143 => 'The database user lacks a permission this check needs.',
+        1146 => 'A table is missing. Run the database upgrade, or restore the database from a backup.',
+        1054 => 'A column is missing. Run the database upgrade.',
+        default => 'The database reported an error. The server error log has the detail.',
+    };
+    return ($state !== '' ? 'SQLSTATE[' . $state . ']' . ($number > 0 ? ' [' . $number . ']' : '') . ' ' : '') . $reason;
+}
+
 function bms_security_status(): array
 {
     $items = [];
@@ -3004,7 +3050,7 @@ function bms_security_status(): array
             }
         } catch (Throwable $e) {
             $dbStatus = 'fail';
-            $dbMessage = 'Database connection failed: ' . $e->getMessage();
+            $dbMessage = 'Database connection failed: ' . bms_database_error_summary($e);
         }
     }
     $items[] = ['label' => 'Database connection', 'status' => $dbStatus, 'message' => $dbMessage];
@@ -3021,7 +3067,7 @@ function bms_security_status(): array
             }
         } catch (Throwable $e) {
             $databaseCompatibilityStatus = 'warn';
-            $databaseCompatibilityMessage = 'Database server version could not be determined: ' . $e->getMessage();
+            $databaseCompatibilityMessage = 'Database server version could not be determined: ' . bms_database_error_summary($e);
         }
     }
     $items[] = [
@@ -3050,7 +3096,7 @@ function bms_security_status(): array
             }
         } catch (Throwable $e) {
             $migrationStatus = 'warn';
-            $migrationMessage = 'Database migration state could not be verified: ' . $e->getMessage();
+            $migrationMessage = 'Database migration state could not be verified: ' . bms_database_error_summary($e);
         }
     }
     $items[] = [
@@ -3076,7 +3122,7 @@ function bms_security_status(): array
                 ];
             }
         } catch (Throwable $e) {
-            $items[] = ['label' => 'Account email addresses', 'status' => 'warn', 'message' => 'Account email addresses could not be checked: ' . $e->getMessage()];
+            $items[] = ['label' => 'Account email addresses', 'status' => 'warn', 'message' => 'Account email addresses could not be checked: ' . bms_database_error_summary($e)];
         }
     }
 
