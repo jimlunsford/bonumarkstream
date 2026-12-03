@@ -308,7 +308,7 @@ if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
     foreach ([
         'location ^~ /_bonumark_stream/',
         'location ^~ /scripts/',
-        'location ~ /_[^/]*\.php$',
+        'location ~ ^/admin/_[^/]*\.php$',
         'fastcgi_param HTTP_AUTHORIZATION $http_authorization;',
         'client_max_body_size',
         '__bonumark_route=stream',
@@ -424,6 +424,16 @@ foreach ([$privateHtaccess, $scriptsHtaccess] as $denyHtaccess) {
         bm_smoke_fail($failures, 'Private/script Apache deny rules are not compatible across authorization directive generations.');
         break;
     }
+}
+// Admin partials (admin/_*.php) are refused by a rule in the admin folder, so
+// a file named _*.php elsewhere on the site is not affected.
+$adminHtaccess = @file_get_contents($root . '/admin/.htaccess') ?: '';
+if (!str_contains($adminHtaccess, '<FilesMatch "^_[^/]*\.php$">')
+    || !str_contains($adminHtaccess, '<IfModule mod_authz_core.c>')
+    || !str_contains($adminHtaccess, '<IfModule !mod_authz_core.c>')
+    || !str_contains($adminHtaccess, 'Require all denied')
+    || !str_contains($adminHtaccess, 'Deny from all')) {
+    bm_smoke_fail($failures, 'admin/.htaccess must refuse Admin partials (_*.php) with Apache deny rules compatible across authorization directive generations.');
 }
 
 // A repository tree carries .gitattributes. A release package built with git
