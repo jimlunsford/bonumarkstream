@@ -108,7 +108,6 @@ textarea {
   width: 100%;
   min-height: 640px;
   resize: vertical;
-  background: #080808;
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -448,8 +447,6 @@ input[type="datetime-local"]:focus {
 
 /* Admin interface */
 body.bonumark-admin {
-  --admin-blue: #2271b1;
-  --admin-blue-dark: #135e96;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
   line-height: 1.5;
 }
@@ -527,10 +524,7 @@ body.bonumark-admin input[type="number"],
 body.bonumark-admin input[type="search"],
 body.bonumark-admin select,
 body.bonumark-admin textarea {
-  background: #fff;
   color: var(--admin-text);
-  border: 1px solid #8c8f94;
-  box-shadow: inset 0 1px 2px rgba(0,0,0,.07);
   padding: 8px 10px;
 }
 
@@ -548,7 +542,6 @@ body.bonumark-admin .button-link,
 body.bonumark-admin .primary-button {
   background: var(--admin-blue);
   border: 1px solid var(--admin-blue-dark);
-  color: #fff;
   font-weight: 600;
   text-decoration: none;
 }
@@ -563,7 +556,6 @@ body.bonumark-admin .primary-button:hover {
 body.bonumark-admin button.danger {
   background: var(--admin-danger);
   border-color: var(--admin-danger);
-  color: #fff;
 }
 
 body.bonumark-admin .inline-form button {
@@ -571,16 +563,11 @@ body.bonumark-admin .inline-form button {
 }
 
 body.bonumark-admin .flash {
-  background: #fff;
   border-left: 4px solid var(--admin-blue);
   border-radius: 0;
   color: var(--admin-text);
   margin: 0 0 18px;
   padding: 12px 14px;
-}
-
-body.bonumark-admin .flash.success {
-  border-color: #00a32a;
 }
 
 body.bonumark-admin .flash.error {
@@ -594,7 +581,6 @@ body.bonumark-admin .admin-table td {
 }
 
 body.bonumark-admin .admin-table th {
-  color: #50575e;
   font-weight: 600;
 }
 
@@ -609,12 +595,10 @@ body.bonumark-admin .editor-form {
 }
 
 body.bonumark-admin .dual-editor {
-  background: #fff;
   padding: 0;
 }
 
 body.bonumark-admin .editor-chrome {
-  background: #f6f7f7;
   border-bottom: 1px solid var(--admin-border);
   padding: 10px 12px 0;
 }
@@ -627,18 +611,10 @@ body.bonumark-admin .editor-tabs {
 }
 
 body.bonumark-admin .editor-tab {
-  background: #f0f0f1;
   border: 1px solid var(--admin-border);
   border-bottom-color: var(--admin-border);
-  color: #2c3338;
   margin: 0;
   padding: 7px 12px;
-}
-
-body.bonumark-admin .editor-tab.active {
-  background: #fff;
-  border-bottom-color: #fff;
-  color: #000;
 }
 
 body.bonumark-admin .visual-toolbar {
@@ -649,28 +625,18 @@ body.bonumark-admin .visual-toolbar {
 }
 
 body.bonumark-admin .visual-toolbar button {
-  background: #fff;
   border: 1px solid var(--admin-border);
-  color: #1d2327;
   margin: 0;
   min-height: 32px;
   padding: 5px 9px;
 }
 
-body.bonumark-admin .visual-toolbar button:hover {
-  background: #f0f0f1;
-  color: #000;
-}
-
 body.bonumark-admin .editor-mode-panel {
-  background: #fff;
   padding: 0;
 }
 
 body.bonumark-admin .visual-editor,
 body.bonumark-admin .visual-preview {
-  background: #fff;
-  color: #1d2327;
   border: 0;
   border-radius: 0;
   display: block;
@@ -682,7 +648,6 @@ body.bonumark-admin .visual-preview {
 
 body.bonumark-admin .visual-editor:empty::before {
   content: "Start writing...";
-  color: #8c8f94;
 }
 
 body.bonumark-admin .visual-editor h1,
@@ -691,7 +656,6 @@ body.bonumark-admin .visual-editor h3,
 body.bonumark-admin .visual-preview h1,
 body.bonumark-admin .visual-preview h2,
 body.bonumark-admin .visual-preview h3 {
-  color: #1d2327;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   line-height: 1.2;
 }
@@ -704,7 +668,6 @@ body.bonumark-admin .visual-preview p {
 body.bonumark-admin .visual-editor blockquote,
 body.bonumark-admin .visual-preview blockquote {
   border-left: 4px solid #dcdcde;
-  color: #50575e;
   margin: 1.5em 0;
   padding: .25em 0 .25em 1.2em;
 }
@@ -714,7 +677,6 @@ body.bonumark-admin .editor-form textarea#body_markdown {
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  color: #1d2327;
   font-size: 15px;
   padding: 28px 34px;
 }
@@ -771,16 +733,6 @@ body.bonumark-admin .editor-form textarea#body_markdown {
 }
 
 /* Dark admin interface */
-body.bonumark-admin {
-  --admin-blue: #d8d2c3;
-  --admin-blue-dark: #bcb3a1;
-}
-
-body.bonumark-admin a {
-  color: #efe8d8;
-}
-
-
 body.bonumark-admin .admin-brand {
   border-bottom: 1px solid var(--admin-border);
 }
@@ -831,9 +783,6 @@ body.bonumark-admin input[type="number"],
 body.bonumark-admin input[type="search"],
 body.bonumark-admin select,
 body.bonumark-admin textarea {
-  background: #0f1217;
-  border-color: #3a404b;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35);
   color: var(--admin-text);
 }
 
@@ -845,26 +794,9 @@ body.bonumark-admin .visual-editor:focus {
   box-shadow: 0 0 0 1px var(--admin-accent);
 }
 
-body.bonumark-admin button,
-body.bonumark-admin .button-link,
-body.bonumark-admin .primary-button {
-  background: #e8e0cf;
-  border-color: #c7bea9;
-  color: #0b0d10;
-}
-
-body.bonumark-admin button:hover,
-body.bonumark-admin .button-link:hover,
-body.bonumark-admin .primary-button:hover {
-  background: #f6efe0;
-  border-color: #d8d2c3;
-  color: #050607;
-}
-
 body.bonumark-admin button.danger {
   background: var(--admin-danger);
   border-color: var(--admin-danger);
-  color: #fff;
 }
 
 body.bonumark-admin .flash {
@@ -1069,7 +1001,6 @@ body.bonumark-admin .button-link.secondary:hover,
 body.bonumark-admin .secondary:hover {
   background: var(--admin-surface-2);
   border-color: var(--admin-accent-dark);
-  color: #fff;
 }
 
 .content-toolbar {
@@ -1160,11 +1091,6 @@ body.bonumark-admin .link-button:hover {
   font-weight: 500;
   margin: 0;
   padding: 0;
-}
-
-body.bonumark-admin .danger-link,
-body.bonumark-admin .danger-link:hover {
-  color: #ff8989;
 }
 
 .status-pill {
@@ -1996,10 +1922,6 @@ body.bonumark-admin .content-toolbar {
 
 .upgrade-migrations-list ul {
   margin: 8px 0 0;
-}
-
-.warning-text {
-  color: #f0d08e;
 }
 
 /* Editor and media tools */
@@ -3821,9 +3743,7 @@ body.bonumark-admin input[type="search"],
 body.bonumark-admin select,
 body.bonumark-admin textarea {
   appearance: none;
-  background: #0f1217;
   border: 1px solid #3a404b;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35);
   color: var(--admin-text);
   font: inherit;
   line-height: 1.35;
@@ -3965,11 +3885,8 @@ body.bonumark-admin input[type="time"],
 body.bonumark-admin input[type="month"] {
   width: 100%;
   min-height: 42px;
-  background: #0f1217;
   color: var(--admin-text);
-  border: 1px solid #3a404b;
   border-radius: 10px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35);
   color-scheme: dark;
   padding: 8px 10px;
 }
