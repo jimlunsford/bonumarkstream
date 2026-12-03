@@ -456,7 +456,7 @@ try {
     }
     foreach (['/admin/pages.php', '/admin/page-new.php', '/admin/page-edit.php?type=draft&file=alpha.md'] as $path) {
         $response = bms_pages_test_request($base, $path, $guest);
-        bms_pages_test_expect($response['status'] === 302 && str_ends_with($response['location'], '/admin/login.php'), $path . ' redirects anonymous readers to login');
+        bms_pages_test_expect($response['status'] === 302 && str_ends_with((string)parse_url($response['location'], PHP_URL_PATH), '/admin/login.php'), $path . ' redirects anonymous readers to login');
         $response = bms_pages_test_request($base, $path, $sessions['commenter']);
         bms_pages_test_expect($response['status'] === 403, $path . ' denies commenter access');
     }

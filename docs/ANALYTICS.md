@@ -2,7 +2,7 @@
 
 Bonumark Stream includes an optional, self-hosted Privacy-First Analytics mode for basic publishing insight without identifying or following visitors.
 
-Analytics is disabled by default on new installs and upgrades. An administrator must enable it from **Admin → Tools → Analytics**.
+Analytics is disabled by default on new installs and upgrades. An administrator must enable it from **Admin → Content → Analytics**.
 
 ## What it reports
 

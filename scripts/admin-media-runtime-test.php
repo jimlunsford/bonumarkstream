@@ -445,7 +445,7 @@ try {
     }
     foreach (['/admin/media.php', '/admin/media.php?status=active&s=cobalt', '/admin/media.php?status=trash&s=Trashed%20caption', '/admin/media-upload.php', '/admin/media-regenerate.php', '/admin/media-edit.php?id=' . $ids['warning'], '/admin/media-picker.php'] as $path) {
         $response = bms_media_test_request($base, $path, $guest);
-        bms_media_test_expect($response['status'] === 302 && str_ends_with($response['location'], '/admin/login.php'), $path . ' requires authenticated access');
+        bms_media_test_expect($response['status'] === 302 && str_ends_with((string)parse_url($response['location'], PHP_URL_PATH), '/admin/login.php'), $path . ' requires authenticated access');
         $response = bms_media_test_request($base, $path, $sessions['commenter']);
         bms_media_test_expect($response['status'] === 403, $path . ' denies commenter access');
     }

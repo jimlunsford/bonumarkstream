@@ -552,7 +552,7 @@ function bms_share_target_rate_limit_path(): string
 
 function bms_share_target_client_hash(): string
 {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = bms_client_address() ?: 'unknown';
     return hash('sha256', $ip . '|share-target|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 

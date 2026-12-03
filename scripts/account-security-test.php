@@ -142,6 +142,48 @@ bms_account_section('Session credential generation', static function (): void {
     $_SESSION = [];
 });
 
+bms_account_section('Remembered device binding', static function (): void {
+    $agents = [
+        'Chrome 120 on Windows' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', 'chrome', 'windows'],
+        'Chrome 131 on Windows 11' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36', 'chrome', 'windows'],
+        'Chrome on macOS' => ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', 'chrome', 'macos'],
+        'Chrome on Android' => ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36', 'chrome', 'android'],
+        'Chrome on iPhone' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1', 'chrome', 'ios'],
+        'Chrome on Chrome OS' => ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', 'chrome', 'chrome-os'],
+        'Edge on Windows' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.2210.91', 'edge', 'windows'],
+        'Opera on Windows' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 OPR/106.0.0.0', 'opera', 'windows'],
+        'Samsung Internet on Android' => ['Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36', 'samsung-internet', 'android'],
+        'Firefox 120 on Linux' => ['Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0', 'firefox', 'linux'],
+        'Firefox on Windows' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0', 'firefox', 'windows'],
+        'Firefox on iPhone' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/120.0 Mobile/15E148 Safari/605.1.15', 'firefox', 'ios'],
+        'Safari on macOS' => ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15', 'safari', 'macos'],
+        'Safari on iPhone' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_1_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1.2 Mobile/15E148 Safari/604.1', 'safari', 'ios'],
+        'Safari on iPad' => ['Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1', 'safari', 'ios'],
+    ];
+    foreach ($agents as $label => [$agent, $family, $platform]) {
+        $binding = bms_remember_user_agent_binding($agent);
+        bms_account_check($label . ' is bound to ' . $family . ' on ' . $platform, $binding === ['family' => $family, 'platform' => $platform]);
+    }
+
+    // The hash changes with the family or the platform, never the version.
+    $salt = bms_config()['security_salt'] ?? null;
+    $hashFor = static function (string $agent): string {
+        $_SERVER['HTTP_USER_AGENT'] = $agent;
+        return bms_remember_user_agent_hash();
+    };
+    bms_account_check('A browser update keeps the binding', $hashFor($agents['Chrome 120 on Windows'][0]) === $hashFor($agents['Chrome 131 on Windows 11'][0]));
+    bms_account_check('An iOS update keeps the binding', $hashFor($agents['Safari on iPhone'][0]) === $hashFor(str_replace(['17_1_2', '17.1.2'], ['18_2', '18.2'], $agents['Safari on iPhone'][0])));
+    bms_account_check('Another browser family has another binding', $hashFor($agents['Chrome 120 on Windows'][0]) !== $hashFor($agents['Firefox on Windows'][0]));
+    bms_account_check('Edge has another binding than Chrome', $hashFor($agents['Chrome 120 on Windows'][0]) !== $hashFor($agents['Edge on Windows'][0]));
+    bms_account_check('Another platform has another binding', $hashFor($agents['Chrome 120 on Windows'][0]) !== $hashFor($agents['Chrome on macOS'][0]));
+    bms_account_check('An unknown client keeps its binding across versions', $hashFor('ExampleReader/2.3.1 (Linux)') === $hashFor('ExampleReader/2.4 (Linux)'));
+    bms_account_check('Two unknown clients have different bindings', $hashFor('ExampleReader/2.3.1 (Linux)') !== $hashFor('OtherReader/2.3.1 (Linux)'));
+    bms_account_check('The binding hash differs from the whole-User-Agent hash it replaces', $hashFor('Bonumark Test') !== bms_remember_legacy_user_agent_hash());
+    $_SERVER['HTTP_USER_AGENT'] = 'Bonumark Test';
+    bms_account_check('The whole-User-Agent hash is the one stored before the change', bms_remember_legacy_user_agent_hash() === hash('sha256', 'Bonumark Test|' . (string)($salt ?? 'bonumark')));
+    unset($_SERVER['HTTP_USER_AGENT']);
+});
+
 fwrite(STDOUT, "\nAccount security test: {$results['pass']} passed, {$results['fail']} failed.\n");
 if ($results['fail'] > 0) {
     foreach ($results['failed'] as $failure) {

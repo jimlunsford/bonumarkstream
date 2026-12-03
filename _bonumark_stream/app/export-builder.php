@@ -1016,7 +1016,7 @@ function bms_export_database_phase(array &$cursor, string $directory, callable $
     if (!isset($cursor['tables'])) {
         $tables = array_values(array_filter(bms_export_database_tables(), static fn(string $table): bool => ($safe = preg_replace('/[^A-Za-z0-9_]/', '', $table) ?: '') !== '' && str_starts_with($safe, bms_table_prefix())));
         $cursor = ['tables' => $tables, 'table' => 0, 'rows' => 0, 'after' => null, 'started' => false, 'done' => 0, 'total' => count($tables)];
-        file_put_contents($path, "-- Bonumark Stream database export\n-- Generated: " . date('c') . "\n-- Warning: this private backup may contain password hashes, email addresses, API token hashes, security logs, and account data.\n-- The SMTP password is never included.\n\n");
+        file_put_contents($path, "-- Bonumark Stream database export\n-- Generated: " . date('c') . "\n-- This is a reference copy of table contents, not a backup: it has no CREATE TABLE schema, and Import never runs it.\n-- For full recovery, keep server backups of the database and the site files.\n-- Keep this file private: it may contain password hashes, email addresses, API token hashes, security logs, and account data.\n-- The SMTP password is never included.\n\n");
     }
     $output = fopen($path, 'ab');
     if ($output === false) {

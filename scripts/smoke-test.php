@@ -63,11 +63,20 @@ function bm_smoke_is_repository_only(string $relative): bool
     return false;
 }
 
-function bm_smoke_files(string $root): array
+/**
+ * Every file in the tree, sorted. With $skipGitFolder, used for a source tree
+ * (--source-tree), a .git folder at the root is left out: it holds Git's own
+ * data, not package files, so the test can run in a repository checkout. A
+ * release package is checked without it, since a package must not have one.
+ */
+function bm_smoke_files(string $root, bool $skipGitFolder): array
 {
     $files = [];
     $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        new RecursiveCallbackFilterIterator(
+            new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+            static fn(SplFileInfo $item): bool => !($skipGitFolder && $item->getFilename() === '.git' && $item->getPath() === $root && $item->isDir())
+        ),
         RecursiveIteratorIterator::LEAVES_ONLY
     );
 
@@ -308,6 +317,7 @@ if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
     foreach ([
         'location ^~ /_bonumark_stream/',
         'location ^~ /scripts/',
+        'location ~ ^/admin/_[^/]*\.php$',
         'fastcgi_param HTTP_AUTHORIZATION $http_authorization;',
         'client_max_body_size',
         '__bonumark_route=stream',
@@ -424,6 +434,16 @@ foreach ([$privateHtaccess, $scriptsHtaccess] as $denyHtaccess) {
         break;
     }
 }
+// Admin partials (admin/_*.php) are refused by a rule in the admin folder, so
+// a file named _*.php elsewhere on the site is not affected.
+$adminHtaccess = @file_get_contents($root . '/admin/.htaccess') ?: '';
+if (!str_contains($adminHtaccess, '<FilesMatch "^_[^/]*\.php$">')
+    || !str_contains($adminHtaccess, '<IfModule mod_authz_core.c>')
+    || !str_contains($adminHtaccess, '<IfModule !mod_authz_core.c>')
+    || !str_contains($adminHtaccess, 'Require all denied')
+    || !str_contains($adminHtaccess, 'Deny from all')) {
+    bm_smoke_fail($failures, 'admin/.htaccess must refuse Admin partials (_*.php) with Apache deny rules compatible across authorization directive generations.');
+}
 
 // A repository tree carries .gitattributes. A release package built with git
 // archive leaves out every repository-only path, .gitattributes included.
@@ -507,7 +527,7 @@ $unguardedMbPatterns = [
     '$safeError = mb_substr(',
     'if (mb_strlen($value',
 ];
-foreach (bm_smoke_files($root) as $phpPath) {
+foreach (bm_smoke_files($root, !$checkReleaseManifest) as $phpPath) {
     if (strtolower(pathinfo($phpPath, PATHINFO_EXTENSION)) !== 'php') {
         continue;
     }
@@ -1982,8 +2002,8 @@ if (!str_contains($accountTemplate, 'method="post"') || !str_contains($accountTe
 if (!str_contains($readingSettings, 'remember_login_enabled') || !str_contains($readingSettings, 'remember_login_days')) {
     bm_smoke_fail($failures, 'Settings > Stream must expose remember-me login controls.');
 }
-if (!str_contains($authRuntime, 'bms_revoke_user_remember_tokens($currentId)') || !str_contains($authRuntime, 'bms_revoke_user_remember_tokens($id)')) {
-    bm_smoke_fail($failures, 'Remembered devices must be revoked on password changes and admin password resets.');
+if (!str_contains($authRuntime, 'bms_revoke_other_remember_tokens($currentId)') || !str_contains($authRuntime, 'bms_revoke_other_remember_tokens($id)') || !str_contains($authRuntime, 'bms_revoke_user_remember_tokens($id)')) {
+    bm_smoke_fail($failures, 'A password change must revoke every other remembered device, and resetting another account\'s password must revoke all of its remembered devices.');
 }
 if (!str_contains($functionsSource, 'function bms_session_cookie_name') || !str_contains($functionsSource, 'function bms_session_cookie_path') || !str_contains($functionsSource, 'session_name(bms_session_cookie_name())')) {
     bm_smoke_fail($failures, 'Sessions must use a Bonumark-specific cookie name and install-scoped cookie path.');
@@ -2320,7 +2340,7 @@ if ($checkReleaseManifest && (!is_array($manifest) || !isset($manifest['files'])
         $manifestFiles[$relative] = true;
     }
 
-    foreach (bm_smoke_files($root) as $path) {
+    foreach (bm_smoke_files($root, !$checkReleaseManifest) as $path) {
         $relative = bm_smoke_relative($root, $path);
         if ($relative === '_bonumark_stream/RELEASE-MANIFEST.json' || bm_smoke_is_repository_only($relative)) {
             continue;
@@ -3475,7 +3495,7 @@ foreach (glob($root . '/_bonumark_stream/themes/*/theme.json') ?: [] as $themeMa
     }
 }
 
-foreach (bm_smoke_files($root) as $path) {
+foreach (bm_smoke_files($root, !$checkReleaseManifest) as $path) {
     $relative = bm_smoke_relative($root, $path);
     $contents = (string)file_get_contents($path);
 
@@ -3518,7 +3538,7 @@ foreach ($forbiddenPaths as $relative) {
 $runtimeDataPattern = '#^(?:media/(?!\.gitkeep$|\.htaccess$)|uploads/|exports/|_bonumark_stream/(?:tmp|import-staging|imports|content)/|_bonumark_stream/data/(?!\.gitkeep$)|_bonumark_stream/backups/(?!\.gitkeep$|upgrades/\.gitkeep$))#i';
 $sensitiveNamePattern = '#(^|/)(?:\.env(?:\..*)?|id_(?:rsa|ed25519)|[^/]+\.(?:sql|sqlite|sqlite3|db|log|pem|key))$#i';
 $privateKeyPattern = '/-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----\s+[A-Za-z0-9+\/=\r\n]{80,}-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/';
-foreach (bm_smoke_files($root) as $path) {
+foreach (bm_smoke_files($root, !$checkReleaseManifest) as $path) {
     $relative = bm_smoke_relative($root, $path);
     if (is_link($path)) {
         bm_smoke_fail($failures, 'Package must not contain symbolic links: ' . $relative);

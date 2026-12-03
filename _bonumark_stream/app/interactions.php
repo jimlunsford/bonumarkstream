@@ -7,18 +7,26 @@ function bms_stream_like_cookie_name(): string
     return 'bms_stream_like_key';
 }
 
-function bms_stream_like_cookie_value(): string
+/**
+ * This browser's like key, from its like cookie, or '' when it has none.
+ * With $create, a browser without one gets a new key and the cookie is
+ * set. Only liking a post creates it, so viewing pages sets no like cookie.
+ */
+function bms_stream_like_cookie_value(bool $create = false): string
 {
     $cookieName = bms_stream_like_cookie_name();
     $existing = (string)($_COOKIE[$cookieName] ?? '');
     if (preg_match('/^[A-Fa-f0-9]{64}$/', $existing) === 1) {
         return strtolower($existing);
     }
+    if (!$create) {
+        return '';
+    }
 
     try {
         $value = bin2hex(random_bytes(32));
     } catch (Throwable $e) {
-        $value = hash('sha256', uniqid('bms-like-', true) . '|' . (string)($_SERVER['REMOTE_ADDR'] ?? '') . '|' . microtime(true));
+        $value = hash('sha256', uniqid('bms-like-', true) . '|' . bms_client_address() . '|' . microtime(true));
     }
 
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
@@ -33,16 +41,20 @@ function bms_stream_like_cookie_value(): string
     return $value;
 }
 
-function bms_stream_like_visitor_hash(): string
+/** The stored form of this browser's like key; '' when it has none and $create is false. */
+function bms_stream_like_visitor_hash(bool $create = false): string
 {
-    $key = bms_stream_like_cookie_value();
+    $key = bms_stream_like_cookie_value($create);
+    if ($key === '') {
+        return '';
+    }
     $salt = (string)(bms_config()['security_salt'] ?? 'bonumark-stream');
     return hash('sha256', $key . '|' . $salt);
 }
 
 function bms_stream_like_ip_hash(): string
 {
-    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    $ip = bms_client_address();
     $salt = (string)(bms_config()['security_salt'] ?? 'bonumark-stream');
     return hash('sha256', $ip . '|' . $salt);
 }
@@ -164,7 +176,8 @@ function bms_stream_like_count_for_slug(string $slug): int
 function bms_stream_visitor_liked_slug(string $slug): bool
 {
     $post = bms_stream_post_record_by_slug($slug);
-    if (!$post) {
+    $visitorHash = bms_stream_like_visitor_hash();
+    if (!$post || $visitorHash === '') {
         return false;
     }
 
@@ -173,7 +186,7 @@ function bms_stream_visitor_liked_slug(string $slug): bool
         $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('stream_likes') . ' WHERE post_id = :post_id AND visitor_hash = :visitor_hash LIMIT 1');
         $stmt->execute([
             'post_id' => (int)$post['id'],
-            'visitor_hash' => bms_stream_like_visitor_hash(),
+            'visitor_hash' => $visitorHash,
         ]);
         return $stmt->fetchColumn() !== false;
     } catch (Throwable $e) {
@@ -218,7 +231,9 @@ function bms_stream_like_status_for_slugs(array $slugs): array
         }
 
         $liked = [];
-        if ($ids) {
+        // A browser without a like key has liked nothing.
+        $visitorHash = bms_stream_like_visitor_hash();
+        if ($ids && $visitorHash !== '') {
             $idPlaceholders = [];
             $idParams = [];
             $i = 0;
@@ -229,7 +244,7 @@ function bms_stream_like_status_for_slugs(array $slugs): array
             }
 
             $likedParams = $idParams;
-            $likedParams['visitor_hash'] = bms_stream_like_visitor_hash();
+            $likedParams['visitor_hash'] = $visitorHash;
             $likedStmt = bms_db()->prepare('SELECT post_id FROM ' . bms_table('stream_likes') . ' WHERE visitor_hash = :visitor_hash AND post_id IN (' . implode(',', $idPlaceholders) . ')');
             $likedStmt->execute($likedParams);
             foreach ($likedStmt->fetchAll() as $row) {
@@ -265,7 +280,8 @@ function bms_stream_register_like(string $slug): array
         throw new RuntimeException('Stream post not found.');
     }
 
-    $visitorHash = bms_stream_like_visitor_hash();
+    // Liking is what gives a browser its like key and cookie.
+    $visitorHash = bms_stream_like_visitor_hash(true);
     bms_stream_like_enforce_rate_limit($slug, $visitorHash);
 
     try {

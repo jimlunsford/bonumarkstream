@@ -1,4 +1,9 @@
 <?php
+// Admin pages include this file; a direct request for it is refused.
+if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
+    http_response_code(403);
+    exit;
+}
 /* Presentation-only navigation. Route controllers retain their own capability checks. */
 
 function bms_admin_settings_groups(): array

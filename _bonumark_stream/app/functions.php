@@ -99,6 +99,8 @@ function bms_default_config(): array
         'mail_sendmail_path' => '/usr/sbin/sendmail',
         'timezone' => 'UTC',
         'security_salt' => '',
+        // Reverse proxies whose X-Forwarded-For is used; see config.sample.php.
+        'trusted_proxies' => [],
         'database' => [
             'host' => '',
             'name' => '',
@@ -1006,21 +1008,27 @@ function bms_admin_url(string $path = ''): string
     return bms_url_path('admin' . ($path ? '/' . ltrim($path, '/') : ''));
 }
 
-function bms_stream_safe_return_url(string $returnTo = ''): string
+/**
+ * $returnTo as a path on this site, inside the site's folder, with its query
+ * and without a fragment; $fallback (the site's home by default) for
+ * anything else, such as another site's address.
+ */
+function bms_stream_safe_return_url(string $returnTo = '', ?string $fallback = null): string
 {
-    $fallback = bms_url_path();
+    $fallback ??= bms_url_path();
     $returnTo = trim(str_replace('\\', '/', $returnTo));
     if ($returnTo === '') {
         return $fallback;
     }
 
-    if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $returnTo) === 1 || str_starts_with($returnTo, '//')) {
+    // Only an absolute path: no scheme, no host, and no control characters.
+    if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $returnTo) === 1 || str_starts_with($returnTo, '//') || preg_match('/[\x00-\x1F\x7F]/', $returnTo) === 1) {
         return $fallback;
     }
 
     $base = bms_base_path();
     $path = parse_url($returnTo, PHP_URL_PATH);
-    if (!is_string($path) || $path === '') {
+    if (!is_string($path) || $path === '' || !str_starts_with($path, '/') || str_starts_with($path, '//')) {
         return $fallback;
     }
 
@@ -2876,6 +2884,149 @@ function bms_client_network_key(string $ip): string
         return (string)inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
     }
     return (string)inet_ntop($packed);
+}
+
+/**
+ * The address of the client that sent this request. Every rate limit counts
+ * requests by it: sign-in, comments, registration, verification resends,
+ * password reset, the Remote API, Likes, the share target, the setup key,
+ * and the ActivityPub inbox.
+ *
+ * It is REMOTE_ADDR, the address that connected to the web server, unless
+ * that address is a reverse proxy listed in config.php's trusted_proxies.
+ * Then the client is read from X-Forwarded-For. Returns '' when the address
+ * is unknown.
+ */
+function bms_client_address(): string
+{
+    return bms_client_address_from(
+        (string)($_SERVER['REMOTE_ADDR'] ?? ''),
+        (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''),
+        bms_trusted_proxy_ranges(bms_config()['trusted_proxies'] ?? [])
+    );
+}
+
+/**
+ * The client address for a connection from $remoteAddress that carried
+ * $forwardedFor as X-Forwarded-For.
+ *
+ * X-Forwarded-For is used only when $remoteAddress is a trusted proxy. Its
+ * entries are read from right to left, the order the proxies added them:
+ * each trusted proxy is skipped, and the first address that is not one is
+ * the client. Entries to the left of it are never used. When the header is
+ * missing, or an entry is not an IP address, the last trusted proxy reached
+ * stands in for the client.
+ *
+ * @param list<array{0:string,1:int}> $trustedProxies From bms_trusted_proxy_ranges().
+ */
+function bms_client_address_from(string $remoteAddress, string $forwardedFor, array $trustedProxies): string
+{
+    $client = trim($remoteAddress);
+    if ($trustedProxies === [] || !bms_address_in_ranges($client, $trustedProxies)) {
+        return $client;
+    }
+    foreach (array_reverse(explode(',', $forwardedFor)) as $entry) {
+        $address = bms_forwarded_entry_address($entry);
+        if ($address === '') {
+            break;
+        }
+        $client = $address;
+        if (!bms_address_in_ranges($address, $trustedProxies)) {
+            break;
+        }
+    }
+    return $client;
+}
+
+/**
+ * The IP address in one X-Forwarded-For entry, or '' when it holds none.
+ * A port ("192.0.2.1:443", "[2001:db8::1]:443") is dropped, and an
+ * IPv4-mapped IPv6 address is given as IPv4.
+ */
+function bms_forwarded_entry_address(string $entry): string
+{
+    $entry = trim($entry);
+    if (preg_match('/^\[([0-9A-Fa-f:.]+)\](?::\d{1,5})?$/D', $entry, $match) === 1) {
+        $entry = $match[1];
+    } elseif (preg_match('/^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/D', $entry, $match) === 1) {
+        $entry = $match[1];
+    }
+    $packed = $entry !== '' ? @inet_pton($entry) : false;
+    if (!is_string($packed)) {
+        return '';
+    }
+    if (strlen($packed) === 16 && str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
+        $packed = substr($packed, 12);
+    }
+    return (string)inet_ntop($packed);
+}
+
+/**
+ * The trusted proxy addresses and CIDR ranges listed in config.php, as
+ * [packed network, prefix length] pairs. The setting is a list such as
+ * ['192.0.2.10', '10.0.0.0/8', '2001:db8::/32']; a comma-separated string
+ * is accepted too. Entries that are not an address or a range are ignored.
+ *
+ * @return list<array{0:string,1:int}>
+ */
+function bms_trusted_proxy_ranges(mixed $listed): array
+{
+    if (is_string($listed)) {
+        $listed = preg_split('/[\s,]+/', $listed, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    }
+    $ranges = [];
+    foreach (is_array($listed) ? $listed : [] as $entry) {
+        if (!is_string($entry)) {
+            continue;
+        }
+        $parts = explode('/', trim($entry), 2);
+        $packed = $parts[0] !== '' ? @inet_pton($parts[0]) : false;
+        if (!is_string($packed)) {
+            continue;
+        }
+        $maximum = strlen($packed) * 8;
+        $bits = $parts[1] ?? (string)$maximum;
+        if (!ctype_digit($bits) || (int)$bits > $maximum) {
+            continue;
+        }
+        $ranges[] = [$packed, (int)$bits];
+    }
+    return $ranges;
+}
+
+/**
+ * True when $address is inside one of $ranges. An IPv4-mapped IPv6 address
+ * also matches the IPv4 ranges.
+ *
+ * @param list<array{0:string,1:int}> $ranges
+ */
+function bms_address_in_ranges(string $address, array $ranges): bool
+{
+    $packed = $address !== '' ? @inet_pton($address) : false;
+    if (!is_string($packed)) {
+        return false;
+    }
+    $candidates = [$packed];
+    if (strlen($packed) === 16 && str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
+        $candidates[] = substr($packed, 12);
+    }
+    foreach ($ranges as [$network, $bits]) {
+        foreach ($candidates as $candidate) {
+            if (strlen($candidate) !== strlen($network)) {
+                continue;
+            }
+            $whole = intdiv($bits, 8);
+            if (substr($candidate, 0, $whole) !== substr($network, 0, $whole)) {
+                continue;
+            }
+            $rest = $bits % 8;
+            $mask = (0xFF << (8 - $rest)) & 0xFF;
+            if ($rest === 0 || (ord($candidate[$whole]) & $mask) === (ord($network[$whole]) & $mask)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 function bms_request_origin(): string

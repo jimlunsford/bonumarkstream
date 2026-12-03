@@ -186,7 +186,7 @@ function bms_api_token_preview(string $token): array
 
 function bms_api_hash_ip(string $value = ''): string
 {
-    $ip = $value !== '' ? $value : (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = $value !== '' ? $value : (bms_client_address() ?: 'unknown');
     return hash_hmac('sha256', $ip, (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 
@@ -1740,7 +1740,8 @@ function bms_api_handle_stream_posts_endpoint(): never
         $method = bms_api_request_method();
         if ($method !== 'POST') {
             if (!headers_sent()) {
-                header('Allow: POST');
+                // GET and HEAD were answered above; this resource serves all three.
+                header('Allow: GET, HEAD, POST');
             }
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }

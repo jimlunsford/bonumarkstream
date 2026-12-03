@@ -1,4 +1,9 @@
 <?php
+// Admin pages include this file; a direct request for it is refused.
+if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
+    http_response_code(403);
+    exit;
+}
 /** Core owner-facing ActivityPub presentation helpers. */
 function bms_ap_admin_h($value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function bms_ap_admin_page_number($value): int { return max(1, min(100000, (int)$value)); }

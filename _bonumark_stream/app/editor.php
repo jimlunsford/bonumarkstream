@@ -858,7 +858,7 @@ function bms_page_settings_fields(array $page): void
         <option value="index,follow" <?= $robots === 'index,follow' ? 'selected' : '' ?>>Index this page</option>
         <option value="noindex,follow" <?= $robots === 'noindex,follow' ? 'selected' : '' ?>>Do not index this page</option>
       </select>
-      <p class="field-help">Add published pages to the public menu from Appearance → Navigation.</p>
+      <p class="field-help">Add published pages to the public menu from Settings → Navigation.</p>
     </section>
     <?php
 }

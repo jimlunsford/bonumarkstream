@@ -197,7 +197,74 @@ function bms_remember_cookie_path(): string
     return $base !== '' ? rtrim($base, '/') . '/' : '/';
 }
 
+/**
+ * What a remembered device is bound to: the browser family and the platform
+ * its User-Agent names, never a version, so a browser update keeps the
+ * device remembered and another browser or platform does not. A client of
+ * no known family is bound to its User-Agent without version numbers.
+ *
+ * @return array{family:string,platform:string}
+ */
+function bms_remember_user_agent_binding(string $agent): array
+{
+    // Most specific first: Edge, Opera, and Samsung Internet also name
+    // Chrome, and every Chromium browser also names Safari.
+    $families = [
+        'edge' => '#\b(?:Edg|EdgA|EdgiOS|Edge)/#',
+        'opera' => '#\b(?:OPR|OPT|OPiOS)/|\bOpera\b#',
+        'samsung-internet' => '#\bSamsungBrowser/#',
+        'yandex' => '#\bYaBrowser/#',
+        'uc-browser' => '#\bUCBrowser/#',
+        'vivaldi' => '#\bVivaldi/#',
+        'firefox' => '#\b(?:Firefox|FxiOS)/#',
+        'chrome' => '#\b(?:Chrome|CriOS|Chromium)/#',
+        'safari' => '#\bSafari/#',
+        'internet-explorer' => '#\bMSIE\b|\bTrident/#',
+    ];
+    $family = '';
+    foreach ($families as $name => $pattern) {
+        if (preg_match($pattern, $agent) === 1) {
+            $family = $name;
+            break;
+        }
+    }
+    if ($family === '') {
+        $unversioned = (string)preg_replace('/[0-9]+(?:[._][0-9]+)*/', '', $agent);
+        $family = 'other:' . strtolower(trim((string)preg_replace('/\s+/', ' ', $unversioned)));
+    }
+
+    // iOS before macOS, which iPhone and iPad User-Agents also name, and
+    // Android and Chrome OS before Linux.
+    $platforms = [
+        'ios' => '#\b(?:iPhone|iPad|iPod)\b#',
+        'android' => '#\bAndroid\b#',
+        'windows' => '#\bWindows\b#',
+        'chrome-os' => '#\bCrOS\b#',
+        'macos' => '#\bMac(?:intosh|\s?OS\s?X)\b#',
+        'linux' => '#\bLinux\b|\bX11\b#',
+    ];
+    $platform = 'other';
+    foreach ($platforms as $name => $pattern) {
+        if (preg_match($pattern, $agent) === 1) {
+            $platform = $name;
+            break;
+        }
+    }
+    return ['family' => $family, 'platform' => $platform];
+}
+
+/** The hash a remembered device is stored with, of this request's browser family and platform. */
 function bms_remember_user_agent_hash(): string
+{
+    $binding = bms_remember_user_agent_binding((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+    return hash('sha256', "remembered-device\0" . $binding['family'] . "\0" . $binding['platform'] . "\0" . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+}
+
+/**
+ * The hash of the whole User-Agent, which remembered devices were stored
+ * with before they were bound to the browser family and platform.
+ */
+function bms_remember_legacy_user_agent_hash(): string
 {
     $agent = (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown');
     return hash('sha256', $agent . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
@@ -276,6 +343,32 @@ function bms_revoke_user_remember_tokens(int $userId): void
     }
 }
 
+/**
+ * Forget every remembered device of an account except this browser's, when
+ * this browser is signed in to that account. A password changed here keeps
+ * this browser remembered, as "Sign out all other devices" does. Any other
+ * request forgets every remembered device of the account.
+ */
+function bms_revoke_other_remember_tokens(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    // The session's own account, read without the credential-generation
+    // check: the caller has just moved the account to a new generation.
+    $selector = (int)($_SESSION['bms_user_id'] ?? 0) === $userId ? bms_current_remember_selector() : '';
+    if ($selector === '') {
+        bms_revoke_user_remember_tokens($userId);
+        return;
+    }
+    try {
+        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id AND selector <> :selector');
+        $stmt->execute(['user_id' => $userId, 'selector' => $selector]);
+    } catch (Throwable $e) {
+        // Token cleanup should not block the account action that requested it.
+    }
+}
+
 function bms_remember_expires_at_utc(int $unixTimestamp): string
 {
     return gmdate('Y-m-d H:i:s', $unixTimestamp);
@@ -337,7 +430,11 @@ function bms_restore_remembered_login(): bool
             bms_revoke_current_remember_token();
             return false;
         }
-        if ((string)($row['user_agent_hash'] ?? '') !== bms_remember_user_agent_hash()) {
+        // A device remembered before devices were bound to the browser family
+        // holds the hash of its whole User-Agent. It still signs in from that
+        // same browser, and is bound to the family and platform below.
+        $binding = (string)($row['user_agent_hash'] ?? '');
+        if (!hash_equals($binding, bms_remember_user_agent_hash()) && !hash_equals($binding, bms_remember_legacy_user_agent_hash())) {
             bms_revoke_current_remember_token();
             return false;
         }
@@ -353,9 +450,10 @@ function bms_restore_remembered_login(): bool
 
         $newValidator = bin2hex(random_bytes(32));
         $expires = time() + (bms_remember_login_days() * 86400);
-        $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector');
+        $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, user_agent_hash = :user_agent_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector');
         $update->execute([
             'token_hash' => hash('sha256', $newValidator),
+            'user_agent_hash' => bms_remember_user_agent_hash(),
             'expires_at' => bms_remember_expires_at_utc($expires),
             'selector' => $selector,
         ]);
@@ -515,24 +613,14 @@ function bms_sign_out_other_devices(): void
 }
 
 /**
- * The network a sign-in attempt comes from. IPv4 addresses are used as they
- * are. An IPv6 address counts as its /64 network, because one subscriber
- * usually controls a whole /64.
+ * The network a sign-in attempt comes from: the client's address, from
+ * bms_client_address(). IPv4 addresses are used as they are. An IPv6
+ * address counts as its /64 network, because one subscriber usually
+ * controls a whole /64.
  */
 function bms_login_network_address(): string
 {
-    $ip = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
-    $packed = $ip !== '' ? @inet_pton($ip) : false;
-    if (!is_string($packed)) {
-        return $ip !== '' ? $ip : 'unknown';
-    }
-    if (strlen($packed) === 16) {
-        if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
-            return (string)inet_ntop(substr($packed, 12));
-        }
-        return (string)inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)) . '/64';
-    }
-    return (string)inet_ntop($packed);
+    return bms_client_network_key(bms_client_address());
 }
 
 function bms_login_ip_hash(): string
@@ -685,8 +773,23 @@ function bms_login_throttle_state_fallback(string $username): array
     }
 }
 
+/**
+ * Remove sign-in attempts older than a day, as password reset attempts are.
+ * The throttle reads only its own window, so older rows serve nothing.
+ */
+function bms_login_attempts_cleanup(): void
+{
+    $keepSeconds = max(86400, (int)bms_login_throttle_policy()['window_seconds']);
+    try {
+        bms_db()->exec('DELETE FROM ' . bms_table('login_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL ' . $keepSeconds . ' SECOND)');
+    } catch (Throwable $e) {
+        // Cleanup should never block signing in.
+    }
+}
+
 function bms_record_login_attempt(string $username, bool $success): void
 {
+    bms_login_attempts_cleanup();
     try {
         $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('login_attempts') . ' (username, ip_hash, success, attempted_at) VALUES (:username, :ip_hash, :success, NOW())');
         $stmt->execute([
@@ -1130,7 +1233,8 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     }
     // Resetting your own password needs your current password, as changing
     // it from Account does. Resetting another account's password does not.
-    if ($id === (int)(bms_current_user()['id'] ?? 0)) {
+    $resettingOwnPassword = $id === (int)(bms_current_user()['id'] ?? 0);
+    if ($resettingOwnPassword) {
         $hash = (string)($user['password_hash'] ?? '');
         if ($hash === '' || !password_verify($currentPassword, $hash)) {
             throw new RuntimeException('Enter your current password to reset your own password.');
@@ -1143,7 +1247,13 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
 
     $pdo = bms_db();
     $version = bms_store_user_password($id, $password);
-    bms_revoke_user_remember_tokens($id);
+    // Your own reset keeps this browser remembered, as the screen says.
+    // Another account's reset forgets every device it remembered.
+    if ($resettingOwnPassword) {
+        bms_revoke_other_remember_tokens($id);
+    } else {
+        bms_revoke_user_remember_tokens($id);
+    }
 
     try {
         $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
@@ -1660,8 +1770,9 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
     }
 
     $version = bms_store_user_password($currentId, $newPassword);
-    bms_revoke_user_remember_tokens($currentId);
-    // This session made the change, so it stays signed in.
+    // This session made the change, so it stays signed in, and this browser
+    // stays remembered when it was.
+    bms_revoke_other_remember_tokens($currentId);
     bms_rebind_current_session($currentId, $version);
 }
 
@@ -1674,9 +1785,26 @@ function bms_require_login(): void
 {
     bms_require_installed();
     if (!bms_is_logged_in()) {
-        bms_redirect(bms_admin_url('login.php'));
+        bms_redirect(bms_login_url_for_request());
     }
     bms_enforce_admin_route_capability();
+}
+
+/**
+ * The sign-in page, asked to return to the page this request opened. Only a
+ * page that can be opened again is returned to: a GET or HEAD request for a
+ * path on this site. Anything else signs in to the Dashboard.
+ */
+function bms_login_url_for_request(): string
+{
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $requested = (string)($_SERVER['REQUEST_URI'] ?? '');
+    $returnTo = in_array($method, ['GET', 'HEAD'], true) ? bms_stream_safe_return_url($requested, '') : '';
+    $dashboard = bms_admin_url();
+    if ($returnTo === '' || in_array($returnTo, [$dashboard, $dashboard . '/', bms_admin_url('index.php')], true)) {
+        return bms_admin_url('login.php');
+    }
+    return bms_admin_url('login.php?return_to=' . rawurlencode($returnTo));
 }
 
 function bms_attempt_login(string $username, string $password, bool $remember = false): bool

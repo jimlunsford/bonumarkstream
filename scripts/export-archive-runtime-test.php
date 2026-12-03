@@ -336,7 +336,8 @@ try {
         if ($kind === 'database' || $kind === 'full') {
             $sql = $entries['database/bonumark.sql'] ?? '';
             bms_export_test_expect(str_contains($sql, 'INSERT INTO') && str_contains($sql, 'password_hash') && str_contains($sql, 'owner@example.test') && str_contains($sql, 'PRIVATE DRAFT BODY'), $label . ': private SQL categories retained');
-            bms_export_test_expect(str_contains($sql, 'Warning: this private backup may contain'), $label . ': SQL confidentiality warning retained');
+            bms_export_test_expect(str_contains($sql, 'Keep this file private: it may contain'), $label . ': SQL confidentiality warning retained');
+            bms_export_test_expect(str_contains($sql, 'not a backup') && !str_contains($sql, 'private backup'), $label . ': SQL header says the export is not a backup');
         }
         $clean($label);
         return $entries;
@@ -375,6 +376,10 @@ try {
     }
 
     if (!$archiveOnly) {
+        // Admin Help describes exports the way the Export page does.
+        $help = bms_export_test_request($base, '/admin/help.php', $owner);
+        bms_export_test_expect($help['status'] === 200 && str_contains($help['body'], 'An export is not a backup') && !str_contains($help['body'], 'private backup'), 'Admin Help says an export is not a backup');
+
         $reject = static function (string $kind, string $label) use ($post, $base, &$owner, $clean): void {
             $response = $post($kind);
             $headers = strtolower(implode("\n", $response['headers']));

@@ -26,6 +26,9 @@
  * (Sign in, Dashboard, My Profile, the owner's Profile) overlap, every page,
  * the home page included, shows the same menu, with Create account while
  * registration is open, and each page marks its own item as current.
+ * A direct request for an Admin partial (admin/_*.php) is refused with 403;
+ * on Apache and Nginx the shipped server rules refuse it on their own, and a
+ * file whose name starts with an underscore outside admin/ is served.
  *
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
@@ -547,8 +550,8 @@ function ws_nginx_config(array $site, string $socket): string
         ['listen 127.0.0.1:' . $site['port'] . ';', 'server_name 127.0.0.1;', 'root ' . $site['docroot'] . ';', 'fastcgi_pass unix:' . $socket . ';', 'client_max_body_size 2m;'], $server);
     $layout = $site['layout'];
     if ($layout !== '') {
-        $server = str_replace(['rewrite ^/', 'rewrite "^/', ' /index.php?', 'location / {', 'location ^~ /_bonumark_stream/', 'location ^~ /scripts/', 'location ~* ^/media/', 'location ~ ^/assets/themes/', 'location ~ ^/media/', 'location = /admin/import.php', 'error_page 413 /admin/import.php'],
-            ['rewrite ^' . $layout . '/', 'rewrite "^' . $layout . '/', ' ' . $layout . '/index.php?', 'location ' . $layout . '/ {', 'location ^~ ' . $layout . '/_bonumark_stream/', 'location ^~ ' . $layout . '/scripts/', 'location ~* ^' . $layout . '/media/', 'location ~ ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/media/', 'location = ' . $layout . '/admin/import.php', 'error_page 413 ' . $layout . '/admin/import.php'], $server);
+        $server = str_replace(['rewrite ^/', 'rewrite "^/', ' /index.php?', 'location / {', 'location ^~ /_bonumark_stream/', 'location ^~ /scripts/', 'location ~* ^/media/', 'location ~ ^/assets/themes/', 'location ~ ^/media/', 'location = /admin/import.php', 'error_page 413 /admin/import.php', 'location ~ ^/admin/_'],
+            ['rewrite ^' . $layout . '/', 'rewrite "^' . $layout . '/', ' ' . $layout . '/index.php?', 'location ' . $layout . '/ {', 'location ^~ ' . $layout . '/_bonumark_stream/', 'location ^~ ' . $layout . '/scripts/', 'location ~* ^' . $layout . '/media/', 'location ~ ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/media/', 'location = ' . $layout . '/admin/import.php', 'error_page 413 ' . $layout . '/admin/import.php', 'location ~ ^' . $layout . '/admin/_'], $server);
     }
     $directory = $site['directory'];
     foreach (['fastcgi_params', 'mime.types'] as $include) {
@@ -742,6 +745,27 @@ function ws_check_site(array $site): void
     ws_expect($search['status'] === 200 && ws_canonical($search['body']) === $url . '/search.php?q=fixture', "{$label}: Search canonical is {$url}/search.php?q=fixture");
     $profile = $fetch('profile.html', 'profile/owner');
     ws_expect($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
+
+    // Admin partials are included by Admin pages; a direct request is refused.
+    $partials = array_map('basename', glob($site['app'] . '/admin/_*.php') ?: []);
+    ws_expect($partials !== [], "{$label}: The Admin partials are found");
+    foreach ($partials as $partial) {
+        $direct = ws_request(ws_path($site, 'admin/' . $partial), $jar);
+        ws_expect($direct['status'] === 403, "{$label}: A direct request for admin/{$partial} is refused with 403 ({$direct['status']})");
+    }
+    // The server rules cover admin/_*.php only. A file there without the
+    // partials' own check is still refused on Apache and Nginx; the built-in
+    // server has no rules. A file named _*.php elsewhere on the site is served.
+    $underscoreFiles = ['admin/_rule-fixture.php' => $site['server'] === 'builtin' ? 200 : 403, '_owner-fixture.php' => 200, 'owner-folder/_owner-fixture.php' => 200];
+    @mkdir($site['app'] . '/owner-folder', 0755);
+    foreach ($underscoreFiles as $relative => $expected) {
+        file_put_contents($site['app'] . '/' . $relative, "<?php\necho 'underscore fixture served';\n");
+        $response = ws_request(ws_path($site, $relative), $jar);
+        $served = $response['status'] === 200 && trim($response['body']) === 'underscore fixture served';
+        ws_expect($expected === 200 ? $served : $response['status'] === 403, "{$label}: A direct request for {$relative} " . ($expected === 200 ? 'is served' : 'is refused with 403') . " ({$response['status']})");
+        unlink($site['app'] . '/' . $relative);
+    }
+    @rmdir($site['app'] . '/owner-folder');
 
     $feed = $fetch('feed.xml', 'feed.xml');
     $xml = @simplexml_load_string($feed['body']);

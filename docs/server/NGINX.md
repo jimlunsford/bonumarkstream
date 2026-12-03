@@ -26,7 +26,7 @@ An import file larger than `client_max_body_size` does not need a larger limit: 
 
 Without further configuration, a browser upload over `client_max_body_size` ends on Nginx's plain `413 Request Entity Too Large` page. The example includes an optional `location = /admin/import.php` block that sends that refusal back to Admin → Import with an explanation. It uses the same PHP-FPM listener as the main PHP location; keep their `fastcgi_pass` values the same. For a site in a folder, prefix both its path and its `error_page` target, as in `location = /blog/admin/import.php` and `error_page 413 /blog/admin/import.php?upload=too-large;`.
 
-The example assumes Bonumark is installed at the document root of its own virtual host. For a subdirectory install, prefix the route and deny locations with that subdirectory or use a dedicated virtual host. For a site in `/blog`, that means `rewrite ^/blog/feed\.xml$ /blog/index.php?__bonumark_route=feed&feed_type=root last;` for each route, `location /blog/ { try_files $uri $uri/ /blog/index.php?$query_string; }`, and `/blog/` in front of the `_bonumark_stream`, `scripts`, `media`, and `assets/themes` locations.
+The example assumes Bonumark is installed at the document root of its own virtual host. For a subdirectory install, prefix the route and deny locations with that subdirectory or use a dedicated virtual host. For a site in `/blog`, that means `rewrite ^/blog/feed\.xml$ /blog/index.php?__bonumark_route=feed&feed_type=root last;` for each route, `location /blog/ { try_files $uri $uri/ /blog/index.php?$query_string; }`, and `/blog/` in front of the `_bonumark_stream`, `scripts`, `media`, `assets/themes`, and Admin partials locations, as in `location ~ ^/blog/admin/_[^/]*\.php$`.
 
 ## Required protections
 
@@ -35,6 +35,9 @@ At minimum, Nginx must reject direct HTTP access to:
 - `/_bonumark_stream/`
 - `/scripts/`
 - hidden files such as `.gitignore` and `.htaccess`
+- Admin partials, the `admin/_*.php` files that Admin pages include, such as `/admin/_layout.php`
+
+The Admin partials location matches only `_*.php` files in `admin/`; a file whose name starts with an underscore elsewhere on the site is not affected. Admin partials also refuse a direct request themselves, so a configuration without that location still answers `403` for them.
 
 The example also refuses PHP execution from `/media/` as defense in depth.
 
@@ -43,6 +46,7 @@ After configuration, these checks should not return HTTP 200:
 ```sh
 curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/_bonumark_stream/VERSION
 curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/scripts/smoke-test.php
+curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/admin/_layout.php
 ```
 
 HTTP `403` or a deliberately protected `404` is acceptable.
@@ -79,6 +83,10 @@ fastcgi_param HTTP_CONTENT_DIGEST $http_content_digest;
 ```
 
 Keep the original `Host`, `Content-Type`, and `Content-Length` request values as well. Nginx normally passes them through the standard FastCGI parameters, but a reverse proxy or customized include must not remove or rewrite them. Bonumark rejects an inbox request when the signed host, body length, or digest no longer matches what PHP receives.
+
+## Behind a reverse proxy or load balancer
+
+When Nginx sits behind a CDN, another proxy, or a load balancer, restore each visitor's address with `ngx_http_realip_module` (`set_real_ip_from`, `real_ip_header X-Forwarded-For`, `real_ip_recursive on`), so Bonumark's rate limits count each visitor by their own address. [Behind a reverse proxy or load balancer](../INSTALL.md#behind-a-reverse-proxy-or-load-balancer) in the install guide has the example and the `trusted_proxies` setting for hosts where the server configuration cannot be changed.
 
 ## File permissions
 

@@ -250,7 +250,7 @@ try {
     foreach ($routes as $route => [$area, $current]) {
         $path = '/admin/' . $route;
         $response = bms_navigation_test_request($base, $path, $guest);
-        bms_navigation_test_expect($response['status'] === 302 && str_ends_with($response['location'], '/admin/login.php'), $route . ' redirects an unauthenticated visitor to login');
+        bms_navigation_test_expect($response['status'] === 302 && str_ends_with((string)parse_url($response['location'], PHP_URL_PATH), '/admin/login.php'), $route . ' redirects an unauthenticated visitor to login');
         $response = bms_navigation_test_request($base, $path, $sessions['commenter']);
         bms_navigation_test_expect($response['status'] === 403 && str_contains($response['body'], 'You do not have permission'), $route . ' rejects a reduced-permission commenter');
         $response = bms_navigation_test_request($base, $path, $sessions['owner']);

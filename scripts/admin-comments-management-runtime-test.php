@@ -473,7 +473,7 @@ try {
         $response = bms_comments_test_request($base, $path, $sessions['commenter']);
         bms_comments_test_expect($response['status'] === 403, 'Commenter cannot enter privileged destination ' . $path);
         $response = bms_comments_test_request($base, $path, $guest);
-        bms_comments_test_expect($response['status'] === 302 && str_ends_with($response['location'], '/admin/login.php'), 'Guest must authenticate for ' . $path);
+        bms_comments_test_expect($response['status'] === 302 && str_ends_with((string)parse_url($response['location'], PHP_URL_PATH), '/admin/login.php'), 'Guest must authenticate for ' . $path);
     }
     // A stale token is captured from a real session that has been logged out,
     // then presented after a fresh real login, not merely another invalid string.

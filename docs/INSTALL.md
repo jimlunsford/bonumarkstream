@@ -118,10 +118,48 @@ Mail delivery is configured in **Admin → Settings → Mail**. When the Sendmai
 
 Change it in `config.php` if the host's Sendmail-compatible program lives elsewhere. Use an absolute path. Admin shows this path but cannot change it, so only someone with file access to the installation can choose which program runs.
 
+## Behind a reverse proxy or load balancer
+
+Rate limits for sign-in, comments, registration, verification e-mails, password reset, the Remote API, Likes, mobile sharing, the setup key, and the ActivityPub inbox count requests by the visitor's address. Behind a reverse proxy, CDN, or load balancer, every request reaches the web server from the proxy, so unless the visitor's address is restored, all visitors share the proxy's limits.
+
+**Preferred: let the web server restore the visitor's address.** PHP then sees each visitor's own address, and Bonumark needs no setting. List every proxy in front of the server, and use the header your proxy sets; most send `X-Forwarded-For`.
+
+Nginx, with the standard `ngx_http_realip_module`, in the site's `server` block:
+
+```nginx
+# Each proxy or load balancer in front of this server.
+set_real_ip_from 192.0.2.10;
+set_real_ip_from 10.0.0.0/8;
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+```
+
+Apache 2.4, with `mod_remoteip` enabled, in the server or virtual host configuration (these directives are not allowed in `.htaccess`):
+
+```apache
+RemoteIPHeader X-Forwarded-For
+# A proxy on a public address, such as a CDN:
+RemoteIPTrustedProxy 192.0.2.10
+# A load balancer on the private network:
+RemoteIPInternalProxy 10.0.0.0/8
+```
+
+**When the server configuration cannot be changed**, list the proxies in `_bonumark_stream/config.php` instead:
+
+```php
+'trusted_proxies' => ['192.0.2.10', '10.0.0.0/8'],
+```
+
+- The list is empty by default, and `X-Forwarded-For` is then ignored.
+- Entries are IPv4 or IPv6 addresses or CIDR ranges. Entries that are neither are ignored.
+- Only for a request that arrives from a listed address does Bonumark read `X-Forwarded-For`. It reads the entries from right to left, skips listed proxies, and counts the first address that is not listed as the visitor. Entries to the left of it are not used. When the header is missing, or an entry is not an IP address, the last listed proxy reached is counted instead.
+- List only proxies you run, or the published ranges of your proxy provider: a listed address can send any `X-Forwarded-For` value.
+- Leave the list empty when the web server already restores the visitor's address.
+
 
 ## Install as app after setup
 
-After installation, open **Admin → Settings → Stream** to confirm the installable app and mobile share settings.
+After installation, open **Admin → Settings → Reading** to confirm the installable app and mobile share settings.
 
 When PWA support is enabled, Bonumark Stream exposes `manifest.php`, a conservative service worker, and install icons. A favicon selected in Admin → Site Identity becomes the installed-app icon source. Servers with GD or Imagick receive generated versioned 192 × 192 and 512 × 512 PNG icons. Servers without those extensions use the selected favicon directly with its real image type and dimensions. Use a square 512 × 512 PNG for best results. The bundled Bonumark B remains the fallback only when no usable favicon is selected. Supported browsers may show an install option from the browser menu.
 
@@ -131,7 +169,7 @@ Image/file sharing through Web Share Target is not enabled in this release. Once
 
 ## Remember this device
 
-Bonumark Stream supports app-friendly login persistence through a Remember this device checkbox on login forms. The feature stores a rotating device token in the database, keeps the cookie HttpOnly, uses SameSite=Lax, uses Secure on HTTPS, and revokes remembered devices on logout, password changes and resets, and Sign out all other devices. The default remembered-device window is 30 days and can be adjusted in Settings > Stream.
+Bonumark Stream supports app-friendly login persistence through a Remember this device checkbox on login forms. The feature stores a rotating device token in the database, keeps the cookie HttpOnly, uses SameSite=Lax, and uses Secure on HTTPS. A remembered device is tied to its browser family and platform, so a browser update does not sign it out. Signing out forgets this browser's device. Changing your password, or choosing Sign out all other devices, forgets the account's other devices and keeps this browser's; a password reset by email forgets them all. The default remembered-device window is 30 days and can be adjusted in **Admin → Settings → Reading**.
 
 ## Pinned posts
 
@@ -143,7 +181,7 @@ Pins do not change a post’s original publish date or its place in RSS, sitemap
 
 The stream composer schedules new Stream Posts. The full editor reschedules saved posts, publishes drafts immediately, or cancels scheduled posts back to drafts. Schedule fields display the configured site timezone, while Bonumark stores the canonical scheduled time in UTC.
 
-Open **Admin → Settings → Scheduled Tasks** after install. Server cron is the recommended runner. Shared-hosting and external services can use the protected web cron endpoint. Public traffic and signed-in browser heartbeat checks remain optional fallback paths. The same shared task runner handles every path and records health plus manual/cron history.
+Open **Admin → System → Scheduled tasks** after install. Server cron is the recommended runner. Shared-hosting and external services can use the protected web cron endpoint. Public traffic and signed-in browser heartbeat checks remain optional fallback paths. The same shared task runner handles every path and records health plus manual/cron history.
 
 ## Optional ActivityPub hosting
 

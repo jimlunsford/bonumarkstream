@@ -1,4 +1,9 @@
 <?php
+// Admin pages include this file; a direct request for it is refused.
+if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
+    http_response_code(403);
+    exit;
+}
 require_once __DIR__ . '/../_bonumark_stream/app/profiles.php';
 require_once __DIR__ . '/../_bonumark_stream/app/appearance.php';
 require_once __DIR__ . '/../_bonumark_stream/app/pwa.php';

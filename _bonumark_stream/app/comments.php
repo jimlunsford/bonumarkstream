@@ -20,7 +20,7 @@ function bms_comment_ip_hash(): string
 {
     // The same network key as sign-in throttling: an IPv4 address, or the
     // /64 network of an IPv6 address.
-    $ip = function_exists('bms_login_network_address') ? bms_login_network_address() : (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    $ip = bms_client_network_key(bms_client_address());
     return hash('sha256', $ip . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
 }
 

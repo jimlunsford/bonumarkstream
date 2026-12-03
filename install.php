@@ -368,7 +368,7 @@ if (!bm_install_key_verified($setupKey)) {
     if ($step !== 'key') {
         bm_installer_key_page('Enter the setup key before continuing.', 403);
     }
-    $outcome = bms_install_key_check((string)($_POST['setup_key'] ?? ''), $setupKey, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
+    $outcome = bms_install_key_check((string)($_POST['setup_key'] ?? ''), $setupKey, bms_client_address());
     if ($outcome === 'accepted') {
         session_regenerate_id(true);
         $_SESSION['bm_install_setup_key'] = bms_install_key_fingerprint($setupKey);
