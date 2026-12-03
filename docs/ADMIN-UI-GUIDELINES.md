@@ -407,6 +407,7 @@ A new or changed Admin workflow is not complete until the applicable items below
 - [ ] PHP syntax passes
 - [ ] JavaScript syntax passes when JavaScript changed
 - [ ] CSS and JSON validation pass when those files changed
+- [ ] Admin stylesheet changes pass `php scripts/admin-css-test.php` and `php scripts/admin-css-runtime-test.php`, and `php scripts/admin-screenshot-compare.php` against the parent commit shows only the intended differences
 - [ ] `php scripts/smoke-test.php --source-tree` passes (see [Package smoke test](../CONTRIBUTING.md#package-smoke-test))
 - [ ] Database or migration changes are tested on disposable MySQL or MariaDB when applicable
 - [ ] Release manifest and ZIP integrity pass before packaging
