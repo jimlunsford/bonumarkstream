@@ -106,6 +106,7 @@ jobs:
           run_test scripts/activitypub-following-test.php
           run_test scripts/admin-comments-runtime-test.php
           run_test scripts/stream-order-test.php
+          run_test scripts/palette-consistency-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
@@ -212,6 +213,7 @@ jobs:
           php scripts/admin-flash-exception-test.php
           php scripts/admin-error-messages-test.php
           php scripts/stream-order-test.php
+          php scripts/palette-consistency-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
@@ -765,6 +767,32 @@ jobs:
           node --check scripts/editor-roundtrip-browser-test.cjs
           php scripts/editor-roundtrip-runtime-test.php
 
+      - name: Run palette consistency browser regression
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+          BMS_PALETTE_REPORT: ${{ runner.temp }}/bms-palette-browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          node --check scripts/palette-browser-test.cjs
+          php scripts/palette-runtime-test.php
+
+      - name: Retain synthetic palette browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: palette-browser-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/bms-palette-browser
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Run Media library HTTP regression test
         if: always()
         env:
@@ -1088,6 +1116,20 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/import-previews-upgrade-test.php
 
+      - name: Run migration 0035 upgrade test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/pwa-colors-upgrade-test.php
+
       - name: Run imports in steps HTTP regression test
         if: always()
         env:
@@ -1350,6 +1392,7 @@ jobs:
           php scripts/activitypub-following-test.php
           php scripts/admin-comments-runtime-test.php
           php scripts/stream-order-test.php
+          php scripts/palette-consistency-test.php
 
       - name: Run extracted release database and migration tests
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
@@ -1401,6 +1444,7 @@ jobs:
           php scripts/stream-order-upgrade-test.php
           php scripts/stream-sort-key-runtime-test.php
           php scripts/import-previews-upgrade-test.php
+          php scripts/pwa-colors-upgrade-test.php
           php scripts/import-steps-runtime-test.php
           php scripts/export-steps-runtime-test.php
           php scripts/export-import-sites-runtime-test.php

@@ -45,7 +45,7 @@ bms_admin_header($title, [
       </form>
     </div>
     <?php if ($revisionSource === ''): ?>
-      <p class="notice warning">This revision content is unavailable.</p>
+      <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>This revision content is unavailable.</p></div></div></div>
     <?php else: ?>
       <textarea class="revision-source-view" readonly><?= htmlspecialchars($revisionSource, ENT_QUOTES, 'UTF-8') ?></textarea>
     <?php endif; ?>

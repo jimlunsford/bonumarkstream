@@ -183,7 +183,7 @@ function bms_admin_header(string $title, array $actions = []): void
                 'success' => 'Done',
                 'error' => 'Needs attention',
                 'warning' => 'Warning',
-                default => 'Item',
+                default => 'Note',
             };
             $icon = match ($type) {
                 'success' => '✓',

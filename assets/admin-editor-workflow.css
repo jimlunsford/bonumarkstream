@@ -505,6 +505,12 @@ body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) :is(.scr
   color: var(--admin-text);
 }
 
+/* The drop zone's dashed border marks where files go, so it keeps the 3:1
+   --admin-border-strong of the Stream Post editor. */
+body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) .media-upload-dropzone {
+  border-color: var(--admin-border-strong);
+}
+
 body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) .autosave-banner {
   background: var(--admin-warning-surface);
   border-color: var(--admin-warning);

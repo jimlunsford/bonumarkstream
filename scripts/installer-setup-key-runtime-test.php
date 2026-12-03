@@ -343,7 +343,7 @@ try {
         bms_installer_expect($keyOnDisk !== '' && !str_contains($first['body'], $keyOnDisk) && !str_contains($first['body'], str_replace('-', '', $keyOnDisk)), $tag . 'The setup key is never shown in the page');
         bms_installer_expect(!str_contains($first['body'], 'Server check') && !str_contains($first['body'], 'name="db_host"') && !str_contains($first['body'], 'PHP version'), $tag . 'Without the key the installer shows no server details or settings');
         preg_match_all('/<link rel="stylesheet" href="([^"]+)"/', $first['body'], $stylesheets);
-        bms_installer_expect(count($stylesheets[1]) === 2 && array_filter($stylesheets[1], static fn(string $href): bool => !str_starts_with(html_entity_decode($href, ENT_QUOTES, 'UTF-8'), $p . '/assets/')) === [], $tag . 'The installer loads its stylesheets from ' . $p . '/assets/');
+        bms_installer_expect(count($stylesheets[1]) === 3 && array_filter($stylesheets[1], static fn(string $href): bool => !str_starts_with(html_entity_decode($href, ENT_QUOTES, 'UTF-8'), $p . '/assets/')) === [], $tag . 'The installer loads its stylesheets from ' . $p . '/assets/');
         bms_installer_expect(str_contains($first['body'], 'action="' . htmlspecialchars($p . '/install.php?step=key', ENT_QUOTES, 'UTF-8') . '"'), $tag . 'The setup key form posts to ' . $p . '/install.php');
         $sessionCookie = array_values(array_filter($first['set_cookie'], static fn(string $cookie): bool => str_starts_with($cookie, 'bms_session_')));
         bms_installer_expect($sessionCookie !== [] && preg_match('#;\s*path=' . preg_quote($p . '/', '#') . '(?:;|$)#i', $sessionCookie[0]) === 1, $tag . 'The installer session cookie is limited to ' . $p . '/');

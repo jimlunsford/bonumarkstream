@@ -51,6 +51,7 @@ body.bonumark-public {
   --ledger-line: var(--bms-color-border);
   --ledger-line-strong: var(--bms-color-border-strong);
   --ledger-text: var(--bms-color-text);
+  --ledger-text-strong: var(--bms-color-text);
   --ledger-muted: var(--bms-color-muted);
   --ledger-dim: var(--bms-color-dim);
   --ledger-accent: var(--bms-color-accent);
