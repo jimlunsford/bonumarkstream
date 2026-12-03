@@ -91,11 +91,14 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
         }
     }
 
-    // Exports that stopped before their download was sent.
+    // Exports that stopped before their download was sent. A Profile
+    // export's ZIP is written to a temporary file beside it, named after it
+    // with six more characters (bonumark-profile-owner-….zip.a1b2c3), which
+    // stays if the request stops while the ZIP is being written.
     $exports = array_merge(
         bms_temporary_files_entries(bms_root_path('tmp/exports'), '/^export-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$/'),
         bms_temporary_files_entries(bms_root_path('tmp/static-site-exports'), '/^export-[a-f0-9]{24}$/'),
-        bms_temporary_files_entries(bms_root_path('tmp/profile-exports'), '/^bonumark-profile-[A-Za-z0-9._-]+\.zip$/')
+        bms_temporary_files_entries(bms_root_path('tmp/profile-exports'), '/^bonumark-profile-[A-Za-z0-9._-]+\.zip(?:\.[A-Za-z0-9]{6})?$/')
     );
     foreach ($exports as $path) {
         if (bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {
