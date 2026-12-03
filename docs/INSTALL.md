@@ -156,6 +156,33 @@ RemoteIPInternalProxy 10.0.0.0/8
 - List only proxies you run, or the published ranges of your proxy provider: a listed address can send any `X-Forwarded-For` value.
 - Leave the list empty when the web server already restores the visitor's address.
 
+### HTTPS behind a proxy
+
+When a proxy or load balancer ends HTTPS and passes requests to the web server over plain HTTP, Bonumark still needs to know that the visitor used HTTPS. Only then does it mark the session and remembered-device cookies `Secure`, and accept Likes and mobile sharing from the site's `https://` pages. The installer also records the site's URL with the scheme it sees.
+
+Bonumark treats a request as HTTPS when:
+
+- the web server says so: PHP's `HTTPS` server variable is set and is not `off`; or
+- the request arrives from an address listed in `trusted_proxies`, and the first protocol in its `X-Forwarded-Proto` header is `https`.
+
+`X-Forwarded-Proto` from any other address is ignored, so a visitor cannot claim HTTPS by sending it. With the list empty, as it is by default, only the web server's word counts.
+
+If the proxy sends `X-Forwarded-Proto`, listing it in `trusted_proxies` is enough. If every visitor reaches the site over HTTPS through the proxy, and the web server takes connections only from the proxy, the web server can instead say HTTPS for every request.
+
+Nginx with PHP-FPM, in the PHP `location` block, after `include fastcgi_params;`:
+
+```nginx
+fastcgi_param HTTPS on;
+```
+
+Apache 2.4, in the server or virtual host configuration:
+
+```apache
+SetEnv HTTPS on
+```
+
+The installer runs before `config.php` exists, so it cannot use `trusted_proxies`. Behind such a proxy, have the web server say HTTPS before you run the installer, or the installer records an `http://` site URL. After installation, **Admin → System Check** shows **HTTPS** as passing when Bonumark sees HTTPS.
+
 
 ## Install as app after setup
 

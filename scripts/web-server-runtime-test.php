@@ -29,8 +29,10 @@
  * A direct request for an Admin partial (admin/_*.php) is refused with 403;
  * on Apache and Nginx the shipped server rules refuse it on their own, and a
  * file whose name starts with an underscore outside admin/ is served.
- * Anonymous page views set no cookie and write no session file, and signing
- * in with a form's signed token works.
+ * Anonymous page views set no cookie and write no session file, signing in
+ * with a form's signed token works, and X-Forwarded-Proto: https makes the
+ * session cookie Secure only on the folder install, which lists the loopback
+ * address in trusted_proxies.
  *
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
@@ -416,6 +418,10 @@ function ws_install(string $server, string $layout, int $port): array
         'timezone' => 'UTC', 'base_url' => $origin . $layout, 'base_path' => $layout, 'public_path' => '', 'security_salt' => bin2hex(random_bytes(24)),
         'scheduled_tasks_public_traffic_enabled' => '0', 'scheduled_tasks_heartbeat_enabled' => '0',
         'activitypub_enabled' => '0', 'pwa_enabled' => '0', 'mail_sendmail_path' => $sendmail,
+        // The folder install sits behind the loopback address as a listed
+        // proxy, and the root install lists none, so X-Forwarded-Proto is
+        // honored on one and ignored on the other.
+        'trusted_proxies' => $layout === '' ? [] : ['127.0.0.1'],
         'database' => ['host' => (string)getenv('BMS_DB_HOST'), 'name' => (string)getenv('BMS_DB_NAME'),
             'user' => (string)getenv('BMS_DB_USER'), 'password' => (string)getenv('BMS_DB_PASS'), 'charset' => 'utf8mb4', 'prefix' => $prefix],
     ];
@@ -721,8 +727,10 @@ function ws_check_navigation(array $site, string $label): void
 }
 
 /**
- * Sessions: anonymous page views start no session and set no cookie, and
- * signing in with the form's signed token starts one.
+ * Sessions and X-Forwarded-Proto: anonymous page views start no session and
+ * set no cookie, signing in with the form's signed token starts one, and the
+ * session cookie is Secure for X-Forwarded-Proto: https only where the
+ * connecting address is a listed proxy (the folder install).
  */
 function ws_check_sessions(array $site, string $label): void
 {
@@ -747,6 +755,20 @@ function ws_check_sessions(array $site, string $label): void
     $signIn = ws_request($url . '/account.php', $reader, ['csrf_token' => ws_token($accountPage['body'], 'login'), 'action' => 'login', 'username' => 'reader', 'password' => WS_READER_PASSWORD]);
     $account = ws_request($url . '/account.php', $reader);
     ws_expect($signIn['status'] === 302 && $reader !== [] && str_contains($account['body'], 'Your account'), "{$label}: Signing in on Account with the form's signed token starts a session");
+
+    $owner = [];
+    $proxied = ['X-Forwarded-Proto: https', 'Origin: https://127.0.0.1:' . $site['port']];
+    $login = ws_request($url . '/admin/login.php', $owner, null, $proxied);
+    $signIn = ws_request($url . '/admin/login.php', $owner, ['csrf_token' => ws_token($login['body']), 'username' => 'owner', 'password' => WS_PASSWORD], $proxied);
+    $cookie = '';
+    foreach ($signIn['headers'] as $line) {
+        if (preg_match('/^Set-Cookie:\s*bms_session_[^=]+=[^;]+(.*)$/i', $line, $match) === 1) {
+            $cookie = strtolower($match[1]);
+        }
+    }
+    $listed = $site['layout'] !== '';
+    $secure = preg_match('/;\s*secure(?:;|$)/', $cookie) === 1;
+    ws_expect($signIn['status'] === 302 && $cookie !== '' && $secure === $listed, "{$label}: X-Forwarded-Proto: https from " . ($listed ? 'a listed proxy is honored: the session cookie is Secure' : 'an address that is not listed is ignored: the session cookie is not Secure') . ' (' . trim($cookie, '; ') . ')');
 }
 
 /** Every check for one installed and running site. */
