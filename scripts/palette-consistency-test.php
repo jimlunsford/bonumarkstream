@@ -9,6 +9,11 @@
  *    generated icon's fallback, migration 0005 and config.sample.php all
  *    use #000000, and migration 0035 rewrites only a stored old default.
  *
+ * 2. An Admin preview loads only the preview bar's styles: admin-shell.css,
+ *    for the bar's color tokens, and admin-preview-bar.css. Every selector in
+ *    both is scoped to the Admin body classes or the bar, so neither reaches
+ *    the theme page, and admin.css is not loaded.
+ *
  * No database or server is used.
  */
 declare(strict_types=1);
@@ -109,6 +114,40 @@ $expect(is_array($steps) && count($steps) === 2
     && str_contains((string)($steps[0] ?? ''), "`setting_key` = 'pwa_theme_color' AND CAST(LOWER(`setting_value`) AS BINARY) = '#111827'")
     && str_contains((string)($steps[1] ?? ''), "`setting_key` = 'pwa_background_color' AND CAST(LOWER(`setting_value`) AS BINARY) = '#0f172a'"),
     'Migration 0035 rewrites each color only while it equals its old default, in any letter case');
+
+// 2. An Admin preview loads admin-shell.css and admin-preview-bar.css on a
+// public theme page, so neither may hold a rule that reaches theme markup.
+$scopes = [
+    'assets/admin-shell.css' => '/^(?:html(?:\.[\w-]+|:not\(\.[\w-]+\))* )?(?:body\.bonumark-admin(?:-login)?|\.bonumark-preview-bar)(?![\w-])/',
+    'assets/admin-preview-bar.css' => '/^(?:html body )?\.bonumark-preview-bar(?![\w-])/',
+];
+foreach ($scopes as $relative => $scope) {
+    $css = (string)@file_get_contents($root . '/' . $relative);
+    $css = (string)preg_replace('#/\*.*?\*/#s', '', $css);
+    $unscoped = [];
+    $selectors = 0;
+    if (preg_match_all('/([^{}]+)\{/', $css, $blocks) > 0) {
+        foreach ($blocks[1] as $prelude) {
+            $prelude = trim($prelude);
+            if ($prelude === '' || str_starts_with($prelude, '@') || preg_match('/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/', $prelude) === 1) {
+                continue;
+            }
+            // Split at the commas outside :is() and other parentheses.
+            foreach (array_map('trim', preg_split('/,(?![^()]*\))/', $prelude) ?: []) as $selector) {
+                $selectors++;
+                if (preg_match($scope, $selector) !== 1) {
+                    $unscoped[] = $selector;
+                }
+            }
+        }
+    }
+    $expect($selectors > 0 && $unscoped === [], $relative . ' scopes all ' . $selectors . ' selectors to ' . ($relative === 'assets/admin-shell.css' ? 'the Admin body classes or the preview bar' : 'the preview bar')
+        . ($unscoped === [] ? '' : ' (unscoped: ' . implode(', ', array_slice(array_unique($unscoped), 0, 5)) . ')'));
+}
+$preview = (string)@file_get_contents($root . '/_bonumark_stream/app/preview.php');
+$admin = (string)@file_get_contents($root . '/assets/admin.css');
+$expect(!str_contains($preview, "assets/admin.css'") && str_contains($preview, "bms_asset_url('assets/admin-shell.css')") && str_contains($preview, "bms_asset_url('assets/admin-preview-bar.css')")
+    && !str_contains($admin, '.bonumark-preview-bar'), 'An Admin preview links the preview bar\'s stylesheets, not admin.css, and admin.css holds no preview bar rule');
 
 fwrite(STDOUT, "\nPalette consistency test: " . ($checks - $failures) . ' passed, ' . $failures . " failed.\n");
 exit($failures === 0 ? 0 : 1);

@@ -253,7 +253,7 @@ The CSS files have specific responsibilities.
 
 ### `assets/admin.css`
 
-This is the legacy and compatibility stylesheet. It is also used by the login screen, installer-related surfaces, and public preview code.
+This is the legacy and compatibility stylesheet. It is also used by the login screen and the installer. Admin previews of public pages do not load it.
 
 Do not add new authenticated Admin workflow styling to `admin.css` by default. A change belongs here only when it is genuinely shared with a non-Admin surface that loads this file without the component system, and that dependency has been verified.
 
@@ -262,6 +262,12 @@ Do not add new authenticated Admin workflow styling to `admin.css` by default. A
 This owns the authenticated Admin design tokens, shell, navigation, shared hierarchy, global page structure, shared components, touch behavior, and mobile drawer.
 
 Add a rule here only when it is truly shared across unrelated Admin workflows.
+
+Admin previews of public pages load this sheet for the preview bar's color tokens, so every rule here must stay scoped to `body.bonumark-admin`, `body.bonumark-admin-login`, or `.bonumark-preview-bar`.
+
+### `assets/admin-preview-bar.css`
+
+This owns the Bonumark Preview bar drawn on top of an Admin preview of a public page. With `admin-shell.css`, it is the only Admin stylesheet a preview loads, so the theme page draws exactly as it does at its live permalink. Keep every rule scoped to `.bonumark-preview-bar`.
 
 ### Workflow component stylesheets
 

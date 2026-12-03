@@ -1,0 +1,56 @@
+/* Bonumark Stream Admin preview bar.
+   An Admin preview shows the public theme page exactly as the live permalink
+   draws it, with this bar on top. The preview loads this sheet and
+   admin-shell.css, whose color tokens are scoped to the bar; every other rule
+   in admin-shell.css is scoped to the Admin body classes, so neither sheet
+   reaches theme markup. Loaded as a stylesheet so preview pages remain
+   compatible with the app CSP. */
+.bonumark-preview-bar {
+  position: sticky;
+  top: 0;
+  z-index: 9999;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .7rem 1rem;
+  background: var(--admin-bg);
+  color: var(--admin-text);
+  border-bottom: 1px solid var(--admin-border);
+  font: 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.bonumark-preview-bar strong {
+  letter-spacing: .02em;
+}
+
+.bonumark-preview-bar span {
+  color: var(--admin-muted);
+}
+
+.bonumark-preview-bar a {
+  color: var(--admin-text);
+  text-decoration: none;
+  border: 1px solid var(--admin-border-strong);
+  border-radius: 999px;
+  padding: .35rem .7rem;
+}
+
+.bonumark-preview-bar a:hover {
+  background: var(--admin-surface-raised);
+}
+
+/* Color only: public theme link colors must not restyle the Admin preview bar. */
+html body .bonumark-preview-bar a,
+html body .bonumark-preview-bar a:hover,
+html body .bonumark-preview-bar a:focus-visible {
+  color: var(--admin-text);
+}
+
+@media (max-width: 640px) {
+  .bonumark-preview-bar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

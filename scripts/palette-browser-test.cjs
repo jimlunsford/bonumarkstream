@@ -131,6 +131,59 @@ function paletteScan({scope, ignore}) {
   return {violations: Array.from(new Set(violations)), checked};
 }
 
+// Runs in the page. The computed layout and look of every element in each
+// region, keyed by its tag, its classes, and its place among elements with
+// the same tag and classes. Elements inside `skip` are left out.
+function layoutOf({regions, skip}) {
+  const properties = ['display', 'position', 'float', 'box-sizing', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-content',
+    'row-gap', 'column-gap', 'grid-template-columns', 'grid-template-rows', 'width', 'max-width', 'min-height',
+    'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+    'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'border-radius', 'background-color', 'background-image', 'box-shadow',
+    'color', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'text-decoration-line',
+    'list-style-type', 'overflow-x', 'overflow-y', 'visibility', 'opacity'];
+  const out = {};
+  for (const [name, selector] of Object.entries(regions)) {
+    const root = document.querySelector(selector);
+    if (!root) { out[name] = null; continue; }
+    const map = {};
+    const counts = {};
+    for (const element of [root, ...root.querySelectorAll('*')]) {
+      if (skip && element.closest(skip)) continue;
+      if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META'].includes(element.tagName)) continue;
+      const classes = Array.from(element.classList).filter((name) => name !== 'is-preview-mode').sort().join('.');
+      const base = element.tagName.toLowerCase() + (classes ? '.' + classes : '');
+      counts[base] = (counts[base] || 0) + 1;
+      const style = getComputedStyle(element);
+      map[base + ':' + counts[base]] = Object.fromEntries(properties.map((property) => [property, style.getPropertyValue(property)]));
+    }
+    out[name] = map;
+  }
+  return out;
+}
+
+// Runs in the page. The preview bar's computed look.
+function previewBarStyles() {
+  const pick = (selector, properties) => {
+    const element = document.querySelector(selector);
+    if (!element) return null;
+    const style = getComputedStyle(element);
+    return Object.fromEntries(properties.map((property) => [property, style.getPropertyValue(property)]));
+  };
+  const box = ['display', 'position', 'top', 'z-index', 'box-sizing', 'align-items', 'justify-content', 'flex-direction', 'row-gap', 'column-gap',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin-top', 'margin-bottom', 'background-color', 'color',
+    'border-top-width', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color', 'font-family', 'font-size', 'line-height', 'font-weight'];
+  const bar = document.querySelector('.bonumark-preview-bar');
+  return {
+    bar: pick('.bonumark-preview-bar', box),
+    strong: pick('.bonumark-preview-bar strong', ['color', 'font-weight', 'font-size', 'letter-spacing', 'font-family']),
+    label: pick('.bonumark-preview-bar span', ['color', 'font-size', 'font-family']),
+    link: pick('.bonumark-preview-bar a', ['color', 'background-color', 'text-decoration-line', 'border-top-width', 'border-top-style', 'border-top-color',
+      'border-top-left-radius', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-size', 'font-weight', 'font-family', 'display']),
+    height: bar ? Math.round(bar.getBoundingClientRect().height * 100) / 100 : 0,
+  };
+}
+
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
   result.version = browser.version();
@@ -237,6 +290,34 @@ function paletteScan({scope, ignore}) {
       await mode('preview');
       await record('editor-preview', {scope: '.dual-editor'});
       await mode('visual');
+    } else if (scenario === 'preview') {
+      // A published post's saved preview and its live permalink.
+      await signIn();
+      const regions = {header: '.public-site-header', footer: '.site-footer', content: '.stream-card-content', page: 'body'};
+      result.values.layout = {};
+      result.values.bar = {};
+      for (const [size, viewport] of VIEWPORTS) {
+        await page.setViewportSize(viewport);
+        await page.goto(base + args.permalink);
+        const live = await page.evaluate(layoutOf, {regions, skip: ''});
+        result.values.liveStylesheets = await page.evaluate(() => Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((link) => new URL(link.href).pathname));
+        await page.goto(base + '/admin/preview.php?type=published&file=' + args.post + '.md');
+        const preview = await page.evaluate(layoutOf, {regions, skip: '.bonumark-preview-bar'});
+        result.values.stylesheets = await page.evaluate(() => Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((link) => new URL(link.href).pathname));
+        // The same preview without the stylesheets the preview adds for its bar.
+        const added = result.values.stylesheets.filter((sheet) => !result.values.liveStylesheets.includes(sheet));
+        await page.evaluate((sheets) => document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+          if (sheets.includes(new URL(link.href).pathname)) link.remove();
+        }), added);
+        const bare = await page.evaluate(layoutOf, {regions: {page: 'body'}, skip: '.bonumark-preview-bar'});
+        result.values.layout[size] = {live, preview, bare};
+        await page.reload();
+        result.values.bar[size] = await page.evaluate(previewBarStyles);
+      }
+      await page.setViewportSize(VIEWPORTS[0][1]);
+      await record('preview', {scope: '.bonumark-preview-bar', fullPage: true});
+      await page.goto(base + args.permalink);
+      await record('preview-live-permalink', {scope: '.bonumark-preview-bar', fullPage: true});
     } else {
       throw Error('Unknown scenario ' + scenario);
     }

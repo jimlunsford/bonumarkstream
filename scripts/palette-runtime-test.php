@@ -12,6 +12,12 @@
  *   database step with and without a connection error, site setup with and
  *   without an error, and the installer's error page.
  *
+ * - the Bonumark Preview bar on an Admin preview of a published post.
+ *
+ * An Admin preview must draw the theme page as its live permalink does: every
+ * element of the site header, the site footer, and the page has the same
+ * computed layout and look, and the preview bar keeps its look.
+ *
  * It also checks that the Visual pane of the editor uses the Admin font, and
  * that the installed-app colors default to black: the
  * installer stores #000000, and the theme-color meta tag, the manifest, and
@@ -208,6 +214,100 @@ bts_section('Editor (K5)', static function () use ($source, $report): void {
     $text = array_unique(array_merge([(string)($fonts['visual'] ?? '')], (array)($fonts['visualText'] ?? [])));
     bts_check($admin !== '' && count((array)($fonts['visualText'] ?? [])) >= 4 && $text === [$admin],
         'The Visual pane and its paragraphs and list items use the Admin font (' . $admin . ' / ' . implode(' | ', $text) . ')');
+});
+
+bts_section('Preview (L24)', static function () use ($source, $report): void {
+    $site = bts_site_start(['source' => $source]);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $body = "\nA paragraph in a previewed post.\n\n## A heading\n\nA second paragraph with **bold** text and [a link](https://example.com/).\n\n- One item\n- Another item\n";
+        $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Preview Post', 'preview-post', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/preview-post.md', NULL, '2026-01-06', NULL, ?, '2026-01-06 09:00:00', '2026-01-06 09:00:00', '2026-01-06 09:00:00')")
+            ->execute([$owner, $body, hash('sha256', $body)]);
+        bms_stream_sort_keys_fill_missing();
+        PHP);
+    $results = palette_browser('preview', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'post' => 'preview-post', 'permalink' => '/stream/preview-post/']);
+    $added = array_values(array_diff((array)($results['values']['stylesheets'] ?? []), (array)($results['values']['liveStylesheets'] ?? [])));
+    bts_check($added === ['/assets/admin-shell.css', '/assets/admin-preview-bar.css'], 'The preview adds only the preview bar\'s stylesheets to the theme page (' . implode(', ', $added) . ')');
+    $layout = (array)($results['values']['layout'] ?? []);
+    /**
+     * Compare two recorded layouts of a region at both sizes, matching each
+     * element by its tag, classes, and place. Returns the elements compared and
+     * the differences, leaving out the listed properties.
+     */
+    $compare = static function (string $from, string $to, string $region, array $ignore = []) use ($layout): array {
+        $differences = [];
+        $matched = 0;
+        foreach (['desktop', 'phone'] as $size) {
+            $before = (array)($layout[$size][$from][$region] ?? []);
+            $after = (array)($layout[$size][$to][$region] ?? []);
+            foreach (array_intersect_key($before, $after) as $key => $styles) {
+                $matched++;
+                $changed = [];
+                foreach ((array)$styles as $property => $value) {
+                    if (!in_array($property, $ignore, true) && ($after[$key][$property] ?? null) !== $value) {
+                        $changed[] = $property . ' ' . $value . ' -> ' . ($after[$key][$property] ?? '(none)');
+                    }
+                }
+                if ($changed !== []) {
+                    $differences[] = $size . ' ' . $key . ': ' . implode(', ', array_slice($changed, 0, 3)) . (count($changed) > 3 ? ' (+' . (count($changed) - 3) . ')' : '');
+                }
+            }
+        }
+        return [$matched, $differences];
+    };
+    $summary = static fn(int $matched, array $differences): string => $matched . ' elements compared'
+        . ($differences === [] ? '' : '; ' . count($differences) . ' differ, such as ' . implode('; ', array_slice($differences, 0, 4)));
+
+    // The stylesheets the preview adds for its bar change nothing else.
+    [$matched, $differences] = $compare('bare', 'preview', 'page');
+    bts_check($matched > 0 && $differences === [], 'The preview bar\'s stylesheets change no element of the theme page (' . $summary($matched, $differences) . ')');
+
+    // The preview draws what it shares with the live permalink as the permalink
+    // does. A preview leaves out the owner's controls and renders the comments
+    // without them, and Midnight Ledger centers the masthead in its 860px
+    // reading canvas only on the context-stream-single body class, which a
+    // preview does not carry, so the masthead's width is not compared.
+    foreach (['header' => ['the site header', ['width', 'grid-template-columns']], 'content' => ['the post', []], 'footer' => ['the site footer', []]] as $region => [$name, $ignore]) {
+        [$matched, $differences] = $compare('live', 'preview', $region, $ignore);
+        bts_check($matched > 0 && $differences === [], 'The preview draws ' . $name . ' as the live permalink does (' . $summary($matched, $differences) . ')');
+    }
+    palette_expect_tokens($results, 'preview', 'The preview bar draws only --admin-* token colors');
+    // The bar as cd6c308 drew it, before the preview stopped loading admin.css.
+    $font = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    $expected = [
+        'bar' => ['display' => 'flex', 'position' => 'sticky', 'top' => '0px', 'z-index' => '9999', 'box-sizing' => 'border-box', 'align-items' => 'center',
+            'justify-content' => 'space-between', 'flex-direction' => 'row', 'row-gap' => '16px', 'column-gap' => '16px',
+            'padding-top' => '11.2px', 'padding-right' => '16px', 'padding-bottom' => '11.2px', 'padding-left' => '16px', 'margin-top' => '0px', 'margin-bottom' => '0px',
+            'background-color' => 'rgb(0, 0, 0)', 'color' => 'rgb(255, 255, 255)', 'border-top-width' => '0px',
+            'border-bottom-width' => '1px', 'border-bottom-style' => 'solid', 'border-bottom-color' => 'rgb(38, 38, 38)',
+            'font-family' => $font, 'font-size' => '14px', 'line-height' => '19.6px', 'font-weight' => '400'],
+        'strong' => ['color' => 'rgb(255, 255, 255)', 'font-weight' => '700', 'font-size' => '14px', 'letter-spacing' => '0.28px', 'font-family' => $font],
+        'label' => ['color' => 'rgb(163, 163, 163)', 'font-size' => '14px', 'font-family' => $font],
+        'link' => ['color' => 'rgb(255, 255, 255)', 'background-color' => 'rgba(0, 0, 0, 0)', 'text-decoration-line' => 'none',
+            'border-top-width' => '1px', 'border-top-style' => 'solid', 'border-top-color' => 'rgb(115, 115, 115)', 'border-top-left-radius' => '999px',
+            'padding-top' => '5.6px', 'padding-right' => '11.2px', 'padding-bottom' => '5.6px', 'padding-left' => '11.2px',
+            'font-size' => '14px', 'font-weight' => '400', 'font-family' => $font, 'display' => 'block'],
+    ];
+    $problems = [];
+    foreach (['desktop', 'phone'] as $size) {
+        $bar = (array)($results['values']['bar'][$size] ?? []);
+        foreach ($expected as $part => $styles) {
+            foreach ($styles as $property => $value) {
+                // At phone width the bar stacks its label over the link.
+                $allowed = match (true) {
+                    $size === 'phone' && $part === 'bar' && $property === 'flex-direction' => ['column'],
+                    // Chrome writes flex-start as flow-start from version 158.
+                    $size === 'phone' && $part === 'bar' && $property === 'align-items' => ['flex-start', 'flow-start'],
+                    default => [$value],
+                };
+                $actual = (string)($bar[$part][$property] ?? '(none)');
+                if (!in_array($actual, $allowed, true)) {
+                    $problems[] = $size . ' ' . $part . ' ' . $property . ' ' . $actual;
+                }
+            }
+        }
+    }
+    bts_check($problems === [], 'The preview bar keeps its look: a sticky black bar with white text, a gray label, and an outlined Back to Editor link' . ($problems === [] ? '' : ' (' . implode('; ', array_slice($problems, 0, 6)) . ')'));
 });
 
 if (!$keepReport) {
