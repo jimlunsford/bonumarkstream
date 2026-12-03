@@ -975,7 +975,9 @@ function bms_render_stream_single(array $page): string
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
         'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
         'theme_script_tags' => bms_public_theme_script_tags(),
-        'body_class' => bms_public_theme_class($previewMode ? 'stream-preview' : 'stream-single'),
+        // A preview keeps the live page's classes; bms_public_theme_class()
+        // adds the preview classes to them.
+        'body_class' => bms_public_theme_class('stream-single'),
         'preview_mode' => $previewMode,
         'header_html' => bms_render_public_header($previewMode ? 'preview' : 'stream-single', null, $previewMode ? null : bms_stream_relative_directory_for_post($page) . '/'),
         'footer_html' => bms_render_public_footer($previewMode ? null : bms_stream_relative_directory_for_post($page) . '/'),

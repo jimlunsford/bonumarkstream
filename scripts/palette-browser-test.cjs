@@ -344,33 +344,51 @@ function previewBarStyles() {
         }});
       }
     } else if (scenario === 'preview') {
-      // A published post's saved preview and its live permalink.
+      // Each target's saved preview and its live page: a published Stream Post
+      // and a published Page.
       await signIn();
-      const regions = {header: '.public-site-header', footer: '.site-footer', content: '.stream-card-content', page: 'body'};
       result.values.layout = {};
+      result.values.bodyClasses = {};
       result.values.bar = {};
-      for (const [size, viewport] of VIEWPORTS) {
-        await page.setViewportSize(viewport);
-        await page.goto(base + args.permalink);
-        const live = await page.evaluate(layoutOf, {regions, skip: ''});
-        result.values.liveStylesheets = await page.evaluate(() => Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((link) => new URL(link.href).pathname));
-        await page.goto(base + '/admin/preview.php?type=published&file=' + args.post + '.md');
-        const preview = await page.evaluate(layoutOf, {regions, skip: '.bonumark-preview-bar'});
-        result.values.stylesheets = await page.evaluate(() => Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((link) => new URL(link.href).pathname));
-        // The same preview without the stylesheets the preview adds for its bar.
-        const added = result.values.stylesheets.filter((sheet) => !result.values.liveStylesheets.includes(sheet));
-        await page.evaluate((sheets) => document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
-          if (sheets.includes(new URL(link.href).pathname)) link.remove();
-        }), added);
-        const bare = await page.evaluate(layoutOf, {regions: {page: 'body'}, skip: '.bonumark-preview-bar'});
-        result.values.layout[size] = {live, preview, bare};
-        await page.reload();
-        result.values.bar[size] = await page.evaluate(previewBarStyles);
+      for (const target of args.targets) {
+        const regions = {header: '.public-site-header', footer: '.site-footer', content: target.content, page: 'body'};
+        // The body classes the server sends, before any script adds its own.
+        const servedClasses = async (url) => {
+          const html = await (await page.request.get(base + url)).text();
+          return ((/<body\b[^>]*\bclass="([^"]*)"/.exec(html) || [])[1] || '').split(/\s+/).filter(Boolean).sort();
+        };
+        result.values.layout[target.name] = {};
+        for (const [size, viewport] of VIEWPORTS) {
+          await page.setViewportSize(viewport);
+          await page.goto(base + target.permalink);
+          const live = await page.evaluate(layoutOf, {regions, skip: ''});
+          const liveStylesheets = await page.evaluate(() => Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((link) => new URL(link.href).pathname));
+          await page.goto(base + target.preview);
+          const preview = await page.evaluate(layoutOf, {regions, skip: '.bonumark-preview-bar'});
+          const stylesheets = await page.evaluate(() => Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((link) => new URL(link.href).pathname));
+          if (target.name === 'post') {
+            result.values.liveStylesheets = liveStylesheets;
+            result.values.stylesheets = stylesheets;
+          }
+          result.values.bodyClasses[target.name] = {live: await servedClasses(target.permalink), preview: await servedClasses(target.preview)};
+          // The same preview without the stylesheets the preview adds for its bar.
+          const added = stylesheets.filter((sheet) => !liveStylesheets.includes(sheet));
+          await page.evaluate((sheets) => document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+            if (sheets.includes(new URL(link.href).pathname)) link.remove();
+          }), added);
+          const bare = await page.evaluate(layoutOf, {regions: {page: 'body'}, skip: '.bonumark-preview-bar'});
+          result.values.layout[target.name][size] = {live, preview, bare};
+          if (target.name === 'post') {
+            await page.reload();
+            result.values.bar[size] = await page.evaluate(previewBarStyles);
+          }
+        }
+        await page.setViewportSize(VIEWPORTS[0][1]);
+        await page.goto(base + target.preview);
+        await record(target.record, {scope: '.bonumark-preview-bar', fullPage: true});
+        await page.goto(base + target.permalink);
+        await record(target.record + '-live', {scan: false, fullPage: true});
       }
-      await page.setViewportSize(VIEWPORTS[0][1]);
-      await record('preview', {scope: '.bonumark-preview-bar', fullPage: true});
-      await page.goto(base + args.permalink);
-      await record('preview-live-permalink', {scan: false, fullPage: true});
     } else if (scenario === 'profile') {
       // The public Profile, signed out: the color --ledger-text-strong resolves
       // to, and the color of each element that uses it, with the background it

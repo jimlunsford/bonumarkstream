@@ -12,11 +12,13 @@
  *   database step with and without a connection error, site setup with and
  *   without an error, and the installer's error page.
  *
- * - the Bonumark Preview bar on an Admin preview of a published post.
+ * - the Bonumark Preview bar on Admin previews of a published post and Page.
  *
- * An Admin preview must draw the theme page as its live permalink does: every
- * element of the site header, the site footer, and the page has the same
- * computed layout and look, and the preview bar keeps its look.
+ * An Admin preview must draw the theme page as its live page does: it keeps
+ * the live page's body classes and adds only the preview classes, every
+ * element of the site header (its width included), the content, and the site
+ * footer has the same computed layout and look, and the preview bar keeps its
+ * look.
  *
  * - the warning notices on a trashed image with unconfirmed metadata, an
  *   unavailable revision and its comparison, and your own account, and an
@@ -250,17 +252,22 @@ bts_section('Preview (L24)', static function () use ($source, $report): void {
         $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Preview Post', 'preview-post', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/preview-post.md', NULL, '2026-01-06', NULL, ?, '2026-01-06 09:00:00', '2026-01-06 09:00:00', '2026-01-06 09:00:00')")
             ->execute([$owner, $body, hash('sha256', $body)]);
         bms_stream_sort_keys_fill_missing();
+        bms_upsert_database_content(['slug' => 'preview-page', 'title' => 'Preview Page', 'description' => '', 'date' => '2026-01-06',
+            'body' => "A paragraph in a previewed Page.\n\n## A heading\n\nA second paragraph with **bold** text and [a link](https://example.com/).\n"], 'pages/published', 'preview-page.md', $owner);
         PHP);
-    $results = palette_browser('preview', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'post' => 'preview-post', 'permalink' => '/stream/preview-post/']);
+    $targets = [
+        ['name' => 'post', 'label' => 'Stream Post', 'permalink' => '/stream/preview-post/', 'preview' => '/admin/preview.php?type=published&file=preview-post.md', 'content' => '.stream-card-content', 'record' => 'preview'],
+        ['name' => 'page', 'label' => 'Page', 'permalink' => '/pages/preview-page/', 'preview' => '/admin/preview.php?type=page-published&file=preview-page.md', 'content' => '.site-page-card', 'record' => 'preview-page'],
+    ];
+    $results = palette_browser('preview', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'targets' => $targets]);
     $added = array_values(array_diff((array)($results['values']['stylesheets'] ?? []), (array)($results['values']['liveStylesheets'] ?? [])));
     bts_check($added === ['/assets/admin-shell.css', '/assets/admin-preview-bar.css'], 'The preview adds only the preview bar\'s stylesheets to the theme page (' . implode(', ', $added) . ')');
-    $layout = (array)($results['values']['layout'] ?? []);
     /**
      * Compare two recorded layouts of a region at both sizes, matching each
      * element by its tag, classes, and place. Returns the elements compared and
-     * the differences, leaving out the listed properties.
+     * the differences.
      */
-    $compare = static function (string $from, string $to, string $region, array $ignore = []) use ($layout): array {
+    $compare = static function (array $layout, string $from, string $to, string $region): array {
         $differences = [];
         $matched = 0;
         foreach (['desktop', 'phone'] as $size) {
@@ -270,7 +277,7 @@ bts_section('Preview (L24)', static function () use ($source, $report): void {
                 $matched++;
                 $changed = [];
                 foreach ((array)$styles as $property => $value) {
-                    if (!in_array($property, $ignore, true) && ($after[$key][$property] ?? null) !== $value) {
+                    if (($after[$key][$property] ?? null) !== $value) {
                         $changed[] = $property . ' ' . $value . ' -> ' . ($after[$key][$property] ?? '(none)');
                     }
                 }
@@ -284,20 +291,32 @@ bts_section('Preview (L24)', static function () use ($source, $report): void {
     $summary = static fn(int $matched, array $differences): string => $matched . ' elements compared'
         . ($differences === [] ? '' : '; ' . count($differences) . ' differ, such as ' . implode('; ', array_slice($differences, 0, 4)));
 
-    // The stylesheets the preview adds for its bar change nothing else.
-    [$matched, $differences] = $compare('bare', 'preview', 'page');
-    bts_check($matched > 0 && $differences === [], 'The preview bar\'s stylesheets change no element of the theme page (' . $summary($matched, $differences) . ')');
+    foreach ($targets as $target) {
+        $layout = (array)($results['values']['layout'][$target['name']] ?? []);
+        // The stylesheets the preview adds for its bar change nothing else.
+        [$matched, $differences] = $compare($layout, 'bare', 'preview', 'page');
+        bts_check($matched > 0 && $differences === [], 'The preview bar\'s stylesheets change no element of the ' . $target['label'] . ' preview (' . $summary($matched, $differences) . ')');
 
-    // The preview draws what it shares with the live permalink as the permalink
-    // does. A preview leaves out the owner's controls and renders the comments
-    // without them, and Midnight Ledger centers the masthead in its 860px
-    // reading canvas only on the context-stream-single body class, which a
-    // preview does not carry, so the masthead's width is not compared.
-    foreach (['header' => ['the site header', ['width', 'grid-template-columns']], 'content' => ['the post', []], 'footer' => ['the site footer', []]] as $region => [$name, $ignore]) {
-        [$matched, $differences] = $compare('live', 'preview', $region, $ignore);
-        bts_check($matched > 0 && $differences === [], 'The preview draws ' . $name . ' as the live permalink does (' . $summary($matched, $differences) . ')');
+        // A preview keeps the live page's body classes and adds the preview's.
+        $classes = (array)($results['values']['bodyClasses'][$target['name']] ?? []);
+        $live = (array)($classes['live'] ?? []);
+        $preview = (array)($classes['preview'] ?? []);
+        $missing = array_values(array_diff($live, $preview));
+        $added = array_values(array_diff($preview, $live));
+        sort($added);
+        bts_check($live !== [] && $missing === [] && $added === ['bonumark-preview-mode', 'is-preview-mode'],
+            'A ' . $target['label'] . ' preview keeps every body class of its live page and adds only the preview classes (missing: ' . (implode(' ', $missing) ?: 'none') . '; added: ' . (implode(' ', $added) ?: 'none') . ')');
+
+        // The preview draws what it shares with the live page as the live
+        // page does, the masthead's width included. A preview leaves out the
+        // owner's controls and renders the comments without them.
+        foreach (['header' => 'the site header', 'content' => 'the content', 'footer' => 'the site footer'] as $region => $name) {
+            [$matched, $differences] = $compare($layout, 'live', 'preview', $region);
+            bts_check($matched > 0 && $differences === [], 'The ' . $target['label'] . ' preview draws ' . $name . ' as its live page does (' . $summary($matched, $differences) . ')');
+        }
     }
     palette_expect_tokens($results, 'preview', 'The preview bar draws only --admin-* token colors');
+    palette_expect_tokens($results, 'preview-page', 'The preview bar of a Page draws only --admin-* token colors');
     // The bar as cd6c308 drew it, before the preview stopped loading admin.css.
     $font = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     $expected = [
