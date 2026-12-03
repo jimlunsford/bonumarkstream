@@ -45,7 +45,7 @@ Bonumark Stream uses two account types: Admin, the sole publisher and site manag
 
 ## Remembered devices
 
-The Remember this device option uses persistent device tokens instead of extending the normal PHP session. Token validators are stored hashed in the database, cookies are HttpOnly and SameSite=Lax, Secure is used on HTTPS, tokens rotate when reused, and remembered devices are revoked on logout, password changes and resets, and Sign out all other devices.
+The Remember this device option uses persistent device tokens instead of extending the normal PHP session. Token validators are stored hashed in the database, cookies are HttpOnly and SameSite=Lax, Secure is used on HTTPS, and tokens rotate when reused. Each remembered device is bound to its browser family and platform, without version numbers, so a browser update keeps it and its cookie does not sign in from another browser or platform. Signing out forgets this browser's device. Changing your own password, resetting your own password in the account editor, and Sign out all other devices forget the account's other devices and keep this browser's. A password reset by email, a reset of another account's password, and a change of an account's status forget all of that account's devices.
 
 ## Locked-down deployment boundary
 
