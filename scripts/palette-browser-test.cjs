@@ -413,6 +413,31 @@ function previewBarStyles() {
         };
       });
       await record('profile', {scan: false, fullPage: true});
+    } else if (scenario === 'notices') {
+      // Admin notices: each page's warning.
+      await signIn();
+      const describe = (selector) => page.locator(selector).first().evaluate((notice) => {
+        const style = getComputedStyle(notice);
+        const title = notice.querySelector('.notice-copy strong');
+        return {
+          classes: notice.className,
+          title: title ? title.textContent.trim() : '',
+          text: notice.textContent.replace(/\s+/g, ' ').trim(),
+          borderLeft: style.borderLeftWidth + ' ' + style.borderLeftStyle + ' ' + style.borderLeftColor,
+          background: style.backgroundColor,
+          padding: style.padding,
+        };
+      });
+      result.values.notices = {};
+      for (const notice of args.notices) {
+        await page.goto(base + notice.url);
+        const selector = notice.selector || '.flash.notice';
+        await page.locator(selector).first().waitFor();
+        result.values.notices[notice.name] = await describe(selector);
+        await record(notice.name, {scope: selector, fullPage: Boolean(notice.fullPage), prepare: async () => {
+          await page.locator(selector).first().evaluate((element) => element.scrollIntoView({block: 'center'}));
+        }});
+      }
     } else {
       throw Error('Unknown scenario ' + scenario);
     }

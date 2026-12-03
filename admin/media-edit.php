@@ -83,7 +83,7 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
 ?>
 <section class="panel media-edit-panel<?= $isTrashed ? ' media-edit-trashed' : '' ?>">
   <?php if ($isTrashed): ?>
-    <div class="notice warning"><p>This media item is in trash. It is hidden from the normal library and composer, but the file remains on disk until permanent deletion.</p></div>
+    <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>This media item is in trash. It is hidden from the normal library and composer, but the file remains on disk until permanent deletion.</p></div></div></div>
   <?php endif; ?>
   <div class="media-edit-layout">
     <div class="media-edit-preview">
@@ -125,7 +125,7 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
           <div><span>Checked</span><strong><?= htmlspecialchars(bms_format_stored_datetime((string)($privacy['checked_at'] ?? '')) ?: 'Not recorded', ENT_QUOTES, 'UTF-8') ?></strong></div>
         </div>
         <?php if (($privacy['status'] ?? '') === 'unconfirmed'): ?>
-          <div class="notice warning media-privacy-notice"><p>Metadata warning: this image may still contain camera, device, date, editing, or location metadata. The public filename was randomized.</p></div>
+          <div class="notice-stack media-privacy-notice"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Metadata warning</strong><p>This image may still contain camera, device, date, editing, or location metadata. The public filename was randomized.</p></div></div></div>
         <?php endif; ?>
       </div>
       <?php if ($isImage): ?>

@@ -6729,7 +6729,7 @@ body.bonumark-admin .media-privacy-card .media-diagnostic-header > .status-pill 
   white-space: normal;
 }
 
-body.bonumark-admin .media-privacy-notice {
+body.bonumark-admin .notice-stack.media-privacy-notice {
   margin: 12px 0 0;
 }
 

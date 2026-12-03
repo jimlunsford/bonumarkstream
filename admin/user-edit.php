@@ -205,9 +205,9 @@ bms_admin_header('Edit Account', [
 <section class="panel danger-zone">
   <h2>Delete account</h2>
   <?php if ($isCurrentUser): ?>
-    <p class="notice warning">You cannot delete your own account while signed in. Create or sign in as another admin first.</p>
+    <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>You cannot delete your own account while signed in. Create or sign in as another admin first.</p></div></div></div>
   <?php elseif (empty($reassignTargets)): ?>
-    <p class="notice warning">Create or activate another admin before deleting this account so owned records have somewhere safe to go.</p>
+    <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>Create or activate another admin before deleting this account so owned records have somewhere safe to go.</p></div></div></div>
   <?php else: ?>
     <p class="meta">Deleting an account removes the login and reassigns posts, comments, media ownership, and moderation records to another active account.</p>
     <form method="post" class="settings-form" data-confirm="Delete this account? This removes the login and reassigns owned records.">

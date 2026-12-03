@@ -18,6 +18,9 @@
  * element of the site header, the site footer, and the page has the same
  * computed layout and look, and the preview bar keeps its look.
  *
+ * - the warning notices on a trashed image with unconfirmed metadata, an
+ *   unavailable revision and its comparison, and your own account.
+ *
  * Midnight Ledger defines --ledger-text-strong, and the Profile headline and
  * featured item titles that use it meet WCAG AA.
  *
@@ -364,6 +367,55 @@ bts_section('Profile (L25)', static function () use ($source, $report): void {
         $colors = array_unique(array_column($elements, 'color'));
         bts_check($elements !== [] && $colors === [$token] && min($ratios) >= 4.5,
             $label . ' uses --ledger-text-strong and meets WCAG AA (' . implode(', ', $colors) . ' on ' . implode(', ', array_unique(array_column($elements, 'background'))) . ', ' . implode(', ', $ratios) . ':1)');
+    }
+});
+
+bts_section('Notices (L33)', static function () use ($source, $report): void {
+    $site = bts_site_start(['source' => $source]);
+    $root = bts_site($site)['root'];
+    @mkdir($root . '/media/2026/01', 0775, true);
+    $png = imagecreatetruecolor(8, 8);
+    imagepng($png, $root . '/media/2026/01/palette-notice.png');
+    $ids = bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $body = "\nA post with an unavailable revision.\n";
+        $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Notice Post', 'notice-post', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/notice-post.md', NULL, '2026-01-07', NULL, ?, '2026-01-07 09:00:00', '2026-01-07 09:00:00', '2026-01-07 09:00:00')")
+            ->execute([$owner, $body, hash('sha256', $body)]);
+        $post = (int)$pdo->lastInsertId();
+        bms_stream_sort_keys_fill_missing();
+        // A revision whose content was neither stored nor kept as a file.
+        $pdo->prepare('INSERT INTO `' . $prefix . "revisions` (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, 'notice-post', 'Notice Post', 'published', 'notice-post.md', 'content/revisions/missing-notice-post.md', NULL, NULL, 'database', NULL, ?, '2026-01-07 08:00:00')")
+            ->execute([$post, $owner]);
+        $revision = (int)$pdo->lastInsertId();
+        // A trashed image whose metadata removal was not confirmed.
+        $pdo->prepare('INSERT INTO `' . $prefix . "media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, image_variants_json, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at, trashed_at, trashed_by) VALUES ('palette-notice.png', 'notice.png', 'media/2026/01/palette-notice.png', 'image/png', 100, 8, 8, '', '', ?, NULL, NULL, 'unconfirmed', '', NOW(), NOW(), NOW(), NOW(), ?)")
+            ->execute([$owner, $owner]);
+        bts_out(['owner' => $owner, 'revision' => $revision, 'media' => (int)$pdo->lastInsertId()]);
+        PHP);
+    $ids = is_array($ids) ? $ids : [];
+    // Each selector also finds the earlier unstyled markup, so a run against
+    // an earlier tree records what it drew.
+    $warnings = [
+        'notice-media-trash' => ['Media in trash (media-edit.php)', '/admin/media-edit.php?id=' . ($ids['media'] ?? 0), '.media-edit-panel > .notice-stack .flash.notice, .media-edit-panel > .notice.warning', 'Warning', 'This media item is in trash.'],
+        'notice-media-metadata' => ['Unconfirmed image metadata (media-edit.php)', '/admin/media-edit.php?id=' . ($ids['media'] ?? 0), '.media-privacy-notice .flash.notice, .notice.warning.media-privacy-notice', 'Metadata warning', 'This image may still contain camera'],
+        'notice-revision' => ['An unavailable revision (revisions.php)', '/admin/revisions.php?slug=notice-post&view=' . ($ids['revision'] ?? 0), '.flash.notice, .notice.warning', 'Warning', 'This revision content is unavailable.'],
+        'notice-compare' => ['A comparison with a missing side (compare-revision.php)', '/admin/compare-revision.php?id=' . ($ids['revision'] ?? 0), '.flash.notice, .notice.warning', 'Warning', 'One side of the comparison is missing.'],
+        'notice-own-account' => ['Deleting your own account (user-edit.php)', '/admin/user-edit.php?id=' . ($ids['owner'] ?? 0), '.danger-zone .flash.notice, .danger-zone .notice.warning', 'Warning', 'You cannot delete your own account while signed in.'],
+    ];
+    $results = palette_browser('notices', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'notices' => array_map(
+        static fn(string $name, array $notice): array => ['name' => $name, 'url' => $notice[1], 'selector' => $notice[2]],
+        array_keys($warnings),
+        $warnings
+    )]);
+    $notices = (array)($results['values']['notices'] ?? []);
+    // The flash notice component: a 3px left border in the status color on
+    // the --admin-surface-2 panel.
+    $styled = static fn(array $notice, string $color): bool => ($notice['borderLeft'] ?? '') === '3px solid ' . $color && ($notice['background'] ?? '') === 'rgb(13, 13, 13)';
+    foreach ($warnings as $name => [$label, , , $title, $text]) {
+        $notice = (array)($notices[$name] ?? []);
+        bts_check(str_contains((string)($notice['classes'] ?? ''), 'flash') && ($notice['title'] ?? '') === $title && str_contains((string)($notice['text'] ?? ''), $text) && $styled($notice, 'rgb(250, 204, 21)'),
+            $label . ' is a styled warning notice titled ' . $title . ' (' . ($notice['title'] ?? '') . '; ' . ($notice['borderLeft'] ?? 'not rendered') . ' on ' . ($notice['background'] ?? '') . ')');
+        palette_expect_tokens($results, $name, $label . ' draws only --admin-* token colors');
     }
 });
 
