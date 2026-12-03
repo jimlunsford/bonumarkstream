@@ -11,13 +11,6 @@
   padding-top: 15vh;
 }
 
-.admin-nav {
-  display: flex;
-  gap: 16px;
-  justify-content: flex-end;
-  margin-bottom: 28px;
-}
-
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -82,20 +75,6 @@ button.danger { background: var(--danger); color: #fff; }
 .flash.success { border-color: var(--success); }
 .flash.error { border-color: var(--danger); }
 
-.preview-actions {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-}
-
-.preview-frame {
-  width: 100%;
-  min-height: 780px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #fff;
-}
-
 img {
   max-width: 100%;
   height: auto;
@@ -125,18 +104,6 @@ img {
   border-top: 1px solid var(--line);
 }
 
-.editor-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 22px;
-  align-items: flex-start;
-  margin-bottom: 18px;
-}
-
-.editor-header h2 {
-  margin: 0 0 6px;
-}
-
 textarea {
   width: 100%;
   min-height: 640px;
@@ -149,34 +116,10 @@ textarea {
   font: 15px/1.6 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
 }
 
-.editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-}
-
-.publish-from-editor {
-  border-top: 1px solid var(--line);
-  margin-top: 22px;
-  padding-top: 20px;
-}
-
 @media (max-width: 720px) {
-  .editor-header {
-    display: block;
-  }
-
   textarea {
     min-height: 520px;
   }
-}
-
-.dashboard-actions-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  margin-top: 18px;
 }
 
 .action-card {
@@ -198,28 +141,9 @@ textarea {
   margin-top: 12px;
 }
 
-@media (max-width: 720px) {
-  .dashboard-actions-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* Editor */
 .editor-panel {
   padding: 28px;
-}
-
-.editor-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 18px;
-}
-
-.editor-header h2 {
-  margin: 0 0 8px;
-  line-height: 1.15;
 }
 
 .editor-form {
@@ -251,25 +175,6 @@ textarea#markdown:focus {
   border-color: var(--accent);
 }
 
-.editor-actions,
-.publish-from-editor {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.editor-actions button,
-.publish-from-editor button {
-  margin-top: 0;
-}
-
-.publish-from-editor {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-}
-
 .admin-footer {
   color: var(--muted);
   margin-top: 26px;
@@ -292,10 +197,6 @@ textarea#markdown:focus {
 }
 
 @media (max-width: 760px) {
-  .editor-header {
-    display: block;
-  }
-
   textarea,
   .editor-form textarea,
   textarea#markdown {
@@ -378,72 +279,6 @@ select:focus {
 
 .admin-user span {
   color: var(--muted);
-}
-
-.nav-form {
-  display: inline;
-  margin: 0;
-}
-
-.nav-form button {
-  appearance: none;
-  background: transparent;
-  border: 0;
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 700;
-  margin: 0;
-  padding: 0;
-}
-
-.nav-form button:hover {
-  color: var(--accent);
-  opacity: 1;
-}
-
-.security-checks {
-  display: grid;
-  gap: 12px;
-  margin-top: 16px;
-}
-
-.security-check {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 14px;
-  background: var(--panel-2);
-}
-
-.security-check strong {
-  display: block;
-  margin-bottom: 6px;
-}
-
-.security-check span {
-  display: inline-block;
-  font-size: .78rem;
-  font-weight: 800;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-}
-
-.security-check p {
-  margin: 0;
-  color: var(--muted);
-}
-
-.security-check.pass {
-  border-color: var(--success);
-}
-
-.security-check.warn {
-  border-color: #d99b28;
-}
-
-.security-check.fail {
-  border-color: var(--danger);
 }
 
 /* Visual editor foundation */
@@ -641,13 +476,6 @@ body.bonumark-admin a {
   flex-direction: column;
 }
 
-
-.admin-topbar-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--admin-muted);
-}
-
 body.bonumark-admin .admin-user {
   font-size: 13px;
 }
@@ -776,13 +604,6 @@ body.bonumark-admin .editor-panel {
   overflow: hidden;
 }
 
-body.bonumark-admin .editor-header {
-  background: #fff;
-  border-bottom: 1px solid var(--admin-border);
-  margin: 0;
-  padding: 20px 24px;
-}
-
 body.bonumark-admin .editor-form {
   margin: 0;
 }
@@ -896,20 +717,6 @@ body.bonumark-admin .editor-form textarea#body_markdown {
   color: #1d2327;
   font-size: 15px;
   padding: 28px 34px;
-}
-
-body.bonumark-admin .editor-actions {
-  background: #f6f7f7;
-  border-top: 1px solid var(--admin-border);
-  margin: 0;
-  padding: 14px 24px;
-}
-
-body.bonumark-admin .publish-from-editor {
-  background: #fff;
-  border-top: 1px solid var(--admin-border);
-  margin: 0;
-  padding: 14px 24px 22px;
 }
 
 .sr-only {
@@ -1161,11 +968,6 @@ body.bonumark-admin .editor-form textarea#body_markdown {
   color: var(--admin-text);
 }
 
-body.bonumark-admin .preview-frame {
-  background: #fff;
-  border-color: var(--admin-border);
-}
-
 body.bonumark-admin .security-check,
 body.bonumark-admin .readonly-field {
   background: var(--admin-surface-2);
@@ -1187,23 +989,6 @@ body.bonumark-admin .admin-footer {
   width: 30px;
 }
 
-.admin-nav-section {
-  border-top: 1px solid rgba(255,255,255,.06);
-}
-
-.admin-nav-section:first-child {
-  border-top: 0;
-}
-
-.admin-nav-heading {
-  color: #777f89;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: .11em;
-  padding: 10px 18px 5px;
-  text-transform: uppercase;
-}
-
 body.bonumark-admin .admin-sidebar-nav a,
 body.bonumark-admin .admin-sidebar-nav .nav-form button {
   border-left: 3px solid transparent;
@@ -1214,20 +999,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form button:hover {
   border-left-color: var(--admin-accent);
 }
 
-
-.dashboard-welcome {
-  align-items: center;
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-}
-
-.dashboard-welcome h2 {
-  font-size: 1.85rem;
-  line-height: 1.15;
-  margin: 0 0 8px;
-}
-
 .dashboard-welcome-actions,
 .content-toolbar,
 .section-header-row,
@@ -1236,10 +1007,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form button:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-}
-
-.dashboard-welcome-actions {
-  justify-content: flex-end;
 }
 
 .section-header-row {
@@ -1284,12 +1051,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form button:hover {
 .stat-card:hover {
   background: var(--admin-surface-2);
   opacity: 1;
-}
-
-.dashboard-grid {
-  display: grid;
-  gap: 18px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
 }
 
 .stacked-actions {
@@ -1436,25 +1197,12 @@ body.bonumark-admin .danger-link:hover {
   margin-top: 0;
 }
 
-.compact-table th,
-.compact-table td {
-  padding: 10px 12px;
-}
-
 body.bonumark-admin .editor-panel {
   background: transparent;
   border: 0;
   box-shadow: none;
   overflow: visible;
   padding: 0;
-}
-
-body.bonumark-admin .editor-header {
-  background: var(--admin-surface);
-  border: 1px solid var(--admin-border);
-  border-radius: 14px;
-  margin: 0 0 18px;
-  padding: 18px 20px;
 }
 
 .editor-layout-form {
@@ -1502,24 +1250,6 @@ body.bonumark-admin .editor-header {
   box-shadow: none;
 }
 
-.permalink-row {
-  align-items: center;
-  color: var(--admin-muted);
-  display: flex;
-  flex-wrap: wrap;
-  font-size: .9rem;
-  gap: 8px;
-  margin: 14px 0 8px;
-}
-
-.permalink-row code {
-  background: var(--admin-surface-2);
-  border: 1px solid var(--admin-border);
-  border-radius: 999px;
-  color: var(--admin-text);
-  padding: 4px 9px;
-}
-
 .editor-slug-input {
   max-width: 520px;
 }
@@ -1529,19 +1259,6 @@ body.bonumark-admin .editor-header {
   font-size: 1rem;
   margin: -2px 0 14px;
   padding-bottom: 10px;
-}
-
-.publish-card .status-line {
-  align-items: center;
-  border-bottom: 1px solid var(--admin-border);
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-}
-
-.publish-card .status-line span {
-  color: var(--admin-muted);
 }
 
 .publish-main-button {
@@ -1574,16 +1291,6 @@ body.bonumark-admin .visual-preview {
   padding: 38px 46px;
 }
 
-.secondary-publish-row {
-  align-items: center;
-  background: var(--admin-surface);
-  border: 1px solid var(--admin-border);
-  border-radius: 14px;
-  gap: 12px;
-  margin-top: 18px;
-  padding: 16px 18px;
-}
-
 @media (max-width: 1080px) {
   .editor-workspace,
   .dashboard-grid {
@@ -1603,10 +1310,6 @@ body.bonumark-admin .visual-preview {
 
   body.bonumark-admin .admin-sidebar-nav {
     display: block;
-  }
-
-  .admin-nav-section {
-    border-top: 1px solid rgba(255,255,255,.06);
   }
 
   .dashboard-welcome,
@@ -1630,23 +1333,6 @@ body.bonumark-admin .visual-preview {
 }
 
 /* Editor and dashboard polish */
-body.bonumark-admin .dashboard-welcome-actions .primary-button,
-body.bonumark-admin .dashboard-welcome-actions .button-link {
-  align-items: center;
-  box-sizing: border-box;
-  display: inline-flex;
-  justify-content: center;
-  line-height: 1.2;
-  margin: 0;
-  min-height: 40px;
-  padding: 9px 14px;
-}
-
-body.bonumark-admin .dashboard-welcome-actions {
-  align-items: center;
-}
-
-
 body.bonumark-admin .permalink-card .permalink-preview-row {
   background: var(--admin-surface-2);
   border: 1px solid var(--admin-border);
@@ -1683,30 +1369,9 @@ body.bonumark-admin .permalink-card .editor-slug-input {
 }
 
 /* Admin identity refinements */
-body.bonumark-admin .admin-sidebar-nav .admin-nav-heading {
-  color: #8f98a3;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  margin: 18px 12px 6px;
-  text-transform: uppercase;
-}
-
 body.bonumark-admin .admin-sidebar-nav .nav-primary {
   margin-bottom: 8px;
 }
-
-body.bonumark-admin .admin-nav-section {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  margin-top: 8px;
-  padding-top: 4px;
-}
-
-
-body.bonumark-admin .admin-sidebar-nav .nav-form {
-  margin: 0;
-}
-
 
 .page-intro-panel h2,
 .dashboard-welcome h2 {
@@ -1737,29 +1402,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form {
 .theme-card p {
   color: var(--muted);
   margin: 0;
-}
-
-.theme-preview {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  height: 130px;
-  margin-bottom: 16px;
-}
-
-.dark-preview {
-  background: linear-gradient(135deg, #08090b 0%, #11151b 55%, #252016 100%);
-}
-
-.light-preview {
-  background: linear-gradient(135deg, #f6f1e7 0%, #e5dfd2 55%, #cfc6b5 100%);
-}
-
-.active-theme {
-  outline: 1px solid rgba(232, 220, 194, 0.45);
-}
-
-.muted-card {
-  opacity: 0.8;
 }
 
 .static-pill,
@@ -1793,30 +1435,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form {
   color: var(--admin-muted, #c6ccd4);
 }
 
-.source-card .source-row,
-.readonly-settings-grid > div {
-  align-items: flex-start;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
-  padding: 9px 0;
-}
-
-.source-card .source-row span,
-.readonly-settings-grid span {
-  color: var(--muted);
-  font-size: 0.86rem;
-}
-
-.source-card .source-row strong,
-.source-card .source-row code,
-.readonly-settings-grid code {
-  max-width: 58%;
-  overflow-wrap: anywhere;
-  text-align: right;
-}
-
 .settings-panel form {
   max-width: 760px;
 }
@@ -1832,12 +1450,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form {
   padding: 11px 12px;
 }
 
-.readonly-settings-grid {
-  display: grid;
-  gap: 10px;
-  margin: 18px 0;
-}
-
 .plain-list {
   color: var(--muted);
   margin: 14px 0 0;
@@ -1847,31 +1459,11 @@ body.bonumark-admin .admin-sidebar-nav .nav-form {
   margin: 8px 0;
 }
 
-.system-checks {
-  margin-top: 18px;
-}
-
 @media (max-width: 1100px) {
   .info-grid,
   .theme-card-grid {
     grid-template-columns: 1fr;
   }
-}
-
-.split-toolbar {
-  align-items: center;
-  display: flex;
-  gap: 14px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.toolbar-actions-left,
-.toolbar-actions-right {
-  align-items: center;
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 
 .content-search-form,
@@ -1907,33 +1499,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form {
   margin-bottom: 0;
 }
 
-.check-column {
-  width: 42px;
-}
-
-.source-pill {
-  background: rgba(232, 220, 194, 0.08);
-  border: 1px solid rgba(232, 220, 194, 0.18);
-  border-radius: 999px;
-  color: #e8dcc2;
-  display: inline-flex;
-  font-size: 0.76rem;
-  font-weight: 800;
-  padding: 4px 8px;
-  white-space: nowrap;
-}
-
-.system-summary-panel {
-  margin-top: 18px;
-}
-
-.system-summary-grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 12px;
-}
-
 .system-summary {
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -1965,37 +1530,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form {
   background: rgba(218, 92, 92, 0.08);
 }
 
-.radio-card-list {
-  display: grid;
-  gap: 12px;
-  margin: 12px 0 18px;
-}
-
-.radio-card {
-  align-items: flex-start;
-  background: #0f1217;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  display: flex;
-  gap: 12px;
-  padding: 14px;
-}
-
-.radio-card input {
-  margin-top: 4px;
-}
-
-.radio-card strong,
-.radio-card code {
-  display: block;
-}
-
-.radio-card code {
-  color: #d8cab0;
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-}
-
 .card-full-content {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   margin-top: 18px;
@@ -2003,10 +1537,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form {
 }
 
 @media (max-width: 900px) {
-  .system-summary-grid {
-    grid-template-columns: 1fr;
-  }
-
   .content-search-form input[type="search"] {
     min-width: 100%;
   }
@@ -2136,36 +1666,6 @@ body.bonumark-admin .content-toolbar {
   flex: 1;
 }
 
-.media-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 18px;
-  margin-top: 18px;
-}
-
-.media-card {
-  background: #111;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  overflow: hidden;
-}
-
-.media-thumb {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  aspect-ratio: 4 / 3;
-  background: #070707;
-  border-bottom: 1px solid var(--line);
-}
-
-.media-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-
 .media-file-badge,
 .media-file-preview {
   display: inline-flex;
@@ -2190,28 +1690,12 @@ body.bonumark-admin .content-toolbar {
   font-size: 1.1rem;
 }
 
-.media-card-body {
-  padding: 14px;
-}
-
-.media-card h3 {
-  margin: 0 0 4px;
-  font-size: 1rem;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
 .media-card label,
 .media-edit-fields label {
   font-size: .82rem;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: .08em;
-}
-
-.media-caption {
-  color: var(--muted);
-  font-size: .92rem;
 }
 
 .row-actions {
@@ -2358,30 +1842,6 @@ body.bonumark-admin .content-toolbar {
   justify-content: space-between;
 }
 
-.header-nav,
-.hero-nav {
-  justify-content: flex-end;
-}
-
-.home-intro {
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 24px;
-  padding: 18px 0 28px;
-}
-
-.home-intro h1 {
-  font-size: clamp(2rem, 6vw, 4rem);
-  letter-spacing: -.045em;
-  line-height: 1;
-  margin: 0 0 12px;
-}
-
-.home-intro p:not(.eyebrow) {
-  color: var(--muted);
-  font-size: 1.1rem;
-  max-width: 720px;
-}
-
 .site-footer {
   border-top: 1px solid var(--line);
   color: var(--muted);
@@ -2392,47 +1852,6 @@ body.bonumark-admin .content-toolbar {
   margin: 0 auto;
   max-width: 920px;
   padding: 24px 22px 48px;
-}
-
-.appearance-overview-grid {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.appearance-card {
-  color: var(--admin-text);
-  display: block;
-  min-height: 170px;
-  text-decoration: none;
-}
-
-.appearance-card h3 {
-  margin: 8px 0;
-}
-
-.appearance-card p {
-  color: var(--admin-muted);
-  margin: 0;
-}
-
-.selectable-theme {
-  cursor: pointer;
-  display: block;
-  position: relative;
-}
-
-.selectable-theme input[type="radio"] {
-  position: absolute;
-  right: 18px;
-  top: 18px;
-}
-
-.checkbox-grid {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 12px 0 18px;
 }
 
 .checkbox-grid label,
@@ -2451,69 +1870,14 @@ body.bonumark-admin .content-toolbar {
   flex: 0 0 auto;
 }
 
-
-body.bonumark-admin .appearance-card:hover,
-body.bonumark-admin .selectable-theme:hover {
-  background: var(--admin-surface-2);
-  opacity: 1;
-}
-
-@media (max-width: 1180px) {
-  .appearance-overview-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 820px) {
   .public-site-header {
     align-items: flex-start;
     flex-direction: column;
   }
-
-  .header-nav,
-  .hero-nav {
-    justify-content: flex-start;
-  }
-
-  .appearance-overview-grid,
-  .checkbox-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* Workflow completion */
-.sort-link {
-  color: var(--admin-text);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.sort-link:hover {
-  color: #fff;
-  text-decoration: underline;
-}
-
-.original-pill {
-  border: 1px solid rgba(143, 152, 163, 0.28);
-  border-radius: 999px;
-  color: #c6ccd4;
-  display: inline-flex;
-  font-size: 0.76rem;
-  font-weight: 800;
-  padding: 4px 8px;
-  white-space: nowrap;
-}
-
-.original-pill.preserved {
-  background: rgba(111, 191, 115, 0.10);
-  border-color: rgba(111, 191, 115, 0.42);
-  color: #a8e3ab;
-}
-
-.original-pill.none {
-  background: rgba(143, 152, 163, 0.10);
-}
-
 .full-width-button {
   justify-content: center;
   margin-top: 12px;
@@ -2639,7 +2003,6 @@ body.bonumark-admin .selectable-theme:hover {
 }
 
 /* Editor and media tools */
-.type-pill, .original-pill { display: inline-flex; align-items: center; border-radius: 999px; padding: .2rem .55rem; font-size: .78rem; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.06); color: #dce5f4; }
 .context-help { margin-top: .75rem; border: 1px solid rgba(255,255,255,.10); border-radius: .75rem; padding: .65rem .75rem; background: rgba(255,255,255,.035); }
 .context-help summary { cursor: pointer; font-weight: 700; color: #f3f6fb; }
 .context-help p { margin: .5rem 0 0; color: #aebbd0; font-size: .92rem; }
@@ -2657,12 +2020,6 @@ body.bonumark-admin .selectable-theme:hover {
 .diff-line { display: block; padding: .05rem .35rem; border-left: 3px solid transparent; }
 .diff-line.added { background: var(--admin-surface-raised, rgba(34,197,94,.08)); border-left-color: var(--admin-success, #22c55e); }
 .diff-line.removed { background: var(--admin-surface-raised, rgba(239,68,68,.08)); border-left-color: var(--admin-danger, #ef4444); }
-.theme-preview .mock-nav, .theme-preview .mock-title, .theme-preview .mock-line { display: block; border-radius: 999px; margin: .6rem; height: .5rem; background: currentColor; opacity: .25; }
-.theme-preview .mock-title { height: 1.2rem; width: 70%; opacity: .45; }
-.theme-preview .mock-line { width: 85%; }
-.theme-preview .mock-line.short { width: 52%; }
-.inline-user-form { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; }
-.inline-user-form select { min-width: 120px; }
 .checkbox-line { display: flex; gap: .5rem; align-items: center; margin-top: 1rem; }
 @media (max-width: 820px) { .media-picker-tools { grid-template-columns: 1fr; } .admin-topbar-actions { order: 3; width: 100%; } }
 
@@ -2681,103 +2038,7 @@ body.bonumark-admin .selectable-theme:hover {
   align-items: center;
 }
 
-/* Admin topbar cleanup */
-body.bonumark-admin .admin-topbar-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Sidebar workflow cleanup */
-body.bonumark-admin .admin-nav-section {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-body.bonumark-admin details.admin-nav-section:first-of-type {
-  border-top: 0;
-}
-
-body.bonumark-admin .admin-nav-section > summary.admin-nav-heading {
-  margin: 0;
-}
-
-
-body.bonumark-admin .admin-nav-section > summary.admin-nav-heading::after {
-  opacity: .72;
-  transform: rotate(0deg);
-  transition: transform .16s ease;
-}
-
-body.bonumark-admin .admin-nav-section[open] > summary.admin-nav-heading::after {
-  transform: rotate(90deg);
-}
-
-body.bonumark-admin .admin-nav-section > summary.admin-nav-heading:hover,
-body.bonumark-admin .admin-nav-section[open] > summary.admin-nav-heading {
-  background: var(--admin-sidebar-hover);
-  color: var(--admin-sidebar-text);
-}
-
-body.bonumark-admin .admin-nav-links {
-  margin-top: 4px;
-}
-
-body.bonumark-admin .admin-sidebar-nav .admin-nav-links a,
-body.bonumark-admin .admin-sidebar-nav .admin-nav-links .nav-form button {
-  margin-left: 0;
-  margin-right: 0;
-  padding-left: 18px;
-}
-
-
-/* Admin navigation refinement */
-body.bonumark-admin .admin-sidebar-nav > .view-site-nav {
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #f5f7fb;
-  font-weight: 800;
-}
-
-body.bonumark-admin .admin-sidebar-nav > .view-site-nav::after {
-  content: "↗";
-  float: right;
-  opacity: .72;
-}
-
-/* Sidebar link cleanup */
-
-
-body.bonumark-admin .admin-sidebar-nav > .view-site-nav {
-  background: transparent;
-  border: 0;
-  border-left: 3px solid transparent;
-  border-radius: 8px;
-  color: var(--admin-sidebar-text);
-  font-weight: 600;
-  padding: 8px 10px;
-}
-
-body.bonumark-admin .admin-sidebar-nav > .view-site-nav:hover {
-  background: var(--admin-sidebar-hover);
-  border-left-color: var(--admin-accent);
-}
-
-body.bonumark-admin .admin-sidebar-nav > .view-site-nav::after {
-  content: none;
-}
-
 /* Stream admin utilities */
-.settings-subsection {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  margin: 18px 0;
-  padding: 16px;
-}
-
-.settings-subsection h3 {
-  margin: 0 0 6px;
-}
-
 .content-type-filter {
   margin-top: -8px;
 }
@@ -2788,18 +2049,6 @@ body.bonumark-admin .admin-sidebar-nav > .view-site-nav::after {
   line-height: 1.45;
   margin: 6px 0 0;
   max-width: 58ch;
-}
-
-.media-indicator {
-  border: 1px solid rgba(255,255,255,.14);
-  border-radius: 999px;
-  color: var(--text);
-  display: inline-flex;
-  font-size: .72rem;
-  font-weight: 700;
-  margin-left: 6px;
-  padding: 2px 7px;
-  white-space: nowrap;
 }
 
 .content-row.content-type-stream .title-column strong a,
@@ -3599,60 +2848,6 @@ body.bonumark-admin .editor-preview-actions {
   justify-content: flex-end;
 }
 
-body.bonumark-admin .preview-summary-panel,
-body.bonumark-admin .preview-frame-panel {
-  overflow: hidden;
-}
-
-body.bonumark-admin .preview-summary-grid {
-  align-items: start;
-  display: grid;
-  gap: 1.2rem;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 420px);
-}
-
-body.bonumark-admin .preview-url-card {
-  background: var(--admin-surface-2);
-  border: 1px solid var(--admin-border);
-  border-radius: 1rem;
-  display: grid;
-  gap: .55rem;
-  padding: 1rem;
-}
-
-body.bonumark-admin .preview-url-card span,
-body.bonumark-admin .preview-frame-toolbar span {
-  color: var(--admin-muted);
-  font-size: .82rem;
-  overflow-wrap: anywhere;
-}
-
-body.bonumark-admin .preview-action-row {
-  align-items: center;
-  border-top: 1px solid var(--admin-border);
-  display: flex;
-  flex-wrap: wrap;
-  gap: .7rem;
-  margin-top: 1.2rem;
-  padding-top: 1rem;
-}
-
-body.bonumark-admin .preview-frame-toolbar {
-  align-items: center;
-  background: var(--admin-surface-2);
-  border: 1px solid var(--admin-border);
-  border-radius: .9rem .9rem 0 0;
-  display: flex;
-  gap: .75rem;
-  justify-content: space-between;
-  padding: .75rem 1rem;
-}
-
-body.bonumark-admin .public-preview-frame {
-  border-radius: 0 0 1rem 1rem;
-  min-height: 820px;
-}
-
 @media (max-width: 900px) {
   body.bonumark-admin .preview-summary-grid,
   body.bonumark-admin .permalink-copy-row {
@@ -4105,14 +3300,6 @@ body.bonumark-admin .admin-user a {
   outline-offset: 3px;
 }
 
-body.bonumark-admin .admin-user .admin-user-name strong {
-  color: var(--admin-text);
-}
-
-body.bonumark-admin .admin-user .admin-user-handle {
-  color: var(--admin-muted);
-}
-
 body.bonumark-admin .admin-user a:hover,
 body.bonumark-admin .admin-user a:focus-visible {
   color: var(--admin-text);
@@ -4179,58 +3366,6 @@ body.bonumark-admin .checkbox-row {
 }
 
 /* Theme Settings Pass*/
-.theme-package-grid {
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-}
-
-.theme-package-card {
-  gap: .85rem;
-}
-
-.theme-card-screenshot,
-.theme-settings-screenshot {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  border-radius: 18px;
-  border: 1px solid rgba(148, 163, 184, .26);
-  background: rgba(15, 23, 42, .8);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
-}
-
-.theme-meta-list {
-  display: grid;
-  gap: .45rem;
-  margin-top: .35rem;
-  font-size: .85rem;
-  color: var(--muted);
-}
-
-.theme-meta-list span {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  border-bottom: 1px solid rgba(148, 163, 184, .12);
-  padding-bottom: .35rem;
-}
-
-.theme-meta-list span:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-
-.theme-support-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .4rem;
-  margin-top: .65rem;
-}
-
-.compact-readonly-grid {
-  margin-top: 1rem;
-}
-
 .form-actions-row {
   display: flex;
   align-items: center;
@@ -4239,40 +3374,7 @@ body.bonumark-admin .checkbox-row {
   margin-top: 1rem;
 }
 
-/* Theme Finalization and Boundary Hardening Pass*/
-.invalid-theme {
-  opacity: .76;
-}
-
-.theme-health-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .4rem;
-  margin-top: .75rem;
-}
-
-.theme-health-list {
-  margin: .75rem 0 0;
-  padding-left: 1.1rem;
-  color: var(--muted);
-  font-size: .85rem;
-}
-
-.theme-health-errors {
-  color: #fca5a5;
-}
-
-.theme-boundary-note {
-  border-left: 3px solid rgba(232, 220, 194, .45);
-  padding-left: 1rem;
-}
-
 /* Theme ZIP installer */
-.theme-install-form input[type="file"] {
-  margin-top: 6px;
-  margin-bottom: 6px;
-}
-
 .checkbox-row {
   align-items: center;
   display: flex;
@@ -4392,88 +3494,9 @@ body.bonumark-admin .admin-sidebar-nav::-webkit-scrollbar-thumb:hover {
   }
 }
 
-/* Mail Delivery Foundation Pass*/
-.two-column-settings {
-  display: grid;
-  gap: 1rem;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.checkbox-label {
-  align-items: center;
-  display: flex;
-  gap: 0.55rem;
-  margin: 0.65rem 0 1rem;
-}
-
-.checkbox-label input[type="checkbox"] {
-  width: auto;
-}
-
-@media (max-width: 760px) {
-  .two-column-settings {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* Public Registration Foundation Pass*/
 .admin-warning-panel {
   border-color: rgba(245, 158, 11, 0.45);
-}
-
-/* Registration Approval and Invite Control Pass*/
-
-/* account controls */
-body.bonumark-admin .settings-fieldset {
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 14px;
-  padding: 1rem;
-  margin: 1rem 0;
-  background: rgba(15, 23, 42, 0.32);
-}
-
-body.bonumark-admin .settings-fieldset legend {
-  padding: 0 0.35rem;
-  color: rgba(226, 232, 240, 0.92);
-  font-weight: 700;
-}
-
-body.bonumark-admin .nav-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.45rem;
-  min-height: 1.45rem;
-  padding: 0 0.35rem;
-  border-radius: 999px;
-  background: rgba(245, 158, 11, 0.18);
-  color: #fbbf24;
-  font-size: 0.76rem;
-  font-weight: 800;
-}
-
-body.bonumark-admin .status-pill.review-pending {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.36);
-  color: #fbbf24;
-}
-
-body.bonumark-admin .status-pill.review-approved {
-  background: rgba(34, 197, 94, 0.14);
-  border-color: rgba(34, 197, 94, 0.34);
-  color: #86efac;
-}
-
-body.bonumark-admin .status-pill.review-rejected {
-  background: rgba(239, 68, 68, 0.14);
-  border-color: rgba(239, 68, 68, 0.34);
-  color: #fca5a5;
-}
-
-body.bonumark-admin .status-pill.review-none {
-  background: rgba(148, 163, 184, 0.1);
-  border-color: rgba(148, 163, 184, 0.22);
-  color: rgba(203, 213, 225, 0.82);
 }
 
 /* Media bulk actions and trash */
@@ -4528,40 +3551,6 @@ body.bonumark-admin .media-bulk-actions {
 body.bonumark-admin .media-bulk-warning {
   color: #f0c06a;
   margin: 0;
-}
-
-body.bonumark-admin .selectable-media-grid .media-card {
-  position: relative;
-}
-
-body.bonumark-admin .media-card-select {
-  align-items: center;
-  background: rgba(0, 0, 0, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  color: var(--text);
-  display: inline-flex;
-  font-size: 0.76rem;
-  font-weight: 800;
-  gap: 6px;
-  left: 10px;
-  padding: 6px 9px;
-  position: absolute;
-  top: 10px;
-  z-index: 2;
-}
-
-body.bonumark-admin .media-card-select input {
-  margin: 0;
-}
-
-body.bonumark-admin .media-card-trashed {
-  border-color: rgba(240, 192, 106, 0.35);
-  opacity: 0.86;
-}
-
-body.bonumark-admin .media-card-trashed .media-thumb {
-  filter: grayscale(0.55);
 }
 
 body.bonumark-admin .media-edit-trashed .media-edit-preview img,
@@ -4765,46 +3754,6 @@ body.bonumark-admin .media-edit-actions .secondary-button:focus {
 }
 
 /* Dashboard overview */
-body.bonumark-admin .dashboard-hero {
-  margin: 0 0 18px;
-}
-
-.dashboard-hero {
-  align-items: center;
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-}
-
-.dashboard-hero h2 {
-  letter-spacing: -.055em;
-  line-height: 1;
-}
-
-.dashboard-hero-copy {
-  max-width: 760px;
-}
-
-.dashboard-hero-actions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: flex-end;
-}
-
-.dashboard-hero-actions .primary-button,
-.dashboard-hero-actions .button-link {
-  align-items: center;
-  box-sizing: border-box;
-  display: inline-flex;
-  justify-content: center;
-  line-height: 1.2;
-  margin: 0;
-  min-height: 40px;
-  padding: 9px 14px;
-}
-
 .dashboard-metric-grid {
   display: grid;
   margin: 18px 0;
@@ -4847,29 +3796,9 @@ body.bonumark-admin .dashboard-hero {
   .dashboard-metric-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-
-  .dashboard-overview-grid,
-  .dashboard-activity-grid,
-  .dashboard-balanced-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .dashboard-overview-grid > .dashboard-card,
-  .dashboard-activity-grid > .dashboard-card {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (max-width: 860px) {
-  .dashboard-hero {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .dashboard-hero-actions {
-    justify-content: flex-start;
-  }
-
   .dashboard-metric-grid,
   .dashboard-status-grid,
   .dashboard-action-grid {
@@ -4993,29 +3922,6 @@ body.bonumark-admin input:autofill {
 
 
 /* Keep the upgrade screen clean by hiding technical details until admins ask for them. */
-body.bonumark-admin .upgrade-upload-panel .upgrade-current-version {
-  align-items: center;
-  background: #0f1217;
-  border: 1px solid var(--admin-border);
-  border-radius: 12px;
-  display: inline-flex;
-  gap: 8px;
-  margin: 6px 0 16px;
-  padding: 9px 12px;
-}
-
-body.bonumark-admin .upgrade-current-version span {
-  color: var(--admin-muted);
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-body.bonumark-admin .upgrade-current-version strong {
-  color: var(--admin-text);
-}
-
 body.bonumark-admin .upgrade-details {
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -5050,11 +3956,6 @@ body.bonumark-admin .upgrade-details p:last-child {
 body.bonumark-admin .upgrade-precheck-details {
   margin-bottom: 16px;
 }
-
-body.bonumark-admin .upgrade-rule-panel p {
-  max-width: 70ch;
-}
-
 
 /* Admin Date-Time Input Style Repair Pass
    Keep browser date/time controls inside the Bonumark admin form system. */
@@ -5112,10 +4013,6 @@ body.bonumark-admin .table-actions {
 
 body.bonumark-admin .row-actions {
   margin-top: 5px;
-}
-
-body.bonumark-admin .table-actions {
-  margin: 0;
 }
 
 body.bonumark-admin .row-actions span,
@@ -5218,12 +4115,6 @@ body.bonumark-admin .comments-list-panel {
   max-width: 100%;
 }
 
-body.bonumark-admin .table-wrap,
-body.bonumark-admin .admin-table-wrap {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
 body.bonumark-admin .admin-table,
 body.bonumark-admin .content-table,
 body.bonumark-admin .compact-table,
@@ -5240,140 +4131,11 @@ body.bonumark-admin .comments-list-panel .admin-table {
   min-width: 100%;
 }
 
-body.bonumark-admin .stream-posts-table {
-  table-layout: fixed;
-}
-
-body.bonumark-admin .stream-posts-table .check-column {
-  width: 58px;
-}
-
-body.bonumark-admin .stream-posts-table th:nth-child(2),
-body.bonumark-admin .stream-posts-table td.title-column {
-  width: auto;
-}
-
-body.bonumark-admin .stream-posts-table th:nth-child(3),
-body.bonumark-admin .stream-posts-table td:nth-child(3) {
-  width: 105px;
-}
-
-body.bonumark-admin .stream-posts-table th:nth-child(4),
-body.bonumark-admin .stream-posts-table td:nth-child(4) {
-  width: 80px;
-}
-
-body.bonumark-admin .stream-posts-table th:nth-child(5),
-body.bonumark-admin .stream-posts-table td:nth-child(5) {
-  width: 112px;
-}
-
-body.bonumark-admin .stream-posts-table th:nth-child(6),
-body.bonumark-admin .stream-posts-table td:nth-child(6) {
-  width: 178px;
-}
-
-body.bonumark-admin .stream-posts-table th,
-body.bonumark-admin .stream-posts-table td {
-  padding-left: 12px;
-  padding-right: 12px;
-  vertical-align: top;
-}
-
-body.bonumark-admin .stream-posts-table th:first-child,
-body.bonumark-admin .stream-posts-table td:first-child {
-  padding-left: 0;
-}
-
-body.bonumark-admin .stream-posts-table th:last-child,
-body.bonumark-admin .stream-posts-table td:last-child {
-  padding-right: 0;
-}
-
-body.bonumark-admin .stream-posts-table .title-column strong,
-body.bonumark-admin .stream-posts-table .title-column .content-preview {
-  overflow-wrap: anywhere;
-}
-
-body.bonumark-admin .stream-posts-table .content-preview {
-  max-width: none;
-}
-
-body.bonumark-admin .stream-posts-table .status-pill,
-body.bonumark-admin .stream-posts-table .source-pill,
-body.bonumark-admin .stream-posts-table td:nth-child(4),
-body.bonumark-admin .stream-posts-table td:nth-child(6) {
-  white-space: nowrap;
-}
-
-body.bonumark-admin .pages-table {
-  table-layout: fixed;
-}
-
-body.bonumark-admin .pages-table th:first-child,
-body.bonumark-admin .pages-table td:first-child {
-  width: 30%;
-}
-
-body.bonumark-admin .pages-table th:nth-child(2),
-body.bonumark-admin .pages-table td:nth-child(2) {
-  width: 110px;
-}
-
-body.bonumark-admin .pages-table th:nth-child(3),
-body.bonumark-admin .pages-table td:nth-child(3) {
-  width: auto;
-}
-
-body.bonumark-admin .pages-table th:nth-child(4),
-body.bonumark-admin .pages-table td:nth-child(4) {
-  width: 180px;
-}
-
-body.bonumark-admin .pages-table th:nth-child(5),
-body.bonumark-admin .pages-table td:nth-child(5) {
-  width: 210px;
-}
-
-body.bonumark-admin .pages-table code,
-body.bonumark-admin .comments-table td {
-  overflow-wrap: anywhere;
-}
-
 @media (min-width: 861px) {
   body.bonumark-admin .admin-content:has(.content-list-panel),
   body.bonumark-admin .admin-content:has(.comments-list-panel),
   body.bonumark-admin .admin-content:has(.media-grid) {
     max-width: none;
-  }
-}
-
-@media (max-width: 720px) {
-  body.bonumark-admin .stream-posts-table,
-  body.bonumark-admin .pages-table,
-  body.bonumark-admin .comments-table {
-    table-layout: auto;
-    min-width: 0;
-  }
-
-  body.bonumark-admin .stream-posts-table .check-column,
-  body.bonumark-admin .stream-posts-table th:nth-child(3),
-  body.bonumark-admin .stream-posts-table td:nth-child(3),
-  body.bonumark-admin .stream-posts-table th:nth-child(4),
-  body.bonumark-admin .stream-posts-table td:nth-child(4),
-  body.bonumark-admin .stream-posts-table th:nth-child(5),
-  body.bonumark-admin .stream-posts-table td:nth-child(5),
-  body.bonumark-admin .stream-posts-table th:nth-child(6),
-  body.bonumark-admin .stream-posts-table td:nth-child(6),
-  body.bonumark-admin .pages-table th,
-  body.bonumark-admin .pages-table td {
-    width: auto;
-  }
-
-  body.bonumark-admin .stream-posts-table th,
-  body.bonumark-admin .stream-posts-table td {
-    padding-left: 0;
-    padding-right: 0;
   }
 }
 
@@ -5479,17 +4241,6 @@ body.bonumark-admin .publish-card .schedule-submit-button {
 
 
 /* Scheduled Tasks and Cron Foundation */
-body.bonumark-admin .settings-panel .checkbox-label {
-  align-items: flex-start;
-  display: flex;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-body.bonumark-admin .settings-panel .checkbox-label input {
-  margin-top: 0.25rem;
-}
-
 body.bonumark-admin .settings-panel .form-actions-row form {
   margin: 0;
 }
@@ -5497,80 +4248,6 @@ body.bonumark-admin .settings-panel .form-actions-row form {
 body.bonumark-admin .settings-panel .copy-field {
   margin: 6px 0 16px;
 }
-
-/* Scheduled Tasks Run History Alignment Hotfix */
-body.bonumark-admin .scheduled-task-history-table {
-  table-layout: fixed;
-  min-width: 720px;
-}
-
-body.bonumark-admin .scheduled-task-history-table col.scheduled-task-history-when {
-  width: 230px;
-}
-
-body.bonumark-admin .scheduled-task-history-table col.scheduled-task-history-source {
-  width: 145px;
-}
-
-body.bonumark-admin .scheduled-task-history-table col.scheduled-task-history-result {
-  width: 110px;
-}
-
-body.bonumark-admin .scheduled-task-history-table col.scheduled-task-history-published {
-  width: 92px;
-}
-
-body.bonumark-admin .scheduled-task-history-table th,
-body.bonumark-admin .scheduled-task-history-table td {
-  padding: 12px;
-  text-align: left;
-  vertical-align: top;
-}
-
-body.bonumark-admin .scheduled-task-history-table th:first-child,
-body.bonumark-admin .scheduled-task-history-table td:first-child {
-  padding-left: 0;
-}
-
-body.bonumark-admin .scheduled-task-history-table th:last-child,
-body.bonumark-admin .scheduled-task-history-table td:last-child {
-  padding-right: 0;
-}
-
-body.bonumark-admin .scheduled-task-history-table th:nth-child(4),
-body.bonumark-admin .scheduled-task-history-table td:nth-child(4) {
-  text-align: center;
-}
-
-body.bonumark-admin .scheduled-task-history-table td:last-child {
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 720px) {
-  body.bonumark-admin .scheduled-task-history-table {
-    min-width: 0;
-  }
-
-  body.bonumark-admin .scheduled-task-history-table td {
-    padding: 7px 0;
-  }
-
-  body.bonumark-admin .scheduled-task-history-table td::before {
-    color: var(--admin-muted);
-    content: attr(data-label);
-    display: block;
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    margin-bottom: 2px;
-    text-transform: uppercase;
-  }
-
-  body.bonumark-admin .scheduled-task-history-table td:nth-child(4) {
-    text-align: left;
-  }
-}
-
 
 /* Privacy-First Analytics */
 .analytics-settings-grid,
@@ -5648,17 +4325,6 @@ body.bonumark-admin .scheduled-task-history-table td:last-child {
 .status-pill.danger {
   border-color: rgba(239, 68, 68, .58);
   color: #fca5a5;
-}
-
-body.bonumark-admin .media-privacy-line {
-  margin: 8px 0 0;
-}
-
-body.bonumark-admin .media-privacy-warning {
-  color: #facc15;
-  font-size: .85rem;
-  line-height: 1.5;
-  margin: 7px 0 0;
 }
 
 body.bonumark-admin .media-privacy-card .media-diagnostic-header > .status-pill {
@@ -5780,14 +4446,6 @@ body.bonumark-admin .local-places-create-backdrop:hover {
 .local-places-create-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .local-places-create-actions button { margin: 0; }
 
-.local-places-table .table-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.local-places-table .table-actions form { margin: 0; }
-.local-places-table .table-actions button { margin: 0; }
-.local-place-fields-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.local-place-coordinate-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 14px 0 20px; }
-.local-place-coordinate-actions button { margin: 0; }
-.local-place-edit-form > .primary-button { margin-top: 0; }
-
 @media (max-width: 760px) {
   .editor-location-card .local-places-controls,
   .local-place-fields-grid { grid-template-columns: 1fr; }
@@ -5852,97 +4510,6 @@ body.bonumark-admin .local-places-directory-list {
   gap: 12px;
 }
 
-body.bonumark-admin .local-place-directory-item {
-  align-items: center;
-  background: rgba(255, 255, 255, .025);
-  border: 1px solid rgba(255, 255, 255, .08);
-  border-radius: 10px;
-  display: grid;
-  gap: 18px;
-  grid-template-columns: minmax(0, 1fr) auto;
-  padding: 16px;
-}
-
-body.bonumark-admin .local-place-directory-item:hover {
-  background: rgba(255, 255, 255, .04);
-  border-color: rgba(255, 255, 255, .14);
-}
-
-body.bonumark-admin .local-place-directory-content {
-  min-width: 0;
-}
-
-body.bonumark-admin .local-place-directory-title-copy {
-  min-width: 0;
-}
-
-body.bonumark-admin .local-place-directory-title-copy h3 {
-  font-size: 1rem;
-  line-height: 1.35;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-body.bonumark-admin .local-place-directory-location {
-  color: var(--admin-muted);
-  margin: 4px 0 0;
-}
-
-body.bonumark-admin .local-place-directory-details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 28px;
-  margin-top: 13px;
-}
-
-body.bonumark-admin .local-place-directory-detail {
-  display: grid;
-  gap: 2px;
-}
-
-body.bonumark-admin .local-place-directory-detail span {
-  color: var(--admin-muted);
-  font-size: .72rem;
-  font-weight: 700;
-  letter-spacing: .05em;
-  text-transform: uppercase;
-}
-
-body.bonumark-admin .local-place-directory-detail strong {
-  font-size: .88rem;
-  font-weight: 600;
-}
-
-body.bonumark-admin .local-place-directory-actions {
-  align-items: center;
-  display: flex;
-  flex: 0 0 auto;
-  gap: 8px;
-}
-
-body.bonumark-admin .local-place-directory-actions form {
-  margin: 0;
-}
-
-body.bonumark-admin .local-place-directory-actions .secondary-button,
-body.bonumark-admin .local-place-directory-actions button {
-  margin: 0;
-  white-space: nowrap;
-}
-
-body.bonumark-admin .local-place-delete-button {
-  background: transparent;
-  border-color: rgba(220, 38, 38, .65);
-  color: #ff8989;
-}
-
-body.bonumark-admin .local-place-delete-button:hover,
-body.bonumark-admin .local-place-delete-button:focus {
-  background: rgba(220, 38, 38, .14);
-  border-color: var(--admin-danger);
-  color: #fff;
-}
-
 body.bonumark-admin .local-places-empty-state {
   margin: 0;
 }
@@ -5951,24 +4518,6 @@ body.bonumark-admin .local-places-empty-state {
   body.bonumark-admin .local-places-directory-header {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  body.bonumark-admin .local-place-directory-item {
-    align-items: stretch;
-    grid-template-columns: 1fr;
-  }
-
-  body.bonumark-admin .local-place-directory-actions {
-    border-top: 1px solid rgba(255, 255, 255, .07);
-    padding-top: 13px;
-  }
-
-  body.bonumark-admin .local-place-directory-actions .secondary-button,
-  body.bonumark-admin .local-place-directory-actions form,
-  body.bonumark-admin .local-place-directory-actions button {
-    flex: 1 1 0;
-    text-align: center;
-    width: 100%;
   }
 }
 
