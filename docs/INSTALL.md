@@ -158,7 +158,7 @@ RemoteIPInternalProxy 10.0.0.0/8
 
 ### HTTPS behind a proxy
 
-When a proxy or load balancer ends HTTPS and passes requests to the web server over plain HTTP, Bonumark still needs to know that the visitor used HTTPS. Only then does it mark the session and remembered-device cookies `Secure`, and accept Likes and mobile sharing from the site's `https://` pages. The installer also records the site's URL with the scheme it sees.
+When a proxy or load balancer ends HTTPS and passes requests to the web server over plain HTTP, Bonumark still needs to know that the visitor used HTTPS. Only then does it mark the session, remembered-device, and like cookies `Secure`, and accept Likes and mobile sharing from the site's `https://` pages. The installer also records the site's URL with the scheme it sees.
 
 Bonumark treats a request as HTTPS when:
 
