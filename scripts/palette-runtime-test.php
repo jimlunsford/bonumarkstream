@@ -19,7 +19,8 @@
  * computed layout and look, and the preview bar keeps its look.
  *
  * - the warning notices on a trashed image with unconfirmed metadata, an
- *   unavailable revision and its comparison, and your own account.
+ *   unavailable revision and its comparison, and your own account, and an
+ *   info notice, which is titled Note.
  *
  * Midnight Ledger defines --ledger-text-strong, and the Profile headline and
  * featured item titles that use it meet WCAG AA.
@@ -370,7 +371,7 @@ bts_section('Profile (L25)', static function () use ($source, $report): void {
     }
 });
 
-bts_section('Notices (L33)', static function () use ($source, $report): void {
+bts_section('Notices (L33, L37)', static function () use ($source, $report): void {
     $site = bts_site_start(['source' => $source]);
     $root = bts_site($site)['root'];
     @mkdir($root . '/media/2026/01', 0775, true);
@@ -417,6 +418,10 @@ bts_section('Notices (L33)', static function () use ($source, $report): void {
             $label . ' is a styled warning notice titled ' . $title . ' (' . ($notice['title'] ?? '') . '; ' . ($notice['borderLeft'] ?? 'not rendered') . ' on ' . ($notice['background'] ?? '') . ')');
         palette_expect_tokens($results, $name, $label . ' draws only --admin-* token colors');
     }
+    $info = (array)($notices['notice-info'] ?? []);
+    bts_check(($info['title'] ?? '') === 'Note' && str_contains((string)($info['text'] ?? ''), 'Nothing changed. Choose a bulk action first.') && $styled($info, 'rgb(255, 255, 255)'),
+        'An info notice is titled Note (' . ($info['title'] ?? 'not rendered') . ')');
+    palette_expect_tokens($results, 'notice-info', 'An info notice draws only --admin-* token colors');
 });
 
 if (!$keepReport) {

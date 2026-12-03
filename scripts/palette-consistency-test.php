@@ -20,7 +20,8 @@
  * 4. Every --admin-* token used in shipped CSS, PHP, and JavaScript is
  *    defined in admin-shell.css.
  *
- * 5. No Admin screen uses the unstyled "notice warning" markup.
+ * 5. No Admin screen uses the unstyled "notice warning" markup, and an info
+ *    notice is titled Note.
  *
  * No database or server is used.
  */
@@ -185,7 +186,8 @@ foreach (bms_palette_shipped_files($root) as $relative) {
 $expect($tokens[1] !== [] && $undefined === [], 'Every --admin-* token used in shipped CSS, PHP, and JavaScript is defined in admin-shell.css' . ($undefined === [] ? '' : ' (' . implode(', ', $undefined) . ')'));
 
 // 5. No Admin screen uses the unstyled "notice warning" markup: each of the
-// six warnings is the flash notice component (L33). The second user-edit.php warning shows only when no
+// six warnings is the flash notice component (L33), and an info notice is
+// titled Note (L37). The second user-edit.php warning shows only when no
 // other active account exists, which cannot happen while an owner is signed
 // in, so its markup is checked here.
 $unstyled = [];
@@ -198,6 +200,8 @@ $expect($unstyled === [], 'No Admin screen uses the unstyled "notice warning" ma
 $userEdit = (string)@file_get_contents($root . '/admin/user-edit.php');
 $expect(str_contains($userEdit, '<div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>Create or activate another admin before deleting this account so owned records have somewhere safe to go.</p></div></div></div>'),
     'The warning about deleting the only other account is a styled warning notice');
+$layout = (string)@file_get_contents($root . '/admin/_layout.php');
+$expect(str_contains($layout, "default => 'Note',") && !str_contains($layout, "'Item'"), 'An info notice is titled Note');
 
 fwrite(STDOUT, "\nPalette consistency test: " . ($checks - $failures) . ' passed, ' . $failures . " failed.\n");
 exit($failures === 0 ? 0 : 1);

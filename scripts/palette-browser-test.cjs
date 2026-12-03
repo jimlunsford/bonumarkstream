@@ -414,7 +414,8 @@ function previewBarStyles() {
       });
       await record('profile', {scan: false, fullPage: true});
     } else if (scenario === 'notices') {
-      // Admin notices: each page's warning.
+      // Admin notices: each page's warning, then an info message after a bulk
+      // action with no action chosen.
       await signIn();
       const describe = (selector) => page.locator(selector).first().evaluate((notice) => {
         const style = getComputedStyle(notice);
@@ -438,6 +439,12 @@ function previewBarStyles() {
           await page.locator(selector).first().evaluate((element) => element.scrollIntoView({block: 'center'}));
         }});
       }
+      await page.goto(base + '/admin/content.php');
+      await page.locator('#content_bulk_action').selectOption('');
+      await Promise.all([page.waitForNavigation(), page.locator('#content_bulk_action').locator('xpath=ancestor::form[1]').locator('button[type=submit]').click()]);
+      await page.locator('.flash.notice.info').waitFor();
+      result.values.notices['notice-info'] = await describe('.flash.notice.info');
+      await record('notice-info', {scope: '.flash.notice.info'});
     } else {
       throw Error('Unknown scenario ' + scenario);
     }
