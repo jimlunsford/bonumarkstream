@@ -732,7 +732,7 @@ body.bonumark-admin .visual-preview h3 {
 
 body.bonumark-admin .visual-editor blockquote,
 body.bonumark-admin .visual-preview blockquote {
-  border-left-color: #d8d2c3;
+  border-left-color: var(--admin-accent-dark);
   color: var(--admin-muted);
 }
 
@@ -740,7 +740,7 @@ body.bonumark-admin .visual-editor pre,
 body.bonumark-admin .visual-preview pre,
 body.bonumark-admin .visual-editor code,
 body.bonumark-admin .visual-preview code {
-  background: #08090b;
+  background: var(--admin-surface);
   border-color: var(--admin-border);
   color: var(--admin-text);
 }
@@ -1401,7 +1401,7 @@ body.bonumark-admin .content-toolbar {
   padding: 14px 18px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #101820;
+  background: var(--admin-surface);
   color: var(--text);
   font-weight: 900;
   letter-spacing: .04em;
@@ -1676,13 +1676,13 @@ body.bonumark-admin .content-toolbar {
 
 .media-picker-item:hover,
 .media-picker-item:focus {
-  border-color: rgba(232, 220, 194, 0.45);
+  border-color: var(--admin-border-strong);
   outline: none;
 }
 
 .media-picker-item img {
   aspect-ratio: 4 / 3;
-  background: #050607;
+  background: var(--admin-surface-3);
   border-radius: 8px;
   object-fit: contain;
   width: 100%;
@@ -1730,7 +1730,7 @@ body.bonumark-admin .content-toolbar {
 .autosave-banner { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; border: 1px solid var(--admin-warning); background: var(--admin-warning-surface); color: var(--admin-text); padding: .75rem; border-radius: .85rem; margin-bottom: .8rem; }
 .autosave-banner[hidden] { display: none; }
 .editor-save-state { color: #aebbd0; font-size: .85rem; margin-bottom: .55rem; }
-.media-picker-tools { display: grid; gap: .65rem; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr); padding: 1rem; border-bottom: 1px solid rgba(255,255,255,.10); }
+.media-picker-tools { display: grid; gap: .65rem; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr); padding: 1rem; border-bottom: 1px solid var(--admin-border); }
 .media-picker-tools input { width: 100%; }
 .media-picker-item[hidden] { display: none; }
 .big-welcome-panel h2 { font-size: clamp(2rem, 5vw, 4rem); margin-bottom: .6rem; }
@@ -1899,8 +1899,8 @@ body.bonumark-admin .media-upload-dropzone {
 }
 
 body.bonumark-admin .media-upload-dropzone.dragging {
-  background: #171b21;
-  border-color: #e8e0cf;
+  background: var(--admin-surface-raised);
+  border-color: var(--admin-accent-dark);
 }
 
 body.bonumark-admin .media-upload-dropzone input[type="file"] {
@@ -1956,7 +1956,7 @@ body.bonumark-admin .media-picker-item {
 body.bonumark-admin .media-picker-thumb {
   align-items: center;
   aspect-ratio: 4 / 3;
-  background: #050607;
+  background: var(--admin-surface-3);
   border-radius: 10px;
   display: flex;
   justify-content: center;
@@ -1990,7 +1990,7 @@ body.bonumark-admin .visual-preview audio {
 
 body.bonumark-admin .visual-editor video,
 body.bonumark-admin .visual-preview video {
-  background: #050607;
+  background: var(--admin-surface-3);
   display: block;
   margin: 1rem 0;
   max-height: 420px;
@@ -2138,7 +2138,7 @@ body.bonumark-admin.editor-focus-active .admin-main {
 }
 
 body.bonumark-admin .dual-editor.is-focus-mode {
-  background: #090b0e;
+  background: var(--admin-bg);
   border-radius: 0;
   bottom: 0;
   box-shadow: none;
@@ -2218,7 +2218,7 @@ body.bonumark-admin .editor-save-state[data-save-state="ready"] {
 }
 
 body.bonumark-admin .editor-save-state[data-save-state="saved"] {
-  color: #86efac;
+  color: var(--admin-accent);
 }
 
 body.bonumark-admin .editor-save-state[data-save-state="dirty"] {
@@ -2226,11 +2226,11 @@ body.bonumark-admin .editor-save-state[data-save-state="dirty"] {
 }
 
 body.bonumark-admin .editor-save-state[data-save-state="saving"] {
-  color: #93c5fd;
+  color: var(--admin-accent);
 }
 
 body.bonumark-admin .editor-save-state[data-save-state="warning"] {
-  color: #fca5a5;
+  color: var(--admin-danger);
 }
 
 body.bonumark-admin .side-card-heading {
@@ -2282,8 +2282,8 @@ body.bonumark-admin .dual-editor.is-focus-mode .side-card-toggle {
 /* Backend Composer Visual Editor Fidelity Pass */
 body.bonumark-admin .visual-editor figure,
 body.bonumark-admin .visual-preview figure {
-  background: #050607;
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: var(--admin-surface-3);
+  border: 1px solid var(--admin-border);
   border-radius: 14px;
   margin: 1.2rem 0;
   padding: 12px;
@@ -2532,10 +2532,10 @@ body.bonumark-admin input.permalink-final-url {
 }
 
 body.bonumark-admin .slug-change-warning {
-  background: rgba(245, 158, 11, .08);
-  border: 1px solid rgba(245, 158, 11, .36);
+  background: var(--admin-warning-surface);
+  border: 1px solid var(--admin-warning);
   border-radius: .85rem;
-  color: #ffe1a7;
+  color: var(--admin-text);
   margin-top: .85rem;
   padding: .85rem;
 }
@@ -2545,13 +2545,13 @@ body.bonumark-admin .slug-change-warning[hidden] {
 }
 
 body.bonumark-admin .slug-change-warning strong {
-  color: #fff3cf;
+  color: var(--admin-text);
   display: block;
   margin-bottom: .35rem;
 }
 
 body.bonumark-admin .slug-change-warning p {
-  color: #f7d899;
+  color: var(--admin-text);
   margin: 0 0 .6rem;
 }
 
@@ -3088,7 +3088,7 @@ body.bonumark-admin .settings-panel pre {
 }
 
 .import-preview-meta span {
-    background: rgba(148, 163, 184, 0.1);
+    background: var(--admin-surface-raised);
     border-radius: 999px;
     padding: 0.18rem 0.5rem;
 }
@@ -3921,7 +3921,7 @@ body.bonumark-admin .settings-panel .copy-field {
 }
 .analytics-report-row {
   align-items: center;
-  border-top: 1px solid rgba(255, 255, 255, .08);
+  border-top: 1px solid var(--admin-border);
   display: flex;
   gap: 1rem;
   justify-content: space-between;
@@ -3961,7 +3961,7 @@ body.bonumark-admin .settings-panel .copy-field {
 
 /* Privacy-safe media upload indicators */
 .status-pill.warning {
-  border-color: rgba(245, 158, 11, .52);
+  border-color: var(--admin-warning);
   color: #facc15;
 }
 
