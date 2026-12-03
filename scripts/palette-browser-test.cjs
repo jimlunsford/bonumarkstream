@@ -415,6 +415,51 @@ function previewBarStyles() {
         await page.goto(base + target.permalink);
         await record(target.record + '-live', {scan: false, fullPage: true});
       }
+    } else if (scenario === 'dropzones') {
+      // The upload drop zone of the media picker in the Stream Post editor and
+      // in the Page editor: its border, the --admin-border-strong value there,
+      // and the color behind the border, composed from the drop zone's own
+      // background and its ancestors'.
+      await signIn();
+      result.values.dropzones = {};
+      for (const target of args.targets) {
+        await page.goto(base + target.url);
+        await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+        await page.locator('[data-open-media-picker]').locator('visible=true').first().click();
+        await page.locator('.media-picker:not([hidden]) .media-upload-dropzone').waitFor();
+        result.values.dropzones[target.name] = await page.locator('.media-picker:not([hidden]) .media-upload-dropzone').evaluate((element) => {
+          const parse = (value) => {
+            const match = /rgba?\(([^)]+)\)/.exec(value || '');
+            if (!match) return null;
+            const parts = match[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+            return {r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1};
+          };
+          const layers = [];
+          for (let node = element; node; node = node.parentElement) {
+            const color = parse(getComputedStyle(node).backgroundColor);
+            if (color && color.a > 0) layers.push(color);
+          }
+          let behind = {r: 255, g: 255, b: 255};
+          for (const layer of layers.reverse()) {
+            behind = {r: layer.r * layer.a + behind.r * (1 - layer.a), g: layer.g * layer.a + behind.g * (1 - layer.a), b: layer.b * layer.a + behind.b * (1 - layer.a)};
+          }
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--admin-border-strong)';
+          element.appendChild(probe);
+          const token = getComputedStyle(probe).color;
+          probe.remove();
+          const style = getComputedStyle(element);
+          return {
+            border: ['top', 'right', 'bottom', 'left'].map((side) => style.getPropertyValue('border-' + side + '-color')),
+            style: style.borderTopStyle,
+            width: style.borderTopWidth,
+            background: 'rgb(' + [behind.r, behind.g, behind.b].map(Math.round).join(', ') + ')',
+            token,
+          };
+        });
+        await record(target.record, {scope: '.media-picker'});
+        await page.keyboard.press('Escape');
+      }
     } else if (scenario === 'profile') {
       // The public Profile, signed out: the color --ledger-text-strong resolves
       // to, and the color of each element that uses it, with the background it

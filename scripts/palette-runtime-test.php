@@ -32,6 +32,9 @@
  *   place dialog in Location, and the autosave recovery banner. Behind the
  *   Add a place dialog is the editor under the --admin-overlay token.
  *
+ * - the media picker in the Stream Post editor and the Page editor, whose
+ *   upload drop zones have a --admin-border-strong border at 3:1 or more.
+ *
  * It also checks that the Visual pane of the editor uses the Admin font, and
  * that the installed-app colors default to black: the
  * installer stores #000000, and the theme-color meta tag, the manifest, and
@@ -290,6 +293,45 @@ bts_section('Editor (K5, L26)', static function () use ($source, $report): void 
         }
     }
     bts_check($problems === [] && $checked > 0, 'Behind the Add a place dialog is the editor under --admin-overlay, with the pointer on the dialog and on the backdrop (' . ($problems === [] ? $checked . ' pixels checked' : implode('; ', $problems)) . ')');
+});
+
+bts_section('Drop zones (L26)', static function () use ($source, $report): void {
+    $site = bts_site_start(['source' => $source]);
+    // A saved Stream Post: new posts start in the composer, not the editor.
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $body = "A post with media to add.\n";
+        $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Drop Zone Post', 'dropzone-post', 'draft', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/drafts/dropzone-post.md', NULL, '2026-01-06', NULL, ?, '2026-01-06 09:00:00', '2026-01-06 09:00:00', NULL)")
+            ->execute([$owner, $body, hash('sha256', $body)]);
+        bms_stream_sort_keys_fill_missing();
+        PHP);
+    $targets = [
+        ['name' => 'post', 'label' => 'the Stream Post editor', 'url' => '/admin/edit.php?type=draft&file=dropzone-post.md', 'record' => 'dropzone-post'],
+        ['name' => 'page', 'label' => 'the Page editor', 'url' => '/admin/page-new.php', 'record' => 'dropzone-page'],
+    ];
+    $results = palette_browser('dropzones', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'targets' => $targets]);
+    /** The WCAG contrast ratio of two rgb() colors. */
+    $contrast = static function (string $first, string $second): float {
+        $luminance = static function (string $color): float {
+            preg_match('/rgba?\(([\d.]+), ([\d.]+), ([\d.]+)/', $color, $parts);
+            $channels = array_map(static function (string $value): float {
+                $value = (float)$value / 255;
+                return $value <= 0.04045 ? $value / 12.92 : (($value + 0.055) / 1.055) ** 2.4;
+            }, array_slice($parts + ['0', '0', '0', '0'], 1, 3));
+            return 0.2126 * $channels[0] + 0.7152 * $channels[1] + 0.0722 * $channels[2];
+        };
+        $values = [$luminance($first), $luminance($second)];
+        return (max($values) + 0.05) / (min($values) + 0.05);
+    };
+    foreach ($targets as $target) {
+        $zone = (array)($results['values']['dropzones'][$target['name']] ?? []);
+        $borders = array_unique((array)($zone['border'] ?? []));
+        $border = count($borders) === 1 ? (string)$borders[0] : '';
+        $ratio = $border !== '' ? $contrast($border, (string)($zone['background'] ?? '')) : 0.0;
+        bts_check($border !== '' && ($zone['style'] ?? '') === 'dashed' && $ratio >= 3.0 && $border === ($zone['token'] ?? null),
+            'The upload drop zone in ' . $target['label'] . ' has a dashed --admin-border-strong border at 3:1 or more against its background (' . ($border ?: implode(' / ', $borders)) . ' on ' . ($zone['background'] ?? '') . ', ' . number_format($ratio, 2) . ':1)');
+        palette_expect_tokens($results, $target['record'], 'The media picker in ' . $target['label'] . ' draws only --admin-* token colors');
+    }
 });
 
 bts_section('Preview (L24)', static function () use ($source, $report): void {
