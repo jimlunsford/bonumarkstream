@@ -891,7 +891,6 @@ body.bonumark-admin .dashboard-metric-card:hover {
     align-items: center;
     background: var(--admin-bg);
     border-bottom: 1px solid var(--admin-border);
-    display: grid;
     gap: 10px;
     grid-template-columns: 44px minmax(0, 1fr) 44px;
     min-height: 60px;
@@ -956,9 +955,7 @@ body.bonumark-admin .dashboard-metric-card:hover {
   body.bonumark-admin .admin-mobile-brand > span:last-child {
     font-size: 0.88rem;
     font-weight: 760;
-    overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   body.bonumark-admin .admin-sidebar {
@@ -998,7 +995,6 @@ body.bonumark-admin .dashboard-metric-card:hover {
   }
 
   body.bonumark-admin .admin-sidebar-close {
-    display: inline-flex;
     flex: 0 0 44px;
     font-size: 1.45rem;
   }
