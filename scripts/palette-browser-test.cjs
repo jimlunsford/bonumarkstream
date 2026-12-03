@@ -1,0 +1,212 @@
+// Opens the screens of a disposable install in Chrome and records the colors
+// they render. Started by scripts/palette-runtime-test.php, which seeds the
+// install and checks the results.
+//
+//   node palette-browser-test.cjs <scenario> <base URL> <report directory> [JSON arguments]
+//
+// For every state a scenario opens, it records each color that a visible
+// element or pseudo-element renders (text, background, borders, outline,
+// shadows, gradients) which is not the value of an --admin-* token at that
+// element, and saves a screenshot at 1440 x 900 and at 390 x 844.
+const {chromium} = require('playwright-core');
+const fs = require('fs');
+const path = require('path');
+
+const [scenario, base, out, rawArguments] = process.argv.slice(2);
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
+  throw Error('A disposable loopback install is required.');
+}
+const args = rawArguments ? JSON.parse(rawArguments) : {};
+fs.mkdirSync(out, {recursive: true});
+const result = {scenario, version: '', states: {}, values: {}, steps: []};
+const step = (label) => { result.steps.push(label); console.log('STEP ' + label); };
+const VIEWPORTS = [['desktop', {width: 1440, height: 900}], ['phone', {width: 390, height: 844}]];
+const SCALE = Number(process.env.BMS_PALETTE_SCREENSHOT_SCALE || 1);
+
+// Runs in the page. Lists every rendered color inside `scope` that no
+// --admin-* token resolves to at that element. Token names come from the
+// page's own stylesheets, and each is resolved where it is used, so a token
+// that the page does not define allows nothing.
+function paletteScan({scope, ignore}) {
+  const names = new Set();
+  const collect = (rules) => {
+    for (const rule of rules) {
+      if (rule.style) {
+        for (let index = 0; index < rule.style.length; index++) {
+          if (rule.style[index].startsWith('--admin-')) names.add(rule.style[index]);
+        }
+      }
+      if (rule.cssRules) collect(rule.cssRules);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try { collect(sheet.cssRules); } catch (error) { /* A sheet from another origin. */ }
+  }
+  const colorPattern = /rgba?\([^)]*\)/g;
+  const normalize = (value) => {
+    const match = /^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)$/.exec(value.trim());
+    if (!match) return value.trim();
+    const alpha = match[4] === undefined ? 1 : Number(match[4]);
+    if (alpha === 0) return 'transparent';
+    return 'rgba(' + [match[1], match[2], match[3]].map((part) => Math.round(Number(part))).join(', ') + ', ' + Math.round(alpha * 1000) / 1000 + ')';
+  };
+  const allowedCache = new Map();
+  const tokenNames = Array.from(names);
+  const voidElements = ['INPUT', 'IMG', 'TEXTAREA', 'SELECT', 'HR', 'IFRAME', 'VIDEO', 'AUDIO', 'CANVAS', 'svg'];
+  // The colors the tokens resolve to at `element`: a color token directly,
+  // and the color inside a shadow token. Custom properties inherit, so a
+  // probe inside the element sees the element's own token values.
+  const allowedAt = (element) => {
+    const host = voidElements.includes(element.tagName) && element.parentElement ? element.parentElement : element;
+    const computed = getComputedStyle(host);
+    const signature = tokenNames.map((name) => computed.getPropertyValue(name)).join('|');
+    if (allowedCache.has(signature)) return allowedCache.get(signature);
+    const allowed = new Set(['transparent']);
+    const holder = document.createElement('span');
+    holder.style.cssText = 'color: rgb(1, 2, 3) !important; display: none !important;';
+    const probe = document.createElement('span');
+    holder.appendChild(probe);
+    host.appendChild(holder);
+    for (const name of tokenNames) {
+      probe.style.color = 'var(' + name + ')';
+      const color = getComputedStyle(probe).color;
+      if (color !== 'rgb(1, 2, 3)') allowed.add(normalize(color));
+      probe.style.color = '';
+      probe.style.boxShadow = 'var(' + name + ')';
+      for (const found of getComputedStyle(probe).boxShadow.match(colorPattern) || []) allowed.add(normalize(found));
+      probe.style.boxShadow = '';
+    }
+    holder.remove();
+    allowedCache.set(signature, allowed);
+    return allowed;
+  };
+  const describe = (element) => {
+    const parts = [];
+    for (let node = element; node && node.nodeType === 1 && parts.length < 4; node = node.parentElement) {
+      let part = node.tagName.toLowerCase();
+      if (node.id) part += '#' + node.id;
+      else if (node.classList.length) part += '.' + Array.from(node.classList).slice(0, 3).join('.');
+      parts.unshift(part);
+      if (node.id) break;
+    }
+    return parts.join(' > ');
+  };
+  const colorsOf = (style) => {
+    const found = [];
+    if (style.display === 'none' || style.visibility === 'hidden') return found;
+    found.push(['color', style.color]);
+    found.push(['background-color', style.backgroundColor]);
+    for (const color of (style.backgroundImage || '').match(colorPattern) || []) found.push(['background-image', color]);
+    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+      if (parseFloat(style['border' + side + 'Width']) > 0 && !['none', 'hidden'].includes(style['border' + side + 'Style'])) {
+        found.push(['border-' + side.toLowerCase() + '-color', style['border' + side + 'Color']]);
+      }
+    }
+    if (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) found.push(['outline-color', style.outlineColor]);
+    for (const color of (style.boxShadow || '').match(colorPattern) || []) found.push(['box-shadow', color]);
+    if (style.textDecorationLine && style.textDecorationLine !== 'none') found.push(['text-decoration-color', style.textDecorationColor]);
+    return found;
+  };
+  const root = document.querySelector(scope);
+  if (!root) return {missing: scope, violations: [], checked: 0};
+  const skip = ignore ? Array.from(document.querySelectorAll(ignore)) : [];
+  const violations = [];
+  let checked = 0;
+  const elements = [root, ...root.querySelectorAll('*')];
+  for (const element of elements) {
+    if (skip.some((ignored) => ignored === element || ignored.contains(element))) continue;
+    if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'BR', 'OPTION'].includes(element.tagName)) continue;
+    if (element.getClientRects().length === 0) continue;
+    const allowed = allowedAt(element);
+    checked++;
+    for (const pseudo of [null, '::before', '::after']) {
+      const style = getComputedStyle(element, pseudo);
+      if (pseudo && (style.content === 'none' || style.content === 'normal')) continue;
+      for (const [property, value] of colorsOf(style)) {
+        const color = normalize(value);
+        if (!allowed.has(color)) violations.push(describe(element) + (pseudo || '') + ' ' + property + ': ' + color);
+      }
+    }
+  }
+  return {violations: Array.from(new Set(violations)), checked};
+}
+
+(async () => {
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
+  result.version = browser.version();
+  try {
+    const context = await browser.newContext({viewport: VIEWPORTS[0][1], deviceScaleFactor: SCALE});
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    const page = await context.newPage();
+    page.on('dialog', (dialog) => dialog.dismiss());
+
+    // Records the colors of one state at both sizes and saves a screenshot of each.
+    const record = async (name, options = {}) => {
+      const scope = options.scope || 'body';
+      const entry = {url: page.url(), sizes: {}};
+      for (const [size, viewport] of VIEWPORTS) {
+        await page.setViewportSize(viewport);
+        if (options.prepare) await options.prepare(size);
+        await page.waitForTimeout(80);
+        const scan = await page.evaluate(paletteScan, {scope, ignore: options.ignore || ''});
+        entry.sizes[size] = scan;
+        await page.screenshot({path: path.join(out, name + '-' + size + '.png'), fullPage: Boolean(options.fullPage)});
+      }
+      await page.setViewportSize(VIEWPORTS[0][1]);
+      result.states[name] = entry;
+      step(name);
+    };
+
+    if (scenario === 'installer') {
+      // A wrong key, the key, the database step with a failed and a working
+      // connection, and the site setup, which installs the site.
+      await page.goto(base + '/install.php');
+      await record('installer-setup-key');
+      await page.locator('#field_setup_key').fill('AAAA-AAAA-AAAA-AAAA-AAAA-AAAA');
+      await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+      await record('installer-setup-key-error');
+      await page.locator('#field_setup_key').fill(args.key);
+      await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+      await record('installer-welcome');
+      await page.goto(base + '/install.php?step=database');
+      const database = async (password) => {
+        await page.locator('#field_db_name').fill(args.db.name);
+        await page.locator('#field_db_user').fill(args.db.user);
+        await page.locator('#field_db_password').fill(password);
+        await page.locator('#field_db_host').fill(args.db.host);
+        await page.locator('#field_table_prefix').fill(args.db.prefix);
+        await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+      };
+      await record('installer-database');
+      await database(args.db.password + '-wrong');
+      await record('installer-database-error');
+      await database(args.db.password);
+      await page.locator('#field_username').waitFor();
+      await record('installer-setup', {fullPage: true});
+      await page.locator('#field_username').fill('owner');
+      await page.locator('#field_display_name').fill('Owner');
+      await page.locator('#field_password').fill(args.password);
+      await page.locator('#field_confirm_password').fill(args.password + '-mismatch');
+      await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+      await record('installer-setup-error');
+      await page.locator('#field_username').fill('owner');
+      await page.locator('#field_display_name').fill('Owner');
+      await page.locator('#field_password').fill(args.password);
+      await page.locator('#field_confirm_password').fill(args.password);
+      await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+      result.values.installedUrl = page.url();
+      step('installed');
+    } else if (scenario === 'installer-error') {
+      // The installer's own error page.
+      const response = await page.goto(base + '/install.php');
+      result.values.status = response ? response.status() : 0;
+      await record('installer-error-page');
+    } else {
+      throw Error('Unknown scenario ' + scenario);
+    }
+    await context.close();
+  } finally {
+    await browser.close();
+    fs.writeFileSync(path.join(out, 'results-' + scenario + '.json'), JSON.stringify(result, null, 2));
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

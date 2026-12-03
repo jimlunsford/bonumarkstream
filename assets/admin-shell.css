@@ -2,9 +2,10 @@
    Six stable primary destinations retain no-JavaScript access. Public themes do not
    load this sheet. Dark remains the current runtime presentation. */
 
-/* Color tokens. The sign-in screen and the Admin preview bar share the tokens
-   only (no shell layout or typography). The preview bar sits on a public theme
-   page, so its tokens are scoped to the bar element itself. */
+/* Color tokens. The sign-in screen, the installer, and the Admin preview bar
+   share the tokens only (no shell layout or typography). The sign-in screen and
+   the installer use the bonumark-admin-login body class. The preview bar sits on
+   a public theme page, so its tokens are scoped to the bar element itself. */
 body.bonumark-admin,
 body.bonumark-admin-login,
 .bonumark-preview-bar {

@@ -190,7 +190,7 @@ textarea {
 .button-link {
   display: inline-block;
   background: var(--accent);
-  color: #090909;
+  color: var(--admin-accent-text, #090909);
   border-radius: 10px;
   padding: 10px 14px;
   font-weight: 800;
