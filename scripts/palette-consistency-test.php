@@ -77,6 +77,7 @@ $allowed = [
     '_bonumark_stream/migrations/0035_pwa_default_colors.php' => 'the migration that replaces the old defaults',
     'scripts/pwa-colors-upgrade-test.php' => 'the test of migration 0035, which stores the old defaults',
     '_bonumark_stream/migrations/README.md' => 'the description of migration 0035',
+    'docs/UPGRADING.md' => 'the owner note for migration 0035, which names the old defaults',
     'scripts/palette-consistency-test.php' => 'this test',
     // The Save button text of the bundled theme's inline editor, not an
     // installed-app color. Theme CSS is Work 58.
