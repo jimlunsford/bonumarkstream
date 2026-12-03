@@ -22,14 +22,14 @@ function bms_pwa_share_target_enabled(): bool
 
 function bms_pwa_theme_color(): string
 {
-    $color = trim((string)bms_setting_or_config('pwa_theme_color', '#111827'));
-    return preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1 ? $color : '#111827';
+    $color = trim((string)bms_setting_or_config('pwa_theme_color', '#000000'));
+    return preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1 ? $color : '#000000';
 }
 
 function bms_pwa_background_color(): string
 {
-    $color = trim((string)bms_setting_or_config('pwa_background_color', '#0f172a'));
-    return preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1 ? $color : '#0f172a';
+    $color = trim((string)bms_setting_or_config('pwa_background_color', '#000000'));
+    return preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1 ? $color : '#000000';
 }
 
 function bms_pwa_app_name(): string
@@ -153,6 +153,16 @@ function bms_pwa_site_icon_version(array $source): string
     return substr(hash('sha256', $path . '|' . $stamp . '|' . $bytes), 0, 16);
 }
 
+/**
+ * The version in a generated icon's address. Browsers keep a generated icon
+ * for a year under its address, so the address changes with the favicon and
+ * with the background color the icon is drawn on.
+ */
+function bms_pwa_generated_icon_version(array $source): string
+{
+    return substr(hash('sha256', bms_pwa_site_icon_version($source) . '|' . strtolower(bms_pwa_background_color())), 0, 16);
+}
+
 function bms_pwa_site_icon_direct_url(array $source): string
 {
     $path = trim(str_replace('\\', '/', (string)($source['path'] ?? '')), '/');
@@ -177,7 +187,7 @@ function bms_pwa_icon_url(int $size): string
     $size = max(1, $size);
     $source = bms_pwa_icon_source();
     if ($source && bms_pwa_can_render_site_icon($source)) {
-        return bms_url_path('pwa-icon.php?size=' . $size . '&v=' . rawurlencode(bms_pwa_site_icon_version($source)));
+        return bms_url_path('pwa-icon.php?size=' . $size . '&v=' . rawurlencode(bms_pwa_generated_icon_version($source)));
     }
 
     // A selected Site Identity favicon must still be the installed-app icon on
@@ -240,7 +250,7 @@ function bms_pwa_icon_background_rgb(): array
 {
     $color = ltrim(bms_pwa_background_color(), '#');
     if (!preg_match('/^[0-9a-fA-F]{6}$/', $color)) {
-        $color = '0f172a';
+        $color = '000000';
     }
     return [
         hexdec(substr($color, 0, 2)),

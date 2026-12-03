@@ -12,6 +12,11 @@
  *   database step with and without a connection error, site setup with and
  *   without an error, and the installer's error page.
  *
+ * It also checks that the installed-app colors default to black: the
+ * installer stores #000000, and the theme-color meta tag, the manifest, and
+ * the icons generated from a Site Identity favicon use it. A new background
+ * color gives the generated icons new addresses.
+ *
  * BMS_PALETTE_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires Chrome and the
  * playwright-core module (NODE_PATH), and BMS_DB_* with
@@ -111,6 +116,14 @@ bts_section('Installer (K3)', static function () use ($source, $report): void {
         palette_expect_tokens($results, $state, $label . ' renders only --admin-* token colors');
     }
     bts_check(preg_match('#/admin(?:/|$)#', (string)($results['values']['installedUrl'] ?? '')) === 1, 'The install completes and opens Admin');
+    // K4: a fresh install stores black installed-app colors.
+    $stored = [];
+    $setting = bts_pdo()->prepare('SELECT setting_value FROM `' . bts_site($site)['prefix'] . 'settings` WHERE setting_key = ?');
+    foreach (['pwa_theme_color', 'pwa_background_color'] as $key) {
+        $setting->execute([$key]);
+        $stored[$key] = (string)$setting->fetchColumn();
+    }
+    bts_check($stored === ['pwa_theme_color' => '#000000', 'pwa_background_color' => '#000000'], 'The installer stores #000000 for the installed-app theme and background colors (' . json_encode($stored) . ')');
 
     // The installer's error page, shown when it cannot write its setup key.
     $broken = bts_site_start(['source' => $source, 'install' => false]);
@@ -118,6 +131,65 @@ bts_section('Installer (K3)', static function () use ($source, $report): void {
     $error = palette_browser('installer-error', $broken, $report);
     bts_check((int)($error['values']['status'] ?? 0) === 503, 'The installer shows its error page when it cannot write the setup key (HTTP ' . (int)($error['values']['status'] ?? 0) . ')');
     palette_expect_tokens($error, 'installer-error-page', 'The installer error page renders only --admin-* token colors');
+});
+
+bts_section('Installed-app colors (K4)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1']]);
+    $root = bts_site($site)['root'];
+    $cookies = [];
+    $meta = static function () use ($site, &$cookies): array {
+        $home = bts_request($site, '/', $cookies);
+        preg_match('/<meta name="theme-color" content="([^"]*)">/', $home['body'], $theme);
+        preg_match('/<link rel="apple-touch-icon" href="([^"]*)">/', $home['body'], $touch);
+        $manifest = json_decode(bts_request($site, '/manifest.php', $cookies)['body'], true);
+        return ['theme' => $theme[1] ?? '', 'touch' => html_entity_decode($touch[1] ?? '', ENT_QUOTES, 'UTF-8'), 'manifest' => is_array($manifest) ? $manifest : []];
+    };
+    /** The color of an icon's top left pixel, as #rrggbb. */
+    $corner = static function (string $url) use ($site, &$cookies): string {
+        $path = substr($url, strlen(bts_site($site)['path']));
+        $icon = bts_request($site, $path, $cookies);
+        $image = $icon['status'] === 200 ? @imagecreatefromstring($icon['body']) : false;
+        if ($image === false) {
+            return 'HTTP ' . $icon['status'];
+        }
+        $rgb = imagecolorsforindex($image, imagecolorat($image, 0, 0));
+        return sprintf('#%02x%02x%02x', $rgb['red'], $rgb['green'], $rgb['blue']);
+    };
+
+    $fresh = $meta();
+    bts_check($fresh['theme'] === '#000000', 'The theme-color meta tag of a fresh install is #000000 (' . $fresh['theme'] . ')');
+    bts_check(($fresh['manifest']['theme_color'] ?? '') === '#000000' && ($fresh['manifest']['background_color'] ?? '') === '#000000',
+        'The manifest of a fresh install has theme_color and background_color #000000 (' . ($fresh['manifest']['theme_color'] ?? '') . ', ' . ($fresh['manifest']['background_color'] ?? '') . ')');
+
+    // A Site Identity favicon with a transparent corner: the generated icon
+    // shows the background color there.
+    $favicon = imagecreatetruecolor(64, 64);
+    imagesavealpha($favicon, true);
+    imagealphablending($favicon, false);
+    imagefill($favicon, 0, 0, imagecolorallocatealpha($favicon, 0, 0, 0, 127));
+    imagefilledrectangle($favicon, 16, 16, 47, 47, imagecolorallocatealpha($favicon, 255, 255, 255, 0));
+    @mkdir($root . '/media/site', 0700, true);
+    imagepng($favicon, $root . '/media/site/palette-icon.png');
+    bts_run($site, <<<'PHP'
+        $pdo->prepare('INSERT INTO `' . $prefix . "settings` (setting_key, setting_value, updated_at) VALUES ('site_favicon_path', 'media/site/palette-icon.png', UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute();
+        PHP);
+    $withIcon = $meta();
+    $icons = array_column((array)($withIcon['manifest']['icons'] ?? []), 'src');
+    $generated = array_values(array_filter($icons, static fn(string $src): bool => str_contains($src, 'pwa-icon.php')));
+    $colors = array_map($corner, array_merge($generated, [$withIcon['touch']]));
+    bts_check(count($generated) === 2 && str_contains($withIcon['touch'], 'pwa-icon.php') && array_unique($colors) === ['#000000'],
+        'The generated 192, 512, and Apple touch icons are drawn on #000000 (' . implode(', ', $colors) . ')');
+
+    // A new background color gives the generated icons new addresses, so a
+    // browser that kept an icon for a year under its address fetches it again.
+    bts_run($site, <<<'PHP'
+        $pdo->prepare('INSERT INTO `' . $prefix . "settings` (setting_key, setting_value, updated_at) VALUES ('pwa_background_color', '#336699', UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute();
+        PHP);
+    $recolored = $meta();
+    $newIcons = array_values(array_filter(array_column((array)($recolored['manifest']['icons'] ?? []), 'src'), static fn(string $src): bool => str_contains($src, 'pwa-icon.php')));
+    $newColors = array_map($corner, array_merge($newIcons, [$recolored['touch']]));
+    bts_check(count($newIcons) === 2 && array_intersect($newIcons, $generated) === [] && $recolored['touch'] !== $withIcon['touch'] && array_unique($newColors) === ['#336699'],
+        'A new background color gives the generated icons new addresses, drawn on it (' . implode(', ', $newColors) . ')');
 });
 
 if (!$keepReport) {

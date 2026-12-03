@@ -1,0 +1,113 @@
+<?php
+/**
+ * Palette consistency (Work 56): a static check of the shipped source.
+ *
+ * 1. The installed-app colors default to black. No shipped file names the
+ *    old blue-gray defaults, #111827 and #0f172a, except migration 0035,
+ *    which replaces them, its test, and the files listed below with the
+ *    reason. The install, the default configuration, the getters and the
+ *    generated icon's fallback, migration 0005 and config.sample.php all
+ *    use #000000, and migration 0035 rewrites only a stored old default.
+ *
+ * No database or server is used.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+error_reporting(E_ALL);
+$root = dirname(__DIR__);
+$failures = 0;
+$checks = 0;
+$expect = static function (bool $condition, string $label) use (&$failures, &$checks): void {
+    $checks++;
+    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
+    if (!$condition) {
+        $failures++;
+    }
+};
+
+/**
+ * Every shipped text file, relative to the root: the repository-only paths
+ * that .gitattributes leaves out of a package, and the files an installed
+ * site keeps, are skipped.
+ *
+ * @return list<string>
+ */
+function bms_palette_shipped_files(string $root): array
+{
+    $skip = ['.git', '.github', 'CLAUDE.md', 'docs/development', '.gitattributes', 'node_modules',
+        '_bonumark_stream/config.php', '_bonumark_stream/installed.lock', '_bonumark_stream/setup-key.php', '_bonumark_stream/data',
+        '_bonumark_stream/tmp', '_bonumark_stream/backups', '_bonumark_stream/import-staging', '_bonumark_stream/content', 'media'];
+    $files = [];
+    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($root, $skip): bool {
+        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1));
+        return !$file->isLink() && !in_array($relative, $skip, true);
+    }));
+    foreach ($iterator as $file) {
+        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1));
+        if (preg_match('/(?:\.(?:php|cjs|js|css|json|md|html|txt|xml|xsl|conf|webmanifest)|\.htaccess|VERSION|LICENSE)$/', $relative) === 1) {
+            $files[] = $relative;
+        }
+    }
+    sort($files);
+    return $files;
+}
+
+// 1. The old installed-app defaults.
+$oldDefaults = '/#(?:111827|0f172a)\b/i';
+$allowed = [
+    '_bonumark_stream/migrations/0035_pwa_default_colors.php' => 'the migration that replaces the old defaults',
+    'scripts/pwa-colors-upgrade-test.php' => 'the test of migration 0035, which stores the old defaults',
+    'scripts/palette-consistency-test.php' => 'this test',
+    // The Save button text of the bundled theme's inline editor, not an
+    // installed-app color. Theme CSS is Work 58.
+    'assets/themes/default/assets/css/theme.css' => 'theme CSS',
+    '_bonumark_stream/themes/default/assets/css/theme.css' => 'theme CSS',
+    'scripts/fixtures/declarative-themes/profile-editorial/assets/css/theme.css' => 'theme CSS',
+    'scripts/fixtures/declarative-themes/profile-split/assets/css/theme.css' => 'theme CSS',
+    // Fallbacks of two --admin-* tokens that no stylesheet defines (L26).
+    'assets/admin.css' => 'undefined token fallbacks',
+];
+$found = [];
+foreach (bms_palette_shipped_files($root) as $relative) {
+    if (isset($allowed[$relative])) {
+        continue;
+    }
+    $lines = file($root . '/' . $relative) ?: [];
+    foreach ($lines as $index => $line) {
+        if (preg_match($oldDefaults, $line) === 1) {
+            $found[] = $relative . ':' . ($index + 1);
+        }
+    }
+}
+$expect($found === [], 'No shipped file names #111827 or #0f172a outside the listed exceptions' . ($found === [] ? '' : ' (' . implode(', ', $found) . ')'));
+
+$sources = [
+    'install.php' => ["'pwa_theme_color' => '#000000'", "'pwa_background_color' => '#000000'"],
+    '_bonumark_stream/app/functions.php' => ["'pwa_theme_color' => '#000000'", "'pwa_background_color' => '#000000'"],
+    '_bonumark_stream/config.sample.php' => ["'pwa_theme_color' => '#000000'", "'pwa_background_color' => '#000000'"],
+    '_bonumark_stream/migrations/0005_pwa_mobile_share.php' => ["('pwa_theme_color', '#000000', NOW())", "('pwa_background_color', '#000000', NOW())"],
+    '_bonumark_stream/app/pwa.php' => ["bms_setting_or_config('pwa_theme_color', '#000000')", "bms_setting_or_config('pwa_background_color', '#000000')", "\$color = '000000';"],
+];
+foreach ($sources as $relative => $needles) {
+    $source = (string)@file_get_contents($root . '/' . $relative);
+    $missing = array_values(array_filter($needles, static fn(string $needle): bool => !str_contains($source, $needle)));
+    $expect($missing === [], $relative . ' uses #000000 for both installed-app colors' . ($missing === [] ? '' : ' (missing ' . implode(', ', $missing) . ')'));
+}
+$pwa = (string)@file_get_contents($root . '/_bonumark_stream/app/pwa.php');
+$expect(preg_match("/return preg_match\\('\\/\\^#\\[0-9a-fA-F\\]\\{6\\}\\$\\/', \\\$color\\) === 1 \\? \\\$color : '#000000';/", $pwa) === 1
+    && substr_count($pwa, ": '#000000';") === 2, 'An invalid stored color falls back to #000000');
+
+$migration = $root . '/_bonumark_stream/migrations/0035_pwa_default_colors.php';
+$steps = is_file($migration) ? require $migration : [];
+$expect(is_array($steps) && count($steps) === 2
+    && str_contains((string)($steps[0] ?? ''), "`setting_key` = 'pwa_theme_color' AND CAST(LOWER(`setting_value`) AS BINARY) = '#111827'")
+    && str_contains((string)($steps[1] ?? ''), "`setting_key` = 'pwa_background_color' AND CAST(LOWER(`setting_value`) AS BINARY) = '#0f172a'"),
+    'Migration 0035 rewrites each color only while it equals its old default, in any letter case');
+
+fwrite(STDOUT, "\nPalette consistency test: " . ($checks - $failures) . ' passed, ' . $failures . " failed.\n");
+exit($failures === 0 ? 0 : 1);
