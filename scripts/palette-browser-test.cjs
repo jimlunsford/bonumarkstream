@@ -191,7 +191,8 @@ function previewBarStyles() {
     const context = await browser.newContext({viewport: VIEWPORTS[0][1], deviceScaleFactor: SCALE});
     await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
     const page = await context.newPage();
-    page.on('dialog', (dialog) => dialog.dismiss());
+    // Leave a page with unsaved changes when asked; dismiss any other dialog.
+    page.on('dialog', (dialog) => (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()));
 
     const signIn = async () => {
       await page.goto(base + '/admin/login.php');
@@ -290,6 +291,58 @@ function previewBarStyles() {
       await mode('preview');
       await record('editor-preview', {scope: '.dual-editor'});
       await mode('visual');
+      if (args.states) {
+        const visible = (selector) => page.locator(selector).locator('visible=true').first();
+        // The media picker, on its Upload Files tab.
+        await visible('[data-open-media-picker]').click();
+        await page.locator('.media-picker:not([hidden])').waitFor();
+        await record('editor-media-picker', {scope: '.media-picker'});
+        await page.keyboard.press('Escape');
+        await page.locator('.media-picker[hidden]').waitFor({state: 'attached'});
+        // The keyboard shortcuts dialog.
+        await visible('[data-shortcuts-toggle]').click();
+        await page.locator('#editor-shortcuts-panel:not([hidden])').waitFor();
+        await record('editor-shortcuts', {scope: '#editor-shortcuts-panel'});
+        await page.keyboard.press('Escape');
+        await page.locator('#editor-shortcuts-panel[hidden]').waitFor({state: 'attached'});
+        // Screen Controls, opened at each size.
+        await record('editor-screen-controls', {
+          scope: '#editor-screen-controls-panel',
+          prepare: async () => {
+            if (await page.locator('#editor-screen-controls-panel[hidden]').count()) {
+              await visible('[data-screen-controls-toggle]').click();
+            }
+            await page.locator('#editor-screen-controls-panel:not([hidden])').waitFor();
+          },
+        });
+        await visible('[data-screen-controls-toggle]').click();
+        // A saved place chosen in Location, then the Add a place dialog. The
+        // Location card starts collapsed.
+        if (await page.locator('.editor-location-card.is-collapsed').count()) {
+          await page.locator('.editor-location-card [data-side-card-toggle]').click();
+        }
+        const select = page.locator('.editor-location-card [data-place-select]');
+        await select.selectOption({index: 1});
+        await page.locator('.editor-location-card .local-places-selected.is-selected').waitFor();
+        await record('editor-place-selected', {scope: '.editor-location-card .local-places-selected', prepare: async () => {
+          await page.locator('.editor-location-card .local-places-selected').evaluate((element) => element.scrollIntoView({block: 'center'}));
+        }});
+        await page.locator('.editor-location-card [data-place-change]').click();
+        await page.locator('.editor-location-card [data-place-create-open]').click();
+        await page.locator('.editor-location-card [data-place-create-modal]:not([hidden])').waitFor();
+        await record('editor-place-dialog', {scope: '.editor-location-card .local-places-create-modal'});
+        await page.locator('.editor-location-card .local-places-create-close').click();
+        // A local browser backup newer than the saved post offers recovery.
+        const key = await page.locator('input[name="autosave_key"]').inputValue();
+        result.values.autosaveKey = key;
+        await page.evaluate((entry) => localStorage.setItem(entry.key, JSON.stringify({title: 'Palette Post', slug: 'palette-post', markdown: 'A recovered paragraph.', savedAt: new Date().toISOString()})), {key});
+        // Choosing a place left unsaved changes, so the editor asks before leaving.
+        await open('/admin/edit.php?type=published&file=' + args.post + '.md');
+        await page.locator('[data-autosave-banner]:not([hidden])').waitFor();
+        await record('editor-autosave-banner', {scope: '[data-autosave-banner]', prepare: async () => {
+          await page.locator('[data-autosave-banner]').evaluate((element) => element.scrollIntoView({block: 'center'}));
+        }});
+      }
     } else if (scenario === 'preview') {
       // A published post's saved preview and its live permalink.
       await signIn();

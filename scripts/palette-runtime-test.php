@@ -21,6 +21,10 @@
  * Midnight Ledger defines --ledger-text-strong, and the Profile headline and
  * featured item titles that use it meet WCAG AA.
  *
+ * - the editor in Visual, Markdown, and Preview mode, the media picker, the
+ *   keyboard shortcuts dialog, Screen Controls, a chosen place and the Add a
+ *   place dialog in Location, and the autosave recovery banner.
+ *
  * It also checks that the Visual pane of the editor uses the Admin font, and
  * that the installed-app colors default to black: the
  * installer stores #000000, and the theme-color meta tag, the manifest, and
@@ -202,7 +206,7 @@ bts_section('Installed-app colors (K4)', static function () use ($source): void 
         'A new background color gives the generated icons new addresses, drawn on it (' . implode(', ', $newColors) . ')');
 });
 
-bts_section('Editor (K5)', static function () use ($source, $report): void {
+bts_section('Editor (K5, L26)', static function () use ($source, $report): void {
     $site = bts_site_start(['source' => $source]);
     bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
@@ -210,13 +214,28 @@ bts_section('Editor (K5)', static function () use ($source, $report): void {
         $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Palette Post', 'palette-post', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/palette-post.md', NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')")
             ->execute([$owner, $body, hash('sha256', $body)]);
         bms_stream_sort_keys_fill_missing();
+        $pdo->exec('INSERT INTO `' . $prefix . "places` (name, category, area_label, locality, region, country, latitude, longitude, default_display_mode, created_at, updated_at) VALUES ('Palette Park', 'park', 'Downtown', 'Phoenix', 'Arizona', 'United States', 33.4484000, -112.0740000, 'exact', NOW(), NOW())");
         PHP);
-    $results = palette_browser('editor', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'post' => 'palette-post']);
+    $results = palette_browser('editor', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'post' => 'palette-post', 'states' => true]);
     $fonts = (array)($results['values']['fonts'] ?? []);
     $admin = (string)($fonts['admin'] ?? '');
     $text = array_unique(array_merge([(string)($fonts['visual'] ?? '')], (array)($fonts['visualText'] ?? [])));
     bts_check($admin !== '' && count((array)($fonts['visualText'] ?? [])) >= 4 && $text === [$admin],
         'The Visual pane and its paragraphs and list items use the Admin font (' . $admin . ' / ' . implode(' | ', $text) . ')');
+    $states = [
+        'editor-visual' => 'The editor in Visual mode',
+        'editor-markdown' => 'The editor in Markdown mode',
+        'editor-preview' => 'The editor in Preview mode',
+        'editor-media-picker' => 'The media picker',
+        'editor-shortcuts' => 'The keyboard shortcuts dialog',
+        'editor-screen-controls' => 'Screen Controls',
+        'editor-place-selected' => 'A chosen place in Location',
+        'editor-place-dialog' => 'The Add a place dialog',
+        'editor-autosave-banner' => 'The autosave recovery banner',
+    ];
+    foreach ($states as $state => $label) {
+        palette_expect_tokens($results, $state, $label . ' draws only --admin-* token colors');
+    }
 });
 
 bts_section('Preview (L24)', static function () use ($source, $report): void {

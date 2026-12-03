@@ -17,6 +17,9 @@
  * 3. Every custom property the bundled theme's stylesheets use is defined
  *    in them, and Midnight Ledger's version advances to 1.9.7.
  *
+ * 4. Every --admin-* token used in shipped CSS, PHP, and JavaScript is
+ *    defined in admin-shell.css.
+ *
  * No database or server is used.
  */
 declare(strict_types=1);
@@ -78,8 +81,6 @@ $allowed = [
     '_bonumark_stream/themes/default/assets/css/theme.css' => 'theme CSS',
     'scripts/fixtures/declarative-themes/profile-editorial/assets/css/theme.css' => 'theme CSS',
     'scripts/fixtures/declarative-themes/profile-split/assets/css/theme.css' => 'theme CSS',
-    // Fallbacks of two --admin-* tokens that no stylesheet defines (L26).
-    'assets/admin.css' => 'undefined token fallbacks',
 ];
 $found = [];
 foreach (bms_palette_shipped_files($root) as $relative) {
@@ -163,6 +164,23 @@ foreach (['assets/themes/default/assets/css/theme.css', '_bonumark_stream/themes
 }
 $manifest = json_decode((string)@file_get_contents($root . '/_bonumark_stream/themes/default/theme.json'), true);
 $expect(is_array($manifest) && ($manifest['version'] ?? '') === '1.9.7', 'Midnight Ledger is version 1.9.7, so browsers fetch its corrected stylesheet');
+
+// 4. Every --admin-* token that shipped CSS, PHP, or JavaScript uses is
+// defined in admin-shell.css (L26: --admin-line, --admin-panel, and
+// --admin-panel-soft were used and defined nowhere).
+$shell = (string)@file_get_contents($root . '/assets/admin-shell.css');
+preg_match_all('/(?<![\w-])(--admin-[\w-]+)\s*:/', $shell, $tokens);
+$undefined = [];
+foreach (bms_palette_shipped_files($root) as $relative) {
+    if (!preg_match('/\.(?:css|php|js)$/', $relative) || str_starts_with($relative, 'scripts/')) {
+        continue;
+    }
+    preg_match_all('/var\(\s*(--admin-[\w-]+)/', (string)@file_get_contents($root . '/' . $relative), $used);
+    foreach (array_diff(array_unique($used[1]), $tokens[1]) as $token) {
+        $undefined[] = $relative . ' ' . $token;
+    }
+}
+$expect($tokens[1] !== [] && $undefined === [], 'Every --admin-* token used in shipped CSS, PHP, and JavaScript is defined in admin-shell.css' . ($undefined === [] ? '' : ' (' . implode(', ', $undefined) . ')'));
 
 fwrite(STDOUT, "\nPalette consistency test: " . ($checks - $failures) . ' passed, ' . $failures . " failed.\n");
 exit($failures === 0 ? 0 : 1);
