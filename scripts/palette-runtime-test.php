@@ -18,6 +18,9 @@
  * element of the site header, the site footer, and the page has the same
  * computed layout and look, and the preview bar keeps its look.
  *
+ * Midnight Ledger defines --ledger-text-strong, and the Profile headline and
+ * featured item titles that use it meet WCAG AA.
+ *
  * It also checks that the Visual pane of the editor uses the Admin font, and
  * that the installed-app colors default to black: the
  * installer stores #000000, and the theme-color meta tag, the manifest, and
@@ -308,6 +311,41 @@ bts_section('Preview (L24)', static function () use ($source, $report): void {
         }
     }
     bts_check($problems === [], 'The preview bar keeps its look: a sticky black bar with white text, a gray label, and an outlined Back to Editor link' . ($problems === [] ? '' : ' (' . implode('; ', array_slice($problems, 0, 6)) . ')'));
+});
+
+bts_section('Profile (L25)', static function () use ($source, $report): void {
+    $site = bts_site_start(['source' => $source]);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $featured = json_encode([['type' => 'external', 'target' => 'https://example.com/', 'title' => 'A featured link', 'description' => '']], JSON_UNESCAPED_SLASHES);
+        $pdo->prepare('INSERT INTO `' . $prefix . "user_profiles` (user_id, headline, about_markdown, location, now_text, cover_image_path, links_json, interests_json, featured_items_json, profile_photos_json, show_post_count, show_comment_count, show_member_since, created_at, updated_at) VALUES (?, 'Writes about palettes and contrast', 'About the owner.', '', '', '', '[]', '[]', ?, '[]', 0, 0, 0, NOW(), NOW()) ON DUPLICATE KEY UPDATE headline = VALUES(headline), about_markdown = VALUES(about_markdown), featured_items_json = VALUES(featured_items_json), updated_at = NOW()")
+            ->execute([$owner, $featured]);
+        PHP);
+    $results = palette_browser('profile', $site, $report, ['profile' => '/profile/owner/']);
+    $profile = (array)($results['values']['profile'] ?? []);
+    $token = (string)($profile['token'] ?? '');
+    bts_check(($profile['defined'] ?? '') !== '' && $token !== '' && $token !== 'rgb(1, 2, 3)', 'Midnight Ledger defines --ledger-text-strong (' . ($profile['defined'] ?? '') . ' = ' . $token . ')');
+    /** WCAG contrast ratio of two rgb() colors. */
+    $contrast = static function (string $first, string $second): float {
+        $luminance = static function (string $color): float {
+            preg_match_all('/[\d.]+/', $color, $parts);
+            $channels = array_map(static function (string $value): float {
+                $value = (float)$value / 255;
+                return $value <= 0.04045 ? $value / 12.92 : (($value + 0.055) / 1.055) ** 2.4;
+            }, array_slice($parts[0], 0, 3));
+            return 0.2126 * ($channels[0] ?? 0) + 0.7152 * ($channels[1] ?? 0) + 0.0722 * ($channels[2] ?? 0);
+        };
+        $light = max($luminance($first), $luminance($second));
+        $dark = min($luminance($first), $luminance($second));
+        return ($light + 0.05) / ($dark + 0.05);
+    };
+    foreach (['headline' => 'The Profile headline', 'featured' => 'A featured item title on the Profile'] as $part => $label) {
+        $elements = (array)($profile[$part] ?? []);
+        $ratios = array_map(static fn(array $element): float => round($contrast((string)$element['color'], (string)$element['background']), 2), $elements);
+        $colors = array_unique(array_column($elements, 'color'));
+        bts_check($elements !== [] && $colors === [$token] && min($ratios) >= 4.5,
+            $label . ' uses --ledger-text-strong and meets WCAG AA (' . implode(', ', $colors) . ' on ' . implode(', ', array_unique(array_column($elements, 'background'))) . ', ' . implode(', ', $ratios) . ':1)');
+    }
 });
 
 if (!$keepReport) {

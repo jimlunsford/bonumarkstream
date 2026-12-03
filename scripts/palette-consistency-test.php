@@ -14,6 +14,9 @@
  *    both is scoped to the Admin body classes or the bar, so neither reaches
  *    the theme page, and admin.css is not loaded.
  *
+ * 3. Every custom property the bundled theme's stylesheets use is defined
+ *    in them, and Midnight Ledger's version advances to 1.9.7.
+ *
  * No database or server is used.
  */
 declare(strict_types=1);
@@ -148,6 +151,18 @@ $preview = (string)@file_get_contents($root . '/_bonumark_stream/app/preview.php
 $admin = (string)@file_get_contents($root . '/assets/admin.css');
 $expect(!str_contains($preview, "assets/admin.css'") && str_contains($preview, "bms_asset_url('assets/admin-shell.css')") && str_contains($preview, "bms_asset_url('assets/admin-preview-bar.css')")
     && !str_contains($admin, '.bonumark-preview-bar'), 'An Admin preview links the preview bar\'s stylesheets, not admin.css, and admin.css holds no preview bar rule');
+
+// 3. Every custom property the bundled theme's stylesheets use is defined in
+// them (L25: --ledger-text-strong was used five times and defined nowhere).
+foreach (['assets/themes/default/assets/css/theme.css', '_bonumark_stream/themes/default/assets/css/theme.css'] as $relative) {
+    $css = (string)@file_get_contents($root . '/' . $relative);
+    preg_match_all('/var\(\s*(--[\w-]+)/', $css, $used);
+    preg_match_all('/(?<![\w-])(--[\w-]+)\s*:/', $css, $defined);
+    $undefined = array_values(array_diff(array_unique($used[1]), $defined[1]));
+    $expect($used[1] !== [] && $undefined === [], $relative . ' defines every custom property it uses' . ($undefined === [] ? '' : ' (undefined: ' . implode(', ', $undefined) . ')'));
+}
+$manifest = json_decode((string)@file_get_contents($root . '/_bonumark_stream/themes/default/theme.json'), true);
+$expect(is_array($manifest) && ($manifest['version'] ?? '') === '1.9.7', 'Midnight Ledger is version 1.9.7, so browsers fetch its corrected stylesheet');
 
 fwrite(STDOUT, "\nPalette consistency test: " . ($checks - $failures) . ' passed, ' . $failures . " failed.\n");
 exit($failures === 0 ? 0 : 1);

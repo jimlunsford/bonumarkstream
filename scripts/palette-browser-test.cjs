@@ -208,8 +208,8 @@ function previewBarStyles() {
         await page.setViewportSize(viewport);
         if (options.prepare) await options.prepare(size);
         await page.waitForTimeout(80);
-        const scan = await page.evaluate(paletteScan, {scope, ignore: options.ignore || ''});
-        entry.sizes[size] = scan;
+        // A public theme page has no Admin palette to check: only its screenshot is kept.
+        entry.sizes[size] = options.scan === false ? null : await page.evaluate(paletteScan, {scope, ignore: options.ignore || ''});
         await page.screenshot({path: path.join(out, name + '-' + size + '.png'), fullPage: Boolean(options.fullPage)});
       }
       await page.setViewportSize(VIEWPORTS[0][1]);
@@ -317,7 +317,49 @@ function previewBarStyles() {
       await page.setViewportSize(VIEWPORTS[0][1]);
       await record('preview', {scope: '.bonumark-preview-bar', fullPage: true});
       await page.goto(base + args.permalink);
-      await record('preview-live-permalink', {scope: '.bonumark-preview-bar', fullPage: true});
+      await record('preview-live-permalink', {scan: false, fullPage: true});
+    } else if (scenario === 'profile') {
+      // The public Profile, signed out: the color --ledger-text-strong resolves
+      // to, and the color of each element that uses it, with the background it
+      // sits on, composed from the element's own and its ancestors' backgrounds.
+      await page.goto(base + args.profile);
+      result.values.profile = await page.evaluate(() => {
+        const parse = (value) => {
+          const match = /rgba?\(([^)]+)\)/.exec(value || '');
+          if (!match) return null;
+          const parts = match[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+          return {r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1};
+        };
+        const backdrop = (element) => {
+          const layers = [];
+          for (let node = element; node; node = node.parentElement) {
+            const color = parse(getComputedStyle(node).backgroundColor);
+            if (color && color.a > 0) layers.push(color);
+          }
+          let base = {r: 255, g: 255, b: 255};
+          for (const layer of layers.reverse()) {
+            base = {r: layer.r * layer.a + base.r * (1 - layer.a), g: layer.g * layer.a + base.g * (1 - layer.a), b: layer.b * layer.a + base.b * (1 - layer.a)};
+          }
+          return 'rgb(' + [base.r, base.g, base.b].map(Math.round).join(', ') + ')';
+        };
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--ledger-text-strong, rgb(1, 2, 3))';
+        document.body.appendChild(probe);
+        const token = getComputedStyle(probe).color;
+        probe.remove();
+        const describe = (selector) => Array.from(document.querySelectorAll(selector)).map((element) => ({
+          color: getComputedStyle(element).color,
+          parent: getComputedStyle(element.parentElement).color,
+          background: backdrop(element),
+        }));
+        return {
+          defined: getComputedStyle(document.body).getPropertyValue('--ledger-text-strong').trim(),
+          token,
+          headline: describe('.profile-headline'),
+          featured: describe('.profile-featured-title'),
+        };
+      });
+      await record('profile', {scan: false, fullPage: true});
     } else {
       throw Error('Unknown scenario ' + scenario);
     }
