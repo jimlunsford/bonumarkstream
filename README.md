@@ -85,7 +85,7 @@ ActivityPub requires a root-level HTTPS site, domain-root WebFinger routing, Ope
 - Canonical Profile URLs plus Open Graph, Twitter, and structured identity metadata
 - Optional Commenter accounts
 - Public comments with moderation and rate limits
-- Public likes with rate limiting. The like cookie, `bms_stream_like_key`, is set only when a visitor likes a post, so the site can show which posts that browser liked. Viewing pages does not set the like cookie, but it does set a session cookie; see [Cookies](#cookies)
+- Public likes with rate limiting. The like cookie, `bms_stream_like_key`, is set only when a visitor likes a post, so the site can show which posts that browser liked. Viewing pages sets no like cookie and, for a visitor who is not signed in, no other cookie; see [Cookies](#cookies)
 - Password reset and verification flows
 - Remember-this-device login persistence
 - Profile portability export to JSON, Markdown, and original local Profile media
@@ -259,7 +259,9 @@ See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 
 ## Cookies
 
-Viewing a page starts a PHP session, for anonymous visitors as well as signed-in ones, and sets a session cookie: `bms_session_root`, or `bms_session_` followed by a hash for a site in a folder. It is HttpOnly and SameSite=Lax, Secure on HTTPS, and ends when the browser closes. The feeds, the sitemap, and `robots.txt` start no session and set no cookie.
+A visitor who is not signed in gets no cookie and no PHP session from viewing pages. A session starts when someone signs in or registers, and sets the session cookie: `bms_session_root`, or `bms_session_` followed by a hash for a site in a folder. It is HttpOnly and SameSite=Lax, Secure on HTTPS, and ends when the browser closes. A browser that has the session cookie, or the remembered-device cookie, keeps its session on every page except the feeds, the sitemap, and `robots.txt`, which never start one. The installer uses a session while a site is being installed.
+
+The sign-in, registration, and password recovery forms, and Admin sign-in, need no session: each carries a token signed with the site's `security_salt`, accepted for two hours, on that form only, and not from a page on another site. Signed-in visitors' forms use their session's token.
 
 Two other cookies are set only by a visitor's own action: the like cookie, `bms_stream_like_key`, when they like a post, and `bms_remember` when they sign in with **Remember this device**.
 

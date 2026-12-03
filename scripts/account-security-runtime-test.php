@@ -125,9 +125,11 @@ function bms_acct_request(string $path, array &$cookies, ?array $form = null, st
     return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location];
 }
 
-function bms_acct_token(string $html): string
+/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
+function bms_acct_token(string $html, string $action = ''): string
 {
-    if (!preg_match('/name="csrf_token"\s+value="([^"]+)"/', $html, $match)) {
+    $pattern = $action === '' ? '/name="csrf_token"\s+value="([^"]+)"/' : '/name="csrf_token"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
+    if (!preg_match($pattern, $html, $match)) {
         throw new RuntimeException('Missing CSRF token in rendered form.');
     }
     return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
@@ -525,7 +527,7 @@ try {
             $visitor = [];
             $page = bms_acct_request('/account.php', $visitor, null, '127.0.0.10');
             $before = bms_acct_mail_files();
-            bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body']), 'action' => 'register', 'company_url' => '', 'username' => $username, 'display_name' => ucfirst($username), 'email' => $username . '@example.test', 'password' => 'Reader-Passphrase-48', 'confirm_password' => 'Reader-Passphrase-48'], '127.0.0.10');
+            bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body'], 'register'), 'action' => 'register', 'company_url' => '', 'username' => $username, 'display_name' => ucfirst($username), 'email' => $username . '@example.test', 'password' => 'Reader-Passphrase-48', 'confirm_password' => 'Reader-Passphrase-48'], '127.0.0.10');
             return bms_acct_mail_link(bms_acct_new_mail($before), 'verify');
         };
 
@@ -596,7 +598,7 @@ try {
         // Registration with an address that is already in use.
         $visitor = [];
         $page = bms_acct_request('/account.php', $visitor, null, '127.0.0.13');
-        bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body']), 'action' => 'register', 'company_url' => '', 'username' => 'copycat', 'display_name' => 'Copycat', 'email' => 'Owner@Example.test', 'password' => 'Copycat-Passphrase-49', 'confirm_password' => 'Copycat-Passphrase-49'], '127.0.0.13');
+        bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body'], 'register'), 'action' => 'register', 'company_url' => '', 'username' => 'copycat', 'display_name' => 'Copycat', 'email' => 'Owner@Example.test', 'password' => 'Copycat-Passphrase-49', 'confirm_password' => 'Copycat-Passphrase-49'], '127.0.0.13');
         bms_acct_expect(bms_acct_user('copycat') === [], 'Registration refuses an address another account uses');
 
         // Admin edits.
@@ -797,8 +799,8 @@ try {
         $visitor = [];
         $page = bms_acct_request('/account.php', $visitor, null, '127.0.0.72');
         bms_acct_expect(str_contains($page['body'], 'name="action" value="resend_verification"'), 'The sign-in page offers the verification resend form');
-        $pending = bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body']), 'action' => 'resend_verification', 'username_or_email' => 'pendingnew'], '127.0.0.72');
-        $unknown = bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body']), 'action' => 'resend_verification', 'username_or_email' => 'nobody-here'], '127.0.0.73');
+        $pending = bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body'], 'resend_verification'), 'action' => 'resend_verification', 'username_or_email' => 'pendingnew'], '127.0.0.72');
+        $unknown = bms_acct_request('/account.php', $visitor, ['csrf_token' => bms_acct_token($page['body'], 'resend_verification'), 'action' => 'resend_verification', 'username_or_email' => 'nobody-here'], '127.0.0.73');
         $sent = bms_acct_new_mail($before);
         bms_acct_expect($notice($pending['body']) !== '' && $notice($pending['body']) === $notice($unknown['body']), 'The resend form answers the same for a pending and an unknown username');
         bms_acct_expect(count($sent) === 1 && str_contains(bms_acct_mail_text($sent[0]), 'pendingnew@example.test') && bms_acct_mail_link($sent, 'verify') !== '', 'The pending account receives a fresh verification link');

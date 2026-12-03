@@ -101,9 +101,11 @@ function bms_security_runtime_request(string $base, string $path, array &$cookie
     return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location];
 }
 
-function bms_security_runtime_token(string $html): string
+/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
+function bms_security_runtime_token(string $html, string $action = ''): string
 {
-    if (!preg_match('/name="csrf_token"\s+value="([^"]+)"/', $html, $match)) {
+    $pattern = $action === '' ? '/name="csrf_token"\s+value="([^"]+)"/' : '/name="csrf_token"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
+    if (!preg_match($pattern, $html, $match)) {
         throw new RuntimeException('Missing CSRF token in rendered form.');
     }
     return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
@@ -401,7 +403,7 @@ try {
     $visitor = [];
     $accountPage = bms_security_runtime_request($base, '/index.php?__bonumark_route=account', $visitor);
     $before = glob($temporary . '/mail/config-*.eml') ?: [];
-    bms_security_runtime_request($base, '/index.php?__bonumark_route=account', $visitor, ['csrf_token' => bms_security_runtime_token($accountPage['body']), 'action' => 'register', 'company_url' => '', 'username' => 'newreader', 'display_name' => 'New Reader', 'email' => 'reader@example.test', 'password' => 'Correct-Horse-Battery-57!', 'confirm_password' => 'Correct-Horse-Battery-57!']);
+    bms_security_runtime_request($base, '/index.php?__bonumark_route=account', $visitor, ['csrf_token' => bms_security_runtime_token($accountPage['body'], 'register'), 'action' => 'register', 'company_url' => '', 'username' => 'newreader', 'display_name' => 'New Reader', 'email' => 'reader@example.test', 'password' => 'Correct-Horse-Battery-57!', 'confirm_password' => 'Correct-Horse-Battery-57!']);
     $newMessages = array_values(array_diff(glob($temporary . '/mail/config-*.eml') ?: [], $before));
     $verification = $newMessages ? bms_security_runtime_capture($newMessages[0]) : '';
     $verificationBody = stripos($verification, 'Content-Transfer-Encoding: quoted-printable') !== false ? quoted_printable_decode($verification) : $verification;
@@ -415,7 +417,7 @@ try {
     $unsafeVisitor = [];
     $accountPage = bms_security_runtime_request($base, '/index.php?__bonumark_route=account', $unsafeVisitor);
     $before = glob($temporary . '/mail/*.argv') ?: [];
-    bms_security_runtime_request($base, '/index.php?__bonumark_route=account', $unsafeVisitor, ['csrf_token' => bms_security_runtime_token($accountPage['body']), 'action' => 'register', 'company_url' => '', 'username' => 'optionreader', 'display_name' => 'Option Reader', 'email' => '-oQ/tmp/x@example.test', 'password' => 'Correct-Horse-Battery-58!', 'confirm_password' => 'Correct-Horse-Battery-58!']);
+    bms_security_runtime_request($base, '/index.php?__bonumark_route=account', $unsafeVisitor, ['csrf_token' => bms_security_runtime_token($accountPage['body'], 'register'), 'action' => 'register', 'company_url' => '', 'username' => 'optionreader', 'display_name' => 'Option Reader', 'email' => '-oQ/tmp/x@example.test', 'password' => 'Correct-Horse-Battery-58!', 'confirm_password' => 'Correct-Horse-Battery-58!']);
     $optionRuns = array_values(array_diff(glob($temporary . '/mail/*.argv') ?: [], $before));
     $optionArgs = '';
     foreach ($optionRuns as $run) {

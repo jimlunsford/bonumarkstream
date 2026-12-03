@@ -55,6 +55,12 @@ function bms_public_safe_exception_notice(Throwable $e, string $fallback = 'The 
     return $message;
 }
 
+/** The Account forms a visitor uses before signing in, by their action. */
+function bms_account_public_form_actions(): array
+{
+    return ['login', 'register', 'resend_verification', 'forgot_password', 'reset_password'];
+}
+
 function bms_handle_account_route(): void
 {
     if (!bms_is_installed()) {
@@ -120,8 +126,11 @@ function bms_handle_account_route(): void
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
-            bms_verify_csrf();
             $action = (string)($_POST['action'] ?? '');
+            // The forms a visitor uses before signing in may carry the signed
+            // token bms_form_token() gave them; every other form needs the
+            // session's token.
+            bms_verify_csrf(in_array($action, bms_account_public_form_actions(), true) ? 'account-' . $action : '');
             if ($action === 'login') {
                 // Every failure reads the same, whether the account is unknown,
                 // pending, or inactive, the password is wrong, or there were
@@ -262,6 +271,7 @@ function bms_handle_account_route(): void
         'notice' => $notice,
         'notice_type' => $noticeType,
         'csrf' => bms_csrf_token(),
+        'form_tokens' => $user ? [] : array_combine(bms_account_public_form_actions(), array_map(static fn(string $action): string => bms_form_token('account-' . $action), bms_account_public_form_actions())),
         'return_to' => $returnTo,
         'account_action' => $accountAction,
         'account_section' => $accountSection,

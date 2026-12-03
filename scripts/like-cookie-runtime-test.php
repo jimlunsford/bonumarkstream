@@ -5,7 +5,9 @@
  * Viewing the home page, the stream, a post, or search results, and asking
  * which posts are liked, sets no bms_stream_like_key cookie. Liking a post
  * sets it, once, and the browser that liked the post is then shown it as
- * liked; another browser is not.
+ * liked; another browser is not. The cookie is Secure when the web server
+ * says the request is HTTPS, or a listed proxy says so in X-Forwarded-Proto,
+ * and not over plain HTTP or with that header from another address.
  *
  * BMS_LIKE_COOKIE_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -88,6 +90,37 @@ bts_section('Liking a post sets the like cookie', static function () use ($site,
     $other = [];
     $elsewhere = bts_request($site, '/stream/' . $slug . '/', $other);
     bts_check(lc_button_liked($elsewhere['body'], $slug) === false && lc_like_cookie($elsewhere) === '', 'Another browser sees the post as not liked, and gets no like cookie');
+});
+
+bts_section('The like cookie is Secure only over HTTPS', static function () use ($source): void {
+    // A request hook stands in for a web server that took the connection
+    // over TLS: it sets PHP's HTTPS variable when the test asks.
+    $hook = sys_get_temp_dir() . '/bms-like-cookie-https-hook-' . bin2hex(random_bytes(4)) . '.php';
+    file_put_contents($hook, "<?php\nif ((\$_SERVER['HTTP_X_TEST_SERVER_HTTPS'] ?? '') === 'on') {\n    \$_SERVER['HTTPS'] = 'on';\n}\n");
+    register_shutdown_function(static fn() => @unlink($hook));
+    $slug = 'like-cookie-https-post';
+    $sites = [];
+    foreach (['unlisted' => [], 'listed' => ['127.0.0.1']] as $key => $proxies) {
+        $sites[$key] = bts_site_start(['source' => $source, 'request_hook' => $hook, 'config' => $proxies === [] ? [] : ['trusted_proxies' => $proxies]]);
+        bts_run($sites[$key], <<<'PHP'
+            $pdo->prepare('INSERT INTO `' . $prefix . "posts` (title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, date_published, content_hash, created_at, updated_at, published_at) VALUES ('Secure', ?, 'published', 'stream', '', 'A post to like.', '{}', 'Stream', 'stream', ?, '2026-03-01', 'x', '2026-03-01 09:00:00', '2026-03-01 09:00:00', '2026-03-01 09:00:00')")
+                ->execute([$arguments['slug'], 'content/published/' . $arguments['slug'] . '.md']);
+            PHP, ['slug' => $slug]);
+    }
+    $cases = [
+        // [site, request headers, Secure expected, what it shows]
+        ['unlisted', [], false, 'Over plain HTTP, the like cookie is not Secure'],
+        ['unlisted', ['X-Test-Server-Https: on'], true, 'When the web server says HTTPS, the like cookie is Secure'],
+        ['listed', ['X-Forwarded-Proto: https'], true, 'With X-Forwarded-Proto: https from a listed proxy, the like cookie is Secure'],
+        ['unlisted', ['X-Forwarded-Proto: https'], false, 'With X-Forwarded-Proto: https from an address that is not listed, the like cookie is not Secure'],
+    ];
+    foreach ($cases as [$key, $headers, $secure, $label]) {
+        $visitor = [];
+        $like = bts_request($sites[$key], '/stream-like.php', $visitor, ['slug' => $slug], ['headers' => $headers]);
+        $cookie = lc_like_cookie($like);
+        $isSecure = preg_match('/;\s*secure(?:;|$)/i', $cookie) === 1;
+        bts_check($like['status'] === 200 && $cookie !== '' && $isSecure === $secure, $label . ' (HTTP ' . $like['status'] . ($cookie === '' ? ', no like cookie' : ', ' . trim((string)preg_replace('/^[a-f0-9]{64}/', '', $cookie), '; ')) . ')');
+    }
 });
 
 bts_finish('Like cookie test');

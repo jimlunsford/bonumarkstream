@@ -89,7 +89,7 @@ try {
         ap_seed($site, 'email_verification_attempts');
         $jar = [];
         $page = bts_request($site, '/account.php', $jar);
-        $response = bts_request($site, '/account.php', $jar, ['csrf_token' => bts_token($page['body']), 'action' => 'resend_verification', 'username_or_email' => 'nobody-here']);
+        $response = bts_request($site, '/account.php', $jar, ['csrf_token' => bts_token($page['body'], 'resend_verification'), 'action' => 'resend_verification', 'username_or_email' => 'nobody-here']);
         bts_check($response['status'] === 200, 'The resend form answers');
         bts_check(ap_recorded($site, 'email_verification_attempts') === 1, 'The resend is recorded as an attempt');
         bts_check(ap_count($site, 'email_verification_attempts', ['seed-week', 'seed-day']) === 0, 'Attempts a week and a day old are removed');

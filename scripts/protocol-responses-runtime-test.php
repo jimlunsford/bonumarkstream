@@ -13,8 +13,8 @@
  * set a cookie or create a session file, and each must be cacheable: a public
  * Cache-Control with a max-age, an Expires time in the future, and no
  * no-cache Pragma. All three visitors get the same bytes, the signed-in
- * visitor stays signed in, and the remembered login keeps its token. The home
- * page, which uses the session, still sets a session cookie, so the cookie
+ * visitor stays signed in, and the remembered login keeps its token. Signing
+ * in, which starts a session, still sets a session cookie, so the cookie
  * checks can fail. The server log must show no PHP warning.
  *
  * BMS_PROTOCOL_RESPONSES_TEST_SOURCE optionally selects the application tree
@@ -145,10 +145,11 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
     $account = bts_request($site, '/account.php', $signedIn);
     bts_check(str_contains($account['body'], 'Your account') && !str_contains($account['body'], '<h1>Sign in</h1>'), 'The signed-in visitor is still signed in');
 
-    // The home page uses the session, so a new visitor still gets its cookie.
+    // Signing in starts a session, so it still sets the session cookie.
     $visitor = [];
-    $home = bts_request($site, '/', $visitor);
-    bts_check($home['status'] === 200 && protocol_set_cookies($home) !== [], 'The home page still sets a session cookie for a new visitor');
+    $form = bts_request($site, '/admin/login.php', $visitor);
+    $signIn = bts_request($site, '/admin/login.php', $visitor, ['csrf_token' => bts_token($form['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD]);
+    bts_check($signIn['status'] === 302 && protocol_set_cookies($signIn) !== [], 'Signing in still sets a session cookie');
     bts_site_stop($site);
 });
 

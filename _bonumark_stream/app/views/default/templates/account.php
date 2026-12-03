@@ -4,6 +4,8 @@ $data = ml_theme_data($bms_theme_data ?? []);
 
 $user = is_array($data['user'] ?? null) ? $data['user'] : null;
 $csrf = (string)($data['csrf'] ?? '');
+// The forms shown before sign-in each carry their own token.
+$formToken = static fn(string $action): string => (string)($data['form_tokens'][$action] ?? $csrf);
 $siteName = (string)($data['site_name'] ?? 'Bonumark Stream');
 $notice = (string)($data['notice'] ?? '');
 $noticeType = (string)($data['notice_type'] ?? 'info');
@@ -539,7 +541,7 @@ $formatDate = static function ($value): string {
               <h1>Reset your password</h1>
               <p class="meta">Choose a new password for your account. This reset link expires after 1 hour.</p>
               <form method="post" class="account-form">
-                <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+                <input type="hidden" name="csrf_token" value="<?= $h($formToken('reset_password')) ?>">
                 <input type="hidden" name="action" value="reset_password">
                 <input type="hidden" name="token" value="<?= $h((string)($data['password_reset_token'] ?? '')) ?>">
                 <label>New password<input name="new_password" type="password" autocomplete="new-password" required></label>
@@ -557,7 +559,7 @@ $formatDate = static function ($value): string {
               <?php else: ?>
                 <p class="meta">Enter your username or email address. If an account matches, Bonumark Stream will send a reset link.</p>
                 <form method="post" class="account-form">
-                  <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+                  <input type="hidden" name="csrf_token" value="<?= $h($formToken('forgot_password')) ?>">
                   <input type="hidden" name="action" value="forgot_password">
                   <label>Username or email<input name="username_or_email" autocomplete="username" required></label>
                   <button type="submit">Send Reset Link</button>
@@ -570,7 +572,7 @@ $formatDate = static function ($value): string {
           <section class="stream-state-card account-card ledger-panel ledger-account-panel">
             <h1>Sign in</h1>
             <form method="post" class="account-form">
-              <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+              <input type="hidden" name="csrf_token" value="<?= $h($formToken('login')) ?>">
               <input type="hidden" name="action" value="login">
               <input type="hidden" name="return_to" value="<?= $h((string)($data['return_to'] ?? '')) ?>">
               <label>Username<input name="username" autocomplete="username" required></label>
@@ -592,7 +594,7 @@ $formatDate = static function ($value): string {
                 <div class="account-notice account-notice-warning">Registration is enabled, but mail is not configured for verification emails yet.</div>
               <?php else: ?>
                 <form method="post" class="account-form">
-                  <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+                  <input type="hidden" name="csrf_token" value="<?= $h($formToken('register')) ?>">
                   <input type="hidden" name="action" value="register">
                   <label class="registration-honeypot" aria-hidden="true">Company URL<input name="company_url" tabindex="-1" autocomplete="off"></label>
                   <?php if (!empty($data['registration_invite_required'])): ?>
@@ -616,7 +618,7 @@ $formatDate = static function ($value): string {
                 <?php else: ?>
                   <p class="meta">Enter the username or email address. If that account is pending email verification, Bonumark Stream will send a fresh link.</p>
                   <form method="post" class="account-form">
-                    <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+                    <input type="hidden" name="csrf_token" value="<?= $h($formToken('resend_verification')) ?>">
                     <input type="hidden" name="action" value="resend_verification">
                     <label>Username or email<input name="username_or_email" autocomplete="username" required></label>
                     <button type="submit">Resend Verification Email</button>

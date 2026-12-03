@@ -2,12 +2,14 @@
 require_once __DIR__ . '/_bonumark_stream/app/database.php';
 require_once __DIR__ . '/_bonumark_stream/app/install-key.php';
 
-bms_start_secure_session();
 bms_send_security_headers();
 
 if (bms_is_installed()) {
     bms_redirect(bms_admin_url('login.php'));
 }
+// The installer keeps its progress in a session. An installed site only
+// sends visitors to sign-in, so they get no session here.
+bms_start_secure_session();
 
 function bm_install_token(): string
 {

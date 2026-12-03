@@ -29,11 +29,10 @@ function bms_stream_like_cookie_value(bool $create = false): string
         $value = hash('sha256', uniqid('bms-like-', true) . '|' . bms_client_address() . '|' . microtime(true));
     }
 
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
     setcookie($cookieName, $value, [
         'expires' => time() + 31536000,
         'path' => '/',
-        'secure' => $secure,
+        'secure' => bms_is_https(),
         'httponly' => true,
         'samesite' => 'Lax',
     ]);

@@ -73,9 +73,11 @@ function bms_comments_test_request(string $base, string $path, array &$cookies, 
     return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location];
 }
 
-function bms_comments_test_token(string $html): string
+/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
+function bms_comments_test_token(string $html, string $action = ''): string
 {
-    if (!preg_match('/name="csrf_token"\s+value="([^"]+)"/', $html, $match)) {
+    $pattern = $action === '' ? '/name="csrf_token"\s+value="([^"]+)"/' : '/name="csrf_token"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
+    if (!preg_match($pattern, $html, $match)) {
         throw new RuntimeException('Missing CSRF token in rendered form.');
     }
     return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
@@ -496,8 +498,12 @@ try {
     // this test, so no verification or recovery message leaves the fixture.
     $insertSetting->execute(['registration_mode', 'open']);
     $insertSetting->execute(['registration_require_email_verification', '1']);
-    $publicAccount = bms_comments_test_request($base, '/account.php', $guest);
-    $response = bms_comments_test_request($base, '/account.php', $guest, ['csrf_token' => bms_comments_test_token($publicAccount['body']), 'action' => 'register', 'username' => 'publicsignup', 'display_name' => 'Public Signup', 'email' => 'public@example.test', 'password' => 'public-signup-orchid-73', 'confirm_password' => 'public-signup-orchid-73', 'role' => 'admin']);
+    // The page shows no registration form then, so the request is crafted. A
+    // browser that brings back a session cookie gets a session, and its token
+    // is good for any form, so this request reaches the registration handler.
+    $returning = ['bms_session_root' => 'returningvisitor0123456789'];
+    $publicAccount = bms_comments_test_request($base, '/account.php', $returning);
+    $response = bms_comments_test_request($base, '/account.php', $returning, ['csrf_token' => bms_comments_test_token($publicAccount['body']), 'action' => 'register', 'username' => 'publicsignup', 'display_name' => 'Public Signup', 'email' => 'public@example.test', 'password' => 'public-signup-orchid-73', 'confirm_password' => 'public-signup-orchid-73', 'role' => 'admin']);
     bms_comments_test_expect($response['status'] === 200 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}users` WHERE username='publicsignup'")->fetchColumn() === 0, 'Public registration cannot bypass required verification when delivery is unavailable');
     // A pending account cannot sign in, and sign-in shows the same message
     // for it as for a wrong password or an unknown username.

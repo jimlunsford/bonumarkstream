@@ -76,7 +76,9 @@ return [
     // For a request from a listed address only, the visitor's address is
     // read from X-Forwarded-For, right to left, skipping listed proxies.
     // List only proxies you run or trust: a listed address can send any
-    // X-Forwarded-For value.
+    // X-Forwarded-For value. X-Forwarded-Proto: https marks a request as
+    // HTTPS only when it comes from a listed address, and is ignored from
+    // any other.
     'trusted_proxies' => [],
     'database' => [
         'host' => 'localhost',

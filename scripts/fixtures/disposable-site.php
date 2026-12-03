@@ -461,9 +461,11 @@ function bts_header(array $response, string $name): string
     return '';
 }
 
-function bts_token(string $html): string
+/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
+function bts_token(string $html, string $action = ''): string
 {
-    if (!preg_match('/name="csrf_token"\s+value="([^"]+)"/', $html, $match)) {
+    $pattern = $action === '' ? '/name="csrf_token"\s+value="([^"]+)"/' : '/name="csrf_token"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
+    if (!preg_match($pattern, $html, $match)) {
         throw new RuntimeException('Missing CSRF token in rendered form.');
     }
     return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');

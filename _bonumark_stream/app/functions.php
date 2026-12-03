@@ -2647,15 +2647,43 @@ function bms_get_flash(): array
 }
 
 
+/**
+ * True when the visitor reached this site over HTTPS.
+ *
+ * The web server says so in PHP's HTTPS variable for a connection it took
+ * over TLS. Behind a reverse proxy that ends TLS itself, the proxy says so
+ * in X-Forwarded-Proto, which is honored only from a proxy listed in
+ * config.php's trusted_proxies: from any other address, it is a header the
+ * client chose, and is ignored.
+ */
 function bms_is_https(): bool
 {
-    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+    return bms_is_https_from(
+        (string)($_SERVER['HTTPS'] ?? ''),
+        (string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''),
+        (string)($_SERVER['REMOTE_ADDR'] ?? ''),
+        bms_trusted_proxy_ranges(bms_config()['trusted_proxies'] ?? [])
+    );
+}
+
+/**
+ * Whether a request is HTTPS, from PHP's HTTPS variable $https, the
+ * X-Forwarded-Proto value $forwardedProto, and the connecting address
+ * $remoteAddress. X-Forwarded-Proto counts only when $remoteAddress is in
+ * $trustedProxies. When proxies list a protocol each, as in "https, http",
+ * the first is the one the visitor used.
+ *
+ * @param list<array{0:string,1:int}> $trustedProxies From bms_trusted_proxy_ranges().
+ */
+function bms_is_https_from(string $https, string $forwardedProto, string $remoteAddress, array $trustedProxies): bool
+{
+    if ($https !== '' && $https !== '0' && $https !== 'off') {
         return true;
     }
-    if (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string)$_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https') {
-        return true;
+    if (trim($forwardedProto) === '' || $trustedProxies === [] || !bms_address_in_ranges(trim($remoteAddress), $trustedProxies)) {
+        return false;
     }
-    return false;
+    return strtolower(trim(explode(',', $forwardedProto)[0])) === 'https';
 }
 
 function bms_session_cookie_path(): string
