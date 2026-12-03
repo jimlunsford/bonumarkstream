@@ -9,11 +9,12 @@
  *    that report no failure of their own, or show a message of their own for
  *    one Bonumark exception, are listed below with the reason.
  * 2. No message that Admin or the API can show copies another error's
- *    text, the output of a transport or program, or a server path into
- *    itself.
+ *    text (an exception's, PHP's, JSON's, or the XML readers' from libxml),
+ *    the output of a transport or program, or a server path into itself.
  * 3. Outside Admin, the same rule: every place shipped code reads an
- *    exception's text either writes it only to the error log or is listed
- *    below with the reason, and no caught exception is turned into text.
+ *    exception's text or libxml's error text either writes it only to the
+ *    error log or is listed below with the reason, and no caught exception
+ *    is turned into text.
  *    The Remote API, public notices, the ActivityPub error records, System
  *    Check and the import and media results each keep only a message that
  *    meets the rule, or a general one.
@@ -184,7 +185,17 @@ function bms_error_messages_test_throws(string $source): array
     return $throws;
 }
 
-$unsafe = '/->getMessage\(\)|\bcurl_error\(|\berror_get_last\(|\bjson_last_error_msg\(|\$(errstr|stderr|stdout)\b/';
+// libxml's error text is the message of a LibXMLError (libxml_get_errors(),
+// libxml_get_last_error()); xml_error_string() is the XML parser's.
+$unsafe = '/->getMessage\(\)|\bcurl_error\(|\berror_get_last\(|\bjson_last_error_msg\(|\blibxml_get_(?:errors|last_error)\(|->message\b|\bxml_error_string\(|\$(errstr|stderr|stdout)\b/';
+foreach ([
+    "'Line ' . \$error->line . ': ' . trim(\$error->message)" => true,
+    "'Not well-formed: ' . libxml_get_last_error()?->message" => true,
+    "'XML error: ' . xml_error_string(xml_get_error_code(\$parser))" => true,
+    "'The export is not well-formed XML at line ' . (int)\$error->line . '.'" => false,
+] as $sample => $caught) {
+    $expect((preg_match($unsafe, $sample) === 1) === $caught, 'The message check ' . ($caught ? 'refuses' : 'allows') . ': ' . $sample);
+}
 $pathVariable = '/(?<!bms_site_path_label\(|basename\()\$(path|dir|directory|destination|source|zipPath|file|target|root|tmpRoot|backupRoot|publicRoot|packageRoot)\b/';
 $throwCount = 0;
 $files = array_merge(glob($root . '/admin/*.php'), glob($root . '/_bonumark_stream/app/*.php'), glob($root . '/_bonumark_stream/app/importers/*.php'));
@@ -214,9 +225,10 @@ foreach (['admin', 'api', '_bonumark_stream/app', '_bonumark_stream/migrations',
 sort($shipped);
 
 /**
- * Each place a file reads an exception's text: getMessage(), getFile(),
- * getTrace(), getTraceAsString() or __toString(), with the statement it is
- * in (comments left out, whitespace collapsed).
+ * Each place a file reads an exception's text (getMessage(), getFile(),
+ * getTrace(), getTraceAsString() or __toString()) or libxml's error text (a
+ * message property, as a LibXMLError has, or xml_error_string()), with the
+ * statement it is in (comments left out, whitespace collapsed).
  */
 function bms_error_messages_test_text_reads(string $source): array
 {
@@ -225,15 +237,27 @@ function bms_error_messages_test_text_reads(string $source): array
     $reads = [];
     $operators = [T_OBJECT_OPERATOR, defined('T_NULLSAFE_OBJECT_OPERATOR') ? T_NULLSAFE_OBJECT_OPERATOR : T_OBJECT_OPERATOR];
     $skip = static fn(int $k): bool => is_array($tokens[$k]) && in_array($tokens[$k][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true);
+    $next = static function (int $k) use ($count, $skip): int {
+        for ($k++; $k < $count && $skip($k); $k++) {
+        }
+        return $k;
+    };
     for ($i = 0; $i < $count; $i++) {
-        if (!is_array($tokens[$i]) || !in_array($tokens[$i][0], $operators, true)) {
+        if (!is_array($tokens[$i])) {
             continue;
         }
-        $j = $i + 1;
-        while ($j < $count && $skip($j)) {
-            $j++;
-        }
-        if (!is_array($tokens[$j]) || $tokens[$j][0] !== T_STRING || !in_array(strtolower($tokens[$j][1]), ['getmessage', 'getfile', 'gettrace', 'gettraceasstring', '__tostring'], true)) {
+        if (in_array($tokens[$i][0], $operators, true)) {
+            $j = $next($i);
+            if (!is_array($tokens[$j] ?? null) || $tokens[$j][0] !== T_STRING) {
+                continue;
+            }
+            $exceptionText = in_array(strtolower($tokens[$j][1]), ['getmessage', 'getfile', 'gettrace', 'gettraceasstring', '__tostring'], true);
+            // A message property read, not a method called or a property set.
+            $libxmlText = $tokens[$j][1] === 'message' && !in_array($tokens[$next($j)] ?? '', ['(', '='], true);
+            if (!$exceptionText && !$libxmlText) {
+                continue;
+            }
+        } elseif (!in_array($tokens[$i][0], [T_STRING, T_NAME_FULLY_QUALIFIED], true) || strtolower(ltrim($tokens[$i][1], '\\')) !== 'xml_error_string') {
             continue;
         }
         $start = $i;
@@ -265,6 +289,11 @@ function bms_error_messages_test_text_reads(string $source): array
     }
     return $reads;
 }
+
+// libxml's error text is found even when it reaches a message through a
+// variable; a line number, or a message property being set, is not a read.
+$libxmlSample = "<?php\n\$error = libxml_get_last_error();\n\$this->message = 'Set here.';\n\$line = \$error->line;\n\$reason = trim(\$error->message);\n\$parserReason = xml_error_string(xml_get_error_code(\$parser));\nthrow new BMS_WxrXmlError('Line ' . \$line . ': ' . \$reason);\n";
+$expect(array_column(bms_error_messages_test_text_reads($libxmlSample), 'statement') === ['$reason = trim($error->message);', '$parserReason = xml_error_string(xml_get_error_code($parser));'], 'Each read of libxml\'s error text is found, and nothing else');
 
 // A read inside error_log() goes only to the error log. Every other read is
 // listed with the reason; each is found by its file and a fragment of its
@@ -305,7 +334,7 @@ foreach ($shipped as $path) {
                 break;
             }
         }
-        $expect($listedIndex !== null, $file . ':' . $read['line'] . ' reads an exception\'s text outside the error log: ' . $read['statement']);
+        $expect($listedIndex !== null, $file . ':' . $read['line'] . ' reads an exception\'s or libxml\'s error text outside the error log: ' . $read['statement']);
     }
     // A caught exception turned into text (concatenated, cast, interpolated,
     // echoed or exported) would carry its message and trace.
@@ -324,7 +353,7 @@ foreach ($textReads as $index => [$file, $fragment, $expectedCount, $reason]) {
 }
 $routesSource = (string)file_get_contents($root . '/_bonumark_stream/app/routes.php');
 $expect(substr_count($routesSource, "'mail_error'") === 2 && str_contains($routesSource, "error_log('Bonumark Stream verification mail error: ' . (string)\$result['mail_error']);"), 'A verification mail error reaches only the error log');
-fwrite(STDOUT, 'Checked ' . count($shipped) . ' shipped PHP files: ' . $readCount . ' reads of exception text (' . $logOnly . ' only to the error log) and ' . $caughtCount . " catch blocks.\n");
+fwrite(STDOUT, 'Checked ' . count($shipped) . ' shipped PHP files: ' . $readCount . ' reads of exception or libxml error text (' . $logOnly . ' only to the error log) and ' . $caughtCount . " catch blocks.\n");
 
 // The Remote API: a refused request passes on only a message that meets the
 // rule, as 422; anything else gets the general 500, logged in full. Each

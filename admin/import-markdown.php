@@ -17,7 +17,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // while ActivityPub is recording publications.
         $federationLive = bms_activitypub_records_publications();
         $federate = $federationLive && !empty($_POST['federate']);
-        $imported = bms_import_markdown_content_to_database($force, $federate);
+        $report = [];
+        $imported = bms_import_markdown_content_to_database($force, $federate, $report);
         $message = 'Markdown import complete. Imported or refreshed ' . (int)$imported . ' content record(s).';
         if ($federationLive) {
             $message .= $federate
@@ -25,6 +26,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 : ' Nothing was sent to your fediverse followers.';
         }
         bms_flash($message, 'success');
+        // The files left out, with the reason, and the files converted to
+        // UTF-8. A long list names the first ten.
+        $more = static fn(array $names): string => count($names) > 10 ? ' And ' . (count($names) - 10) . ' more.' : '';
+        if (!empty($report['refused'])) {
+            $refused = [];
+            foreach (array_slice($report['refused'], 0, 10, true) as $name => $reason) {
+                $refused[] = $name . ': ' . $reason;
+            }
+            bms_flash(count($report['refused']) . ' file(s) were not imported. ' . implode(' ', $refused) . $more($report['refused']) . ' To import them once they are fixed, select Force re-import.', 'warning');
+        }
+        if (!empty($report['converted'])) {
+            bms_flash(count($report['converted']) . ' file(s) were not UTF-8. They were read as Windows-1252 (Latin-1) and converted to UTF-8; check their accented letters and punctuation: ' . implode(', ', array_slice(array_keys($report['converted']), 0, 10)) . '.' . $more($report['converted']), 'warning');
+        }
+        if (!empty($report['times_approximate'])) {
+            bms_flash('The publication time of ' . implode(', ', $report['times_approximate']) . ' could not be stored exactly on this site because of its pre-0.5.23 timestamp history.', 'warning');
+        }
         bms_redirect(bms_admin_url('import-markdown.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('import-markdown', $e);
@@ -40,7 +57,8 @@ bms_admin_header('Import Markdown', [
 <div class="system-workspace">
   <p class="system-intro">Advanced migration from private Markdown folders directly into database records.</p>
   <div class="system-warning"><strong>This operation writes immediately.</strong><p>There is no preview or dry run here. For an ordinary uploaded file, use <a href="<?= htmlspecialchars(bms_admin_url('import.php'), ENT_QUOTES, 'UTF-8') ?>">Import</a> to stage and review content first.</p></div>
-  <dl class="system-facts"><div><dt>Source</dt><dd>Trusted files manually placed in the private content import folders.</dd></div><div><dt>Destination</dt><dd>Database content records. The database remains the runtime source of truth.</dd></div><div><dt>Normal import</dt><dd>Skips the folder import after an earlier import was marked complete.</dd></div></dl>
+  <?php $markdownFolders = []; foreach (array_keys(bms_markdown_folder_sections()) as $section) { $markdownFolders[$section] = '<code>' . htmlspecialchars($section . '/', ENT_QUOTES, 'UTF-8') . '</code>'; } ?>
+  <dl class="system-facts"><div><dt>Source</dt><dd>Trusted <code>.md</code> files placed with FTP or SFTP in <code>_bonumark_stream/content/</code>: <?= $markdownFolders['drafts'] ?> and <?= $markdownFolders['published'] ?> for Stream Posts, <?= $markdownFolders['pages/drafts'] ?> and <?= $markdownFolders['pages/published'] ?> for Pages. A file in <code>drafts/</code> imports as a draft; one in <code>published/</code> is published.</dd></div><div><dt>Destination</dt><dd>Database content records. The database remains the runtime source of truth.</dd></div><div><dt>Normal import</dt><dd>Skips the folder import after an earlier import was marked complete.</dd></div></dl>
   <section class="system-section"><h2>Import private folders</h2>
     <form method="post" class="system-form">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">

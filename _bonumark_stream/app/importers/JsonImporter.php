@@ -2,6 +2,22 @@
 
 class BMS_JsonImporter implements BMS_ImporterInterface
 {
+    /** The keys whose array or object holds the records, first to last. */
+    private const RECORD_SETS = ['posts', 'items', 'entries', 'data', 'records'];
+    /** The keys that make the file itself one record. */
+    private const SINGLE_RECORD_KEYS = ['content', 'body', 'text', 'markdown'];
+    /** The keys recordToItem() reads. */
+    private const RECORD_KEYS = [
+        'body', 'content', 'markdown', 'text', 'post_content', 'description_html',
+        'title', 'name', 'post_title', 'subject',
+        'slug', 'post_name', 'uri', 'id',
+        'date', 'date_published', 'published_at', 'created_at', 'post_date', 'timestamp',
+        'description', 'summary', 'excerpt', 'seo_description',
+        'status', 'post_status',
+        'featured_media', 'image', 'media', 'attachment', 'media_gallery',
+        'tags', 'tag_names', 'keywords',
+    ];
+
     public function label(): string
     {
         return 'Generic JSON';
@@ -23,22 +39,23 @@ class BMS_JsonImporter implements BMS_ImporterInterface
             return $result;
         }
 
-        $raw = (string)file_get_contents($path);
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
+        // The file is read twice, a value at a time, so memory does not grow
+        // with it: first to check that it is JSON and find its records, then
+        // to read them.
+        try {
+            $records = $this->findRecords($path);
+        } catch (BMS_JsonStreamError) {
             $result->addError('The uploaded JSON file is not valid JSON.');
             return $result;
         }
-
-        $records = $this->extractRecords($decoded);
-        if (!$records) {
+        if ($records['count'] === 0) {
             $result->addError('No importable post records were found in the JSON file.');
             return $result;
         }
 
         $skippedEmpty = 0;
         $skippedInvalid = 0;
-        foreach ($records as $index => $record) {
+        foreach ($this->readRecords($path, $records) as $index => $record) {
             if (!is_array($record)) {
                 $skippedInvalid++;
                 continue;
@@ -65,25 +82,131 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         return $result;
     }
 
-    /** @param array<mixed> $data @return list<mixed> */
-    private function extractRecords(array $data): array
+    /**
+     * Check the whole file and find its records, as json_decode() would:
+     * the array the file is; the array or object under the first of posts,
+     * items, entries, data, and records that holds one; an object whose keys
+     * are 0, 1, 2, and so on; or the file itself, as one record, when it has
+     * a content, body, text, or markdown value. A repeated key's last value
+     * counts.
+     *
+     * @return array{shape:string,member:int,count:int} shape is "array" (the
+     *     file is the array), "under" (the value of the member at index
+     *     member), "members", or "record"
+     */
+    private function findRecords(string $path): array
     {
-        $candidateKeys = ['posts', 'items', 'entries', 'data', 'records'];
-        foreach ($candidateKeys as $key) {
-            if (isset($data[$key]) && is_array($data[$key])) {
-                return array_values($data[$key]);
+        $handle = fopen($path, 'rb');
+        if (!$handle) {
+            throw new BMS_JsonStreamError('The file could not be opened.');
+        }
+        try {
+            $stream = new BMS_JsonStream($handle);
+            $first = $stream->peek();
+            if ($first === '[') {
+                $count = $stream->check();
+                $stream->finish();
+                return ['shape' => 'array', 'member' => 0, 'count' => $count];
             }
+            if ($first !== '{') {
+                throw new BMS_JsonStreamError('The file is not a JSON object or array.');
+            }
+            $stream->enter();
+            /** @var array<string,array{member:int,array:bool,count:int}> $sets the last value under each of RECORD_SETS */
+            $sets = [];
+            /** @var array<string,bool> $recordKeys whether the last value under each of SINGLE_RECORD_KEYS is not null */
+            $recordKeys = [];
+            // As array_is_list() after json_decode(): the keys, in the order
+            // each first appears, are 0, 1, 2, and so on.
+            $next = 0;
+            $listLike = true;
+            for ($member = 0; ($key = $stream->nextKey()) !== null; $member++) {
+                if ($listLike && $key === (string)$next) {
+                    $next++;
+                } elseif ($listLike) {
+                    $listLike = preg_match('/^(0|[1-9][0-9]{0,17})$/', $key) === 1 && (int)$key < $next;
+                }
+                $value = $stream->peek();
+                if (in_array($key, self::RECORD_SETS, true)) {
+                    $sets[$key] = ['member' => $member, 'array' => $value === '{' || $value === '[', 'count' => $stream->check()];
+                } else {
+                    $stream->check();
+                }
+                if (in_array($key, self::SINGLE_RECORD_KEYS, true)) {
+                    $recordKeys[$key] = $value !== 'n';
+                }
+            }
+            $stream->finish();
+            foreach (self::RECORD_SETS as $key) {
+                if (!empty($sets[$key]['array'])) {
+                    return ['shape' => 'under', 'member' => $sets[$key]['member'], 'count' => $sets[$key]['count']];
+                }
+            }
+            if ($listLike) {
+                return ['shape' => 'members', 'member' => 0, 'count' => $member];
+            }
+            return ['shape' => 'record', 'member' => 0, 'count' => in_array(true, $recordKeys, true) ? 1 : 0];
+        } finally {
+            fclose($handle);
         }
+    }
 
-        if (array_is_list($data)) {
-            return array_values($data);
+    /**
+     * The records findRecords() found, one at a time, each under its index.
+     *
+     * @param array{shape:string,member:int,count:int} $records
+     * @return Generator<int,mixed>
+     */
+    private function readRecords(string $path, array $records): Generator
+    {
+        $handle = fopen($path, 'rb');
+        if (!$handle) {
+            throw new RuntimeException('The JSON file could not be opened again.');
         }
-
-        if (isset($data['content']) || isset($data['body']) || isset($data['text']) || isset($data['markdown'])) {
-            return [$data];
+        try {
+            $stream = new BMS_JsonStream($handle);
+            $stream->enter();
+            if ($records['shape'] === 'array') {
+                for ($index = 0; $stream->nextElement(); $index++) {
+                    yield $index => $stream->decode();
+                }
+                return;
+            }
+            if ($records['shape'] === 'record') {
+                // Only the values recordToItem() reads are kept.
+                $record = [];
+                while (($key = $stream->nextKey()) !== null) {
+                    if (in_array($key, self::RECORD_KEYS, true)) {
+                        $record[$key] = $stream->decode();
+                    } else {
+                        $stream->skip();
+                    }
+                }
+                yield 0 => $record;
+                return;
+            }
+            for ($member = 0; $stream->nextKey() !== null; $member++) {
+                if ($records['shape'] === 'members') {
+                    yield $member => $stream->decode();
+                } elseif ($member < $records['member']) {
+                    $stream->skip();
+                } else {
+                    $index = 0;
+                    if ($stream->enter() === '[') {
+                        while ($stream->nextElement()) {
+                            yield $index++ => $stream->decode();
+                        }
+                    } else {
+                        while ($stream->nextKey() !== null) {
+                            yield $index++ => $stream->decode();
+                        }
+                    }
+                    return;
+                }
+            }
+        } finally {
+            fclose($handle);
         }
-
-        return [];
     }
 
     /** @param array<string,mixed> $record */

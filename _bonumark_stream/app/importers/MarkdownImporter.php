@@ -23,13 +23,21 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             return $result;
         }
 
-        $raw = (string)file_get_contents($path);
+        $parsed = bms_parse_markdown_string((string)file_get_contents($path));
+        if ($parsed['encoding_problem'] !== '') {
+            $result->addError($name . ' could not be imported. ' . $parsed['encoding_problem']);
+            return $result;
+        }
+        // The file's text as UTF-8, without a byte order mark.
+        $raw = (string)$parsed['raw'];
         if (trim($raw) === '') {
             $result->addError('The uploaded Markdown file is empty.');
             return $result;
         }
+        if ($parsed['encoding_converted'] !== '') {
+            $result->addWarning(bms_markdown_converted_notice($name, $parsed['encoding_converted']));
+        }
 
-        $parsed = bms_parse_markdown_string($raw);
         $body = trim((string)($parsed['body'] ?? ''));
         if ($body === '') {
             $body = trim($raw);
@@ -44,17 +52,8 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
         $date = bms_import_normalize_date((string)($parsed['date'] ?? ''));
         $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
         // The file's creation time, or its date when it names none.
-        $createdRaw = trim((string)($parsed['stream_created_at'] ?? ''));
-        if ($createdRaw === '') {
-            $createdRaw = trim((string)($frontMatter['date'] ?? ''));
-        }
-        $createdAt = bms_import_normalize_datetime($createdRaw);
-        // A Bonumark document names its publication instant in UTC. Without
-        // one, the file's own time is read on this site's clock.
-        $publishedAt = bms_import_utc_instant((string)($frontMatter['published_at'] ?? ''), bms_utc_timezone());
-        if ($publishedAt === '') {
-            $publishedAt = bms_import_utc_instant($createdRaw);
-        }
+        $createdAt = bms_import_normalize_datetime(bms_import_markdown_created_raw($parsed));
+        $publishedAt = bms_import_markdown_published_instant($parsed);
         $status = bms_import_normalize_status((string)($parsed['status'] ?? 'draft'));
         $description = trim((string)($parsed['description'] ?? ''));
         $slug = trim((string)($parsed['slug'] ?? ''));

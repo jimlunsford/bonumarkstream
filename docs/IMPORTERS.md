@@ -17,11 +17,12 @@ Importers create database-first content records. Markdown import remains an owne
 
 Import first creates a private preview of every item in the file and writes nothing until you confirm it.
 
-- **The preview is kept in the database**, one row per item, so a file of any size makes a preview without holding it in memory. The preview lists 50 items a page; **Previous** and **Next** page through the rest.
+- **The preview is kept in the database**, one row per item, written a batch at a time, so the preview itself is never held in memory. The preview lists 50 items a page; **Previous** and **Next** page through the rest.
+- **WordPress, JSON, and Twitter/X files are read a piece at a time**, so the memory a preview takes does not grow with the file. Each file is read twice: once to check all of it and count its items, then again to prepare them. With `memory_limit` at 128M, the preview of a 100 MB file took 12.9 MB of PHP memory for WordPress, 13.5 MB for JSON, and 1.7 MB for Twitter/X, the same as a 25 MB file. A JSON file, or a Twitter/X archive's tweet data, that is not valid JSON is refused before anything is prepared. A WordPress export that is not well-formed XML, or any WordPress export on a server without PHP's XMLReader or DOM extension, is read as text, item by item, as earlier versions read every export. Markdown and Bluesky files are read in one piece.
 - **Items that cannot be stored are named before anything is written**, each with the reason: a title longer than 255 characters, a slug or tag longer than 190, a description larger than 64 KB, a date that is not a calendar date, or an item larger than the database server accepts in one statement (its `max_allowed_packet`). **Show every item that cannot be imported** lists them all. The import skips them and imports the rest.
 - **Every item is prepared and imported.** There is no limit on the number of items; JSON, WordPress, and Twitter/X files no longer stop at 5,000.
 - **Each item is written whole or not at all**, with its tags, in its own database transaction. An item the database refuses while it is written leaves nothing behind, and the import goes on with the next one. When the import ends, **item(s) could not be imported** names each item that was not imported, with the reason, until you select **Clear Preview**.
-- **A large import runs in steps** of about ten seconds, each well inside ordinary PHP time limits; select **Continue Import** to go on. Progress is saved after every item, so a step stopped by the host's time limit, a crash, or a closed browser loses nothing: the next step starts at the first item not yet done. No item is imported twice, whichever duplicate option you choose, **Rename duplicate slugs** included, and only one step of an import runs at a time.
+- **A large import runs in steps** of about ten seconds, each well inside ordinary PHP time limits; select **Continue Import** to go on. Progress is saved after every item, so a step stopped by the host's time limit, a crash, or a closed browser loses nothing: the next step starts at the first item not yet done. The media files an item copies wait in a private folder, `_bonumark_stream/import-staging/media-hold/`, until the item is saved, and then move into `media/`, so a stopped step leaves no file in `media/` without a record. What a stopped step held is moved into place when its record was saved, and removed a day later when it was not. No item is imported twice, whichever duplicate option you choose, **Rename duplicate slugs** included, and only one step of an import runs at a time.
 - **One preview at a time.** A new preview, **Clear Preview**, and signing out remove the current one with the files it staged. A preview unused for an hour expires, and one nobody has touched for a day is removed, with its staged files, when Import or Upgrade opens or Scheduled Tasks run. The source file in the [import folder](#import-folder) is never removed.
 - **Previews from an earlier version.** A preview created before an upgrade to a version that changes the preview format cannot be confirmed. Import discards it with the files it staged and asks you to create the preview again.
 
@@ -63,7 +64,7 @@ Details that matter when restoring:
 - **Media.** A file whose original path holds a different file on this site gets a new name, and the posts that use it follow. An image the export does not mark as privacy-cleaned is cleaned again under this site's media privacy mode. Profile and account media is not restored. Files larger than this site's upload limit are skipped with a warning.
 - **Local Places.** Posts keep their location text and place reference; the place directory itself, with its private coordinates, is not exported. Bonumark keeps a new place from ever taking an imported place's id.
 - **Size.** A Bonumark export can be any size: its media is read from the export one file at a time, never the whole archive at once. Other formats can be up to 128 MB. A browser upload must also fit this server's upload limit, which Import shows: the smaller of PHP's `upload_max_filesize` and `post_max_size`. The web server can set a lower limit that PHP cannot see, such as Nginx's `client_max_body_size`. Use the [import folder](#import-folder) for anything larger. Each media file must fit this site's media upload limit, as before; a larger one is skipped with a warning.
-- **Large media libraries.** Confirming the import restores the media library first, about ten seconds at a time, so each request stays well inside ordinary PHP time limits. Until it finishes, Import shows how many files are done; select **Continue Import** to go on. Stopping and continuing later is safe: a file already restored is kept, not copied again. The media choice made when the restore started is kept until it finishes.
+- **Large media libraries.** Confirming the import restores the media library first, about ten seconds at a time, so each request stays well inside ordinary PHP time limits. Until it finishes, Import shows how many files are done; select **Continue Import** to go on. Stopping and continuing later is safe: a file already restored is kept, not copied again. A file is held in the same private folder until its record is saved, so a file being restored when a step stops never reaches `media/` without its record. The media choice made when the restore started is kept until it finishes. The library's details, `markdown/media.json`, are read a piece at a time, so every file keeps its original file name, description, caption, and dates however large the library is.
 - **Repeating an import** with **Skip duplicate slugs** adds no duplicate posts or media.
 - **Older exports.** An export made before publication times were exported has no publication times, pin state, or media library details. Its published posts take their time from the saved creation time, and its media files are restored under their file names.
 
@@ -75,8 +76,28 @@ With **Preserve imported dates when available**, Generic JSON, WordPress, Twitte
 - **WordPress** reads `post_date_gmt`, the moment in UTC, not `post_date`, which is the WordPress site's clock. A draft that was never published has no publication time.
 - **Twitter/X** and **Bluesky** read each post's creation time.
 - **Markdown** reads a Bonumark `published_at` when the file has one, otherwise its `stream_created_at`, otherwise its `date`.
+- **Markdown Folders** reads each file the same way. It has no **Preserve imported dates when available** option: it always keeps each file's time. See [Markdown Folders](#markdown-folders).
 
 A time that names its offset, as most of these formats do, is the same moment on every site. A time that names none, such as a Markdown `date`, is read on this site's clock. The post is dated on this site's clock. Without **Preserve imported dates when available**, an imported post is published at the time of the import.
+
+## Markdown Folders
+
+**Admin → System → Import → Markdown Folders** imports Markdown files placed in the site's private content folders, without a preview. It reads the `.md` files directly inside these folders:
+
+- `_bonumark_stream/content/drafts/` and `_bonumark_stream/content/published/`, as Stream Posts
+- `_bonumark_stream/content/pages/drafts/` and `_bonumark_stream/content/pages/published/`, as Pages
+
+A file in a `drafts/` folder imports as a draft, and one in a `published/` folder is published. Create a folder with FTP or SFTP if it is not there yet. **Admin → System Check** names the same folders. Earlier versions of System Check named `_bonumark_stream/content/import-markdown/`, which Markdown Folders has never read; System Check now warns when Markdown files are left there.
+
+Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
+
+## Markdown text
+
+Markdown files are read as UTF-8, whether uploaded to Import, placed in the [Markdown Folders](#markdown-folders), or inside a Bonumark export:
+
+- **A UTF-8 byte order mark**, which some Windows editors add, is removed, and the file keeps its front matter.
+- **A file that is not UTF-8** is read as Windows-1252, which includes Latin-1, and converted to UTF-8. The import names each file it converted: check its accented letters and punctuation.
+- **A file saved as UTF-16 or UTF-32**, or one with NUL bytes, is not imported. The import names it with the reason; save it as UTF-8 and import it again. In Markdown Folders, select **Force re-import** to import it once it is fixed.
 
 ## Import folder
 

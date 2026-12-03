@@ -1367,9 +1367,19 @@ function bms_upsert_database_content(array $page, string $section, string $filen
  * Import the private Markdown folders into database records. Like every
  * import, it sends the Stream Posts it publishes to ActivityPub followers only
  * when $federate is true; see bms_publication_import().
+ *
+ * Each file keeps its own publication time, stored in UTC, read as an
+ * uploaded Markdown file is with "Preserve imported dates": see
+ * bms_import_markdown_published_instant(). A file that names no time is
+ * published at the time of the import, as before. $report['times_approximate']
+ * names each file whose time could not be stored exactly on this site,
+ * $report['refused'] each file left out with the reason, and
+ * $report['converted'] each file converted to UTF-8; see
+ * bms_list_import_markdown_files().
  */
-function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false): int
+function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false, ?array &$report = null): int
 {
+    $report = ['times_approximate' => [], 'refused' => [], 'converted' => []];
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return 0;
     }
@@ -1379,17 +1389,46 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     if (!function_exists('bms_list_import_markdown_files')) {
         return 0;
     }
-    $count = bms_publication_import($federate, static function (): int {
+    require_once __DIR__ . '/importers.php';
+    $files = [];
+    foreach (array_keys(bms_markdown_folder_sections()) as $section) {
+        $notes = [];
+        $pages = bms_list_import_markdown_files($section, $notes);
+        $report['refused'] += $notes['refused'];
+        $report['converted'] += $notes['converted'];
+        foreach ($pages as $page) {
+            // The date is stored as an uploaded file's is: a date with a
+            // time, such as 2024-03-10T08:30:00-05:00, by its day.
+            $page['date'] = bms_import_normalize_date((string)($page['date'] ?? ''));
+            $files[] = ['section' => $section, 'page' => $page, 'published_at' => bms_import_markdown_published_instant($page)];
+        }
+    }
+    // Let this site read the files' publication times as UTC first; see
+    // bms_portability_prepare_publication_cutover().
+    $instants = array_values(array_filter(array_column($files, 'published_at')));
+    $cutover = $instants !== [] ? bms_portability_prepare_publication_cutover($instants) : '';
+    $approximate = [];
+    $count = bms_publication_import($federate, static function () use ($files, $cutover, &$approximate): int {
         $count = 0;
-        foreach (['drafts', 'published', 'pages/drafts', 'pages/published'] as $section) {
-            foreach (bms_list_import_markdown_files($section) as $page) {
-                $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
-                bms_upsert_database_content($page, $section, $filename, null);
-                $count++;
+        foreach ($files as $file) {
+            $page = $file['page'];
+            $section = $file['section'];
+            $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
+            $postId = bms_upsert_database_content($page, $section, $filename, null);
+            if ($postId > 0 && $file['published_at'] !== '') {
+                $storage = bms_portability_published_at_storage($file['published_at'], $cutover);
+                $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . ' SET published_at = :published_at WHERE id = :id');
+                $stmt->execute(['published_at' => $storage['value'], 'id' => $postId]);
+                bms_stream_sort_key_refresh($postId);
+                if (!$storage['exact']) {
+                    $approximate[] = $section . '/' . $filename;
+                }
             }
+            $count++;
         }
         return $count;
     });
+    $report['times_approximate'] = $approximate;
     bms_set_setting('database_first_import_complete', '1');
     bms_set_setting('content_storage_mode', 'database');
     return $count;

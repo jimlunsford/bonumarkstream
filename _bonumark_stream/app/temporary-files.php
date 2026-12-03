@@ -3,10 +3,11 @@
  * Abandoned temporary files.
  *
  * Import keeps a preview in the database, and the files it staged, until the
- * import finishes or the owner clears it. Upgrade keeps an uploaded package
- * until the owner installs it or cancels. Export builds its ZIP in a
- * temporary folder, a step at a time for a large site, and removes it once
- * the download is sent. A preview nobody continues, a package nobody
+ * import finishes or the owner clears it, and holds the media files it
+ * copies in a private folder until their records are saved. Upgrade keeps an
+ * uploaded package until the owner installs it or cancels. Export builds its
+ * ZIP in a temporary folder, a step at a time for a large site, and removes
+ * it once the download is sent. A preview nobody continues, a package nobody
  * installs, an export nobody finishes, and whatever a request leaves when it
  * stops partway stay behind, and an import or Full export holds a private
  * copy of the database.
@@ -18,8 +19,10 @@
  * still in use. Preview files that earlier versions wrote are never used
  * again. While an upgrade waits for recovery, its package and folders stay.
  * Only the names Bonumark gives these files are removed, symbolic links are
- * never followed, and upgrade backups, the import folder, and media are
- * never touched.
+ * never followed, and upgrade backups and the import folder are never
+ * touched. Nothing in media/ is ever removed: a held media file whose record
+ * was saved, by a request that stopped before it moved the file, is moved
+ * into place there, at once.
  */
 require_once __DIR__ . '/import-preview.php';
 
@@ -61,6 +64,17 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
             $removed['import_files']++;
         }
     }
+    // Media an import held for records that were never saved.
+    foreach ($inUse === null ? [] : bms_temporary_files_entries(bms_media_hold_root(), '/^[a-f0-9]{24}$/') as $path) {
+        try {
+            if (bms_media_hold_sweep($path, $cutoff, bms_temporary_files_last_change($path)) === 'removed') {
+                $removed['import_files']++;
+            }
+        } catch (Throwable $e) {
+            error_log('Bonumark Stream could not sweep held import media: ' . $e->getMessage());
+            break;
+        }
+    }
 
     // Upgrade packages nobody installed, and the folders of checks and
     // installs that stopped partway, unless an upgrade waits for recovery.
@@ -77,11 +91,14 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
         }
     }
 
-    // Exports that stopped before their download was sent.
+    // Exports that stopped before their download was sent. A Profile
+    // export's ZIP is written to a temporary file beside it, named after it
+    // with six more characters (bonumark-profile-owner-….zip.a1b2c3), which
+    // stays if the request stops while the ZIP is being written.
     $exports = array_merge(
         bms_temporary_files_entries(bms_root_path('tmp/exports'), '/^export-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$/'),
         bms_temporary_files_entries(bms_root_path('tmp/static-site-exports'), '/^export-[a-f0-9]{24}$/'),
-        bms_temporary_files_entries(bms_root_path('tmp/profile-exports'), '/^bonumark-profile-[A-Za-z0-9._-]+\.zip$/')
+        bms_temporary_files_entries(bms_root_path('tmp/profile-exports'), '/^bonumark-profile-[A-Za-z0-9._-]+\.zip(?:\.[A-Za-z0-9]{6})?$/')
     );
     foreach ($exports as $path) {
         if (bms_temporary_files_last_change($path) < $cutoff && bms_temporary_files_remove($path)) {

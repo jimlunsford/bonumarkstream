@@ -108,8 +108,9 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
                     if (trim($raw) === '') {
                         continue;
                     }
-                    $this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $referenced);
-                    $contentCount++;
+                    if ($this->addContentItem($result, $raw, substr($entry, strlen($root)), $entryInfo, $formatVersion, $referenced)) {
+                        $contentCount++;
+                    }
                 }
             }
             if (!$foundContent) {
@@ -149,12 +150,22 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
      * field. Its media keeps the exported paths, which the library restore
      * puts the files back at during confirmation.
      *
+     * An entry Bonumark cannot read as text is left out, and one it converted
+     * to UTF-8 is named, each with a warning.
+     *
      * @param array{content_type:string,status:string} $entryInfo
      * @param array<string,string> $referenced media path => alt text, filled here
      */
-    private function addContentItem(BMS_ImportResult $result, string $raw, string $entry, array $entryInfo, int $formatVersion, array &$referenced): void
+    private function addContentItem(BMS_ImportResult $result, string $raw, string $entry, array $entryInfo, int $formatVersion, array &$referenced): bool
     {
         $parsed = bms_parse_markdown_string($raw);
+        if ($parsed['encoding_problem'] !== '') {
+            $result->addWarning($entry . ' was not imported. ' . $parsed['encoding_problem']);
+            return false;
+        }
+        if ($parsed['encoding_converted'] !== '') {
+            $result->addWarning(bms_markdown_converted_notice($entry, $parsed['encoding_converted']));
+        }
         $frontMatter = is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [];
         $section = $entryInfo['status'];
         $contentType = $entryInfo['content_type'];
@@ -216,6 +227,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             'tags' => $contentType === 'page' ? [] : $tags,
             'meta' => $meta,
         ]));
+        return true;
     }
 
     /**
@@ -332,12 +344,8 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             }
         };
 
-        $decoded = json_decode($this->readZipEntry($zip, $root . bms_portability_media_manifest_entry(), self::MAX_MARKDOWN_BYTES * 2), true);
-        $manifestItems = is_array($decoded) && (string)($decoded['format'] ?? '') === 'bonumark-media-library' && is_array($decoded['items'] ?? null) ? $decoded['items'] : [];
-        unset($decoded);
-        foreach (array_keys($manifestItems) as $key) {
-            $item = $this->cleanManifestItem($manifestItems[$key]);
-            unset($manifestItems[$key]);
+        foreach ($this->manifestItems($zip, $root) as $manifestItem) {
+            $item = $this->cleanManifestItem($manifestItem);
             if ($item === null || isset($listed[$item['public_path']])) {
                 continue;
             }
@@ -441,6 +449,86 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $result->addWarning($unsupported . ' file(s) in the export media folder are not supported media and are not restored.');
         }
         return ['count' => $counts['all']];
+    }
+
+    /**
+     * The items the export's media manifest lists, one at a time. The
+     * manifest is read twice, a value at a time, so it can list any number of
+     * files: first to check it and find its items, then to read them. A
+     * manifest that is missing, is not JSON, or is not a Bonumark media
+     * manifest lists none.
+     *
+     * @return Generator<int,mixed>
+     */
+    private function manifestItems(ZipArchive $zip, string $root): Generator
+    {
+        $entry = $this->safeZipName($root . bms_portability_media_manifest_entry());
+        $member = $entry !== '' ? $this->manifestItemsMember($zip, $entry) : -1;
+        $handle = $member >= 0 ? $zip->getStream($entry) : false;
+        if (!$handle) {
+            return;
+        }
+        try {
+            $stream = new BMS_JsonStream($handle);
+            $stream->enter();
+            for ($index = 0; $stream->nextKey() !== null; $index++) {
+                if ($index < $member) {
+                    $stream->skip();
+                    continue;
+                }
+                if ($stream->enter() === '[') {
+                    while ($stream->nextElement()) {
+                        yield $stream->decode();
+                    }
+                } else {
+                    while ($stream->nextKey() !== null) {
+                        yield $stream->decode();
+                    }
+                }
+                return;
+            }
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /**
+     * Where a Bonumark media manifest keeps its items: the index of the
+     * manifest's items member, or -1 when it has none. As with json_decode(),
+     * a repeated key's last value counts.
+     */
+    private function manifestItemsMember(ZipArchive $zip, string $entry): int
+    {
+        $handle = $zip->getStream($entry);
+        if (!$handle) {
+            return -1;
+        }
+        try {
+            $stream = new BMS_JsonStream($handle);
+            if ($stream->peek() !== '{') {
+                return -1;
+            }
+            $stream->enter();
+            $format = false;
+            $items = -1;
+            for ($index = 0; ($key = $stream->nextKey()) !== null; $index++) {
+                if ($key === 'format') {
+                    $format = $stream->decode() === 'bonumark-media-library';
+                    continue;
+                }
+                if ($key === 'items') {
+                    $first = $stream->peek();
+                    $items = $first === '{' || $first === '[' ? $index : -1;
+                }
+                $stream->check();
+            }
+            $stream->finish();
+            return $format ? $items : -1;
+        } catch (BMS_JsonStreamError) {
+            return -1;
+        } finally {
+            fclose($handle);
+        }
     }
 
     /** The ZIP entry that holds the media file at $path ("media/..."), or ''. */
