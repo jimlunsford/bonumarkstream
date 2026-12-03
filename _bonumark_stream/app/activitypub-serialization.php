@@ -140,7 +140,11 @@ function bms_activitypub_profile_media_url(string $value, ?string $baseUrl = nul
     if (!str_starts_with($value, 'media/') || preg_match('#(^|/)\.\.(/|$)#', $value) === 1) {
         return '';
     }
-    if (function_exists('bms_public_path') && !is_file(bms_public_path($value))) {
+    // An import's media is held until its post is saved, and counts as there.
+    $exists = function_exists('bms_media_file_exists')
+        ? bms_media_file_exists($value)
+        : !function_exists('bms_public_path') || is_file(bms_public_path($value));
+    if (!$exists) {
         return '';
     }
     return bms_activitypub_absolute_url('/' . $value, $baseUrl);

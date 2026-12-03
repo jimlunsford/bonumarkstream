@@ -349,6 +349,7 @@ function bms_profile_portability_write_zip(string $path, array $payload, array $
         throw new RuntimeException('Could not create the Profile export ZIP.');
     }
 
+    // A failure part way leaves no file: what was added is discarded.
     try {
         $json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (!is_string($json)) {
@@ -380,8 +381,15 @@ function bms_profile_portability_write_zip(string $path, array $payload, array $
                 $zip->addFile($sourcePath, $exportPath);
             }
         }
-    } finally {
-        $zip->close();
+    } catch (Throwable $e) {
+        $zip->unchangeAll();
+        @$zip->close();
+        @unlink($path);
+        throw $e;
+    }
+    // A ZIP that cannot be written is never put at $path.
+    if (!@$zip->close()) {
+        throw new RuntimeException('Could not write the Profile export ZIP.');
     }
 }
 

@@ -2,7 +2,6 @@
 
 class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
 {
-    private const MAX_DATA_FILE_BYTES = 32_000_000;
     private const MAX_STAGED_MEDIA_BYTES = 64_000_000;
 
     public function label(): string
@@ -100,19 +99,20 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             $stagedBytes = 0;
 
             foreach ($tweetDataEntries as $entry) {
-                $raw = $this->readZipEntry($zip, $entry, self::MAX_DATA_FILE_BYTES);
-                if ($raw === '') {
+                $stat = $zip->statName($entry);
+                if (!is_array($stat) || (int)($stat['size'] ?? 0) <= 0) {
                     $result->addWarning('Skipped empty tweet data file: ' . $entry . '.');
                     continue;
                 }
 
-                $decoded = $this->decodeTwitterJsData($raw);
-                if (!$decoded) {
+                // Each data file is read twice, a value at a time, so memory
+                // does not grow with it: first to check it, then for its tweets.
+                if ($this->tweetRecordCount($zip, $entry) === 0) {
                     $result->addWarning('Could not parse tweet data file: ' . $entry . '.');
                     continue;
                 }
 
-                foreach ($decoded as $record) {
+                foreach ($this->tweetRecords($zip, $entry) as $record) {
                     $tweet = $this->extractTweetRecord($record);
                     if (!$tweet) {
                         continue;
@@ -234,22 +234,61 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         return $data;
     }
 
-    /** @return list<mixed> */
-    private function decodeTwitterJsData(string $raw): array
+    /**
+     * How many records a tweet data file holds: the array or object of JSON
+     * after the "window.YTD.tweets.part0 =" the archive puts before it, and
+     * before any semicolon after it. 0 when it holds none or is not JSON.
+     */
+    private function tweetRecordCount(ZipArchive $zip, string $entry): int
     {
-        $raw = trim($raw);
-        if ($raw === '') {
-            return [];
+        $handle = $zip->getStream($entry);
+        if (!$handle) {
+            return 0;
         }
-        $json = $raw;
-        $position = strpos($raw, '=');
-        if ($position !== false) {
-            $json = trim(substr($raw, $position + 1));
+        try {
+            $stream = new BMS_JsonStream($handle);
+            $stream->skipPrefix('=');
+            $first = $stream->peek();
+            if ($first !== '[' && $first !== '{') {
+                return 0;
+            }
+            $count = $stream->check();
+            $stream->finish(";\0\x0B");
+            return $count;
+        } catch (BMS_JsonStreamError) {
+            return 0;
+        } finally {
+            fclose($handle);
         }
-        $json = trim($json);
-        $json = rtrim($json, "; \t\n\r\0\x0B");
-        $decoded = json_decode($json, true);
-        return is_array($decoded) ? array_values($decoded) : [];
+    }
+
+    /**
+     * The records of a tweet data file tweetRecordCount() has checked, one
+     * at a time.
+     *
+     * @return Generator<int,mixed>
+     */
+    private function tweetRecords(ZipArchive $zip, string $entry): Generator
+    {
+        $handle = $zip->getStream($entry);
+        if (!$handle) {
+            throw new RuntimeException('Archive data file could not be read again: ' . $entry . '.');
+        }
+        try {
+            $stream = new BMS_JsonStream($handle);
+            $stream->skipPrefix('=');
+            if ($stream->enter() === '[') {
+                while ($stream->nextElement()) {
+                    yield $stream->decode();
+                }
+            } else {
+                while ($stream->nextKey() !== null) {
+                    yield $stream->decode();
+                }
+            }
+        } finally {
+            fclose($handle);
+        }
     }
 
     /** @param mixed $record @return array<string,mixed> */

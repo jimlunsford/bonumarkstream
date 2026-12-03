@@ -40,6 +40,10 @@
  * Admin's warning notice, which the Admin stylesheet draws, with each
  * warning, such as the password and status warnings, in its own paragraph.
  *
+ * A WordPress post too large to read. A post of about 1.2 MB between two
+ * others is skipped, and the preview says it is too large to read and names
+ * it; the posts before and after it are prepared.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -390,6 +394,27 @@ bts_section('Import preview warnings', static function () use ($source): void {
     $css = (string)@file_get_contents(bts_site($site)['root'] . '/assets/admin-shell.css');
     bts_check(preg_match('#body\.bonumark-admin \.flash\.notice\.warning\s*\{[^}]*border-left-color:\s*var\(--admin-warning\)#', $css) === 1 && preg_match('#body\.bonumark-admin \.flash\.notice\s*\{[^}]*background:\s*var\(--admin-surface-2\)#', $css) === 1,
         'The Admin stylesheet draws that notice with the --admin-* tokens');
+    bts_site_stop($site);
+});
+
+bts_section('A WordPress post too large to read', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    // About 1.2 MB of text: past what PHP's default pcre.backtrack_limit lets
+    // the importer read from one field.
+    $long = str_repeat('A long paragraph about the archive. ', 34000);
+    $preview = importers_preview($site, $owner, 'long.xml', 'text/xml', importers_wxr([
+        ['id' => 61, 'title' => 'Before the long post', 'slug' => 'before-long', 'body' => 'Before.', 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish'],
+        ['id' => 62, 'title' => 'The very long post', 'slug' => 'very-long', 'body' => $long, 'pubDate' => 'Tue, 02 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-02 10:00:00', 'post_date_gmt' => '2024-04-02 10:00:00', 'status' => 'publish'],
+        ['id' => 63, 'title' => 'After the long post', 'slug' => 'after-long', 'body' => 'After.', 'pubDate' => 'Wed, 03 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-03 10:00:00', 'post_date_gmt' => '2024-04-03 10:00:00', 'status' => 'publish'],
+    ]));
+    preg_match_all('#<p>([^<]*)</p>#', (string)(preg_match('#<strong>Importer warnings</strong>(.*?)</div>#s', $preview['body'], $box) === 1 ? $box[1] : ''), $paragraphs);
+    $messages = array_map(static fn(string $p): string => html_entity_decode($p, ENT_QUOTES, 'UTF-8'), $paragraphs[1]);
+    $skipped = array_values(array_filter($messages, static fn(string $m): bool => str_starts_with($m, 'Skipped WordPress post 2')));
+    fwrite(STDOUT, '  ' . ($skipped[0] ?? 'No warning names post 2.') . "\n");
+    bts_check(count($skipped) === 1 && preg_match('#^Skipped WordPress post 2, "The very long post", because it is too large to read \(1\.\d MB\)\.$#', $skipped[0]) === 1, 'The preview says the post is too large to read, and names it');
+    bts_check(!str_contains(implode(' ', $messages), 'no importable body'), 'The warning does not say the post had no body');
+    bts_check(preg_match('#Review 2 prepared item\(s\)#', $preview['body']) === 1, 'The posts before and after it are prepared');
     bts_site_stop($site);
 });
 

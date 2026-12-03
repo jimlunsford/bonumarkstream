@@ -6,7 +6,8 @@
  * import previews in the database, with their items and media rows, the
  * media they staged, preview files earlier versions wrote, uploaded upgrade
  * packages and the folders of upgrade checks and installs, and unfinished
- * exports. Some are two days old, some were just written. Opening Admin →
+ * exports, including the temporary file a Profile export writes its ZIP to.
+ * Some are two days old, some were just written. Opening Admin →
  * Import, opening Admin → Upgrade, and running the scheduled tasks each
  * remove the old ones and keep the rest:
  *
@@ -75,11 +76,15 @@ function tempfiles_plant_all(string $site, string $outside): array
         'tmp/exports/export-AbC123.xYz789' => false,
         'tmp/static-site-exports/export-' . str_repeat('9', 24) => true,
         'tmp/profile-exports/bonumark-profile-owner-20261101-101010.zip' => false,
+        // The temporary file a Profile export's ZIP is written to.
+        'tmp/profile-exports/bonumark-profile-owner-20261101-101010.zip.s73i9m' => false,
     ];
     $keep = [
         'import-staging/' . str_repeat('1', 24) => [true, 60],
         'tmp/upgrades/pending/' . str_repeat('2', 32) . '.zip' => [false, 60],
         'tmp/exports/export-Fresh1' => [false, 60],
+        'tmp/profile-exports/bonumark-profile-owner-20261203-101010.zip.Fr3sh9' => [false, 60],
+        'tmp/profile-exports/bonumark-profile-owner-20261101-101010.zip.notes' => [false, $old],
         'import-staging/' . $liveToken => [true, $old],
         'tmp/static-site-exports/current' => [true, $old],
         'tmp/upgrades/notes.txt' => [false, $old],
