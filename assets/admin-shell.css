@@ -580,15 +580,6 @@ body.bonumark-admin .admin-page-heading-copy {
   min-width: 0;
 }
 
-body.bonumark-admin .admin-page-kicker {
-  color: var(--admin-subtle);
-  font-size: 0.7rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  margin: 0 0 7px;
-  text-transform: uppercase;
-}
-
 body.bonumark-admin .admin-page-title h1,
 body.bonumark-admin h1 {
   color: var(--admin-text);
@@ -871,17 +862,6 @@ body.bonumark-admin .admin-footer {
 }
 
 /* Dashboard reference screen */
-body.bonumark-admin .dashboard-hero {
-  background: var(--admin-surface);
-  border-color: var(--admin-border-strong);
-  padding: clamp(24px, 3vw, 36px);
-}
-
-body.bonumark-admin .dashboard-hero h2 {
-  font-size: clamp(1.45rem, 2.2vw, 2rem);
-  margin: 0 0 8px;
-}
-
 body.bonumark-admin .dashboard-metric-grid {
   gap: 12px;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -899,44 +879,6 @@ body.bonumark-admin .dashboard-metric-card:hover {
   background: var(--admin-surface-2);
   border-color: var(--admin-border-strong);
   transform: translateY(-1px);
-}
-
-body.bonumark-admin .dashboard-balanced-grid {
-  gap: 18px;
-  grid-template-columns: minmax(0, 1.12fr) minmax(330px, 0.88fr);
-}
-
-body.bonumark-admin .dashboard-card {
-  overflow: hidden;
-}
-
-body.bonumark-admin .dashboard-action-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-body.bonumark-admin .dashboard-action-grid .button-link,
-body.bonumark-admin .dashboard-action-grid .primary-button {
-  justify-content: flex-start;
-  min-height: 44px;
-  text-align: left;
-}
-
-body.bonumark-admin .dashboard-list-row,
-body.bonumark-admin .dashboard-attention-item,
-body.bonumark-admin .dashboard-status-item {
-  border-radius: var(--admin-radius-sm);
-}
-
-body.bonumark-admin .dashboard-list-row:hover,
-body.bonumark-admin .dashboard-attention-item:hover,
-body.bonumark-admin .dashboard-status-item:hover {
-  background: var(--admin-surface-2);
-}
-
-@media (max-width: 1120px) {
-  body.bonumark-admin .dashboard-balanced-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 900px) {
@@ -1017,22 +959,6 @@ body.bonumark-admin .dashboard-status-item:hover {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  body.bonumark-admin .admin-mobile-profile {
-    align-items: center;
-    border-radius: 999px;
-    display: flex;
-    height: 44px;
-    justify-content: center;
-    justify-self: end;
-    text-decoration: none;
-    width: 44px;
-  }
-
-  body.bonumark-admin .admin-mobile-profile .admin-user-avatar-image {
-    height: 34px;
-    width: 34px;
   }
 
   body.bonumark-admin .admin-sidebar {
@@ -1124,10 +1050,6 @@ body.bonumark-admin .dashboard-status-item:hover {
     padding: 20px;
   }
 
-  body.bonumark-admin .dashboard-hero {
-    padding: 24px 20px;
-  }
-
   body.bonumark-admin .dashboard-hero,
   body.bonumark-admin .dashboard-hero-actions,
   body.bonumark-admin .section-header-row,
@@ -1138,10 +1060,6 @@ body.bonumark-admin .dashboard-status-item:hover {
 
   body.bonumark-admin .dashboard-metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  body.bonumark-admin .dashboard-action-grid {
-    grid-template-columns: 1fr;
   }
 
   body.bonumark-admin .admin-table {
@@ -1219,13 +1137,6 @@ body.bonumark-admin .dashboard-status-item:hover {
 
   body.bonumark-admin .dashboard-metric-card {
     min-height: 104px;
-  }
-
-  body.bonumark-admin .dashboard-list-row,
-  body.bonumark-admin .dashboard-attention-item,
-  body.bonumark-admin .dashboard-status-item {
-    align-items: flex-start;
-    gap: 10px;
   }
 
   body.bonumark-admin .admin-footer {

@@ -140,20 +140,6 @@ body.bonumark-admin .settings-status-row {
   gap: 10px;
 }
 
-body.bonumark-admin .settings-hero-actions {
-  flex: 0 0 auto;
-}
-
-body.bonumark-admin .settings-summary-panel {
-  padding: 18px 20px;
-}
-
-body.bonumark-admin .settings-summary-grid {
-  display: grid;
-  gap: 14px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
 body.bonumark-admin .settings-summary-grid > div,
 body.bonumark-admin .settings-support-card,
 body.bonumark-admin .settings-security-card {
@@ -176,13 +162,6 @@ body.bonumark-admin .settings-endpoint-list span {
   font-weight: 850;
   letter-spacing: .07em;
   text-transform: uppercase;
-}
-
-body.bonumark-admin .settings-summary-grid strong {
-  color: var(--admin-text);
-  font-size: .96rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 body.bonumark-admin .settings-workflow-grid {
@@ -451,19 +430,6 @@ body.bonumark-admin .settings-scope-card small {
   line-height: 1.45;
 }
 
-body.bonumark-admin .settings-record-summary {
-  align-items: center;
-  border-bottom: 1px solid var(--admin-border);
-  border-top: 1px solid var(--admin-border);
-  color: var(--admin-muted);
-  display: flex;
-  font-size: .84rem;
-  gap: 14px;
-  justify-content: flex-end;
-  min-height: 52px;
-  padding: 12px 0;
-}
-
 body.bonumark-admin .settings-record-header,
 body.bonumark-admin .settings-token-record,
 body.bonumark-admin .settings-audit-record,
@@ -560,25 +526,7 @@ body.bonumark-admin .settings-empty-state p {
   margin: 0;
 }
 
-body.bonumark-admin .settings-command-card {
-  display: grid;
-  gap: 12px;
-}
-
-body.bonumark-admin .settings-command-card input {
-  margin: 0;
-  width: 100%;
-}
-
-body.bonumark-admin .settings-danger-zone {
-  border-color: var(--admin-danger);
-}
-
 @media (max-width: 1180px) {
-  body.bonumark-admin .settings-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   body.bonumark-admin .settings-workflow-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -661,11 +609,6 @@ body.bonumark-admin .settings-danger-zone {
     grid-template-columns: minmax(0, 1fr);
   }
 
-
-  body.bonumark-admin .settings-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   body.bonumark-admin .settings-fact-list > div,
   body.bonumark-admin .settings-record-facts > div {
     grid-template-columns: minmax(0, 1fr);
@@ -678,17 +621,6 @@ body.bonumark-admin .settings-danger-zone {
 
   body.bonumark-admin .settings-option-card {
     padding: 14px;
-  }
-
-  body.bonumark-admin .settings-record-summary {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-}
-
-@media (max-width: 420px) {
-  body.bonumark-admin .settings-summary-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
