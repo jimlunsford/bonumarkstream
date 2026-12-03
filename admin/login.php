@@ -17,7 +17,7 @@ $username = (string)($_POST['username'] ?? '');
 $rememberAvailable = function_exists('bms_remember_login_enabled') ? bms_remember_login_enabled() : true;
 $remember = $rememberAvailable && !empty($_POST['remember_me']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    bms_verify_csrf();
+    bms_verify_csrf('admin-login');
     if (bms_attempt_login($username, $_POST['password'] ?? '', $remember)) {
         bms_redirect($returnTo);
     }
@@ -27,6 +27,8 @@ $styleUrl = htmlspecialchars(bms_asset_url('assets/style.css'), ENT_QUOTES, 'UTF
 $adminStyleUrl = htmlspecialchars(bms_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
 $adminShellStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
 $pwaTags = function_exists('bms_pwa_meta_tags') ? bms_pwa_meta_tags() : '';
+// Showing the form starts no session: it carries a signed token instead.
+$csrfToken = bms_form_token('admin-login');
 ?>
 <!doctype html>
 <html lang="en">
@@ -43,7 +45,7 @@ $pwaTags = function_exists('bms_pwa_meta_tags') ? bms_pwa_meta_tags() : '';
     <h1>Bonumark Stream Login</h1>
     <?php if ($error): ?><div class="flash error"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
     <form method="post" class="panel">
-      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="return_to" value="<?= htmlspecialchars($returnTo, ENT_QUOTES, 'UTF-8') ?>">
       <label for="username">Username</label>
       <input id="username" type="text" name="username" value="<?= htmlspecialchars($username, ENT_QUOTES, 'UTF-8') ?>" autocomplete="username" required autofocus>

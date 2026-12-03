@@ -29,6 +29,8 @@
  * A direct request for an Admin partial (admin/_*.php) is refused with 403;
  * on Apache and Nginx the shipped server rules refuse it on their own, and a
  * file whose name starts with an underscore outside admin/ is served.
+ * Anonymous page views set no cookie and write no session file, and signing
+ * in with a form's signed token works.
  *
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
@@ -223,9 +225,11 @@ function ws_request(string $url, array &$cookies, array|string|null $body = null
     return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $responseHeaders];
 }
 
-function ws_token(string $html): string
+/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
+function ws_token(string $html, string $action = ''): string
 {
-    if (!preg_match('/name="csrf_token"\s+value="([^"]+)"/', $html, $match)) {
+    $pattern = $action === '' ? '/name="csrf_token"\s+value="([^"]+)"/' : '/name="csrf_token"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
+    if (!preg_match($pattern, $html, $match)) {
         throw new RuntimeException('Missing CSRF token in rendered form.');
     }
     return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
@@ -716,6 +720,35 @@ function ws_check_navigation(array $site, string $label): void
     ws_expect($dashboard['status'] === 200, "{$label}: The Dashboard menu link opens (HTTP {$dashboard['status']})");
 }
 
+/**
+ * Sessions: anonymous page views start no session and set no cookie, and
+ * signing in with the form's signed token starts one.
+ */
+function ws_check_sessions(array $site, string $label): void
+{
+    $url = $site['url'];
+    $sessions = static fn(): int => count(glob($site['directory'] . '/sessions/sess_*') ?: []);
+    $before = $sessions();
+    $setting = [];
+    foreach (['', 'stream/', 'stream/url-fixture/', 'pages/about-fixture/', 'search.php?q=fixture', 'profile/owner', 'following/', 'comments.php?slug=url-fixture', 'account.php', 'admin/login.php', 'admin/'] as $relative) {
+        $visitor = [];
+        $response = ws_request(ws_path($site, $relative), $visitor);
+        $cookies = array_values(array_filter($response['headers'], static fn(string $line): bool => stripos($line, 'Set-Cookie:') === 0));
+        if ($cookies !== [] || !in_array($response['status'], [200, 302, 404], true)) {
+            $setting[] = '/' . $relative . ' (HTTP ' . $response['status'] . ($cookies === [] ? '' : ', ' . implode(' | ', $cookies)) . ')';
+        }
+    }
+    clearstatcache();
+    ws_expect($setting === [], "{$label}: Anonymous page views send no Set-Cookie" . ($setting === [] ? '' : ': ' . implode('; ', $setting)));
+    ws_expect($sessions() === $before, "{$label}: Anonymous page views write no session file");
+
+    $reader = [];
+    $accountPage = ws_request($url . '/account.php', $reader);
+    $signIn = ws_request($url . '/account.php', $reader, ['csrf_token' => ws_token($accountPage['body'], 'login'), 'action' => 'login', 'username' => 'reader', 'password' => WS_READER_PASSWORD]);
+    $account = ws_request($url . '/account.php', $reader);
+    ws_expect($signIn['status'] === 302 && $reader !== [] && str_contains($account['body'], 'Your account'), "{$label}: Signing in on Account with the form's signed token starts a session");
+}
+
 /** Every check for one installed and running site. */
 function ws_check_site(array $site): void
 {
@@ -745,6 +778,8 @@ function ws_check_site(array $site): void
     ws_expect($search['status'] === 200 && ws_canonical($search['body']) === $url . '/search.php?q=fixture', "{$label}: Search canonical is {$url}/search.php?q=fixture");
     $profile = $fetch('profile.html', 'profile/owner');
     ws_expect($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
+
+    ws_check_sessions($site, $label);
 
     // Admin partials are included by Admin pages; a direct request is refused.
     $partials = array_map('basename', glob($site['app'] . '/admin/_*.php') ?: []);
@@ -810,16 +845,16 @@ function ws_check_site(array $site): void
     $visitor = [];
     $accountPage = ws_request($url . '/account.php', $visitor);
     $before = ws_mail_files($mailDir);
-    ws_request($url . '/account.php', $visitor, ['csrf_token' => ws_token($accountPage['body']), 'action' => 'register', 'company_url' => '', 'username' => 'newreader', 'display_name' => 'New Reader', 'email' => 'newreader@example.test', 'password' => 'New-Reader-Pass-49!', 'confirm_password' => 'New-Reader-Pass-49!']);
+    ws_request($url . '/account.php', $visitor, ['csrf_token' => ws_token($accountPage['body'], 'register'), 'action' => 'register', 'company_url' => '', 'username' => 'newreader', 'display_name' => 'New Reader', 'email' => 'newreader@example.test', 'password' => 'New-Reader-Pass-49!', 'confirm_password' => 'New-Reader-Pass-49!']);
     $link = ws_mail_link(array_diff(ws_mail_files($mailDir), $before), 'verify');
     ws_expect($link !== '' && str_starts_with($link, $url . '/account.php?action=verify&token='), "{$label}: Email verification link is {$url}/account.php?action=verify&token=…");
     $opened = $link !== '' ? ws_request($site['origin'] . ws_url_target($link), $visitor) : ['status' => 0, 'body' => ''];
     ws_expect(in_array($opened['status'], [200, 302, 303], true) && stripos($opened['body'], 'not found') === false, "{$label}: The verification link opens (HTTP {$opened['status']})");
 
     $visitor = [];
-    $accountPage = ws_request($url . '/account.php', $visitor);
+    $accountPage = ws_request($url . '/account.php?action=forgot', $visitor);
     $before = ws_mail_files($mailDir);
-    ws_request($url . '/account.php', $visitor, ['csrf_token' => ws_token($accountPage['body']), 'action' => 'forgot_password', 'username_or_email' => 'reader']);
+    ws_request($url . '/account.php', $visitor, ['csrf_token' => ws_token($accountPage['body'], 'forgot_password'), 'action' => 'forgot_password', 'username_or_email' => 'reader']);
     $link = ws_mail_link(array_diff(ws_mail_files($mailDir), $before), 'reset');
     ws_expect($link !== '' && str_starts_with($link, $url . '/account.php?action=reset&token='), "{$label}: Password reset link is {$url}/account.php?action=reset&token=…");
     $opened = $link !== '' ? ws_request($site['origin'] . ws_url_target($link), $visitor) : ['status' => 0, 'body' => ''];

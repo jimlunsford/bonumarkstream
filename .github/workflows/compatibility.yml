@@ -1210,6 +1210,20 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/like-cookie-runtime-test.php
 
+      - name: Run public sessions HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/public-sessions-runtime-test.php
+
       - name: Run Markdown import HTTP regression test
         if: always()
         env:
@@ -1382,6 +1396,7 @@ jobs:
           php scripts/public-notices-runtime-test.php
           php scripts/public-action-notices-runtime-test.php
           php scripts/like-cookie-runtime-test.php
+          php scripts/public-sessions-runtime-test.php
 
       - name: Record release package checksum
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
