@@ -78,7 +78,7 @@ A runner is marked as needing attention when no successful task activity has bee
 
 - Server cron runs locally and does not use a public key.
 - Web cron is disabled by default.
-- Web cron accepts only GET or POST requests.
+- Web cron accepts only GET or POST requests. Any other method is refused with `405 Method Not Allowed` and `Allow: GET, POST`.
 - The web cron key is generated randomly, stored only as a password hash, and shown only once after creation.
 - The cron endpoint returns only task-run status. It does not expose site settings, task configuration, or private content.
 - The task runner uses a lock to prevent overlapping runs.

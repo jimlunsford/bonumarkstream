@@ -1145,7 +1145,7 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/api-error-messages-runtime-test.php
 
-      - name: Run Remote API Allow header HTTP regression test
+      - name: Run API Allow header HTTP regression test
         if: always()
         env:
           BMS_DB_HOST: 127.0.0.1

@@ -659,6 +659,7 @@ function bms_handle_web_cron_request(): never
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if ($method !== 'GET' && $method !== 'POST') {
         http_response_code(405);
+        header('Allow: GET, POST');
         echo json_encode(['ok' => false, 'error' => 'GET or POST required.']);
         exit;
     }
