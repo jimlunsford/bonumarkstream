@@ -155,7 +155,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         // A Bonumark export is read one media file at a time, so it can be
-        // any size. Other formats are read in one piece.
+        // any size. Other formats keep the limit: Markdown and Bluesky files
+        // are read in one piece, and WordPress, JSON, and Twitter/X files a
+        // piece at a time.
         if (!$importer instanceof BMS_BonumarkExportImporter && (int)($file['size'] ?? 0) > bms_import_max_upload_bytes()) {
             bms_flash('This file is larger than Import reads for its format (' . bms_format_bytes_compact(bms_import_max_upload_bytes()) . '). Split it into smaller files and import each one.', 'error');
             bms_redirect(bms_admin_url('import.php'));

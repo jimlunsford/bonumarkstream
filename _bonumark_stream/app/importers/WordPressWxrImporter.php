@@ -41,24 +41,33 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             return $result;
         }
 
-        $raw = (string)file_get_contents($path);
-        if (trim($raw) === '') {
+        $facts = $this->fileFacts($path);
+        if ($facts['empty']) {
             $result->addError('The uploaded WordPress export file is empty.');
             return $result;
         }
 
-        if (!$this->looksLikeWordPressExport($raw)) {
+        if (!$facts['wordpress']) {
             $result->addError('The uploaded XML file does not look like a WordPress export. Use the XML file from Tools > Export in WordPress.');
             return $result;
         }
 
-        $items = $this->extractItemBlocks($raw);
-        if (!$items) {
+        // The export is read an item at a time, twice, so memory does not
+        // grow with it: first for the attachments featured images name, then
+        // for the posts. A well-formed export is read with XMLReader. One that
+        // is not, as WordPress sometimes writes, is read as text, as before.
+        $xml = class_exists('XMLReader') && class_exists('DOMDocument');
+        try {
+            [$itemCount, $attachments] = $this->scanItems($this->items($path, $xml));
+        } catch (BMS_WxrXmlError) {
+            $xml = false;
+            [$itemCount, $attachments] = $this->scanItems($this->items($path, false));
+        }
+        if ($itemCount === 0) {
             $result->addError('No WordPress export items were found in the XML file.');
             return $result;
         }
 
-        $attachments = $this->attachmentMap($items);
         $featuredImageCount = 0;
         $remoteImageReferenceCount = 0;
         $skippedNonPosts = 0;
@@ -67,7 +76,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         /** @var array<string,int> posts that are not public in WordPress, by status */
         $notPublic = [];
 
-        foreach ($items as $index => $xmlItem) {
+        foreach ($this->items($path, $xml) as $index => $xmlItem) {
             $postType = trim($this->childValue($xmlItem, 'wp:post_type'));
             if ($postType !== 'post') {
                 $skippedNonPosts++;
@@ -149,42 +158,181 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             || str_contains($xml, '<wp:post_type>');
     }
 
-    /** @return list<string> */
-    private function extractItemBlocks(string $xml): array
+    /**
+     * Whether the export holds anything but whitespace, and whether it names
+     * WordPress, read a piece at a time.
+     *
+     * @return array{empty:bool,wordpress:bool}
+     */
+    private function fileFacts(string $path): array
     {
-        $matched = preg_match_all('#<item\b[^>]*>(.*?)</item>#is', $xml, $matches);
-        if ($matched === false || $matched === 0) {
-            return [];
+        $handle = fopen($path, 'rb');
+        $empty = true;
+        $tail = '';
+        try {
+            while ($handle && ($chunk = fread($handle, 1048576)) !== false && $chunk !== '') {
+                if ($empty && strspn($chunk, " \t\n\r\0\x0B") < strlen($chunk)) {
+                    $empty = false;
+                }
+                // The end of the last piece, for a marker split between two.
+                $joined = $tail . $chunk;
+                if ($this->looksLikeWordPressExport($joined)) {
+                    return ['empty' => false, 'wordpress' => true];
+                }
+                $tail = substr($joined, -64);
+            }
+        } finally {
+            if ($handle) {
+                fclose($handle);
+            }
         }
-        return array_values(array_map('strval', $matches[1]));
+        return ['empty' => $empty, 'wordpress' => false];
     }
 
-    /** @param list<string> $items @return array<string,array{url:string,title:string,alt:string}> */
-    private function attachmentMap(array $items): array
+    /**
+     * The export's items, one at a time, each as the XML between its <item>
+     * and </item> tags, under its index among all items.
+     *
+     * @return Generator<int,string>
+     */
+    private function items(string $path, bool $xml): Generator
     {
+        return $xml ? $this->xmlItems($path) : $this->textItems($path);
+    }
+
+    /**
+     * The items of a well-formed export, read with XMLReader. Throws
+     * BMS_WxrXmlError where the export is not well-formed XML, before the
+     * item it is in.
+     *
+     * @return Generator<int,string>
+     */
+    private function xmlItems(string $path): Generator
+    {
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $reader = new XMLReader();
+        $opened = false;
+        try {
+            // No network, external entities, or DTDs; libxml's size and
+            // entity limits stay on, and an export past them is read as text.
+            $opened = $reader->open($path, null, LIBXML_NONET);
+            if (!$opened) {
+                throw new BMS_WxrXmlError('The export could not be opened as XML.');
+            }
+            $index = 0;
+            $more = $reader->read();
+            while (true) {
+                $this->checkXml();
+                if (!$more) {
+                    return;
+                }
+                if ($reader->nodeType !== XMLReader::ELEMENT || strcasecmp($reader->name, 'item') !== 0) {
+                    $more = $reader->read();
+                    continue;
+                }
+                $dom = new DOMDocument('1.0', 'UTF-8');
+                // An item that is not well-formed also raises a PHP warning;
+                // checkXml() reports it.
+                $node = @$reader->expand($dom);
+                $this->checkXml();
+                if (!$node) {
+                    throw new BMS_WxrXmlError('An item could not be read.');
+                }
+                // As written, with each empty element's closing tag, so the
+                // fields read as they do from the export's text.
+                $inner = '';
+                foreach ($node->childNodes as $child) {
+                    $inner .= (string)$dom->saveXML($child, LIBXML_NOEMPTYTAG);
+                }
+                unset($dom, $node);
+                libxml_use_internal_errors($previous);
+                yield $index++ => $inner;
+                $previous = libxml_use_internal_errors(true);
+                libxml_clear_errors();
+                $more = $reader->next();
+            }
+        } finally {
+            if ($opened) {
+                $reader->close();
+            }
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+    }
+
+    /** Throw BMS_WxrXmlError when libxml has met an error since the last check; warnings pass. */
+    private function checkXml(): void
+    {
+        foreach (libxml_get_errors() as $error) {
+            if ($error->level >= LIBXML_ERR_ERROR) {
+                libxml_clear_errors();
+                throw new BMS_WxrXmlError('Line ' . $error->line . ': ' . trim($error->message));
+            }
+        }
+        libxml_clear_errors();
+    }
+
+    /**
+     * The items of an export read as text, as the pattern
+     * <item\b[^>]*>(.*?)</item>, ignoring case, finds them: "<item" not
+     * followed by a letter, digit, or underscore, the rest of its tag, then
+     * the text up to the next "</item>". An export that is not well-formed
+     * XML imports as it did before.
+     *
+     * @return Generator<int,string>
+     */
+    private function textItems(string $path): Generator
+    {
+        $scanner = new BMS_WxrTextScanner($path);
+        try {
+            $index = 0;
+            $from = 0;
+            while (($start = $scanner->find('<item', $from)) >= 0) {
+                $next = $scanner->read($start + 5, 1);
+                if ($next !== '' && preg_match('/\w/', $next) === 1) {
+                    $from = $start + 1;
+                    continue;
+                }
+                $open = $scanner->find('>', $start + 5);
+                $close = $open >= 0 ? $scanner->find('</item>', $open + 1) : -1;
+                if ($close < 0) {
+                    return;
+                }
+                yield $index++ => $scanner->read($open + 1, $close - $open - 1);
+                $from = $close + 7;
+            }
+        } finally {
+            $scanner->close();
+        }
+    }
+
+    /**
+     * Count the items and find the URL of each attachment, by its id, for
+     * the featured images posts name.
+     *
+     * @param iterable<int,string> $items
+     * @return array{0:int,1:array<string,string>}
+     */
+    private function scanItems(iterable $items): array
+    {
+        $count = 0;
         $attachments = [];
         foreach ($items as $xmlItem) {
+            $count++;
             if (trim($this->childValue($xmlItem, 'wp:post_type')) !== 'attachment') {
                 continue;
             }
             $id = trim($this->childValue($xmlItem, 'wp:post_id'));
             $url = trim($this->childValue($xmlItem, 'wp:attachment_url'));
-            if ($id === '' || $url === '') {
-                continue;
+            if ($id !== '' && $url !== '') {
+                $attachments[$id] = $url;
             }
-
-            $title = trim($this->childValue($xmlItem, 'title'));
-            $alt = $this->attachmentAltText($xmlItem);
-            $attachments[$id] = [
-                'url' => $url,
-                'title' => $title,
-                'alt' => $alt,
-            ];
         }
-        return $attachments;
+        return [$count, $attachments];
     }
 
-    /** @param array<string,array{url:string,title:string,alt:string}> $attachments */
+    /** @param array<string,string> $attachments attachment URLs by id */
     private function postToItem(string $xmlItem, array $attachments, string $sourceName, int $index): BMS_ImportItem
     {
         $postId = trim($this->childValue($xmlItem, 'wp:post_id'));
@@ -338,7 +486,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         return bms_normalize_terms($terms);
     }
 
-    /** @param array<string,array{url:string,title:string,alt:string}> $attachments */
+    /** @param array<string,string> $attachments attachment URLs by id */
     private function featuredImageUrl(string $xmlItem, array $attachments): string
     {
         $thumbnailId = '';
@@ -352,27 +500,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
                 }
             }
         }
-        if ($thumbnailId === '' || !isset($attachments[$thumbnailId])) {
-            return '';
-        }
-        return (string)($attachments[$thumbnailId]['url'] ?? '');
-    }
-
-    private function attachmentAltText(string $xmlItem): string
-    {
-        $matched = preg_match_all('#<wp:postmeta\b[^>]*>(.*?)</wp:postmeta>#is', $xmlItem, $matches);
-        if ($matched === false || $matched === 0) {
-            return '';
-        }
-
-        foreach ($matches[1] as $meta) {
-            $key = trim($this->childValue((string)$meta, 'wp:meta_key'));
-            if ($key === '_wp_attachment_image_alt') {
-                return trim($this->childValue((string)$meta, 'wp:meta_value'));
-            }
-        }
-
-        return '';
+        return $thumbnailId !== '' ? (string)($attachments[$thumbnailId] ?? '') : '';
     }
 
     private function htmlToMarkdown(string $html): string
@@ -447,5 +575,98 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         $text = str_replace(["\r", "\n"], ' ', trim($text));
         $text = str_replace(['[', ']'], ['\\[', '\\]'], $text);
         return $text !== '' ? $text : 'Link';
+    }
+}
+
+/** An export BMS_WordPressWxrImporter reads with XMLReader is not well-formed XML. */
+final class BMS_WxrXmlError extends RuntimeException
+{
+}
+
+/**
+ * Finds text in a file a piece at a time, ignoring ASCII case, and reads the
+ * bytes between, for BMS_WordPressWxrImporter's text reader. Each search
+ * starts at or after the last one, so only one piece of the file is held.
+ */
+final class BMS_WxrTextScanner
+{
+    private const CHUNK_BYTES = 1048576;
+
+    /** @var resource */
+    private $search;
+    /** @var resource */
+    private $read;
+    /** The bytes of the file from $start, in lower case; the search handle is at its end. */
+    private string $window = '';
+    private int $start = 0;
+    private bool $ended = false;
+
+    public function __construct(string $path)
+    {
+        $search = fopen($path, 'rb');
+        $read = $search ? fopen($path, 'rb') : false;
+        if (!$search || !$read) {
+            if ($search) {
+                fclose($search);
+            }
+            throw new RuntimeException('The WordPress export could not be opened.');
+        }
+        $this->search = $search;
+        $this->read = $read;
+    }
+
+    public function close(): void
+    {
+        fclose($this->search);
+        fclose($this->read);
+    }
+
+    /** Where the first $needle, in lower case, starts at or after $from; -1 when it is not found. */
+    public function find(string $needle, int $from): int
+    {
+        if ($from < $this->start) {
+            throw new LogicException('BMS_WxrTextScanner searches only forward.');
+        }
+        while (true) {
+            $offset = $from - $this->start;
+            if ($offset <= strlen($this->window)) {
+                $found = strpos($this->window, $needle, $offset);
+                if ($found !== false) {
+                    return $this->start + $found;
+                }
+            }
+            if ($this->ended) {
+                return -1;
+            }
+            // Keep only what could still start the needle.
+            $drop = min(strlen($this->window), max($offset, strlen($this->window) - strlen($needle) + 1));
+            $this->window = substr($this->window, $drop);
+            $this->start += $drop;
+            // What was let go has been searched.
+            $from = max($from, $this->start);
+            $chunk = fread($this->search, self::CHUNK_BYTES);
+            if ($chunk === false || $chunk === '') {
+                $this->ended = true;
+                continue;
+            }
+            $this->window .= strtr($chunk, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz');
+        }
+    }
+
+    /** $length bytes of the file at $offset, as they are. */
+    public function read(int $offset, int $length): string
+    {
+        if ($length <= 0 || fseek($this->read, $offset) !== 0) {
+            return '';
+        }
+        $data = '';
+        while (strlen($data) < $length) {
+            $chunk = fread($this->read, min(self::CHUNK_BYTES, $length - strlen($data)));
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            $data .= $chunk;
+        }
+        return $data;
     }
 }

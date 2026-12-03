@@ -8,6 +8,7 @@ require_once __DIR__ . '/importers/ImportItem.php';
 require_once __DIR__ . '/importers/ImportResult.php';
 require_once __DIR__ . '/importers/ImporterInterface.php';
 require_once __DIR__ . '/importers/MarkdownImporter.php';
+require_once __DIR__ . '/importers/JsonStream.php';
 require_once __DIR__ . '/importers/JsonImporter.php';
 require_once __DIR__ . '/importers/WordPressWxrImporter.php';
 require_once __DIR__ . '/importers/TwitterArchiveImporter.php';
@@ -53,9 +54,10 @@ function bms_import_uploaded_file_is_readable(string $path): bool
 }
 
 /**
- * The largest file Import reads in one piece. It applies to every format
- * except a Bonumark export, whose media Import reads from the archive one
- * file at a time.
+ * The largest file Import reads in any format except a Bonumark export, whose
+ * media Import reads from the archive one file at a time. Markdown and
+ * Bluesky files are read in one piece; WordPress, JSON, and Twitter/X files a
+ * piece at a time.
  */
 function bms_import_max_upload_bytes(): int
 {
