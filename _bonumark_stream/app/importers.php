@@ -340,7 +340,9 @@ function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string
 
 /**
  * Restore one media library file from the export: it and its derivatives are
- * copied into staging, restored, and removed from staging again.
+ * copied into staging, restored, and removed from staging again. The files
+ * restored are held until the file's record is saved, so a request stopped
+ * before then leaves none in media/.
  *
  * @return array{status:string,path:string,message:string}
  */
@@ -370,7 +372,7 @@ function bms_import_restore_archived_media_item(array $item, ?ZipArchive $zip, s
             }
             $item['variants'] = $variants;
         }
-        return bms_portability_restore_media_item($item, $token);
+        return bms_media_hold(static fn(): array => bms_portability_restore_media_item($item, $token));
     } finally {
         foreach ($staged as $name) {
             @unlink(bms_import_staging_path($token, $name));
@@ -1250,8 +1252,10 @@ function bms_import_failure_reason(Throwable $e): string
 }
 
 /**
- * Remove the media files an item copied in before it failed. Their records
- * were rolled back with the item, and a later item must not reuse them.
+ * Forget the media an item copied before it failed: their records were
+ * rolled back with the item, and a later item must not reuse them. A file
+ * the item wrote straight into media/, outside a hold, is removed; a held
+ * file never reached media/ and was removed with its hold.
  *
  * @param list<string> $before the media cache's keys before the item
  */
@@ -1305,12 +1309,17 @@ function bms_import_commit_items(array $items, string $targetStatus, bool $prese
         }
         $itemSummary = bms_import_empty_summary();
         $cacheBefore = array_keys($context['media_cache']);
-        // Inside a caller's transaction, a savepoint undoes just this item.
+        // Inside a caller's transaction, a savepoint undoes just this item,
+        // and the media it copies are written in place: the caller decides
+        // when they are saved. Otherwise they are held until the item is.
         $owns = !$pdo->inTransaction();
-        $owns ? $pdo->beginTransaction() : $pdo->exec('SAVEPOINT bms_import_item');
-        try {
+        $write = static function () use ($pdo, $owns, $item, &$context, &$itemSummary): void {
+            $owns ? $pdo->beginTransaction() : $pdo->exec('SAVEPOINT bms_import_item');
             bms_import_commit_item($item, $context, $itemSummary);
             $owns ? $pdo->commit() : $pdo->exec('RELEASE SAVEPOINT bms_import_item');
+        };
+        try {
+            $owns ? bms_media_hold($write) : $write();
             $summary = bms_import_merge_summary($summary, $itemSummary);
         } catch (Throwable $e) {
             if ($owns && $pdo->inTransaction()) {
@@ -1371,21 +1380,28 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
     $item = BMS_ImportItem::fromArray($data);
     $itemSummary = bms_import_empty_summary();
     $cacheBefore = array_keys($context['media_cache']);
-    $pdo->beginTransaction();
     try {
-        // The row is locked, so two requests never write the same item.
-        $lock = $pdo->prepare('SELECT status FROM ' . $items . ' WHERE preview_id = ? AND position = ? FOR UPDATE');
-        $lock->execute([$previewId, $position]);
-        $current = $lock->fetchColumn();
-        if (in_array($current, ['imported', 'skipped'], true)) {
+        // The media files the item copies are held until it is saved, so a
+        // request stopped before then leaves none in media/.
+        $written = bms_media_hold(static function () use ($pdo, $items, $previewId, $position, $item, $record, $advance, &$context, &$itemSummary): bool {
+            $pdo->beginTransaction();
+            // The row is locked, so two requests never write the same item.
+            $lock = $pdo->prepare('SELECT status FROM ' . $items . ' WHERE preview_id = ? AND position = ? FOR UPDATE');
+            $lock->execute([$previewId, $position]);
+            $current = $lock->fetchColumn();
+            if (in_array($current, ['imported', 'skipped'], true)) {
+                $pdo->commit();
+                return false;
+            }
+            $outcome = bms_import_commit_item($item, $context, $itemSummary);
+            $record->execute([$outcome['status'], $outcome['post_id'] > 0 ? $outcome['post_id'] : null, $outcome['message'], $previewId, $position]);
+            $advance->execute([$position + 1, $previewId]);
             $pdo->commit();
-            return;
+            return true;
+        });
+        if ($written) {
+            $summary = bms_import_merge_summary($summary, $itemSummary);
         }
-        $outcome = bms_import_commit_item($item, $context, $itemSummary);
-        $record->execute([$outcome['status'], $outcome['post_id'] > 0 ? $outcome['post_id'] : null, $outcome['message'], $previewId, $position]);
-        $advance->execute([$position + 1, $previewId]);
-        $pdo->commit();
-        $summary = bms_import_merge_summary($summary, $itemSummary);
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();

@@ -481,18 +481,24 @@ function bms_portability_unique_media_path(string $path): string
     throw new RuntimeException('Could not choose a free media file name.');
 }
 
-/** Create the directory for a restored media file inside the media folder. */
+/**
+ * Create the directory for a restored media file inside the media folder,
+ * or inside the private folder that holds it until its record is saved.
+ */
 function bms_portability_prepare_media_directory(string $destination): void
 {
     $directory = dirname($destination);
     if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
         throw new RuntimeException('Could not create the media folder for a restored file.');
     }
-    $mediaRoot = realpath(bms_media_public_root());
     $real = realpath($directory);
-    if ($mediaRoot === false || $real === false || ($real !== $mediaRoot && !str_starts_with($real, $mediaRoot . DIRECTORY_SEPARATOR))) {
-        throw new RuntimeException('A restored media file would be written outside the media folder.');
+    foreach ([bms_media_public_root(), bms_media_hold_root()] as $root) {
+        $root = realpath($root);
+        if ($root !== false && $real !== false && ($real === $root || str_starts_with($real, $root . DIRECTORY_SEPARATOR))) {
+            return;
+        }
     }
+    throw new RuntimeException('A restored media file would be written outside the media folder.');
 }
 
 /** Copy a staged file into place through a temporary name in the same folder. */
@@ -555,7 +561,7 @@ function bms_portability_restore_variants(array $item, string $token): array
                 continue;
             }
         } else {
-            bms_portability_place_file($stagedPath, $destination);
+            bms_portability_place_file($stagedPath, bms_media_write_target($path));
         }
         $metadata = bms_media_variant_metadata($path);
         if ($metadata) {
@@ -568,7 +574,7 @@ function bms_portability_restore_variants(array $item, string $token): array
 /** Insert the media record for a restored file and return it. */
 function bms_portability_insert_media_record(array $item, string $path, array $valid, array $privacy, array $variants): array
 {
-    $destination = bms_public_path($path);
+    $destination = bms_media_current_file($path);
     $mime = (string)($valid['mime'] ?? '');
     $width = null;
     $height = null;
@@ -679,10 +685,12 @@ function bms_portability_restore_media_item(array $item, string $token): array
     $valid = bms_media_validate_upload(['name' => $name, 'tmp_name' => $stagedPath, 'size' => (int)filesize($stagedPath), 'error' => UPLOAD_ERR_OK]);
     $isImage = str_starts_with((string)$valid['mime'], 'image/');
     $keepBytes = !$isImage || (string)($item['privacy_status'] ?? '') === 'cleaned';
+    // Inside a hold, the file waits in the hold's folder until its record is saved.
+    $target = bms_media_write_target($path);
     $written = false;
     try {
         if ($keepBytes) {
-            bms_portability_place_file($stagedPath, $destination);
+            bms_portability_place_file($stagedPath, $target);
             $written = true;
             $status = (string)($item['privacy_status'] ?? '');
             $privacy = [
@@ -693,18 +701,18 @@ function bms_portability_restore_media_item(array $item, string $token): array
                 $privacy['note'] = bms_media_privacy_default_note($privacy['status']);
             }
         } else {
-            bms_portability_prepare_media_directory($destination);
+            bms_portability_prepare_media_directory($target);
             $written = true;
-            $privacy = bms_media_privacy_store_upload($valid, $destination);
-            @chmod($destination, 0644);
+            $privacy = bms_media_privacy_store_upload($valid, $target);
+            @chmod($target, 0644);
         }
         $variants = $keepBytes && $path === bms_portability_clean_media_path((string)($item['public_path'] ?? ''))
             ? bms_portability_restore_variants($item, $token)
             : [];
         bms_portability_insert_media_record($item, $path, $valid, $privacy, $variants);
     } catch (Throwable $e) {
-        if ($written && is_file($destination)) {
-            @unlink($destination);
+        if ($written && is_file($target)) {
+            @unlink($target);
         }
         throw $e;
     }
