@@ -29,7 +29,8 @@
  *
  * - the editor in Visual, Markdown, and Preview mode, the media picker, the
  *   keyboard shortcuts dialog, Screen Controls, a chosen place and the Add a
- *   place dialog in Location, and the autosave recovery banner.
+ *   place dialog in Location, and the autosave recovery banner. Behind the
+ *   Add a place dialog is the editor under the --admin-overlay token.
  *
  * It also checks that the Visual pane of the editor uses the Admin font, and
  * that the installed-app colors default to black: the
@@ -242,6 +243,53 @@ bts_section('Editor (K5, L26)', static function () use ($source, $report): void 
     foreach ($states as $state => $label) {
         palette_expect_tokens($results, $state, $label . ' draws only --admin-* token colors');
     }
+
+    // Behind the Add a place dialog is the editor under the --admin-overlay
+    // token, with the pointer on the dialog and on the backdrop: the backdrop
+    // has that color, and no pixel outside the dialog is brighter than white
+    // under it.
+    $backdrop = (array)($results['values']['placeBackdrop'] ?? []);
+    $scale = max(1, (int)($backdrop['scale'] ?? 1));
+    $problems = [];
+    $checked = 0;
+    foreach (['desktop', 'phone'] as $size) {
+        $entry = (array)($backdrop[$size] ?? []);
+        $dialog = (array)($entry['dialog'] ?? []);
+        foreach (['rest', 'hover'] as $state) {
+            $probe = (array)($entry[$state] ?? []);
+            $background = (string)($probe['background'] ?? '');
+            $overlay = (string)($probe['overlay'] ?? '');
+            if ($background === '' || $background !== $overlay) {
+                $problems[] = $size . ' ' . $state . ': backdrop ' . ($background ?: 'missing') . ', --admin-overlay ' . ($overlay ?: 'missing');
+            }
+            $image = isset($probe['screenshot']) ? @imagecreatefrompng($report . '/' . $probe['screenshot']) : false;
+            if ($image === false || $dialog === [] || preg_match('/rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/', $overlay, $color) !== 1) {
+                $problems[] = $size . ' ' . $state . ': no screenshot or overlay to measure';
+                continue;
+            }
+            $alpha = (float)($color[4] ?? 1);
+            $limit = (int)ceil(max((float)$color[1], (float)$color[2], (float)$color[3]) * $alpha + 255 * (1 - $alpha)) + 1;
+            $left = (int)floor($dialog['x'] * $scale) - 1;
+            $top = (int)floor($dialog['y'] * $scale) - 1;
+            $right = (int)ceil(($dialog['x'] + $dialog['width']) * $scale) + 1;
+            $bottom = (int)ceil(($dialog['y'] + $dialog['height']) * $scale) + 1;
+            $brightest = 0;
+            for ($y = 0; $y < imagesy($image); $y += $scale) {
+                for ($x = 0; $x < imagesx($image); $x += $scale) {
+                    if ($x >= $left && $x <= $right && $y >= $top && $y <= $bottom) {
+                        continue;
+                    }
+                    $rgb = imagecolorat($image, $x, $y);
+                    $brightest = max($brightest, ($rgb >> 16) & 255, ($rgb >> 8) & 255, $rgb & 255);
+                    $checked++;
+                }
+            }
+            if ($brightest > $limit) {
+                $problems[] = $size . ' ' . $state . ': a pixel outside the dialog has a channel of ' . $brightest . ', above ' . $limit;
+            }
+        }
+    }
+    bts_check($problems === [] && $checked > 0, 'Behind the Add a place dialog is the editor under --admin-overlay, with the pointer on the dialog and on the backdrop (' . ($problems === [] ? $checked . ' pixels checked' : implode('; ', $problems)) . ')');
 });
 
 bts_section('Preview (L24)', static function () use ($source, $report): void {

@@ -331,6 +331,32 @@ function previewBarStyles() {
         await page.locator('.editor-location-card [data-place-create-open]').click();
         await page.locator('.editor-location-card [data-place-create-modal]:not([hidden])').waitFor();
         await record('editor-place-dialog', {scope: '.editor-location-card .local-places-create-modal'});
+        // The area behind the dialog: the backdrop's color with the pointer on
+        // the dialog and on the backdrop, the --admin-overlay value there, and
+        // a screenshot of each.
+        result.values.placeBackdrop = {scale: SCALE};
+        for (const [size, viewport] of VIEWPORTS) {
+          await page.setViewportSize(viewport);
+          await page.waitForTimeout(80);
+          const dialog = await page.locator('.editor-location-card .local-places-create-dialog').boundingBox();
+          const entry = {dialog};
+          for (const [state, point] of [['rest', {x: dialog.x + dialog.width / 2, y: dialog.y + dialog.height / 2}], ['hover', {x: 4, y: 4}]]) {
+            await page.mouse.move(point.x, point.y);
+            await page.waitForTimeout(80);
+            entry[state] = await page.locator('.editor-location-card .local-places-create-backdrop').evaluate((element) => {
+              const probe = document.createElement('span');
+              probe.style.backgroundColor = 'var(--admin-overlay)';
+              element.parentElement.appendChild(probe);
+              const overlay = getComputedStyle(probe).backgroundColor;
+              probe.remove();
+              return {background: getComputedStyle(element).backgroundColor, overlay};
+            });
+            entry[state].screenshot = 'editor-place-dialog-' + state + '-' + size + '.png';
+            await page.screenshot({path: path.join(out, entry[state].screenshot)});
+          }
+          result.values.placeBackdrop[size] = entry;
+        }
+        await page.setViewportSize(VIEWPORTS[0][1]);
         await page.locator('.editor-location-card .local-places-create-close').click();
         // A local browser backup newer than the saved post offers recovery.
         const key = await page.locator('input[name="autosave_key"]').inputValue();
