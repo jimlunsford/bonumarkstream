@@ -293,7 +293,7 @@ Before proposing changes:
 - Run PHP lint on changed PHP files
 - Run JavaScript syntax checks on changed JavaScript files
 - Validate changed JSON files
-- Run the package smoke test, `php scripts/smoke-test.php --source-tree`, on a clean copy of the tracked files; [CONTRIBUTING.md](CONTRIBUTING.md#package-smoke-test) has the commands. In an extracted release package, run `php scripts/smoke-test.php` without the flag. Installed sites use Admin > System Check instead
+- Run the package smoke test, `php scripts/smoke-test.php --source-tree`, from the checkout root; [CONTRIBUTING.md](CONTRIBUTING.md#package-smoke-test) describes it. In an extracted release package, run `php scripts/smoke-test.php` without the flag. Installed sites use Admin > System Check instead
 - Run the disposable MySQL/MariaDB database smoke test for installer, migration, or upgrade changes
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for project rules and the release verification contract.

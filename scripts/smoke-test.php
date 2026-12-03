@@ -63,11 +63,20 @@ function bm_smoke_is_repository_only(string $relative): bool
     return false;
 }
 
-function bm_smoke_files(string $root): array
+/**
+ * Every file in the tree, sorted. With $skipGitFolder, used for a source tree
+ * (--source-tree), a .git folder at the root is left out: it holds Git's own
+ * data, not package files, so the test can run in a repository checkout. A
+ * release package is checked without it, since a package must not have one.
+ */
+function bm_smoke_files(string $root, bool $skipGitFolder): array
 {
     $files = [];
     $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        new RecursiveCallbackFilterIterator(
+            new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+            static fn(SplFileInfo $item): bool => !($skipGitFolder && $item->getFilename() === '.git' && $item->getPath() === $root && $item->isDir())
+        ),
         RecursiveIteratorIterator::LEAVES_ONLY
     );
 
@@ -518,7 +527,7 @@ $unguardedMbPatterns = [
     '$safeError = mb_substr(',
     'if (mb_strlen($value',
 ];
-foreach (bm_smoke_files($root) as $phpPath) {
+foreach (bm_smoke_files($root, !$checkReleaseManifest) as $phpPath) {
     if (strtolower(pathinfo($phpPath, PATHINFO_EXTENSION)) !== 'php') {
         continue;
     }
@@ -2331,7 +2340,7 @@ if ($checkReleaseManifest && (!is_array($manifest) || !isset($manifest['files'])
         $manifestFiles[$relative] = true;
     }
 
-    foreach (bm_smoke_files($root) as $path) {
+    foreach (bm_smoke_files($root, !$checkReleaseManifest) as $path) {
         $relative = bm_smoke_relative($root, $path);
         if ($relative === '_bonumark_stream/RELEASE-MANIFEST.json' || bm_smoke_is_repository_only($relative)) {
             continue;
@@ -3486,7 +3495,7 @@ foreach (glob($root . '/_bonumark_stream/themes/*/theme.json') ?: [] as $themeMa
     }
 }
 
-foreach (bm_smoke_files($root) as $path) {
+foreach (bm_smoke_files($root, !$checkReleaseManifest) as $path) {
     $relative = bm_smoke_relative($root, $path);
     $contents = (string)file_get_contents($path);
 
@@ -3529,7 +3538,7 @@ foreach ($forbiddenPaths as $relative) {
 $runtimeDataPattern = '#^(?:media/(?!\.gitkeep$|\.htaccess$)|uploads/|exports/|_bonumark_stream/(?:tmp|import-staging|imports|content)/|_bonumark_stream/data/(?!\.gitkeep$)|_bonumark_stream/backups/(?!\.gitkeep$|upgrades/\.gitkeep$))#i';
 $sensitiveNamePattern = '#(^|/)(?:\.env(?:\..*)?|id_(?:rsa|ed25519)|[^/]+\.(?:sql|sqlite|sqlite3|db|log|pem|key))$#i';
 $privateKeyPattern = '/-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----\s+[A-Za-z0-9+\/=\r\n]{80,}-----END (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/';
-foreach (bm_smoke_files($root) as $path) {
+foreach (bm_smoke_files($root, !$checkReleaseManifest) as $path) {
     $relative = bm_smoke_relative($root, $path);
     if (is_link($path)) {
         bm_smoke_fail($failures, 'Package must not contain symbolic links: ' . $relative);

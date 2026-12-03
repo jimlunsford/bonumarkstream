@@ -221,6 +221,15 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/smoke-test.php --source-tree
 
+      - name: Run development smoke test in the repository checkout
+        if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The checkout has a .git folder, which --source-tree skips, and
+          # nothing untracked: the steps above write only under RUNNER_TEMP.
+          php scripts/smoke-test.php --source-tree
+
       - name: Run strict release source-tree smoke test
         if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
         shell: bash

@@ -25,7 +25,7 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - Do not commit `_bonumark_stream/config.php`, `installed.lock`, uploads, exports, backups, logs, database dumps, API tokens, or local test data.
 - Update public documentation only when the source actually supports the documented behavior.
 - Run PHP lint across changed PHP files, JavaScript syntax checks across changed JavaScript files, and JSON validation for changed JSON files.
-- Run the package smoke test with `--source-tree` on a clean copy of the tracked files, as described in [Package smoke test](#package-smoke-test).
+- Run the package smoke test, `php scripts/smoke-test.php --source-tree`, from the checkout root, as described in [Package smoke test](#package-smoke-test).
 - When changing Nginx support, run `nginx -t` against the shipped example in a disposable test configuration and keep its route/security contract aligned with the bundled Apache/LiteSpeed rules.
 - For database, installer, or upgrade changes, test against disposable supported targets (MySQL 8.0+ and/or MariaDB 10.6+) before proposing the change, and record the exact server version used.
 - Keep `.github/workflows/compatibility.yml` and `docs/COMPATIBILITY.md` aligned with the documented PHP/database floors and reference targets.
@@ -35,7 +35,13 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 
 `scripts/smoke-test.php` checks a source tree or a release package. It is not for an installed site; use Admin > System Check there.
 
-In a repository checkout, run it with `--source-tree` on a copy of the tracked files, the way CI does. From the checkout root:
+In a repository checkout, run it with `--source-tree` from the checkout root:
+
+```bash
+php scripts/smoke-test.php --source-tree
+```
+
+With `--source-tree`, the test skips the `.git/` folder. It checks every other file in the checkout, untracked files included, so a local file such as test output or an editor backup can fail it. To check only the tracked files, run it on a copy of them, as CI also does:
 
 ```bash
 clean="$(mktemp -d)"
@@ -43,7 +49,7 @@ git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean"
 (cd "$clean" && php scripts/smoke-test.php --source-tree)
 ```
 
-The copy leaves out `.git/` and untracked local files, which the test would otherwise scan. Stage new files with `git add` first so they are copied.
+Stage new files with `git add` first so they are copied.
 
 Without `--source-tree`, the test also checks every file against `_bonumark_stream/RELEASE-MANIFEST.json`. The manifest is regenerated only when a release package is built, so in a development checkout that check fails by design.
 
