@@ -12,7 +12,8 @@
  *   database step with and without a connection error, site setup with and
  *   without an error, and the installer's error page.
  *
- * It also checks that the installed-app colors default to black: the
+ * It also checks that the Visual pane of the editor uses the Admin font, and
+ * that the installed-app colors default to black: the
  * installer stores #000000, and the theme-color meta tag, the manifest, and
  * the icons generated from a Site Identity favicon use it. A new background
  * color gives the generated icons new addresses.
@@ -190,6 +191,23 @@ bts_section('Installed-app colors (K4)', static function () use ($source): void 
     $newColors = array_map($corner, array_merge($newIcons, [$recolored['touch']]));
     bts_check(count($newIcons) === 2 && array_intersect($newIcons, $generated) === [] && $recolored['touch'] !== $withIcon['touch'] && array_unique($newColors) === ['#336699'],
         'A new background color gives the generated icons new addresses, drawn on it (' . implode(', ', $newColors) . ')');
+});
+
+bts_section('Editor (K5)', static function () use ($source, $report): void {
+    $site = bts_site_start(['source' => $source]);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $body = "\nA first paragraph in the Visual pane.\n\n## A heading\n\nA second paragraph with **bold** text.\n\n- One item\n- Another item\n";
+        $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Palette Post', 'palette-post', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/palette-post.md', NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')")
+            ->execute([$owner, $body, hash('sha256', $body)]);
+        bms_stream_sort_keys_fill_missing();
+        PHP);
+    $results = palette_browser('editor', $site, $report, ['password' => BTS_OWNER_PASSWORD, 'post' => 'palette-post']);
+    $fonts = (array)($results['values']['fonts'] ?? []);
+    $admin = (string)($fonts['admin'] ?? '');
+    $text = array_unique(array_merge([(string)($fonts['visual'] ?? '')], (array)($fonts['visualText'] ?? [])));
+    bts_check($admin !== '' && count((array)($fonts['visualText'] ?? [])) >= 4 && $text === [$admin],
+        'The Visual pane and its paragraphs and list items use the Admin font (' . $admin . ' / ' . implode(' | ', $text) . ')');
 });
 
 if (!$keepReport) {

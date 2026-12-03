@@ -140,6 +140,13 @@ function paletteScan({scope, ignore}) {
     const page = await context.newPage();
     page.on('dialog', (dialog) => dialog.dismiss());
 
+    const signIn = async () => {
+      await page.goto(base + '/admin/login.php');
+      await page.locator('[name=username]').fill('owner');
+      await page.locator('[name=password]').fill(args.password);
+      await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+    };
+
     // Records the colors of one state at both sizes and saves a screenshot of each.
     const record = async (name, options = {}) => {
       const scope = options.scope || 'body';
@@ -201,6 +208,35 @@ function paletteScan({scope, ignore}) {
       const response = await page.goto(base + '/install.php');
       result.values.status = response ? response.status() : 0;
       await record('installer-error-page');
+    } else if (scenario === 'editor') {
+      await signIn();
+      const open = async (url) => {
+        await page.goto(base + url);
+        // The editor script marks its root with the current mode once it runs.
+        await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+      };
+      const mode = async (name) => {
+        await page.locator('#editor-tab-' + name).click();
+        await page.locator('#editor-tab-' + name + '[aria-selected="true"]').waitFor();
+      };
+      await open('/admin/edit.php?type=published&file=' + args.post + '.md');
+      await mode('visual');
+      // The fonts of the Admin body and of the text in the Visual pane.
+      result.values.fonts = await page.evaluate(() => {
+        const family = (node) => getComputedStyle(node).fontFamily;
+        const pane = document.querySelector('#visual-editor');
+        return {
+          admin: family(document.body),
+          visual: pane ? family(pane) : '',
+          visualText: pane ? Array.from(pane.querySelectorAll('p, li')).map(family) : [],
+        };
+      });
+      await record('editor-visual', {scope: '.dual-editor'});
+      await mode('markdown');
+      await record('editor-markdown', {scope: '.dual-editor'});
+      await mode('preview');
+      await record('editor-preview', {scope: '.dual-editor'});
+      await mode('visual');
     } else {
       throw Error('Unknown scenario ' + scenario);
     }
