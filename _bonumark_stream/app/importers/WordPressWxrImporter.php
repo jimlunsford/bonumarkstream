@@ -267,7 +267,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         foreach (libxml_get_errors() as $error) {
             if ($error->level >= LIBXML_ERR_ERROR) {
                 libxml_clear_errors();
-                throw new BMS_WxrXmlError('Line ' . $error->line . ': ' . trim($error->message));
+                throw new BMS_WxrXmlError('The export is not well-formed XML at line ' . (int)$error->line . '.');
             }
         }
         libxml_clear_errors();

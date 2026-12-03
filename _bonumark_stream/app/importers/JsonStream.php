@@ -124,7 +124,7 @@ final class BMS_JsonStream
         $raw = $this->value(true);
         $value = json_decode($raw, true);
         if ($value === null && json_last_error() !== JSON_ERROR_NONE) {
-            throw new BMS_JsonStreamError('A value is not valid JSON: ' . json_last_error_msg() . '.');
+            throw new BMS_JsonStreamError('A value is not valid JSON.');
         }
         return $value;
     }
