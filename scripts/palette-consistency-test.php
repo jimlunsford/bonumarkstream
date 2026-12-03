@@ -123,6 +123,38 @@ $expect(is_array($steps) && count($steps) === 2
     && str_contains((string)($steps[1] ?? ''), "`setting_key` = 'pwa_background_color' AND CAST(LOWER(`setting_value`) AS BINARY) = '#0f172a'"),
     'Migration 0035 rewrites each color only while it equals its old default, in any letter case');
 
+// The bundled icons, used when no Site Identity favicon is set, are drawn on
+// the installed-app background: #000000 at every edge, and no pixel of the
+// old #111827.
+foreach (['assets/icons/bonumark-icon-192.png' => 192, 'assets/icons/bonumark-icon-512.png' => 512] as $relative => $size) {
+    $image = function_exists('imagecreatefrompng') ? @imagecreatefrompng($root . '/' . $relative) : false;
+    $problems = [];
+    if ($image === false || imagesx($image) !== $size || imagesy($image) !== $size) {
+        $problems[] = 'not a ' . $size . ' x ' . $size . ' PNG';
+    } else {
+        $hex = static function (int $x, int $y) use ($image): string {
+            $rgb = imagecolorsforindex($image, imagecolorat($image, $x, $y));
+            return sprintf('#%02x%02x%02x', $rgb['red'], $rgb['green'], $rgb['blue']);
+        };
+        $last = $size - 1;
+        foreach ([[0, 0], [$last, 0], [0, $last], [$last, $last], [intdiv($size, 2), 0], [0, intdiv($size, 2)]] as [$x, $y]) {
+            if ($hex($x, $y) !== '#000000') {
+                $problems[] = $x . ',' . $y . ' is ' . $hex($x, $y);
+            }
+        }
+        $old = 0;
+        for ($y = 0; $y < $size; $y++) {
+            for ($x = 0; $x < $size; $x++) {
+                $old += $hex($x, $y) === '#111827' ? 1 : 0;
+            }
+        }
+        if ($old > 0) {
+            $problems[] = $old . ' pixels of #111827';
+        }
+    }
+    $expect($problems === [], $relative . ' is drawn on #000000' . ($problems === [] ? '' : ' (' . implode(', ', array_slice($problems, 0, 4)) . ')'));
+}
+
 // 2. An Admin preview loads admin-shell.css and admin-preview-bar.css on a
 // public theme page, so neither may hold a rule that reaches theme markup.
 $scopes = [
