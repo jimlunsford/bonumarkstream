@@ -101,7 +101,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             }
 
             if (trim($item->body) === '' && trim($item->featuredMedia) === '') {
-                $result->addWarning('Skipped WordPress post ' . ($index + 1) . ' because it had no importable body or featured image.');
+                $result->addWarning($this->textTooLarge($xmlItem)
+                    ? 'Skipped WordPress post ' . ($index + 1) . $this->postName($xmlItem) . ' because it is too large to read (' . number_format(strlen($xmlItem) / 1048576, 1) . ' MB).'
+                    : 'Skipped WordPress post ' . ($index + 1) . ' because it had no importable body or featured image.');
                 continue;
             }
 
@@ -420,13 +422,45 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         return $item;
     }
 
-    private function childValue(string $xml, string $tag): string
+    /** The pattern that reads the first $tag element of an item. */
+    private function fieldPattern(string $tag): string
     {
         $quoted = preg_quote($tag, '#');
-        if (preg_match('#<' . $quoted . '\b[^>]*>(.*?)</' . $quoted . '>#is', $xml, $match) !== 1) {
+        return '#<' . $quoted . '\b[^>]*>(.*?)</' . $quoted . '>#is';
+    }
+
+    private function childValue(string $xml, string $tag): string
+    {
+        if (preg_match($this->fieldPattern($tag), $xml, $match) !== 1) {
             return '';
         }
         return $this->decodeXmlValue((string)$match[1]);
+    }
+
+    /**
+     * Whether a post's text is too large for this server to read. The
+     * pattern that reads a field stops at PCRE's limits, which a field of
+     * about 1 MB reaches with PHP's default pcre.backtrack_limit, and then
+     * reads as empty.
+     */
+    private function textTooLarge(string $xmlItem): bool
+    {
+        foreach (['content:encoded', 'description'] as $tag) {
+            if (preg_match($this->fieldPattern($tag), $xmlItem) === false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The post's title, or its slug, as ', "Title",' for a warning; '' when it has neither. */
+    private function postName(string $xmlItem): string
+    {
+        $name = $this->htmlToPlainText($this->childValue($xmlItem, 'title'));
+        if ($name === '') {
+            $name = trim($this->childValue($xmlItem, 'wp:post_name'));
+        }
+        return $name !== '' ? ', "' . bms_stream_limit_text($name, 80) . '",' : '';
     }
 
     private function decodeXmlValue(string $value): string
