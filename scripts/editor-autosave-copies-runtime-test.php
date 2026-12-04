@@ -20,7 +20,7 @@
  *
  * Throughout, the Screen Controls and sidebar card preferences, the editor's
  * remembered mode, a key of another application, a sessionStorage key, and
- * the service worker registrations stay as they were.
+ * the public site's service worker registration stay as they were.
  *
  * BMS_EDITOR_COPIES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires Chrome and the
@@ -66,7 +66,9 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
         return;
     }
 
-    $site = bts_site_start(['source' => $source]);
+    // The installable-app setting is on, so the public site registers its
+    // service worker, and the test can show that nothing here removes it.
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1']]);
     bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
         $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, '', ?, '{}', ?, ?, ?, NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')");
@@ -98,7 +100,8 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     $copies = static fn(string $point): array => copies_in(is_array($points[$point]['local'] ?? null) ? $points[$point]['local'] : []);
     $has = static fn(string $point, string $key): bool => $key !== '' && in_array($key, $copies($point), true);
 
-    bts_check($has('post-copy', $postKey), 'A failed autosave keeps a browser copy of the Stream Post (' . copies_show($copies('post-copy')) . ')');
+    bts_check(($result['workers'] ?? 0) >= 1, 'The public site\'s service worker is registered before the editors are used (' . (int)($result['workers'] ?? 0) . ' registration(s))');
+    bts_check($has('post-copy', $postKey),'A failed autosave keeps a browser copy of the Stream Post (' . copies_show($copies('post-copy')) . ')');
     $refusal = (string)($points['post-refused']['notice'] ?? '');
     bts_check(str_contains($refusal, 'already uses this slug'), 'The server refuses a save that takes another Stream Post\'s slug');
     bts_check($has('post-refused', $postKey), 'A save the server refuses keeps the copy (' . copies_show($copies('post-refused')) . ')');

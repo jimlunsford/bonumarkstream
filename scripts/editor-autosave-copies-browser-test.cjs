@@ -100,6 +100,13 @@ result.preserved = preserved;
     };
 
     await login();
+    // The public site registers its service worker (the installable-app
+    // setting is on); wait for it to be active, for at most 15 seconds.
+    await page.goto(base + '/');
+    await Promise.race([
+      page.evaluate(() => ('serviceWorker' in navigator ? navigator.serviceWorker.ready.then(() => true) : false)),
+      new Promise((resolve) => setTimeout(resolve, 15000)),
+    ]);
     result.workers = await workers();
     const editorPath = new URL(base + '/admin/edit.php').pathname;
     const pageEditorPath = new URL(base + '/admin/page-edit.php').pathname;
