@@ -8,6 +8,12 @@
  *    the docs and layouts/. Theme Health passes, and every stylesheet the
  *    theme declares is served from a file that exists. No file names the
  *    retired private copies.
+ *
+ * 2. The two declarative regression fixtures under
+ *    scripts/fixtures/declarative-themes/ hold only the CSS their tests need:
+ *    the presentation of their own Profile, Stream Card, Site Header and Home
+ *    compositions, and the tokens it uses. Every rule styles a declarative
+ *    layout or sets tokens, and every custom property used is defined.
  */
 declare(strict_types=1);
 
@@ -19,6 +25,7 @@ if (PHP_SAPI !== 'cli') {
 error_reporting(E_ALL);
 $root = dirname(__DIR__);
 require_once $root . '/_bonumark_stream/app/themes.php';
+require_once __DIR__ . '/fixtures/admin-css.php';
 $failures = 0;
 $checks = 0;
 $expect = static function (bool $condition, string $label) use (&$failures, &$checks): void {
@@ -74,6 +81,32 @@ foreach (btc_test_files($root) as $relative) {
     }
 }
 $expect($naming === [], 'No code, configuration or test names the retired private copies' . ($naming === [] ? '' : ' (' . implode(', ', array_slice($naming, 0, 8)) . ')'));
+
+// 2. The declarative fixtures hold their own presentation only.
+foreach (['profile-editorial', 'profile-split'] as $fixture) {
+    $relative = 'scripts/fixtures/declarative-themes/' . $fixture . '/assets/css/theme.css';
+    $css = (string)@file_get_contents($root . '/' . $relative);
+    $rules = bac_parse($css);
+    $other = [];
+    foreach ($rules as $rule) {
+        $tokens = $rule['selectors'] === ['body.bonumark-public'] && $rule['declarations'] !== [];
+        foreach ($rule['declarations'] as $declaration) {
+            // A token rule may also paint the page background.
+            if (!str_starts_with($declaration['property'], '--') && $declaration['property'] !== 'background') {
+                $tokens = false;
+            }
+        }
+        if (!$tokens && preg_match('/\.bms-layout-|\.is-declarative-/', $rule['selector_text']) !== 1) {
+            $other[] = $rule['line'] . ' ' . substr(bac_squash($rule['selector_text']), 0, 60);
+        }
+    }
+    $expect($rules !== [] && $other === [], $relative . ' only styles declarative layouts and sets tokens (' . count($rules) . ' rules'
+        . ($other === [] ? '' : ', ' . count($other) . ' others, such as ' . implode('; ', array_slice($other, 0, 3))) . ')');
+    preg_match_all('/var\(\s*(--[\w-]+)/', $css, $used);
+    preg_match_all('/(?<![\w-])(--[\w-]+)\s*:/', $css, $defined);
+    $undefined = array_values(array_diff(array_unique($used[1]), $defined[1]));
+    $expect($used[1] !== [] && $undefined === [], $relative . ' defines every custom property it uses' . ($undefined === [] ? '' : ' (undefined: ' . implode(', ', $undefined) . ')'));
+}
 
 fwrite(STDOUT, "\nBundled theme CSS static test: {$checks} checks, {$failures} failed.\n");
 exit($failures === 0 ? 0 : 1);

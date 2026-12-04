@@ -79,11 +79,9 @@ $allowed = [
     '_bonumark_stream/migrations/README.md' => 'the description of migration 0035',
     'docs/UPGRADING.md' => 'the owner note for migration 0035, which names the old defaults',
     'scripts/palette-consistency-test.php' => 'this test',
-    // The Save button text of the bundled theme's inline editor, not an
-    // installed-app color. Theme CSS is Work 58.
+    // The Save button text of the bundled theme's inline editor, dark text
+    // on the accent color, not an installed-app color.
     'assets/themes/default/assets/css/theme.css' => 'theme CSS',
-    'scripts/fixtures/declarative-themes/profile-editorial/assets/css/theme.css' => 'theme CSS',
-    'scripts/fixtures/declarative-themes/profile-split/assets/css/theme.css' => 'theme CSS',
 ];
 $found = [];
 foreach (bms_palette_shipped_files($root) as $relative) {
