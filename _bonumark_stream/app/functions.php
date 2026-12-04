@@ -2676,6 +2676,23 @@ function bms_take_saved_editor_copies(): array
 }
 
 /**
+ * Deletes the signed-in user's server autosave of the post just saved: the
+ * record under the autosave_key its editor sent. Call it only once the save
+ * has succeeded. The key must name that post, by its file ($file, as the
+ * editor opened it) or, for a new post, as a new post, so a save never
+ * deletes another post's autosave.
+ */
+function bms_clear_submitted_autosave(string $file = ''): void
+{
+    $key = trim((string)($_POST['autosave_key'] ?? ''));
+    $names = $file !== '' ? ':file:' . basename($file) : ':new-stream-post';
+    if (preg_match('/^bonumark-autosave:\/[^\s:"\'<>\\\\]*' . preg_quote($names, '/') . '$/', $key) !== 1 || !function_exists('bms_delete_autosave')) {
+        return;
+    }
+    bms_delete_autosave($key);
+}
+
+/**
  * The address fragment that sends the page loaded after a successful
  * sign-out the code the sign-out form sent, so assets/sign-out.js there
  * deletes the editor's browser copies. Empty when the form sent no code.

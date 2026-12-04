@@ -20,11 +20,8 @@ bms_require_content_file_access($section, $file, 'publish_content', is_array($pa
 try {
     $page = bms_publish_file($file);
     $publishedFile = basename($page['slug'] . '.md');
-    $autosaveKey = trim((string)($_POST['autosave_key'] ?? ''));
-    if ($autosaveKey !== '' && function_exists('bms_delete_autosave')) {
-        bms_delete_autosave($autosaveKey);
-    }
-    bms_note_saved_editor_copy($autosaveKey);
+    bms_clear_submitted_autosave($file);
+    bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
     bms_flash('Published “' . $page['title'] . '”. The stream post is live.', 'success');
 
     if ($return === 'content') {

@@ -105,6 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId);
             }
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
+            bms_clear_submitted_autosave($file);
             bms_flash('Updated “' . $updatedPage['title'] . '”. The live stream post is current through dynamic rendering.', 'success');
             bms_redirect(bms_admin_url('edit.php?type=published&file=' . urlencode($newFilename)));
         }
@@ -116,6 +117,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc);
             }
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
+            bms_clear_submitted_autosave($file);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
             bms_redirect(bms_admin_url('edit.php?type=scheduled&file=' . urlencode($newFilename)));
         }
@@ -129,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId);
         }
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
+        bms_clear_submitted_autosave($file);
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
         bms_redirect(bms_admin_url('edit.php?type=draft&file=' . urlencode($newFilename)));
     } catch (Throwable $e) {
