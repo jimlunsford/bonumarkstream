@@ -10,4 +10,4 @@ To create a Declarative Layout theme, use the same code-free theme package rules
 
 Themes may include metadata, settings, CSS, images, fonts, screenshots, documentation, and explicitly declared private layout JSON. Themes may not include PHP, JavaScript, arbitrary HTML, route handlers, database writes, permission logic, server config files, symlinks, expressions, callbacks, or application behavior.
 
-Theme asset URLs use the theme manifest `version` as their cache revision. Bump the theme version whenever presentation assets or layout files change.
+Theme asset URLs carry a fingerprint of the file, so an edited stylesheet or screenshot gets a new address without a version change. Fonts and images a stylesheet loads with `url()` have none: give an edited one a new file name. Bump the theme version whenever presentation assets or layout files change, so owners can tell releases apart.

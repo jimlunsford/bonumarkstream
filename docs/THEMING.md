@@ -126,7 +126,9 @@ A declared but missing, malformed, unsupported, or structurally invalid layout m
 
 ## Theme asset versioning
 
-Theme assets use the theme manifest `version` as their cache revision. Bump the theme version whenever CSS, images, fonts, screenshots, or layout JSON changes.
+Browsers keep theme files for up to a year, and the service worker keeps them until the next Bonumark Stream version. So that an edited file reaches visitors at once, the address of each theme file Bonumark Stream links, the stylesheets `theme.json` declares and the screenshot, carries a fingerprint of the file, as in `theme.css?h=0123456789abcdef`: the first 16 hexadecimal digits of its SHA-256. The address changes when the file's bytes change, and only then, whatever the theme's `version` says. Fonts and images that a stylesheet loads itself with `url()` have no fingerprint: give an edited one a new file name.
+
+Bump the theme `version` whenever the theme's files change, so owners can tell one release of the theme from another.
 
 ## Profile presentation
 

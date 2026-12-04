@@ -297,6 +297,25 @@ try {
             foreach (['index.html', 'stream/index.html', 'stream/public-post/index.html', 'pages/public-page/index.html', 'feed.xml', 'stream/feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'assets/style.css', 'assets/stream.js', 'assets/themes/default/assets/css/theme.css'] as $required) {
                 bms_export_test_expect(isset($entries['static/' . $required]) && $entries['static/' . $required] !== '', $label . ': includes ' . $required);
             }
+            // A static server ignores the query: each file the static homepage
+            // links must be in the copy at its path, and a fingerprint in its
+            // address must name the copied bytes.
+            preg_match_all('/<(?:link|script)\b[^>]*\b(?:href|src)="(\/assets\/[^"?#]+)(\?[^"#]*)?"/', $entries['static/index.html'] ?? '', $links, PREG_SET_ORDER);
+            $unresolved = [];
+            $themeSheets = 0;
+            foreach ($links as $link) {
+                $file = 'static' . $link[1];
+                parse_str(ltrim(html_entity_decode($link[2] ?? '', ENT_QUOTES | ENT_HTML5), '?'), $query);
+                $fingerprint = (string)($query['h'] ?? '');
+                if (!isset($entries[$file]) || ($fingerprint !== '' && $fingerprint !== substr(hash('sha256', $entries[$file]), 0, 16))) {
+                    $unresolved[] = $link[1] . ($link[2] ?? '');
+                }
+                if (str_starts_with($link[1], '/assets/themes/') && str_ends_with($link[1], '.css') && $fingerprint !== '') {
+                    $themeSheets++;
+                }
+            }
+            bms_export_test_expect($links !== [] && $unresolved === [], $label . ': every file the static homepage links is in the static copy, under the fingerprint of its bytes' . ($unresolved === [] ? ' (' . count($links) . ' files)' : ' (' . implode(', ', $unresolved) . ')'));
+            bms_export_test_expect($themeSheets > 0, $label . ': the static homepage links the theme stylesheet by the fingerprint of its bytes');
             bms_export_test_expect(str_contains($entries['static/index.html'] ?? '', 'Published stream body with <strong>faithful words</strong>.'), $label . ': homepage faithful body');
             bms_export_test_expect(str_contains($entries['static/stream/public-post/index.html'] ?? '', 'Published Stream Title') && str_contains($entries['static/stream/public-post/index.html'] ?? '', 'Published stream body with <strong>faithful words</strong>.'), $label . ': Stream title and body');
             bms_export_test_expect(str_contains($entries['static/pages/public-page/index.html'] ?? '', 'Published Page Title') && str_contains($entries['static/pages/public-page/index.html'] ?? '', 'Published page body with <strong>faithful words</strong>.'), $label . ': Page title and body');

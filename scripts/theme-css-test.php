@@ -27,6 +27,13 @@
  *    once, and no custom property is declared twice for the same selector.
  *    The declarations kept only for browsers without a newer CSS feature,
  *    such as clamp(), are the listed ones.
+ *
+ * 5. A theme's asset URLs carry a fingerprint of the file's bytes, so a
+ *    browser that keeps theme CSS for a year fetches an edited stylesheet:
+ *    the URL changes when the bytes change, and only then, for Midnight
+ *    Ledger and for an installed theme (a copy of a declarative fixture).
+ *    The bundled app-icon fallback URLs carry a fingerprint too. Each URL is
+ *    read in a new PHP process, as a page request would.
  */
 declare(strict_types=1);
 
@@ -48,6 +55,46 @@ $expect = static function (bool $condition, string $label) use (&$failures, &$ch
         $failures++;
     }
 };
+
+/** Copy a folder. */
+function btc_test_copy(string $source, string $destination): void
+{
+    @mkdir($destination, 0700, true);
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $item) {
+        $target = $destination . '/' . substr($item->getPathname(), strlen($source) + 1);
+        if ($item->isDir()) {
+            @mkdir($target, 0700, true);
+        } else {
+            copy($item->getPathname(), $target);
+        }
+    }
+}
+
+/** Remove a folder. */
+function btc_test_remove(string $path): void
+{
+    if (!is_dir($path)) {
+        return;
+    }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
+        $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+    }
+    rmdir($path);
+}
+
+/** Run PHP code with the application of $tree loaded, in a new process, and return what it prints. */
+function btc_test_child(string $tree, string $code): string
+{
+    $process = proc_open([PHP_BINARY, '-r', 'require ' . var_export($tree . '/_bonumark_stream/app/themes.php', true) . '; ' . $code],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    fclose($pipes[0]);
+    $output = (string)stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+    return trim($output);
+}
 
 /** The repository files, as paths relative to $root, without .git and node_modules. */
 function btc_test_files(string $root): array
@@ -163,6 +210,57 @@ foreach ($themeStylesheets as $file) {
         'body.bonumark-public .stream-site-wrapper | padding-right: 0.55rem [@media (max-width: 520px)]',
         'body.bonumark-public .stream-site-wrapper | padding-right: 0.55rem [@media (max-width: 640px)]',
     ], 'The declarations of ' . $file . ' kept only as fallbacks for browsers without clamp() are the listed ones (' . count($fallbacks) . ')');
+}
+
+// 5. Asset URLs that change with the file's bytes, and only then.
+$tree = sys_get_temp_dir() . '/bms-theme-css-test-' . bin2hex(random_bytes(4));
+try {
+    btc_test_copy($root . '/_bonumark_stream/app', $tree . '/_bonumark_stream/app');
+    btc_test_copy($root . '/_bonumark_stream/themes/default', $tree . '/_bonumark_stream/themes/default');
+    btc_test_copy($root . '/assets/themes/default', $tree . '/assets/themes/default');
+    // An installed theme: a declarative fixture in the two theme folders.
+    $fixture = $root . '/scripts/fixtures/declarative-themes/profile-split';
+    btc_test_copy($fixture, $tree . '/_bonumark_stream/themes/profile-split');
+    btc_test_copy($fixture . '/assets', $tree . '/assets/themes/profile-split/assets');
+    btc_test_copy($root . '/assets/icons', $tree . '/assets/icons');
+    foreach (['default', 'profile-split'] as $slug) {
+        $cssFile = $tree . '/assets/themes/' . $slug . '/assets/css/theme.css';
+        $manifestFile = $tree . '/_bonumark_stream/themes/' . $slug . '/theme.json';
+        $url = static fn(): string => btc_test_child($tree, 'echo bms_public_theme_asset_url("assets/css/theme.css", ' . var_export($slug, true) . ');');
+        $original = (string)file_get_contents($cssFile);
+        $first = $url();
+        $expect($first === '/assets/themes/' . $slug . '/assets/css/theme.css?h=' . substr(hash('sha256', $original), 0, 16),
+            'The ' . $slug . ' stylesheet URL carries a fingerprint of its bytes (' . $first . ')');
+        $expect($url() === $first, 'The ' . $slug . ' stylesheet URL is the same on the next request');
+        // A new theme version, a changed screenshot and a changed layout file
+        // do not change the stylesheet's address.
+        $manifest = json_decode((string)file_get_contents($manifestFile), true);
+        $manifest['version'] = (string)($manifest['version'] ?? '1.0.0') . '.1';
+        file_put_contents($manifestFile, json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        file_put_contents($tree . '/assets/themes/' . $slug . '/assets/images/screenshot.png', 'changed', FILE_APPEND);
+        foreach (glob($tree . '/_bonumark_stream/themes/' . $slug . '/layouts/*.json') ?: [] as $layout) {
+            file_put_contents($layout, "\n", FILE_APPEND);
+        }
+        $expect($url() === $first, 'The ' . $slug . ' stylesheet URL stays when only the theme version, screenshot and layouts change');
+        file_put_contents($cssFile, $original . "\n/* edited */\n");
+        $edited = $url();
+        $expect($edited !== $first && str_ends_with($edited, '?h=' . substr((string)hash_file('sha256', $cssFile), 0, 16)), 'The ' . $slug . ' stylesheet URL changes when its bytes change (' . $edited . ')');
+        file_put_contents($cssFile, $original);
+        $expect($url() === $first, 'The ' . $slug . ' stylesheet URL returns to the first one when its bytes do');
+    }
+    foreach ([192 => 192, 180 => 192, 512 => 512] as $size => $file) {
+        $iconFile = $tree . '/assets/icons/bonumark-icon-' . $file . '.png';
+        $iconUrl = static fn(): string => btc_test_child($tree, 'echo bms_pwa_fallback_icon_url(' . $size . ');');
+        $first = $iconUrl();
+        $expect($first === '/assets/icons/bonumark-icon-' . $file . '.png?h=' . substr((string)hash_file('sha256', $iconFile), 0, 16),
+            'The bundled ' . $size . ' px app-icon fallback URL carries a fingerprint of the icon (' . $first . ')');
+        $original = (string)file_get_contents($iconFile);
+        file_put_contents($iconFile, 'redrawn', FILE_APPEND);
+        $expect($iconUrl() !== $first, 'The bundled ' . $size . ' px app-icon fallback URL changes when the icon does');
+        file_put_contents($iconFile, $original);
+    }
+} finally {
+    btc_test_remove($tree);
 }
 
 fwrite(STDOUT, "\nBundled theme CSS static test: {$checks} checks, {$failures} failed.\n");

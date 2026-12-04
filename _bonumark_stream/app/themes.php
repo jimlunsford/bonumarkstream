@@ -674,12 +674,31 @@ function bms_public_theme_asset_url(string $assetPath, ?string $slug = null): st
 
     $themeSlug = bms_theme_slug($slug ?? bms_active_public_theme_slug());
     $url = bms_url_path('assets/themes/' . $themeSlug . '/' . $assetPath);
+    // Browsers keep theme files for a year under their address, so the
+    // address carries a fingerprint of the file's bytes: it changes when the
+    // file changes, and only then, whatever the theme's version says.
+    $fingerprint = bms_public_theme_asset_fingerprint($themeSlug, $assetPath);
+    if ($fingerprint !== '') {
+        return $url . (str_contains($url, '?') ? '&' : '?') . 'h=' . $fingerprint;
+    }
+    // A declared file that is missing (Theme Health reports it).
     $theme = bms_read_theme_manifest($themeSlug);
     $revision = trim((string)($theme['version'] ?? ''));
     if ($revision === '') {
         $revision = bms_version();
     }
     return $url . (str_contains($url, '?') ? '&' : '?') . 'v=' . rawurlencode($revision);
+}
+
+/** The first 16 hex digits of the SHA-256 of a theme's public asset file, or '' when there is no such file. */
+function bms_public_theme_asset_fingerprint(string $themeSlug, string $assetPath): string
+{
+    static $fingerprints = [];
+    $file = bms_public_theme_asset_path($themeSlug . '/' . $assetPath);
+    if (!array_key_exists($file, $fingerprints)) {
+        $fingerprints[$file] = is_file($file) && is_readable($file) ? substr((string)hash_file('sha256', $file), 0, 16) : '';
+    }
+    return $fingerprints[$file];
 }
 
 function bms_public_theme_screenshot_url(array|string|null $theme = null): string

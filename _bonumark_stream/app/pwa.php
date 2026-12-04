@@ -80,7 +80,13 @@ function bms_pwa_script_url(): string
 function bms_pwa_fallback_icon_url(int $size): string
 {
     $fallbackSize = $size >= 512 ? 512 : 192;
-    return bms_url_path('assets/icons/bonumark-icon-' . $fallbackSize . '.png');
+    $path = 'assets/icons/bonumark-icon-' . $fallbackSize . '.png';
+    $url = bms_url_path($path);
+    // Browsers keep the icon for a year under its address, so the address
+    // carries a fingerprint of the file's bytes and changes when they do.
+    $file = bms_public_path($path);
+    $fingerprint = is_file($file) && is_readable($file) ? substr((string)hash_file('sha256', $file), 0, 16) : '';
+    return $fingerprint === '' ? $url : $url . (str_contains($url, '?') ? '&' : '?') . 'h=' . $fingerprint;
 }
 
 function bms_pwa_icon_source(): array

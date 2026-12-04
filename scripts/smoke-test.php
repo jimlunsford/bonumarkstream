@@ -1885,8 +1885,11 @@ if (!is_array($manifestData)) {
         bm_smoke_fail($failures, 'PWA manifest icons must be present.');
     } else {
         $iconSources = array_column($manifestData['icons'], 'src');
-        if (!in_array('/assets/icons/bonumark-icon-192.png', $iconSources, true) || !in_array('/assets/icons/bonumark-icon-512.png', $iconSources, true)) {
-            bm_smoke_fail($failures, 'PWA manifest must use bundled fallback icons when no Site Identity favicon is configured.');
+        foreach ([192, 512] as $fallbackIconSize) {
+            $fallbackIconPath = 'assets/icons/bonumark-icon-' . $fallbackIconSize . '.png';
+            if (!in_array('/' . $fallbackIconPath . '?h=' . substr((string)hash_file('sha256', $root . '/' . $fallbackIconPath), 0, 16), $iconSources, true)) {
+                bm_smoke_fail($failures, 'PWA manifest must use the bundled fallback icons, at addresses that carry a fingerprint of each file, when no Site Identity favicon is configured.');
+            }
         }
     }
     $shareTarget = $manifestData['share_target'] ?? null;
@@ -2906,11 +2909,11 @@ if (!is_file($themeLayoutsPath)) {
 
     $defaultThemeProbe = bms_read_theme_manifest('default');
     $defaultThemeAssetUrl = bms_public_theme_asset_url('assets/css/theme.css', 'default');
+    $defaultThemeCssFingerprint = substr((string)hash_file('sha256', $root . '/assets/themes/default/assets/css/theme.css'), 0, 16);
     if (!is_array($defaultThemeProbe)
-        || ($defaultThemeProbe['version'] ?? '') !== '1.9.7'
-        || !str_contains($defaultThemeAssetUrl, 'v=1.9.7')
-        || str_contains($defaultThemeAssetUrl, 'v=' . rawurlencode($rootVersion))) {
-        bm_smoke_fail($failures, 'Public theme assets must use the theme manifest version as their cache revision.');
+        || trim((string)($defaultThemeProbe['version'] ?? '')) === ''
+        || !str_ends_with($defaultThemeAssetUrl, '/assets/themes/default/assets/css/theme.css?h=' . $defaultThemeCssFingerprint)) {
+        bm_smoke_fail($failures, 'Public theme asset URLs must carry a fingerprint of the file, so an edited stylesheet gets a new address.');
     }
 
 
