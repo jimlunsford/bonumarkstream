@@ -1429,42 +1429,6 @@
     return 1400;
   }
 
-  function composerDesktopColumnsActive(form) {
-    if (!form || window.innerWidth <= 1080 || form.classList.contains('is-single-column-editor')) { return false; }
-    const workspace = form.querySelector('.editor-workspace');
-    const primary = form.querySelector('.editor-primary-column');
-    const sidebar = form.querySelector('.editor-sidebar-column');
-    if (!workspace || !primary || !sidebar || sidebar.hidden) { return false; }
-    const primaryRect = primary.getBoundingClientRect();
-    const sidebarRect = sidebar.getBoundingClientRect();
-    return sidebarRect.left > primaryRect.left && sidebarRect.top < primaryRect.bottom + 100;
-  }
-
-  function visibleSidebarBottom(form) {
-    const sidebar = form ? form.querySelector('.editor-sidebar-column') : null;
-    if (!sidebar) { return null; }
-    let bottom = null;
-    sidebar.querySelectorAll('.side-card:not([hidden])').forEach(function (card) {
-      const rect = card.getBoundingClientRect();
-      if (!rect.width && !rect.height) { return; }
-      const cardBottom = rect.top + card.offsetHeight;
-      bottom = bottom === null ? cardBottom : Math.max(bottom, cardBottom);
-    });
-    if (bottom === null) {
-      const rect = sidebar.getBoundingClientRect();
-      bottom = rect.top + sidebar.offsetHeight;
-    }
-    return bottom;
-  }
-
-  function sidebarNaturalDocumentBottom(form) {
-    const workspace = form ? form.querySelector('.editor-workspace') : null;
-    const sidebar = form ? form.querySelector('.editor-sidebar-column') : null;
-    if (!workspace || !sidebar || sidebar.hidden) { return null; }
-    const workspaceTop = workspace.getBoundingClientRect().top + window.scrollY;
-    return workspaceTop + sidebar.offsetTop + sidebar.offsetHeight;
-  }
-
   function composerSurfaceContentHeight(surface) {
     if (!surface) { return 0; }
     const previousHeight = surface.style.height;
@@ -3280,20 +3244,6 @@
     });
   }
 
-  function attachSelectAll() {
-    document.querySelectorAll('[data-select-all]').forEach(function (control) {
-      control.addEventListener('change', function () {
-        const table = control.closest('table');
-        if (!table) {
-          return;
-        }
-        table.querySelectorAll('tbody input[type="checkbox"]').forEach(function (box) {
-          box.checked = control.checked;
-        });
-      });
-    });
-  }
-
   // The Add Media buttons (assets/admin.js) ask the editor to open its
   // media picker with this event; detail.trigger is the button.
   function attachMediaPickerRequests() {
@@ -3308,7 +3258,6 @@
     document.querySelectorAll('[data-bonumark-editor]').forEach(attachEditor);
     attachPermalinkPreview();
     attachPageMetadataPreview();
-    attachSelectAll();
     attachMediaPickerRequests();
     attachMobileEditorActions();
   });

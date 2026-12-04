@@ -110,7 +110,6 @@
       var input = form.querySelector('[data-stream-file]');
       var preview = form.querySelector('[data-stream-preview]');
       var textarea = form.querySelector('[data-stream-body]');
-      var counter = form.querySelector('[data-stream-counter]');
       var submit = form.querySelector('[data-stream-submit]');
       var submitButtons = form.querySelectorAll('[data-stream-action]');
       var scheduleToggle = form.querySelector('[data-stream-schedule-toggle]');
@@ -219,15 +218,6 @@
         window.setInterval(ping, 30000);
       }
 
-      function updateCounter() {
-        if (!textarea || !counter) {
-          return;
-        }
-        var length = textarea.value.length;
-        counter.textContent = length.toLocaleString() + ' / 5,000';
-        counter.classList.toggle('near-limit', length >= 4500);
-      }
-
       function autoGrow() {
         if (!textarea) {
           return;
@@ -248,20 +238,6 @@
           window.URL.revokeObjectURL(objectUrl);
         });
         previewObjectUrls = [];
-      }
-
-      function clearPreview() {
-        revokePreviewObjectUrls();
-        selectedFiles = [];
-        if (input) {
-          input.value = '';
-        }
-        if (!preview) {
-          return;
-        }
-        preview.innerHTML = '';
-        preview.hidden = false;
-        preview.classList.remove('is-visible', 'has-error');
       }
 
       function typeLabel(file) {
@@ -690,11 +666,9 @@
 
       if (textarea) {
         textarea.addEventListener('input', function () {
-          updateCounter();
           autoGrow();
           scheduleLinkPreview();
         });
-        updateCounter();
         autoGrow();
         scheduleLinkPreview();
       }
@@ -1229,7 +1203,6 @@
           setupStreamTrash(feed);
           setupComments(feed);
           setupLikes(feed);
-          setupCopyLinks(feed);
           setupLinkPreviewImages(feed);
 
           var loadedMessage = newPosts.length + (newPosts.length === 1 ? ' more post loaded.' : ' more posts loaded.');
@@ -1257,42 +1230,6 @@
         });
     });
   }
-
-  function setupCopyLinks(root) {
-    var scope = root || document;
-    scope.querySelectorAll('[data-copy-url]').forEach(function (button) {
-      if (button.dataset.copyInitialized === '1') {
-        return;
-      }
-      button.dataset.copyInitialized = '1';
-
-      button.addEventListener('click', function () {
-        var url = button.getAttribute('data-copy-url') || '';
-        var label = button.getAttribute('data-copy-label') || 'Copy';
-        var copied = button.getAttribute('data-copied-label') || 'Copied';
-        var textNode = button.querySelector('span:last-child');
-
-        function showCopied() {
-          if (textNode) {
-            textNode.textContent = copied;
-            window.setTimeout(function () {
-              textNode.textContent = label;
-            }, 1800);
-          }
-        }
-
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(url).then(showCopied).catch(function () {
-            window.prompt('Copy this link:', url);
-          });
-        } else {
-          window.prompt('Copy this link:', url);
-        }
-      });
-    });
-  }
-
-
 
   function setupComments(root) {
     var scope = root || document;
@@ -2362,7 +2299,6 @@
     setupMenu();
     setupComposer(document);
     loadComposerMounts();
-    setupCopyLinks(document);
     setupLinkPreviewImages(document);
     setupMediaViewer(document);
     setupProfileEditor(document);
