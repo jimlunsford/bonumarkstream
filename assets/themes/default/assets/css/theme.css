@@ -1020,15 +1020,6 @@ body.bonumark-public .stream-permalink {
   color: var(--ledger-dim);
 }
 
-body.bonumark-public .stream-card-title,
-body.bonumark-public .stream-single-title {
-  margin: 0;
-  font-family: var(--ledger-serif);
-  font-size: clamp(1.5rem, 3vw, 2.35rem);
-  line-height: 1.04;
-  letter-spacing: -0.035em;
-}
-
 body.bonumark-public .stream-card-content {
   color: var(--ledger-text);
   font-size: 1rem;
@@ -1356,10 +1347,6 @@ body.bonumark-public .profile-avatar,
 body.bonumark-public .account-avatar {
   width: 64px;
   height: 64px;
-}
-
-body.bonumark-public .profile-bio {
-  color: var(--ledger-text);
 }
 
 body.bonumark-public .profile-list,
@@ -2386,10 +2373,6 @@ body.bonumark-public .stream-link-preview-description {
   line-height: 1.45;
 }
 
-body.bonumark-public .stream-compose-link-preview-actions {
-  margin-top: 0.25rem;
-}
-
 body.bonumark-public .stream-link-preview {
   display: grid;
   grid-template-columns: minmax(0, 10rem) minmax(0, 1fr);
@@ -2507,61 +2490,6 @@ body.bonumark-public .stream-page-content img {
   border-radius: var(--ledger-radius-sm, 14px);
 }
 
-body.bonumark-public .profile-links-editor {
-  border: 1px solid var(--ledger-line);
-  border-radius: 1.1rem;
-  padding: 1rem;
-  background: rgba(15, 23, 42, 0.32);
-  display: grid;
-  gap: 0.8rem;
-}
-
-body.bonumark-public .profile-links-editor h3 {
-  margin: 0;
-  color: var(--ledger-text-strong);
-}
-
-body.bonumark-public .profile-links-editor-header {
-  display: grid;
-  gap: 0.35rem;
-}
-
-body.bonumark-public .profile-links-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.8rem;
-}
-
-body.bonumark-public .profile-link-field,
-body.bonumark-public .profile-links-custom-card {
-  display: grid;
-  gap: 0.45rem;
-}
-
-body.bonumark-public .profile-links-custom-card {
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 1rem;
-  padding: 0.9rem;
-  background: rgba(2, 6, 23, 0.18);
-}
-
-body.bonumark-public .profile-links-custom-card h4 {
-  margin: 0;
-  font-size: 0.95rem;
-}
-
-body.bonumark-public .profile-links-custom-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.8rem;
-}
-
-@media (max-width: 720px) {
-  body.bonumark-public .profile-links-grid,
-  body.bonumark-public .profile-links-custom-grid {
-    grid-template-columns: 1fr;
-  }
-}
 body.bonumark-public .site-tagline a {
   color: inherit;
   text-decoration: underline;

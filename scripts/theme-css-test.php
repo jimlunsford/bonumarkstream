@@ -14,6 +14,11 @@
  *    the presentation of their own Profile, Stream Card, Site Header and Home
  *    compositions, and the tokens it uses. Every rule styles a declarative
  *    layout or sets tokens, and every custom property used is defined.
+ *
+ * 3. No rule of Midnight Ledger's stylesheet is statically unmatched while
+ *    nothing uses the custom properties it defines. With Chrome's CSS
+ *    coverage (scripts/theme-css-runtime-test.php), such a rule is provably
+ *    dead.
  */
 declare(strict_types=1);
 
@@ -25,7 +30,7 @@ if (PHP_SAPI !== 'cli') {
 error_reporting(E_ALL);
 $root = dirname(__DIR__);
 require_once $root . '/_bonumark_stream/app/themes.php';
-require_once __DIR__ . '/fixtures/admin-css.php';
+require_once __DIR__ . '/fixtures/theme-css.php';
 $failures = 0;
 $checks = 0;
 $expect = static function (bool $condition, string $label) use (&$failures, &$checks): void {
@@ -106,6 +111,18 @@ foreach (['profile-editorial', 'profile-split'] as $fixture) {
     preg_match_all('/(?<![\w-])(--[\w-]+)\s*:/', $css, $defined);
     $undefined = array_values(array_diff(array_unique($used[1]), $defined[1]));
     $expect($used[1] !== [] && $undefined === [], $relative . ' defines every custom property it uses' . ($undefined === [] ? '' : ' (undefined: ' . implode(', ', $undefined) . ')'));
+}
+
+// 3. No statically dead rule.
+$themeStylesheets = btc_theme_stylesheets($root);
+$expect($themeStylesheets === ['assets/themes/default/assets/css/theme.css'], 'Midnight Ledger declares one stylesheet, the one this test reads');
+$markup = bac_markup_index($root);
+$customProperties = bac_custom_property_index($root);
+foreach ($themeStylesheets as $file) {
+    $candidates = btc_dead_candidates($root, $file, $markup, $customProperties);
+    $lines = array_sum(array_map(static fn(array $rule): int => $rule['end_line'] - $rule['line'] + 1, $candidates));
+    $expect($candidates === [], 'No rule of ' . $file . ' is statically unmatched while nothing uses its custom properties (' . count($candidates) . ' rules, ' . $lines . ' lines'
+        . ($candidates === [] ? '' : ', such as ' . implode('; ', array_map(static fn(array $rule): string => $rule['line'] . ' ' . substr(bac_squash($rule['selector_text']), 0, 60), array_slice($candidates, 0, 5)))) . ')');
 }
 
 fwrite(STDOUT, "\nBundled theme CSS static test: {$checks} checks, {$failures} failed.\n");
