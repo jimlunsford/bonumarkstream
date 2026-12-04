@@ -3966,8 +3966,8 @@ body.bonumark-admin .settings-panel .copy-field {
 }
 
 .status-pill.danger {
-  border-color: rgba(239, 68, 68, .58);
-  color: #fca5a5;
+  border-color: var(--admin-danger);
+  color: var(--admin-danger);
 }
 
 body.bonumark-admin .media-privacy-card .media-diagnostic-header > .status-pill {
