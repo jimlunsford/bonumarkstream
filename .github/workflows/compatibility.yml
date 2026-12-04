@@ -796,7 +796,7 @@ jobs:
           retention-days: 14
 
       - name: Run dead Admin CSS browser regression
-        if: always()
+        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
         env:
           BMS_DB_HOST: 127.0.0.1
           BMS_DB_NAME: bonumark_ci
@@ -813,10 +813,10 @@ jobs:
           php scripts/admin-css-runtime-test.php
 
       - name: Retain dead Admin CSS browser results
-        if: always()
+        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
         uses: actions/upload-artifact@v4
         with:
-          name: admin-css-browser-${{ strategy.job-index }}
+          name: admin-css-browser
           path: |
             ${{ runner.temp }}/bms-admin-css/*.txt
             ${{ runner.temp }}/bms-admin-css/*.json
