@@ -25,8 +25,9 @@
  *    the same conditions or fewer, with a value every browser that keeps the
  *    earlier value keeps too. The tokens are declared in one block, each
  *    once, and no custom property is declared twice for the same selector.
- *    The declarations kept only for browsers without a newer CSS feature,
- *    such as clamp(), are the listed ones.
+ *    No declaration is kept only for browsers without a newer CSS feature,
+ *    such as clamp(): docs/COMPATIBILITY.md names the browsers the
+ *    stylesheet requires.
  *
  * 5. A theme's asset URLs carry a fingerprint of the file's bytes, so a
  *    browser that keeps theme CSS for a year fetches an edited stylesheet:
@@ -210,12 +211,8 @@ foreach ($themeStylesheets as $file) {
             . ($entry['rule']['context'] === [] ? '' : ' [' . implode(' ', $entry['rule']['context']) . ']');
     }
     sort($fallbacks);
-    $expect($fallbacks === [
-        'body.bonumark-public .stream-site-wrapper | padding-left: 0.55rem [@media (max-width: 520px)]',
-        'body.bonumark-public .stream-site-wrapper | padding-left: 0.55rem [@media (max-width: 640px)]',
-        'body.bonumark-public .stream-site-wrapper | padding-right: 0.55rem [@media (max-width: 520px)]',
-        'body.bonumark-public .stream-site-wrapper | padding-right: 0.55rem [@media (max-width: 640px)]',
-    ], 'The declarations of ' . $file . ' kept only as fallbacks for browsers without clamp() are the listed ones (' . count($fallbacks) . ')');
+    $expect($fallbacks === [], 'No declaration of ' . $file . ' is kept only as a fallback for browsers without a newer CSS feature (' . count($fallbacks)
+        . ($fallbacks === [] ? '' : ': ' . implode('; ', array_slice($fallbacks, 0, 6))) . ')');
 }
 
 // 5. Asset URLs that change with the file's bytes, and only then.

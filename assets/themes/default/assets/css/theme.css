@@ -2601,11 +2601,6 @@ body.bonumark-public .stream-page-content pre {
 }
 
 @media (max-width: 520px) {
-  body.bonumark-public .stream-site-wrapper {
-    padding-left: 0.55rem;
-    padding-right: 0.55rem;
-  }
-
   body.bonumark-public .stream-card-headerline {
     column-gap: 0.28rem;
   }
@@ -2708,8 +2703,6 @@ body.bonumark-public .stream-page-content pre {
 @media (max-width: 640px) {
   body.bonumark-public .stream-site-wrapper {
     width: 100%;
-    padding-left: 0.55rem;
-    padding-right: 0.55rem;
   }
 
   body.bonumark-public .ledger-header-inner {

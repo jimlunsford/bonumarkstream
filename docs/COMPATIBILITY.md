@@ -13,6 +13,41 @@ Core compatibility targets:
 
 For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System Check**. mbstring is optional: Bonumark uses it when available and falls back to core string operations when it is absent.
 
+## Browsers
+
+The shipped stylesheets need these browser versions or later:
+
+| Browser | Oldest version | Set by |
+| --- | --- | --- |
+| Chrome | 111 | `color-mix()` |
+| Edge | 111 | `color-mix()` |
+| Firefox | 121 | `:has()` |
+| Safari, macOS and iOS | 16.2 | `color-mix()` |
+
+The stylesheets are Midnight Ledger's `assets/themes/default/assets/css/theme.css`, the public `assets/style.css`, `assets/following.css` and `assets/sitemap.css`, and the Admin's `assets/admin*.css`. They use the features below without a fallback, so an older browser drops the rules and declarations that use them, and pages lose colors or layout. The newest of them sets each version above.
+
+| Feature | Used in | Chrome | Edge | Firefox | Safari |
+| --- | --- | --- | --- | --- | --- |
+| `color-mix()` | public pages: 17 declarations | **111** | **111** | 113 | **16.2** |
+| `:has()` | public pages and Admin: 11 rules | 105 | 105 | **121** | 15.4 |
+| `@container` size queries | Admin content lists: 25 rules | 105 | 105 | 110 | 16 |
+| `dvh` unit | Admin media details dialog | 108 | 108 | 101 | 15.4 |
+| `:focus-visible` | public pages and Admin: 65 rules | 86 | 86 | 85 | 15.4 |
+| `overflow-wrap: anywhere` | public pages and Admin | 80 | 80 | 65 | 15.4 |
+| `aspect-ratio` | public pages and Admin | 88 | 88 | 89 | 15 |
+| `:is()` | Admin: 107 rules | 88 | 88 | 78 | 14 |
+| `inset` and other logical properties | public pages and Admin | 87 | 87 | 66 | 14.1 |
+| `gap` in flex layouts | public pages and Admin | 84 | 84 | 63 | 14.1 |
+| `clamp()`, `min()`, `max()` | public pages and Admin | 79 | 79 | 75 | 13.1 |
+
+Public pages alone need Chrome and Edge 111, Firefox 121 and Safari 16.2. The Admin alone needs Chrome and Edge 108, Firefox 121 and Safari 16.
+
+The only fallbacks left are the `@supports (height: 100dvh)` blocks of `assets/admin-shell.css`, for the Admin sidebar's height. Midnight Ledger keeps none: `scripts/theme-css-test.php` checks that no declaration of its stylesheet is kept only for browsers without a newer feature.
+
+A few newer features are enhancements. A browser at the versions above that lacks one skips it and keeps the content and layout, so they do not set the versions: `text-wrap: balance` on headlines, `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color`, `overscroll-behavior`, `accent-color`, `backdrop-filter`, `::marker` and `:autofill` styling, and outlines that follow rounded corners.
+
+The versions are from MDN's browser compatibility data, release 8.1.12 (3 December 2026).
+
 ## Continuous compatibility matrix
 
 The repository workflow under `.github/workflows/compatibility.yml` exercises the documented floors and newer reference targets:
