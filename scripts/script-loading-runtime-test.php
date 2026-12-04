@@ -16,7 +16,9 @@
  *   (Home, a Following conversation, the Stream Post editor), and on no
  *   other page. scripts/stream-endpoint-test.js checks the picker itself.
  * - The editor's script, assets/editor.js, loads on the Admin screens that
- *   show an editor and on no other; every Admin screen loads assets/admin.js.
+ *   show an editor and on no other; every Admin screen loads assets/admin.js,
+ *   after assets/shared.js, whose helpers the Admin scripts use, and no
+ *   screen loads a script twice.
  * - The Admin's Local Places script, assets/admin-places.js, loads on Local
  *   Places and the place editor, which it serves, and on no other screen.
  *
@@ -28,6 +30,9 @@
  * - Every Add Media button in both editors opens the media picker.
  * - Restore on the revision screens asks first, and declining keeps the
  *   screen.
+ * - An Admin screen's heartbeat asks the scheduled-post runner with a CSRF
+ *   token it accepts, and the Stream Post editor's gallery count line counts
+ *   an added photo and refuses the same photo again.
  * - At the saved place's location: Local Places' Find nearby lists it, the
  *   place editor previews a typed name and finds it near the coordinates,
  *   and the Stream Post editor's Local Places picker selects it.
@@ -217,6 +222,19 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     bts_check($wrong === [], 'Admin screens load assets/admin-places.js where it serves something, and only there' . ($wrong === [] ? '' : ': not ' . implode(', ', $wrong)));
     $noAdmin = array_keys(array_filter($screens, static fn(array $screen): bool => !in_array('assets/admin.js', $screen['scripts'], true)));
     bts_check($noAdmin === [], 'Every Admin screen loads assets/admin.js' . ($noAdmin === [] ? '' : ': not ' . implode(', ', $noAdmin)));
+    // The Admin scripts use the helpers of assets/shared.js.
+    $wrong = [];
+    foreach ($screens as $file => $screen) {
+        foreach (['assets/admin.js', 'assets/editor.js', 'assets/admin-places.js', 'assets/local-places.js'] as $script) {
+            if (in_array($script, $screen['scripts'], true) && !loading_before($screen['scripts'], 'assets/shared.js', $script)) {
+                $wrong[] = $file . ' (' . implode(', ', $screen['scripts']) . ')';
+                break;
+            }
+        }
+    }
+    bts_check($wrong === [], 'Every Admin screen loads assets/shared.js before the Admin scripts' . ($wrong === [] ? '' : ': not ' . implode('; ', array_slice($wrong, 0, 4)) . (count($wrong) > 4 ? '; and ' . (count($wrong) - 4) . ' more' : '')));
+    $twice = array_keys(array_filter($screens, static fn(array $screen): bool => count($screen['scripts']) !== count(array_unique($screen['scripts']))));
+    bts_check($twice === [], 'No Admin screen loads a script twice' . ($twice === [] ? '' : ': ' . implode(', ', $twice)));
 
     // Chrome, under the Admin's Content Security Policy.
     $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -263,6 +281,11 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         $confirm = (array)($result['confirm'][$screen] ?? []);
         bts_check(($confirm['question'] ?? '') !== '' && $confirm['question'] === ($confirm['expected'] ?? null) && !empty($confirm['kept']), $screen . ': Restore asks first, and declining it keeps the screen ("' . ($confirm['question'] ?? '') . '")');
     }
+    $heartbeat = (array)($result['heartbeat'] ?? []);
+    bts_check(($heartbeat['method'] ?? '') === 'POST' && !empty($heartbeat['token']) && ($heartbeat['status'] ?? 0) === 200, "An Admin screen's heartbeat asks the scheduled-post runner with the screen's CSRF token, which it accepts (HTTP " . ($heartbeat['status'] ?? 'none') . ')');
+    $gallery = (array)($result['gallery'] ?? []);
+    bts_check(($gallery['initial']['text'] ?? '') === '0 of 4 photos' && ($gallery['added']['text'] ?? '') === '1 of 4 photos' && empty($gallery['added']['error']), "The gallery's count line counts an added photo (" . ($gallery['initial']['text'] ?? '') . ' → ' . ($gallery['added']['text'] ?? '') . ')');
+    bts_check(($gallery['again']['text'] ?? '') === 'That photo is already in this gallery.' && !empty($gallery['again']['error']), "The gallery's count line refuses the same photo again as an error (\"" . ($gallery['again']['text'] ?? '') . '")');
     $places = (array)($result['places'] ?? []);
     bts_check(str_starts_with((string)($places['directory']['feedback'] ?? ''), '1 saved place found') && str_contains((string)($places['directory']['results'] ?? ''), 'Loading Cafe'), 'Local Places: Find nearby lists the saved place near the device ("' . ($places['directory']['feedback'] ?? '') . '")');
     bts_check(($places['editor']['preview'] ?? '') === 'Loading Bakery', 'The place editor previews the name as it is typed ("' . ($places['editor']['preview'] ?? '') . '")');

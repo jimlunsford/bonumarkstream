@@ -1,11 +1,14 @@
 (function () {
-  // The checks of assets/shared.js, which pages load first. Without it,
-  // request nothing: every endpoint is refused and all markup counts as
-  // user content.
+  // The helpers of assets/shared.js, which pages load first. Without it,
+  // request nothing: every endpoint is refused, all markup counts as user
+  // content, and no status is shown.
   var shared = window.BonumarkShared || {
     insideUserContent: function () { return true; },
     coreEndpoint: function () { return ''; },
-    assetBase: function () { return ''; }
+    assetBase: function () { return ''; },
+    csrfToken: function () { return ''; },
+    setStatus: function () {},
+    startHeartbeat: function () {}
   };
   var insideUserContent = shared.insideUserContent;
   var coreEndpoint = shared.coreEndpoint;
@@ -119,7 +122,6 @@
       var submitActionInput = form.querySelector('[data-stream-submit-action]');
       var scheduleEnabledInput = form.querySelector('[data-stream-schedule-enabled]');
       var scheduledRunnerUrl = coreEndpoint(form.getAttribute('data-stream-scheduled-runner-url'), ['admin/scheduled-runner.php']);
-      var scheduledRunnerCsrfInput = form.querySelector('input[name="csrf_token"]');
       var linkPreview = form.querySelector('[data-link-preview]');
       var linkPreviewEnabled = form.querySelector('[data-link-preview-enabled]');
       var linkPreviewFields = form.querySelectorAll('[data-link-preview-field]');
@@ -192,31 +194,6 @@
           }
         }
       });
-
-      function startScheduledRunnerHeartbeat() {
-        if (!scheduledRunnerUrl || !scheduledRunnerCsrfInput || !scheduledRunnerCsrfInput.value || !window.fetch) {
-          return;
-        }
-        var busy = false;
-        var ping = function () {
-          if (busy) {
-            return;
-          }
-          busy = true;
-          var payload = new URLSearchParams();
-          payload.set('csrf_token', scheduledRunnerCsrfInput.value);
-          window.fetch(scheduledRunnerUrl, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-            body: payload.toString()
-          }).catch(function () {}).finally(function () {
-            busy = false;
-          });
-        };
-        window.setTimeout(ping, 5000);
-        window.setInterval(ping, 30000);
-      }
 
       function autoGrow() {
         if (!textarea) {
@@ -536,11 +513,11 @@
         if (!url || url === linkPreviewRemovedUrl || url === linkPreviewLastUrl) {
           return;
         }
-        var token = form.querySelector('input[name="csrf_token"]');
+        var token = shared.csrfToken(form);
         var body = new URLSearchParams();
         body.set('url', url);
         if (token) {
-          body.set('csrf_token', token.value || '');
+          body.set('csrf_token', token);
         }
         var requestId = ++linkPreviewRequestId;
         linkPreview.hidden = false;
@@ -662,7 +639,9 @@
       }
 
       setScheduleActive(!!(scheduleInput && scheduleInput.value), false);
-      startScheduledRunnerHeartbeat();
+      shared.startHeartbeat(scheduledRunnerUrl, function () {
+        return shared.csrfToken(form);
+      });
 
       if (textarea) {
         textarea.addEventListener('input', function () {
@@ -1122,11 +1101,7 @@
     var isLoading = false;
     var originalLabel = loadMoreLink.textContent;
 
-    function setStatus(message) {
-      if (loadStatus) {
-        loadStatus.textContent = message;
-      }
-    }
+    var setStatus = shared.setStatus.bind(null, loadStatus);
 
     function disableLoadMore(message) {
       loadMoreLink.textContent = message || 'No more posts';
@@ -1617,13 +1592,7 @@
         return;
       }
 
-      function setStatus(message, isError) {
-        if (!status) {
-          return;
-        }
-        status.textContent = message || '';
-        status.classList.toggle('is-error', !!isError);
-      }
+      var setStatus = shared.setStatus.bind(null, status);
 
       function sizeTextarea() {
         textarea.style.height = 'auto';

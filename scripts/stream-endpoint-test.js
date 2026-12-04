@@ -24,7 +24,7 @@ const PAGE_SCRIPTS = {
   public: ['assets/shared.js', 'assets/stream.js', 'assets/local-places.js'],
   // The Stream Post editor, admin/edit.php: the scripts that can set up its
   // Local Places picker.
-  editor: ['assets/editor.js', 'assets/shared.js', 'assets/local-places.js'],
+  editor: ['assets/shared.js', 'assets/editor.js', 'assets/local-places.js'],
 };
 
 class FakeElement {

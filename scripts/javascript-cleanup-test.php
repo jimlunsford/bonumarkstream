@@ -14,6 +14,12 @@
  *    unreferenced: its name occurs in code somewhere besides its
  *    declaration, not counting comments or strings.
  *
+ * 3. One of each helper the scripts shared by copying (Work 59B): the CSRF
+ *    reader, setStatus, and the scheduled-post heartbeat's ping are defined
+ *    once, in assets/shared.js, and no other script reads a form's
+ *    csrf_token field itself. Each helper assets/shared.js offers is used by
+ *    another script.
+ *
  * BMS_JAVASCRIPT_CLEANUP_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit.
  */
@@ -230,6 +236,43 @@ foreach ($scripts as $path => $source) {
     }
 }
 $expect($unreferenced === [], 'Every function declared in the core scripts is referenced' . ($unreferenced === [] ? '' : ': not ' . implode(', ', $unreferenced)));
+
+// 3. One of each helper.
+$helpers = [
+    'The CSRF reader' => '/\bfunction\s+csrfToken\s*\(|\bcsrfToken\s*=\s*function\b/',
+    'setStatus' => '/\bfunction\s+setStatus\s*\(|\bsetStatus\s*=\s*function\b/',
+    'The heartbeat\'s ping' => '/\bfunction\s+ping\s*\(|\bping\s*=\s*function\b/',
+];
+foreach ($helpers as $label => $pattern) {
+    $found = [];
+    foreach ($scripts as $path => $source) {
+        $count = preg_match_all($pattern, cleanup_code($source, false));
+        if ($count > 0) {
+            $found[] = $path . ($count > 1 ? ' (' . $count . ')' : '');
+        }
+    }
+    $expect($found === ['assets/shared.js'], $label . ' is defined once, in assets/shared.js (' . ($found === [] ? 'nowhere' : implode(', ', $found)) . ')');
+}
+$readers = [];
+foreach ($scripts as $path => $source) {
+    if ($path !== 'assets/shared.js' && preg_match('/name=["\x27]?csrf_token\b/', cleanup_code($source, true)) === 1) {
+        $readers[] = $path;
+    }
+}
+$expect($readers === [], 'No other script reads a form\'s csrf_token field itself' . ($readers === [] ? '' : ': ' . implode(', ', $readers)));
+$offered = [];
+if (preg_match('/window\.BonumarkShared\s*=\s*\{(.*?)\}/s', cleanup_code($scripts['assets/shared.js'] ?? '', false), $exports) === 1) {
+    preg_match_all('/([A-Za-z_$][\w$]*)\s*:/', $exports[1], $keys);
+    $offered = $keys[1];
+}
+$unused = [];
+foreach ($offered as $name) {
+    $users = array_filter($scripts, static fn(string $source, string $path): bool => $path !== 'assets/shared.js' && preg_match('/\.' . preg_quote($name, '/') . '\b/', cleanup_code($source, false)) === 1, ARRAY_FILTER_USE_BOTH);
+    if ($users === []) {
+        $unused[] = $name;
+    }
+}
+$expect(in_array('csrfToken', $offered, true) && in_array('setStatus', $offered, true) && in_array('startHeartbeat', $offered, true) && $unused === [], 'Another script uses each helper assets/shared.js offers (' . implode(', ', $offered) . ($unused === [] ? '' : '; unused: ' . implode(', ', $unused)) . ')');
 
 fwrite(STDOUT, "\nJavaScript cleanup test: " . ($checks - $failures) . ' passed, ' . $failures . " failed.\n");
 exit($failures === 0 ? 0 : 1);

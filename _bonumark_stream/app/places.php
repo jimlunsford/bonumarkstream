@@ -395,15 +395,14 @@ function bms_place_request_fields(string $currentSlug = ''): array
 }
 
 /**
- * The scripts of the Local Places picker on an Admin screen that shows
- * bms_place_picker_markup(): assets/shared.js and assets/local-places.js.
- * Public pages with a composer load them through their templates.
+ * The script of the Local Places picker on an Admin screen that shows
+ * bms_place_picker_markup(): assets/local-places.js. It uses
+ * assets/shared.js, which the Admin layout loads first. Public pages with a
+ * composer load both through their templates.
  */
 function bms_place_picker_script_tags(): void
 {
-    foreach (['assets/shared.js', 'assets/local-places.js'] as $path) {
-        echo '<script src="' . htmlspecialchars(bms_asset_url($path), ENT_QUOTES, 'UTF-8') . '" defer></script>';
-    }
+    echo '<script src="' . htmlspecialchars(bms_asset_url('assets/local-places.js'), ENT_QUOTES, 'UTF-8') . '" defer></script>';
 }
 
 function bms_place_picker_markup(array $page = [], string $context = 'editor'): string

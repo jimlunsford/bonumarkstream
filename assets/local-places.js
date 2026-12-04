@@ -56,26 +56,8 @@
       var saveEndpoint = coreEndpoint(picker.getAttribute('data-save-endpoint'), ['admin/places-save.php']);
       var lastFocused = null;
 
-      function csrfToken() {
-        var token = form.querySelector('input[name="csrf_token"]');
-        return token ? token.value || '' : '';
-      }
-
-      function setStatus(message, isError) {
-        if (!status) {
-          return;
-        }
-        status.textContent = message || '';
-        status.classList.toggle('is-error', !!isError);
-      }
-
-      function setCreateStatus(message, isError) {
-        if (!createStatus) {
-          return;
-        }
-        createStatus.textContent = message || '';
-        createStatus.classList.toggle('is-error', !!isError);
-      }
+      var setStatus = shared.setStatus.bind(null, status);
+      var setCreateStatus = shared.setStatus.bind(null, createStatus);
 
       function locationLine(place) {
         var parts = [];
@@ -264,7 +246,7 @@
         if (nearbyButton) nearbyButton.disabled = true;
         requestPosition(function (latitude, longitude, accuracy) {
           var body = new URLSearchParams();
-          body.set('csrf_token', csrfToken());
+          body.set('csrf_token', shared.csrfToken(form));
           body.set('latitude', String(latitude));
           body.set('longitude', String(longitude));
           body.set('accuracy', String(accuracy));
@@ -305,7 +287,7 @@
           if (saveButton) saveButton.disabled = true;
           setCreateStatus('Saving this place locally…', false);
           var body = new URLSearchParams();
-          body.set('csrf_token', csrfToken());
+          body.set('csrf_token', shared.csrfToken(form));
           body.set('name', name);
           body.set('category', 'other');
           body.set('area_label', '');

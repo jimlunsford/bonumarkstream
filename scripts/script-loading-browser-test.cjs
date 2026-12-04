@@ -13,6 +13,11 @@
 //                card), whether the picker opened and its title
 //   confirm      per screen, the question its data-confirm form asked, and
 //                whether declining it kept the screen
+//   heartbeat    the Admin's scheduled-post heartbeat: its first request's
+//                method, whether it sent the screen's CSRF token, and the
+//                HTTP status of the runner's answer
+//   gallery      the Stream Post editor's gallery count line after adding a
+//                photo, then after adding it again (text and is-error)
 //   places       Local Places' Find nearby (feedback, results), the place
 //                editor (the preview of a typed name, then the nearby check's
 //                status and results), and the Stream Post editor's picker
@@ -29,7 +34,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER
 }
 const args = JSON.parse(rawArguments || '{}');
 fs.mkdirSync(out, {recursive: true});
-const result = {copy: {}, mediaPicker: {}, confirm: {}, places: {}, violations: [], errors: []};
+const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: {}, places: {}, violations: [], errors: []};
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
@@ -52,6 +57,7 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, places: {}, violations: 
       await dialog.dismiss();
     });
     const step = async (label, callback) => {
+      process.stdout.write(new Date().toISOString() + ' ' + label + '\n');
       try {
         await callback();
       } catch (error) {
@@ -63,6 +69,19 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, places: {}, violations: 
     await page.locator('[name=username]').fill('owner');
     await page.locator('[name=password]').fill(args.password);
     await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+
+    // The heartbeat asks the scheduled-post runner 5 seconds after an Admin
+    // screen opens, with the screen's CSRF token. The runner answers 400 to a
+    // token it refuses. (The page never reads the answer's body, so neither
+    // does this check: Chrome keeps it unread.)
+    await step('Admin heartbeat', async () => {
+      const answer = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/admin/scheduled-runner.php'), {timeout: 12000});
+      await page.goto(base + '/admin/index.php');
+      const token = await page.locator('body').getAttribute('data-scheduled-runner-csrf');
+      const response = await answer;
+      const sent = new URLSearchParams(response.request().postData() || '').get('csrf_token');
+      result.heartbeat = {status: response.status(), method: response.request().method(), token: token !== '' && sent === token};
+    });
 
     // Copy buttons: click, then read what Chrome copied.
     const copy = async (screen, button, field) => {
@@ -133,6 +152,26 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, places: {}, violations: 
         }
       });
     }
+
+    // The gallery's count line: a photo added from the library, then the same
+    // photo again.
+    await step('edit.php gallery', async () => {
+      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await page.locator('[data-side-card-toggle]').first().waitFor({state: 'attached'});
+      const add = page.locator('[data-open-media-picker][data-media-picker-mode="gallery"]');
+      const count = page.locator('[data-editor-photo-gallery-count]');
+      const line = async () => ({text: (await count.textContent()).trim(), error: await count.evaluate((element) => element.classList.contains('is-error'))});
+      await reveal(add);
+      result.gallery.initial = await line();
+      for (const attempt of ['added', 'again']) {
+        await add.click();
+        await page.locator('.media-picker:not([hidden]) [data-media-tab="library"]').click();
+        await page.locator('.media-picker:not([hidden]) [data-insert-media]').first().click();
+        await page.waitForTimeout(300);
+        result.gallery[attempt] = await line();
+      }
+      await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
+    });
 
     // Confirmations on the revision screens.
     for (const [screen, url] of [['revisions.php', '/admin/revisions.php?slug=' + args.slug + '&view=' + args.revision], ['compare-revision.php', '/admin/compare-revision.php?id=' + args.revision]]) {

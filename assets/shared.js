@@ -1,7 +1,8 @@
 /*
  * Bonumark Stream: what the public scripts and the Admin share. Pages load
- * this before the scripts that use it: assets/stream.js and
- * assets/local-places.js.
+ * this before the scripts that use it: assets/stream.js,
+ * assets/local-places.js, and in Admin assets/admin.js, assets/editor.js and
+ * assets/admin-places.js.
  *
  * window.BonumarkShared:
  *   insideUserContent(element)  true inside rendered post, Page, Profile,
@@ -10,6 +11,13 @@
  *                               the same-origin core endpoint at one of
  *                               corePaths below the Bonumark base, or ''
  *   assetBase()                 the Bonumark base, from this script's address
+ *   csrfToken(form)             the value of form's csrf_token field, or ''
+ *   setStatus(element, message, isError)
+ *                               shows message in a status element, marked
+ *                               is-error when isError
+ *   startHeartbeat(endpoint, token)
+ *                               asks the scheduled-post runner at endpoint to
+ *                               publish what is due, every 30 seconds
  */
 (function () {
   // Rendered post, Page, Profile, comment, and Following content. Markup
@@ -80,9 +88,57 @@
     return '';
   }
 
+  // The CSRF token a form carries in its csrf_token field, or ''.
+  function csrfToken(form) {
+    var token = form ? form.querySelector('input[name="csrf_token"]') : null;
+    return token ? token.value || '' : '';
+  }
+
+  // Shows message in a status element, marked as an error when isError.
+  function setStatus(element, message, isError) {
+    if (!element) {
+      return;
+    }
+    element.textContent = message || '';
+    element.classList.toggle('is-error', !!isError);
+  }
+
+  // Asks the scheduled-post runner at endpoint to publish the posts that are
+  // due: 5 seconds after the page opens, then every 30 seconds, one request
+  // at a time. token() gives the CSRF token each request sends; without one,
+  // nothing is asked.
+  function startHeartbeat(endpoint, token) {
+    if (!endpoint || !token() || !window.fetch) {
+      return;
+    }
+    var busy = false;
+    var ping = function () {
+      var csrf = token();
+      if (busy || !csrf) {
+        return;
+      }
+      busy = true;
+      var payload = new URLSearchParams();
+      payload.set('csrf_token', csrf);
+      window.fetch(endpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+        body: payload.toString()
+      }).catch(function () {}).finally(function () {
+        busy = false;
+      });
+    };
+    window.setTimeout(ping, 5000);
+    window.setInterval(ping, 30000);
+  }
+
   window.BonumarkShared = {
     insideUserContent: insideUserContent,
     coreEndpoint: coreEndpoint,
-    assetBase: assetBase
+    assetBase: assetBase,
+    csrfToken: csrfToken,
+    setStatus: setStatus,
+    startHeartbeat: startHeartbeat
   };
 }());

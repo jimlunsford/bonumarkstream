@@ -1,6 +1,9 @@
 (function () {
   'use strict';
 
+  // The helpers of assets/shared.js, which the Admin loads first.
+  const shared = window.BonumarkShared;
+
   function escapeHtml(value) {
     return String(value)
       .replace(/&/g, '&amp;')
@@ -1748,10 +1751,9 @@
     });
     items = items.slice(0, max);
 
-    function setStatus(message, isError) {
-      if (!countNode) { return; }
-      countNode.textContent = message || (items.length + ' of ' + max + ' photos');
-      countNode.classList.toggle('is-error', !!isError);
+    // The count line shows message, or else how many photos the gallery has.
+    function showPhotoCount(message, isError) {
+      shared.setStatus(countNode, message || (items.length + ' of ' + max + ' photos'), isError);
     }
 
     function render(updateFeatured) {
@@ -1821,7 +1823,7 @@
         });
       }
       if (empty) { empty.hidden = items.length > 0; }
-      setStatus('', false);
+      showPhotoCount('', false);
       if (featuredInput && updateFeatured && managed) {
         featuredInput.value = items.length ? items[0].path : '';
       }
@@ -1833,15 +1835,15 @@
         const path = String(data && (data.path || data.public_path || data.url) || '').trim();
         const url = String(data && data.url || path).trim();
         if (!path || mime.indexOf('image/') !== 0) {
-          setStatus('Photo galleries only accept image files.', true);
+          showPhotoCount('Photo galleries only accept image files.', true);
           return false;
         }
         if (items.some(function (item) { return item.path === path; })) {
-          setStatus('That photo is already in this gallery.', true);
+          showPhotoCount('That photo is already in this gallery.', true);
           return false;
         }
         if (items.length >= max) {
-          setStatus('This gallery already has the maximum of ' + max + ' photos.', true);
+          showPhotoCount('This gallery already has the maximum of ' + max + ' photos.', true);
           return false;
         }
         items.push({ path: path, url: url, alt: String(data.alt || 'Stream post photo'), mime: mime });
@@ -2803,17 +2805,13 @@
         scheduleComposerViewportFill(root);
         showSaveState('Unsaved changes.', 'dirty');
       }
-      function csrfToken() {
-        const token = form.querySelector('input[name="csrf_token"]');
-        return token ? token.value : '';
-      }
       function fieldValue(selector) {
         const field = form.querySelector(selector);
         return field ? field.value : '';
       }
       function serverPayload(action) {
         const data = new FormData();
-        data.append('csrf_token', csrfToken());
+        data.append('csrf_token', shared.csrfToken(form));
         data.append('action', action || 'save');
         data.append('key', autosaveKeyValue());
         data.append('title', fieldValue('#stream_title'));
