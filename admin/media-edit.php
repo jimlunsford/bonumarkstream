@@ -226,5 +226,4 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
     </div>
   </div>
 </section>
-<script src="<?= htmlspecialchars(bms_asset_url('assets/editor.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

@@ -1,0 +1,150 @@
+// Checks in Chrome, under the Admin's Content Security Policy, the behavior
+// that moved between scripts in Work 59B. Started by
+// scripts/script-loading-runtime-test.php against a disposable install.
+//
+//   node script-loading-browser-test.cjs <base URL> <JSON arguments> <report directory>
+//
+// Arguments: password, and the records: media (id), revision (id), slug (the
+// revised post), post and page (the editors' file names). Writes
+// results.json:
+//   copy         per screen and button, the text Chrome copied, the field's
+//                value, and the button's label once it copied
+//   mediaPicker  per editor and Add Media button (label and toolbar or
+//                card), whether the picker opened and its title
+//   confirm      per screen, the question its data-confirm form asked, and
+//                whether declining it kept the screen
+//   violations   Content Security Policy reports
+//   errors       page errors and failed steps
+const {chromium} = require('playwright-core');
+const fs = require('fs');
+const path = require('path');
+
+const [base, rawArguments, out] = process.argv.slice(2);
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
+  throw Error('A disposable loopback install is required.');
+}
+const args = JSON.parse(rawArguments || '{}');
+fs.mkdirSync(out, {recursive: true});
+const result = {copy: {}, mediaPicker: {}, confirm: {}, violations: [], errors: []};
+
+(async () => {
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
+  try {
+    const context = await browser.newContext({viewport: {width: 1440, height: 900}});
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', (error) => result.errors.push(page.url() + ': ' + error.message));
+    page.on('console', (message) => {
+      if (/Content Security Policy|Refused to (execute|load)/i.test(message.text())) {
+        result.violations.push(page.url() + ': ' + message.text());
+      }
+    });
+    let question = '';
+    page.on('dialog', async (dialog) => {
+      if (dialog.type() === 'confirm') question = dialog.message();
+      await dialog.dismiss();
+    });
+    const step = async (label, callback) => {
+      try {
+        await callback();
+      } catch (error) {
+        result.errors.push(label + ': ' + String(error.message || error).split('\n')[0]);
+      }
+    };
+
+    await page.goto(base + '/admin/login.php');
+    await page.locator('[name=username]').fill('owner');
+    await page.locator('[name=password]').fill(args.password);
+    await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+
+    // Copy buttons: click, then read what Chrome copied.
+    const copy = async (screen, button, field) => {
+      await page.evaluate(() => navigator.clipboard.writeText('(nothing copied)'));
+      const label = (await button.textContent()).trim();
+      await button.click();
+      await page.waitForFunction((element) => element.textContent.trim() === 'Copied', await button.elementHandle(), {timeout: 3000}).catch(() => null);
+      (result.copy[screen] = result.copy[screen] || {})[label] = {
+        copied: await page.evaluate(() => navigator.clipboard.readText()),
+        value: await field.inputValue(),
+        label: (await button.textContent()).trim(),
+      };
+    };
+    await step('media.php copy', async () => {
+      await page.goto(base + '/admin/media.php');
+      await page.locator('[data-media-details-open]').first().click();
+      await page.locator('[data-media-details-dialog][open]').waitFor();
+      await copy('media.php', page.locator('[data-media-details-dialog] [data-copy-target="media_detail_markdown"]'), page.locator('#media_detail_markdown'));
+    });
+    await step('media-edit.php copy', async () => {
+      await page.goto(base + '/admin/media-edit.php?id=' + args.media);
+      await copy('media-edit.php', page.locator('[data-copy-target="media_markdown"]'), page.locator('#media_markdown'));
+      await copy('media-edit.php', page.locator('[data-copy-target="media_url"]'), page.locator('#media_url'));
+    });
+
+    // In the editors: the address Copy button, and each Add Media button opens
+    // the editor's media picker. A button in a closed sidebar card is clicked
+    // after opening the card, and the Markdown toolbar's in Markdown mode, as
+    // the owner would.
+    const reveal = async (button) => {
+      const card = button.locator('xpath=ancestor::section[contains(concat(" ", normalize-space(@class), " "), " side-card ")][1]');
+      if (await card.count() && await card.evaluate((element) => element.classList.contains('is-collapsed'))) {
+        await card.locator('[data-side-card-toggle]').click();
+      }
+      if (!await button.isVisible()) {
+        const mode = await button.evaluate((element) => element.closest('.markdown-toolbar') ? 'markdown' : element.closest('.visual-toolbar') ? 'visual' : '');
+        if (mode) await page.locator('[data-editor-mode="' + mode + '"]').click();
+      }
+    };
+    for (const [screen, url, field] of [['edit.php', '/admin/edit.php?type=published&file=' + args.post, 'stream_final_url'], ['page-edit.php', '/admin/page-edit.php?type=published&file=' + args.page, 'page_final_url']]) {
+      await step(screen + ' Copy', async () => {
+        await page.goto(base + url);
+        await page.locator('[data-side-card-toggle]').first().waitFor({state: 'attached'});
+        const button = page.locator('[data-copy-target="' + field + '"]');
+        await reveal(button);
+        await copy(screen, button, page.locator('#' + field));
+      });
+      await step(screen + ' Add Media', async () => {
+        await page.goto(base + url);
+        await page.locator('[data-side-card-toggle]').first().waitFor({state: 'attached'});
+        const count = await page.locator('[data-open-media-picker]').count();
+        result.mediaPicker[screen] = [];
+        for (let index = 0; index < count; index++) {
+          const button = page.locator('[data-open-media-picker]').nth(index);
+          await reveal(button);
+          await button.click();
+          const opened = await page.locator('.media-picker:not([hidden])').waitFor({timeout: 3000}).then(() => true, () => false);
+          result.mediaPicker[screen].push({
+            button: (await button.textContent()).trim(),
+            place: await button.evaluate((element) => element.closest('.markdown-toolbar') ? 'Markdown toolbar' : element.closest('.visual-toolbar') ? 'Visual toolbar' : 'Media tools card'),
+            opened,
+            title: opened ? (await page.locator('.media-picker:not([hidden]) #media-picker-title').textContent()).trim() : '',
+          });
+          if (opened) {
+            await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
+            await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000});
+          }
+        }
+      });
+    }
+
+    // Confirmations on the revision screens.
+    for (const [screen, url] of [['revisions.php', '/admin/revisions.php?slug=' + args.slug + '&view=' + args.revision], ['compare-revision.php', '/admin/compare-revision.php?id=' + args.revision]]) {
+      await step(screen + ' confirmation', async () => {
+        await page.goto(base + url);
+        const form = page.locator('form[data-confirm]').first();
+        question = '';
+        await form.locator('button[type=submit]').first().click();
+        await page.waitForTimeout(500);
+        result.confirm[screen] = {question, expected: await form.getAttribute('data-confirm'), kept: page.url() === base + url};
+      });
+    }
+    await context.close();
+  } catch (error) {
+    result.errors.push(String(error && error.stack || error));
+  } finally {
+    await browser.close();
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result, null, 2));
+  }
+})();

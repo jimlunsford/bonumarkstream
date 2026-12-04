@@ -15,9 +15,21 @@
  *   assets/shared.js on every page that shows a picker or a composer mount
  *   (Home, a Following conversation, the Stream Post editor), and on no
  *   other page. scripts/stream-endpoint-test.js checks the picker itself.
+ * - The editor's script, assets/editor.js, loads on the Admin screens that
+ *   show an editor and on no other; every Admin screen loads assets/admin.js.
+ *
+ * Then, in Chrome under the Admin's Content Security Policy
+ * (scripts/script-loading-browser-test.cjs):
+ *
+ * - The Copy buttons copy their field and say Copied: Media's details
+ *   window, the media editor, and the address in both editors.
+ * - Every Add Media button in both editors opens the media picker.
+ * - Restore on the revision screens asks first, and declining keeps the
+ *   screen.
  *
  * BMS_SCRIPT_LOADING_TEST_SOURCE optionally selects the application tree to
- * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
+ * test, for example a checkout of an earlier commit. The browser part needs
+ * Chrome and the playwright-core module (NODE_PATH). Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
  * random bms_t* tables are created and removed.
  */
@@ -156,7 +168,7 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         if ($response['status'] !== 200 || !str_contains(strtolower(bts_header($response, 'Content-Type')), 'text/html') || !str_contains($response['body'], '<body')) {
             continue;
         }
-        $screens[$file] = ['scripts' => loading_scripts($response['body']), 'picker' => loading_has_picker($response['body'])];
+        $screens[$file] = ['scripts' => loading_scripts($response['body']), 'picker' => loading_has_picker($response['body']), 'editor' => str_contains($response['body'], 'data-bonumark-editor')];
     }
     $missing = array_values(array_diff(array_merge(array_keys($parameters), ['index.php', 'content.php', 'media.php', 'places.php', 'export.php', 'import.php']), array_keys($screens)));
     bts_check(count($screens) >= 45 && $missing === [], 'The owner opens every Admin screen (' . count($screens) . ' screens' . ($missing === [] ? '' : '; not rendered: ' . implode(', ', $missing)) . ')');
@@ -170,6 +182,71 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         }
     }
     bts_check($wrong === [], 'Admin screens with a Local Places picker load assets/local-places.js after assets/shared.js, and no other Admin screen loads it' . ($wrong === [] ? '' : ': not ' . implode('; ', $wrong)));
+
+    // The editor's script loads only where there is an editor; the Copy and
+    // Add Media buttons are served by assets/admin.js on every screen.
+    $editorScreens = array_keys(array_filter($screens, static fn(array $screen): bool => $screen['editor']));
+    bts_check($editorScreens === ['edit.php', 'page-edit.php', 'page-new.php'], 'The Stream Post and Page editors are the Admin screens with an editor (' . implode(', ', $editorScreens) . ')');
+    $wrong = [];
+    foreach ($screens as $file => $screen) {
+        if (in_array('assets/editor.js', $screen['scripts'], true) !== $screen['editor']) {
+            $wrong[] = $file;
+        }
+    }
+    bts_check($wrong === [], 'Admin screens load assets/editor.js when they show an editor, and only then' . ($wrong === [] ? '' : ': not ' . implode(', ', $wrong)));
+    $noAdmin = array_keys(array_filter($screens, static fn(array $screen): bool => !in_array('assets/admin.js', $screen['scripts'], true)));
+    bts_check($noAdmin === [], 'Every Admin screen loads assets/admin.js' . ($noAdmin === [] ? '' : ': not ' . implode(', ', $noAdmin)));
+
+    // Chrome, under the Admin's Content Security Policy.
+    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    fclose($pipes[0]);
+    stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+        bts_site_stop($site);
+        return;
+    }
+    $report = sys_get_temp_dir() . '/bms-script-loading-' . bin2hex(random_bytes(4));
+    mkdir($report, 0700, true);
+    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'slug' => 'loading-post', 'post' => 'loading-post.md', 'page' => 'loading-page.md']);
+    $browser = proc_open(['node', __DIR__ . '/script-loading-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
+    fclose($pipes[0]);
+    $status = proc_close($browser);
+    $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    if (!bts_check($status === 0 && $result !== [], 'Chrome ran the script checks')) {
+        fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
+    }
+    $copies = [
+        'media.php' => ['Copy Markdown'],
+        'media-edit.php' => ['Copy Markdown', 'Copy URL'],
+        'edit.php' => ['Copy'],
+        'page-edit.php' => ['Copy'],
+    ];
+    foreach ($copies as $screen => $labels) {
+        foreach ($labels as $label) {
+            $copy = (array)($result['copy'][$screen][$label] ?? []);
+            $value = (string)($copy['value'] ?? '');
+            bts_check($value !== '' && ($copy['copied'] ?? null) === $value && ($copy['label'] ?? '') === 'Copied', $screen . ': ' . $label . ' copies its field and says Copied (copied "' . ($copy['copied'] ?? 'nothing') . '", label "' . ($copy['label'] ?? '') . '")');
+        }
+    }
+    // The Visual and Markdown toolbars' Add Media, and in the Stream Post
+    // editor the Media tools card's Add Gallery Photo and Insert Media in Post.
+    foreach (['edit.php' => 4, 'page-edit.php' => 2] as $screen => $expected) {
+        $buttons = (array)($result['mediaPicker'][$screen] ?? []);
+        $closed = array_filter($buttons, static fn(array $button): bool => empty($button['opened']));
+        bts_check(count($buttons) === $expected && $closed === [], $screen . ': each Add Media button opens the media picker (' . implode('; ', array_map(static fn(array $button): string => $button['place'] . ' ' . $button['button'] . ' → ' . ($button['opened'] ? $button['title'] : 'closed'), $buttons)) . ')');
+    }
+    foreach (['revisions.php', 'compare-revision.php'] as $screen) {
+        $confirm = (array)($result['confirm'][$screen] ?? []);
+        bts_check(($confirm['question'] ?? '') !== '' && $confirm['question'] === ($confirm['expected'] ?? null) && !empty($confirm['kept']), $screen . ': Restore asks first, and declining it keeps the screen ("' . ($confirm['question'] ?? '') . '")');
+    }
+    $violations = (array)($result['violations'] ?? []);
+    bts_check($violations === [], 'Chrome reports no Content Security Policy violation' . ($violations === [] ? '' : ': ' . implode(' | ', array_slice($violations, 0, 3))));
+    $errors = (array)($result['errors'] ?? []);
+    bts_check($errors === [], 'Chrome reports no script error or failed step' . ($errors === [] ? '' : ': ' . implode(' | ', array_slice($errors, 0, 5))));
+    bts_remove_tree($report);
     bts_site_stop($site);
 });
 

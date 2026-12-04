@@ -602,6 +602,58 @@
     });
   }
 
+  // A button with data-copy-target copies the value, or the text, of the
+  // element with that id and says Copied for a moment.
+  function attachCopyButtons() {
+    document.querySelectorAll('[data-copy-target]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const target = document.getElementById(button.getAttribute('data-copy-target'));
+        if (!target) {
+          return;
+        }
+        const value = typeof target.value === 'string' ? target.value : target.textContent;
+        if (target.select) {
+          target.focus();
+          target.select();
+        }
+        const original = button.textContent;
+        function copied() {
+          button.textContent = 'Copied';
+          setTimeout(function () { button.textContent = original; }, 1400);
+        }
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(value).then(copied).catch(function () {
+              document.execCommand('copy');
+              copied();
+            });
+          } else {
+            document.execCommand('copy');
+            copied();
+          }
+        } catch (error) {
+          try { document.execCommand('copy'); copied(); } catch (innerError) {}
+        }
+      });
+    });
+  }
+
+  // An Add Media button (data-open-media-picker) asks the editor of its form,
+  // or of the screen, to open its media picker (assets/editor.js).
+  function attachOpenMediaButtons() {
+    document.querySelectorAll('[data-open-media-picker]').forEach(function (button) {
+      if (button.getAttribute('data-media-open-bound') === '1') { return; }
+      button.setAttribute('data-media-open-bound', '1');
+      button.addEventListener('click', function () {
+        const form = button.closest('form');
+        const root = form ? form.querySelector('[data-bonumark-editor]') : document.querySelector('[data-bonumark-editor]');
+        if (root) {
+          root.dispatchEvent(new CustomEvent('bonumark:open-media-picker', { detail: { trigger: button } }));
+        }
+      });
+    });
+  }
+
   attachAdminNavigation();
   attachConfirmations();
   attachAutoSubmit();
@@ -615,6 +667,8 @@
     attachMediaDetailsDialog();
     attachContentActionMenus();
     attachPlaceCurrentLocationControl();
+    attachCopyButtons();
+    attachOpenMediaButtons();
     runScheduledPostsHeartbeat();
   });
 }());
