@@ -599,6 +599,9 @@ jobs:
           php scripts/admin-site-times-runtime-test.php
 
       - name: Prepare Chrome acceptance
+        # Runs after an earlier failure too, so each browser test that
+        # follows still finds playwright-core and reports its own result.
+        if: always()
         shell: bash
         run: |
           set -euo pipefail

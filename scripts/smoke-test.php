@@ -508,6 +508,11 @@ if ($isRepositoryTree) {
         || !str_contains($compatibilityWorkflow, 'git archive --format=zip')) {
         bm_smoke_fail($failures, 'Compatibility CI matrix is missing the documented floor targets, database smoke, recovery, or security regression tests, or the git archive release build.');
     }
+    // Every browser test needs the playwright-core this step installs, and
+    // runs after an earlier failure; so must this step.
+    if (preg_match('/^      - name: Prepare Chrome acceptance\n(?:        #.*\n)*        if: always\(\)\n/m', $compatibilityWorkflow) !== 1) {
+        bm_smoke_fail($failures, 'Compatibility CI does not run Prepare Chrome acceptance after an earlier failure (if: always()), so one failure fails every browser test after it.');
+    }
 }
 if (!str_contains($installDocsEarly, 'Fresh install on a locked-down application tree')
     || !str_contains($manualDeployDocs, 'php scripts/run-migrations.php --check')
