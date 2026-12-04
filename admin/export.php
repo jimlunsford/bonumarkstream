@@ -33,16 +33,24 @@ $exportKindLabels = ['markdown' => 'Markdown', 'static' => 'Static Site', 'media
  * Work on the export for about ten seconds. When it is finished, send the
  * ZIP and remove it; otherwise come back to Export, where the owner
  * continues. A failed step removes everything the export had written.
+ *
+ * A step assets/admin.js sent gets its result as JSON instead, and admin.js
+ * sends the next one (bms_admin_step_json()). An export finished that way is
+ * kept until admin.js sends the Continue Export form itself, which this
+ * answers with the download.
  */
 function bms_export_run_and_respond(array $job): never
 {
+    $json = bms_admin_step_wants_json();
     $download = null;
     $failure = null;
     // Buffer diagnostics until the archive is finished. No download headers
     // or bytes are sent for a failed build.
     ob_start();
     try {
-        $job = bms_export_job_step($job, microtime(true) + bms_export_step_seconds());
+        if (empty($job['done'])) {
+            $job = bms_export_job_step($job, microtime(true) + bms_export_step_seconds());
+        }
         if (!empty($job['done'])) {
             $download = fopen(bms_export_job_archive_path($job), 'rb');
             $stat = is_resource($download) ? fstat($download) : false;
@@ -66,12 +74,28 @@ function bms_export_run_and_respond(array $job): never
             unset($_SESSION[bms_export_job_session_key()]);
         }
         $reason = bms_admin_exception_message($failure, '');
-        bms_flash($busy && $reason !== '' ? $reason : 'Export failed. No download was created. ' . ($reason !== '' ? $reason : 'Check available storage and the export renderer, then try again.'), 'error');
+        $message = $busy && $reason !== '' ? $reason : 'Export failed. No download was created. ' . ($reason !== '' ? $reason : 'Check available storage and the export renderer, then try again.');
+        if ($json) {
+            bms_admin_step_json('stopped', ['message' => $message, 'can_continue' => $busy]);
+        }
+        bms_flash($message, 'error');
         bms_redirect(bms_admin_url('export.php'));
     }
     if (empty($job['done'])) {
+        if ($json) {
+            bms_admin_step_json('continue', ['progress' => bms_export_job_progress_text($job)]);
+        }
+        // admin.js continues an export it started on the page it opens, and
+        // shows the progress there.
+        if (!empty($_POST['export_auto'])) {
+            bms_redirect(bms_admin_url('export.php?continue=auto') . '#export-progress');
+        }
         bms_flash('Building the export: ' . bms_export_job_progress_text($job) . ' Select Continue Export to go on.', 'info');
         bms_redirect(bms_admin_url('export.php') . '#export-progress');
+    }
+    if ($json) {
+        fclose($download);
+        bms_admin_step_json('ready', ['progress' => 'The export is ready. The download starts now.']);
     }
     unset($_SESSION[bms_export_job_session_key()]);
     // The session is written now, so a long download keeps no lock on it.
@@ -92,6 +116,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     $action = (string)($_POST['export_action'] ?? 'start');
     if (!class_exists('ZipArchive')) {
+        if (bms_admin_step_wants_json()) {
+            bms_admin_step_json('stopped', ['message' => 'Export requires PHP ZipArchive. Ask the host to enable it.', 'can_continue' => false]);
+        }
         bms_flash('Export requires PHP ZipArchive. Ask the host to enable it.', 'error');
         bms_redirect(bms_admin_url('export.php'));
     }
@@ -103,6 +130,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'continue') {
         $job = bms_export_job_current();
         if ($job === null || !hash_equals((string)$job['token'], (string)($_POST['export_token'] ?? ''))) {
+            if (bms_admin_step_wants_json()) {
+                bms_admin_step_json('stopped', ['message' => 'This export is no longer available. Start the export again.', 'can_continue' => false]);
+            }
             bms_flash('This export is no longer available. Start the export again.', 'error');
             bms_redirect(bms_admin_url('export.php'));
         }
@@ -144,17 +174,20 @@ $staticReady = $staticRendererReady;
 <div class="system-warning"><h2>Static output unavailable</h2><p>The static renderer is unavailable in this request. Static Site and Full package downloads are disabled here because they cannot include the expected HTML output. Markdown, Media and Database remain available when ZipArchive is enabled.</p></div>
 <?php endif; ?>
 <?php if ($exportJob !== null): ?>
-<section class="system-section export-progress" id="export-progress">
-  <div class="operations-panel-heading"><div><h2><?= htmlspecialchars($exportKindLabels[(string)$exportJob['kind']] ?? 'Export', ENT_QUOTES, 'UTF-8') ?> export in progress</h2><p class="meta">A large export is built about ten seconds at a time, so each request stays within the server's time limits. Continue until the download starts. Edits made while it runs may not be in the export.</p></div><span class="operation-risk-label is-sensitive">In progress</span></div>
-  <p class="meta" role="status"><?= htmlspecialchars(bms_export_job_progress_text($exportJob), ENT_QUOTES, 'UTF-8') ?></p>
+<?php $exportReady = !empty($exportJob['done']); ?>
+<section class="system-section export-progress" id="export-progress" data-step-run="export">
+  <div class="operations-panel-heading"><div><h2><?= htmlspecialchars($exportKindLabels[(string)$exportJob['kind']] ?? 'Export', ENT_QUOTES, 'UTF-8') ?> export <?= $exportReady ? 'ready' : 'in progress' ?></h2><p class="meta"><?= $exportReady ? 'The export is built. Download it, or cancel it to remove its temporary files.' : 'A large export is built about ten seconds at a time, so each request stays within the server\'s time limits. Continue until the download starts. Edits made while it runs may not be in the export.' ?></p></div><span class="operation-risk-label is-sensitive"><?= $exportReady ? 'Ready' : 'In progress' ?></span></div>
+  <p class="meta" role="status" data-step-status><?= htmlspecialchars(bms_export_job_progress_text($exportJob), ENT_QUOTES, 'UTF-8') ?></p>
+  <?= bms_admin_step_error_notice() ?>
   <div class="export-progress-actions">
-    <form method="post">
+    <form method="post" data-step-form>
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="export_action" value="continue">
       <input type="hidden" name="export_token" value="<?= htmlspecialchars((string)$exportJob['token'], ENT_QUOTES, 'UTF-8') ?>">
-      <button type="submit"<?= $zipReady ? '' : ' disabled' ?>>Continue Export</button>
+      <button type="submit" data-step-continue<?= $zipReady ? '' : ' disabled' ?>><?= $exportReady ? 'Download Export' : 'Continue Export' ?></button>
+      <button type="button" class="secondary-button" data-step-pause hidden>Pause</button>
     </form>
-    <form method="post">
+    <form method="post" data-step-cancel>
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="export_action" value="cancel">
       <button type="submit" class="secondary-button">Cancel Export</button>
@@ -176,7 +209,7 @@ $staticReady = $staticRendererReady;
   'static' => ['Static Site', 'A portable HTML copy with feeds, assets and media, using the existing public renderer. The live site continues to render dynamically.'],
   'media' => ['Media', 'Files from the public media directory. Use to move or keep a copy of uploaded media. Import restores media from a Full export, not from this file alone.'],
 ] as $key => $copy): ?>
-<form method="post" class="system-export-row">
+<form method="post" class="system-export-row" data-export-start>
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
   <input type="hidden" name="export_kind" value="<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>">
   <div><h3><?= htmlspecialchars($copy[0], ENT_QUOTES, 'UTF-8') ?></h3><p><?= htmlspecialchars($copy[1], ENT_QUOTES, 'UTF-8') ?></p></div>
@@ -191,7 +224,7 @@ $staticReady = $staticRendererReady;
   'database' => ['Database', 'Database table contents as SQL INSERT records, for reference. This export does not include CREATE TABLE schema and is not a backup.'],
   'full' => ['Full package', 'Markdown, content versions, static output, media and the private database export in one ZIP. Media files are included once, in media/. Import restores its posts, Pages, and media. This is not a server snapshot or a backup of configuration.'],
 ] as $key => $copy): ?>
-<form method="post" class="system-export-row">
+<form method="post" class="system-export-row" data-export-start>
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
   <input type="hidden" name="export_kind" value="<?= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') ?>">
   <div><h3><?= htmlspecialchars($copy[0], ENT_QUOTES, 'UTF-8') ?> <span class="operation-risk-label is-sensitive">Private</span></h3><p><?= htmlspecialchars($copy[1], ENT_QUOTES, 'UTF-8') ?></p></div>
@@ -199,6 +232,6 @@ $staticReady = $staticRendererReady;
 </form>
 <?php endforeach; ?>
 </div></section>
-<p class="system-note">Each export downloads as a ZIP. A large site's export is built in steps of about ten seconds; select Continue Export until the download starts. Bonumark removes its temporary export files after streaming the download, when you cancel, and when an export fails. Import restores Stream Posts, Pages, and media from a Markdown or Full export; it does not execute the database SQL.</p>
+<p class="system-note">Each export downloads as a ZIP. A large site's export is built in steps of about ten seconds until the download starts. Bonumark removes its temporary export files after streaming the download, when you cancel, and when an export fails. Import restores Stream Posts, Pages, and media from a Markdown or Full export; it does not execute the database SQL.</p>
 </div>
 <?php bms_admin_footer(); ?>

@@ -251,3 +251,13 @@ function bms_admin_footer(): void
     $version = htmlspecialchars(bms_version(), ENT_QUOTES, 'UTF-8');
     echo '</div></div><footer class="admin-footer"><span>Bonumark Stream</span><span>v' . $version . '</span></footer></main></section></div></body></html>';
 }
+
+/**
+ * The notice assets/admin.js shows when it stops an export or an import
+ * because a step failed: an error flash, with its message, hidden until
+ * then. A screen whose steps admin.js runs (data-step-run) holds one.
+ */
+function bms_admin_step_error_notice(): string
+{
+    return '<div class="notice-stack operations-step-error" data-step-error hidden><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Needs attention</strong><p data-step-error-message></p></div></div></div>';
+}

@@ -682,6 +682,15 @@ body.bonumark-admin .system-form { max-width: 680px; }
 body.bonumark-admin .system-checkbox { align-items: center; display: flex; gap: 12px; min-height: 44px; }
 body.bonumark-admin .system-workspace .export-progress { border-left: 3px solid var(--admin-warning); padding-left: 16px; }
 body.bonumark-admin .system-workspace .export-progress-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+/* What admin.js shows and hides while an export or an import runs in steps:
+   the error notice of a step that failed, Continue or Pause, and Cancel. */
+body.bonumark-admin :is(.operations-step-error, [data-step-continue], [data-step-pause], [data-step-cancel])[hidden] { display: none; }
+/* Continue, Pause and Cancel take turns in one place, so they line up. */
+body.bonumark-admin .system-workspace .export-progress-actions button { margin-top: 0; }
+body.bonumark-admin .system-workspace .import-confirm-form [data-step-pause] { margin-top: 12px; }
+/* The status line is in the page from the start, so screen readers announce
+   its first message; it takes no room until it has one. */
+body.bonumark-admin [data-step-status]:empty { margin: 0; }
 body.bonumark-admin .system-export-row { align-items: start; border-bottom: 1px solid var(--admin-border); display: grid; gap: 16px 32px; grid-template-columns: minmax(0, 1fr) 190px; padding: 20px 0; }
 body.bonumark-admin .system-export-row h3 { margin-bottom: 4px; }
 body.bonumark-admin .system-export-row p { color: var(--admin-muted); margin-bottom: 0; }
