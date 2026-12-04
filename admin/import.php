@@ -756,8 +756,9 @@ bms_admin_header('Import', [
         <p class="meta" role="status" data-step-status><?= htmlspecialchars($stepStatus, ENT_QUOTES, 'UTF-8') ?></p>
         <?= bms_admin_step_error_notice() ?>
         <button type="submit" data-step-continue><?= htmlspecialchars($buttonLabel, ENT_QUOTES, 'UTF-8') ?></button>
-        <button type="button" class="secondary-button" data-step-pause hidden>Pause</button>
       </form>
+      <?php // Pause stays outside the form, so the form's only button confirms the import. ?>
+      <button type="button" class="secondary-button" data-step-pause hidden>Pause</button>
     </div>
     <?php endif; ?>
 

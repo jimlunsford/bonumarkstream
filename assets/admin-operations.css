@@ -687,7 +687,7 @@ body.bonumark-admin .system-workspace .export-progress-actions { display: flex; 
 body.bonumark-admin :is(.operations-step-error, [data-step-continue], [data-step-pause], [data-step-cancel])[hidden] { display: none; }
 /* Continue, Pause and Cancel take turns in one place, so they line up. */
 body.bonumark-admin .system-workspace .export-progress-actions button { margin-top: 0; }
-body.bonumark-admin .system-workspace .import-confirm-form [data-step-pause] { margin-top: 12px; }
+body.bonumark-admin .system-workspace .import-confirm-form + [data-step-pause] { margin-top: 12px; }
 /* The status line is in the page from the start, so screen readers announce
    its first message; it takes no room until it has one. */
 body.bonumark-admin [data-step-status]:empty { margin: 0; }
