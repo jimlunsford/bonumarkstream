@@ -93,6 +93,7 @@ jobs:
           run_test scripts/unicode-metadata-test.php
           run_test -n scripts/unicode-metadata-test.php
           run_test scripts/security-hardening-test.php
+          run_test scripts/markdown-renderer-corpus-test.php
           run_test scripts/account-security-test.php
           run_test scripts/content-portability-test.php
           run_test scripts/admin-flash-exception-test.php
@@ -210,6 +211,7 @@ jobs:
           php scripts/unicode-metadata-test.php
           php -n scripts/unicode-metadata-test.php
           php scripts/security-hardening-test.php
+          php scripts/markdown-renderer-corpus-test.php
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
@@ -1499,6 +1501,7 @@ jobs:
           php scripts/unicode-metadata-test.php
           php -n scripts/unicode-metadata-test.php
           php scripts/security-hardening-test.php
+          php scripts/markdown-renderer-corpus-test.php
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php

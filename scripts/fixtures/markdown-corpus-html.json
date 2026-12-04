@@ -1,0 +1,142 @@
+{
+    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A: public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
+    "renderer": "7afeee0",
+    "cases": {
+        "headings": {
+            "public": "<p>Alpha paragraph.</p>\n<h1 id=\"heading-one\">Heading one</h1>\n<h2 id=\"heading-two\">Heading two</h2>\n<h3 id=\"heading-three\">Heading three</h3>\n<h4 id=\"heading-four\">Heading four</h4>\n<h5 id=\"heading-five\">Heading five</h5>\n<h6 id=\"heading-six\">Heading six</h6>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<h1 id=\"heading-one\">Heading one</h1>\n<h2 id=\"heading-two\">Heading two</h2>\n<h3 id=\"heading-three\">Heading three</h3>\n<h4 id=\"heading-four\">Heading four</h4>\n<h5 id=\"heading-five\">Heading five</h5>\n<h6 id=\"heading-six\">Heading six</h6>\n<p>Omega paragraph.</p>"
+        },
+        "heading-variants": {
+            "public": "<p>Alpha paragraph.</p>\n<h2 id=\"spaced-heading\">Spaced heading</h2>\n<h2 id=\"closing-hashes\">Closing hashes ##</h2>\n<p>#Not a heading ####### Seven hashes</p>\n<h1 id=\"tab-heading\">Tab heading</h1>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<h2 id=\"spaced-heading\">Spaced heading</h2>\n<h2 id=\"closing-hashes\">Closing hashes ##</h2>\n<p>#Not a heading ####### Seven hashes</p>\n<h1 id=\"tab-heading\">Tab heading</h1>\n<p>Omega paragraph.</p>"
+        },
+        "heading-inline": {
+            "public": "<p>Alpha paragraph.</p>\n<h2 id=\"heading-with-link-https-example-com-h-h-title-and-code-end\">Heading with <a href=\"https://example.com/h\" title=\"H title\">link</a> and <code>code</code> end</h2>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<h2 id=\"heading-with-link-https-example-com-h-h-title-and-code-end\">Heading with <a href=\"https://example.com/h\" title=\"H title\">link</a> and <code>code</code> end</h2>\n<p>Omega paragraph.</p>"
+        },
+        "rules": {
+            "public": "<p>Alpha paragraph.</p>\n<hr>\n<hr>\n<hr>\n<hr>\n<ul><li><em> </em></li></ul>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<hr>\n<hr>\n<hr>\n<hr>\n<ul><li><em> </em></li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "code-language": {
+            "public": "<p>Alpha paragraph.</p>\n<pre><code class=\"language-php\">&lt;?php echo 'fenced';\n\n// # not a heading\n- not a list\n&gt; not a quote\n| not | a table |</code></pre>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<pre><code class=\"language-php\">&lt;?php echo 'fenced';\n\n// # not a heading\n- not a list\n&gt; not a quote\n| not | a table |</code></pre>\n<p>Omega paragraph.</p>"
+        },
+        "code-plain": {
+            "public": "<p>Alpha paragraph.</p>\n<pre><code>plain fence, no language\n    indented line</code></pre>\n<pre><code class=\"language-js\">const x = 1;   </code></pre>\n<pre><code></code></pre>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<pre><code>plain fence, no language\n    indented line</code></pre>\n<pre><code class=\"language-js\">const x = 1;   </code></pre>\n<pre><code></code></pre>\n<p>Omega paragraph.</p>"
+        },
+        "code-indented-fence": {
+            "public": "<p>Alpha paragraph.</p>\n<pre><code class=\"language-ruby\">  puts 1</code></pre>\n<p>~~~ not a fence ~~~</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<pre><code class=\"language-ruby\">  puts 1</code></pre>\n<p>~~~ not a fence ~~~</p>\n<p>Omega paragraph.</p>"
+        },
+        "code-unclosed": {
+            "public": "<p>Alpha paragraph.</p>\n<pre><code class=\"language-python\">print('open')\n\nstill code</code></pre>",
+            "plain": "<p>Alpha paragraph.</p>\n<pre><code class=\"language-python\">print('open')\n\nstill code</code></pre>"
+        },
+        "code-nbsp": {
+            "public": "<p>Alpha paragraph.</p>\n<pre><code>keep this line\nedit this line</code></pre>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<pre><code>keep this line\nedit this line</code></pre>\n<p>Omega paragraph.</p>"
+        },
+        "table-pipes": {
+            "public": "<p>Alpha paragraph.</p>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>Alpha cell</td><td>1</td></tr><tr><td>Beta cell</td><td><strong>2</strong></td></tr></tbody></table></div>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>Alpha cell</td><td>1</td></tr><tr><td>Beta cell</td><td><strong>2</strong></td></tr></tbody></table></div>\n<p>Omega paragraph.</p>"
+        },
+        "table-bare": {
+            "public": "<p>Alpha paragraph.</p>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>No pipes</td><td>here</td></tr><tr><td>Extra</td><td>cells</td></tr><tr><td>Short row</td><td></td></tr></tbody></table></div>\n<p>Missing cell</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>No pipes</td><td>here</td></tr><tr><td>Extra</td><td>cells</td></tr><tr><td>Short row</td><td></td></tr></tbody></table></div>\n<p>Missing cell</p>\n<p>Omega paragraph.</p>"
+        },
+        "table-inline": {
+            "public": "<p>Alpha paragraph.</p>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>Col</th><th>Link</th></tr></thead><tbody><tr><td><code>x</code></td><td><a href=\"https://example.com/t\" title=\"T title\">t</a></td></tr></tbody></table></div>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>Col</th><th>Link</th></tr></thead><tbody><tr><td><code>x</code></td><td><a href=\"https://example.com/t\" title=\"T title\">t</a></td></tr></tbody></table></div>\n<p>Omega paragraph.</p>"
+        },
+        "quote": {
+            "public": "<p>Alpha paragraph.</p>\n<blockquote><p>Quoted line one quoted line two</p>\n<blockquote><p>Nested quote</p></blockquote>\n<ul><li>Quoted list item</li></ul>\n<h2 id=\"quoted-heading\">Quoted heading</h2>\n<p>No space quote</p></blockquote>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<blockquote><p>Quoted line one quoted line two</p>\n<blockquote><p>Nested quote</p></blockquote>\n<ul><li>Quoted list item</li></ul>\n<h2 id=\"quoted-heading\">Quoted heading</h2>\n<p>No space quote</p></blockquote>\n<p>Omega paragraph.</p>"
+        },
+        "quote-code": {
+            "public": "<p>Alpha paragraph.</p>\n<blockquote><pre><code class=\"language-js\">quoted(code);</code></pre>\n<p>After the quoted code.</p></blockquote>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<blockquote><pre><code class=\"language-js\">quoted(code);</code></pre>\n<p>After the quoted code.</p></blockquote>\n<p>Omega paragraph.</p>"
+        },
+        "ul-markers": {
+            "public": "<p>Alpha paragraph.</p>\n<ul><li>Dash item</li><li>Star item</li><li>Plus item</li></ul>\n<ul><li>Wide marker item</li><li>Tab marker item</li></ul>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ul><li>Dash item</li><li>Star item</li><li>Plus item</li></ul>\n<ul><li>Wide marker item</li><li>Tab marker item</li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "ul-nested": {
+            "public": "<p>Alpha paragraph.</p>\n<ul><li>Parent item</li><li>Nested child</li><li>Deep grandchild</li><li>Second nested child</li><li>Second parent</li><li>Tab-indented child</li></ul>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ul><li>Parent item</li><li>Nested child</li><li>Deep grandchild</li><li>Second nested child</li><li>Second parent</li><li>Tab-indented child</li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "ol-start": {
+            "public": "<p>Alpha paragraph.</p>\n<ol><li>Third step</li><li>Fourth step</li><li>Fifth step</li></ol>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ol><li>Third step</li><li>Fourth step</li><li>Fifth step</li></ol>\n<p>Omega paragraph.</p>"
+        },
+        "ol-variants": {
+            "public": "<p>Alpha paragraph.</p>\n<ol><li>One</li><li>Also one</li><li>Ten</li><li>Nested ordered</li></ol>\n<ul><li>Bullet after ordered</li></ul>\n<p>1) Paren item is a paragraph</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ol><li>One</li><li>Also one</li><li>Ten</li><li>Nested ordered</li></ol>\n<ul><li>Bullet after ordered</li></ul>\n<p>1) Paren item is a paragraph</p>\n<p>Omega paragraph.</p>"
+        },
+        "list-inline": {
+            "public": "<p>Alpha paragraph.</p>\n<ul><li>Item with <code>code</code>, <a href=\"https://example.com/x\" title=\"X title\">link</a> end one</li><li>Item two with <img src=\"/media/i.png\" alt=\"img\" loading=\"lazy\" decoding=\"async\" title=\"I title\"></li></ul>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ul><li>Item with <code>code</code>, <a href=\"https://example.com/x\" title=\"X title\">link</a> end one</li><li>Item two with <img src=\"/media/i.png\" alt=\"img\" loading=\"lazy\" decoding=\"async\" title=\"I title\"></li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "paragraph-lines": {
+            "public": "<p>Alpha paragraph.</p>\n<p>First line of a wrapped paragraph second line of it indented third line last line with two trailing spaces final line.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>First line of a wrapped paragraph second line of it indented third line last line with two trailing spaces final line.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-links": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Intro with a <a href=\"https://example.com/docs\" title=\"Docs title\">titled link</a> and <img src=\"/media/diagram.png\" alt=\"A diagram\" loading=\"lazy\" decoding=\"async\" title=\"Diagram title\">, a <a href=\"https://example.com/plain\">plain link</a>, an <a href=\"https://example.com/e\" title=\"\">empty title</a>, <img src=\"/media/no-alt.png\" alt=\"\" loading=\"lazy\" decoding=\"async\"> and a <a href=\"/local/path#frag\"><strong>bold label</strong></a>. End of inline.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Intro with a <a href=\"https://example.com/docs\" title=\"Docs title\">titled link</a> and <img src=\"/media/diagram.png\" alt=\"A diagram\" loading=\"lazy\" decoding=\"async\" title=\"Diagram title\">, a <a href=\"https://example.com/plain\">plain link</a>, an <a href=\"https://example.com/e\" title=\"\">empty title</a>, <img src=\"/media/no-alt.png\" alt=\"\" loading=\"lazy\" decoding=\"async\"> and a <a href=\"/local/path#frag\"><strong>bold label</strong></a>. End of inline.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-emphasis": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Some <strong>bold</strong> and <strong>also bold</strong>, <em>italic</em> and <em>also italic</em>, **bold with <em>italic</em> inside**, <code>code *not italic*</code>, and snake<em>case</em>word. End of emphasis.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Some <strong>bold</strong> and <strong>also bold</strong>, <em>italic</em> and <em>also italic</em>, **bold with <em>italic</em> inside**, <code>code *not italic*</code>, and snake<em>case</em>word. End of emphasis.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-media": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Listen: <audio controls preload=\"metadata\" src=\"/media/episode.mp3\"></audio> and watch <video controls preload=\"metadata\" src=\"/media/clip.mp4\"></video>. Raw image: <img src=\"/media/raw.jpg\" alt=\"Raw alt\" loading=\"lazy\" decoding=\"async\" title=\"Raw title\"> and lazy <img src=\"/media/lazy.jpg\" alt=\"Imported image\" loading=\"lazy\" decoding=\"async\">. End of media.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Listen: <audio controls preload=\"metadata\" src=\"/media/episode.mp3\"></audio> and watch <video controls preload=\"metadata\" src=\"/media/clip.mp4\"></video>. Raw image: <img src=\"/media/raw.jpg\" alt=\"Raw alt\" loading=\"lazy\" decoding=\"async\" title=\"Raw title\"> and lazy <img src=\"/media/lazy.jpg\" alt=\"Imported image\" loading=\"lazy\" decoding=\"async\">. End of media.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-autolinks": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Visit <a href=\"https://example.com/path?x=1&amp;y=2\">https://example.com/path?x=1&amp;y=2</a>. Or (<a href=\"https://example.com/a(b)\">https://example.com/a(b)</a>) and <a href=\"https://example.com/trailing\">https://example.com/trailing</a>, then <a href=\"mailto:someone@example.com\">mail me</a> and <a href=\"#section-2\">anchor</a>. End of links.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Visit <a href=\"https://example.com/path?x=1&amp;y=2\">https://example.com/path?x=1&amp;y=2</a>. Or (<a href=\"https://example.com/a(b)\">https://example.com/a(b)</a>) and <a href=\"https://example.com/trailing\">https://example.com/trailing</a>, then <a href=\"mailto:someone@example.com\">mail me</a> and <a href=\"#section-2\">anchor</a>. End of links.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-underscore-urls": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Read the <a href=\"https://example.com/setup<em>guide</em>v2\" title=\"Setup<em>title\">setup guide</a> or <a href=\"https://example.com/a</em>b<em>c/\">https://example.com/a</em>b_c/</a> today. End of underscores.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Read the <a href=\"https://example.com/setup<em>guide</em>v2\" title=\"Setup<em>title\">setup guide</a> or <a href=\"https://example.com/a</em>b<em>c/\">https://example.com/a</em>b_c/</a> today. End of underscores.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-unsafe": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Unsafe <a href=\"#\">script link</a>) stays safe, &lt;b&gt;tags&lt;/b&gt; show as text, 5 &lt; 6 &amp; 7 &gt; 3, café ünïcode ✓ 🙂. End of unsafe.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Unsafe <a href=\"#\">script link</a>) stays safe, &lt;b&gt;tags&lt;/b&gt; show as text, 5 &lt; 6 &amp; 7 &gt; 3, café ünïcode ✓ 🙂. End of unsafe.</p>\n<p>Omega paragraph.</p>"
+        },
+        "nbsp": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Non-breaking space and entity forms. End of spacing.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Non-breaking space and entity forms. End of spacing.</p>\n<p>Omega paragraph.</p>"
+        },
+        "media-only": {
+            "public": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/solo.jpg\" alt=\"Solo image\" loading=\"lazy\" decoding=\"async\" title=\"Solo title\"></p>\n<p><audio controls preload=\"metadata\" src=\"/media/solo.mp3\"></audio></p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/solo.jpg\" alt=\"Solo image\" loading=\"lazy\" decoding=\"async\" title=\"Solo title\"></p>\n<p><audio controls preload=\"metadata\" src=\"/media/solo.mp3\"></audio></p>\n<p>Omega paragraph.</p>"
+        },
+        "html-figure": {
+            "public": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/fig.jpg\" alt=\"Figure alt\" loading=\"lazy\" decoding=\"async\"></p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/fig.jpg\" alt=\"Figure alt\" loading=\"lazy\" decoding=\"async\"></p>\n<p>Omega paragraph.</p>"
+        },
+        "html-picture": {
+            "public": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/pic.jpg\" alt=\"Picture alt\" loading=\"lazy\" decoding=\"async\"></p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/pic.jpg\" alt=\"Picture alt\" loading=\"lazy\" decoding=\"async\"></p>\n<p>Omega paragraph.</p>"
+        },
+        "html-wordpress": {
+            "public": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/lazy-fig.jpg\" alt=\"Lazy figure\" loading=\"lazy\" decoding=\"async\"></p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p><img src=\"/media/lazy-fig.jpg\" alt=\"Lazy figure\" loading=\"lazy\" decoding=\"async\"></p>\n<p>Omega paragraph.</p>"
+        },
+        "adjacent-blocks": {
+            "public": "<p>Alpha paragraph.</p>\n<ul><li>List right after</li></ul>\n<h2 id=\"heading-right-after\">Heading right after</h2>\n<blockquote><p>Quote right after</p></blockquote>\n<pre><code>code right after</code></pre>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ul><li>List right after</li></ul>\n<h2 id=\"heading-right-after\">Heading right after</h2>\n<blockquote><p>Quote right after</p></blockquote>\n<pre><code>code right after</code></pre>\n<div class=\"markdown-table-wrap\"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>\n<p>Omega paragraph.</p>"
+        },
+        "spacing": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Middle paragraph.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Middle paragraph.</p>\n<p>Omega paragraph.</p>"
+        },
+        "leading-title": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<h1 id=\"leading-title\">Leading title</h1>\n<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>"
+        }
+    }
+}
