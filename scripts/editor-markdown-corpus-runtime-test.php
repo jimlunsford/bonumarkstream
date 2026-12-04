@@ -150,7 +150,13 @@ function corpus_cases(): array
         ['inline-autolinks', "Visit https://example.com/path?x=1&y=2. Or (https://example.com/a(b)) and https://example.com/trailing, then [mail me](mailto:someone@example.com) and [anchor](#section-2). End of links.", [
             ['p', 'End of links.', ' Edited.', 'End of links.', 'End of links. Edited.'],
         ]],
-        ['inline-unsafe', "Unsafe [script link](javascript:alert(1)) stays safe, <b>tags</b> show as text, 5 < 6 & 7 > 3, caf\u{00E9} \u{00FC}n\u{00EF}code \u{2713} \u{1F642}. End of unsafe.", [
+        // Underscores in an address are not emphasis: an edited label keeps
+        // the address and title exactly as written.
+        ['inline-underscore-urls', "Read the [setup guide](https://example.com/setup_guide_v2 \"Setup_title\") or https://example.com/a_b_c/ today. End of underscores.", [
+            ['p', 'End of underscores.', ' Edited.', 'End of underscores.', 'End of underscores. Edited.'],
+            ['a', 'setup', ' full', '[setup guide](', '[setup full guide]('],
+        ]],
+        ['inline-unsafe',"Unsafe [script link](javascript:alert(1)) stays safe, <b>tags</b> show as text, 5 < 6 & 7 > 3, caf\u{00E9} \u{00FC}n\u{00EF}code \u{2713} \u{1F642}. End of unsafe.", [
             ['p', 'End of unsafe.', ' Edited.', 'End of unsafe.', 'End of unsafe. Edited.'],
         ]],
         ['nbsp', "Non-breaking{$nbsp}space and&nbsp;entity&#160;forms.\nEnd of spacing.", [
