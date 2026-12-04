@@ -1721,7 +1721,6 @@
       }
       form.dataset.streamTrashInitialized = '1';
 
-      var card = form.closest('[data-stream-card]');
       var submitButton = form.querySelector('[data-stream-trash-submit]');
       var fileInput = form.querySelector('input[name="file"]');
       var filename = fileInput ? fileInput.value : '';
