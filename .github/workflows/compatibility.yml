@@ -110,6 +110,7 @@ jobs:
           run_test scripts/palette-consistency-test.php
           run_test scripts/admin-css-test.php
           run_test scripts/theme-css-test.php
+          run_test scripts/javascript-cleanup-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
@@ -220,6 +221,7 @@ jobs:
           php scripts/palette-consistency-test.php
           php scripts/admin-css-test.php
           php scripts/theme-css-test.php
+          php scripts/javascript-cleanup-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
@@ -759,6 +761,47 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           node --check scripts/admin-inline-handlers-browser-test.cjs
           php scripts/admin-inline-handlers-runtime-test.php
+
+      - name: Run script loading regression
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/script-loading-runtime-test.php
+
+      - name: Run stepped export and import browser regression
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+          BMS_STEPPED_OPERATIONS_EVIDENCE: ${{ runner.temp }}/bms-stepped-operations
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          node --check scripts/stepped-operations-browser-test.cjs
+          php scripts/stepped-operations-runtime-test.php
+
+      - name: Retain synthetic stepped export and import browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stepped-operations-browser-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/bms-stepped-operations
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Run editor round-trip browser regression
         if: always()

@@ -1362,8 +1362,8 @@ if (!str_contains($adminJs, 'function attachMediaDetailsDialog()')
     || !str_contains($adminJs, "card.classList.toggle('is-selected', box.checked)")) {
     bm_smoke_fail($failures, 'Media Library dialog or selection-state behavior is missing from Admin JavaScript.');
 }
-if (!str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-media-library.css'")) {
-    bm_smoke_fail($failures, 'Service worker asset list does not include the Media Library component stylesheet.');
+if (!str_contains($adminLayout, "bms_asset_url('assets/admin-media-library.css')")) {
+    bm_smoke_fail($failures, 'Media Library component stylesheet is not integrated into the Admin shell.');
 }
 
 if (!str_contains($contentAdmin, 'class="content-record-header"') || !str_contains($contentAdmin, 'id="stream-content-list"') || !str_contains($contentAdmin, 'class="content-actions-menu"') || !str_contains($contentAdmin, 'data-select-scope="#stream-content-list"')) {
@@ -1422,8 +1422,8 @@ if (!str_contains($commentsApp, 'function bms_admin_comment_status_counts')
     || !str_contains($commentsApp, "WHERE id = :id AND status = :status")) {
     bm_smoke_fail($failures, 'Comment moderation helpers must support counts, bulk state changes, and Trash-only permanent deletion.');
 }
-if (!str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-comments.css'")) {
-    bm_smoke_fail($failures, 'Service worker asset list does not include the Comments moderation stylesheet.');
+if (!str_contains($adminLayout, "bms_asset_url('assets/admin-comments.css')")) {
+    bm_smoke_fail($failures, 'Comments moderation stylesheet is not integrated into the Admin shell.');
 }
 
 if (!str_contains($commentsAdmin, "require_once __DIR__ . '/_comments-ui.php'")
@@ -1471,8 +1471,8 @@ if (!str_contains($authApp, "'users.php', 'user-new.php', 'user-edit.php' => 'ma
     || !str_contains($authApp, 'profile_visibility, avatar_path')) {
     bm_smoke_fail($failures, 'Account creation route protection or account-list profile data is incomplete.');
 }
-if (!str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-accounts.css'")) {
-    bm_smoke_fail($failures, 'Service worker asset list does not include the Accounts stylesheet.');
+if (!str_contains($adminLayout, "bms_asset_url('assets/admin-accounts.css')")) {
+    bm_smoke_fail($failures, 'Accounts stylesheet is not integrated into the Admin shell.');
 }
 if (!str_contains($commentsAdmin, 'class="content-filter-link')
     || !str_contains($commentsAdmin, 'class="content-filter-label"')
@@ -1494,9 +1494,8 @@ if (!str_contains($usersAdmin, 'accounts-pending-summary')
     bm_smoke_fail($failures, 'Account list must retain distinct pending verification and approval summaries.');
 }
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-registration.css')")
-    || !str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-registration.css'")) {
-    bm_smoke_fail($failures, 'Registration component stylesheet is not integrated into the Admin shell and service worker.');
+if (!str_contains($adminLayout, "bms_asset_url('assets/admin-registration.css')")) {
+    bm_smoke_fail($failures, 'Registration component stylesheet is not integrated into the Admin shell.');
 }
 if (!str_contains($registrationAdmin, "bms_admin_header('Registration'")
     || !str_contains($registrationAdmin, 'class="registration-detail"')
@@ -1518,9 +1517,8 @@ if (!str_contains($registrationAdmin, '$registrationEnabled = $mode !== \'disabl
     bm_smoke_fail($failures, 'Registration state guidance must stay quiet while registration is disabled and clarify deferred verification and approval rules.');
 }
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-appearance.css')")
-    || !str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-appearance.css'")) {
-    bm_smoke_fail($failures, 'Appearance component stylesheet is not integrated into the Admin shell and service worker.');
+if (!str_contains($adminLayout, "bms_asset_url('assets/admin-appearance.css')")) {
+    bm_smoke_fail($failures, 'Appearance component stylesheet is not integrated into the Admin shell.');
 }
 if (!str_contains($adminAppearanceCss, 'Bonumark Stream Admin Appearance')
     || !str_contains($adminAppearanceCss, '.appearance-theme-grid')
@@ -1535,9 +1533,8 @@ if (!str_contains($adminAppearanceCss, '@media (min-width: 641px)')
     bm_smoke_fail($failures, 'Active-theme metadata must reserve a full desktop row for the slug without changing the accepted phone layout.');
 }
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-settings.css')")
-    || !str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-settings.css'")) {
-    bm_smoke_fail($failures, 'Settings component stylesheet is not integrated into the Admin shell and service worker.');
+if (!str_contains($adminLayout, "bms_asset_url('assets/admin-settings.css')")) {
+    bm_smoke_fail($failures, 'Settings component stylesheet is not integrated into the Admin shell.');
 }
 if (!str_contains($adminNavigation, "'label' => 'Reading'")
     || !str_contains($adminNavigation, "'label' => 'Security'")
@@ -1596,9 +1593,8 @@ if (!str_contains($scheduledTasksAdmin, 'settings-history-record')
 }
 
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-operations.css')")
-    || !str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-operations.css'")) {
-    bm_smoke_fail($failures, 'Operations component stylesheet is not integrated into the Admin shell and service worker.');
+if (!str_contains($adminLayout, "bms_asset_url('assets/admin-operations.css')")) {
+    bm_smoke_fail($failures, 'Operations component stylesheet is not integrated into the Admin shell.');
 }
 if (!str_contains($adminOperationsCss, 'Bonumark Stream Admin Operations')
     || !str_contains($adminOperationsCss, '.operations-danger-zone')
@@ -1655,10 +1651,10 @@ if (!str_contains($adminNavigation, "['label' => 'Scheduled tasks'")
 }
 
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-places.css')")
-    || !str_contains($adminLayout, "bms_asset_url('assets/admin-places.js')")
-    || !str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-places.css'")
-    || !str_contains((string)@file_get_contents($root . '/sw.js'), "'assets/admin-places.js'")) {
-    bm_smoke_fail($failures, 'Local Places component assets are not integrated into the Admin shell and service worker.');
+    || str_contains($adminLayout, "bms_asset_url('assets/admin-places.js')")
+    || !str_contains($placesAdmin, "bms_asset_url('assets/admin-places.js')")
+    || !str_contains($placeEditAdmin, "bms_asset_url('assets/admin-places.js')")) {
+    bm_smoke_fail($failures, 'Local Places assets must be integrated: the stylesheet into the Admin shell, the script into the Places screens only.');
 }
 if (!str_contains($adminPlacesCss, 'Bonumark Stream Admin Local Places')
     || !str_contains($adminPlacesCss, '.places-record')
@@ -1915,6 +1911,15 @@ if (!str_contains($serviceWorker, 'bmsSafeStaticAsset') || !str_contains($servic
 }
 if (str_contains($serviceWorker, 'bonumark-icon-192.png') || str_contains($serviceWorker, 'bonumark-icon-512.png')) {
     bm_smoke_fail($failures, 'Service worker must not pre-cache PWA icons because Site Identity icons use versioned dynamic URLs.');
+}
+// Every visitor's worker installs the precache list: public pages' files only.
+$serviceWorkerPrecache = [];
+if (preg_match('/const BMS_STATIC_ASSETS = \[(.*?)\];/s', $serviceWorker, $serviceWorkerList) === 1) {
+    preg_match_all("/'([^']+)'/", $serviceWorkerList[1], $serviceWorkerPaths);
+    $serviceWorkerPrecache = $serviceWorkerPaths[1];
+}
+if ($serviceWorkerPrecache !== ['assets/style.css', 'assets/shared.js', 'assets/stream.js', 'assets/local-places.js', 'assets/pwa.js']) {
+    bm_smoke_fail($failures, 'Service worker must pre-cache exactly the public pages\' files (style.css, shared.js, stream.js, local-places.js, pwa.js), never an Admin file.');
 }
 
 $pwaIconOutput = (string)shell_exec('cd ' . escapeshellarg($root) . ' && php pwa-icon.php 2>/dev/null');

@@ -46,27 +46,89 @@ function bms_import_restore_flash_notes(array $restore): string
     return $notes;
 }
 
-/** Flash text for items whose schedule or publication time changed on import. */
-function bms_import_item_flash_notes(array $summary): string
+/**
+ * What a step's messages report about its items and media, in a form that
+ * adds up over steps (bms_import_step_notes_add()): counts, the first five
+ * names of the scheduled items imported as drafts, and the first three
+ * details of media that could not be imported.
+ */
+function bms_import_step_notes(array $summary): array
 {
-    $notes = '';
-    $drafted = array_map('strval', is_array($summary['scheduled_as_draft'] ?? null) ? $summary['scheduled_as_draft'] : []);
-    if ($drafted !== []) {
-        $shown = array_slice($drafted, 0, 5);
-        $notes .= ' ' . count($drafted) . ' scheduled item(s) were imported as drafts because their scheduled time was missing or had already passed: ' . implode(', ', $shown) . (count($drafted) > count($shown) ? ', and others' : '') . '.';
+    $scheduled = array_map('strval', is_array($summary['scheduled_as_draft'] ?? null) ? $summary['scheduled_as_draft'] : []);
+    $mediaDetails = [];
+    foreach (is_array($summary['details'] ?? null) ? $summary['details'] : [] as $detail) {
+        $detail = trim((string)$detail);
+        if ($detail !== '' && str_contains($detail, 'media') && count($mediaDetails) < 3) {
+            $mediaDetails[] = $detail;
+        }
     }
-    $protected = array_map('strval', is_array($summary['protected_as_draft'] ?? null) ? $summary['protected_as_draft'] : []);
-    if ($protected !== []) {
-        $notes .= ' ' . count($protected) . ' password-protected item(s) were imported as drafts, because Bonumark Stream has no post passwords.';
+    return [
+        'scheduled_as_draft' => count($scheduled),
+        'scheduled_names' => array_slice($scheduled, 0, 5),
+        'protected_as_draft' => is_array($summary['protected_as_draft'] ?? null) ? count($summary['protected_as_draft']) : 0,
+        'not_public_as_draft' => is_array($summary['not_public_as_draft'] ?? null) ? count($summary['not_public_as_draft']) : 0,
+        'times_approximate' => (int)($summary['times_approximate'] ?? 0),
+        'media_imported' => (int)($summary['media_imported'] ?? 0),
+        'media_removed' => (int)($summary['media_removed'] ?? 0),
+        'media_failed' => (int)($summary['media_failed'] ?? 0),
+        'media_details' => $mediaDetails,
+    ];
+}
+
+/** The notes of two runs of steps (bms_import_step_notes()), added up. */
+function bms_import_step_notes_add(array $first, array $second): array
+{
+    $total = [];
+    foreach (['scheduled_as_draft', 'protected_as_draft', 'not_public_as_draft', 'times_approximate', 'media_imported', 'media_removed', 'media_failed'] as $count) {
+        $total[$count] = (int)($first[$count] ?? 0) + (int)($second[$count] ?? 0);
     }
-    $notPublic = array_map('strval', is_array($summary['not_public_as_draft'] ?? null) ? $summary['not_public_as_draft'] : []);
-    if ($notPublic !== []) {
-        $notes .= ' ' . count($notPublic) . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.';
+    $total['scheduled_names'] = array_slice(array_merge((array)($first['scheduled_names'] ?? []), (array)($second['scheduled_names'] ?? [])), 0, 5);
+    $total['media_details'] = array_slice(array_merge((array)($first['media_details'] ?? []), (array)($second['media_details'] ?? [])), 0, 3);
+    return $total;
+}
+
+/** Flash text for items whose schedule or publication time changed on import, from bms_import_step_notes(). */
+function bms_import_notes_text(array $notes): string
+{
+    $text = '';
+    if ($notes['scheduled_as_draft'] > 0) {
+        $text .= ' ' . $notes['scheduled_as_draft'] . ' scheduled item(s) were imported as drafts because their scheduled time was missing or had already passed: ' . implode(', ', $notes['scheduled_names']) . ($notes['scheduled_as_draft'] > count($notes['scheduled_names']) ? ', and others' : '') . '.';
     }
-    if ((int)($summary['times_approximate'] ?? 0) > 0) {
-        $notes .= ' ' . (int)$summary['times_approximate'] . ' publication time(s) could not be stored exactly because of this site\'s pre-0.5.23 timestamp history.';
+    if ($notes['protected_as_draft'] > 0) {
+        $text .= ' ' . $notes['protected_as_draft'] . ' password-protected item(s) were imported as drafts, because Bonumark Stream has no post passwords.';
     }
-    return $notes;
+    if ($notes['not_public_as_draft'] > 0) {
+        $text .= ' ' . $notes['not_public_as_draft'] . ' item(s) that were not public in their source, such as private, draft, pending, or scheduled WordPress posts, were imported as drafts.';
+    }
+    if ($notes['times_approximate'] > 0) {
+        $text .= ' ' . $notes['times_approximate'] . ' publication time(s) could not be stored exactly because of this site\'s pre-0.5.23 timestamp history.';
+    }
+    return $text;
+}
+
+/**
+ * Keep a step's notes for the import's last step. A step admin-steps.js
+ * sent shows only its progress, so the last step reports what every step
+ * it ran did, in one message (bms_import_auto_notes_take()). Notes kept for
+ * another preview are dropped.
+ */
+function bms_import_auto_notes_keep(int $previewId, array $notes, string $restoreNotes): void
+{
+    $kept = $_SESSION['bms_import_step_notes'] ?? null;
+    if (!is_array($kept) || (int)($kept['preview'] ?? 0) !== $previewId) {
+        $kept = ['preview' => $previewId, 'notes' => [], 'restore' => ''];
+    }
+    $kept['notes'] = bms_import_step_notes_add((array)$kept['notes'], $notes);
+    $kept['restore'] .= $restoreNotes;
+    $_SESSION['bms_import_step_notes'] = $kept;
+}
+
+/** The notes kept for $previewId (bms_import_auto_notes_keep()), removed from the session, or null. */
+function bms_import_auto_notes_take(int $previewId): ?array
+{
+    $kept = $_SESSION['bms_import_step_notes'] ?? null;
+    unset($_SESSION['bms_import_step_notes']);
+    return is_array($kept) && (int)($kept['preview'] ?? 0) === $previewId ? $kept : null;
 }
 
 /**
@@ -99,6 +161,49 @@ function bms_import_upload_error_message(int $error): string
         return 'Choose a Markdown, JSON, WordPress XML, Bonumark export ZIP, Twitter/X archive ZIP, or Bluesky archive file to import.';
     }
     return 'The server could not store the upload. Ask your host to check PHP\'s upload settings, or ' . $folder . '.';
+}
+
+/** How far an import has come: the preview's progress line. */
+function bms_import_progress_text(array $counts, int $totalItems): string
+{
+    $processed = $counts['imported'] + $counts['skipped'] + $counts['failed'];
+    return 'Progress: ' . $processed . ' of ' . $totalItems . ' prepared item(s) processed. Imported so far: ' . $counts['imported'] . '. Skipped so far: ' . $counts['skipped'] . '.' . ($counts['failed'] > 0 ? ' Not imported: ' . $counts['failed'] . '.' : '');
+}
+
+/**
+ * End an import request: flash $message and open $url. A step
+ * assets/admin-steps.js sent is answered with $state instead
+ * (bms_admin_step_json()): when it is 'done', admin-steps.js opens $url,
+ * which shows the flash; when it is 'stopped', admin-steps.js shows
+ * $message on the preview, with Continue Import when $canContinue.
+ */
+function bms_import_step_end(string $state, string $message, string $type, string $url, bool $canContinue = true): never
+{
+    if (bms_admin_step_wants_json()) {
+        if ($state === 'done') {
+            bms_flash($message, $type);
+            bms_admin_step_json('done', ['url' => $url]);
+        }
+        bms_admin_step_json('stopped', ['message' => $message, 'can_continue' => $canContinue]);
+    }
+    bms_flash($message, $type);
+    bms_redirect($url);
+}
+
+/**
+ * Answer a step assets/admin-steps.js sent that leaves more to do:
+ * admin-steps.js shows $progress and sends the next step. The step's
+ * $notes, such as items imported as drafts, are kept as a flash for the page
+ * the import ends on, unless the same note is already waiting there.
+ */
+function bms_import_step_continue(string $progress, string $notes, string $type, array $extra = []): never
+{
+    $notes = trim($notes);
+    $waiting = array_map(static fn($flash): string => (string)($flash['message'] ?? ''), is_array($_SESSION['flash'] ?? null) ? $_SESSION['flash'] : []);
+    if ($notes !== '' && !in_array($notes, $waiting, true)) {
+        bms_flash($notes, $type);
+    }
+    bms_admin_step_json('continue', ['progress' => $progress] + $extra);
 }
 
 /** The Import page, showing page $page of the preview's items, filtered by $filter. */
@@ -211,6 +316,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $preview = bms_import_get_preview();
         $token = (string)($_POST['preview_token'] ?? '');
         if (!$preview || !hash_equals((string)($preview['token'] ?? ''), $token)) {
+            if (bms_admin_step_wants_json()) {
+                bms_admin_step_json('stopped', ['message' => 'Import preview expired. Upload the file again and create a fresh preview.', 'can_continue' => false]);
+            }
             // A preview from an earlier version has already said why it was discarded.
             if (empty($_SESSION['flash'])) {
                 bms_flash('Import preview expired. Upload the file again and create a fresh preview.', 'error');
@@ -219,8 +327,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $totalItems = (int)$preview['item_count'];
         if ($totalItems < 1) {
-            bms_flash('Import preview has no items to import.', 'error');
-            bms_redirect(bms_admin_url('import.php'));
+            bms_import_step_end('stopped', 'Import preview has no items to import.', 'error', bms_admin_url('import.php'), false);
         }
 
         $targetStatus = (string)($_POST['target_status'] ?? 'draft');
@@ -236,8 +343,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $rangeStart = $isBlueskyImport ? max(1, (int)$preview['next_position']) : max(1, (int)($_POST['range_start'] ?? $preview['next_position']));
         $batchSize = $isBlueskyImport ? 0 : max(0, (int)($_POST['batch_size'] ?? ($_POST['range_limit'] ?? 0)));
         if ($rangeStart > $totalItems) {
-            bms_flash('The selected import batch has no items. Adjust the start item or batch size and try again.', 'error');
-            bms_redirect(bms_admin_url('import.php'));
+            bms_import_step_end('stopped', 'The selected import batch has no items. Adjust the start item or batch size and try again.', 'error', bms_admin_url('import.php'));
         }
 
         try {
@@ -266,8 +372,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     // Keep the choices, so Continue Import uses them again.
                     bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => (string)($restore['media_policy'] ?? $mediaPolicy)]));
                     if (empty($restore['prepared'])) {
+                        if (bms_admin_step_wants_json()) {
+                            bms_import_step_continue('Media library: ' . (int)$restore['media_next'] . ' of ' . (int)$restore['media_total'] . ' file(s) restored.', '', 'info');
+                        }
                         bms_flash('Restoring the media library: ' . (int)$restore['media_next'] . ' of ' . (int)$restore['media_total'] . ' file(s) done. Select Continue Import to restore the rest.', 'info');
                     } else {
+                        if (bms_admin_step_wants_json()) {
+                            bms_import_step_continue('Media library restored.', 'Media library restore finished.' . bms_import_restore_flash_notes($restore), 'success');
+                        }
                         bms_flash('Media library restore finished.' . bms_import_restore_flash_notes($restore) . ' Select Continue Import to import the posts.', 'success');
                     }
                     bms_redirect(bms_admin_url('import.php') . '#import-confirm');
@@ -283,7 +395,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $processed = $counts['imported'] + $counts['skipped'] + $counts['failed'];
 
             $restoreNotes = $firstRestore ? bms_import_restore_flash_notes($restore) : '';
-            $itemNotes = bms_import_item_flash_notes($summary);
+            $stepNotes = bms_import_step_notes($summary);
+            $itemNotes = bms_import_notes_text($stepNotes);
             if ($federationLive) {
                 $itemNotes .= $federate
                     ? ' Published Stream Posts from this step were queued for your fediverse followers.'
@@ -299,6 +412,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($step['next'] <= $totalItems) {
+                // admin-steps.js goes on by itself; a batch the owner chose
+                // ends where they continue.
+                if (bms_admin_step_wants_json() && $batchSize === 0) {
+                    bms_import_auto_notes_keep($previewId, $stepNotes, $restoreNotes);
+                    bms_import_step_continue(bms_import_progress_text($counts, $totalItems), '', 'info', ['next' => $step['next']]);
+                }
                 $message = ($batchSize > 0 ? 'Import batch complete.' : 'Import step complete.') . ' Processed item ' . max(1, $step['first']) . ' through ' . max($step['first'], $step['last']) . ' of ' . $totalItems . '. Imported ' . $summary['imported'] . ' item(s).';
                 if ($summary['skipped'] > 0) {
                     $message .= ' Skipped ' . $summary['skipped'] . ' duplicate item(s).';
@@ -309,10 +428,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $message .= $stepFailures . $restoreNotes . $itemNotes;
                 $message .= ' Select Continue Import to go on from item ' . $step['next'] . '. Total imported so far: ' . $counts['imported'] . '.';
-                bms_flash($message, $summary['failed'] > 0 ? 'warning' : 'success');
-                bms_redirect(bms_admin_url('import.php') . '#import-confirm');
+                bms_import_step_end('done', $message, $summary['failed'] > 0 ? 'warning' : 'success', bms_admin_url('import.php') . '#import-confirm');
             }
 
+            // The notes of the earlier steps admin-steps.js ran.
+            $kept = bms_import_auto_notes_take($previewId);
+            if ($kept !== null) {
+                $stepNotes = bms_import_step_notes_add((array)$kept['notes'], $stepNotes);
+                $restoreNotes = (string)$kept['restore'] . $restoreNotes;
+                $itemNotes = bms_import_notes_text($stepNotes);
+                if ($federationLive) {
+                    $itemNotes .= $federate
+                        ? ' Published Stream Posts from this import were queued for your fediverse followers.'
+                        : ' Nothing from this import was sent to your fediverse followers.';
+                }
+            }
             $message = 'Import complete. Processed all ' . $totalItems . ' prepared item(s). Imported ' . $counts['imported'] . ' item(s).';
             if ($counts['skipped'] > 0) {
                 $message .= ' Skipped ' . $counts['skipped'] . ' duplicate item(s).';
@@ -320,11 +450,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($counts['pending'] > 0) {
                 $message .= ' ' . $counts['pending'] . ' item(s) before the chosen start item were not imported.';
             }
-            if (($summary['media_imported'] ?? 0) > 0) {
-                $message .= ' Imported ' . $summary['media_imported'] . ' image file(s) in the final step.';
+            if ($stepNotes['media_imported'] > 0) {
+                $message .= ' Imported ' . $stepNotes['media_imported'] . ' image file(s)' . ($kept === null ? ' in the final step' : '') . '.';
             }
-            if (($summary['media_failed'] ?? 0) > 0) {
-                $message .= ' Some media could not be imported; details: ' . bms_import_flash_detail_summary($summary['details'] ?? []);
+            if ($kept !== null && $stepNotes['media_removed'] > 0) {
+                $message .= ' Removed ' . $stepNotes['media_removed'] . ' image reference(s).';
+            }
+            if ($stepNotes['media_failed'] > 0) {
+                $message .= ' Some media could not be imported; details: ' . bms_import_flash_detail_summary($stepNotes['media_details']);
             }
             $message .= $restoreNotes . $itemNotes;
             if ($counts['failed'] > 0) {
@@ -332,20 +465,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // not imported, and why.
                 $message .= bms_import_failure_flash_notes(bms_import_preview_failures($previewId, 5), $counts['failed']);
                 bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'finished' => 1]));
-                bms_flash($message, 'warning');
-                bms_redirect(bms_import_page_url(1, 'failed'));
+                bms_import_step_end('done', $message, 'warning', bms_import_page_url(1, 'failed'));
             }
             bms_import_clear_preview();
-            bms_flash($message, 'success');
             $redirectStatus = $targetStatus === 'original' ? 'all' : ($targetStatus === 'published' ? 'published' : 'draft');
-            bms_redirect(bms_admin_url('content.php' . ($redirectStatus === 'all' ? '' : '?status=' . $redirectStatus)));
+            bms_import_step_end('done', $message, 'success', bms_admin_url('content.php' . ($redirectStatus === 'all' ? '' : '?status=' . $redirectStatus)));
         } catch (BMS_ImportSourceUnavailable $e) {
-            bms_flash(bms_import_source_unavailable_message((int)$e->getCode()), 'error');
-            bms_redirect(bms_admin_url('import.php'));
+            bms_import_step_end('stopped', bms_import_source_unavailable_message((int)$e->getCode()), 'error', bms_admin_url('import.php'));
         } catch (Throwable $e) {
             bms_log_admin_exception('import', $e);
-            bms_admin_flash_exception($e, 'The import stopped before it finished. Items already imported are kept; select Continue Import to go on.');
-            bms_redirect(bms_admin_url('import.php') . '#import-confirm');
+            bms_import_step_end('stopped', bms_admin_exception_message($e, 'The import stopped before it finished. Items already imported are kept; select Continue Import to go on.'), 'error', bms_admin_url('import.php') . '#import-confirm');
         }
     }
 }
@@ -467,7 +596,7 @@ bms_admin_header('Import', [
         <h2>2. Review <?= $totalItems ?> prepared item(s)</h2>
         <p class="meta">Source: <?= htmlspecialchars((string)($preview['filename'] ?? 'import'), ENT_QUOTES, 'UTF-8') ?> via <?= htmlspecialchars((string)($preview['importer'] ?? 'Importer'), ENT_QUOTES, 'UTF-8') ?>.</p>
         <?php if ($processedTotal > 0): ?>
-          <p class="meta">Progress: <?= (int)$processedTotal ?> of <?= $totalItems ?> prepared item(s) processed. Imported so far: <?= (int)$counts['imported'] ?>. Skipped so far: <?= (int)$counts['skipped'] ?>.<?= $counts['failed'] > 0 ? ' Not imported: ' . (int)$counts['failed'] . '.' : '' ?></p>
+          <p class="meta"><?= htmlspecialchars(bms_import_progress_text($counts, $totalItems), ENT_QUOTES, 'UTF-8') ?></p>
         <?php endif; ?>
       </div>
       <form method="post">
@@ -542,8 +671,8 @@ bms_admin_header('Import', [
       </nav>
     <?php endif; ?>
     <?php if (!$finished): ?>
-    <div class="import-options-card system-confirm" id="import-confirm"><div class="operations-panel-heading"><div><h2>3. Confirm the database import</h2><p class="meta">Publishing immediately, renaming duplicates, importing remote media, or forcing a large batch changes what is written. Review each choice before continuing. A large import runs in steps of about ten seconds; each item is written once, even when a step stops part way.</p></div><span class="operation-risk-label is-sensitive">Writes database</span></div>
-      <form method="post" class="settings-form import-confirm-form">
+    <div class="import-options-card system-confirm" id="import-confirm" data-step-run="import"><div class="operations-panel-heading"><div><h2>3. Confirm the database import</h2><p class="meta">Publishing immediately, renaming duplicates, importing remote media, or forcing a large batch changes what is written. Review each choice before continuing. A large import runs in steps of about ten seconds; each item is written once, even when a step stops part way.</p></div><span class="operation-risk-label is-sensitive">Writes database</span></div>
+      <form method="post" class="settings-form import-confirm-form" data-step-form>
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="import_action" value="import">
         <input type="hidden" name="preview_token" value="<?= htmlspecialchars($token, ENT_QUOTES, 'UTF-8') ?>">
@@ -615,13 +744,21 @@ bms_admin_header('Import', [
             <p class="field-help" id="import-federate-help">Off: nothing is sent to your followers now, and the Stream Posts this import publishes stay on this site, even when you later edit, unpublish, or delete them. On: each Stream Post this import publishes reaches your followers as a new post dated today and can appear in their home timelines. Either way, imported drafts and scheduled posts are sent when they are published, like your other posts. Pages are never sent.</p>
           </div>
         <?php endif; ?>
-        <?php if ($restoreInProgress): ?>
-          <p class="meta" role="status">Media library: <?= (int)$restoreState['media_next'] ?> of <?= (int)($restoreState['media_total'] ?? 0) ?> file(s) restored. Continue Import restores the rest, about ten seconds at a time, then imports the posts.</p>
-        <?php elseif ($restoreStarted && $processedTotal === 0 && (int)($restoreState['media_total'] ?? 0) > 0): ?>
-          <p class="meta" role="status">Media library restored. Continue Import imports the posts.</p>
-        <?php endif; ?>
-        <button type="submit"><?= htmlspecialchars($buttonLabel, ENT_QUOTES, 'UTF-8') ?></button>
+        <?php
+        // The status line also shows the progress while assets/admin-steps.js runs the steps.
+        $stepStatus = '';
+        if ($restoreInProgress) {
+            $stepStatus = 'Media library: ' . (int)$restoreState['media_next'] . ' of ' . (int)($restoreState['media_total'] ?? 0) . ' file(s) restored. Continue Import restores the rest, about ten seconds at a time, then imports the posts.';
+        } elseif ($restoreStarted && $processedTotal === 0 && (int)($restoreState['media_total'] ?? 0) > 0) {
+            $stepStatus = 'Media library restored. Continue Import imports the posts.';
+        }
+        ?>
+        <p class="meta" role="status" data-step-status><?= htmlspecialchars($stepStatus, ENT_QUOTES, 'UTF-8') ?></p>
+        <?= bms_admin_step_error_notice() ?>
+        <button type="submit" data-step-continue><?= htmlspecialchars($buttonLabel, ENT_QUOTES, 'UTF-8') ?></button>
       </form>
+      <?php // Pause stays outside the form, so the form's only button confirms the import. ?>
+      <button type="button" class="secondary-button" data-step-pause hidden>Pause</button>
     </div>
     <?php endif; ?>
 
@@ -639,4 +776,5 @@ bms_admin_header('Import', [
   <p class="meta">The JSON importer accepts an array of posts or an object containing <code>posts</code>, <code>items</code>, <code>entries</code>, <code>data</code>, or <code>records</code>. Common fields like <code>title</code>, <code>slug</code>, <code>body</code>, <code>content</code>, <code>text</code>, <code>date</code>, <code>created_at</code>, <code>status</code>, and <code>tags</code> are normalized.</p>
 </details>
 </div>
+<script src="<?= htmlspecialchars(bms_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

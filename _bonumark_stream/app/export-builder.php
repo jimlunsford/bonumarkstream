@@ -568,6 +568,9 @@ function bms_export_job_progress_text(array $job): string
         'export_txt' => 'Finishing the export',
         'finish' => 'Finishing the export',
     ];
+    if (!empty($job['done'])) {
+        return 'The export is ready to download.';
+    }
     $phases = bms_export_job_phases((string)$job['kind']);
     $phase = $phases[(int)$job['phase']] ?? 'finish';
     $cursor = is_array($job['cursor'] ?? null) ? $job['cursor'] : [];

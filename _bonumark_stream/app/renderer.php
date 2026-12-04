@@ -108,6 +108,7 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
         'footer_html' => bms_render_public_footer($navCurrentPath),
         'notices_html' => $notices,
         'composer_html' => $composer,
+        'local_places_script_url' => $composer !== '' ? bms_asset_url('assets/local-places.js') : '',
         'pinned_posts_html' => $pinnedItems,
         'feed_html' => $feedItems,
         'items_html' => $items,

@@ -252,7 +252,6 @@
     var endpoint = form.getAttribute('data-nearby-endpoint') || '';
     var editBase = form.getAttribute('data-edit-base') || '';
     var currentPlaceId = parseInt(form.getAttribute('data-current-place-id') || '0', 10) || 0;
-    var csrfInput = form.querySelector('input[name="csrf_token"]');
 
     function currentPlace() {
       return {
@@ -364,7 +363,7 @@
 
       positionPromise
         .then(function (position) {
-          return fetchNearby(endpoint, csrfInput ? csrfInput.value : '', position);
+          return fetchNearby(endpoint, window.BonumarkShared.csrfToken(form), position);
         })
         .then(function (payload) {
           var matches = payload.places.filter(function (place) {

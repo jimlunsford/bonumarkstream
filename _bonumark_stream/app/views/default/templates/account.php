@@ -634,6 +634,7 @@ $formatDate = static function ($value): string {
     </div>
   </div>
 
+  <?php if ((string)($data['shared_script_url'] ?? '') !== ''): ?><script src="<?= $h((string)$data['shared_script_url']) ?>" defer></script><?php endif; ?>
   <script src="<?= $h((string)($data['script_url'] ?? '')) ?>" defer></script>
   <?php if ((string)($data['sign_out_script_url'] ?? '') !== ''): ?><script src="<?= $h((string)$data['sign_out_script_url']) ?>" defer></script><?php endif; ?>
 <?= (string)($data['theme_script_tags'] ?? '') ?></body>

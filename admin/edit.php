@@ -217,4 +217,5 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
   </div>
 </section>
 <?php bms_editor_script_tag(); ?>
+<?php bms_place_picker_script_tags(); ?>
 <?php bms_admin_footer(); ?>

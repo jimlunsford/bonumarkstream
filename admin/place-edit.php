@@ -218,4 +218,5 @@ bms_admin_header($title, [
     </aside>
   </div>
 </form>
+<script src="<?= htmlspecialchars(bms_asset_url('assets/admin-places.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

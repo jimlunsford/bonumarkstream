@@ -9,7 +9,23 @@ const path = require('node:path');
 // cookies, and several carry the CSRF token. A loader must only ever request
 // the same-origin core endpoint at its exact path below the Bonumark base,
 // and must ignore markup inside rendered post, Page, Profile, comment, or
-// Following content.
+// Following content. The Stream Post editor's Local Places picker is held to
+// the same rules.
+//
+// Each page's scripts run in one fake page, in the order the page loads
+// them; scripts/script-loading-runtime-test.php checks that the pages load
+// them. BMS_STREAM_ENDPOINT_TEST_SOURCE optionally selects the application
+// tree to test, for example a checkout of an earlier commit; a script that
+// tree does not have is left out.
+
+const treeRoot = process.env.BMS_STREAM_ENDPOINT_TEST_SOURCE ? path.resolve(process.env.BMS_STREAM_ENDPOINT_TEST_SOURCE) : path.join(__dirname, '..');
+const PAGE_SCRIPTS = {
+  // A public page with the composer.
+  public: ['assets/shared.js', 'assets/stream.js', 'assets/local-places.js'],
+  // The Stream Post editor, admin/edit.php: the scripts that can set up its
+  // Local Places picker.
+  editor: ['assets/shared.js', 'assets/editor.js', 'assets/local-places.js'],
+};
 
 class FakeElement {
   constructor(tagName, attrs = {}, options = {}) {
@@ -71,27 +87,40 @@ class FakeElement {
   insertAdjacentElement(position, element) { this.adjacent = element; }
 }
 
-// Run stream.js against a fake page and return its handlers plus every
-// request it made. fetch rejects unless a scenario resolves it, so the Like
-// loader walks every candidate endpoint it is willing to request.
-function loadStream(scriptSrc, pageHref) {
+// Run a page's scripts against a fake page and return stream.js's handlers,
+// every request the scripts made, and the page's DOMContentLoaded. fetch
+// rejects unless a scenario resolves it, so the Like loader walks every
+// candidate endpoint it is willing to request. base is the address of the
+// folder that holds assets/, as the page names it, such as / or /blog/.
+function loadPage(kind, base, pageHref) {
   const requests = [];
   const timers = [];
+  const loaded = [];
+  const errors = [];
+  let pickers = [];
+  const files = PAGE_SCRIPTS[kind].filter((file) => fs.existsSync(path.join(treeRoot, file)));
+  const scriptElements = files.map((file) => new FakeElement('script', {src: base + file + '?v=1'}));
   const document = {
     readyState: 'loading', hidden: false, activeElement: null,
-    addEventListener() {},
+    body: new FakeElement('body'),
+    addEventListener(type, listener) { if (type === 'DOMContentLoaded') { loaded.push(listener); } },
     dispatchEvent() {},
     querySelector() { return null; },
-    querySelectorAll(selector) { return selector === 'script[src]' ? [new FakeElement('script', {src: scriptSrc})] : []; },
+    querySelectorAll(selector) {
+      if (selector === 'script[src]') { return scriptElements; }
+      if (selector === '[data-local-places]') { return pickers; }
+      return [];
+    },
     createElement(tag) { return new FakeElement(tag); },
   };
   const page = new URL(pageHref);
   const window = {
-    location: {href: page.href, origin: page.origin, pathname: page.pathname, search: ''},
+    location: {href: page.href, origin: page.origin, pathname: page.pathname, search: page.search},
     addEventListener() {},
     setTimeout(callback) { timers.push(callback); return timers.length; },
     clearTimeout() {},
     setInterval() { return 0; },
+    matchMedia() { return {matches: false, addEventListener() {}}; },
     fetch: undefined,
   };
   const fetch = (url, options = {}) => {
@@ -102,17 +131,33 @@ function loadStream(scriptSrc, pageHref) {
   };
   window.fetch = fetch;
   const navigator = {geolocation: {getCurrentPosition(success) { success({coords: {latitude: 39.7684, longitude: -86.1581, accuracy: 12}}); }}};
-  const context = {
+  const context = vm.createContext({
     document, window, navigator, URL, URLSearchParams, Promise, Date, console, setImmediate,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     FormData: class { append() {} },
     fetch,
-  };
-  let source = fs.readFileSync(path.join(__dirname, '../assets/stream.js'), 'utf8');
-  source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {setupLikes, hydrateLikes, setupComments, setupComposer, setupLocalPlaces, coreEndpoint: typeof coreEndpoint === "function" ? coreEndpoint : null}; }());');
-  vm.runInNewContext(source, context);
+  });
+  for (const file of files) {
+    let source = fs.readFileSync(path.join(treeRoot, file), 'utf8');
+    if (file === 'assets/stream.js') {
+      source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {setupLikes, hydrateLikes, setupComments, setupComposer, coreEndpoint: typeof coreEndpoint === "function" ? coreEndpoint : null}; }());');
+    }
+    vm.runInContext(source, context, {filename: file});
+  }
   const runTimers = () => { while (timers.length) { timers.shift()(); } };
-  return {hooks: window.testHooks, requests, runTimers, document};
+  // The page has loaded: run each DOMContentLoaded listener, as the browser
+  // does. An editor listener that needs more of a page than this fake has
+  // is recorded, not fatal: only the Local Places picker is checked here.
+  const ready = () => {
+    loaded.splice(0).forEach((listener) => {
+      try { listener(); } catch (error) { errors.push(String(error && error.message || error)); }
+    });
+  };
+  return {hooks: window.testHooks || {}, window, requests, runTimers, document, files, errors, ready, setPickers(list) { pickers = list; }};
+}
+
+function loadStream(scriptSrc, pageHref) {
+  return loadPage('public', scriptSrc.replace(/assets\/stream\.js.*$/, ''), pageHref);
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -154,6 +199,35 @@ function composerForm(endpoints, parent = null) {
   form.children = {'[data-stream-body]': textarea, 'input[name="csrf_token"]': csrf, '[data-link-preview]': preview};
   form.lists = {'[data-local-places]': [picker]};
   return {form, nearby, save};
+}
+
+// The Stream Post editor's form and its Location card picker.
+function editorPicker(endpoints, parent = null) {
+  const form = new FakeElement('form', {id: 'stream-editor-form'}, {parent});
+  const csrf = new FakeElement('input', {name: 'csrf_token'}, {value: 'csrf-secret', parent: form});
+  const picker = new FakeElement('div', {'data-local-places': '', 'data-nearby-endpoint': endpoints.nearby || '', 'data-save-endpoint': endpoints.save || ''}, {classes: ['local-places-picker'], parent: form});
+  const nearby = new FakeElement('button', {'data-place-nearby': ''}, {parent: picker});
+  const save = new FakeElement('button', {'data-place-save': ''}, {parent: picker});
+  picker.children = {
+    '[data-place-nearby]': nearby, '[data-place-save]': save,
+    '[data-place-new-name]': new FakeElement('input', {}, {value: 'Corner cafe'}),
+    '[data-place-new-latitude]': new FakeElement('input', {}, {value: '39.7684000'}),
+    '[data-place-new-longitude]': new FakeElement('input', {}, {value: '-86.1581000'}),
+    '[data-place-status]': new FakeElement('p'), '[data-place-create-status]': new FakeElement('p'),
+  };
+  form.children = {'input[name="csrf_token"]': csrf};
+  return {picker, nearby, save};
+}
+
+// Open the editor with its picker, then use Nearby and Save place.
+function editorRequests(endpoints, options = {}) {
+  const page = loadPage('editor', options.base || '/', options.href || 'https://example.test/admin/edit.php?type=published&file=post.md');
+  const {picker, nearby, save} = editorPicker(endpoints, options.parent || null);
+  page.setPickers([picker]);
+  page.ready();
+  nearby.fire('click');
+  save.fire('click');
+  return page.requests.map((request) => ({url: request.url, body: String(request.options.body || '')}));
 }
 
 // Exercise the composer: link preview, Nearby, Save place, and the heartbeat.
@@ -261,6 +335,32 @@ function composerRequests(endpoints, options = {}) {
   assert.equal(page.requests.length, 1);
   assert.equal(page.requests[0].url, 'https://example.test/blog/comments.php?slug=post');
 
+  // The Stream Post editor's Local Places picker: the same rules.
+  made = editorRequests(core);
+  assert.deepEqual(made.map((request) => request.url).sort(), [
+    'https://example.test/admin/places-nearby.php',
+    'https://example.test/admin/places-save.php',
+  ], "The editor's picker reaches each core endpoint.");
+  assert.ok(made.every((request) => request.body.includes('csrf_token=csrf-secret')), "Each of the editor picker's requests carries the CSRF token.");
+
+  for (const [label, foreign] of [
+    ['another origin', {nearby: 'https://evil.example/admin/places-nearby.php', save: 'https://evil.example/admin/places-save.php'}],
+    ['another core path', {nearby: '/admin/places-save.php', save: '/admin/places-nearby.php'}],
+    ['a lookalike path', {nearby: '/x/admin/places-nearby.php', save: '/admin/places-save.phps'}],
+  ]) {
+    made = editorRequests(foreign);
+    assert.deepEqual(made, [], "The editor picker's endpoints on " + label + ' are never requested, so the CSRF token never leaves: ' + JSON.stringify(made));
+  }
+
+  made = editorRequests(core, {parent: card});
+  assert.deepEqual(made, [], 'An editor picker inside post content is ignored.');
+
+  made = editorRequests({nearby: '/blog/admin/places-nearby.php', save: '/blog/admin/places-save.php'}, {base: '/blog/', href: 'https://example.test/blog/admin/edit.php'});
+  assert.equal(made.length, 2, "A subdirectory install's editor picker reaches its core endpoints.");
+  assert.ok(made.every((request) => request.url.startsWith('https://example.test/blog/admin/')));
+  made = editorRequests(core, {base: '/blog/', href: 'https://example.test/blog/admin/edit.php'});
+  assert.deepEqual(made, [], "A subdirectory install's editor picker never requests root paths outside its base.");
+
   // The shared check, directly.
   page = loadStream('/assets/stream.js?v=1', 'https://example.test/stream/');
   assert.equal(page.hooks.coreEndpoint('/comments.php', ['comments.php']), 'https://example.test/comments.php');
@@ -270,5 +370,5 @@ function composerRequests(endpoints, options = {}) {
   assert.equal(page.hooks.coreEndpoint('javascript:alert(1)', ['comments.php']), '');
   assert.equal(page.hooks.coreEndpoint('', ['comments.php']), '');
 
-  console.log('PASS stream endpoints: Like, comments, link preview, Local Places, and heartbeat loaders request only same-origin core endpoints and ignore user content');
+  console.log("PASS stream endpoints: Like, comments, link preview, Local Places (the composer's and the editor's), and heartbeat loaders request only same-origin core endpoints and ignore user content");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

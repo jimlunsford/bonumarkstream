@@ -10,6 +10,11 @@
  * only when an edited file gets a new address: the theme stylesheet and the
  * icons carry a fingerprint of their bytes in their address.
  *
+ * Every visitor's worker installs the precache list, so it holds only files
+ * public pages load (Work 59B): no file that only Admin screens load is
+ * precached, and none is in the worker's cache after a visitor's first
+ * visit.
+ *
  * BMS_SERVICE_WORKER_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit.
  * BMS_SERVICE_WORKER_REPORT optionally names a directory to keep the browser
@@ -58,6 +63,20 @@ function bsw_browser(string $phase, string $site, string $report, string $profil
     return is_array($results) ? $results : [];
 }
 
+/** The core files (assets/…, without query) that $html links as scripts and stylesheets. */
+function bsw_linked_assets(string $html): array
+{
+    preg_match_all('/<(?:script\b[^>]*\bsrc|link\b[^>]*\bhref)="([^"]+)"/i', $html, $matches);
+    $assets = [];
+    foreach ($matches[1] as $url) {
+        $path = (string)parse_url(html_entity_decode($url), PHP_URL_PATH);
+        if (preg_match('#/(assets/[^/]+\.(?:css|js))$#', $path, $asset) === 1) {
+            $assets[$asset[1]] = true;
+        }
+    }
+    return array_keys($assets);
+}
+
 /** The page's record of a manifest icon of a size, or []. */
 function bsw_icon(array $results, string $sizes): array
 {
@@ -83,6 +102,30 @@ bts_section('Service worker', static function () use ($source, $report, $profile
     $absent = array_values(array_filter($precache, static fn(string $path): bool => !is_file($root . '/' . $path)));
     bts_check($precache !== [] && $absent === [], 'Every file the service worker precaches is in the package (' . count($precache) . ' files' . ($absent === [] ? '' : '; absent: ' . implode(', ', $absent)) . ')');
 
+    // The core scripts and stylesheets public pages load, for a visitor and
+    // for the owner, and those only Admin screens load.
+    $visitor = [];
+    $owner = bts_login($site);
+    $public = [];
+    foreach (['/', '/stream/', '/search.php?q=stream', '/account.php'] as $path) {
+        foreach ([$visitor, $owner] as $cookies) {
+            $response = bts_request($site, $path, $cookies);
+            if ($response['status'] === 200) {
+                $public = array_merge($public, bsw_linked_assets($response['body']));
+            }
+        }
+    }
+    $public = array_values(array_unique($public));
+    $admin = [];
+    foreach (['/admin/index.php', '/admin/places.php', '/admin/page-new.php', '/admin/media.php'] as $path) {
+        $admin = array_merge($admin, bsw_linked_assets(bts_request($site, $path, $owner)['body']));
+    }
+    $adminOnly = array_values(array_diff(array_unique($admin), $public));
+    sort($adminOnly);
+    bts_check(in_array('assets/stream.js', $public, true) && in_array('assets/admin.js', $adminOnly, true) && in_array('assets/editor.js', $adminOnly, true), 'Public pages and Admin screens link their files (' . count($public) . ' public, ' . count($adminOnly) . ' only on Admin screens)');
+    $notPublic = array_values(array_diff($precache, $public));
+    bts_check($precache !== [] && $notPublic === [], 'The service worker precaches only files public pages load' . ($notPublic === [] ? ' (' . implode(', ', $precache) . ')' : '; not public: ' . implode(', ', $notPublic)));
+
     $install = bsw_browser('install', $site, $report, $profile);
     bts_check(($install['worker']['state'] ?? '') === 'activated', 'The service worker installs and activates (' . ($install['worker']['state'] ?? 'no result') . ')');
     bts_check(($install['page']['controlled'] ?? false) === true, 'The service worker controls the page once it is active');
@@ -92,6 +135,8 @@ bts_section('Service worker', static function () use ($source, $report, $profile
     }
     $uncached = array_values(array_filter($precache, static fn(string $path): bool => !isset($cached[$path])));
     bts_check($precache !== [] && $uncached === [], 'The service worker holds every file it precaches (' . ($uncached === [] ? count($precache) . ' files' : 'missing ' . implode(', ', $uncached)) . ')');
+    $adminCached = array_values(array_intersect($adminOnly, array_keys($cached)));
+    bts_check($cached !== [] && $adminCached === [], "A visitor's service worker holds no file that only Admin screens load" . ($adminCached === [] ? ' (' . count($cached) . ' files cached)' : ': ' . implode(', ', $adminCached)));
     $stylesheet = (string)($install['page']['stylesheet'] ?? '');
     bts_check($stylesheet !== '' && in_array($stylesheet, (array)($install['page']['cached'] ?? []), true), 'The service worker caches the theme stylesheet at the address the page links (' . $stylesheet . ')');
     foreach (['192x192' => 'assets/icons/bonumark-icon-192.png', '512x512' => 'assets/icons/bonumark-icon-512.png'] as $sizes => $path) {

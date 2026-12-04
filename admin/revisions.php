@@ -103,5 +103,4 @@ bms_admin_header($title, [
     </table>
   <?php endif; ?>
 </section>
-<script src="<?= htmlspecialchars(bms_asset_url('assets/editor.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

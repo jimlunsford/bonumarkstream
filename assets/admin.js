@@ -484,35 +484,17 @@
   }
 
 
+  // Publishes due scheduled posts while an Admin screen is open, with the
+  // heartbeat of assets/shared.js.
   function runScheduledPostsHeartbeat() {
     const body = document.body;
     if (!body) {
       return;
     }
-    const endpoint = body.getAttribute('data-scheduled-runner-url') || '';
     const csrf = body.getAttribute('data-scheduled-runner-csrf') || '';
-    if (!endpoint || !csrf || !window.fetch) {
-      return;
-    }
-    let busy = false;
-    const ping = function () {
-      if (busy) {
-        return;
-      }
-      busy = true;
-      const payload = new URLSearchParams();
-      payload.set('csrf_token', csrf);
-      window.fetch(endpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-        body: payload.toString()
-      }).catch(function () {}).finally(function () {
-        busy = false;
-      });
-    };
-    window.setTimeout(ping, 5000);
-    window.setInterval(ping, 30000);
+    window.BonumarkShared.startHeartbeat(body.getAttribute('data-scheduled-runner-url') || '', function () {
+      return csrf;
+    });
   }
 
   function attachAltTextValidation() {
@@ -602,6 +584,58 @@
     });
   }
 
+  // A button with data-copy-target copies the value, or the text, of the
+  // element with that id and says Copied for a moment.
+  function attachCopyButtons() {
+    document.querySelectorAll('[data-copy-target]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const target = document.getElementById(button.getAttribute('data-copy-target'));
+        if (!target) {
+          return;
+        }
+        const value = typeof target.value === 'string' ? target.value : target.textContent;
+        if (target.select) {
+          target.focus();
+          target.select();
+        }
+        const original = button.textContent;
+        function copied() {
+          button.textContent = 'Copied';
+          setTimeout(function () { button.textContent = original; }, 1400);
+        }
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(value).then(copied).catch(function () {
+              document.execCommand('copy');
+              copied();
+            });
+          } else {
+            document.execCommand('copy');
+            copied();
+          }
+        } catch (error) {
+          try { document.execCommand('copy'); copied(); } catch (innerError) {}
+        }
+      });
+    });
+  }
+
+  // An Add Media button (data-open-media-picker) asks the editor of its form,
+  // or of the screen, to open its media picker (assets/editor.js).
+  function attachOpenMediaButtons() {
+    document.querySelectorAll('[data-open-media-picker]').forEach(function (button) {
+      if (button.getAttribute('data-media-open-bound') === '1') { return; }
+      button.setAttribute('data-media-open-bound', '1');
+      button.addEventListener('click', function () {
+        const form = button.closest('form');
+        const root = form ? form.querySelector('[data-bonumark-editor]') : document.querySelector('[data-bonumark-editor]');
+        if (root) {
+          root.dispatchEvent(new CustomEvent('bonumark:open-media-picker', { detail: { trigger: button } }));
+        }
+      });
+    });
+  }
+
   attachAdminNavigation();
   attachConfirmations();
   attachAutoSubmit();
@@ -615,6 +649,8 @@
     attachMediaDetailsDialog();
     attachContentActionMenus();
     attachPlaceCurrentLocationControl();
+    attachCopyButtons();
+    attachOpenMediaButtons();
     runScheduledPostsHeartbeat();
   });
 }());

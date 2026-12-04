@@ -94,8 +94,9 @@ function bms_admin_header(string $title, array $actions = []): void
     $adminSettingsStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-settings.css'), ENT_QUOTES, 'UTF-8');
     $adminPlacesStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-places.css'), ENT_QUOTES, 'UTF-8');
     $adminOperationsStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-operations.css'), ENT_QUOTES, 'UTF-8');
+    // assets/shared.js holds helpers the Admin scripts use: it loads first.
+    $sharedScriptUrl = htmlspecialchars(bms_asset_url('assets/shared.js'), ENT_QUOTES, 'UTF-8');
     $adminScriptUrl = htmlspecialchars(bms_asset_url('assets/admin.js'), ENT_QUOTES, 'UTF-8');
-    $adminPlacesScriptUrl = htmlspecialchars(bms_asset_url('assets/admin-places.js'), ENT_QUOTES, 'UTF-8');
     $signOutScriptUrl = htmlspecialchars(bms_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
     $csrf = function_exists('bms_csrf_token') ? htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') : '';
     $currentAdminFile = basename((string)($_SERVER['SCRIPT_NAME'] ?? 'index.php'));
@@ -142,7 +143,7 @@ function bms_admin_header(string $title, array $actions = []): void
     $hasSettingsNavigation = bms_admin_settings_has_local_navigation($currentAdminFile);
 
     echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . $safeTitle . ' | Bonumark Stream Admin</title>' . $adminFaviconTags . $adminPwaTags;
-    echo '<link rel="stylesheet" href="' . $styleUrl . '"><link rel="stylesheet" href="' . $adminStyleUrl . '"><link rel="stylesheet" href="' . $adminShellStyleUrl . '"><link rel="stylesheet" href="' . $adminContentListStyleUrl . '"><link rel="stylesheet" href="' . $adminEditorWorkflowStyleUrl . '"><link rel="stylesheet" href="' . $adminMediaLibraryStyleUrl . '"><link rel="stylesheet" href="' . $adminCommentsStyleUrl . '"><link rel="stylesheet" href="' . $adminAccountsStyleUrl . '"><link rel="stylesheet" href="' . $adminRegistrationStyleUrl . '"><link rel="stylesheet" href="' . $adminAppearanceStyleUrl . '"><link rel="stylesheet" href="' . $adminSettingsStyleUrl . '"><link rel="stylesheet" href="' . $adminPlacesStyleUrl . '"><link rel="stylesheet" href="' . $adminOperationsStyleUrl . '"><script src="' . $adminScriptUrl . '" defer></script><script src="' . $adminPlacesScriptUrl . '" defer></script><script src="' . $signOutScriptUrl . '" defer></script></head>';
+    echo '<link rel="stylesheet" href="' . $styleUrl . '"><link rel="stylesheet" href="' . $adminStyleUrl . '"><link rel="stylesheet" href="' . $adminShellStyleUrl . '"><link rel="stylesheet" href="' . $adminContentListStyleUrl . '"><link rel="stylesheet" href="' . $adminEditorWorkflowStyleUrl . '"><link rel="stylesheet" href="' . $adminMediaLibraryStyleUrl . '"><link rel="stylesheet" href="' . $adminCommentsStyleUrl . '"><link rel="stylesheet" href="' . $adminAccountsStyleUrl . '"><link rel="stylesheet" href="' . $adminRegistrationStyleUrl . '"><link rel="stylesheet" href="' . $adminAppearanceStyleUrl . '"><link rel="stylesheet" href="' . $adminSettingsStyleUrl . '"><link rel="stylesheet" href="' . $adminPlacesStyleUrl . '"><link rel="stylesheet" href="' . $adminOperationsStyleUrl . '"><script src="' . $sharedScriptUrl . '" defer></script><script src="' . $adminScriptUrl . '" defer></script><script src="' . $signOutScriptUrl . '" defer></script></head>';
     // Browser copies of posts the server has saved since the last Admin page (see bms_note_saved_editor_copy()).
     $savedEditorCopies = bms_take_saved_editor_copies();
     $savedEditorCopiesAttribute = $savedEditorCopies === [] ? '' : ' data-saved-editor-copies="' . htmlspecialchars((string)json_encode($savedEditorCopies, JSON_UNESCAPED_SLASHES), ENT_QUOTES, 'UTF-8') . '"';
@@ -249,4 +250,15 @@ function bms_admin_footer(): void
 {
     $version = htmlspecialchars(bms_version(), ENT_QUOTES, 'UTF-8');
     echo '</div></div><footer class="admin-footer"><span>Bonumark Stream</span><span>v' . $version . '</span></footer></main></section></div></body></html>';
+}
+
+/**
+ * The notice assets/admin-steps.js shows when it stops an export or an
+ * import because a step failed: an error flash, with its message, hidden
+ * until then. A screen whose steps admin-steps.js runs (data-step-run)
+ * holds one.
+ */
+function bms_admin_step_error_notice(): string
+{
+    return '<div class="notice-stack operations-step-error" data-step-error hidden><div class="flash notice error" role="alert"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Needs attention</strong><p data-step-error-message></p></div></div></div>';
 }

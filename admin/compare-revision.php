@@ -68,5 +68,4 @@ bms_admin_header('Compare Revision', [
   <form method="post" action="<?= htmlspecialchars(bms_admin_url('restore-revision.php'), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="revision_id" value="<?= (int)$revision['id'] ?>"><button type="submit">Restore Revision as New Draft</button></form>
   <form method="post" action="<?= htmlspecialchars(bms_admin_url('restore-revision.php'), ENT_QUOTES, 'UTF-8') ?>" data-confirm="Restore this revision over the current content? Bonumark Stream will archive the current version first."><input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="revision_id" value="<?= (int)$revision['id'] ?>"><input type="hidden" name="restore_mode" value="current"><button type="submit" class="secondary-button">Restore Over Current</button></form>
 </section>
-<script src="<?= htmlspecialchars(bms_asset_url('assets/editor.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

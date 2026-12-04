@@ -74,7 +74,10 @@ const context = {document, window, URL, Promise, Date, console,
 };
 let source = fs.readFileSync(path.join(__dirname, '../assets/stream.js'), 'utf8');
 source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {hydrateLikes, setupLikes, setupComments, setupPublicInteractionRefresh, submitComposer, setupCards}; }());');
-vm.runInNewContext(source, context);
+// Public pages load assets/shared.js before stream.js.
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/shared.js'), 'utf8'), context);
+vm.runInContext(source, context);
 const api = window.testHooks;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function respond(req, value, ok = true) {

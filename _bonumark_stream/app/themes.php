@@ -1331,6 +1331,11 @@ function bms_render_public_theme_template(string $template, array $data = []): ?
     $data['theme_core_view'] = $data['theme_core_view'] ?? $coreView;
     $data['favicon_tags'] = $data['favicon_tags'] ?? (function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '');
     $data['pwa_tags'] = $data['pwa_tags'] ?? (function_exists('bms_pwa_meta_tags') ? bms_pwa_meta_tags() : '');
+    // assets/stream.js uses what assets/shared.js defines: a document that
+    // loads it loads assets/shared.js first.
+    if ((string)($data['script_url'] ?? '') !== '' && !isset($data['shared_script_url'])) {
+        $data['shared_script_url'] = bms_asset_url('assets/shared.js');
+    }
     $privateSurface = !empty($data['private_surface']);
     if (!$privateSurface && function_exists('bms_public_seo_view_data')) {
         $data = bms_public_seo_view_data($template, $data);
