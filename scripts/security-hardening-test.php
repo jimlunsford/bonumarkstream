@@ -496,8 +496,8 @@ bms_sec_section('H1', static function () use ($root): void {
             }
         }
     }
-    bms_sec_check('H1', 'Both Midnight Ledger copies ship no SVG files', $svgFiles === []);
-    bms_sec_check('H1', 'Both Midnight Ledger copies ship the PNG screenshot', is_file($root . '/_bonumark_stream/themes/default/assets/images/screenshot.png') && is_file($root . '/assets/themes/default/assets/images/screenshot.png'));
+    bms_sec_check('H1', 'Midnight Ledger ships no SVG files', $svgFiles === []);
+    bms_sec_check('H1', 'Midnight Ledger ships the PNG screenshot in its public folder', is_file($root . '/assets/themes/default/assets/images/screenshot.png'));
 
     $themePolicy = "Header always set Content-Security-Policy \"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox\"";
     $mediaPolicy = "Header always set Content-Security-Policy \"default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox\"";

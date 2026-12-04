@@ -1,0 +1,79 @@
+<?php
+/**
+ * Bundled theme CSS, static checks (Work 58). No database or server is used.
+ *
+ * 1. Midnight Ledger's stylesheet and screenshot exist once, in the public
+ *    theme folder browsers load them from (assets/themes/default/assets/).
+ *    The private folder (_bonumark_stream/themes/default/) keeps theme.json,
+ *    the docs and layouts/. Theme Health passes, and every stylesheet the
+ *    theme declares is served from a file that exists. No file names the
+ *    retired private copies.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+error_reporting(E_ALL);
+$root = dirname(__DIR__);
+require_once $root . '/_bonumark_stream/app/themes.php';
+$failures = 0;
+$checks = 0;
+$expect = static function (bool $condition, string $label) use (&$failures, &$checks): void {
+    $checks++;
+    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
+    if (!$condition) {
+        $failures++;
+    }
+};
+
+/** The repository files, as paths relative to $root, without .git and node_modules. */
+function btc_test_files(string $root): array
+{
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $relative = str_replace('\\', '/', substr($file->getPathname(), strlen($root) + 1));
+        if ($file->isFile() && preg_match('#^(?:\.git|node_modules)/#', $relative) !== 1) {
+            $files[] = $relative;
+        }
+    }
+    sort($files);
+    return $files;
+}
+
+// 1. One copy of Midnight Ledger's stylesheet and screenshot.
+$private = $root . '/_bonumark_stream/themes/default';
+$public = $root . '/assets/themes/default';
+$expect(!file_exists($private . '/assets/css/theme.css') && !file_exists($private . '/assets/images/screenshot.png') && !file_exists($private . '/assets'),
+    'The private Midnight Ledger folder holds no stylesheet, screenshot or assets folder');
+$expect(is_file($private . '/theme.json') && (glob($private . '/layouts/*.json') ?: []) !== [], 'The private Midnight Ledger folder keeps theme.json and layouts/');
+$expect(is_file($public . '/assets/css/theme.css') && is_file($public . '/assets/images/screenshot.png'), 'The public Midnight Ledger folder has the stylesheet and the screenshot');
+$manifest = bms_read_theme_manifest('default');
+$health = is_array($manifest) ? bms_public_theme_package_health($manifest) : [];
+$expect(!empty($health['valid']) && ($health['errors'] ?? ['x']) === [] && ($health['warnings'] ?? ['x']) === [], 'Midnight Ledger passes Theme Health with no error or warning'
+    . (($health['errors'] ?? []) === [] && ($health['warnings'] ?? []) === [] ? '' : ' (' . implode('; ', array_merge((array)($health['errors'] ?? []), (array)($health['warnings'] ?? []))) . ')'));
+$served = [];
+foreach ((array)($manifest['assets']['css'] ?? []) as $asset) {
+    $path = (string)parse_url(bms_public_theme_asset_url((string)$asset, 'default'), PHP_URL_PATH);
+    $served[$path] = is_file($root . '/' . ltrim($path, '/'));
+}
+$expect($served !== [] && !in_array(false, $served, true), 'Every stylesheet Midnight Ledger declares is served from a file that exists (' . implode(', ', array_keys($served)) . ')');
+$screenshot = (string)parse_url(bms_public_theme_screenshot_url('default'), PHP_URL_PATH);
+$expect($screenshot !== '' && is_file($root . '/' . ltrim($screenshot, '/')), 'Midnight Ledger\'s screenshot is served from a file that exists (' . $screenshot . ')');
+$naming = [];
+foreach (btc_test_files($root) as $relative) {
+    // Documentation may tell their history. The release manifest is
+    // regenerated when a build is made.
+    if (str_ends_with($relative, '.md') || $relative === '_bonumark_stream/RELEASE-MANIFEST.json' || $relative === 'scripts/theme-css-test.php') {
+        continue;
+    }
+    if (str_contains((string)file_get_contents($root . '/' . $relative), '_bonumark_stream/themes/default/assets')) {
+        $naming[] = $relative;
+    }
+}
+$expect($naming === [], 'No code, configuration or test names the retired private copies' . ($naming === [] ? '' : ' (' . implode(', ', array_slice($naming, 0, 8)) . ')'));
+
+fwrite(STDOUT, "\nBundled theme CSS static test: {$checks} checks, {$failures} failed.\n");
+exit($failures === 0 ? 0 : 1);

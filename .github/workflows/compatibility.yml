@@ -108,6 +108,7 @@ jobs:
           run_test scripts/stream-order-test.php
           run_test scripts/palette-consistency-test.php
           run_test scripts/admin-css-test.php
+          run_test scripts/theme-css-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
@@ -216,6 +217,7 @@ jobs:
           php scripts/stream-order-test.php
           php scripts/palette-consistency-test.php
           php scripts/admin-css-test.php
+          php scripts/theme-css-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}

@@ -212,7 +212,6 @@ $renderer = (string)file_get_contents(__DIR__ . '/../_bonumark_stream/app/render
 bms_ap_following_assert(str_contains($followingController, "!bms_current_user_can('view_admin')") && str_contains($followingController, 'bms_public_preview_mode() || bms_static_site_export_rendering()'), 'Owner reaction data is missing permission, preview, or export gates.');
 bms_ap_following_assert(str_contains($renderer, "header('Cache-Control: no-store, private, max-age=0');") && str_contains($renderer, "header('Vary: Cookie', false);"), 'Owner reaction responses are missing private cache protection.');
 $quickPost = (string)file_get_contents(__DIR__ . '/../admin/quick-post.php');
-$sourceThemeCss = (string)file_get_contents(__DIR__ . '/../_bonumark_stream/themes/default/assets/css/theme.css');
 $publicThemeCss = (string)file_get_contents(__DIR__ . '/../assets/themes/default/assets/css/theme.css');
 $themeManifest = json_decode((string)file_get_contents(__DIR__ . '/../_bonumark_stream/themes/default/theme.json'), true);
 $ordinaryComposerControl = bms_ap_following_primary_composer_control(bms_ap_following_render_composer(['can_publish' => true]));
@@ -287,7 +286,7 @@ $coreBaseLink = strpos($templateHelpers, "data['style_url']");
 $activeThemeLinks = strpos($templateHelpers, "data['theme_stylesheet_links']");
 bms_ap_following_assert($coreFollowingLink !== false && $coreBaseLink !== false && $activeThemeLinks !== false && $coreFollowingLink < $coreBaseLink && $coreBaseLink < $activeThemeLinks, 'The active theme stylesheet no longer loads after core Following and base CSS.');
 bms_ap_following_assert(str_contains($followingController, "bms_asset_url('assets/following.css')") && str_contains($followingController, 'bms_public_theme_stylesheet_links()'), 'Following no longer loads both the neutral core fallback and active theme stylesheet.');
-foreach ([$sourceThemeCss, $publicThemeCss] as $themeCss) {
+foreach ([$publicThemeCss] as $themeCss) {
     bms_ap_following_assert(str_contains($themeCss, 'Midnight Ledger Following presentation'), 'Midnight Ledger is missing its theme-owned Following presentation layer.');
     bms_ap_following_assert(str_contains($themeCss, 'body.bonumark-public .following-shell'), 'Following does not share the Midnight Ledger public Stream content width.');
     bms_ap_following_assert(str_contains($themeCss, 'body.bonumark-public.context-following-page .ledger-header'), 'Following masthead does not share the public Stream width.');

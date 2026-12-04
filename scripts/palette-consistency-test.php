@@ -82,7 +82,6 @@ $allowed = [
     // The Save button text of the bundled theme's inline editor, not an
     // installed-app color. Theme CSS is Work 58.
     'assets/themes/default/assets/css/theme.css' => 'theme CSS',
-    '_bonumark_stream/themes/default/assets/css/theme.css' => 'theme CSS',
     'scripts/fixtures/declarative-themes/profile-editorial/assets/css/theme.css' => 'theme CSS',
     'scripts/fixtures/declarative-themes/profile-split/assets/css/theme.css' => 'theme CSS',
 ];
@@ -191,7 +190,7 @@ $expect(!str_contains($preview, "assets/admin.css'") && str_contains($preview, "
 
 // 3. Every custom property the bundled theme's stylesheets use is defined in
 // them (L25: --ledger-text-strong was used five times and defined nowhere).
-foreach (['assets/themes/default/assets/css/theme.css', '_bonumark_stream/themes/default/assets/css/theme.css'] as $relative) {
+foreach (['assets/themes/default/assets/css/theme.css'] as $relative) {
     $css = (string)@file_get_contents($root . '/' . $relative);
     preg_match_all('/var\(\s*(--[\w-]+)/', $css, $used);
     preg_match_all('/(?<![\w-])(--[\w-]+)\s*:/', $css, $defined);

@@ -41,9 +41,11 @@ Theme packages cannot include SVG files. The theme installer refuses any package
 
 ## Copying Midnight Ledger
 
+Midnight Ledger is installed in two folders, as every theme is: its manifest, documentation, and layouts in `_bonumark_stream/themes/default/`, and its CSS and screenshot in `assets/themes/default/assets/`, the folder browsers load them from. Each file is in one of them only.
+
 To create a theme:
 
-1. Copy `_bonumark_stream/themes/default/`.
+1. Copy `_bonumark_stream/themes/default/`, and copy `assets/themes/default/assets/` into the copy as its `assets/` folder.
 2. Rename the folder and theme slug.
 3. Update `theme.json` metadata and version.
 4. Replace `assets/images/screenshot.png` with a PNG, JPEG, GIF, or WebP screenshot.
