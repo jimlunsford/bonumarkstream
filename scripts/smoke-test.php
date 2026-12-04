@@ -1263,8 +1263,7 @@ $editorJs = @file_get_contents($root . '/assets/editor.js') ?: '';
 $mediaAdmin = @file_get_contents($root . '/admin/media.php') ?: '';
 if ($adminShellCss === ''
     || !str_contains($adminShellCss, 'body.bonumark-admin {')
-    || !str_contains($adminShellCss, '--admin-control-outline:')
-    || !str_contains($adminShellCss, 'body.bonumark-admin.admin-appearance-light {')) {
+    || !str_contains($adminShellCss, '--admin-control-outline:')) {
     bm_smoke_fail($failures, 'Admin shell foundation stylesheet is missing.');
 }
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-shell.css')") || !str_contains($adminLayout, 'data-admin-nav-open') || !str_contains($adminLayout, 'admin-sidebar-backdrop')) {

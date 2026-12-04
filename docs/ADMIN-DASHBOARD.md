@@ -26,7 +26,7 @@ Count results have `state` (`populated`, `empty`, `unavailable`) and `count` (in
 
 The Dashboard calls the existing shared header before reading its sources, so ordinary header-triggered scheduled publication completes before the displayed snapshot is taken. The scheduler, heartbeat, configuration, permissions, schema, public frontend and existing editing routes are unchanged. The shared approval banner is omitted on Dashboard only because its failure-aware approval row owns that task; other Admin screens retain the banner. A visit to Admin can still run scheduled work under the established rules.
 
-CSS uses the existing tokens in `assets/admin-shell.css`. Contextual links have 44px targets and native keyboard behavior. The dormant secondary light palette uses the same structure; no appearance selector, stored preference or public-theme coupling is introduced. Legacy metric styles remain because Analytics still uses them.
+CSS uses the existing tokens in `assets/admin-shell.css`. Contextual links have 44px targets and native keyboard behavior. The Admin is dark only; no appearance selector, stored preference or public-theme coupling is introduced. Legacy metric styles remain because Analytics still uses them.
 
 ## Verification
 

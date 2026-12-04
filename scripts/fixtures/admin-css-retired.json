@@ -78,6 +78,7 @@
         "assets/admin-shell.css | body.bonumark-admin .dashboard-hero h2": 0,
         "assets/admin-shell.css | body.bonumark-admin .dashboard-list-row, body.bonumark-admin .dashboard-attention-item, body.bonumark-admin .dashboard-status-item": 0,
         "assets/admin-shell.css | body.bonumark-admin .dashboard-list-row:hover, body.bonumark-admin .dashboard-attention-item:hover, body.bonumark-admin .dashboard-status-item:hover": 0,
+        "assets/admin-shell.css | body.bonumark-admin.admin-appearance-light": 0,
         "assets/admin.css | .active-theme": 0,
         "assets/admin.css | .admin-nav": 0,
         "assets/admin.css | .admin-nav-heading": 0,

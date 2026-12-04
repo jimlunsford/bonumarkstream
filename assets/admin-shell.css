@@ -75,35 +75,6 @@ body.bonumark-admin-login input[type="checkbox"] {
   accent-color: var(--admin-accent);
 }
 
-/* Secondary presentation for isolated review and future appearance integration.
-   No application markup or script activates this class. It deliberately adds no
-   preference, storage, OS override, or dependency on a public theme. */
-body.bonumark-admin.admin-appearance-light {
-  --admin-bg: #ffffff;
-  --admin-surface: #f5f6f7;
-  --admin-surface-2: #f5f6f7;
-  --admin-surface-3: #ffffff;
-  --admin-surface-raised: #e9f2ef;
-  --admin-text: #192126;
-  --admin-muted: #58636b;
-  --admin-subtle: #58636b;
-  --admin-border: #dde2e5;
-  --admin-border-strong: #78848d;
-  --admin-control-outline: #78848d;
-  --admin-sidebar: #f5f6f7;
-  --admin-sidebar-hover: #e9f2ef;
-  --admin-sidebar-text: #192126;
-  --admin-accent: #175f58;
-  --admin-accent-dark: #124e48;
-  --admin-accent-text: #ffffff;
-  --admin-selected: #e9f2ef;
-  --admin-danger: #a62d32;
-  --admin-success: #175f58;
-  --admin-warning: #775511;
-  --admin-warning-surface: #fbf6e8;
-  --admin-color-scheme: light;
-}
-
 body.bonumark-admin a {
   color: var(--admin-accent);
 }
