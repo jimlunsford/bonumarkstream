@@ -5,14 +5,18 @@
 //   node script-loading-browser-test.cjs <base URL> <JSON arguments> <report directory>
 //
 // Arguments: password, and the records: media (id), revision (id), slug (the
-// revised post), post and page (the editors' file names). Writes
-// results.json:
+// revised post), post and page (the editors' file names), place (id). Chrome
+// reports the device at the saved place. Writes results.json:
 //   copy         per screen and button, the text Chrome copied, the field's
 //                value, and the button's label once it copied
 //   mediaPicker  per editor and Add Media button (label and toolbar or
 //                card), whether the picker opened and its title
 //   confirm      per screen, the question its data-confirm form asked, and
 //                whether declining it kept the screen
+//   places       Local Places' Find nearby (feedback, results), the place
+//                editor (the preview of a typed name, then the nearby check's
+//                status and results), and the Stream Post editor's picker
+//                (status, the place it selected)
 //   violations   Content Security Policy reports
 //   errors       page errors and failed steps
 const {chromium} = require('playwright-core');
@@ -25,13 +29,14 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER
 }
 const args = JSON.parse(rawArguments || '{}');
 fs.mkdirSync(out, {recursive: true});
-const result = {copy: {}, mediaPicker: {}, confirm: {}, violations: [], errors: []};
+const result = {copy: {}, mediaPicker: {}, confirm: {}, places: {}, violations: [], errors: []};
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
   try {
-    const context = await browser.newContext({viewport: {width: 1440, height: 900}});
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
+    // The device stands at the saved place, Loading Cafe.
+    const context = await browser.newContext({viewport: {width: 1440, height: 900}, geolocation: {latitude: 33.4484, longitude: -112.074}});
+    await context.grantPermissions(['clipboard-read', 'clipboard-write', 'geolocation'], {origin: base});
     await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
@@ -140,6 +145,44 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, violations: [], errors: 
         result.confirm[screen] = {question, expected: await form.getAttribute('data-confirm'), kept: page.url() === base + url};
       });
     }
+    // Local Places (assets/admin-places.js) and the Stream Post editor's
+    // picker (assets/local-places.js).
+    const settled = (selector, busy) => page.waitForFunction(([selector, busy]) => {
+      const element = document.querySelector(selector);
+      return element && element.textContent.trim() !== '' && !new RegExp(busy).test(element.textContent);
+    }, [selector, busy], {timeout: 10000});
+    await step('places.php Find nearby', async () => {
+      await page.goto(base + '/admin/places.php');
+      await page.locator('[data-places-nearby-find]').click();
+      await settled('[data-places-nearby-feedback]', 'Finding|Checking');
+      result.places.directory = {
+        feedback: (await page.locator('[data-places-nearby-feedback]').textContent()).trim(),
+        results: (await page.locator('[data-places-nearby-results]').textContent()).replace(/\s+/g, ' ').trim(),
+      };
+    });
+    await step('place-edit.php', async () => {
+      await page.goto(base + '/admin/place-edit.php');
+      await page.locator('#place_name').fill('Loading Bakery');
+      result.places.editor = {preview: (await page.locator('[data-place-preview-primary]').textContent()).trim()};
+      await page.locator('#place_latitude').fill('33.4485');
+      await page.locator('#place_longitude').fill('-112.0741');
+      await page.locator('[data-place-editor-nearby]').click();
+      await settled('[data-place-admin-status]', 'Checking');
+      result.places.editor.status = (await page.locator('[data-place-admin-status]').textContent()).trim();
+      result.places.editor.results = (await page.locator('[data-place-editor-nearby-results]').textContent()).replace(/\s+/g, ' ').trim();
+    });
+    await step('edit.php Local Places picker', async () => {
+      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await page.locator('.editor-location-card [data-side-card-toggle]').waitFor({state: 'attached'});
+      if (await page.locator('.editor-location-card.is-collapsed').count()) {
+        await page.locator('.editor-location-card [data-side-card-toggle]').click();
+      }
+      await page.locator('.editor-location-card [data-place-nearby]').click();
+      await settled('.editor-location-card [data-place-status]', 'Finding');
+      result.places.picker = {status: (await page.locator('.editor-location-card [data-place-status]').textContent()).trim()};
+      await page.locator('.editor-location-card .local-places-nearby-result').first().click();
+      result.places.picker.selected = (await page.locator('.editor-location-card [data-place-selected-primary]').textContent()).trim();
+    });
     await context.close();
   } catch (error) {
     result.errors.push(String(error && error.stack || error));

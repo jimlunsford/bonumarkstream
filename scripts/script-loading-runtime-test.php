@@ -17,6 +17,8 @@
  *   other page. scripts/stream-endpoint-test.js checks the picker itself.
  * - The editor's script, assets/editor.js, loads on the Admin screens that
  *   show an editor and on no other; every Admin screen loads assets/admin.js.
+ * - The Admin's Local Places script, assets/admin-places.js, loads on Local
+ *   Places and the place editor, which it serves, and on no other screen.
  *
  * Then, in Chrome under the Admin's Content Security Policy
  * (scripts/script-loading-browser-test.cjs):
@@ -26,6 +28,9 @@
  * - Every Add Media button in both editors opens the media picker.
  * - Restore on the revision screens asks first, and declining keeps the
  *   screen.
+ * - At the saved place's location: Local Places' Find nearby lists it, the
+ *   place editor previews a typed name and finds it near the coordinates,
+ *   and the Stream Post editor's Local Places picker selects it.
  *
  * BMS_SCRIPT_LOADING_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. The browser part needs
@@ -168,7 +173,14 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         if ($response['status'] !== 200 || !str_contains(strtolower(bts_header($response, 'Content-Type')), 'text/html') || !str_contains($response['body'], '<body')) {
             continue;
         }
-        $screens[$file] = ['scripts' => loading_scripts($response['body']), 'picker' => loading_has_picker($response['body']), 'editor' => str_contains($response['body'], 'data-bonumark-editor')];
+        $screens[$file] = [
+            'scripts' => loading_scripts($response['body']),
+            'picker' => loading_has_picker($response['body']),
+            'editor' => str_contains($response['body'], 'data-bonumark-editor'),
+            // What assets/admin-places.js serves: the Places directory's
+            // nearby finder and the place editor.
+            'places' => preg_match('/\sdata-(?:places-directory-nearby|place-editor)(?:\s|=|>)/', $response['body']) === 1,
+        ];
     }
     $missing = array_values(array_diff(array_merge(array_keys($parameters), ['index.php', 'content.php', 'media.php', 'places.php', 'export.php', 'import.php']), array_keys($screens)));
     bts_check(count($screens) >= 45 && $missing === [], 'The owner opens every Admin screen (' . count($screens) . ' screens' . ($missing === [] ? '' : '; not rendered: ' . implode(', ', $missing)) . ')');
@@ -194,6 +206,15 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         }
     }
     bts_check($wrong === [], 'Admin screens load assets/editor.js when they show an editor, and only then' . ($wrong === [] ? '' : ': not ' . implode(', ', $wrong)));
+    $placesScreens = array_keys(array_filter($screens, static fn(array $screen): bool => $screen['places']));
+    bts_check($placesScreens === ['place-edit.php', 'places.php'], 'Local Places and the place editor are the Admin screens assets/admin-places.js serves (' . implode(', ', $placesScreens) . ')');
+    $wrong = [];
+    foreach ($screens as $file => $screen) {
+        if (in_array('assets/admin-places.js', $screen['scripts'], true) !== $screen['places']) {
+            $wrong[] = $file;
+        }
+    }
+    bts_check($wrong === [], 'Admin screens load assets/admin-places.js where it serves something, and only there' . ($wrong === [] ? '' : ': not ' . implode(', ', $wrong)));
     $noAdmin = array_keys(array_filter($screens, static fn(array $screen): bool => !in_array('assets/admin.js', $screen['scripts'], true)));
     bts_check($noAdmin === [], 'Every Admin screen loads assets/admin.js' . ($noAdmin === [] ? '' : ': not ' . implode(', ', $noAdmin)));
 
@@ -210,7 +231,7 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     }
     $report = sys_get_temp_dir() . '/bms-script-loading-' . bin2hex(random_bytes(4));
     mkdir($report, 0700, true);
-    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'slug' => 'loading-post', 'post' => 'loading-post.md', 'page' => 'loading-page.md']);
+    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'slug' => 'loading-post', 'post' => 'loading-post.md', 'page' => 'loading-page.md', 'place' => (int)$ids['place']]);
     $browser = proc_open(['node', __DIR__ . '/script-loading-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
     fclose($pipes[0]);
     $status = proc_close($browser);
@@ -242,6 +263,11 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         $confirm = (array)($result['confirm'][$screen] ?? []);
         bts_check(($confirm['question'] ?? '') !== '' && $confirm['question'] === ($confirm['expected'] ?? null) && !empty($confirm['kept']), $screen . ': Restore asks first, and declining it keeps the screen ("' . ($confirm['question'] ?? '') . '")');
     }
+    $places = (array)($result['places'] ?? []);
+    bts_check(str_starts_with((string)($places['directory']['feedback'] ?? ''), '1 saved place found') && str_contains((string)($places['directory']['results'] ?? ''), 'Loading Cafe'), 'Local Places: Find nearby lists the saved place near the device ("' . ($places['directory']['feedback'] ?? '') . '")');
+    bts_check(($places['editor']['preview'] ?? '') === 'Loading Bakery', 'The place editor previews the name as it is typed ("' . ($places['editor']['preview'] ?? '') . '")');
+    bts_check(($places['editor']['status'] ?? '') === 'Review nearby records before saving to avoid creating a duplicate place.' && str_contains((string)($places['editor']['results'] ?? ''), 'Loading Cafe'), 'The place editor finds the saved place near its coordinates ("' . ($places['editor']['status'] ?? '') . '")');
+    bts_check(($places['picker']['selected'] ?? '') === 'Downtown', "The Stream Post editor's Local Places picker finds and selects the nearby place (" . ($places['picker']['status'] ?? '') . ' → ' . ($places['picker']['selected'] ?? 'nothing') . ')');
     $violations = (array)($result['violations'] ?? []);
     bts_check($violations === [], 'Chrome reports no Content Security Policy violation' . ($violations === [] ? '' : ': ' . implode(' | ', array_slice($violations, 0, 3))));
     $errors = (array)($result['errors'] ?? []);
