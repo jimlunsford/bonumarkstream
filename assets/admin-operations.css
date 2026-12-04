@@ -682,7 +682,7 @@ body.bonumark-admin .system-form { max-width: 680px; }
 body.bonumark-admin .system-checkbox { align-items: center; display: flex; gap: 12px; min-height: 44px; }
 body.bonumark-admin .system-workspace .export-progress { border-left: 3px solid var(--admin-warning); padding-left: 16px; }
 body.bonumark-admin .system-workspace .export-progress-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
-/* What admin.js shows and hides while an export or an import runs in steps:
+/* What admin-steps.js shows and hides while an export or an import runs in steps:
    the error notice of a step that failed, Continue or Pause, and Cancel. */
 body.bonumark-admin :is(.operations-step-error, [data-step-continue], [data-step-pause], [data-step-cancel])[hidden] { display: none; }
 /* Continue, Pause and Cancel take turns in one place, so they line up. */

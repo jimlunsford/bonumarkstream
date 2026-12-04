@@ -227,7 +227,7 @@ bts_section('Exports and imports in steps', static function () use ($source): vo
     $steps = stepped_steps((array)($notes['steps'] ?? []));
     $shown = (array)($notes['flashes'] ?? []);
     $drafted = '6 scheduled item(s) were imported as drafts because their scheduled time was missing or had already passed: Stepped noted 1, Stepped noted 2, Stepped noted 3, Stepped noted 4, Stepped noted 5, and others.';
-    bts_check($steps['json'] === 6 && count($shown) === 1 && str_starts_with((string)($shown[0] ?? ''), 'Import complete. Processed all 6 prepared item(s). Imported 6 item(s).') && substr_count((string)($shown[0] ?? ''), $drafted) === 1, 'An import admin.js runs reports what every step did once, in its last message (' . $steps['json'] . ' steps; "' . implode(' | ', $shown) . '")');
+    bts_check($steps['json'] === 6 && count($shown) === 1 && str_starts_with((string)($shown[0] ?? ''), 'Import complete. Processed all 6 prepared item(s). Imported 6 item(s).') && substr_count((string)($shown[0] ?? ''), $drafted) === 1, 'An import admin-steps.js runs reports what every step did once, in its last message (' . $steps['json'] . ' steps; "' . implode(' | ', $shown) . '")');
 
     // The controls.
     foreach (['export-running', 'export-paused', 'export-stopped', 'import-running', 'import-paused', 'import-stopped'] as $state) {
