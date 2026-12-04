@@ -34,6 +34,12 @@
  *    Ledger and for an installed theme (a copy of a declarative fixture).
  *    The bundled app-icon fallback URLs carry a fingerprint too. Each URL is
  *    read in a new PHP process, as a page request would.
+ *
+ * 6. There is no second way into the bundled theme's CSS: the compatibility
+ *    stylesheet assets/stream.css, which only imported it and which no page
+ *    linked, is gone, and no file names it. Every file the service worker
+ *    precaches exists, so the worker still installs
+ *    (scripts/service-worker-runtime-test.php installs it in Chrome).
  */
 declare(strict_types=1);
 
@@ -262,6 +268,31 @@ try {
 } finally {
     btc_test_remove($tree);
 }
+
+// 6. No compatibility stylesheet, and a service worker that installs.
+$expect(!file_exists($root . '/assets/stream.css'), 'The compatibility stylesheet assets/stream.css is gone');
+$naming = [];
+foreach (btc_test_files($root) as $relative) {
+    // Documentation may tell its history. The release manifest is
+    // regenerated when a build is made.
+    if (str_ends_with($relative, '.md') || $relative === '_bonumark_stream/RELEASE-MANIFEST.json' || $relative === 'scripts/theme-css-test.php') {
+        continue;
+    }
+    // Also in a regular expression, as stream\.css.
+    if (preg_match('/(?<![\w-])stream\\\\?\.css\b/', (string)file_get_contents($root . '/' . $relative)) === 1) {
+        $naming[] = $relative;
+    }
+}
+$expect($naming === [], 'No code, configuration or test names assets/stream.css' . ($naming === [] ? '' : ' (' . implode(', ', $naming) . ')'));
+$worker = (string)@file_get_contents($root . '/sw.js');
+$precache = [];
+if (preg_match('/const BMS_STATIC_ASSETS = \[(.*?)\];/s', $worker, $list) === 1) {
+    preg_match_all("/'([^']+)'/", $list[1], $paths);
+    $precache = $paths[1];
+}
+$absent = array_values(array_filter($precache, static fn(string $path): bool => !is_file($root . '/' . $path)));
+$expect($precache !== [] && $absent === [], 'Every file the service worker precaches exists, so the worker installs (' . count($precache) . ' files'
+    . ($absent === [] ? '' : '; absent: ' . implode(', ', $absent)) . ')');
 
 fwrite(STDOUT, "\nBundled theme CSS static test: {$checks} checks, {$failures} failed.\n");
 exit($failures === 0 ? 0 : 1);
