@@ -2646,6 +2646,35 @@ function bms_get_flash(): array
     return $messages;
 }
 
+/**
+ * Note that the server saved a post the editor may have kept a browser copy
+ * of. When autosave fails, the editor keeps a full copy of the post in the
+ * browser's localStorage under its autosave key. Once the post is saved, the
+ * next Admin page names that key, and assets/admin.js deletes the copy. The
+ * key is noted with the older key the same editor screen used.
+ */
+function bms_note_saved_editor_copy(string $key): void
+{
+    $key = trim($key);
+    if (session_status() !== PHP_SESSION_ACTIVE || preg_match('/^bonumark-autosave:[^\s"\'<>\\\\]{1,300}$/', $key) !== 1) {
+        return;
+    }
+    $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
+    $keys[] = $key;
+    if (preg_match('/^(bonumark-autosave:.+?):(?:file:.+|new-stream-post)$/', $key, $older) === 1) {
+        $keys[] = $older[1];
+    }
+    $_SESSION['bms_saved_editor_copies'] = array_slice(array_values(array_unique(array_filter($keys, 'is_string'))), -20);
+}
+
+/** The editor copies noted since the last Admin page, which are then forgotten. */
+function bms_take_saved_editor_copies(): array
+{
+    $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
+    unset($_SESSION['bms_saved_editor_copies']);
+    return array_values(array_filter($keys, 'is_string'));
+}
+
 
 /**
  * True when the visitor reached this site over HTTPS.

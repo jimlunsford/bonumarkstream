@@ -52,6 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('page-edit.php?type=published&file=' . urlencode($file)));
         }
         bms_update_existing_page($page, $updatedPage, $targetSection, $newFilename);
+        bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         if (is_file($path)) {
             @unlink($path);
         }

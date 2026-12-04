@@ -420,7 +420,7 @@ $formatDate = static function ($value): string {
                 <?php endif; ?>
                 <a class="stream-meta-pill ledger-action-pill" href="<?= $h((string)($data['profile_url'] ?? '#')) ?>">View Profile</a>
                 <a class="stream-meta-pill ledger-action-pill" href="<?= $h((string)($data['profile_edit_url'] ?? 'account.php?section=profile')) ?>">Edit Profile</a>
-                <form method="post" class="inline-account-form">
+                <form method="post" class="inline-account-form" data-sign-out>
                   <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
                   <input type="hidden" name="action" value="logout">
                   <button type="submit" class="stream-meta-pill ledger-action-pill">Logout</button>

@@ -2691,6 +2691,16 @@
         const explicitKey = autosaveKeyField && autosaveKeyField.value ? String(autosaveKeyField.value) : '';
         return explicitKey || ('bonumark-autosave:' + autosaveSessionKey);
       }
+      // A save sends the key this editor keeps its browser copy under. Once
+      // the server has saved the post, the next Admin page deletes that copy
+      // (bms_note_saved_editor_copy() and assets/admin.js).
+      if (!autosaveKeyField) {
+        const keyField = document.createElement('input');
+        keyField.type = 'hidden';
+        keyField.name = 'autosave_key';
+        keyField.value = autosaveKeyValue();
+        form.appendChild(keyField);
+      }
       const autosaveUrl = root.getAttribute('data-autosave-url') || '';
       function parseAutosaveTimestamp(value) {
         if (!value) { return 0; }
@@ -2743,20 +2753,12 @@
         dirty = true;
         showSaveState(label || 'Restored autosave.', 'dirty');
       }
+      // Deletes this post's browser copy. Copies of other posts stay.
       function clearBrowserAutosave() {
         try {
-          const currentKey = autosaveKeyValue();
-          const oldPathKey = 'bonumark-autosave:' + location.pathname;
-          localStorage.removeItem(currentKey);
+          localStorage.removeItem(autosaveKeyValue());
           // Older pre-session builds used the pathname directly. Clear it too so a stale browser copy cannot reappear.
-          localStorage.removeItem(oldPathKey);
-          for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-            const key = localStorage.key(index);
-            if (!key || key.indexOf('bonumark-autosave:') !== 0) { continue; }
-            if (key === currentKey || key === oldPathKey || key.indexOf(location.pathname) !== -1) {
-              localStorage.removeItem(key);
-            }
-          }
+          localStorage.removeItem('bonumark-autosave:' + location.pathname);
         } catch (error) {}
         try {
           if (window.sessionStorage && autosaveSessionStorageKey.indexOf('bonumark-editor-session:') === 0) {
@@ -2989,7 +2991,8 @@
           return;
         }
         showSaveState('Saving changes...', 'saving');
-        clearBrowserAutosave();
+        // The browser copy stays until the server has saved the post: a save
+        // the server refuses must not take the only copy with it.
         dirty = false;
         showSaveState('Submitting saved changes...', 'saving');
       });

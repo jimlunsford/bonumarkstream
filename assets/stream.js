@@ -1,4 +1,20 @@
 (function () {
+  // Signing out deletes every copy of a post the Admin editor kept in this
+  // browser (bonumark-autosave: keys; see assets/admin.js). Nothing else in
+  // this browser's storage is touched.
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (event.defaultPrevented || !form || !form.hasAttribute || !form.hasAttribute('data-sign-out')) { return; }
+    try {
+      for (var index = window.localStorage.length - 1; index >= 0; index -= 1) {
+        var key = window.localStorage.key(index);
+        if (key && key.indexOf('bonumark-autosave:') === 0) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    } catch (error) {}
+  });
+
   function onReady(callback) {
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', callback);

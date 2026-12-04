@@ -24,6 +24,7 @@ try {
     if ($autosaveKey !== '' && function_exists('bms_delete_autosave')) {
         bms_delete_autosave($autosaveKey);
     }
+    bms_note_saved_editor_copy($autosaveKey);
     bms_flash('Published “' . $page['title'] . '”. The stream post is live.', 'success');
 
     if ($return === 'content') {

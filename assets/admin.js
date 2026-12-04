@@ -3,6 +3,42 @@
 
   document.documentElement.classList.add('admin-js-ready');
 
+  // When autosave fails, the editor keeps a full copy of the post in this
+  // browser under a bonumark-autosave: key. Once the server has saved the
+  // post, the next Admin page names that copy, and it is deleted here, before
+  // the editor script runs. Signing out deletes every such copy. Nothing
+  // else in this browser's storage is touched.
+  function removeEditorCopies(test) {
+    try {
+      for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+        const key = window.localStorage.key(index);
+        if (key && key.indexOf('bonumark-autosave:') === 0 && test(key)) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    } catch (error) {}
+  }
+
+  (function removeSavedEditorCopies() {
+    const listed = document.body ? document.body.getAttribute('data-saved-editor-copies') : null;
+    let keys = [];
+    try {
+      keys = listed ? JSON.parse(listed) : [];
+    } catch (error) {
+      keys = [];
+    }
+    if (Array.isArray(keys) && keys.length) {
+      removeEditorCopies(function (key) { return keys.indexOf(key) !== -1; });
+    }
+  }());
+
+  document.addEventListener('submit', function (event) {
+    const form = event.target;
+    if (!event.defaultPrevented && form && form.hasAttribute && form.hasAttribute('data-sign-out')) {
+      removeEditorCopies(function () { return true; });
+    }
+  });
+
   function setGroupState(control, boxes) {
     const total = boxes.length;
     const checked = boxes.filter(function (box) { return box.checked; }).length;

@@ -48,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('A page with this slug already exists. Change the slug or edit the existing page.');
         }
         bms_insert_new_page($createdPage, $section, $filename, bms_current_user_id());
+        bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         if ($requestedStatus === 'published') {
             bms_flash('Page published. “' . $createdPage['title'] . '” is live through dynamic rendering.', 'success');
             bms_redirect(bms_admin_url('page-edit.php?type=published&file=' . urlencode($filename)));
