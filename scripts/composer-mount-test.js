@@ -62,7 +62,10 @@ function runScenario(elements, scriptSrc) {
     fetch(url, options) { requests.push({url: String(url), options}); return new Promise(() => {}); }};
   let source = fs.readFileSync(path.join(__dirname, '../assets/stream.js'), 'utf8');
   source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {loadComposerMounts}; }());');
-  vm.runInNewContext(source, context);
+  // Public pages load assets/shared.js before stream.js.
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/shared.js'), 'utf8'), context);
+  vm.runInContext(source, context);
   requests.length = 0;
   window.testHooks.loadComposerMounts();
   return requests;

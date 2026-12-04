@@ -357,6 +357,7 @@ function bms_handle_activitypub_following_route(bool $conversation = false): voi
         'conversation_found' => !$conversation || $conversationItems !== [],
         'following_url' => bms_url_path('following/'),
         'reply_composer_html' => $replyComposerHtml,
+        'local_places_script_url' => $replyComposerHtml !== '' ? bms_asset_url('assets/local-places.js') : '',
     ]);
 }
 
