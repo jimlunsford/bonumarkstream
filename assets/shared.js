@@ -1,8 +1,8 @@
 /*
  * Bonumark Stream: what the public scripts and the Admin share. Pages load
  * this before the scripts that use it: assets/stream.js,
- * assets/local-places.js, and in Admin assets/admin.js, assets/editor.js and
- * assets/admin-places.js.
+ * assets/local-places.js, and in Admin assets/admin.js, assets/editor.js,
+ * assets/admin-places.js and assets/admin-steps.js.
  *
  * window.BonumarkShared:
  *   insideUserContent(element)  true inside rendered post, Page, Profile,

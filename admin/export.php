@@ -34,10 +34,10 @@ $exportKindLabels = ['markdown' => 'Markdown', 'static' => 'Static Site', 'media
  * ZIP and remove it; otherwise come back to Export, where the owner
  * continues. A failed step removes everything the export had written.
  *
- * A step assets/admin.js sent gets its result as JSON instead, and admin.js
- * sends the next one (bms_admin_step_json()). An export finished that way is
- * kept until admin.js sends the Continue Export form itself, which this
- * answers with the download.
+ * A step assets/admin-steps.js sent gets its result as JSON instead, and
+ * admin-steps.js sends the next one (bms_admin_step_json()). An export
+ * finished that way is kept until admin-steps.js sends the Continue Export
+ * form itself, which this answers with the download.
  */
 function bms_export_run_and_respond(array $job): never
 {
@@ -85,8 +85,8 @@ function bms_export_run_and_respond(array $job): never
         if ($json) {
             bms_admin_step_json('continue', ['progress' => bms_export_job_progress_text($job)]);
         }
-        // admin.js continues an export it started on the page it opens, and
-        // shows the progress there.
+        // admin-steps.js continues an export it started on the page it
+        // opens, and shows the progress there.
         if (!empty($_POST['export_auto'])) {
             bms_redirect(bms_admin_url('export.php?continue=auto') . '#export-progress');
         }
@@ -234,4 +234,5 @@ $staticReady = $staticRendererReady;
 </div></section>
 <p class="system-note">Each export downloads as a ZIP. A large site's export is built in steps of about ten seconds until the download starts. Bonumark removes its temporary export files after streaming the download, when you cancel, and when an export fails. Import restores Stream Posts, Pages, and media from a Markdown or Full export; it does not execute the database SQL.</p>
 </div>
+<script src="<?= htmlspecialchars(bms_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

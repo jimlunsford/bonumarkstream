@@ -107,9 +107,9 @@ function bms_import_notes_text(array $notes): string
 }
 
 /**
- * Keep a step's notes for the import's last step. A step admin.js sent
- * shows only its progress, so the last step reports what every step it ran
- * did, in one message (bms_import_auto_notes_take()). Notes kept for
+ * Keep a step's notes for the import's last step. A step admin-steps.js
+ * sent shows only its progress, so the last step reports what every step
+ * it ran did, in one message (bms_import_auto_notes_take()). Notes kept for
  * another preview are dropped.
  */
 function bms_import_auto_notes_keep(int $previewId, array $notes, string $restoreNotes): void
@@ -172,10 +172,10 @@ function bms_import_progress_text(array $counts, int $totalItems): string
 
 /**
  * End an import request: flash $message and open $url. A step
- * assets/admin.js sent is answered with $state instead
- * (bms_admin_step_json()): when it is 'done', admin.js opens $url, which
- * shows the flash; when it is 'stopped', admin.js shows $message on the
- * preview, with Continue Import when $canContinue.
+ * assets/admin-steps.js sent is answered with $state instead
+ * (bms_admin_step_json()): when it is 'done', admin-steps.js opens $url,
+ * which shows the flash; when it is 'stopped', admin-steps.js shows
+ * $message on the preview, with Continue Import when $canContinue.
  */
 function bms_import_step_end(string $state, string $message, string $type, string $url, bool $canContinue = true): never
 {
@@ -191,10 +191,10 @@ function bms_import_step_end(string $state, string $message, string $type, strin
 }
 
 /**
- * Answer a step assets/admin.js sent that leaves more to do: admin.js shows
- * $progress and sends the next step. The step's $notes, such as items
- * imported as drafts, are kept as a flash for the page the import ends on,
- * unless the same note is already waiting there.
+ * Answer a step assets/admin-steps.js sent that leaves more to do:
+ * admin-steps.js shows $progress and sends the next step. The step's
+ * $notes, such as items imported as drafts, are kept as a flash for the page
+ * the import ends on, unless the same note is already waiting there.
  */
 function bms_import_step_continue(string $progress, string $notes, string $type, array $extra = []): never
 {
@@ -412,8 +412,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($step['next'] <= $totalItems) {
-                // admin.js goes on by itself; a batch the owner chose ends
-                // where they continue.
+                // admin-steps.js goes on by itself; a batch the owner chose
+                // ends where they continue.
                 if (bms_admin_step_wants_json() && $batchSize === 0) {
                     bms_import_auto_notes_keep($previewId, $stepNotes, $restoreNotes);
                     bms_import_step_continue(bms_import_progress_text($counts, $totalItems), '', 'info', ['next' => $step['next']]);
@@ -431,7 +431,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_import_step_end('done', $message, $summary['failed'] > 0 ? 'warning' : 'success', bms_admin_url('import.php') . '#import-confirm');
             }
 
-            // The notes of the earlier steps admin.js ran.
+            // The notes of the earlier steps admin-steps.js ran.
             $kept = bms_import_auto_notes_take($previewId);
             if ($kept !== null) {
                 $stepNotes = bms_import_step_notes_add((array)$kept['notes'], $stepNotes);
@@ -745,7 +745,7 @@ bms_admin_header('Import', [
           </div>
         <?php endif; ?>
         <?php
-        // The status line also shows the progress while assets/admin.js runs the steps.
+        // The status line also shows the progress while assets/admin-steps.js runs the steps.
         $stepStatus = '';
         if ($restoreInProgress) {
             $stepStatus = 'Media library: ' . (int)$restoreState['media_next'] . ' of ' . (int)($restoreState['media_total'] ?? 0) . ' file(s) restored. Continue Import restores the rest, about ten seconds at a time, then imports the posts.';
@@ -776,4 +776,5 @@ bms_admin_header('Import', [
   <p class="meta">The JSON importer accepts an array of posts or an object containing <code>posts</code>, <code>items</code>, <code>entries</code>, <code>data</code>, or <code>records</code>. Common fields like <code>title</code>, <code>slug</code>, <code>body</code>, <code>content</code>, <code>text</code>, <code>date</code>, <code>created_at</code>, <code>status</code>, and <code>tags</code> are normalized.</p>
 </details>
 </div>
+<script src="<?= htmlspecialchars(bms_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>

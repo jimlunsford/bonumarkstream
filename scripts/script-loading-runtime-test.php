@@ -21,6 +21,9 @@
  *   screen loads a script twice.
  * - The Admin's Local Places script, assets/admin-places.js, loads on Local
  *   Places and the place editor, which it serves, and on no other screen.
+ * - The script that runs exports and imports in steps,
+ *   assets/admin-steps.js, loads on Export and Import, after assets/admin.js,
+ *   and on no other screen; no other script holds its code.
  *
  * Then, in Chrome under the Admin's Content Security Policy
  * (scripts/script-loading-browser-test.cjs):
@@ -185,6 +188,9 @@ bts_section('Scripts each page loads', static function () use ($source): void {
             // What assets/admin-places.js serves: the Places directory's
             // nearby finder and the place editor.
             'places' => preg_match('/\sdata-(?:places-directory-nearby|place-editor)(?:\s|=|>)/', $response['body']) === 1,
+            // What assets/admin-steps.js serves: Export's start forms and an
+            // export or an import in steps.
+            'steps' => preg_match('/\sdata-(?:export-start|step-run)(?:\s|=|>)/', $response['body']) === 1,
         ];
     }
     $missing = array_values(array_diff(array_merge(array_keys($parameters), ['index.php', 'content.php', 'media.php', 'places.php', 'export.php', 'import.php']), array_keys($screens)));
@@ -220,12 +226,32 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         }
     }
     bts_check($wrong === [], 'Admin screens load assets/admin-places.js where it serves something, and only there' . ($wrong === [] ? '' : ': not ' . implode(', ', $wrong)));
+    // Exports and imports in steps: Export and Import load their script,
+    // after assets/admin.js, whose confirmations come first; no other
+    // screen does, and no other script runs the steps.
+    $stepsScreens = array_keys(array_filter($screens, static fn(array $screen): bool => in_array('assets/admin-steps.js', $screen['scripts'], true)));
+    bts_check($stepsScreens === ['export.php', 'import.php'], 'Export and Import are the Admin screens that load assets/admin-steps.js (' . implode(', ', $stepsScreens) . ')');
+    $wrong = [];
+    foreach ($screens as $file => $screen) {
+        $loads = in_array('assets/admin-steps.js', $screen['scripts'], true);
+        if (($screen['steps'] && !$loads) || ($loads && !loading_before($screen['scripts'], 'assets/admin.js', 'assets/admin-steps.js'))) {
+            $wrong[] = $file . ' (' . implode(', ', $screen['scripts']) . ')';
+        }
+    }
+    bts_check($wrong === [], 'Every screen with an export or an import in steps loads assets/admin-steps.js, after assets/admin.js' . ($wrong === [] ? '' : ': not ' . implode('; ', $wrong)));
+    $holders = [];
+    foreach (glob($source . '/assets/*.js') ?: [] as $path) {
+        if (str_contains((string)file_get_contents($path), 'data-step-run')) {
+            $holders[] = 'assets/' . basename($path);
+        }
+    }
+    bts_check($holders === ['assets/admin-steps.js'], 'Only assets/admin-steps.js runs exports and imports in steps (' . implode(', ', $holders) . ')');
     $noAdmin = array_keys(array_filter($screens, static fn(array $screen): bool => !in_array('assets/admin.js', $screen['scripts'], true)));
     bts_check($noAdmin === [], 'Every Admin screen loads assets/admin.js' . ($noAdmin === [] ? '' : ': not ' . implode(', ', $noAdmin)));
     // The Admin scripts use the helpers of assets/shared.js.
     $wrong = [];
     foreach ($screens as $file => $screen) {
-        foreach (['assets/admin.js', 'assets/editor.js', 'assets/admin-places.js', 'assets/local-places.js'] as $script) {
+        foreach (['assets/admin.js', 'assets/editor.js', 'assets/admin-places.js', 'assets/admin-steps.js', 'assets/local-places.js'] as $script) {
             if (in_array($script, $screen['scripts'], true) && !loading_before($screen['scripts'], 'assets/shared.js', $script)) {
                 $wrong[] = $file . ' (' . implode(', ', $screen['scripts']) . ')';
                 break;

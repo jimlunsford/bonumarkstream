@@ -253,9 +253,10 @@ function bms_admin_footer(): void
 }
 
 /**
- * The notice assets/admin.js shows when it stops an export or an import
- * because a step failed: an error flash, with its message, hidden until
- * then. A screen whose steps admin.js runs (data-step-run) holds one.
+ * The notice assets/admin-steps.js shows when it stops an export or an
+ * import because a step failed: an error flash, with its message, hidden
+ * until then. A screen whose steps admin-steps.js runs (data-step-run)
+ * holds one.
  */
 function bms_admin_step_error_notice(): string
 {

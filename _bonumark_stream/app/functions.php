@@ -2862,7 +2862,7 @@ function bms_admin_flash_exception(Throwable $e, string $fallback, string $type 
 }
 
 /**
- * True when assets/admin.js sent this step of an export or an import
+ * True when assets/admin-steps.js sent this step of an export or an import
  * itself, asking with Accept: application/json for the step's result
  * instead of a flash and a redirect. A form sent without JavaScript asks
  * for a page.
@@ -2873,11 +2873,11 @@ function bms_admin_step_wants_json(): bool
 }
 
 /**
- * Answer a step assets/admin.js sent, and stop. $state is what admin.js does
- * next: 'continue' sends the next step, 'ready' downloads the finished
- * export, 'done' opens $payload['url'], where a flash says how it ended, and
- * 'stopped' shows $payload['message'] and offers Continue when
- * $payload['can_continue'] is true.
+ * Answer a step assets/admin-steps.js sent, and stop. $state is what
+ * admin-steps.js does next: 'continue' sends the next step, 'ready'
+ * downloads the finished export, 'done' opens $payload['url'], where a flash
+ * says how it ended, and 'stopped' shows $payload['message'] and offers
+ * Continue when $payload['can_continue'] is true.
  */
 function bms_admin_step_json(string $state, array $payload = []): never
 {
