@@ -2675,6 +2675,17 @@ function bms_take_saved_editor_copies(): array
     return array_values(array_filter($keys, 'is_string'));
 }
 
+/**
+ * The address fragment that sends the page loaded after a successful
+ * sign-out the code the sign-out form sent, so assets/sign-out.js there
+ * deletes the editor's browser copies. Empty when the form sent no code.
+ */
+function bms_signed_out_fragment(): string
+{
+    $code = (string)($_POST['sign_out_code'] ?? '');
+    return preg_match('/^[0-9a-f]{32}$/', $code) === 1 ? '#bonumark-signed-out=' . $code : '';
+}
+
 
 /**
  * True when the visitor reached this site over HTTPS.

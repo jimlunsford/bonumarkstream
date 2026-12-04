@@ -7,7 +7,7 @@ bms_require_login();
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     bms_verify_csrf();
     bms_logout();
-    bms_redirect(bms_admin_url('login.php'));
+    bms_redirect(bms_admin_url('login.php') . bms_signed_out_fragment());
 }
 
 bms_admin_header('Logout', []);

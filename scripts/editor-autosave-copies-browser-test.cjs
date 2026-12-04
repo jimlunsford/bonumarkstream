@@ -139,28 +139,63 @@ result.preserved = preserved;
     await save();
     await point('page-saved');
 
-    // Each way to sign out deletes every copy.
-    const allCopies = () => page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.indexOf('bonumark-autosave:') === 0));
+    // Each way to sign out. Offline, or refused by the server, it keeps every
+    // copy; once the server has signed out, the page it lands on deletes them.
+    const allCopies = () => page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.indexOf('bonumark-autosave:') === 0).sort());
     const newPostKey = 'bonumark-autosave:' + new URL(base + '/admin/page-new.php').pathname + ':new-stream-post';
+    const signedIn = async () => (await page.request.get(base + '/admin/index.php', {maxRedirects: 0})).status() === 200;
+    const ways = [
+      {name: 'sidebar', from: '/admin/index.php', form: '.admin-sidebar-logout', post: '/admin/logout.php', landing: '/admin/login.php'},
+      {name: 'logout-page', from: '/admin/logout.php', form: 'main form.stacked-actions', post: '/admin/logout.php', landing: '/admin/login.php'},
+      {name: 'account', from: '/account.php', form: 'form.inline-account-form', post: '/account.php', landing: '/account.php'},
+    ];
+    const isSignOut = (way) => (request) => request.method() === 'POST' && new URL(request.url()).pathname === new URL(base + way.post).pathname;
+    for (const way of ways) {
+      const button = way.form + ' button[type=submit]';
+
+      // Offline: the sign-out request never reaches the server.
+      await page.goto(base + way.from);
+      await seed([result.otherPostKey, newPostKey]);
+      let before = await allCopies();
+      const offline = (route) => (isSignOut(way)(route.request()) ? route.abort('internetdisconnected') : route.fallback());
+      await context.route('**/*', offline);
+      const failed = page.waitForEvent('requestfailed', isSignOut(way));
+      await page.locator(button).click();
+      await failed;
+      // Chrome shows its own error page for the failed request.
+      await page.waitForURL((url) => url.protocol === 'chrome-error:', {timeout: 10000}).catch(() => {});
+      await context.unroute('**/*', offline);
+      await page.goto(base + way.from);
+      await point(way.name + '-offline', {copiesBefore: before, signedIn: await signedIn()});
+
+      // Refused: the server answers 403 to a wrong request token.
+      before = await allCopies();
+      await page.locator(way.form + ' input[name=csrf_token]').evaluate((field) => { field.value = 'refused-by-the-test'; });
+      const refused = page.waitForResponse((response) => isSignOut(way)(response.request()));
+      await Promise.all([page.waitForNavigation(), page.locator(button).click()]);
+      const refusedStatus = (await refused).status();
+      await point(way.name + '-refused', {copiesBefore: before, signedIn: await signedIn(), status: refusedStatus});
+
+      // Signed out.
+      await page.goto(base + way.from);
+      before = await allCopies();
+      const landed = page.waitForResponse((response) => response.request().method() === 'GET' && response.request().isNavigationRequest() && new URL(response.url()).pathname === new URL(base + way.landing).pathname);
+      await Promise.all([page.waitForNavigation(), page.locator(button).click()]);
+      const landing = await landed;
+      await page.waitForFunction(() => window.location.hash === '', null, {timeout: 10000});
+      await point(way.name + '-signed-out', {copiesBefore: before, signedOut: !(await signedIn()), url: page.url(), landingCookies: landing.headers()['set-cookie'] || ''});
+      await login();
+    }
+
+    // A link that carries a sign-out code deletes nothing, even while this
+    // tab holds the code of an earlier sign-out that failed.
     await page.goto(base + '/admin/index.php');
     await seed([result.otherPostKey, newPostKey]);
-    let before = await allCopies();
-    await Promise.all([page.waitForNavigation(), page.locator('.admin-sidebar-logout button').click()]);
-    await point('sidebar-signed-out', {copiesBefore: before, signedOut: await signedOut()});
-
-    await login();
-    await seed([result.otherPostKey, newPostKey]);
-    await page.goto(base + '/admin/logout.php');
-    before = await allCopies();
-    await Promise.all([page.waitForNavigation(), page.locator('main form.stacked-actions button[type=submit]').click()]);
-    await point('logout-page-signed-out', {copiesBefore: before, signedOut: await signedOut()});
-
-    await login();
-    await seed([result.otherPostKey, newPostKey]);
-    await page.goto(base + '/account.php');
-    before = await allCopies();
-    await Promise.all([page.waitForNavigation(), page.locator('form.inline-account-form button[type=submit]').click()]);
-    await point('account-signed-out', {copiesBefore: before, signedOut: await signedOut()});
+    const before = await allCopies();
+    await page.evaluate(() => window.sessionStorage.setItem('bonumark-sign-out', '0123456789abcdef0123456789abcdef'));
+    await page.goto(base + '/account.php#bonumark-signed-out=fedcba9876543210fedcba9876543210');
+    await page.waitForFunction(() => window.location.hash === '', null, {timeout: 5000}).catch(() => {});
+    await point('forged-link', {copiesBefore: before, signedIn: await signedIn()});
 
     await context.close();
   } finally {

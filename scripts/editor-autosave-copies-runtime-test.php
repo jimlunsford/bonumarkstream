@@ -16,7 +16,10 @@
  *   another post's copy stays;
  * - the same for a Page and the Page editor's Save;
  * - signing out from the Admin sidebar, from the Logout page, and from the
- *   public account page each deletes every copy.
+ *   public account page: offline, or refused by the server, keeps every
+ *   copy; a successful sign-out deletes every copy on the page it lands on,
+ *   which sets no cookie;
+ * - a link that carries a sign-out code deletes nothing.
  *
  * Throughout, the Screen Controls and sidebar card preferences, the editor's
  * remembered mode, a key of another application, a sessionStorage key, and
@@ -87,7 +90,12 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     $status = proc_close($browser);
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = $result['points'] ?? [];
-    $expectedPoints = ['post-copy', 'post-refused', 'post-saved', 'page-copy', 'page-saved', 'sidebar-signed-out', 'logout-page-signed-out', 'account-signed-out'];
+    $signOutWays = ['sidebar' => 'the Admin sidebar', 'logout-page' => 'the Logout page', 'account' => 'the public account page'];
+    $expectedPoints = ['post-copy', 'post-refused', 'post-saved', 'page-copy', 'page-saved'];
+    foreach (array_keys($signOutWays) as $way) {
+        array_push($expectedPoints, $way . '-offline', $way . '-refused', $way . '-signed-out');
+    }
+    $expectedPoints[] = 'forged-link';
     if (!bts_check($status === 0 && array_keys($points) === $expectedPoints, 'Chrome completed every step (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
@@ -110,15 +118,22 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
     bts_check($has('page-copy', $pageKey), 'A failed autosave keeps a browser copy of the Page (' . copies_show($copies('page-copy')) . ')');
     bts_check(!$has('page-saved', $pageKey), 'Once the Page editor\'s Save saves the Page, its copy is deleted (' . copies_show($copies('page-saved')) . ')');
     bts_check($has('page-saved', $otherPageKey), 'Saving one Page keeps the copy of another (' . copies_show($copies('page-saved')) . ')');
-    foreach ([
-        'sidebar-signed-out' => 'Signing out from the Admin sidebar',
-        'logout-page-signed-out' => 'Signing out from the Logout page',
-        'account-signed-out' => 'Signing out from the public account page',
-    ] as $point => $label) {
-        $before = $points[$point]['copiesBefore'] ?? [];
-        bts_check(is_array($before) && count($before) >= 2 && $copies($point) === [], $label . ' deletes every editor copy (' . (is_array($before) ? count($before) : 0) . ' before, ' . copies_show($copies($point)) . ' after)');
-        bts_check(($points[$point]['signedOut'] ?? false) === true, $label . ' signs the owner out');
+    foreach ($signOutWays as $way => $where) {
+        $kept = static function (string $point) use ($points, $copies): bool {
+            $before = $points[$point]['copiesBefore'] ?? [];
+            return is_array($before) && count($before) >= 2 && $copies($point) === $before;
+        };
+        bts_check($kept($way . '-offline') && ($points[$way . '-offline']['signedIn'] ?? false) === true, 'A sign-out from ' . $where . ' that never reaches the server (offline) keeps every editor copy and the owner signed in (' . copies_show($copies($way . '-offline')) . ')');
+        bts_check(($points[$way . '-refused']['status'] ?? 0) === 403 && ($points[$way . '-refused']['signedIn'] ?? false) === true, 'The server refuses a sign-out from ' . $where . ' with a wrong request token (' . ($points[$way . '-refused']['status'] ?? '?') . ')');
+        bts_check($kept($way . '-refused'), 'A refused sign-out from ' . $where . ' keeps every editor copy (' . copies_show($copies($way . '-refused')) . ')');
+        $before = $points[$way . '-signed-out']['copiesBefore'] ?? [];
+        bts_check(is_array($before) && count($before) >= 2 && $copies($way . '-signed-out') === [], 'Signing out from ' . $where . ' deletes every editor copy on the page it lands on (' . (is_array($before) ? count($before) : 0) . ' before, ' . copies_show($copies($way . '-signed-out')) . ' after)');
+        bts_check(($points[$way . '-signed-out']['signedOut'] ?? false) === true, 'Signing out from ' . $where . ' signs the owner out');
+        $landedAt = (string)($points[$way . '-signed-out']['url'] ?? '');
+        bts_check($landedAt !== '' && !str_contains($landedAt, '#') && ($points[$way . '-signed-out']['landingCookies'] ?? null) === '', 'The page a sign-out from ' . $where . ' lands on sets no cookie and keeps no code in its address (' . $landedAt . ')');
     }
+    $forgedBefore = $points['forged-link']['copiesBefore'] ?? [];
+    bts_check(is_array($forgedBefore) && count($forgedBefore) >= 2 && $copies('forged-link') === $forgedBefore && ($points['forged-link']['signedIn'] ?? false) === true, 'A link that carries a sign-out code deletes no editor copy (' . copies_show($copies('forged-link')) . ')');
 
     foreach ($expectedPoints as $point) {
         $local = is_array($points[$point]['local'] ?? null) ? $points[$point]['local'] : [];
