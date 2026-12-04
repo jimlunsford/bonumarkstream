@@ -10,7 +10,8 @@
 //   copy         per screen and button, the text Chrome copied, the field's
 //                value, and the button's label once it copied
 //   mediaPicker  per editor and Add Media button (label and toolbar or
-//                card), whether the picker opened and its title
+//                card), whether the picker opened and its title, and whether
+//                Escape closed it and gave focus back to the button
 //   confirm      per screen, the question its data-confirm form asked, and
 //                whether declining it kept the screen
 //   heartbeat    the Admin's scheduled-post heartbeat: its first request's
@@ -139,15 +140,24 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
           await reveal(button);
           await button.click();
           const opened = await page.locator('.media-picker:not([hidden])').waitFor({timeout: 3000}).then(() => true, () => false);
-          result.mediaPicker[screen].push({
+          const entry = {
             button: (await button.textContent()).trim(),
             place: await button.evaluate((element) => element.closest('.markdown-toolbar') ? 'Markdown toolbar' : element.closest('.visual-toolbar') ? 'Visual toolbar' : 'Media tools card'),
             opened,
             title: opened ? (await page.locator('.media-picker:not([hidden]) #media-picker-title').textContent()).trim() : '',
-          });
+            escape: false,
+            focus: false,
+          };
+          result.mediaPicker[screen].push(entry);
           if (opened) {
-            await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
-            await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000});
+            // Escape closes the picker and gives focus back to the button.
+            await page.keyboard.press('Escape');
+            entry.escape = await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000}).then(() => true, () => false);
+            entry.focus = entry.escape && await button.evaluate((element) => document.activeElement === element);
+            if (!entry.escape) {
+              await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
+              await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000});
+            }
           }
         }
       });

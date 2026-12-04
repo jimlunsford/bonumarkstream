@@ -2400,6 +2400,15 @@
       picker.addEventListener('keydown', function (event) {
         trapFocus(event, picker, function () { closeMediaPicker(picker); });
       });
+      // Escape closes the open picker wherever focus is, as on a button
+      // outside the editor such as the Media tools card's. The picker and the
+      // editor close it first when focus is in them.
+      document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !event.defaultPrevented && !picker.hidden) {
+          event.preventDefault();
+          closeMediaPicker(picker);
+        }
+      });
       const mediaSearch = picker.querySelector('[data-media-search]');
       if (mediaSearch) {
         mediaSearch.addEventListener('input', function () {
