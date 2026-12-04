@@ -1,0 +1,235 @@
+<?php
+/**
+ * Editor Markdown corpus test (Work 59A).
+ *
+ * The Stream Post and Page editors open in Visual mode, and an edit there is
+ * written back into the Markdown body. Only what the owner edited may change.
+ *
+ * The corpus holds every construct bms_markdown_to_html() and
+ * bms_inline_markdown() in _bonumark_stream/app/markdown.php render: each
+ * heading level, rules, fenced code with and without a language and left
+ * open, tables with and without outer pipes, alignment, and short or long
+ * rows, quotes with blocks inside and nested quotes, bullet lists with each
+ * marker and with indented items, ordered lists with any first number,
+ * paragraphs written over several lines, code spans, bold and italic in both
+ * spellings, links and images with and without titles, audio and video
+ * links, raw <img> tags, bare links, unsafe links, HTML-looking text,
+ * non-breaking spaces, imported HTML images (figure, picture, noscript, and
+ * wp:image comments), blocks written with no blank line between them, and
+ * extra blank lines. Each case sits between an "Alpha paragraph." and an
+ * "Omega paragraph." unless it says otherwise.
+ *
+ * In Chrome, in the Stream Post editor and in the Page editor, each case is
+ * put in the Markdown field and shown in the Visual pane, then:
+ *
+ * - shown again in Markdown with no edit: it must be byte-identical;
+ * - a letter is typed and deleted in the Visual pane: byte-identical;
+ * - the paragraph before it, the paragraph after it, and the edits the case
+ *   names inside it are made, one at a time: only the edited line changes.
+ *
+ * Then the real Admin forms: a body holding the whole corpus is saved as a
+ * Stream Post with Update Post and as a Page with Save, from Visual
+ * mode with no edit, after a letter typed and deleted, and after an edit to
+ * its first paragraph. The stored bodies must be byte-identical or differ by
+ * the edit alone, and the public pages must render as before the edit, apart
+ * from the edit: titles, list items, and code languages included.
+ *
+ * BMS_EDITOR_CORPUS_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit. Requires Chrome and the
+ * playwright-core module (NODE_PATH), and BMS_DB_* with BMS_DB_DANGER_RESET=1.
+ * BMS_EDITOR_CORPUS_REPORT optionally names a directory to keep the browser
+ * log, the results, and screenshots in.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+require __DIR__ . '/fixtures/markdown-corpus.php';
+
+function corpus_replace_first(string $text, string $find, string $replace): string
+{
+    $at = strpos($text, $find);
+    return $at === false ? $text : substr_replace($text, $replace, $at, strlen($find));
+}
+
+/** Every Bonumark write path stores a body with one newline before and after it. */
+function corpus_stored(string $body): string
+{
+    return "\n" . $body . "\n";
+}
+
+function corpus_show(?string $actual, string $expected): string
+{
+    if ($actual === $expected) {
+        return 'byte-identical';
+    }
+    if ($actual === null) {
+        return 'missing';
+    }
+    $at = 0;
+    $limit = min(strlen($actual), strlen($expected));
+    while ($at < $limit && $actual[$at] === $expected[$at]) {
+        $at++;
+    }
+    $from = max(0, $at - 30);
+    return 'differs at byte ' . $at . ': expected ' . json_encode(substr($expected, $from, 90), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)
+        . ', got ' . json_encode(substr($actual, $from, 90), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+}
+
+/** The rendered body of a public Stream Post or Page. */
+function corpus_public_body(string $html, string $class): ?string
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET);
+    libxml_clear_errors();
+    $nodes = (new DOMXPath($document))->query('//div[contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")]');
+    if ($nodes === false || $nodes->length === 0) {
+        return null;
+    }
+    $inner = '';
+    foreach ($nodes->item(0)->childNodes as $child) {
+        $inner .= $document->saveHTML($child);
+    }
+    return trim($inner);
+}
+
+$source = (string)getenv('BMS_EDITOR_CORPUS_TEST_SOURCE') ?: dirname(__DIR__);
+$keepReport = (string)getenv('BMS_EDITOR_CORPUS_REPORT') !== '';
+$report = $keepReport ? (string)getenv('BMS_EDITOR_CORPUS_REPORT') : sys_get_temp_dir() . '/bms-editor-corpus-' . bin2hex(random_bytes(4));
+
+bts_section('Editor Markdown corpus', static function () use ($source, $report): void {
+    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    fclose($pipes[0]);
+    stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+        return;
+    }
+
+    $runs = corpus_runs();
+    $body = corpus_body();
+    $forms = [
+        ['corpus-markdown', 'stream', 'markdown'],
+        ['corpus-save', 'stream', 'none'],
+        ['corpus-touch', 'stream', 'touch'],
+        ['corpus-edit', 'stream', 'edit'],
+        ['corpus-page-markdown', 'page', 'markdown'],
+        ['corpus-page-save', 'page', 'none'],
+        ['corpus-page-touch', 'page', 'touch'],
+        ['corpus-page-edit', 'page', 'edit'],
+    ];
+    $records = [['corpus-scratch', 'stream', corpus_stored(CORPUS_ALPHA)], ['corpus-page-scratch', 'page', corpus_stored(CORPUS_ALPHA)]];
+    foreach ($forms as [$slug, $type]) {
+        $records[] = [$slug, $type, corpus_stored($body)];
+    }
+
+    $site = bts_site_start(['source' => $source]);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, '', ?, '{}', ?, ?, ?, NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')");
+        foreach ($arguments['records'] as [$slug, $type, $body]) {
+            $insert->execute([$owner, ucwords(str_replace('-', ' ', $slug)), $slug, $type, $body, $type === 'page' ? 'Page' : 'Stream', $type === 'page' ? 'page' : 'stream',
+                'content/' . ($type === 'page' ? 'pages/published' : 'published') . '/' . $slug . '.md', hash('sha256', $body)]);
+        }
+        bts_out(['seeded' => count($arguments['records'])]);
+        PHP, ['records' => $records]);
+
+    $visitor = [];
+    $publicPath = static fn(string $slug, string $type): string => $type === 'page' ? '/pages/' . $slug . '/' : '/stream/' . $slug . '/';
+    $publicClass = static fn(string $type): string => $type === 'page' ? 'site-page-content' : 'stream-card-content';
+    $before = [];
+    foreach (['corpus-edit' => 'stream', 'corpus-page-edit' => 'page'] as $slug => $type) {
+        $response = bts_request($site, $publicPath($slug, $type), $visitor);
+        $before[$slug] = corpus_public_body((string)$response['body'], $publicClass($type));
+        bts_check($before[$slug] !== null && str_contains($before[$slug], 'Alpha paragraph.'), 'The public ' . ($type === 'page' ? 'Page' : 'Stream Post') . ' shows the corpus before the edit');
+    }
+
+    @mkdir($report, 0700, true);
+    file_put_contents($report . '/cases.json', json_encode(['runs' => $runs, 'forms' => $forms], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    $log = $report . '/browser.log';
+    $browser = proc_open(['node', __DIR__ . '/editor-markdown-corpus-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
+    fclose($pipes[0]);
+    $status = proc_close($browser);
+    $results = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    $editors = $results['editors'] ?? [];
+    $saved = $results['saved'] ?? [];
+    if (!bts_check($status === 0 && count($editors) === 2 && count($saved) === count($forms), 'Chrome ran the corpus in both editors and made every Admin form save (' . count($editors) . ' editors, ' . count($saved) . ' saves)')) {
+        fwrite(STDOUT, (string)@file_get_contents($log));
+    }
+
+    // The corpus, case by case, in each editor.
+    foreach (['stream' => 'Stream Post', 'page' => 'Page'] as $editor => $label) {
+        foreach ($runs as $run) {
+            $outcome = $editors[$editor][$run['id']] ?? [];
+            $problems = [];
+            foreach (['none' => 'no edit', 'touch' => 'a letter typed and deleted'] as $variant => $name) {
+                $actual = $outcome[$variant] ?? null;
+                if ($actual !== $run['markdown']) {
+                    $problems[] = $name . ': ' . corpus_show($actual, $run['markdown']);
+                }
+            }
+            foreach ($run['edits'] as $index => $edit) {
+                $expected = corpus_replace_first($run['markdown'], $edit['find'], $edit['replace']);
+                $actual = $outcome['edits'][$index] ?? null;
+                if ($actual !== $expected) {
+                    $problems[] = 'edit after ' . json_encode($edit['text'], JSON_UNESCAPED_UNICODE) . ': ' . corpus_show(is_string($actual) ? $actual : null, $expected);
+                }
+            }
+            bts_check($problems === [], $label . ' editor, ' . $run['id'] . ': no edit and a typed-and-deleted letter are byte-identical, and each of ' . count($run['edits']) . ' edits changes only its line' . ($problems === [] ? '' : ' (' . implode('; ', $problems) . ')'));
+        }
+    }
+
+    // The real Admin forms.
+    foreach ($forms as [$slug, $type, $variant]) {
+        $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, $type]);
+        $stored = $row === [] ? null : (string)$row['content_body'];
+        $updated = (string)($row['updated_at'] ?? '') !== '2026-01-05 09:00:00';
+        $expected = corpus_stored($variant === 'edit' ? corpus_replace_first($body, CORPUS_ALPHA, 'Alpha paragraph. Edited.') : $body);
+        // A published Page's main button reads Save; a published Stream Post's, Update Post.
+        $button = $type === 'page' ? 'The Page editor\'s Save' : 'Update Post';
+        $what = [
+            'markdown' => 'from Markdown mode with no edit',
+            'none' => 'from Visual mode with no edit',
+            'touch' => 'from Visual mode after a letter typed and deleted',
+            'edit' => 'from Visual mode after an edit to the first paragraph',
+        ][$variant];
+        bts_check($updated && $stored === $expected, $button . ' ' . $what . ' stores ' . ($variant === 'edit' ? 'the edit and nothing else' : 'the body byte-identical') . ' (' . ($updated ? corpus_show($stored, $expected) : 'not saved') . ')');
+    }
+
+    // The public pages after the Visual edit.
+    foreach (['corpus-edit' => 'stream', 'corpus-page-edit' => 'page'] as $slug => $type) {
+        $label = $type === 'page' ? 'Page' : 'Stream Post';
+        $after = corpus_public_body((string)bts_request($site, $publicPath($slug, $type), $visitor)['body'], $publicClass($type));
+        $expected = $before[$slug] === null ? null : corpus_replace_first($before[$slug], '<p>Alpha paragraph.</p>', '<p>Alpha paragraph. Edited.</p>');
+        bts_check($after !== null && $after === $expected, 'The public ' . $label . ' renders as before the Visual edit, apart from the edit (' . ($after === null || $expected === null ? 'missing' : corpus_show($after, $expected)) . ')');
+        foreach ([
+            'link title' => 'title="Docs title"',
+            'image title' => 'title="Diagram title"',
+            'video link' => '<video controls preload="metadata" src="/media/clip.mp4"></video>',
+            'code language' => '<code class="language-php">',
+            'ordered list from 3' => '<ol><li>Third step</li><li>Fourth step</li><li>Fifth step</li></ol>',
+            'nested list items' => '<li>Parent item</li><li>Nested child</li><li>Deep grandchild</li><li>Second nested child</li><li>Second parent</li><li>Tab-indented child</li>',
+            'table' => '<th>Name</th><th>Value</th>',
+            'imported figure image' => 'alt="Figure alt"',
+        ] as $name => $needle) {
+            bts_check($after !== null && str_contains($after, $needle), 'The public ' . $label . ' keeps the ' . $name . ' after the Visual edit');
+        }
+    }
+
+    $revisions = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . "revisions` WHERE slug = 'corpus-edit'")->fetchColumn();
+    bts_check($revisions === 1, 'The Visual-edit save records the previous version as a revision (' . $revisions . ')');
+});
+
+if (!$keepReport) {
+    bts_remove_tree($report);
+}
+bts_finish('Editor Markdown corpus test');

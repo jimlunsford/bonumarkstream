@@ -1,0 +1,170 @@
+<?php
+/**
+ * Editor browser copies test (Work 59A, INV3).
+ *
+ * When autosave fails, the editor keeps a full copy of the post in the
+ * browser's localStorage, under a bonumark-autosave: key. The copy must stay
+ * until the server has saved the post, and then go. Signing out deletes
+ * every copy. Nothing else in the browser's storage is touched.
+ *
+ * In Chrome, against a disposable install, with every autosave request
+ * refused:
+ *
+ * - a Stream Post is edited until autosave fails and a copy is kept;
+ * - a save the server refuses (a slug another post uses) keeps the copy;
+ * - Update Post saves it, and the next Admin page deletes that copy alone:
+ *   another post's copy stays;
+ * - the same for a Page and the Page editor's Save;
+ * - signing out from the Admin sidebar, from the Logout page, and from the
+ *   public account page: offline, or refused by the server, keeps every
+ *   copy; a successful sign-out deletes every copy on the page it lands on,
+ *   which sets no cookie;
+ * - a link that carries a sign-out code deletes nothing.
+ *
+ * Throughout, the Screen Controls and sidebar card preferences, the editor's
+ * remembered mode, a key of another application, a sessionStorage key, and
+ * the public site's service worker registration stay as they were.
+ *
+ * BMS_EDITOR_COPIES_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit. Requires Chrome and the
+ * playwright-core module (NODE_PATH), and BMS_DB_* with BMS_DB_DANGER_RESET=1.
+ * BMS_EDITOR_COPIES_REPORT optionally names a directory to keep the browser
+ * log and results in.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_EDITOR_COPIES_TEST_SOURCE') ?: dirname(__DIR__);
+$keepReport = (string)getenv('BMS_EDITOR_COPIES_REPORT') !== '';
+$report = $keepReport ? (string)getenv('BMS_EDITOR_COPIES_REPORT') : sys_get_temp_dir() . '/bms-editor-copies-' . bin2hex(random_bytes(4));
+
+/** The copies (bonumark-autosave: keys) in a localStorage snapshot. */
+function copies_in(array $storage): array
+{
+    $keys = array_values(array_filter(array_keys($storage), static fn(string $key): bool => str_starts_with($key, 'bonumark-autosave:')));
+    sort($keys);
+    return $keys;
+}
+
+function copies_show(array $keys): string
+{
+    return $keys === [] ? 'none' : implode(', ', $keys);
+}
+
+bts_section('Editor browser copies', static function () use ($source, $report): void {
+    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    fclose($pipes[0]);
+    stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+        return;
+    }
+
+    // The installable-app setting is on, so the public site registers its
+    // service worker, and the test can show that nothing here removes it.
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1']]);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, '', ?, '{}', ?, ?, ?, NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')");
+        foreach ([['copy-post', 'stream'], ['copy-other-post', 'stream'], ['copy-page', 'page']] as [$slug, $type]) {
+            $body = "\nFirst paragraph.\n";
+            $insert->execute([$owner, ucwords(str_replace('-', ' ', $slug)), $slug, $type, $body, $type === 'page' ? 'Page' : 'Stream', $type === 'page' ? 'page' : 'stream',
+                'content/' . ($type === 'page' ? 'pages/published' : 'published') . '/' . $slug . '.md', hash('sha256', $body)]);
+        }
+        bts_out(['seeded' => 3]);
+        PHP);
+
+    @mkdir($report, 0700, true);
+    $log = $report . '/browser.log';
+    $browser = proc_open(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
+    fclose($pipes[0]);
+    $status = proc_close($browser);
+    $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    $points = $result['points'] ?? [];
+    $signOutWays = ['sidebar' => 'the Admin sidebar', 'logout-page' => 'the Logout page', 'account' => 'the public account page'];
+    $expectedPoints = ['post-copy', 'post-refused', 'post-saved', 'page-copy', 'page-saved'];
+    foreach (array_keys($signOutWays) as $way) {
+        array_push($expectedPoints, $way . '-offline', $way . '-refused', $way . '-signed-out');
+    }
+    $expectedPoints[] = 'forged-link';
+    if (!bts_check($status === 0 && array_keys($points) === $expectedPoints, 'Chrome completed every step (' . implode(', ', array_keys($points)) . ')')) {
+        fwrite(STDOUT, (string)@file_get_contents($log));
+    }
+
+    $postKey = (string)($result['postKey'] ?? '');
+    $pageKey = (string)($result['pageKey'] ?? '');
+    $otherPostKey = (string)($result['otherPostKey'] ?? '');
+    $otherPageKey = (string)($result['otherPageKey'] ?? '');
+    $preserved = is_array($result['preserved'] ?? null) ? $result['preserved'] : [];
+    $copies = static fn(string $point): array => copies_in(is_array($points[$point]['local'] ?? null) ? $points[$point]['local'] : []);
+    $has = static fn(string $point, string $key): bool => $key !== '' && in_array($key, $copies($point), true);
+
+    bts_check(($result['workers'] ?? 0) >= 1, 'The public site\'s service worker is registered before the editors are used (' . (int)($result['workers'] ?? 0) . ' registration(s))');
+    bts_check($has('post-copy', $postKey),'A failed autosave keeps a browser copy of the Stream Post (' . copies_show($copies('post-copy')) . ')');
+    $refusal = (string)($points['post-refused']['notice'] ?? '');
+    bts_check(str_contains($refusal, 'already uses this slug'), 'The server refuses a save that takes another Stream Post\'s slug');
+    bts_check($has('post-refused', $postKey), 'A save the server refuses keeps the copy (' . copies_show($copies('post-refused')) . ')');
+    bts_check(!$has('post-saved', $postKey), 'Once Update Post saves the post, its copy is deleted (' . copies_show($copies('post-saved')) . ')');
+    bts_check($has('post-saved', $otherPostKey), 'Saving one Stream Post keeps the copy of another (' . copies_show($copies('post-saved')) . ')');
+    bts_check($has('page-copy', $pageKey), 'A failed autosave keeps a browser copy of the Page (' . copies_show($copies('page-copy')) . ')');
+    bts_check(!$has('page-saved', $pageKey), 'Once the Page editor\'s Save saves the Page, its copy is deleted (' . copies_show($copies('page-saved')) . ')');
+    bts_check($has('page-saved', $otherPageKey), 'Saving one Page keeps the copy of another (' . copies_show($copies('page-saved')) . ')');
+    foreach ($signOutWays as $way => $where) {
+        $kept = static function (string $point) use ($points, $copies): bool {
+            $before = $points[$point]['copiesBefore'] ?? [];
+            return is_array($before) && count($before) >= 2 && $copies($point) === $before;
+        };
+        bts_check($kept($way . '-offline') && ($points[$way . '-offline']['signedIn'] ?? false) === true, 'A sign-out from ' . $where . ' that never reaches the server (offline) keeps every editor copy and the owner signed in (' . copies_show($copies($way . '-offline')) . ')');
+        bts_check(($points[$way . '-refused']['status'] ?? 0) === 403 && ($points[$way . '-refused']['signedIn'] ?? false) === true, 'The server refuses a sign-out from ' . $where . ' with a wrong request token (' . ($points[$way . '-refused']['status'] ?? '?') . ')');
+        bts_check($kept($way . '-refused'), 'A refused sign-out from ' . $where . ' keeps every editor copy (' . copies_show($copies($way . '-refused')) . ')');
+        $before = $points[$way . '-signed-out']['copiesBefore'] ?? [];
+        bts_check(is_array($before) && count($before) >= 2 && $copies($way . '-signed-out') === [], 'Signing out from ' . $where . ' deletes every editor copy on the page it lands on (' . (is_array($before) ? count($before) : 0) . ' before, ' . copies_show($copies($way . '-signed-out')) . ' after)');
+        bts_check(($points[$way . '-signed-out']['signedOut'] ?? false) === true, 'Signing out from ' . $where . ' signs the owner out');
+        $landedAt = (string)($points[$way . '-signed-out']['url'] ?? '');
+        bts_check($landedAt !== '' && !str_contains($landedAt, '#') && ($points[$way . '-signed-out']['landingCookies'] ?? null) === '', 'The page a sign-out from ' . $where . ' lands on sets no cookie and keeps no code in its address (' . $landedAt . ')');
+    }
+    $forgedBefore = $points['forged-link']['copiesBefore'] ?? [];
+    bts_check(is_array($forgedBefore) && count($forgedBefore) >= 2 && $copies('forged-link') === $forgedBefore && ($points['forged-link']['signedIn'] ?? false) === true, 'A link that carries a sign-out code deletes no editor copy (' . copies_show($copies('forged-link')) . ')');
+
+    foreach ($expectedPoints as $point) {
+        $local = is_array($points[$point]['local'] ?? null) ? $points[$point]['local'] : [];
+        $session = is_array($points[$point]['session'] ?? null) ? $points[$point]['session'] : [];
+        $changed = [];
+        foreach ($preserved['local'] ?? [] as $key => $value) {
+            if (($local[$key] ?? null) !== $value) {
+                $changed[] = $key;
+            }
+        }
+        foreach ($preserved['session'] ?? [] as $key => $value) {
+            if (($session[$key] ?? null) !== $value) {
+                $changed[] = 'sessionStorage ' . $key;
+            }
+        }
+        if (!array_key_exists('bonumark-editor-state:global', $local)) {
+            $changed[] = 'bonumark-editor-state:global (the remembered editor mode) is gone';
+        }
+        if (($points[$point]['workers'] ?? -1) !== ($result['workers'] ?? -2)) {
+            $changed[] = 'service worker registrations ' . ($result['workers'] ?? '?') . ' -> ' . ($points[$point]['workers'] ?? '?');
+        }
+        bts_check($preserved !== [] && $changed === [], 'At ' . $point . ', other browser storage is untouched: Screen Controls, sidebar cards, the remembered mode, another application\'s key, sessionStorage, ' . ($result['workers'] ?? 0) . ' service worker registration(s)' . ($changed === [] ? '' : ' (changed: ' . implode(', ', $changed) . ')'));
+    }
+
+    foreach ([['copy-post', 'stream', 'Stream Post'], ['copy-page', 'page', 'Page']] as [$slug, $type, $label]) {
+        $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, $type]);
+        bts_check(str_contains((string)($row['content_body'] ?? ''), 'Saved for real.'), 'The ' . $label . ' save reached the database');
+    }
+});
+
+if (!$keepReport) {
+    bts_remove_tree($report);
+}
+bts_finish('Editor browser copies test');

@@ -260,7 +260,7 @@ function bms_finish_backup_folders(string $site): array
 {
     $upgrades = $site . '/_bonumark_stream/backups/upgrades';
     clearstatcache();
-    $folders = array_values(array_filter(scandir($upgrades) ?: [], static fn(string $name): bool => preg_match('/^\d{8}-\d{6}(?:-finish-[0-9a-f]{6})?$/', $name) === 1 && is_dir($upgrades . '/' . $name) && !is_link($upgrades . '/' . $name)));
+    $folders = array_values(array_filter(scandir($upgrades) ?: [], static fn(string $name): bool => preg_match('/^\d{8}-\d{6}(?:-\d{6}(?:-finish)?|-finish-[0-9a-f]{6})?$/', $name) === 1 && is_dir($upgrades . '/' . $name) && !is_link($upgrades . '/' . $name)));
     sort($folders);
     return $folders;
 }
@@ -433,7 +433,7 @@ PHP);
     file_put_contents($site . '/media/.htaccess', $rules . "# Owner change\n");
     $manual = bms_finish_cli([$site . '/scripts/run-migrations.php', '--run'], $site);
     clearstatcache();
-    $saved = glob($site . '/_bonumark_stream/backups/upgrades/*-finish-*/media/.htaccess') ?: [];
+    $saved = glob($site . '/_bonumark_stream/backups/upgrades/*-finish*/media/.htaccess') ?: [];
     bms_finish_expect($manual['code'] === 0 && str_contains($manual['output'], 'media/.htaccess: repaired') && (string)file_get_contents($site . '/media/.htaccess') === $rules && count($saved) === 1 && str_ends_with((string)file_get_contents($saved[0]), "# Owner change\n"), 'run-migrations.php --run repairs a changed media/.htaccess and keeps the changed copy in a backup');
     $check = bms_finish_cli([$site . '/scripts/run-migrations.php', '--check'], $site);
     bms_finish_expect($check['code'] === 0 && !str_contains($check['output'], 'media/.htaccess'), 'run-migrations.php --check changes and reports no site files');

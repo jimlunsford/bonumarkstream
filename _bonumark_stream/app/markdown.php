@@ -133,7 +133,13 @@ function bms_media_label_text(string $label, string $fallback = 'Media'): string
 }
 
 
-function bms_autolink_plain_urls(string $html): string
+/**
+ * Links bare http and https URLs in HTML text, outside existing anchors.
+ * With $placeholders, each link is stored there under a placeholder key and
+ * the key is returned in its place, so later inline passes such as emphasis
+ * never reach the address or the link text.
+ */
+function bms_autolink_plain_urls(string $html, ?array &$placeholders = null, string $nonce = ''): string
 {
     $parts = preg_split('/(<[^>]+>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
     if (!is_array($parts)) {
@@ -162,7 +168,7 @@ function bms_autolink_plain_urls(string $html): string
         // An autolink never extends into an inline Markdown placeholder. The
         // placeholder marker is excluded from the URL so a placeholder key can
         // never become part of an href.
-        $parts[$index] = preg_replace_callback('~\bhttps?://[^\s<\x{1A}]+~iu', static function (array $m): string {
+        $parts[$index] = preg_replace_callback('~\bhttps?://[^\s<\x{1A}]+~iu', static function (array $m) use (&$placeholders, $nonce): string {
             $urlText = (string)$m[0];
             $trailing = '';
 
@@ -180,7 +186,13 @@ function bms_autolink_plain_urls(string $html): string
                 return $urlText . $trailing;
             }
 
-            return '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . $urlText . '</a>' . $trailing;
+            $link = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . $urlText . '</a>';
+            if ($placeholders === null) {
+                return $link . $trailing;
+            }
+            $key = bms_markdown_placeholder_key($nonce !== '' ? $nonce : bms_markdown_placeholder_nonce(), count($placeholders));
+            $placeholders[$key] = $link;
+            return $key . $trailing;
         }, $part) ?? $part;
     }
 
@@ -397,7 +409,10 @@ function bms_inline_markdown(string $text): string
         return $key;
     }, $text) ?? $text;
 
-    $text = preg_replace_callback('/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', function ($m) {
+    // Links and media links are stored as placeholders too, so emphasis never
+    // reaches an address or a title. Emphasis applies to the label alone,
+    // before the code spans and images inside it are filled in.
+    $text = preg_replace_callback('/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', function ($m) use (&$placeholders, $nonce) {
         // Placeholders are never accepted inside a link URL or title. The
         // label may hold one, because it is element content, not an attribute.
         if (bms_markdown_contains_placeholder((string)$m[2]) || bms_markdown_contains_placeholder((string)($m[3] ?? ''))) {
@@ -407,26 +422,35 @@ function bms_inline_markdown(string $text): string
         $href = bms_clean_url(htmlspecialchars_decode($m[2], ENT_QUOTES));
         $type = bms_media_type_from_url($href);
         if ($type === 'audio') {
-            return '<audio controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></audio>';
+            $html = '<audio controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></audio>';
+        } elseif ($type === 'video') {
+            $html = '<video controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></video>';
+        } else {
+            $title = isset($m[3]) ? ' title="' . htmlspecialchars($m[3], ENT_QUOTES, 'UTF-8') . '"' : '';
+            $html = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $title . '>' . strtr(bms_markdown_emphasis($label), $placeholders) . '</a>';
         }
-        if ($type === 'video') {
-            return '<video controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></video>';
-        }
-        $title = isset($m[3]) ? ' title="' . htmlspecialchars($m[3], ENT_QUOTES, 'UTF-8') . '"' : '';
-        return '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $title . '>' . $label . '</a>';
+        $key = bms_markdown_placeholder_key($nonce, count($placeholders));
+        $placeholders[$key] = $html;
+        return $key;
     }, $text) ?? $text;
 
-    $text = bms_autolink_plain_urls($text);
+    $text = bms_autolink_plain_urls($text, $placeholders, $nonce);
 
-    $text = preg_replace('/\*\*([^*]+)\*\*/', '<strong>$1</strong>', $text) ?? $text;
-    $text = preg_replace('/__([^_]+)__/', '<strong>$1</strong>', $text) ?? $text;
-    $text = preg_replace('/(?<!\*)\*([^*]+)\*(?!\*)/', '<em>$1</em>', $text) ?? $text;
-    $text = preg_replace('/(?<!_)_([^_]+)_(?!_)/', '<em>$1</em>', $text) ?? $text;
+    $text = bms_markdown_emphasis($text);
 
     // One pass: a substituted value is never searched for further keys.
     $text = strtr($text, $placeholders);
 
     return str_replace($marker, '', $text);
+}
+
+/** Bold and italic, in both spellings, over escaped inline text. */
+function bms_markdown_emphasis(string $text): string
+{
+    $text = preg_replace('/\*\*([^*]+)\*\*/', '<strong>$1</strong>', $text) ?? $text;
+    $text = preg_replace('/__([^_]+)__/', '<strong>$1</strong>', $text) ?? $text;
+    $text = preg_replace('/(?<!\*)\*([^*]+)\*(?!\*)/', '<em>$1</em>', $text) ?? $text;
+    return preg_replace('/(?<!_)_([^_]+)_(?!_)/', '<em>$1</em>', $text) ?? $text;
 }
 
 function bms_clean_url(string $url): string

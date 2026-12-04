@@ -745,6 +745,31 @@ body.bonumark-admin .visual-preview code {
   color: var(--admin-text);
 }
 
+/* An imported HTML image block: shown in the Visual pane, kept as written,
+   and edited in Markdown mode. */
+body.bonumark-admin .visual-editor .editor-protected-block {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.75rem 0.75rem;
+  border: 1px dashed var(--admin-border-strong);
+  border-radius: var(--admin-radius-sm);
+  background: var(--admin-surface);
+  cursor: default;
+}
+
+body.bonumark-admin .visual-editor .editor-protected-label {
+  display: block;
+  margin: 0 0 0.5rem;
+  color: var(--admin-muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  user-select: none;
+}
+
+body.bonumark-admin .visual-editor .editor-protected-block img {
+  max-width: 100%;
+  height: auto;
+}
+
 body.bonumark-admin textarea#body_markdown,
 body.bonumark-admin .editor-form textarea#body_markdown {
   background: var(--admin-bg);

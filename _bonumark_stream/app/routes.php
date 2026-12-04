@@ -235,7 +235,7 @@ function bms_handle_account_route(): void
             }
             if ($action === 'logout') {
                 bms_logout();
-                bms_redirect(bms_url_path('account.php'));
+                bms_redirect(bms_url_path('account.php') . bms_signed_out_fragment());
             }
         } catch (Throwable $e) {
             $notice = bms_public_safe_exception_notice($e);
@@ -262,6 +262,7 @@ function bms_handle_account_route(): void
         'site_name' => (string)bms_setting_or_config('site_name', 'Bonumark Stream'),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
+        'sign_out_script_url' => bms_asset_url('assets/sign-out.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
         'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
         'theme_script_tags' => bms_public_theme_script_tags(),

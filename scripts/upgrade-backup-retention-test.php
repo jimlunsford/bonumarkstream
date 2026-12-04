@@ -13,6 +13,14 @@
  * backup is never followed, and nothing is removed while the recovery
  * marker cannot be read.
  *
+ * Each backup gets a folder of its own (Work 59A, L40). A release package
+ * of the tree, numbered 99.0.0, is installed with the site's own upgrader
+ * while a backup made earlier in the same second already holds the folder
+ * named for that second: the upgrade's backup lands in a new folder, the
+ * earlier one is unchanged, and finishing keeps the newest three, both of
+ * that second among them. The backup just made is kept even when three
+ * newer ones exist.
+ *
  * BMS_BACKUP_RETENTION_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit. Requires
  * BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -30,6 +38,7 @@ bts_require_database();
 
 $source = (string)getenv('BMS_BACKUP_RETENTION_TEST_SOURCE') ?: dirname(__DIR__);
 $outside = sys_get_temp_dir() . '/bms-retention-outside-' . bin2hex(random_bytes(4));
+$work = sys_get_temp_dir() . '/bms-retention-package-' . bin2hex(random_bytes(4));
 
 /** Create a backup folder with a file and a nested folder, as an upgrade leaves one. */
 function br_backup(string $upgrades, string $name): void
@@ -45,6 +54,56 @@ function br_entries(string $upgrades): array
     $entries = array_values(array_diff(scandir($upgrades) ?: [], ['.', '..']));
     sort($entries);
     return $entries;
+}
+
+/** The folders in the backups folder the upgrader names, sorted. */
+function br_named(string $upgrades): array
+{
+    return array_values(array_filter(br_entries($upgrades), static fn(string $entry): bool => preg_match('/^\d{8}-\d{6}(?:-\d{6}(?:-finish)?|-finish-[0-9a-f]{6})?$/', $entry) === 1 && is_dir($upgrades . '/' . $entry) && !is_link($upgrades . '/' . $entry)));
+}
+
+/**
+ * Build a release package of the tree, numbered $version, as git archive
+ * would, with a manifest of every packaged file. Returns the ZIP's path.
+ */
+function br_package(string $source, string $work, string $version): string
+{
+    $root = $work . '/bonumark-stream-v' . $version;
+    mkdir($root, 0700, true);
+    bts_copy_tree($source, $root);
+    foreach (['.github', 'docs/development'] as $repositoryOnly) {
+        bts_remove_tree($root . '/' . $repositoryOnly);
+    }
+    @unlink($root . '/CLAUDE.md');
+    @unlink($root . '/.gitattributes');
+    @mkdir($root . '/media', 0700);
+    foreach (['media/.htaccess', 'media/.gitkeep'] as $packaged) {
+        if (is_file($source . '/' . $packaged)) {
+            copy($source . '/' . $packaged, $root . '/' . $packaged);
+        }
+    }
+    file_put_contents($root . '/VERSION', $version . "\n");
+    file_put_contents($root . '/_bonumark_stream/VERSION', $version . "\n");
+    $package = json_decode((string)file_get_contents($root . '/_bonumark_stream/PACKAGE.json'), true);
+    $package['version'] = $version;
+    file_put_contents($root . '/_bonumark_stream/PACKAGE.json', (string)json_encode($package, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    @unlink($root . '/_bonumark_stream/RELEASE-MANIFEST.json');
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $files[] = ['path' => str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1)), 'sha256' => hash_file('sha256', $file->getPathname())];
+    }
+    usort($files, static fn(array $a, array $b): int => strcmp($a['path'], $b['path']));
+    file_put_contents($root . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => $version, 'generated_at' => gmdate('c'), 'files' => $files], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    $zipPath = $work . '/bonumark-stream-v' . $version . '.zip';
+    $zip = new ZipArchive();
+    if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        throw new RuntimeException('Could not build the release package.');
+    }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $zip->addFile($file->getPathname(), 'bonumark-stream-v' . $version . '/' . str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1)));
+    }
+    $zip->close();
+    return $zipPath;
 }
 
 /** Finish an upgrade in the site's own code, as the upgraded code does, and return the result and notices. */
@@ -111,7 +170,7 @@ try {
     bts_section('Without a recovery, the three newest backups are all that stay', static function () use ($site, $upgrades): void {
         $finished = br_finish($site, $upgrades . '/20010701-000000');
         clearstatcache();
-        $named = array_values(array_filter(br_entries($upgrades), static fn(string $entry): bool => preg_match('/^\d{8}-\d{6}(?:-finish-[0-9a-f]{6})?$/', $entry) === 1 && is_dir($upgrades . '/' . $entry) && !is_link($upgrades . '/' . $entry)));
+        $named = br_named($upgrades);
         bts_check($named === ['20010501-000000', '20010601-000000', '20010701-000000'], 'Three backup folders remain, the newest three');
         bts_check((array)($finished['result']['backups']['failed'] ?? ['missing']) === [], 'No removal failed');
     });
@@ -121,9 +180,64 @@ try {
         $notices = implode("\n", array_map(static fn(array $notice): string => (string)($notice['message'] ?? ''), (array)($finished['notices'] ?? [])));
         bts_check((array)($finished['result']['backups']['removed'] ?? ['missing']) === [] && !str_contains($notices, 'upgrade backup'), 'No backup notice when every backup is kept');
     });
+
+    bts_section('Two backups in the same second get a folder each', static function () use ($site, $upgrades, $source, $work): void {
+        if (!bts_check(class_exists('ZipArchive'), 'The ZipArchive extension is available to build a release package')) {
+            return;
+        }
+        $zip = br_package($source, $work, '99.0.0');
+        // A backup made earlier in each second the upgrade may make its own
+        // in already holds the folder named for that second.
+        $install = (array)bts_run($site, <<<'PHP'
+            require_once bms_root_path('app/upgrader.php');
+            $upgrades = bms_root_path('backups/upgrades');
+            $earlier = [];
+            for ($second = time(), $last = $second + 120; $second <= $last; $second++) {
+                $name = date('Ymd-His', $second);
+                mkdir($upgrades . '/' . $name, 0755, true);
+                file_put_contents($upgrades . '/' . $name . '/UPGRADE.txt', "A backup made earlier in this second\n");
+                $earlier[] = $name;
+            }
+            $result = bms_upgrade_install((string)$arguments['zip']);
+            bts_out(['earlier' => $earlier, 'backup' => (string)($result['backup'] ?? ''), 'to' => (string)($result['to'] ?? '')]);
+            PHP, ['zip' => $zip]);
+        $earlier = (array)($install['earlier'] ?? []);
+        $backup = basename((string)($install['backup'] ?? ''));
+        $second = substr($backup, 0, 15);
+        bts_check(($install['to'] ?? '') === '99.0.0', 'The site\'s upgrader installs the package');
+        bts_check($backup !== '' && in_array($second, $earlier, true) && !in_array($backup, $earlier, true) && is_dir($upgrades . '/' . $backup), 'The upgrade\'s backup lands in a folder of its own, though a backup made earlier in the same second holds ' . $second . ' (' . $backup . ')');
+        bts_check(str_contains((string)@file_get_contents($upgrades . '/' . $backup . '/UPGRADE.txt'), "To: 99.0.0\n"), 'The upgrade\'s backup folder holds its own record');
+        bts_check(in_array($second, $earlier, true) && br_entries($upgrades . '/' . $second) === ['UPGRADE.txt'] && (string)@file_get_contents($upgrades . '/' . $second . '/UPGRADE.txt') === "A backup made earlier in this second\n", 'The backup made earlier in the same second is unchanged');
+        bts_check(strcmp($backup, $second) > 0, 'The new folder\'s name sorts after the earlier backup of the same second');
+
+        // Only the backup of that second stays; the folders made for later
+        // seconds go.
+        foreach ($earlier as $name) {
+            if ($name !== $second && $name !== $backup) {
+                bts_remove_tree($upgrades . '/' . $name);
+            }
+        }
+        $before = br_named($upgrades);
+        $finished = br_finish($site, $upgrades . '/' . $backup);
+        clearstatcache();
+        $newest = array_slice($before, -3);
+        bts_check(count($before) === 5 && in_array($second, $newest, true) && in_array($backup, $newest, true) && br_named($upgrades) === $newest, 'Finishing keeps the newest three, both backups of that second among them (' . implode(', ', br_named($upgrades)) . ')');
+        bts_check((array)($finished['result']['backups']['removed'] ?? []) === array_slice($before, 0, 2), 'Finishing removes only the older backups (' . implode(', ', (array)($finished['result']['backups']['removed'] ?? [])) . ')');
+
+        // Three backups newer than the one just made.
+        foreach (['20990101-000000-000001', '20990101-000000-000002', '20990101-000000-000002-finish'] as $name) {
+            br_backup($upgrades, $name);
+        }
+        $finished = br_finish($site, $upgrades . '/' . $backup);
+        clearstatcache();
+        $expected = [$backup, '20990101-000000-000001', '20990101-000000-000002', '20990101-000000-000002-finish'];
+        sort($expected);
+        bts_check(br_named($upgrades) === $expected && is_file($upgrades . '/' . $backup . '/UPGRADE.txt'), 'The backup just made is kept, though three newer backups exist (' . implode(', ', br_named($upgrades)) . ')');
+    });
 } finally {
     @unlink($outside . '/keep-me.txt');
     @rmdir($outside);
+    bts_remove_tree($work);
 }
 
 bts_finish('Upgrade backup retention test');

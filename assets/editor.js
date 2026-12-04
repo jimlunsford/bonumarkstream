@@ -10,37 +10,6 @@
       .replace(/'/g, '&#039;');
   }
 
-  function inlineMarkdownToHtml(text) {
-    let value = escapeHtml(text);
-    const code = [];
-    value = value.replace(/`([^`]+)`/g, function (_, inner) {
-      const key = '%%CODE' + code.length + '%%';
-      code.push('<code>' + escapeHtml(inner) + '</code>');
-      return key;
-    });
-    value = value.replace(/!\[([^\]]*)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/g, function (_, alt, src, title) {
-      const safeSrc = cleanUrl(src);
-      const titleAttr = title ? ' title="' + escapeHtml(title) + '"' : '';
-      return '<img src="' + escapeHtml(safeSrc) + '" alt="' + escapeHtml(alt) + '"' + titleAttr + '>';
-    });
-    value = value.replace(/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/g, function (_, label, href, title) {
-      const safeHref = cleanUrl(href);
-      const type = mediaTypeFromMimeOrUrl('', safeHref);
-      const titleAttr = title ? ' title="' + escapeHtml(title) + '"' : '';
-      if (type === 'audio') { return '<audio controls preload="metadata" src="' + escapeHtml(safeHref) + '" data-media-label="' + escapeHtml(label) + '"></audio>'; }
-      if (type === 'video') { return '<video controls preload="metadata" src="' + escapeHtml(safeHref) + '" data-media-label="' + escapeHtml(label) + '"></video>'; }
-      return '<a href="' + escapeHtml(safeHref) + '"' + titleAttr + '>' + label + '</a>';
-    });
-    value = value.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    value = value.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-    value = value.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
-    value = value.replace(/(^|[^_])_([^_]+)_(?!_)/g, '$1<em>$2</em>');
-    code.forEach(function (html, index) {
-      value = value.replace('%%CODE' + index + '%%', html);
-    });
-    return value;
-  }
-
   function cleanUrl(url) {
     const value = String(url || '').trim();
     if (/^(https?:\/\/|\/|\.\/|\.\.\/|#)/i.test(value)) {
@@ -186,159 +155,1165 @@
     return '<figure>' + html + '<figcaption>' + escapeHtml(caption) + '</figcaption></figure>';
   }
 
-  function isTableStart(lines, i) {
-    return lines[i + 1] && lines[i].indexOf('|') !== -1 && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1]);
+  // The Markdown round trip.
+  //
+  // The Markdown field is the post body. The Visual pane shows it the way
+  // bms_markdown_to_html() in _bonumark_stream/app/markdown.php renders it,
+  // one element for each block of the body, and the grammar below follows
+  // that function line for line. Each element keeps track of the Markdown
+  // it came from, so writing the pane back changes only what was edited:
+  //
+  // - a block the owner did not edit keeps its Markdown byte for byte, and
+  //   so does the space between two such blocks;
+  // - in an edited list, table, or quote, each item, row, or inner block
+  //   that was not edited keeps its Markdown;
+  // - what was edited is written from the pane, and each link, image, media
+  //   link, bare link, code span, and bold or italic text in it that was not
+  //   itself edited keeps the Markdown it was written with: its target, its
+  //   title, and its markers. A list item keeps its marker, number, and
+  //   indentation, a heading its marker, and a code block its fences and
+  //   language.
+  //
+  // Imported HTML images (figure, picture, noscript, and wp:image comments)
+  // are rewritten by the renderer before it reads the blocks. A block that
+  // holds one is shown in the pane, cannot be edited there, and is kept as
+  // written.
+
+  const MD_SPACE = '[ \\t\\n\\x0B\\f\\r]';
+  const MD_FENCE_OPEN = new RegExp('^```([A-Za-z0-9_-]+)?' + MD_SPACE + '*$');
+  const MD_FENCE_CLOSE = new RegExp('^```' + MD_SPACE + '*$');
+  const MD_HEADING = new RegExp('^(#{1,6})' + MD_SPACE + '+([^\\n]+)$');
+  const MD_HEADING_START = new RegExp('^#{1,6}' + MD_SPACE);
+  const MD_RULE = new RegExp('^' + MD_SPACE + '*[-*_]{3,}' + MD_SPACE + '*$');
+  const MD_QUOTE = new RegExp('^>' + MD_SPACE + '?([^\\n]*)$');
+  const MD_UL_ITEM = new RegExp('^(' + MD_SPACE + '*[-*+]' + MD_SPACE + '+)([^\\n]+)$');
+  const MD_UL_START = new RegExp('^' + MD_SPACE + '*[-*+]' + MD_SPACE);
+  const MD_OL_ITEM = new RegExp('^(' + MD_SPACE + '*\\d+\\.' + MD_SPACE + '+)([^\\n]+)$');
+  const MD_OL_START = new RegExp('^' + MD_SPACE + '*\\d+\\.' + MD_SPACE);
+  const MD_TABLE_DIVIDER = new RegExp('^' + MD_SPACE + '*\\|?' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*(\\|' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*)+\\|?' + MD_SPACE + '*$');
+  const MD_BLOCK_TAGS = ['address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul'];
+  const MD_TOKEN = /[\uE000-\uF8FF]/;
+  const MD_TOKEN_LIMIT = 0x18FF;
+
+  // PHP's trim() and rtrim(), which leave other whitespace in place.
+  function mdTrim(value) {
+    return String(value).replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '');
   }
 
-  function splitTableRow(line) {
-    return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (part) {
-      return part.trim();
+  function mdRtrim(value) {
+    return String(value).replace(/[ \t\n\r\0\x0B]+$/, '');
+  }
+
+  function mdAttr(name, value) {
+    return ' ' + name + '="' + escapeHtml(value) + '"';
+  }
+
+  // bms_markdown_normalize_public_spacing()
+  function mdNormalizeSpacing(text) {
+    return String(text).replace(/\u00A0|&nbsp;|&#160;|&#xA0;|&#xa0;/g, ' ');
+  }
+
+  function mdImportedHtmlPatterns() {
+    return [
+      /<!--[ \t\n\x0B\f\r]*\/?wp:image[^>]*-->/gi,
+      /<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi,
+      /<picture\b[^>]*>[\s\S]*?<\/picture>/gi,
+      /<figure\b[^>]*>[\s\S]*?<\/figure>/gi
+    ];
+  }
+
+  // bms_markdown_normalize_imported_html_images()
+  function mdNormalizeImportedImages(text) {
+    return String(text)
+      .replace(/<!--[ \t\n\x0B\f\r]*\/?wp:image[^>]*-->/gi, '')
+      .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, '')
+      .replace(/<picture\b[^>]*>([\s\S]*?)<\/picture>/gi, function (_, inner) {
+        const image = inner.match(/<img\b[^>]*>/i);
+        return image ? '\n\n' + image[0] + '\n\n' : '';
+      })
+      .replace(/<figure\b[^>]*>([\s\S]*?)<\/figure>/gi, function (_, inner) {
+        const images = inner.match(/<img\b[^>]*>/gi);
+        return images ? '\n\n' + images.join('\n\n') + '\n\n' : inner;
+      });
+  }
+
+  // bms_is_table_start()
+  function mdIsTableStart(lines, i) {
+    return i + 1 < lines.length && lines[i].indexOf('|') !== -1 && MD_TABLE_DIVIDER.test(lines[i + 1]);
+  }
+
+  // bms_split_table_row()
+  function mdSplitRow(line) {
+    return mdTrim(line).replace(/^\|+|\|+$/g, '').split('|').map(mdTrim);
+  }
+
+  function mdBreaksParagraph(lines, i, next) {
+    return MD_HEADING_START.test(next) || mdTrim(next).indexOf('```') === 0 || next.charAt(0) === '>' ||
+      MD_UL_START.test(next) || MD_OL_START.test(next) || mdIsTableStart(lines, i);
+  }
+
+  // The blocks of bms_markdown_to_html(), as line ranges: start is the first
+  // line of a block, end the line after its last.
+  function mdParseBlocks(lines) {
+    const blocks = [];
+    const count = lines.length;
+    let i = 0;
+    while (i < count) {
+      const line = mdRtrim(lines[i]);
+      if (mdTrim(line) === '') {
+        i += 1;
+        continue;
+      }
+      const start = i;
+      const fence = mdTrim(line).match(MD_FENCE_OPEN);
+      if (fence) {
+        i += 1;
+        while (i < count && !MD_FENCE_CLOSE.test(mdTrim(lines[i]))) {
+          i += 1;
+        }
+        const closed = i < count;
+        if (closed) { i += 1; }
+        blocks.push({ kind: 'code', start: start, end: i, closed: closed, language: fence[1] || '' });
+        continue;
+      }
+      if (MD_HEADING.test(line)) {
+        blocks.push({ kind: 'heading', start: start, end: start + 1 });
+        i += 1;
+        continue;
+      }
+      if (MD_RULE.test(line)) {
+        blocks.push({ kind: 'rule', start: start, end: start + 1 });
+        i += 1;
+        continue;
+      }
+      if (mdIsTableStart(lines, i)) {
+        i += 2;
+        while (i < count && mdTrim(lines[i]) !== '' && lines[i].indexOf('|') !== -1) {
+          i += 1;
+        }
+        blocks.push({ kind: 'table', start: start, end: i });
+        continue;
+      }
+      let run = null;
+      if (MD_QUOTE.test(line)) {
+        run = { kind: 'quote', pattern: MD_QUOTE };
+      } else if (MD_UL_ITEM.test(line)) {
+        run = { kind: 'ul', pattern: MD_UL_ITEM };
+      } else if (MD_OL_ITEM.test(line)) {
+        run = { kind: 'ol', pattern: MD_OL_ITEM };
+      }
+      if (run) {
+        while (i < count && run.pattern.test(mdRtrim(lines[i]))) {
+          i += 1;
+        }
+        blocks.push({ kind: run.kind, start: start, end: i });
+        continue;
+      }
+      i += 1;
+      while (i < count) {
+        const next = mdRtrim(lines[i]);
+        if (mdTrim(next) === '' || mdBreaksParagraph(lines, i, next)) {
+          break;
+        }
+        i += 1;
+      }
+      blocks.push({ kind: 'paragraph', start: start, end: i });
+    }
+    return blocks;
+  }
+
+  // One level of a body: the whole body, or the inside of a quote. raw holds
+  // each line as written in the body; content the same line at this level,
+  // with its spacing normalized and, in a quote, its > marker removed.
+  function mdBuildLevel(raw, content) {
+    const level = { raw: raw, content: content, blocks: mdParseBlocks(content) };
+    level.parsed = level.blocks.slice();
+    level.blocks.forEach(function (block) {
+      const line = mdRtrim(content[block.start]);
+      if (block.kind === 'paragraph') {
+        // The renderer joins the lines of a paragraph with a space. They are
+        // kept apart here, where a line break shows as a space too, so an
+        // edited paragraph keeps the lines it was written in.
+        block.text = content.slice(block.start, block.end).map(mdTrim).join('\n');
+      } else if (block.kind === 'heading') {
+        const heading = line.match(MD_HEADING);
+        block.level = heading[1].length;
+        block.text = mdTrim(heading[2]);
+        block.marker = line.slice(0, line.length - heading[2].length);
+      } else if (block.kind === 'code') {
+        block.code = content.slice(block.start + 1, block.closed ? block.end - 1 : block.end).join('\n');
+      } else if (block.kind === 'ul' || block.kind === 'ol') {
+        const pattern = block.kind === 'ul' ? MD_UL_ITEM : MD_OL_ITEM;
+        block.items = [];
+        for (let i = block.start; i < block.end; i += 1) {
+          const item = mdRtrim(content[i]).match(pattern);
+          block.items.push({ line: i, prefix: item[1], text: mdTrim(item[2]) });
+        }
+      } else if (block.kind === 'table') {
+        block.rows = [];
+        for (let i = block.start; i < block.end; i += 1) {
+          if (i !== block.start + 1) {
+            block.rows.push({ line: i, cells: mdSplitRow(content[i]) });
+          }
+        }
+      } else if (block.kind === 'quote') {
+        const inner = [];
+        for (let i = block.start; i < block.end; i += 1) {
+          inner.push(mdRtrim(content[i]).match(MD_QUOTE)[1]);
+        }
+        block.inner = mdBuildLevel(raw.slice(block.start, block.end), inner);
+      }
     });
+    return level;
+  }
+
+  // The body the Visual pane edits. A block the renderer would rewrite as an
+  // imported HTML image is protected, with every block one image spans.
+  function mdBuildDocument(markdown) {
+    const raw = String(markdown || '').split('\n');
+    const level = mdBuildLevel(raw, raw.map(function (line) {
+      return mdNormalizeSpacing(line.replace(/\r$/, ''));
+    }));
+    const text = raw.join('\n');
+    const starts = [];
+    let offset = 0;
+    raw.forEach(function (line) {
+      starts.push(offset);
+      offset += line.length + 1;
+    });
+    function lineAt(index) {
+      let line = 0;
+      while (line + 1 < starts.length && starts[line + 1] <= index) { line += 1; }
+      return line;
+    }
+    const spans = [];
+    mdImportedHtmlPatterns().forEach(function (pattern) {
+      let match;
+      while ((match = pattern.exec(text)) !== null) {
+        spans.push([lineAt(match.index), lineAt(match.index + Math.max(match[0].length, 1) - 1)]);
+        if (match[0] === '') { pattern.lastIndex += 1; }
+      }
+    });
+    if (!spans.length) { return level; }
+    const blocks = [];
+    let group = null;
+    level.blocks.forEach(function (block) {
+      let reach = -1;
+      spans.forEach(function (span) {
+        if (span[0] < block.end && span[1] >= block.start) { reach = Math.max(reach, span[1]); }
+      });
+      if (group && block.start <= group.reach) {
+        group.end = block.end;
+        group.reach = Math.max(group.reach, reach);
+        return;
+      }
+      if (reach === -1) {
+        group = null;
+        blocks.push(block);
+        return;
+      }
+      group = { kind: 'protected', start: block.start, end: block.end, reach: reach };
+      blocks.push(group);
+    });
+    level.blocks = blocks;
+    return level;
+  }
+
+  // bms_clean_url(): where a link or an image may point.
+  function mdCleanUrl(url) {
+    const value = mdTrim(String(url).replace(/\\/g, '/'));
+    if (value === '' || value.indexOf('\0') !== -1 || /[\r\n]/.test(value)) { return '#'; }
+    if (value.charAt(0) === '#') { return /^#[A-Za-z0-9_\-:.]+$/.test(value) ? value : '#'; }
+    if (value.slice(0, 2) === '//') { return '#'; }
+    const scheme = value.match(/^([A-Za-z][A-Za-z0-9+.\-]*):/);
+    if (scheme && !/^[A-Za-z][A-Za-z0-9+.\-]*:\d*(\/|$)/.test(value)) {
+      return ['http', 'https', 'mailto'].indexOf(scheme[1].toLowerCase()) !== -1 ? value : '#';
+    }
+    let decoded = value;
+    try { decoded = decodeURIComponent(value); } catch (error) { decoded = value; }
+    const path = decoded.split(/[?#]/)[0];
+    if (/^\.\.?\//.test(path) || /(^|\/)\.\.(\/|$)/.test(path)) { return '#'; }
+    if (value.charAt(0) === '/' || /^[A-Za-z0-9][A-Za-z0-9._~\/?#=&%+\-]*$/.test(value)) { return value; }
+    return '#';
+  }
+
+  // bms_media_type_from_url()
+  function mdMediaType(url) {
+    const path = String(url).split(/[?#]/)[0].toLowerCase();
+    if (/\.(mp3|m4a|wav|ogg)$/.test(path)) { return 'audio'; }
+    if (/\.(mp4|webm|mov)$/.test(path)) { return 'video'; }
+    return 'file';
+  }
+
+  function mdDecodeEntities(value) {
+    const holder = document.createElement('textarea');
+    holder.innerHTML = value;
+    return holder.value;
+  }
+
+  // bms_markdown_attribute_value()
+  function mdAttributeValue(attributes, name) {
+    const match = attributes.match(new RegExp('\\b' + name + MD_SPACE + '*=' + MD_SPACE + '*("([^"]*)"|\'([^\']*)\'|([^ \\t\\n\\x0B\\f\\r>]+))', 'i'));
+    if (!match) { return ''; }
+    return mdDecodeEntities(match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]));
+  }
+
+  // bms_markdown_image_source_from_attributes()
+  function mdImageSourceFromAttributes(attributes) {
+    const names = ['src', 'data-src', 'data-lazy-src', 'data-original', 'data-full-url', 'data-large-file'];
+    for (let i = 0; i < names.length; i += 1) {
+      const value = mdAttributeValue(attributes, names[i]);
+      if (value !== '') { return value; }
+    }
+    const srcset = mdAttributeValue(attributes, 'srcset');
+    const parts = srcset.split(',').map(mdTrim).filter(Boolean);
+    for (let i = 0; i < parts.length; i += 1) {
+      const candidate = mdTrim(parts[i].replace(/[ \t\n\x0B\f\r]+\d+[wx]$/i, ''));
+      if (candidate !== '') { return candidate; }
+    }
+    return '';
+  }
+
+  // bms_inline_markdown(), with each element it makes carrying the Markdown
+  // it came from in data-md. Code spans, raw images, images, links, and bare
+  // links become placeholder characters from the private use area while the
+  // later rules run, as the renderer's placeholders do.
+  function mdRenderInline(text) {
+    const tokens = [];
+    function token(source, html) {
+      if (tokens.length >= MD_TOKEN_LIMIT) { throw new Error('Too many inline elements.'); }
+      tokens.push({ source: source, html: html });
+      return String.fromCharCode(0xE000 + tokens.length - 1);
+    }
+    function source(value) {
+      return value.replace(/[\uE000-\uF8FF]/g, function (character) {
+        return tokens[character.charCodeAt(0) - 0xE000].source;
+      });
+    }
+    function html(value) {
+      let output = '';
+      let last = 0;
+      value.replace(/[\uE000-\uF8FF]/g, function (character, offset) {
+        output += escapeHtml(value.slice(last, offset)) + tokens[character.charCodeAt(0) - 0xE000].html;
+        last = offset + 1;
+        return character;
+      });
+      return output + escapeHtml(value.slice(last));
+    }
+    function element(tag, written, inner, attributes) {
+      return '<' + tag + (attributes || '') + mdAttr('data-md', written) + '>' + inner + '</' + tag + '>';
+    }
+    function image(src, alt, title, written) {
+      return '<img' + mdAttr('src', src) + mdAttr('alt', alt) + (title ? mdAttr('title', title) : '') + mdAttr('data-md', written) + '>';
+    }
+    function emphasis(value, from) {
+      const rules = [
+        { pattern: /\*\*([^*]+)\*\*/g, tag: 'strong', prefixed: false },
+        { pattern: /__([^_]+)__/g, tag: 'strong', prefixed: false },
+        { pattern: /(^|[^*])\*([^*]+)\*(?!\*)/g, tag: 'em', prefixed: true },
+        { pattern: /(^|[^_])_([^_]+)_(?!_)/g, tag: 'em', prefixed: true }
+      ];
+      for (let pass = from; pass < rules.length; pass += 1) {
+        const rule = rules[pass];
+        value = value.replace(rule.pattern, function (whole, first, second) {
+          const before = rule.prefixed ? first : '';
+          const inner = rule.prefixed ? second : first;
+          const written = source(whole.slice(before.length));
+          return before + token(written, element(rule.tag, written, html(emphasis(inner, pass + 1))));
+        });
+      }
+      return value;
+    }
+
+    try {
+      let value = String(text).replace(/[\uE000-\uF8FF]/g, function (character) {
+        return token(character, character);
+      });
+      value = value.replace(/`([^`]+)`/g, function (whole, inner) {
+        return token(source(whole), element('code', source(whole), escapeHtml(source(inner))));
+      });
+      value = value.replace(/<img\b([^>]*)>/gi, function (whole, attributes) {
+        if (MD_TOKEN.test(attributes)) { return whole; }
+        const src = mdImageSourceFromAttributes(attributes);
+        const clean = src === '' ? '#' : mdCleanUrl(src);
+        if (clean === '#') { return whole; }
+        const alt = mdAttributeValue(attributes, 'alt');
+        return token(whole, image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), whole));
+      });
+      value = value.replace(/!\[([^\]]*)\]\(([^\r\n)]+?)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)/g, function (whole, alt, src, title) {
+        if (MD_TOKEN.test(whole)) { return whole; }
+        const clean = mdCleanUrl(src);
+        if (clean === '#') { return whole; }
+        return token(whole, image(clean, alt, title || '', whole));
+      });
+      value = value.replace(/\[([^\]]+)\]\(([^ \t\n\x0B\f\r)]+)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)/g, function (whole, label, href, title) {
+        if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
+        const clean = mdCleanUrl(href);
+        const written = source(whole);
+        const type = mdMediaType(clean);
+        if (type === 'audio' || type === 'video') {
+          return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
+        }
+        return token(written, element('a', written, html(emphasis(label, 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', title) : '')));
+      });
+      value = value.replace(/\bhttps?:\/\/[^ \t\n\x0B\f\r<\uE000-\uF8FF]+/gi, function (whole) {
+        let url = whole;
+        let trailing = '';
+        while (url !== '' && /[.,;:!?)\]]$/.test(url)) {
+          const last = url.slice(-1);
+          if ((last === ')' && url.split('(').length >= url.split(')').length) || (last === ']' && url.split('[').length >= url.split(']').length)) {
+            break;
+          }
+          trailing = last + trailing;
+          url = url.slice(0, -1);
+        }
+        const clean = mdCleanUrl(url);
+        if (clean === '#') { return whole; }
+        return token(url, element('a', url, escapeHtml(url), mdAttr('href', clean))) + trailing;
+      });
+      return html(emphasis(value, 0));
+    } catch (error) {
+      return escapeHtml(text);
+    }
+  }
+
+  function mdRenderBlock(level, block, index, mapped) {
+    const attr = mapped ? mdAttr('data-md-block', String(index)) : '';
+    if (block.kind === 'code') {
+      return '<pre' + attr + '><code' + (block.language ? mdAttr('class', 'language-' + block.language) : '') + '>' + escapeHtml(block.code) + '</code></pre>';
+    }
+    if (block.kind === 'heading') {
+      return '<h' + block.level + attr + '>' + mdRenderInline(block.text) + '</h' + block.level + '>';
+    }
+    if (block.kind === 'rule') {
+      return '<hr' + attr + '>';
+    }
+    if (block.kind === 'table') {
+      const header = block.rows[0].cells;
+      return '<table' + attr + '><thead>' + block.rows.map(function (row, rowIndex) {
+        const tag = rowIndex === 0 ? 'th' : 'td';
+        const cells = header.map(function (_, cellIndex) {
+          return '<' + tag + '>' + mdRenderInline(row.cells[cellIndex] || '') + '</' + tag + '>';
+        }).join('');
+        return '<tr' + (mapped ? mdAttr('data-md-row', String(rowIndex)) : '') + '>' + cells + '</tr>' + (rowIndex === 0 ? '</thead><tbody>' : '');
+      }).join('') + '</tbody></table>';
+    }
+    if (block.kind === 'quote') {
+      return '<blockquote' + attr + '>' + mdRenderLevel(block.inner, mapped) + '</blockquote>';
+    }
+    if (block.kind === 'ul' || block.kind === 'ol') {
+      return '<' + block.kind + attr + '>' + block.items.map(function (item, itemIndex) {
+        return '<li' + (mapped ? mdAttr('data-md-item', String(itemIndex)) : '') + '>' + mdRenderInline(item.text) + '</li>';
+      }).join('') + '</' + block.kind + '>';
+    }
+    if (block.kind === 'protected') {
+      return '<div class="editor-protected-block" contenteditable="false"' + attr + '>' +
+        '<span class="editor-protected-label">Imported HTML. Edit it in Markdown mode.</span>' +
+        mdRenderMarkdown(level.content.slice(block.start, block.end).join('\n')) + '</div>';
+    }
+    return '<p' + attr + '>' + mdRenderInline(block.text) + '</p>';
+  }
+
+  function mdRenderLevel(level, mapped) {
+    return level.blocks.map(function (block, index) {
+      return mdRenderBlock(level, block, index, mapped);
+    }).join('\n');
+  }
+
+  // The HTML for the Preview pane and for pasted Markdown.
+  function mdRenderMarkdown(markdown) {
+    const lines = mdNormalizeImportedImages(mdNormalizeSpacing(String(markdown || '').replace(/\r\n?/g, '\n'))).split('\n');
+    return mdRenderLevel(mdBuildLevel(lines, lines), false);
   }
 
   function markdownToHtml(markdown) {
-    const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
-    const html = [];
-    let i = 0;
+    return mdRenderMarkdown(markdown);
+  }
 
-    while (i < lines.length) {
-      let line = lines[i].replace(/\s+$/, '');
-      if (line.trim() === '') {
-        i += 1;
-        continue;
-      }
-
-      const fence = line.trim().match(/^```([A-Za-z0-9_-]+)?\s*$/);
-      if (fence) {
-        const code = [];
-        i += 1;
-        while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
-          code.push(lines[i]);
-          i += 1;
-        }
-        i += 1;
-        html.push('<pre><code>' + escapeHtml(code.join('\n')) + '</code></pre>');
-        continue;
-      }
-
-      const heading = line.match(/^(#{1,6})\s+(.+)$/);
-      if (heading) {
-        const level = heading[1].length;
-        html.push('<h' + level + '>' + inlineMarkdownToHtml(heading[2].trim()) + '</h' + level + '>');
-        i += 1;
-        continue;
-      }
-
-      if (/^\s*[-*_]{3,}\s*$/.test(line)) {
-        html.push('<hr>');
-        i += 1;
-        continue;
-      }
-
-      if (isTableStart(lines, i)) {
-        const headers = splitTableRow(lines[i]);
-        i += 2;
-        const rows = [];
-        while (i < lines.length && lines[i].trim() !== '' && lines[i].indexOf('|') !== -1) {
-          rows.push(splitTableRow(lines[i]));
-          i += 1;
-        }
-        let table = '<table><thead><tr>';
-        headers.forEach(function (cell) {
-          table += '<th>' + inlineMarkdownToHtml(cell) + '</th>';
+  // What each element of the pane looked like when it was rendered, so the
+  // elements that were not edited can be told apart.
+  function mdCaptureSignatures(level, container) {
+    Array.from(container.children).forEach(function (node) {
+      const attribute = node.getAttribute('data-md-block');
+      const block = attribute !== null && /^\d+$/.test(attribute) ? level.blocks[Number(attribute)] : null;
+      if (!block || block.sig !== undefined) { return; }
+      block.sig = node.outerHTML;
+      if (block.kind === 'ul' || block.kind === 'ol') {
+        Array.from(node.children).forEach(function (item) {
+          const itemIndex = item.getAttribute('data-md-item');
+          if (itemIndex !== null && block.items[Number(itemIndex)]) { block.items[Number(itemIndex)].sig = item.outerHTML; }
         });
-        table += '</tr></thead><tbody>';
-        rows.forEach(function (row) {
-          table += '<tr>';
-          headers.forEach(function (_, index) {
-            table += '<td>' + inlineMarkdownToHtml(row[index] || '') + '</td>';
-          });
-          table += '</tr>';
+      } else if (block.kind === 'table') {
+        node.querySelectorAll('tr[data-md-row]').forEach(function (row) {
+          const rowIndex = Number(row.getAttribute('data-md-row'));
+          if (block.rows[rowIndex]) { block.rows[rowIndex].sig = row.outerHTML; }
         });
-        table += '</tbody></table>';
-        html.push(table);
-        continue;
+      } else if (block.kind === 'quote') {
+        mdCaptureSignatures(block.inner, node);
       }
-
-      if (/^>\s?/.test(line)) {
-        const quote = [];
-        while (i < lines.length && /^>\s?/.test(lines[i])) {
-          quote.push(lines[i].replace(/^>\s?/, ''));
-          i += 1;
-        }
-        html.push('<blockquote>' + markdownToHtml(quote.join('\n')) + '</blockquote>');
-        continue;
-      }
-
-      if (/^\s*[-*+]\s+/.test(line)) {
-        const items = [];
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          items.push('<li>' + inlineMarkdownToHtml(lines[i].replace(/^\s*[-*+]\s+/, '').trim()) + '</li>');
-          i += 1;
-        }
-        html.push('<ul>' + items.join('') + '</ul>');
-        continue;
-      }
-
-      if (/^\s*\d+\.\s+/.test(line)) {
-        const items = [];
-        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-          items.push('<li>' + inlineMarkdownToHtml(lines[i].replace(/^\s*\d+\.\s+/, '').trim()) + '</li>');
-          i += 1;
-        }
-        html.push('<ol>' + items.join('') + '</ol>');
-        continue;
-      }
-
-      const paragraph = [line.trim()];
-      i += 1;
-      while (i < lines.length) {
-        const next = lines[i].replace(/\s+$/, '');
-        if (next.trim() === '') {
-          i += 1;
-          break;
-        }
-        if (/^(#{1,6})\s+/.test(next) || /^```/.test(next.trim()) || /^>\s?/.test(next) || /^\s*[-*+]\s+/.test(next) || /^\s*\d+\.\s+/.test(next) || isTableStart(lines, i)) {
-          break;
-        }
-        paragraph.push(next.trim());
-        i += 1;
-      }
-      html.push('<p>' + inlineMarkdownToHtml(paragraph.join(' ')) + '</p>');
-    }
-
-    return html.join('\n');
-  }
-
-  function repeat(value, count) {
-    return new Array(count + 1).join(value);
-  }
-
-  function textContent(node) {
-    return (node.textContent || '').replace(/\u00a0/g, ' ').trim();
-  }
-
-  function isBlockTag(tag) {
-    return ['address', 'article', 'aside', 'blockquote', 'div', 'dl', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul'].indexOf(tag) !== -1;
-  }
-
-  function hasBlockChild(node) {
-    return Array.from(node.children || []).some(function (child) {
-      return isBlockTag(child.tagName.toLowerCase());
     });
   }
 
-  function normalizeInlineText(value) {
-    return String(value || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ');
+  // From the pane back to Markdown. A line written as it stood in the body
+  // is raw; any other line is at the level being written and gets the >
+  // marker of each quote it is in. Each line also carries content, what it
+  // reads as at the level being written.
+
+  function mdRawLine(level, index) {
+    return { text: level.raw[index], raw: true, index: index, content: level.content[index] };
   }
 
-  function normalizeMarkdownOutput(value) {
-    return String(value || '')
-      .replace(/\r\n?/g, '\n')
-      .replace(/[ \t]+\n/g, '\n')
-      .replace(/\n[ \t]+/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
+  function mdRawLines(level, start, end) {
+    const lines = [];
+    for (let i = start; i < end; i += 1) {
+      lines.push(mdRawLine(level, i));
+    }
+    return lines;
+  }
+
+  function mdNewLine(text) {
+    return { text: text, raw: false, content: text };
+  }
+
+  function mdIsBlockNode(node) {
+    return node.nodeType === Node.ELEMENT_NODE && MD_BLOCK_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
+  }
+
+  function mdNodeIsEmpty(node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return (node.nodeValue || '').replace(/[\s\u00A0]+/g, '') === '';
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) { return true; }
+    if (/^(hr|img|audio|video)$/i.test(node.tagName) || node.classList.contains('editor-protected-block')) { return false; }
+    if (node.querySelector('hr, img, audio, video, .editor-protected-block')) { return false; }
+    return (node.textContent || '').replace(/[\s\u00A0]+/g, '') === '';
+  }
+
+  // The children of a container: each block element on its own, and each run
+  // of text and inline elements between them as one paragraph.
+  function mdEntries(container) {
+    const entries = [];
+    let run = null;
+    Array.from(container.childNodes).forEach(function (child) {
+      if (mdIsBlockNode(child)) {
+        run = null;
+        entries.push({ el: child, nodes: [child] });
+        return;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE && child.nodeType !== Node.TEXT_NODE) { return; }
+      if (!run) {
+        run = [];
+        entries.push({ el: null, nodes: run });
+      }
+      run.push(child);
+    });
+    return entries;
+  }
+
+  function mdEntryIsEmpty(entry) {
+    return entry.nodes.every(mdNodeIsEmpty);
+  }
+
+  // The Markdown an inline element was rendered from, when it still looks
+  // exactly as that Markdown renders it.
+  const mdRenderedInline = {};
+
+  function mdUnchangedSource(node) {
+    const written = node.getAttribute('data-md');
+    if (written === null) { return null; }
+    if (!Object.prototype.hasOwnProperty.call(mdRenderedInline, written)) {
+      const template = document.createElement('template');
+      template.innerHTML = mdRenderInline(written);
+      const nodes = template.content.childNodes;
+      mdRenderedInline[written] = nodes.length === 1 && nodes[0].nodeType === Node.ELEMENT_NODE ? nodes[0].outerHTML : '';
+    }
+    return mdRenderedInline[written] === node.outerHTML ? written : null;
+  }
+
+  function mdWrapMarker(content, marker) {
+    const lead = content.match(/^\s*/)[0];
+    const core = content.slice(lead.length).replace(/\s+$/, '');
+    if (core === '') { return content; }
+    return lead + marker + core + marker + content.slice(lead.length + core.length);
+  }
+
+  function mdLinkParts(written) {
+    const value = written || '';
+    let match = value.match(/^!\[([^\]]*)\]\(([^\r\n)]+?)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)$/);
+    if (match) { return { target: match[2], title: match[3] }; }
+    match = value.match(/^\[([^\]]+)\]\(([^ \t\n\x0B\f\r)]+)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)$/);
+    if (match) { return { target: match[2], title: match[3] }; }
+    if (/^https?:\/\//i.test(value)) { return { target: value, title: undefined }; }
+    if (/^<img\b/i.test(value)) { return { target: mdImageSourceFromAttributes(value), title: mdAttributeValue(value, 'title') || undefined }; }
+    return null;
+  }
+
+  // The target to write for an edited link, image, or media link: as it was
+  // written while it still points where it did, else where it points now.
+  function mdTarget(node, attribute, written) {
+    const current = node.getAttribute(attribute) || '';
+    const parts = mdLinkParts(written);
+    if (parts && parts.target && mdCleanUrl(parts.target) === current) {
+      return parts.target;
+    }
+    return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');
+  }
+
+  function mdTitle(node, written) {
+    if (!node.hasAttribute('title')) { return ''; }
+    const title = node.getAttribute('title').replace(/"/g, '');
+    const parts = mdLinkParts(written);
+    if (title === '' && !(parts && parts.title === '')) { return ''; }
+    return ' "' + title + '"';
+  }
+
+  function mdInlineChildren(node, singleLine) {
+    return Array.from(node.childNodes).map(function (child) {
+      return mdInline(child, singleLine);
+    }).join('');
+  }
+
+  // A line break typed in the pane comes back as MD_HARD_BREAK and a new
+  // line; a line break in the text as a new line alone.
+  const MD_HARD_BREAK = '\u0000';
+
+  function mdInline(node, singleLine) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.nodeValue || '').replace(/\u00A0/g, ' ').replace(/\u0000/g, '');
+      return singleLine ? text.replace(/[ \t\n\r\f]+/g, ' ') : text.replace(/[ \t\r\f]+/g, ' ');
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) { return ''; }
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'br') { return singleLine ? ' ' : MD_HARD_BREAK + '\n'; }
+    if (tag === 'script' || tag === 'style') { return ''; }
+    const unchanged = mdUnchangedSource(node);
+    if (unchanged !== null) { return unchanged; }
+    const written = node.getAttribute('data-md') || '';
+    if (tag === 'strong' || tag === 'b') {
+      return mdWrapMarker(mdInlineChildren(node, singleLine), written.indexOf('__') === 0 ? '__' : '**');
+    }
+    if (tag === 'em' || tag === 'i') {
+      return mdWrapMarker(mdInlineChildren(node, singleLine), written.charAt(0) === '_' ? '_' : '*');
+    }
+    if (tag === 'code') {
+      const code = (node.textContent || '').replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');
+      return code === '' ? '' : '`' + code + '`';
+    }
+    if (tag === 'a') {
+      const label = mdTrim(mdInlineChildren(node, true));
+      const target = mdTarget(node, 'href', written);
+      if (label === '') { return ''; }
+      if (written !== '' && written.charAt(0) !== '[' && label === written) { return label; }
+      return '[' + label + '](' + target + mdTitle(node, written) + ')';
+    }
+    if (tag === 'img') {
+      const alt = (node.getAttribute('alt') || '').replace(/[\]\r\n]/g, ' ');
+      return '![' + alt + '](' + mdTarget(node, 'src', written) + mdTitle(node, written) + ')';
+    }
+    if (tag === 'audio' || tag === 'video') {
+      const fallback = tag === 'audio' ? 'Audio' : 'Video';
+      const label = (node.getAttribute('data-media-label') || fallback).replace(/[\[\]\r\n]/g, ' ').trim() || fallback;
+      const source = node.querySelector('source');
+      if (!node.getAttribute('src') && source) { node = source; }
+      return '[' + label + '](' + mdTarget(node, 'src', written) + mdTitle(node, written) + ')';
+    }
+    if (mdIsBlockNode(node)) {
+      const separator = singleLine ? ' ' : '\n';
+      return separator + mdInlineChildren(node, singleLine) + separator;
+    }
+    return mdInlineChildren(node, singleLine);
+  }
+
+  // A heading, list item, or table cell is one line.
+  function mdInlineLine(nodes) {
+    return mdTrim(nodes.map(function (node) { return mdInline(node, true); }).join(''));
+  }
+
+  // A paragraph keeps its lines where no line after the first can start
+  // another block, and is one line otherwise. A line break typed in the pane
+  // is written as a hard break, two spaces at the end of the line.
+  function mdParagraphLines(nodes) {
+    const parts = [];
+    nodes.map(function (node) { return mdInline(node, false); }).join('').split('\n').forEach(function (part) {
+      const text = part.replace(/\u0000/g, '').replace(/^ +| +$/g, '');
+      if (text !== '') { parts.push({ text: text, hard: part.indexOf(MD_HARD_BREAK) !== -1 }); }
+    });
+    const texts = parts.map(function (part) { return part.text; });
+    for (let i = 1; i < texts.length; i += 1) {
+      if (mdBreaksParagraph(texts, i, texts[i])) {
+        return [texts.join(' ')];
+      }
+    }
+    return parts.map(function (part, i) {
+      return part.hard && i < parts.length - 1 ? part.text + '  ' : part.text;
+    });
+  }
+
+  function mdListItemText(item) {
+    return mdInlineLine(Array.from(item.childNodes).filter(function (child) {
+      return !(child.nodeType === Node.ELEMENT_NODE && /^(ul|ol)$/i.test(child.tagName));
+    }));
+  }
+
+  function mdCodeText(pre) {
+    const code = pre.querySelector('code') || pre;
+    let text = '';
+    function walk(node) {
+      const children = Array.from(node.childNodes);
+      children.forEach(function (child, index) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          text += child.nodeValue || '';
+          return;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) { return; }
+        const tag = child.tagName.toLowerCase();
+        if (tag === 'br') {
+          // The line break a browser keeps at the end of an edited block only holds a caret.
+          if (node !== code || index !== children.length - 1) { text += '\n'; }
+          return;
+        }
+        if ((tag === 'div' || tag === 'p') && text !== '' && text.slice(-1) !== '\n') { text += '\n'; }
+        walk(child);
+      });
+    }
+    walk(code);
+    return text.replace(/\u00A0/g, ' ');
+  }
+
+  function mdCodeLanguage(pre) {
+    const code = pre.querySelector('code');
+    const match = code ? (code.getAttribute('class') || '').match(/(?:^|\s)language-([A-Za-z0-9_-]+)/) : null;
+    return match ? match[1] : '';
+  }
+
+  function mdTableCells(row) {
+    return Array.from(row.children).filter(function (cell) {
+      return /^t[hd]$/i.test(cell.tagName);
+    });
+  }
+
+  // A table row as the renderer splits it: with a pipe at each end when the
+  // row it replaces had one, when a cell at that end is empty, or when there
+  // are fewer than two cells.
+  function mdTableRow(cells, written) {
+    const style = mdTrim(written || '| |');
+    const few = cells.length < 2;
+    const lead = few || style.charAt(0) === '|' || cells[0] === '';
+    const trail = few || (style.length > 1 && style.slice(-1) === '|') || cells[cells.length - 1] === '';
+    return (lead ? '| ' : '') + cells.join(' | ') + (trail ? ' |' : '');
+  }
+
+  function mdTableDivider(written, width) {
+    const columns = written ? mdSplitRow(written) : [];
+    const cells = [];
+    for (let i = 0; i < Math.max(width, 2); i += 1) {
+      cells.push(/^:?-{3,}:?$/.test(columns[i] || '') ? columns[i] : '---');
+    }
+    return '| ' + cells.join(' | ') + ' |';
+  }
+
+  function mdListLines(list, indent) {
+    const ordered = list.tagName.toLowerCase() === 'ol';
+    let number = ordered ? (parseInt(list.getAttribute('start') || '1', 10) || 1) : 0;
+    let childIndent = indent + '  ';
+    const lines = [];
+    Array.from(list.children).forEach(function (child) {
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'ul' || tag === 'ol') {
+        Array.prototype.push.apply(lines, mdListLines(child, childIndent));
+        return;
+      }
+      const text = tag === 'li' ? mdListItemText(child) : mdInlineLine([child]);
+      if (text !== '') {
+        const marker = ordered ? number + '. ' : '- ';
+        number += 1;
+        lines.push(indent + marker + text);
+        childIndent = indent + ' '.repeat(marker.length);
+      }
+      if (tag === 'li') {
+        child.querySelectorAll(':scope > ul, :scope > ol').forEach(function (nested) {
+          Array.prototype.push.apply(lines, mdListLines(nested, childIndent));
+        });
+      }
+    });
+    return lines;
+  }
+
+  function mdQuoteText(text) {
+    return text === '' ? '>' : '> ' + text;
+  }
+
+  // The lines of a quote, from the lines of its inside: a raw line is the
+  // line of the level the quote is in that it came from.
+  function mdQuoteLines(level, block, lines) {
+    return lines.map(function (line) {
+      return line.raw ? mdRawLine(level, block.start + line.index) : mdNewLine(mdQuoteText(line.text));
+    });
+  }
+
+  // Markdown for an element with no Markdown of its own to keep, such as
+  // one the owner added, pasted, or changed into another kind of block.
+  function mdBlockMarkdown(node) {
+    const tag = node.tagName.toLowerCase();
+    if (/^h[1-6]$/.test(tag)) {
+      const text = mdInlineLine(Array.from(node.childNodes));
+      return text === '' ? '' : '#'.repeat(Number(tag.slice(1))) + ' ' + text;
+    }
+    if (tag === 'p') {
+      return mdParagraphLines(Array.from(node.childNodes)).join('\n');
+    }
+    if (tag === 'hr') {
+      return '---';
+    }
+    if (tag === 'pre') {
+      return '```' + mdCodeLanguage(node) + '\n' + mdCodeText(node) + '\n```';
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      return mdListLines(node, '').join('\n');
+    }
+    if (tag === 'li') {
+      const text = mdListItemText(node);
+      return text === '' ? '' : '- ' + text;
+    }
+    if (tag === 'table') {
+      const rows = Array.from(node.querySelectorAll('tr')).map(function (row) {
+        return mdTableCells(row).map(function (cell) { return mdInlineLine(Array.from(cell.childNodes)); });
+      }).filter(function (cells) { return cells.length > 0; });
+      if (!rows.length) { return ''; }
+      return [mdTableRow(rows[0], '')].concat([mdTableDivider('', rows[0].length)], rows.slice(1).map(function (cells) {
+        return mdTableRow(rows[0].map(function (_, index) { return cells[index] || ''; }), '');
+      })).join('\n');
+    }
+    if (tag === 'blockquote') {
+      return mdChildrenMarkdown(node).split('\n').filter(function (line, index, lines) {
+        return lines.length > 1 || line !== '';
+      }).map(mdQuoteText).join('\n');
+    }
+    if (tag === 'figure') {
+      const media = node.querySelector('img, audio, video, a');
+      const caption = node.querySelector('figcaption');
+      const mediaValue = media ? mdInline(media, true) : mdChildrenMarkdown(node);
+      const captionValue = caption ? mdInlineLine(Array.from(caption.childNodes)) : '';
+      return captionValue ? mediaValue + '\n\n*' + captionValue + '*' : mediaValue;
+    }
+    return mdChildrenMarkdown(node);
+  }
+
+  function mdChildrenMarkdown(container) {
+    return mdEntries(container).map(function (entry) {
+      return entry.el ? mdBlockMarkdown(entry.el) : mdParagraphLines(entry.nodes).join('\n');
+    }).filter(function (value) {
+      return value.trim() !== '';
+    }).join('\n\n');
+  }
+
+  function mdNewLines(entry) {
+    const markdown = entry.el ? mdBlockMarkdown(entry.el) : mdParagraphLines(entry.nodes).join('\n');
+    return markdown.trim() === '' ? [] : markdown.split('\n').map(mdNewLine);
+  }
+
+  // The next item after an item the owner added to a list.
+  function mdNextListPrefix(previous, ordered) {
+    if (!previous) { return ordered ? '1. ' : '- '; }
+    if (!ordered) { return previous; }
+    const match = previous.match(/^(\D*)(\d+)(\.[\s\S]*)$/);
+    if (!match) { return '1. '; }
+    const digits = match[2].split('');
+    let i = digits.length - 1;
+    while (i >= 0 && digits[i] === '9') {
+      digits[i] = '0';
+      i -= 1;
+    }
+    if (i < 0) { digits.unshift('1'); } else { digits[i] = String(Number(digits[i]) + 1); }
+    return match[1] + digits.join('') + match[3];
+  }
+
+  function mdMarkedIndex(node, attribute, count, last, claimed) {
+    const value = node.getAttribute(attribute);
+    if (value === null || !/^\d+$/.test(value)) { return -1; }
+    const index = Number(value);
+    return index > last && index < count && !claimed[index] ? index : -1;
+  }
+
+  function mdEditedListLines(level, block, list) {
+    const ordered = block.kind === 'ol';
+    const lines = [];
+    const claimed = {};
+    let last = -1;
+    let previous = '';
+    Array.from(list.childNodes).forEach(function (child) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const text = mdTrim(mdInline(child, true));
+        if (text !== '') {
+          previous = mdNextListPrefix(previous, ordered);
+          lines.push(mdNewLine(previous + text));
+        }
+        return;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) { return; }
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'ul' || tag === 'ol') {
+        mdListLines(child, previous.replace(/\S[\s\S]*$/, '') + '  ').forEach(function (text) { lines.push(mdNewLine(text)); });
+        return;
+      }
+      const index = tag === 'li' ? mdMarkedIndex(child, 'data-md-item', block.items.length, last, claimed) : -1;
+      const item = index === -1 ? null : block.items[index];
+      if (item) {
+        claimed[index] = true;
+        last = index;
+        if (child.outerHTML === item.sig) {
+          lines.push(mdRawLine(level, item.line));
+          previous = item.prefix;
+          return;
+        }
+      }
+      const text = tag === 'li' ? mdListItemText(child) : mdInlineLine([child]);
+      const prefix = item ? item.prefix : mdNextListPrefix(previous, ordered);
+      if (text !== '') {
+        lines.push(mdNewLine(prefix + text));
+        previous = prefix;
+      }
+      if (tag === 'li') {
+        child.querySelectorAll(':scope > ul, :scope > ol').forEach(function (nested) {
+          mdListLines(nested, prefix.replace(/\S[\s\S]*$/, '') + ' '.repeat(prefix.replace(/^\s*/, '').length)).forEach(function (line) {
+            lines.push(mdNewLine(line));
+          });
+        });
+      }
+    });
+    return lines;
+  }
+
+  function mdEditedTableLines(level, block, table) {
+    const rows = Array.from(table.querySelectorAll('tr'));
+    const headerCount = block.rows[0].cells.length;
+    const lines = [];
+    const claimed = {};
+    let last = -1;
+    rows.forEach(function (tr, position) {
+      const index = mdMarkedIndex(tr, 'data-md-row', block.rows.length, last, claimed);
+      const row = index === -1 ? null : block.rows[index];
+      if (row) {
+        claimed[index] = true;
+        last = index;
+      }
+      const cells = mdTableCells(tr);
+      if (row && tr.outerHTML === row.sig) {
+        lines.push(mdRawLine(level, row.line));
+      } else {
+        const values = cells.map(function (cell) { return mdInlineLine(Array.from(cell.childNodes)); });
+        if (row && index > 0 && row.cells.length > headerCount) {
+          // Cells past the header's are not shown; keep them as written.
+          Array.prototype.push.apply(values, row.cells.slice(headerCount));
+        }
+        lines.push(mdNewLine(mdTableRow(values, level.content[(row || block.rows[0]).line])));
+      }
+      if (position === 0) {
+        lines.push(cells.length === headerCount
+          ? mdRawLine(level, block.start + 1)
+          : mdNewLine(mdTableDivider(level.content[block.start + 1], cells.length)));
+      }
+    });
+    return lines;
+  }
+
+  // The lines of an edited block: each new line that reads as a line of the
+  // block did, in the same order, is that line as written. read gives what a
+  // line of the block reads as.
+  //
+  // In a paragraph, where read trims each line, a changed line keeps the
+  // indentation of the line it replaces when the paragraph keeps its number
+  // of lines. Typing next to a line break of a paragraph can make the
+  // browser turn the break into a space. When the paragraph has fewer lines
+  // than it had, a new line that ends or starts with a whole line of it,
+  // after or before a space, is split there again where neither part can
+  // start another block. A paragraph reads the same split at any space.
+  function mdKeepLines(level, start, end, texts, read, paragraph) {
+    const lines = [];
+    let next = start;
+    function find(test, from) {
+      for (let k = next; k < end; k += 1) {
+        const line = read(level.content[k]);
+        if (k >= from && line !== '' && test(line)) { return k; }
+      }
+      return -1;
+    }
+    function keep(k) {
+      lines.push(mdRawLine(level, k));
+      next = k + 1;
+    }
+    function continues(text) {
+      return !mdBreaksParagraph([text], 0, text);
+    }
+    texts.forEach(function (text, index) {
+      let k = find(function (line) { return line === text; }, start);
+      if (k !== -1) {
+        keep(k);
+        return;
+      }
+      if (paragraph && texts.length < end - start) {
+        k = find(function (line) {
+          const head = text.slice(0, text.length - line.length - 1);
+          return text.length > line.length + 1 && text.slice(-(line.length + 1)) === ' ' + line && (lines.length === 0 || continues(head));
+        }, start + 1);
+        if (k !== -1) {
+          lines.push(mdNewLine(text.slice(0, text.length - read(level.content[k]).length - 1)));
+          keep(k);
+          return;
+        }
+        k = find(function (line) { return text.indexOf(line + ' ') === 0 && continues(text.slice(line.length + 1)); }, start);
+        if (k !== -1 && k + 1 < end) {
+          keep(k);
+          text = text.slice(read(level.content[k]).length + 1);
+        }
+      }
+      const lead = paragraph && texts.length === end - start ? level.content[start + index].match(/^[ \t]*/)[0] : '';
+      lines.push(mdNewLine(lead + text));
+    });
+    return lines;
+  }
+
+  function mdSame(line) {
+    return line;
+  }
+
+  // An unclosed fence runs to the end of its level, and stays unclosed
+  // unless something is added after it (see mdAssemble).
+  function mdEditedCodeLines(level, block, pre) {
+    const codeEnd = block.closed ? block.end - 1 : block.end;
+    return [mdRawLine(level, block.start)]
+      .concat(mdKeepLines(level, block.start + 1, codeEnd, mdCodeText(pre).split('\n'), mdSame, false))
+      .concat(block.closed ? [mdRawLine(level, block.end - 1)] : []);
+  }
+
+  // Lines for an element that took the place of a block and differs from
+  // it: what was not edited inside it is kept.
+  function mdEditedBlockLines(level, block, node) {
+    const tag = node.tagName.toLowerCase();
+    if (block.kind === 'paragraph' && (tag === 'p' || tag === 'div')) {
+      return mdKeepLines(level, block.start, block.end, mdParagraphLines(Array.from(node.childNodes)), mdTrim, true);
+    }
+    if (block.kind === 'heading' && tag === 'h' + block.level) {
+      const text = mdInlineLine(Array.from(node.childNodes));
+      return text === '' ? [] : [mdNewLine(block.marker + text)];
+    }
+    if (block.kind === 'code' && tag === 'pre') {
+      return mdEditedCodeLines(level, block, node);
+    }
+    if ((block.kind === 'ul' || block.kind === 'ol') && tag === block.kind) {
+      return mdEditedListLines(level, block, node);
+    }
+    if (block.kind === 'table' && tag === 'table') {
+      return mdEditedTableLines(level, block, node);
+    }
+    if (block.kind === 'quote' && tag === 'blockquote') {
+      return mdQuoteLines(level, block, mdMergeLevel(block.inner, node));
+    }
+    if (block.kind === 'rule' && tag === 'hr') {
+      return mdRawLines(level, block.start, block.end);
+    }
+    return mdNewLines({ el: node, nodes: [node] });
+  }
+
+  // Each element of a container, with the block it stands for. An element
+  // stands for the block it was rendered from while it carries that block's
+  // number and comes after the elements before it, as typing and pasting
+  // leave it; it is unchanged when it is exactly as rendered.
+  function mdCollectPieces(level, container) {
+    const pieces = [];
+    const claimed = {};
+    let last = -1;
+    mdEntries(container).forEach(function (entry) {
+      const index = entry.el ? mdMarkedIndex(entry.el, 'data-md-block', level.blocks.length, last, claimed) : -1;
+      const block = index === -1 ? null : level.blocks[index];
+      if (block && (block.kind === 'protected' || entry.el.outerHTML === block.sig)) {
+        claimed[index] = true;
+        last = index;
+        pieces.push({ position: index, verbatim: true, block: block, lines: mdRawLines(level, block.start, block.end) });
+        return;
+      }
+      if (mdEntryIsEmpty(entry)) { return; }
+      if (block) {
+        claimed[index] = true;
+        last = index;
+      }
+      const lines = block ? mdEditedBlockLines(level, block, entry.el) : mdNewLines(entry);
+      if (lines.length) {
+        pieces.push({ position: block ? index : -1, verbatim: false, block: block, lines: lines });
+      }
+    });
+    return pieces;
+  }
+
+  // The lines of a level from its pieces. Between two pieces that stand for
+  // neighboring blocks, the lines between those blocks are kept; elsewhere a
+  // blank line separates them. With exact false, a new piece is always
+  // separated from its neighbors by at least one blank line.
+  function mdAssemble(level, pieces, exact) {
+    const blocks = level.blocks;
+    if (!pieces.length) { return { lines: [], placed: [] }; }
+    // A fence left open would take in what comes after it.
+    pieces = pieces.map(function (piece, index) {
+      if (index === pieces.length - 1 || !piece.block || piece.block.kind !== 'code' || piece.block.closed) { return piece; }
+      return { position: piece.position, verbatim: false, block: piece.block, lines: piece.lines.concat([mdNewLine('```')]) };
+    });
+    let lines = blocks.length ? mdRawLines(level, 0, blocks[0].start) : [];
+    const placed = [];
+    let previous = null;
+    pieces.forEach(function (piece) {
+      if (previous) {
+        let gap = null;
+        if (previous.position !== -1 && piece.position === previous.position + 1) {
+          const between = mdRawLines(level, blocks[previous.position].end, blocks[piece.position].start);
+          if ((previous.verbatim && piece.verbatim) || between.length || exact) { gap = between; }
+        }
+        lines = lines.concat(gap || [mdNewLine('')]);
+      }
+      if (piece.verbatim) { placed.push({ position: piece.position, at: lines.length }); }
+      lines = lines.concat(piece.lines);
+      previous = piece;
+    });
+    if (blocks.length) {
+      lines = lines.concat(mdRawLines(level, blocks[blocks.length - 1].end, level.raw.length));
+    }
+    return { lines: lines, placed: placed };
+  }
+
+  // True when every block kept as written still reads as the same blocks.
+  function mdKeepsBlocks(level, assembled) {
+    const parsed = mdParseBlocks(assembled.lines.map(function (line) {
+      return mdNormalizeSpacing(line.content.replace(/\r$/, ''));
+    }));
+    return assembled.placed.every(function (place) {
+      const block = level.blocks[place.position];
+      const shift = place.at - block.start;
+      const size = block.end - block.start;
+      const expected = level.parsed.filter(function (candidate) {
+        return candidate.start >= block.start && candidate.end <= block.end;
+      }).map(function (candidate) {
+        return (candidate.start + shift) + ':' + (candidate.end + shift) + ':' + candidate.kind;
+      }).join(',');
+      const actual = parsed.filter(function (candidate) {
+        return candidate.end > place.at && candidate.start < place.at + size;
+      }).map(function (candidate) {
+        return candidate.start + ':' + candidate.end + ':' + candidate.kind;
+      }).join(',');
+      return expected === actual;
+    });
+  }
+
+  // The lines of a level from a container of the pane: with the spacing
+  // the body had between its blocks where the blocks it keeps as written
+  // still read the same that way, and with a blank line between each new
+  // block and its neighbors where they would not.
+  function mdMergeLevel(level, container) {
+    const pieces = mdCollectPieces(level, container);
+    const assembled = mdAssemble(level, pieces, true);
+    return mdKeepsBlocks(level, assembled) ? assembled.lines : mdAssemble(level, pieces, false).lines;
+  }
+
+  function mdMergeVisual(documentLevel, visual) {
+    return mdMergeLevel(documentLevel, visual).map(function (line) { return line.text; }).join('\n');
   }
 
   function stripUnsafeEditorNodes(holder) {
@@ -353,7 +1328,9 @@
           (tag === 'a' && (name === 'href' || name === 'title')) ||
           (tag === 'img' && (name === 'src' || name === 'alt' || name === 'title')) ||
           ((tag === 'audio' || tag === 'video' || tag === 'source') && (name === 'src' || name === 'controls' || name === 'preload' || name === 'data-media-label')) ||
-          ((tag === 'th' || tag === 'td') && (name === 'colspan' || name === 'rowspan'));
+          ((tag === 'th' || tag === 'td') && (name === 'colspan' || name === 'rowspan')) ||
+          (tag === 'ol' && name === 'start') ||
+          (tag === 'code' && name === 'class' && /^language-[A-Za-z0-9_-]+$/.test(attr.value));
         if (!keep) {
           node.removeAttribute(attr.name);
         }
@@ -361,174 +1338,16 @@
     });
   }
 
-  function inlineNodeToMarkdown(node) {
-    if (node.nodeType === Node.TEXT_NODE) {
-      return normalizeInlineText(node.nodeValue || '');
-    }
-    if (node.nodeType !== Node.ELEMENT_NODE) {
-      return '';
-    }
-
-    const tag = node.tagName.toLowerCase();
-    if (tag === 'br') {
-      return '  \n';
-    }
-    if (tag === 'script' || tag === 'style') {
-      return '';
-    }
-    if (isBlockTag(tag) && tag !== 'figcaption') {
-      return blockNodeToMarkdown(node, 0);
-    }
-    if (tag === 'strong' || tag === 'b') {
-      const value = inlineChildrenToMarkdown(node).trim();
-      return value ? '**' + value + '**' : '';
-    }
-    if (tag === 'em' || tag === 'i') {
-      const value = inlineChildrenToMarkdown(node).trim();
-      return value ? '*' + value + '*' : '';
-    }
-    if (tag === 'code') {
-      return '`' + textContent(node).replace(/`/g, '') + '`';
-    }
-    if (tag === 'a') {
-      const href = cleanUrl(node.getAttribute('href') || '#');
-      const label = inlineChildrenToMarkdown(node).trim() || href || 'link';
-      return '[' + label.replace(/\[/g, '\\[').replace(/\]/g, '\\]') + '](' + href + ')';
-    }
-    if (tag === 'img') {
-      const alt = markdownSafeLabel(node.getAttribute('alt') || '', 'Image');
-      const src = cleanUrl(node.getAttribute('src') || '#');
-      return '![' + alt + '](' + src + ')';
-    }
-    if (tag === 'audio' || tag === 'video') {
-      const source = node.querySelector('source');
-      const src = cleanUrl(node.getAttribute('src') || (source ? source.getAttribute('src') : '') || '#');
-      const fallback = tag === 'audio' ? 'Audio' : 'Video';
-      const label = markdownSafeLabel(node.getAttribute('data-media-label') || fallback, fallback);
-      return '[' + label + '](' + src + ')';
-    }
-
-    return inlineChildrenToMarkdown(node);
-  }
-
-  function inlineChildrenToMarkdown(node) {
-    return Array.from(node.childNodes).map(inlineNodeToMarkdown).join('')
-      .replace(/[ \t]{2,}/g, ' ')
-      .replace(/[ \t]+\n/g, '\n')
-      .replace(/\n[ \t]+/g, '\n');
-  }
-
-  function blockNodeToMarkdown(node, depth) {
-    if (node.nodeType === Node.TEXT_NODE) {
-      return textContent(node);
-    }
-    if (node.nodeType !== Node.ELEMENT_NODE) {
-      return '';
-    }
-
-    depth = depth || 0;
-    const tag = node.tagName.toLowerCase();
-    if (tag === 'script' || tag === 'style') {
-      return '';
-    }
-    if (tag === 'figure') {
-      const media = node.querySelector('img, audio, video, a');
-      const caption = node.querySelector('figcaption');
-      const mediaMarkdownValue = media ? blockNodeToMarkdown(media, depth) : childrenToMarkdown(node, depth).trim();
-      const captionValue = caption ? inlineChildrenToMarkdown(caption).trim() : '';
-      return captionValue ? mediaMarkdownValue + '\n\n*' + captionValue + '*' : mediaMarkdownValue;
-    }
-    if (tag === 'audio' || tag === 'video') {
-      const source = node.querySelector('source');
-      const src = cleanUrl(node.getAttribute('src') || (source ? source.getAttribute('src') : '') || '#');
-      const fallback = tag === 'audio' ? 'Audio' : 'Video';
-      const label = markdownSafeLabel(node.getAttribute('data-media-label') || fallback, fallback);
-      return '[' + label + '](' + src + ')';
-    }
-    if (tag === 'img') {
-      return inlineNodeToMarkdown(node);
-    }
-    if (tag === 'a') {
-      return inlineNodeToMarkdown(node);
-    }
-    if (/^h[1-6]$/.test(tag)) {
-      const level = Number(tag.slice(1));
-      const value = inlineChildrenToMarkdown(node).trim();
-      return value ? repeat('#', level) + ' ' + value : '';
-    }
-    if (tag === 'p') {
-      return inlineChildrenToMarkdown(node).trim();
-    }
-    if (tag === 'div' || tag === 'section' || tag === 'article' || tag === 'main' || tag === 'header' || tag === 'footer') {
-      if (hasBlockChild(node)) {
-        return childrenToMarkdown(node, depth).trim();
-      }
-      return inlineChildrenToMarkdown(node).trim();
-    }
-    if (tag === 'blockquote') {
-      const value = childrenToMarkdown(node, depth).trim();
-      return value.split('\n').map(function (line) { return line.trim() ? '> ' + line : '>'; }).join('\n');
-    }
-    if (tag === 'ul') {
-      return Array.from(node.children).filter(function (child) { return child.tagName && child.tagName.toLowerCase() === 'li'; }).map(function (li) {
-        const value = childrenToMarkdown(li, depth + 1).trim().replace(/\n/g, '\n' + repeat('  ', depth + 1));
-        return repeat('  ', depth) + '- ' + value;
-      }).join('\n');
-    }
-    if (tag === 'ol') {
-      return Array.from(node.children).filter(function (child) { return child.tagName && child.tagName.toLowerCase() === 'li'; }).map(function (li, index) {
-        const value = childrenToMarkdown(li, depth + 1).trim().replace(/\n/g, '\n' + repeat('  ', depth + 1));
-        return repeat('  ', depth) + (index + 1) + '. ' + value;
-      }).join('\n');
-    }
-    if (tag === 'pre') {
-      const code = node.querySelector('code') || node;
-      return '```\n' + (code.textContent || '').replace(/\s+$/g, '') + '\n```';
-    }
-    if (tag === 'hr') {
-      return '---';
-    }
-    if (tag === 'table') {
-      const rows = Array.from(node.querySelectorAll('tr')).map(function (tr) {
-        return Array.from(tr.children).map(function (cell) {
-          return inlineChildrenToMarkdown(cell).trim().replace(/\|/g, '\\|');
-        });
-      }).filter(function (row) { return row.length > 0; });
-      if (!rows.length) {
-        return '';
-      }
-      const header = rows[0];
-      const divider = header.map(function () { return '---'; });
-      return ['| ' + header.join(' | ') + ' |', '| ' + divider.join(' | ') + ' |'].concat(rows.slice(1).map(function (row) {
-        const cells = header.map(function (_, index) { return row[index] || ''; });
-        return '| ' + cells.join(' | ') + ' |';
-      })).join('\n');
-    }
-
-    return childrenToMarkdown(node, depth).trim();
-  }
-
-  function childrenToMarkdown(node, depth) {
-    depth = depth || 0;
-    return Array.from(node.childNodes).map(function (child) {
-      return blockNodeToMarkdown(child, depth);
-    }).filter(function (value) {
-      return value.trim() !== '';
-    }).join('\n\n');
-  }
-
+  // Markdown for pasted HTML.
   function htmlToMarkdown(html) {
-    const holder = document.createElement('div');
-    holder.innerHTML = String(html || '');
-    stripUnsafeEditorNodes(holder);
-    return normalizeMarkdownOutput(childrenToMarkdown(holder, 0));
+    const template = document.createElement('template');
+    template.innerHTML = String(html || '');
+    stripUnsafeEditorNodes(template.content);
+    return mdChildrenMarkdown(template.content).replace(/^\n+|\s+$/g, '');
   }
 
-  // The Markdown field is the post body. The Visual pane is a lossy view of
-  // it: converting the pane back to Markdown drops what it cannot show, such
-  // as nested lists, list start numbers, link and image titles, and code fence
-  // languages. So the pane is written back only after the owner edits in it.
   const visualEdits = new WeakMap();
+  const visualDocuments = new WeakMap();
 
   function markVisualEdited(root) {
     visualEdits.set(root, true);
@@ -538,12 +1357,27 @@
     visualEdits.delete(root);
   }
 
+  // Renders the Visual pane from the Markdown field and remembers which
+  // Markdown each element came from.
+  function renderVisualPane(root, markdown) {
+    const visual = root.querySelector('#visual-editor');
+    if (!visual) { return; }
+    const documentLevel = mdBuildDocument(markdown);
+    visual.innerHTML = mdRenderLevel(documentLevel, true);
+    mdCaptureSignatures(documentLevel, visual);
+    visualDocuments.set(root, documentLevel);
+    clearVisualEdited(root);
+  }
+
+  // The Visual pane is written back only after the owner edits in it, and
+  // then only what was edited changes.
   function syncVisualToMarkdown(root) {
     const textarea = root.querySelector('#body_markdown');
     const visual = root.querySelector('#visual-editor');
     if (!textarea || !visual || visualEdits.get(root) !== true) { return; }
     if ((root.getAttribute('data-current-mode') || 'visual') !== 'visual') { return; }
-    textarea.value = htmlToMarkdown(visual.innerHTML);
+    const documentLevel = visualDocuments.get(root);
+    textarea.value = documentLevel ? mdMergeVisual(documentLevel, visual) : htmlToMarkdown(visual.innerHTML);
     clearVisualEdited(root);
   }
 
@@ -704,8 +1538,7 @@
     syncVisualToMarkdown(root);
 
     if (mode === 'visual' && textarea && visual) {
-      visual.innerHTML = markdownToHtml(textarea.value);
-      clearVisualEdited(root);
+      renderVisualPane(root, textarea.value);
     }
 
     if (mode === 'preview') {
@@ -1858,6 +2691,16 @@
         const explicitKey = autosaveKeyField && autosaveKeyField.value ? String(autosaveKeyField.value) : '';
         return explicitKey || ('bonumark-autosave:' + autosaveSessionKey);
       }
+      // A save sends the key this editor keeps its browser copy under. Once
+      // the server has saved the post, the next Admin page deletes that copy
+      // (bms_note_saved_editor_copy() and assets/admin.js).
+      if (!autosaveKeyField) {
+        const keyField = document.createElement('input');
+        keyField.type = 'hidden';
+        keyField.name = 'autosave_key';
+        keyField.value = autosaveKeyValue();
+        form.appendChild(keyField);
+      }
       const autosaveUrl = root.getAttribute('data-autosave-url') || '';
       function parseAutosaveTimestamp(value) {
         if (!value) { return 0; }
@@ -1904,27 +2747,18 @@
         if (titleField && saved.title) { titleField.value = saved.title; }
         if (slugField && saved.slug) { slugField.value = saved.slug; slugField.dispatchEvent(new Event('input', { bubbles: true })); }
         textarea.value = saved.markdown;
-        visual.innerHTML = markdownToHtml(saved.markdown);
-        clearVisualEdited(root);
+        renderVisualPane(root, saved.markdown);
         scheduleComposerViewportFill(root);
         hideRestoreBanner(false);
         dirty = true;
         showSaveState(label || 'Restored autosave.', 'dirty');
       }
+      // Deletes this post's browser copy. Copies of other posts stay.
       function clearBrowserAutosave() {
         try {
-          const currentKey = autosaveKeyValue();
-          const oldPathKey = 'bonumark-autosave:' + location.pathname;
-          localStorage.removeItem(currentKey);
+          localStorage.removeItem(autosaveKeyValue());
           // Older pre-session builds used the pathname directly. Clear it too so a stale browser copy cannot reappear.
-          localStorage.removeItem(oldPathKey);
-          for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-            const key = localStorage.key(index);
-            if (!key || key.indexOf('bonumark-autosave:') !== 0) { continue; }
-            if (key === currentKey || key === oldPathKey || key.indexOf(location.pathname) !== -1) {
-              localStorage.removeItem(key);
-            }
-          }
+          localStorage.removeItem('bonumark-autosave:' + location.pathname);
         } catch (error) {}
         try {
           if (window.sessionStorage && autosaveSessionStorageKey.indexOf('bonumark-editor-session:') === 0) {
@@ -2157,7 +2991,8 @@
           return;
         }
         showSaveState('Saving changes...', 'saving');
-        clearBrowserAutosave();
+        // The browser copy stays until the server has saved the post: a save
+        // the server refuses must not take the only copy with it.
         dirty = false;
         showSaveState('Submitting saved changes...', 'saving');
       });

@@ -2646,6 +2646,63 @@ function bms_get_flash(): array
     return $messages;
 }
 
+/**
+ * Note that the server saved a post the editor may have kept a browser copy
+ * of. When autosave fails, the editor keeps a full copy of the post in the
+ * browser's localStorage under its autosave key. Once the post is saved, the
+ * next Admin page names that key, and assets/admin.js deletes the copy. The
+ * key is noted with the older key the same editor screen used.
+ */
+function bms_note_saved_editor_copy(string $key): void
+{
+    $key = trim($key);
+    if (session_status() !== PHP_SESSION_ACTIVE || preg_match('/^bonumark-autosave:[^\s"\'<>\\\\]{1,300}$/', $key) !== 1) {
+        return;
+    }
+    $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
+    $keys[] = $key;
+    if (preg_match('/^(bonumark-autosave:.+?):(?:file:.+|new-stream-post)$/', $key, $older) === 1) {
+        $keys[] = $older[1];
+    }
+    $_SESSION['bms_saved_editor_copies'] = array_slice(array_values(array_unique(array_filter($keys, 'is_string'))), -20);
+}
+
+/** The editor copies noted since the last Admin page, which are then forgotten. */
+function bms_take_saved_editor_copies(): array
+{
+    $keys = is_array($_SESSION['bms_saved_editor_copies'] ?? null) ? $_SESSION['bms_saved_editor_copies'] : [];
+    unset($_SESSION['bms_saved_editor_copies']);
+    return array_values(array_filter($keys, 'is_string'));
+}
+
+/**
+ * Deletes the signed-in user's server autosave of the post just saved: the
+ * record under the autosave_key its editor sent. Call it only once the save
+ * has succeeded. The key must name that post, by its file ($file, as the
+ * editor opened it) or, for a new post, as a new post, so a save never
+ * deletes another post's autosave.
+ */
+function bms_clear_submitted_autosave(string $file = ''): void
+{
+    $key = trim((string)($_POST['autosave_key'] ?? ''));
+    $names = $file !== '' ? ':file:' . basename($file) : ':new-stream-post';
+    if (preg_match('/^bonumark-autosave:\/[^\s:"\'<>\\\\]*' . preg_quote($names, '/') . '$/', $key) !== 1 || !function_exists('bms_delete_autosave')) {
+        return;
+    }
+    bms_delete_autosave($key);
+}
+
+/**
+ * The address fragment that sends the page loaded after a successful
+ * sign-out the code the sign-out form sent, so assets/sign-out.js there
+ * deletes the editor's browser copies. Empty when the form sent no code.
+ */
+function bms_signed_out_fragment(): string
+{
+    $code = (string)($_POST['sign_out_code'] ?? '');
+    return preg_match('/^[0-9a-f]{32}$/', $code) === 1 ? '#bonumark-signed-out=' . $code : '';
+}
+
 
 /**
  * True when the visitor reached this site over HTTPS.

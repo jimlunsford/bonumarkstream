@@ -93,6 +93,7 @@ jobs:
           run_test scripts/unicode-metadata-test.php
           run_test -n scripts/unicode-metadata-test.php
           run_test scripts/security-hardening-test.php
+          run_test scripts/markdown-renderer-corpus-test.php
           run_test scripts/account-security-test.php
           run_test scripts/content-portability-test.php
           run_test scripts/admin-flash-exception-test.php
@@ -210,6 +211,7 @@ jobs:
           php scripts/unicode-metadata-test.php
           php -n scripts/unicode-metadata-test.php
           php scripts/security-hardening-test.php
+          php scripts/markdown-renderer-corpus-test.php
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
@@ -597,6 +599,9 @@ jobs:
           php scripts/admin-site-times-runtime-test.php
 
       - name: Prepare Chrome acceptance
+        # Runs after an earlier failure too, so each browser test that
+        # follows still finds playwright-core and reports its own result.
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
@@ -770,6 +775,54 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           node --check scripts/editor-roundtrip-browser-test.cjs
           php scripts/editor-roundtrip-runtime-test.php
+
+      - name: Run editor Markdown corpus browser regression
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          node --check scripts/editor-markdown-corpus-browser-test.cjs
+          php scripts/editor-markdown-corpus-runtime-test.php
+
+      - name: Run editor browser copies regression
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          node --check scripts/editor-autosave-copies-browser-test.cjs
+          php scripts/editor-autosave-copies-runtime-test.php
+
+      - name: Run editor server autosave browser regression
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          node --check scripts/editor-server-autosave-browser-test.cjs
+          php scripts/editor-server-autosave-runtime-test.php
 
       - name: Run palette consistency browser regression
         if: always()
@@ -1467,6 +1520,7 @@ jobs:
           php scripts/unicode-metadata-test.php
           php -n scripts/unicode-metadata-test.php
           php scripts/security-hardening-test.php
+          php scripts/markdown-renderer-corpus-test.php
           php scripts/account-security-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php

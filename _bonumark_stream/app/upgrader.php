@@ -1143,7 +1143,6 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
     $publicRoot = bms_public_path();
     $timestamp = date('Ymd-His');
     $tmpRoot = bms_root_path('tmp/upgrades/' . $timestamp . '-' . bin2hex(random_bytes(4)));
-    $backupRoot = bms_root_path('backups/upgrades/' . $timestamp);
 
     if (!is_dir($tmpRoot) && !mkdir($tmpRoot, 0755, true)) {
         throw new RuntimeException('Could not create upgrade temp directory.');
@@ -1205,7 +1204,10 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
         throw new RuntimeException('This PHP process cannot safely replace package-managed application files. First blocked path: ' . $firstPath . '. If this is the web/PHP-FPM process, keep the application tree locked and use php scripts/deploy-update.php as the application owner.');
     }
 
-    if (!is_dir($backupRoot) && !mkdir($backupRoot, 0755, true)) {
+    // A folder of its own, never one an earlier backup made in the same
+    // second already holds.
+    $backupRoot = bms_upgrade_create_backup_folder();
+    if ($backupRoot === '') {
         bms_upgrade_remove_temp($tmpRoot);
         throw new RuntimeException('Could not create upgrade backup directory.');
     }
@@ -1415,8 +1417,41 @@ function bms_upgrade_finish_backup_root(string $backupRoot, bool $create): strin
     if (!$create) {
         return '';
     }
-    $path = bms_root_path('backups/upgrades/' . date('Ymd-His') . '-finish-' . bin2hex(random_bytes(3)));
-    return is_dir($path) || @mkdir($path, 0755, true) ? $path : '';
+    return bms_upgrade_create_backup_folder('-finish');
+}
+
+/**
+ * Create a new upgrade backup folder in backups/upgrades/ and return its
+ * path, or '' when it cannot be created. It is named with the time it is
+ * made, to the microsecond, then $suffix: 20261202-063000-123456, so the
+ * names sort by age. A folder is never shared: when the name is taken, by a
+ * backup made at the same moment, the next microsecond's name is used.
+ */
+function bms_upgrade_create_backup_folder(string $suffix = ''): string
+{
+    $upgrades = bms_root_path('backups/upgrades');
+    if (!is_dir($upgrades) && !@mkdir($upgrades, 0755, true) && !is_dir($upgrades)) {
+        return '';
+    }
+    [$fraction, $seconds] = explode(' ', microtime());
+    $seconds = (int)$seconds;
+    $micro = (int)substr($fraction, 2, 6);
+    for ($attempt = 0; $attempt < 1000; $attempt++) {
+        $path = $upgrades . '/' . date('Ymd-His', $seconds) . '-' . sprintf('%06d', $micro) . $suffix;
+        // mkdir() fails when the folder exists, so only one backup gets it.
+        if (@mkdir($path, 0755)) {
+            return $path;
+        }
+        clearstatcache(true, $path);
+        if (!file_exists($path) && !is_link($path)) {
+            return '';
+        }
+        if (++$micro > 999999) {
+            $micro = 0;
+            $seconds++;
+        }
+    }
+    return '';
 }
 
 /** Copy one file into the backup folder. True when the copy exists. */
@@ -1546,10 +1581,15 @@ function bms_upgrade_backups_kept(): int
     return 3;
 }
 
-/** A folder name the upgrader gives a backup: 20261202-063000, or 20261202-063000-finish-1a2b3c. */
+/**
+ * A folder name the upgrader gives a backup: 20261202-063000-123456, or
+ * 20261202-063000-123456-finish for a folder the finish step made itself.
+ * Earlier versions named them 20261202-063000 and
+ * 20261202-063000-finish-1a2b3c.
+ */
 function bms_upgrade_is_backup_folder_name(string $name): bool
 {
-    return preg_match('/^\d{8}-\d{6}(?:-finish-[0-9a-f]{6})?$/D', $name) === 1;
+    return preg_match('/^\d{8}-\d{6}(?:-\d{6}(?:-finish)?|-finish-[0-9a-f]{6})?$/D', $name) === 1;
 }
 
 /**

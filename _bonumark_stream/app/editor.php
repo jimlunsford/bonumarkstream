@@ -26,14 +26,6 @@ function bms_editor_autosave_saved_at(?string $path = null): string
     return $timestamp ? date('c', $timestamp) : '';
 }
 
-function bms_clear_submitted_autosave(): void
-{
-    $key = trim((string)($_POST['autosave_key'] ?? ''));
-    if ($key !== '' && function_exists('bms_delete_autosave')) {
-        bms_delete_autosave($key);
-    }
-}
-
 function bms_editor_media_payload(array $media): array
 {
     $url = function_exists('bms_media_public_url_for_item') ? bms_media_public_url_for_item($media) : '';

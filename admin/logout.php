@@ -7,7 +7,7 @@ bms_require_login();
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     bms_verify_csrf();
     bms_logout();
-    bms_redirect(bms_admin_url('login.php'));
+    bms_redirect(bms_admin_url('login.php') . bms_signed_out_fragment());
 }
 
 bms_admin_header('Logout', []);
@@ -19,7 +19,7 @@ bms_admin_header('Logout', []);
 </section>
 
 <section class="panel">
-  <form method="post" action="<?= htmlspecialchars(bms_admin_url('logout.php'), ENT_QUOTES, 'UTF-8') ?>" class="stacked-actions">
+  <form method="post" action="<?= htmlspecialchars(bms_admin_url('logout.php'), ENT_QUOTES, 'UTF-8') ?>" class="stacked-actions" data-sign-out>
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <button type="submit" class="primary-button">Logout</button>
     <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('index.php'), ENT_QUOTES, 'UTF-8') ?>">Stay signed in</a>
