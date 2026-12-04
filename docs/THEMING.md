@@ -41,9 +41,11 @@ Theme packages cannot include SVG files. The theme installer refuses any package
 
 ## Copying Midnight Ledger
 
+Midnight Ledger is installed in two folders, as every theme is: its manifest, documentation, and layouts in `_bonumark_stream/themes/default/`, and its CSS and screenshot in `assets/themes/default/assets/`, the folder browsers load them from. Each file is in one of them only.
+
 To create a theme:
 
-1. Copy `_bonumark_stream/themes/default/`.
+1. Copy `_bonumark_stream/themes/default/`, and copy `assets/themes/default/assets/` into the copy as its `assets/` folder.
 2. Rename the folder and theme slug.
 3. Update `theme.json` metadata and version.
 4. Replace `assets/images/screenshot.png` with a PNG, JPEG, GIF, or WebP screenshot.
@@ -124,7 +126,9 @@ A declared but missing, malformed, unsupported, or structurally invalid layout m
 
 ## Theme asset versioning
 
-Theme assets use the theme manifest `version` as their cache revision. Bump the theme version whenever CSS, images, fonts, screenshots, or layout JSON changes.
+Browsers keep theme files for up to a year, and the service worker keeps them until the next Bonumark Stream version. So that an edited file reaches visitors at once, the address of each theme file Bonumark Stream links, the stylesheets `theme.json` declares and the screenshot, carries a fingerprint of the file, as in `theme.css?h=0123456789abcdef`: the first 16 hexadecimal digits of its SHA-256. The address changes when the file's bytes change, and only then, whatever the theme's `version` says. Fonts and images that a stylesheet loads itself with `url()` have no fingerprint: give an edited one a new file name.
+
+Bump the theme `version` whenever the theme's files change, so owners can tell one release of the theme from another.
 
 ## Profile presentation
 

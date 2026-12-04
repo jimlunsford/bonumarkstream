@@ -1,8 +1,8 @@
 # Midnight Ledger Theme Data
 
-This folder is the theme package. Bonumark Stream core renders the public pages. This theme supplies the manifest, settings, screenshot, and CSS.
+This folder holds the theme's manifest, settings, documentation, and layouts. Its screenshot and CSS are in `assets/themes/default/assets/`, the folder browsers load them from. Bonumark Stream core renders the public pages.
 
-Start with `theme.json`, then edit the design tokens at the top of `assets/css/theme.css`.
+Start with `theme.json`, then edit the design tokens at the top of `assets/themes/default/assets/css/theme.css`.
 
 ## Photo galleries
 

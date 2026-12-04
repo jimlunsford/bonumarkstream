@@ -1253,7 +1253,7 @@
     });
 
     if (!streamScript) {
-      var stylesheet = document.querySelector('link[href*="assets/stream.css"], link[href*="assets/style.css"]');
+      var stylesheet = document.querySelector('link[href*="assets/style.css"]');
       streamScript = stylesheet ? stylesheet.getAttribute('href') || '' : '';
     }
 
@@ -1262,7 +1262,7 @@
         var url = new URL(streamScript, window.location.href);
         url.search = '';
         url.hash = '';
-        return url.href.replace(/assets\/(stream\.js|stream\.css|style\.css)$/i, '');
+        return url.href.replace(/assets\/(stream\.js|style\.css)$/i, '');
       } catch (error) {
         return '';
       }

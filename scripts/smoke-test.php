@@ -652,7 +652,6 @@ $profileMigration = @file_get_contents($root . '/_bonumark_stream/migrations/001
 $profileFeaturedMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0016_profile_featured_work.php') ?: '';
 $profilePhotosMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0017_profile_photos.php') ?: '';
 $defaultThemeManifest = @file_get_contents($root . '/_bonumark_stream/themes/default/theme.json') ?: '';
-$defaultThemeCss = @file_get_contents($root . '/_bonumark_stream/themes/default/assets/css/theme.css') ?: '';
 $publicDefaultThemeCss = @file_get_contents($root . '/assets/themes/default/assets/css/theme.css') ?: '';
 $rootHtaccess = @file_get_contents($root . '/.htaccess') ?: '';
 $profileThemesSource = @file_get_contents($root . '/_bonumark_stream/app/themes.php') ?: '';
@@ -815,19 +814,14 @@ if (!str_contains($streamScript, 'function setupProfileFeaturedEditor(root)')
     || !str_contains($streamScript, 'maxFeatured = 4')) {
     bm_smoke_fail($failures, 'Profile Featured Work JavaScript is missing Add, Remove, type sync, or four-item limit handling.');
 }
-if (!str_contains($defaultThemeCss, 'align-items: flex-start;')
-    || !str_contains($publicDefaultThemeCss, 'align-items: flex-start;')) {
+if (!str_contains($publicDefaultThemeCss, 'align-items: flex-start;')) {
     bm_smoke_fail($failures, 'Bundled public shell must top-align the site grid so short pages do not stretch across the viewport.');
 }
-if (!str_contains($defaultThemeCss, '.profile-photo-gallery')
-    || !str_contains($publicDefaultThemeCss, '.profile-photo-gallery')
-    || !str_contains($defaultThemeCss, '.profile-photo-edit-row')
+if (!str_contains($publicDefaultThemeCss, '.profile-photo-gallery')
     || !str_contains($publicDefaultThemeCss, '.profile-photo-edit-row')) {
     bm_smoke_fail($failures, 'Bundled theme is missing Profile photo gallery or editor presentation rules.');
 }
-if (!str_contains($defaultThemeCss, '.profile-featured-item:last-child:nth-child(odd)')
-    || !str_contains($defaultThemeCss, 'overflow-wrap: anywhere;')
-    || !str_contains($publicDefaultThemeCss, '.profile-featured-item:last-child:nth-child(odd)')
+if (!str_contains($publicDefaultThemeCss, '.profile-featured-item:last-child:nth-child(odd)')
     || !str_contains($publicDefaultThemeCss, 'overflow-wrap: anywhere;')) {
     bm_smoke_fail($failures, 'Bundled Featured cards are missing odd-item row balancing or long-text wrapping.');
 }
@@ -1891,8 +1885,11 @@ if (!is_array($manifestData)) {
         bm_smoke_fail($failures, 'PWA manifest icons must be present.');
     } else {
         $iconSources = array_column($manifestData['icons'], 'src');
-        if (!in_array('/assets/icons/bonumark-icon-192.png', $iconSources, true) || !in_array('/assets/icons/bonumark-icon-512.png', $iconSources, true)) {
-            bm_smoke_fail($failures, 'PWA manifest must use bundled fallback icons when no Site Identity favicon is configured.');
+        foreach ([192, 512] as $fallbackIconSize) {
+            $fallbackIconPath = 'assets/icons/bonumark-icon-' . $fallbackIconSize . '.png';
+            if (!in_array('/' . $fallbackIconPath . '?h=' . substr((string)hash_file('sha256', $root . '/' . $fallbackIconPath), 0, 16), $iconSources, true)) {
+                bm_smoke_fail($failures, 'PWA manifest must use the bundled fallback icons, at addresses that carry a fingerprint of each file, when no Site Identity favicon is configured.');
+            }
         }
     }
     $shareTarget = $manifestData['share_target'] ?? null;
@@ -2912,11 +2909,11 @@ if (!is_file($themeLayoutsPath)) {
 
     $defaultThemeProbe = bms_read_theme_manifest('default');
     $defaultThemeAssetUrl = bms_public_theme_asset_url('assets/css/theme.css', 'default');
+    $defaultThemeCssFingerprint = substr((string)hash_file('sha256', $root . '/assets/themes/default/assets/css/theme.css'), 0, 16);
     if (!is_array($defaultThemeProbe)
-        || ($defaultThemeProbe['version'] ?? '') !== '1.9.7'
-        || !str_contains($defaultThemeAssetUrl, 'v=1.9.7')
-        || str_contains($defaultThemeAssetUrl, 'v=' . rawurlencode($rootVersion))) {
-        bm_smoke_fail($failures, 'Public theme assets must use the theme manifest version as their cache revision.');
+        || trim((string)($defaultThemeProbe['version'] ?? '')) === ''
+        || !str_ends_with($defaultThemeAssetUrl, '/assets/themes/default/assets/css/theme.css?h=' . $defaultThemeCssFingerprint)) {
+        bm_smoke_fail($failures, 'Public theme asset URLs must carry a fingerprint of the file, so an edited stylesheet gets a new address.');
     }
 
 
@@ -3280,7 +3277,7 @@ if (!is_file($themeLayoutsPath)) {
             bm_smoke_fail($failures, 'Midnight Ledger Home composition changed core component output: ' . $componentName);
         }
     }
-    $midnightCss = (string)@file_get_contents($root . '/_bonumark_stream/themes/default/assets/css/theme.css');
+    $midnightCss = (string)@file_get_contents($root . '/assets/themes/default/assets/css/theme.css');
     if (!str_contains($midnightCss, '/* Midnight Ledger declarative baseline: Profile + Stream Card.')
         || !str_contains($midnightCss, '.bms-layout-group-midnight-profile-hero')
         || !str_contains($midnightCss, '.bms-layout-group-midnight-stream-card-main')
@@ -3735,13 +3732,13 @@ $streamJs = @file_get_contents($root . '/assets/stream.js') ?: '';
 if (!str_contains($streamJs, 'summary, details, img, video, audio, iframe, [contenteditable], [role=button], [data-stream-actions-menu]')) {
     bm_smoke_fail($failures, 'Card click handling must ignore the front-end post actions menu.');
 }
-foreach (['assets/style.css', '_bonumark_stream/themes/default/assets/css/theme.css', 'assets/themes/default/assets/css/theme.css'] as $menuCssPath) {
+foreach (['assets/style.css', 'assets/themes/default/assets/css/theme.css'] as $menuCssPath) {
     $menuCss = (string)file_get_contents($root . '/' . $menuCssPath);
     if (!str_contains($menuCss, 'top: calc(100% + 0.45rem);') || !str_contains($menuCss, 'bottom: auto;')) {
         bm_smoke_fail($failures, 'Post options menu must open below its trigger in ' . $menuCssPath . '.');
     }
 }
-foreach (['_bonumark_stream/themes/default/assets/css/theme.css', 'assets/themes/default/assets/css/theme.css'] as $themeMenuCssPath) {
+foreach (['assets/themes/default/assets/css/theme.css'] as $themeMenuCssPath) {
     $themeMenuCss = (string)file_get_contents($root . '/' . $themeMenuCssPath);
     if (!preg_match('/\.stream-card\s*\{[^}]*overflow:\s*visible;/s', $themeMenuCss) || !str_contains($themeMenuCss, '.stream-card:has(.stream-post-actions-menu[open])')) {
         bm_smoke_fail($failures, 'Bundled theme must keep the below-trigger post options menu visible above the stream in ' . $themeMenuCssPath . '.');

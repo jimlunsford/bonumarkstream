@@ -3,7 +3,6 @@ const BMS_CACHE_PREFIX = 'bonumark-stream-static-';
 // Site Identity PWA icons use versioned dynamic URLs and are intentionally not cached here.
 const BMS_STATIC_ASSETS = [
   'assets/style.css',
-  'assets/stream.css',
   'assets/admin.css',
   'assets/admin-shell.css',
   'assets/admin-content-list.css',

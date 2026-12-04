@@ -2,7 +2,7 @@
 
 Midnight Ledger is the bundled reference theme for Bonumark Stream.
 
-To make your own theme, copy this folder, rename it, update `theme.json`, replace `assets/images/screenshot.png`, edit `assets/css/theme.css`, zip the folder, and upload it with Install Theme in Admin → Settings → Themes.
+Midnight Ledger's CSS and screenshot are in `assets/themes/default/assets/`, the folder browsers load them from. To make your own theme, copy this folder, copy `assets/themes/default/assets/` into the copy as its `assets/` folder, rename it, update `theme.json`, replace `assets/images/screenshot.png`, edit `assets/css/theme.css`, zip the folder, and upload it with Install Theme in Admin → Settings → Themes.
 
 Themes are presentation only. They may include metadata, settings, CSS, PNG, JPEG, GIF, WebP, and ICO images, fonts, screenshots, and docs. They may not include PHP, JavaScript, HTML files, SVG images, routes, database writes, or application logic.
 

@@ -168,7 +168,7 @@ Custom layouts should allow grid/flex children to shrink with `min-width: 0`, co
 
 ## Theme versioning
 
-Theme assets use the theme manifest `version` as their cache revision. Bump the theme version whenever CSS, images, fonts, screenshots, or layout JSON changes.
+The address of each theme file Bonumark Stream links carries a fingerprint of the file, so an edited stylesheet or screenshot reaches visitors without a version change; see [Theme asset versioning](THEMING.md#theme-asset-versioning). Layout JSON is read on the server, never by browsers. Bump the theme `version` whenever CSS, images, fonts, screenshots, or layout JSON change, so owners can tell one release of the theme from another.
 
 ## Compatibility promise for Schema 1
 
