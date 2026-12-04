@@ -15,7 +15,7 @@
  *    the theme page, and admin.css is not loaded.
  *
  * 3. Every custom property the bundled theme's stylesheets use is defined
- *    in them, and Midnight Ledger's version advances to 1.9.7.
+ *    in them, and Midnight Ledger's version is 1.9.7 or later.
  *
  * 4. Every --admin-* token used in shipped CSS, PHP, and JavaScript is
  *    defined in admin-shell.css.
@@ -196,7 +196,7 @@ foreach (['assets/themes/default/assets/css/theme.css'] as $relative) {
     $expect($used[1] !== [] && $undefined === [], $relative . ' defines every custom property it uses' . ($undefined === [] ? '' : ' (undefined: ' . implode(', ', $undefined) . ')'));
 }
 $manifest = json_decode((string)@file_get_contents($root . '/_bonumark_stream/themes/default/theme.json'), true);
-$expect(is_array($manifest) && ($manifest['version'] ?? '') === '1.9.7', 'Midnight Ledger is version 1.9.7, so browsers fetch its corrected stylesheet');
+$expect(is_array($manifest) && version_compare((string)($manifest['version'] ?? ''), '1.9.7', '>='), 'Midnight Ledger is version 1.9.7 or later, the version that defines --ledger-text-strong (' . (string)($manifest['version'] ?? '') . ')');
 
 // 4. Every --admin-* token that shipped CSS, PHP, or JavaScript uses is
 // defined in admin-shell.css (L26: --admin-line, --admin-panel, and
