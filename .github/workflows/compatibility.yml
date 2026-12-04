@@ -107,6 +107,7 @@ jobs:
           run_test scripts/admin-comments-runtime-test.php
           run_test scripts/stream-order-test.php
           run_test scripts/palette-consistency-test.php
+          run_test scripts/admin-css-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
@@ -214,6 +215,7 @@ jobs:
           php scripts/admin-error-messages-test.php
           php scripts/stream-order-test.php
           php scripts/palette-consistency-test.php
+          php scripts/admin-css-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
@@ -790,6 +792,35 @@ jobs:
         with:
           name: palette-browser-${{ strategy.job-index }}
           path: ${{ runner.temp }}/bms-palette-browser
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Run dead Admin CSS browser regression
+        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+          BMS_ADMIN_CSS_REPORT: ${{ runner.temp }}/bms-admin-css
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          node --check scripts/admin-tour-browser.cjs
+          php scripts/admin-css-runtime-test.php
+
+      - name: Retain dead Admin CSS browser results
+        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-css-browser
+          path: |
+            ${{ runner.temp }}/bms-admin-css/*.txt
+            ${{ runner.temp }}/bms-admin-css/*.json
+            ${{ runner.temp }}/bms-admin-css/*.log
           if-no-files-found: ignore
           retention-days: 14
 

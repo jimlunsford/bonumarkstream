@@ -36,27 +36,6 @@ body.bonumark-admin .operations-form-actions {
   gap: 10px;
 }
 
-body.bonumark-admin .operations-summary-panel {
-  padding: 16px;
-}
-
-body.bonumark-admin .operations-summary-grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-body.bonumark-admin .operations-summary-grid > div,
-body.bonumark-admin .operations-fact-card {
-  background: var(--admin-surface-2);
-  border: 1px solid var(--admin-border);
-  border-radius: 12px;
-  display: grid;
-  gap: 7px;
-  min-width: 0;
-  padding: 15px;
-}
-
 body.bonumark-admin .operations-summary-grid span,
 body.bonumark-admin .operations-fact-card span,
 body.bonumark-admin .operations-mobile-label {
@@ -65,13 +44,6 @@ body.bonumark-admin .operations-mobile-label {
   font-weight: 850;
   letter-spacing: .08em;
   text-transform: uppercase;
-}
-
-body.bonumark-admin .operations-summary-grid strong,
-body.bonumark-admin .operations-fact-card strong {
-  color: var(--admin-text);
-  font-size: 1rem;
-  overflow-wrap: anywhere;
 }
 
 body.bonumark-admin .operations-section-heading,
@@ -230,74 +202,12 @@ body.bonumark-admin .operations-diagnostic-panel {
   border-color: var(--admin-border-strong);
 }
 
-body.bonumark-admin .operations-workflow-grid {
-  align-items: start;
-  display: grid;
-  gap: 18px;
-  grid-template-columns: minmax(0, 1.45fr) minmax(300px, .55fr);
-  min-width: 0;
-}
-
 body.bonumark-admin .operations-workflow-grid > *,
 body.bonumark-admin .operations-workflow-main > *,
 body.bonumark-admin .operations-workflow-rail > *,
 body.bonumark-admin .operations-panel > *,
 body.bonumark-admin .operations-review-panel > * {
   min-width: 0;
-}
-
-body.bonumark-admin .operations-workflow-rail.is-sticky {
-  position: sticky;
-  top: 86px;
-}
-
-body.bonumark-admin .operations-step-list {
-  counter-reset: operation-step;
-}
-
-body.bonumark-admin .operations-step {
-  align-items: start;
-  display: grid;
-  gap: 12px;
-  grid-template-columns: 34px minmax(0, 1fr);
-}
-
-body.bonumark-admin .operations-step::before {
-  align-items: center;
-  background: var(--admin-surface-2);
-  border: 1px solid var(--admin-border);
-  border-radius: 50%;
-  color: var(--admin-accent);
-  content: counter(operation-step);
-  counter-increment: operation-step;
-  display: flex;
-  font-size: .8rem;
-  font-weight: 900;
-  height: 32px;
-  justify-content: center;
-  width: 32px;
-}
-
-body.bonumark-admin .operations-step strong,
-body.bonumark-admin .operations-step p {
-  display: block;
-  margin: 0;
-}
-
-body.bonumark-admin .operations-step p {
-  color: var(--admin-muted);
-  line-height: 1.55;
-  margin-top: 4px;
-}
-
-body.bonumark-admin .operations-field-grid {
-  display: grid;
-  gap: 14px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-body.bonumark-admin .operations-field-grid.is-single {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 body.bonumark-admin .operations-field-card,
@@ -423,61 +333,6 @@ body.bonumark-admin .operations-result-panel > * {
   margin: 0;
 }
 
-body.bonumark-admin .operations-result-panel.is-success {
-  border-color: var(--admin-success);
-}
-
-body.bonumark-admin .operations-result-panel.is-error {
-  border-color: var(--admin-danger);
-}
-
-body.bonumark-admin .operations-check-grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-body.bonumark-admin .operations-check-card {
-  background: var(--admin-surface-2);
-  border: 1px solid var(--admin-border);
-  border-radius: 12px;
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  padding: 16px;
-}
-
-body.bonumark-admin .operations-check-card.is-pass {
-  border-color: var(--admin-success);
-}
-
-body.bonumark-admin .operations-check-card.is-warning,
-body.bonumark-admin .operations-check-card.is-warn {
-  border-color: var(--admin-warning);
-}
-
-body.bonumark-admin .operations-check-card.is-fail,
-body.bonumark-admin .operations-check-card.is-error {
-  border-color: var(--admin-danger);
-}
-
-body.bonumark-admin .operations-check-card > * {
-  max-width: 100%;
-  min-width: 0;
-}
-
-body.bonumark-admin .operations-check-card h3,
-body.bonumark-admin .operations-check-card p {
-  margin: 0;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-body.bonumark-admin .operations-check-card p {
-  color: var(--admin-muted);
-  line-height: 1.55;
-}
-
 body.bonumark-admin .operations-preview-list,
 body.bonumark-admin .import-preview-list {
   display: grid;
@@ -564,14 +419,6 @@ body.bonumark-admin .operations-help-card {
   min-height: 150px;
 }
 
-body.bonumark-admin .operations-category-label {
-  color: var(--admin-accent);
-  font-size: .68rem;
-  font-weight: 900;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
 /* Acceptance polish for the operational hub, diagnostics, and upgrade workflow. */
 body.admin-screen-tools .operations-group-list {
   gap: 20px;
@@ -599,39 +446,13 @@ body.admin-screen-tools .operations-action-card .button-link {
   min-height: 40px;
 }
 
-body.admin-screen-system-check .operations-check-card .operation-risk-label {
-  justify-self: start;
-  width: auto;
-}
-
-body.admin-screen-upgrade .operations-workflow-grid {
-  grid-template-areas:
-    "main rail"
-    "history rail";
-}
-
 body.admin-screen-upgrade .operations-workflow-main {
   grid-area: main;
-}
-
-body.admin-screen-upgrade .operations-workflow-rail {
-  grid-area: rail;
 }
 
 body.admin-screen-upgrade .operations-workflow-history {
   grid-area: history;
   margin: 0;
-}
-
-@media (min-width: 1081px) {
-  body.admin-screen-upgrade .operations-workflow-rail .operations-fact-list > div {
-    gap: 6px;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  body.admin-screen-upgrade .operations-workflow-rail .operations-fact-list dd {
-    text-align: left;
-  }
 }
 
 /* Make operational screens feel distinct from routine Settings forms. */
@@ -645,12 +466,6 @@ body.admin-screen-system-check .operations-hero {
 
 body.admin-screen-upgrade .operations-hero {
   border-top-color: var(--admin-danger);
-}
-
-body.admin-screen-scheduled-tasks .settings-workflow-hero,
-body.admin-screen-remote-posting .settings-workflow-hero,
-body.admin-screen-security .settings-workflow-hero {
-  border-top: 3px solid var(--admin-border-strong);
 }
 
 body.admin-screen-analytics .analytics-settings-card,
@@ -675,25 +490,6 @@ body.admin-screen-analytics .analytics-danger-zone {
 }
 
 @media (max-width: 1080px) {
-  body.bonumark-admin .operations-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  body.bonumark-admin .operations-workflow-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  body.admin-screen-upgrade .operations-workflow-grid {
-    grid-template-areas:
-      "main"
-      "rail"
-      "history";
-  }
-
-  body.bonumark-admin .operations-workflow-rail.is-sticky {
-    position: static;
-  }
-
   body.bonumark-admin .operations-record-header {
     display: none;
   }
@@ -764,11 +560,6 @@ body.admin-screen-analytics .analytics-danger-zone {
     grid-column: 1 / -1;
   }
 
-  body.admin-screen-system-check .operations-check-card {
-    gap: 6px;
-    padding: 14px;
-  }
-
   body.bonumark-admin .upgrade-status-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -786,10 +577,6 @@ body.admin-screen-analytics .analytics-danger-zone {
   body.bonumark-admin .operations-summary-grid,
   body.bonumark-admin .upgrade-status-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  body.admin-screen-system-check .operations-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

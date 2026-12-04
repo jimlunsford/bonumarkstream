@@ -75,35 +75,6 @@ body.bonumark-admin-login input[type="checkbox"] {
   accent-color: var(--admin-accent);
 }
 
-/* Secondary presentation for isolated review and future appearance integration.
-   No application markup or script activates this class. It deliberately adds no
-   preference, storage, OS override, or dependency on a public theme. */
-body.bonumark-admin.admin-appearance-light {
-  --admin-bg: #ffffff;
-  --admin-surface: #f5f6f7;
-  --admin-surface-2: #f5f6f7;
-  --admin-surface-3: #ffffff;
-  --admin-surface-raised: #e9f2ef;
-  --admin-text: #192126;
-  --admin-muted: #58636b;
-  --admin-subtle: #58636b;
-  --admin-border: #dde2e5;
-  --admin-border-strong: #78848d;
-  --admin-control-outline: #78848d;
-  --admin-sidebar: #f5f6f7;
-  --admin-sidebar-hover: #e9f2ef;
-  --admin-sidebar-text: #192126;
-  --admin-accent: #175f58;
-  --admin-accent-dark: #124e48;
-  --admin-accent-text: #ffffff;
-  --admin-selected: #e9f2ef;
-  --admin-danger: #a62d32;
-  --admin-success: #175f58;
-  --admin-warning: #775511;
-  --admin-warning-surface: #fbf6e8;
-  --admin-color-scheme: light;
-}
-
 body.bonumark-admin a {
   color: var(--admin-accent);
 }
@@ -580,15 +551,6 @@ body.bonumark-admin .admin-page-heading-copy {
   min-width: 0;
 }
 
-body.bonumark-admin .admin-page-kicker {
-  color: var(--admin-subtle);
-  font-size: 0.7rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  margin: 0 0 7px;
-  text-transform: uppercase;
-}
-
 body.bonumark-admin .admin-page-title h1,
 body.bonumark-admin h1 {
   color: var(--admin-text);
@@ -871,17 +833,6 @@ body.bonumark-admin .admin-footer {
 }
 
 /* Dashboard reference screen */
-body.bonumark-admin .dashboard-hero {
-  background: var(--admin-surface);
-  border-color: var(--admin-border-strong);
-  padding: clamp(24px, 3vw, 36px);
-}
-
-body.bonumark-admin .dashboard-hero h2 {
-  font-size: clamp(1.45rem, 2.2vw, 2rem);
-  margin: 0 0 8px;
-}
-
 body.bonumark-admin .dashboard-metric-grid {
   gap: 12px;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -901,44 +852,6 @@ body.bonumark-admin .dashboard-metric-card:hover {
   transform: translateY(-1px);
 }
 
-body.bonumark-admin .dashboard-balanced-grid {
-  gap: 18px;
-  grid-template-columns: minmax(0, 1.12fr) minmax(330px, 0.88fr);
-}
-
-body.bonumark-admin .dashboard-card {
-  overflow: hidden;
-}
-
-body.bonumark-admin .dashboard-action-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-body.bonumark-admin .dashboard-action-grid .button-link,
-body.bonumark-admin .dashboard-action-grid .primary-button {
-  justify-content: flex-start;
-  min-height: 44px;
-  text-align: left;
-}
-
-body.bonumark-admin .dashboard-list-row,
-body.bonumark-admin .dashboard-attention-item,
-body.bonumark-admin .dashboard-status-item {
-  border-radius: var(--admin-radius-sm);
-}
-
-body.bonumark-admin .dashboard-list-row:hover,
-body.bonumark-admin .dashboard-attention-item:hover,
-body.bonumark-admin .dashboard-status-item:hover {
-  background: var(--admin-surface-2);
-}
-
-@media (max-width: 1120px) {
-  body.bonumark-admin .dashboard-balanced-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 900px) {
   body.bonumark-admin .admin-shell {
     display: block;
@@ -949,7 +862,6 @@ body.bonumark-admin .dashboard-status-item:hover {
     align-items: center;
     background: var(--admin-bg);
     border-bottom: 1px solid var(--admin-border);
-    display: grid;
     gap: 10px;
     grid-template-columns: 44px minmax(0, 1fr) 44px;
     min-height: 60px;
@@ -1014,25 +926,7 @@ body.bonumark-admin .dashboard-status-item:hover {
   body.bonumark-admin .admin-mobile-brand > span:last-child {
     font-size: 0.88rem;
     font-weight: 760;
-    overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  body.bonumark-admin .admin-mobile-profile {
-    align-items: center;
-    border-radius: 999px;
-    display: flex;
-    height: 44px;
-    justify-content: center;
-    justify-self: end;
-    text-decoration: none;
-    width: 44px;
-  }
-
-  body.bonumark-admin .admin-mobile-profile .admin-user-avatar-image {
-    height: 34px;
-    width: 34px;
   }
 
   body.bonumark-admin .admin-sidebar {
@@ -1072,7 +966,6 @@ body.bonumark-admin .dashboard-status-item:hover {
   }
 
   body.bonumark-admin .admin-sidebar-close {
-    display: inline-flex;
     flex: 0 0 44px;
     font-size: 1.45rem;
   }
@@ -1124,10 +1017,6 @@ body.bonumark-admin .dashboard-status-item:hover {
     padding: 20px;
   }
 
-  body.bonumark-admin .dashboard-hero {
-    padding: 24px 20px;
-  }
-
   body.bonumark-admin .dashboard-hero,
   body.bonumark-admin .dashboard-hero-actions,
   body.bonumark-admin .section-header-row,
@@ -1138,10 +1027,6 @@ body.bonumark-admin .dashboard-status-item:hover {
 
   body.bonumark-admin .dashboard-metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  body.bonumark-admin .dashboard-action-grid {
-    grid-template-columns: 1fr;
   }
 
   body.bonumark-admin .admin-table {
@@ -1219,13 +1104,6 @@ body.bonumark-admin .dashboard-status-item:hover {
 
   body.bonumark-admin .dashboard-metric-card {
     min-height: 104px;
-  }
-
-  body.bonumark-admin .dashboard-list-row,
-  body.bonumark-admin .dashboard-attention-item,
-  body.bonumark-admin .dashboard-status-item {
-    align-items: flex-start;
-    gap: 10px;
   }
 
   body.bonumark-admin .admin-footer {

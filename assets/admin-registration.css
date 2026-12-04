@@ -23,26 +23,12 @@ body.bonumark-admin .registration-section-heading > div {
   min-width: 0;
 }
 
-body.bonumark-admin .registration-mode-pill {
-  flex: 0 0 auto;
-  margin-top: 4px;
-}
-
 body.bonumark-admin .registration-attention-panel {
   border-left: 3px solid var(--admin-accent);
 }
 
 body.bonumark-admin .registration-attention-panel .button-link {
   flex: 0 0 auto;
-  margin: 0;
-}
-
-body.bonumark-admin .registration-summary-panel {
-  padding: 18px 20px;
-}
-
-body.bonumark-admin .registration-summary-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
 }
 
@@ -307,10 +293,6 @@ body.bonumark-admin .registration-mobile-label {
 }
 
 @media (max-width: 900px) {
-  body.bonumark-admin .registration-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   body.bonumark-admin .registration-workflow-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -381,10 +363,6 @@ body.bonumark-admin .registration-mobile-label {
   body.bonumark-admin .registration-invites-heading {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  body.bonumark-admin .registration-mode-pill {
-    align-self: flex-start;
   }
 
   body.bonumark-admin .registration-attention-panel .button-link {

@@ -135,12 +135,17 @@ function bts_free_address(): string
  * files a router passes through, and the router's own shutdown functions
  * run before such a file, so a hook that inspects a page uses request_hook
  * for clean routes and php_ini auto_prepend_file for files such as
- * admin/*.php.
+ * admin/*.php. id (s and 8 hex digits) and address (127.0.0.1:port) fix the
+ * table prefix, folder and port, so two trees can be served at the same
+ * address one after the other.
  */
 function bts_site_start(array $options = []): string
 {
     bts_require_database();
-    $id = 's' . bin2hex(random_bytes(4));
+    $id = (string)($options['id'] ?? ('s' . bin2hex(random_bytes(4))));
+    if (preg_match('/^s[0-9a-f]{8}$/D', $id) !== 1 || isset($GLOBALS['bts_sites'][$id])) {
+        throw new InvalidArgumentException('A site id is s and 8 hex digits, not already in use.');
+    }
     $source = rtrim((string)($options['source'] ?? dirname(__DIR__, 2)), '/');
     // The folder the site is installed in, such as /blog; '' for the root.
     $path = (string)($options['path'] ?? '');
@@ -157,7 +162,7 @@ function bts_site_start(array $options = []): string
             mkdir($root . '/' . $directory, 0700, true);
         }
     }
-    $address = bts_free_address();
+    $address = (string)($options['address'] ?? bts_free_address());
     $base = 'http://' . $address . $path;
     $site = ['id' => $id, 'source' => $source, 'root' => $root, 'docroot' => $docroot, 'path' => $path, 'prefix' => $prefix, 'address' => $address, 'origin' => 'http://' . $address, 'base' => $base, 'process' => null];
     $GLOBALS['bts_sites'][$id] = $site;

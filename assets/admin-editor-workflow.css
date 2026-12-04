@@ -185,21 +185,6 @@ body.bonumark-admin .publish-more-actions-body {
   padding-top: 8px;
 }
 
-body.bonumark-admin .editor-native-disclosure {
-  margin-top: 0;
-  padding-top: 0;
-}
-
-body.bonumark-admin .editor-native-disclosure > summary {
-  color: var(--admin-text);
-  font-size: 1rem;
-  padding: 0;
-}
-
-body.bonumark-admin .editor-native-disclosure-body {
-  padding-top: 14px;
-}
-
 body.bonumark-admin .editor-location-card .editor-card-heading,
 body.bonumark-admin .editor-native-disclosure .editor-card-heading {
   display: none;

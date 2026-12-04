@@ -296,12 +296,10 @@ essential-control outline, and visible keyboard focus. Hue is reserved for succe
 danger, and warning status; never use green, teal, or blue-gray tints for surfaces,
 borders, or emphasis. Keep decorative separators
 separate from essential control boundaries. General Settings uses 16px mobile
-margins and 44px controls. Admin remains fixed dark at runtime. The dormant
-`admin-appearance-light` body class supplies a secondary palette for isolated
-review of the shell and General form; no application code activates it. A mode
-selector or operating-system preference integration requires a separate behavior
-decision and regression checks for the remaining legacy screens. Do not connect
-Admin appearance to public themes or introduce stored preferences implicitly.
+margins and 44px controls. The Admin is dark only. It has no light palette and
+no appearance mode: no body class, stored preference, operating-system
+preference, or public theme changes its colors. Do not add one without a
+product-level decision. Do not connect Admin appearance to public themes.
 
 Do not introduce a feature-specific palette, button system, corner radius, shadow language, or typography scale without a product-level decision to extend the design system.
 
@@ -407,6 +405,7 @@ A new or changed Admin workflow is not complete until the applicable items below
 - [ ] PHP syntax passes
 - [ ] JavaScript syntax passes when JavaScript changed
 - [ ] CSS and JSON validation pass when those files changed
+- [ ] Admin stylesheet changes pass `php scripts/admin-css-test.php` and `php scripts/admin-css-runtime-test.php`, and `php scripts/admin-screenshot-compare.php` against the parent commit shows only the intended differences
 - [ ] `php scripts/smoke-test.php --source-tree` passes (see [Package smoke test](../CONTRIBUTING.md#package-smoke-test))
 - [ ] Database or migration changes are tested on disposable MySQL or MariaDB when applicable
 - [ ] Release manifest and ZIP integrity pass before packaging

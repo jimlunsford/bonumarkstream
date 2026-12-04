@@ -890,13 +890,6 @@ if (!str_contains($readme, '[CHANGELOG.md](CHANGELOG.md)')) {
 
 $adminUiGuidelines = @file_get_contents($root . '/docs/ADMIN-UI-GUIDELINES.md') ?: '';
 $adminOperationsCss = @file_get_contents($root . '/assets/admin-operations.css') ?: '';
-if (!str_contains($adminOperationsCss, '@media (min-width: 1081px)')
-    || !str_contains($adminOperationsCss, 'body.admin-screen-upgrade .operations-workflow-rail .operations-fact-list > div')
-    || !str_contains($adminOperationsCss, 'body.admin-screen-upgrade .operations-workflow-rail .operations-fact-list dd')
-    || !str_contains($adminOperationsCss, 'grid-template-columns: minmax(0, 1fr);')
-    || !str_contains($adminOperationsCss, 'text-align: left;')) {
-    bm_smoke_fail($failures, 'Upgrade protected-data facts must stack and align left in the narrow desktop operations rail.');
-}
 $contributing = @file_get_contents($root . '/CONTRIBUTING.md') ?: '';
 foreach ([
     '# Bonumark Stream Admin UI Guidelines',
@@ -1270,8 +1263,7 @@ $editorJs = @file_get_contents($root . '/assets/editor.js') ?: '';
 $mediaAdmin = @file_get_contents($root . '/admin/media.php') ?: '';
 if ($adminShellCss === ''
     || !str_contains($adminShellCss, 'body.bonumark-admin {')
-    || !str_contains($adminShellCss, '--admin-control-outline:')
-    || !str_contains($adminShellCss, 'body.bonumark-admin.admin-appearance-light {')) {
+    || !str_contains($adminShellCss, '--admin-control-outline:')) {
     bm_smoke_fail($failures, 'Admin shell foundation stylesheet is missing.');
 }
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-shell.css')") || !str_contains($adminLayout, 'data-admin-nav-open') || !str_contains($adminLayout, 'admin-sidebar-backdrop')) {
@@ -1616,14 +1608,12 @@ if (!str_contains($adminOperationsCss, 'Bonumark Stream Admin Operations')
     || !str_contains($adminOperationsCss, '@media (max-width: 720px)')) {
     bm_smoke_fail($failures, 'Operations stylesheet is missing risk, workflow, record, or phone rules.');
 }
-if (!str_contains($adminOperationsCss, '.operations-check-card > *')
-    || !str_contains($adminOperationsCss, 'body.admin-screen-tools .operations-group-list')
+if (!str_contains($adminOperationsCss, 'body.admin-screen-tools .operations-group-list')
     || !str_contains($adminOperationsCss, 'body.admin-screen-upgrade .operations-workflow-history')
-    || !str_contains($adminOperationsCss, 'grid-template-areas:')
     || !str_contains($upgradeAdmin, 'operations-workflow-history')
     || !str_contains($upgradeAdmin, 'Version change')
     || !str_contains($upgradeAdmin, 'is-version-change')) {
-    bm_smoke_fail($failures, 'Tools and System acceptance polish is missing diagnostic wrapping, Upgrade flow placement, or compact history records.');
+    bm_smoke_fail($failures, 'Tools and System acceptance polish is missing the Tools groups or compact Upgrade history records.');
 }
 if (!str_contains($toolsAdmin, 'Move data')
     || !str_contains($toolsAdmin, 'Maintain software')
