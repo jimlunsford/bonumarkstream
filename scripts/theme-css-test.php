@@ -19,6 +19,14 @@
  *    nothing uses the custom properties it defines. With Chrome's CSS
  *    coverage (scripts/theme-css-runtime-test.php), such a rule is provably
  *    dead.
+ *
+ * 4. No declaration of Midnight Ledger's stylesheet always loses to a later
+ *    one: in the same rule, or in a later rule with the same selector under
+ *    the same conditions or fewer, with a value every browser that keeps the
+ *    earlier value keeps too. The tokens are declared in one block, each
+ *    once, and no custom property is declared twice for the same selector.
+ *    The declarations kept only for browsers without a newer CSS feature,
+ *    such as clamp(), are the listed ones.
  */
 declare(strict_types=1);
 
@@ -123,6 +131,38 @@ foreach ($themeStylesheets as $file) {
     $lines = array_sum(array_map(static fn(array $rule): int => $rule['end_line'] - $rule['line'] + 1, $candidates));
     $expect($candidates === [], 'No rule of ' . $file . ' is statically unmatched while nothing uses its custom properties (' . count($candidates) . ' rules, ' . $lines . ' lines'
         . ($candidates === [] ? '' : ', such as ' . implode('; ', array_map(static fn(array $rule): string => $rule['line'] . ' ' . substr(bac_squash($rule['selector_text']), 0, 60), array_slice($candidates, 0, 5)))) . ')');
+}
+
+// 4. No declaration always loses, and each token is declared once.
+$sample = "a { margin: 1px; margin: 2px; }\n.b { font-size: 2rem; }\n.b { font-size: clamp(1rem, 2vw, 3rem); }\n"
+    . ".c { width: clamp(1px, 2px, 3px); }\n.c { width: clamp(2px, 3px, 4px); }\n.d { gap: clamp(1px, 2px, 3px); }\n.d { gap: min(1px, 2px); }\n.e { color: red; }\n.e { color: var(--x); }\n";
+$sampleLines = array_map(static fn(array $entry): int => $entry['declaration']['line'], array_values(btc_overridden('sample.css', $sample)));
+sort($sampleLines);
+$expect($sampleLines === [1, 4, 8], 'A declaration loses when the later value needs no CSS feature the earlier one lacks, and a value needing more, such as clamp(), leaves the earlier one as a fallback');
+foreach ($themeStylesheets as $file) {
+    $css = (string)file_get_contents($root . '/' . $file);
+    $overridden = btc_overridden($file, $css);
+    $expect($overridden === [], 'No declaration of ' . $file . ' always loses to a later one (' . count($overridden)
+        . ($overridden === [] ? '' : ', such as ' . implode('; ', array_map(static fn(array $entry): string => $entry['declaration']['line'] . ' ' . $entry['declaration']['property'], array_slice(array_values($overridden), 0, 6)))) . ')');
+    $blocks = btc_token_blocks($css);
+    $expect(count($blocks) === 1, $file . ' declares its tokens in one block (' . implode(', ', $blocks) . ')');
+    $repeated = btc_repeated_custom_properties($css);
+    $expect($repeated === [], $file . ' declares each custom property once for each selector (' . count($repeated)
+        . ($repeated === [] ? '' : ' repeated, such as ' . implode('; ', array_map(static fn(string $key, array $lines): string => $key . ' at ' . implode(', ', $lines), array_slice(array_keys($repeated), 0, 4), array_slice($repeated, 0, 4)))) . ')');
+    // Kept for browsers without a newer CSS feature: each would lose in a
+    // browser with every feature.
+    $fallbacks = [];
+    foreach (bac_overridden([$file => bac_parse($css)], static fn(string $later, string $earlier): bool => true) as $entry) {
+        $fallbacks[] = bac_squash($entry['rule']['selector_text']) . ' | ' . $entry['declaration']['property'] . ': ' . $entry['declaration']['value']
+            . ($entry['rule']['context'] === [] ? '' : ' [' . implode(' ', $entry['rule']['context']) . ']');
+    }
+    sort($fallbacks);
+    $expect($fallbacks === [
+        'body.bonumark-public .stream-site-wrapper | padding-left: 0.55rem [@media (max-width: 520px)]',
+        'body.bonumark-public .stream-site-wrapper | padding-left: 0.55rem [@media (max-width: 640px)]',
+        'body.bonumark-public .stream-site-wrapper | padding-right: 0.55rem [@media (max-width: 520px)]',
+        'body.bonumark-public .stream-site-wrapper | padding-right: 0.55rem [@media (max-width: 640px)]',
+    ], 'The declarations of ' . $file . ' kept only as fallbacks for browsers without clamp() are the listed ones (' . count($fallbacks) . ')');
 }
 
 fwrite(STDOUT, "\nBundled theme CSS static test: {$checks} checks, {$failures} failed.\n");

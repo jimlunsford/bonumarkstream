@@ -913,29 +913,42 @@ function bac_shorthand_members(): array
 }
 
 /**
+ * What a value uses that some browsers in use cannot parse: newer functions,
+ * units and keywords, and the slash alpha of rgb() and hsl(). None for a
+ * value with var(), which every browser keeps when it reads the stylesheet.
+ */
+function bac_value_features(string $value): array
+{
+    $value = strtolower($value);
+    if (str_contains($value, 'var(')) {
+        return [];
+    }
+    $features = [];
+    foreach ([
+        '/\b(min|max|clamp|color-mix|env|light-dark|oklch|oklab|lab|lch|hwb|color|fit-content|anchor|round|mod|rem|sin|cos|attr|image-set|cross-fade|conic-gradient|repeating-conic-gradient)\(/' => '%s()',
+        '/\d(dvh|svh|lvh|dvw|svw|lvw|dvi|dvb|cqw|cqh|cqi|cqb|cqmin|cqmax|vi|vb|lh|rlh|ic|cap)\b/' => '%s unit',
+        '/\b(fit-content|max-content|min-content|subgrid|contents|balance|pretty|stretch|clip|overlay|anchor-center|stable|both-edges|dense|start|end|space-evenly|-webkit-[a-z-]+|-moz-[a-z-]+)\b/' => '%s keyword',
+        '/(?:rgba?|hsla?)\([^)]*(\/)/' => 'slash alpha',
+    ] as $pattern => $label) {
+        if (preg_match_all($pattern, $value, $matches) > 0) {
+            foreach ($matches[1] as $match) {
+                $features[sprintf($label, $match)] = true;
+            }
+        }
+    }
+    $features = array_keys($features);
+    sort($features);
+    return $features;
+}
+
+/**
  * Whether every browser that keeps an earlier declaration of the property
  * also keeps this value: var() always parses, and so do values built only
  * from long-supported functions, units and keywords.
  */
 function bac_value_always_parses(string $value): bool
 {
-    $value = strtolower($value);
-    if (str_contains($value, 'var(')) {
-        return true;
-    }
-    if (preg_match('/\b(?:min|max|clamp|color-mix|env|light-dark|oklch|oklab|lab|lch|hwb|color|fit-content|anchor|round|mod|rem|sin|cos|attr|image-set|cross-fade|conic-gradient|repeating-conic-gradient)\(/', $value) === 1) {
-        return false;
-    }
-    if (preg_match('/\d(?:dvh|svh|lvh|dvw|svw|lvw|dvi|dvb|cqw|cqh|cqi|cqb|cqmin|cqmax|vi|vb|lh|rlh|ic|cap)\b/', $value) === 1) {
-        return false;
-    }
-    if (preg_match('/\b(?:fit-content|max-content|min-content|subgrid|contents|balance|pretty|stretch|clip|overlay|anchor-center|stable|both-edges|dense|start|end|space-evenly|-webkit-[a-z-]+|-moz-[a-z-]+)\b/', $value) === 1) {
-        return false;
-    }
-    if (preg_match('/(?:rgba?|hsla?)\([^)]*\//', $value) === 1) {
-        return false;
-    }
-    return true;
+    return bac_value_features($value) === [];
 }
 
 /**
@@ -944,13 +957,17 @@ function bac_value_always_parses(string $value): bool
  * selector, under the same @media/@supports/@container conditions or fewer,
  * that comes after it on every page where the earlier one can apply, sets
  * the property (or a shorthand that sets it), is !important if the earlier
- * one is, and parses wherever the earlier one does.
+ * one is, and parses wherever the earlier one does: by default, everywhere
+ * (bac_value_always_parses()); $keptWherever(later, earlier) may say so for
+ * a pair of values instead.
  *
  * @param array<string, list<array>> $sheets file => bac_parse() rules
  * @return array<string, array> "file:rule:declaration" => [file, rule, declaration, by]
  */
-function bac_overridden(array $sheets): array
+function bac_overridden(array $sheets, ?callable $keptWherever = null): array
 {
+    // Whether every browser that keeps the earlier value keeps the later one.
+    $keptWherever ??= static fn(string $later, string $earlier): bool => bac_value_always_parses($later);
     $members = bac_shorthand_members();
     $covers = static function (string $later, string $earlier) use ($members): bool {
         return $later === $earlier || in_array($earlier, $members[$later] ?? [], true);
@@ -994,7 +1011,7 @@ function bac_overridden(array $sheets): array
                     $winner = null;
                     // A later declaration in the same rule.
                     foreach (array_slice($rule['declarations'], $position + 1) as $next) {
-                        if ($covers($next['property'], $property) && (!$declaration['important'] || $next['important']) && bac_value_always_parses($next['value'])) {
+                        if ($covers($next['property'], $property) && (!$declaration['important'] || $next['important']) && $keptWherever($next['value'], $declaration['value'])) {
                             $winner = $file . ':' . $next['line'];
                         }
                     }
@@ -1009,7 +1026,7 @@ function bac_overridden(array $sheets): array
                             continue;
                         }
                         foreach ($other['declarations'] as $next) {
-                            if ($covers($next['property'], $property) && (!$declaration['important'] || $next['important']) && bac_value_always_parses($next['value'])) {
+                            if ($covers($next['property'], $property) && (!$declaration['important'] || $next['important']) && $keptWherever($next['value'], $declaration['value'])) {
                                 $winner = $otherFile . ':' . $next['line'];
                             }
                         }

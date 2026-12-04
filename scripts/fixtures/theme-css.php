@@ -7,6 +7,20 @@
  * runtime markup can match and whose custom properties nothing uses. A rule
  * is provably dead only if Chrome's CSS coverage also never sees it match on
  * any public page (scripts/theme-css-runtime-test.php).
+ *
+ * btc_overridden() returns the declarations that always lose to a later one
+ * in the same stylesheet. The theme stylesheet is the last one a public page
+ * loads, so no other stylesheet can override it. A later value counts when
+ * every browser that keeps the earlier value keeps it too: it needs no
+ * feature the earlier value does not (scripts/fixtures/admin-css.php,
+ * bac_value_features()). An earlier value that is a fallback for browsers
+ * without such a feature does not always lose.
+ *
+ * btc_repeated_custom_properties() returns each custom property declared
+ * more than once for the same selector under the same conditions: the later
+ * declaration always wins, so the earlier one is dead weight, and a token
+ * should be declared once. btc_token_blocks() returns the rules that declare
+ * the theme's tokens.
  */
 declare(strict_types=1);
 
@@ -51,6 +65,52 @@ function btc_dead_candidates(string $root, string $file, ?array $index = null, ?
         $candidates[$file . ':' . $rule['line']] = $rule;
     }
     return $candidates;
+}
+
+/** The declarations of one stylesheet that always lose to a later declaration in it. */
+function btc_overridden(string $file, string $css): array
+{
+    return bac_overridden([$file => bac_parse($css)], static fn(string $later, string $earlier): bool
+        => array_diff(bac_value_features($later), bac_value_features($earlier)) === []);
+}
+
+/**
+ * The custom properties declared more than once for the same selector under
+ * the same conditions, as "property for selector [conditions]" => the lines.
+ */
+function btc_repeated_custom_properties(string $css): array
+{
+    $seen = [];
+    foreach (bac_parse($css) as $rule) {
+        foreach ($rule['declarations'] as $declaration) {
+            if (!str_starts_with($declaration['property'], '--')) {
+                continue;
+            }
+            foreach ($rule['selectors'] as $selector) {
+                $key = $declaration['property'] . ' for ' . bac_normalize_selector($selector) . ($rule['context'] === [] ? '' : ' [' . implode(' ', $rule['context']) . ']');
+                $seen[$key][] = $declaration['line'];
+            }
+        }
+    }
+    return array_filter($seen, static fn(array $lines): bool => count($lines) > 1);
+}
+
+/** The lines of the rules that declare custom properties for exactly the selector $selector, with no conditions: the token blocks. */
+function btc_token_blocks(string $css, string $selector = 'body.bonumark-public'): array
+{
+    $blocks = [];
+    foreach (bac_parse($css) as $rule) {
+        if ($rule['context'] !== [] || array_map('bac_normalize_selector', $rule['selectors']) !== [$selector]) {
+            continue;
+        }
+        foreach ($rule['declarations'] as $declaration) {
+            if (str_starts_with($declaration['property'], '--')) {
+                $blocks[] = $rule['line'];
+                break;
+            }
+        }
+    }
+    return $blocks;
 }
 
 /**
