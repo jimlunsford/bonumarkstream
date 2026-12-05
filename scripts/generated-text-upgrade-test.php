@@ -347,6 +347,7 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
     }
 
     $changes = gt_post_changes($before, $after);
+    // The values that changed, counted from the two snapshots.
     $counts = ['title' => 0, 'seo_title' => 0, 'description' => 0, 'in_sitemap' => 0];
     $wrong = [];
     foreach ($before['posts'] as $id => $row) {
@@ -360,10 +361,10 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
         }
         foreach (['title', 'description', 'in_sitemap'] as $field) {
             $value = $want[$field] ?? $row[$field];
-            if ((string)$new[$field] !== (string)$value) {
-                $wrong[] = $row['slug'] . ': ' . $field . ' is ' . gt_show($new[$field]) . ', not ' . gt_show($value);
+            if ((string)($new[$field] ?? '') !== (string)$value) {
+                $wrong[] = $row['slug'] . ': ' . $field . ' is ' . gt_show($new[$field] ?? null) . ', not ' . gt_show($value);
             }
-            if (array_key_exists($field, $want) && (string)$row[$field] !== (string)$value) {
+            if ((string)($new[$field] ?? '') !== (string)$row[$field]) {
                 $counts[$field]++;
             }
         }
@@ -371,7 +372,7 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
         if (($newFront['seo_title'] ?? null) !== $seoTitle) {
             $wrong[] = $row['slug'] . ': search title is ' . gt_show($newFront['seo_title'] ?? null) . ', not ' . gt_show($seoTitle);
         }
-        if (isset($want['seo_title'])) {
+        if (($newFront['seo_title'] ?? null) !== ($oldFront['seo_title'] ?? null)) {
             $counts['seo_title']++;
         }
         // The front matter holds the title and description too, and only
@@ -401,7 +402,7 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
         }
     }
     fwrite(STDOUT, 'Changed: ' . $counts['title'] . ' titles, ' . $counts['seo_title'] . ' search titles, ' . $counts['description'] . ' descriptions (' . array_sum(array_slice($counts, 0, 3)) . ' generated values), and ' . $counts['in_sitemap'] . ' sitemap keys, in ' . count($changes) . ' of ' . number_format(count($before['posts'])) . " posts\n");
-    bts_check($counts === $expectedCounts, 'The counts are the expected ' . gt_show($expectedCounts) . ' (got ' . gt_show($counts) . ')');
+    bts_check($counts === $expectedCounts, 'The values that changed in the database are as many as expected: ' . gt_show($expectedCounts) . ($counts === $expectedCounts ? '' : ' (got ' . gt_show($counts) . ')'));
     bts_check($before['tables'] === $after['tables'] && $before['posts_definition'] === $after['posts_definition'], 'No other table, and not the posts table\'s definition, changes');
 
     foreach ($streamCases as $slug => $case) {
