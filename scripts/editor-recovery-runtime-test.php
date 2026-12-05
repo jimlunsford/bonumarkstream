@@ -42,6 +42,12 @@
  *   lists those links; an address Link Recovery put back is kept, and the
  *   block is still found;
  * - a restore of a post followers have sends them an Update;
+ * - a post with 500 revisions is read back to the oldest; one with more
+ *   revisions, or more revision text, than are read for one post is listed
+ *   with a note that its older revisions were not compared and a link to
+ *   them, found blocks or not, as is a post with a revision the port cannot
+ *   read; a post of about 4,000 lines, too long to line up line by line, has
+ *   its rewritten block found, and Restore puts back exactly that block;
  * - a site without rewritten blocks says so, with no Restore label, as Link
  *   Recovery does when no link points at #;
  * - with about 15,000 posts at memory_limit=128M, the first, next and last
@@ -311,7 +317,8 @@ function editor_recovery_text(?DOMNode $node): string
  * original (the text as shown, now null when the block is not in the post),
  * the revision it names, the revision Compare Revision opens, whether
  * Restore is offered and why not; the labels of the post's restore buttons;
- * the empty state's heading; and the address of the next page.
+ * the post's own notes and the addresses they link to; the empty state's
+ * heading; and the address of the next page.
  */
 function editor_recovery_read_screen(string $html): array
 {
@@ -356,7 +363,15 @@ function editor_recovery_read_screen(string $html): array
         foreach ($xpath->query('.//form//button', $item) as $button) {
             $buttons[] = editor_recovery_text($button);
         }
-        $screen['items'][$title] = ['blocks' => $blocks, 'buttons' => $buttons];
+        $notes = [];
+        $links = [];
+        foreach ($xpath->query('./p[contains(@class, "system-note")]', $item) as $note) {
+            $notes[] = editor_recovery_text($note);
+            foreach ($xpath->query('.//a', $note) as $link) {
+                $links[] = html_entity_decode($link->getAttribute('href'), ENT_QUOTES, 'UTF-8');
+            }
+        }
+        $screen['items'][$title] = ['blocks' => $blocks, 'buttons' => $buttons, 'notes' => $notes, 'links' => $links];
     }
     $screen['empty'] = editor_recovery_text($xpath->query('//section[@id="rewritten-blocks"]//div[contains(@class, "settings-empty-state")]/*[self::h2 or self::h3]')->item(0));
     $screen['risk'] = $xpath->query('//section[@id="rewritten-blocks"]//span[contains(@class, "operation-risk-label")]')->length > 0;
@@ -733,6 +748,87 @@ bts_section('A restore sends followers an Update', static function () use ($sour
         'Restoring a block of a post followers have records an Update for its follower (' . ($event['event_type'] ?? 'no event') . ', ' . ($deliveries() - $before) . ' delivery)');
     $content = (string)($payload['object']['content'] ?? '');
     bts_check(substr_count($content, '<ul') === 3, 'The Update carries the restored text, its nested lists included (' . substr_count($content, '<ul') . ' lists)');
+});
+
+bts_section('Long histories, very long posts, and revisions the port cannot read', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $base = bts_site($site)['base'];
+    $nested = editor_recovery_v087($base)['nested-list'];
+    // Blocks joined as v0.8.7 saved them: one blank line apart, framed with line breaks.
+    $join = static fn(string ...$parts): string => "\n" . implode("\n\n", array_map(static fn(string $part): string => trim($part, "\n"), $parts)) . "\n";
+    $post = static fn(string $title, string $body, array $revisions): array =>
+        ['title' => $title, 'status' => 'published', 'type' => 'stream', 'body' => $body, 'revisions' => $revisions, 'restored' => null];
+    // A post's revisions, oldest first: the first save rewrote its nested
+    // list, and each later save changed only the note below it.
+    $history = static function (int $saves, string $above = '') use ($nested, $join): array {
+        $parts = static fn(string $list, string $note): array => array_values(array_filter([$above, $list, $note], static fn(string $part): bool => $part !== ''));
+        $revisions = [['body' => $join(...$parts($nested['original'], 'Note 0.')), 'status' => 'published']];
+        for ($k = 1; $k < $saves; $k++) {
+            $revisions[] = ['body' => $join(...$parts($nested['visual'], 'Note ' . $k . '.')), 'status' => 'published'];
+        }
+        return $revisions;
+    };
+    $essay = '';
+    for ($i = 0; $i < 300; $i++) {
+        $essay .= ($i > 0 ? "\n\n" : '') . 'Paragraph ' . $i . ' of a long essay, with enough words in it to make it about three hundred and fifty bytes long, as an ordinary paragraph of an essay is when it is written out in full sentences by its author. It goes on for a second sentence, so that thirty revisions of the essay hold more text than is read for one post.';
+    }
+    $long = static function (string $where): string {
+        $text = [];
+        for ($i = 0; $i < 1000; $i++) {
+            $text[] = 'Paragraph ' . $i . ' ' . $where . ' the list.';
+        }
+        return implode("\n\n", $text);
+    };
+    $longOriginal = $join($long('before'), $nested['original'], $long('after'));
+    $posts = [
+        // Exactly as many revisions as are read: the oldest, before the rewrite, is read too.
+        'all-read' => $post('Five hundred revisions', $join($nested['visual'], 'Note 500.'), $history(500)),
+        // One more: the oldest is not read.
+        'too-many-revisions' => $post('Five hundred and one revisions', $join($nested['visual'], 'Note 501.'), $history(501)),
+        // 30 revisions of about 95 KB: more text than is read for one post.
+        'too-much-text' => $post('Long revisions', $join($essay, $nested['visual'], 'Note 30.'), $history(30, $essay)),
+        // About 4,000 lines: more than are lined up line by line.
+        'very-long' => $post('A very long post', $join($long('before'), $nested['visual'], $long('after')), [['body' => $longOriginal, 'status' => 'published']]),
+        // The newest revision holds a NUL character, which the port does not read.
+        'unreadable' => $post('A revision the port cannot read', $join($nested['visual'], 'Note 2.'), [['body' => $join($nested['original'], 'Note 0.'), 'status' => 'published'], ['body' => $join($nested['visual'], "Note\0 1."), 'status' => 'published']]),
+    ];
+    $ids = editor_recovery_seed($site, $posts);
+    bts_check(strlen($essay) > 90000 && array_sum(array_map(static fn(array $revision): int => strlen($revision['body']), $posts['too-much-text']['revisions'])) > 2 * 1048576 && substr_count($longOriginal, "\n") > 4000,
+        'The fixture has posts of 500 and 501 revisions, 30 revisions of more than 2 MB in all, and a post of more than 4,000 lines');
+    $owner = bts_login($site);
+    $all = editor_recovery_all_pages($site, $owner);
+    $items = $all['items'];
+    bts_check(array_filter($all['pages'], static fn(array $page): bool => $page['status'] !== 200) === [], 'Every page answers 200 (' . count($all['pages']) . ' pages)');
+    $unread = 'Only this post’s newest revisions were compared';
+    $hasNote = static fn(array $item, string $start): bool => array_filter($item['notes'], static fn(string $note): bool => str_starts_with($note, $start)) !== [];
+    $describe = static fn(?array $item): string => $item === null ? 'not listed' : editor_recovery_show(['blocks' => array_map(static fn(array $block): string => $block['state'] . ': ' . $block['changes'], $item['blocks']), 'buttons' => $item['buttons'], 'notes' => $item['notes']]);
+
+    $item = $items['Five hundred revisions'] ?? null;
+    bts_check($item !== null && count($item['blocks']) === 1 && $item['blocks'][0]['state'] === 'found' && str_contains($item['blocks'][0]['changes'], 'Nesting')
+        && $item['blocks'][0]['restore'] && str_contains($item['blocks'][0]['original'], "\n  - One A\n") && $item['notes'] === [],
+        'A post with 500 revisions is read back to the oldest: its flattened list is found, with Restore and no note (' . $describe($item) . ')');
+    foreach (['Five hundred and one revisions' => 'too-many-revisions', 'Long revisions' => 'too-much-text'] as $title => $slug) {
+        $item = $items[$title] ?? null;
+        bts_check($item !== null && $item['blocks'] === [] && $item['buttons'] === [] && $hasNote($item, $unread)
+            && in_array('/admin/revisions.php?slug=' . $slug, array_map(static fn(string $href): string => (string)preg_replace('#^https?://[^/]+#', '', $href), $item['links']), true),
+            ($slug === 'too-many-revisions' ? 'A post with more revisions than are read' : 'A post with more revision text than is read') . ' is listed with no blocks and no Restore, saying its older revisions were not compared, with a link to its revisions (' . $describe($item) . ')');
+    }
+    $item = $items['A revision the port cannot read'] ?? null;
+    bts_check($item !== null && $item['blocks'] === [] && $item['buttons'] === [] && $hasNote($item, 'One of this post’s revisions holds text this check cannot convert'),
+        'A post with a revision the port cannot read is listed with no blocks and no Restore, saying revisions older than it were not compared (' . $describe($item) . ')');
+    $item = $items['A very long post'] ?? null;
+    bts_check($item !== null && count($item['blocks']) === 1 && $item['blocks'][0]['state'] === 'found' && str_contains($item['blocks'][0]['changes'], 'Nesting') && $item['blocks'][0]['restore'] && $item['notes'] === [],
+        'A post of more than 4,000 lines has its flattened list found, with Restore (' . $describe($item) . ')');
+
+    if ($item !== null && $item['buttons'] !== []) {
+        $id = (int)$ids['very-long'];
+        $before = editor_recovery_state($site, $id);
+        $result = bts_request($site, '/admin/editor-recovery.php', $owner, editor_recovery_form($all['pages'][$item['page']]['body'], 'Restore block 1 of “A very long post”'));
+        $after = editor_recovery_state($site, $id);
+        bts_check($result['status'] === 302 && $after['row']['content_body'] === $longOriginal && count($after['revisions']) === count($before['revisions']) + 1
+            && end($after['revisions'])['content_body'] === $before['row']['content_body'] && editor_recovery_other_columns($after['row']) === editor_recovery_other_columns($before['row']),
+            'Restore in the very long post puts back exactly the list, keeps the version before as a revision, and changes no other field');
+    }
 });
 
 bts_section('Editor recovery with a large archive at memory_limit=128M', static function () use ($source, $largeCount): void {

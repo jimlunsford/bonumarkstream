@@ -116,7 +116,7 @@ bms_admin_header('Editor Recovery');
                 <?= $restoreForm($item, $all, 'Restore all ' . count($all) . ' blocks', 'in “' . $title($item) . '”') ?>
               <?php endif; ?>
             </div>
-            <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only the newest revisions of this post were read: it has more than one page can compare.</p><?php endif; ?>
+            <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only this post’s newest revisions were compared: it has more than this screen reads for one post. A block v0.8.7’s editor rewrote in an older save is not listed here; its older revisions are in <a href="<?= $escape(bms_admin_url('revisions.php?slug=' . rawurlencode($item['slug']))) ?>">Revisions</a>.</p><?php endif; ?>
             <?php if (!empty($item['unreadable'])): ?><p class="system-note">One of this post’s revisions holds text this check cannot convert as v0.8.7 did, so revisions older than it were not compared.</p><?php endif; ?>
             <?php foreach ($item['blocks'] as $block): ?>
               <?php $revision = (array)$block['revision']; $number = (int)$block['ordinal'] + 1; ?>

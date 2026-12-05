@@ -353,10 +353,11 @@ function bms_link_recovery_item_counts(): array
  * The revisions that may hold an earlier version of an item, newest first:
  * those recorded for its id, and for a Stream Post those recorded without an
  * id under its slug since it was created (a scheduled post's revisions are).
+ * At most $limit of them.
  *
  * @return list<array{id:int, created_at:string, status:string}>
  */
-function bms_link_recovery_revision_list(array $row): array
+function bms_link_recovery_revision_list(array $row, int $limit = BMS_LINK_RECOVERY_MAX_REVISIONS): array
 {
     $postId = (int)($row['id'] ?? 0);
     $sql = 'SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE post_id = ?';
@@ -365,7 +366,7 @@ function bms_link_recovery_revision_list(array $row): array
         $sql = 'SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE post_id = ? OR (post_id IS NULL AND slug = ? AND created_at >= ?)';
         $parameters = [$postId, (string)$row['slug'], (string)($row['created_at'] ?? '1970-01-01 00:00:00')];
     }
-    $statement = bms_db()->prepare($sql . ' ORDER BY id DESC LIMIT ' . BMS_LINK_RECOVERY_MAX_REVISIONS);
+    $statement = bms_db()->prepare($sql . ' ORDER BY id DESC LIMIT ' . max(1, $limit));
     $statement->execute($parameters);
     $list = [];
     foreach ($statement->fetchAll(PDO::FETCH_ASSOC) ?: [] as $revision) {

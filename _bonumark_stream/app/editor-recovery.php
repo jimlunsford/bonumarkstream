@@ -30,6 +30,12 @@
  * more than one earlier block, or when it was moved. Restore is offered only
  * for a found block.
  *
+ * A post is read through its newest BMS_EDITOR_RECOVERY_MAX_REVISIONS
+ * revisions and at most BMS_EDITOR_RECOVERY_POST_BYTES of their text. A post
+ * that still had blocks to follow back when that ran out is listed with a
+ * note, with or without found blocks, so its older saves are not passed over
+ * in silence.
+ *
  * A link whose address Link Recovery put back counts as unchanged, so the
  * two screens agree: the block is still found, and restoring it keeps that
  * address, which its original must hold. An address the original does not
@@ -576,8 +582,9 @@ function bms_editor_recovery_anchor(array $matches): array
  * line to put it after, -1 for the start, false when unknown), current and
  * original text, the revision the original is in, and changes (what
  * changed, in words). Also the revisions read, whether a limit stopped the
- * reading, whether a revision could not be read by the port, and the bytes
- * converted.
+ * reading while blocks were still being followed back (older revisions were
+ * left unread), whether a revision could not be read by the port, and the
+ * bytes converted.
  *
  * @return array{blocks: list<array<string, mixed>>, revisions_read: int, revisions_capped: bool, unreadable: bool, bytes: int}
  */
@@ -597,8 +604,10 @@ function bms_editor_recovery_analyze(array $row): array
     $findings = [];
     $newer = $currentLines;
     $newerText = trim(implode("\n", $currentLines));
-    $revisions = bms_link_recovery_revision_list($row);
-    $result['revisions_capped'] = count($revisions) >= BMS_EDITOR_RECOVERY_MAX_REVISIONS;
+    // One more than is read, to know whether older revisions are left.
+    $revisions = bms_link_recovery_revision_list($row, BMS_EDITOR_RECOVERY_MAX_REVISIONS + 1);
+    $unread = count($revisions) > BMS_EDITOR_RECOVERY_MAX_REVISIONS;
+    $revisions = array_slice($revisions, 0, BMS_EDITOR_RECOVERY_MAX_REVISIONS);
     foreach ($revisions as $revision) {
         if ($items === []) {
             break;
@@ -640,6 +649,10 @@ function bms_editor_recovery_analyze(array $row): array
         $newer = $olderLines;
         $newerText = $olderText;
         unset($step);
+    }
+    if ($unread && $items !== [] && !$result['unreadable']) {
+        // Blocks were still being followed back when the revisions read ran out.
+        $result['revisions_capped'] = true;
     }
     foreach ($items ?? [] as $item) {
         array_push($findings, ...$item['findings']);
@@ -1126,9 +1139,11 @@ function bms_editor_recovery_preview(string $text): array
  * One page of the screen. Posts are read newest first from just older than
  * $before (from the newest when 0), until BMS_EDITOR_RECOVERY_PER_PAGE posts
  * have results or the page's share of work is done; the post being read is
- * always finished. Returns the posts with results, how many posts were read,
- * the oldest one read (where the next page starts), whether older posts are
- * left, and the counts the screen shows.
+ * always finished. A post has results when it has blocks to show, or when
+ * some of its older revisions could not be read. Returns the posts with
+ * results, how many posts were read, the oldest one read (where the next
+ * page starts), whether older posts are left, and the counts the screen
+ * shows.
  */
 function bms_editor_recovery_page(int $before = 0): array
 {
@@ -1156,7 +1171,7 @@ function bms_editor_recovery_page(int $before = 0): array
             $examined++;
             $bytes += $analysis['bytes'];
             $oldest = $id;
-            if ($analysis['blocks'] !== [] || $analysis['unreadable']) {
+            if ($analysis['blocks'] !== [] || $analysis['unreadable'] || $analysis['revisions_capped']) {
                 $content = bms_database_row_to_content_page($row);
                 $blocks = [];
                 foreach ($analysis['blocks'] as $block) {
