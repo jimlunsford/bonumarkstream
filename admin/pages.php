@@ -22,8 +22,11 @@ function bms_pages_admin_preview_text(array $item, int $limit = 150): string
     if ($source === '') {
         return '';
     }
+    // Tags come out before the Markdown marks, which take out ">": a tag
+    // left without it would take the rest of the text with it.
+    $source = strip_tags(bms_html_block_spaces($source));
     $source = preg_replace('/[`*_>#\[\]()-]+/', ' ', $source) ?? $source;
-    $source = trim(preg_replace('/\s+/', ' ', strip_tags($source)) ?? $source);
+    $source = trim(preg_replace('/\s+/', ' ', $source) ?? $source);
     if (function_exists('mb_strlen') && function_exists('mb_substr')) {
         return bms_text_length($source) > $limit ? rtrim(bms_text_substr($source, 0, $limit - 1)) . '…' : $source;
     }

@@ -1244,13 +1244,17 @@ function bms_stream_clean_text_for_seo(string $text): string
 {
     $text = preg_replace('/```.*?```/s', ' ', $text) ?? $text;
     $text = preg_replace('/~~~.*?~~~/s', ' ', $text) ?? $text;
+    // Tags come out first: the Markdown marks below take out ">", and a tag
+    // left without it would take the rest of the text with it. Blocks, list
+    // items, and table cells keep their text apart.
+    $text = strip_tags(bms_html_block_spaces($text));
     $text = preg_replace('/^\s{0,3}#{1,6}\s+/m', '', $text) ?? $text;
     $text = preg_replace('/!\[[^\]]*\]\([^\)]*\)/', ' ', $text) ?? $text;
     $text = preg_replace('/\[([^\]]+)\]\([^\)]*\)/', '$1', $text) ?? $text;
     $text = preg_replace('/`([^`]+)`/', '$1', $text) ?? $text;
     $text = preg_replace('/^[\s>*_`#~\-+=|]+/m', ' ', $text) ?? $text;
     $text = preg_replace('/[`*_>#~|]+/', ' ', $text) ?? $text;
-    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
     return trim($text);
 }
