@@ -2517,6 +2517,16 @@ body.bonumark-public .stream-page-content li + li {
   margin-top: 0.22rem;
 }
 
+/* A nested list follows its item's text as the next item would. */
+body.bonumark-public .ledger-page-content li > ul,
+body.bonumark-public .ledger-page-content li > ol,
+body.bonumark-public .site-page-content li > ul,
+body.bonumark-public .site-page-content li > ol,
+body.bonumark-public .stream-page-content li > ul,
+body.bonumark-public .stream-page-content li > ol {
+  margin: 0.22rem 0 0;
+}
+
 /* Link previews without images */
 body.bonumark-public .stream-link-preview.no-image .stream-link-preview-body {
   grid-column: 1 / -1;

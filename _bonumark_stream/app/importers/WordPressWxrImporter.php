@@ -578,7 +578,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         $html = preg_replace('#<br\s*/?>#i', "\n", $html) ?? $html;
         $html = preg_replace('#</(p|div|section|article|blockquote|ul|ol)>#i', "\n\n", $html) ?? $html;
         $html = preg_replace('#<(p|div|section|article|blockquote|ul|ol)[^>]*>#i', "\n\n", $html) ?? $html;
-        $html = strip_tags($html);
+        $html = strip_tags(bms_html_block_spaces($html));
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $html = preg_replace('/[ \t]+/', ' ', $html) ?? $html;
         $html = preg_replace('/\n[ \t]+/', "\n", $html) ?? $html;
@@ -590,7 +590,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
     private function htmlToPlainText(string $html): string
     {
         $html = preg_replace('#<(script|style)[^>]*>.*?</\1>#is', '', $html) ?? $html;
-        $text = strip_tags($html);
+        $text = strip_tags(bms_html_block_spaces($html));
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = preg_replace('/\s+/', ' ', $text) ?? $text;
         return trim($text);

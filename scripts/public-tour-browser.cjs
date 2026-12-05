@@ -335,6 +335,7 @@ function forcedTargets() {
     await screen(prefix + 'post-list', '/stream/first-light/');
     await screen(prefix + 'post-untitled', '/stream/plain-note/');
     await screen(prefix + 'post-long', '/stream/long-read/');
+    await screen(prefix + 'post-nested-lists', '/stream/trail-lists/');
     await screen(prefix + 'post-pinned', '/stream/pinned-note/');
     await screen(prefix + 'page-colophon', '/pages/colophon/');
     await screen(prefix + 'profile-commenter', '/profile/robin/');

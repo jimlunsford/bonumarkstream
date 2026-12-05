@@ -174,7 +174,8 @@
   //   link, bare link, code span, and bold or italic text in it that was not
   //   itself edited keeps the Markdown it was written with: its target, its
   //   title, and its markers. A list item keeps its marker, number, and
-  //   indentation, a heading its marker, and a code block its fences and
+  //   indentation while they still nest it where the pane shows it (see
+  //   mdListLines), a heading its marker, and a code block its fences and
   //   language.
   //
   // Imported HTML images (figure, picture, noscript, and wp:image comments)
@@ -189,9 +190,8 @@
   const MD_HEADING_START = new RegExp('^#{1,6}' + MD_SPACE);
   const MD_RULE = new RegExp('^' + MD_SPACE + '*[-*_]{3,}' + MD_SPACE + '*$');
   const MD_QUOTE = new RegExp('^>' + MD_SPACE + '?([^\\n]*)$');
-  const MD_UL_ITEM = new RegExp('^(' + MD_SPACE + '*[-*+]' + MD_SPACE + '+)([^\\n]+)$');
+  const MD_LIST_ITEM = new RegExp('^(' + MD_SPACE + '*)([-*+]|(\\d+)\\.)(' + MD_SPACE + '+)([^\\n]+)$');
   const MD_UL_START = new RegExp('^' + MD_SPACE + '*[-*+]' + MD_SPACE);
-  const MD_OL_ITEM = new RegExp('^(' + MD_SPACE + '*\\d+\\.' + MD_SPACE + '+)([^\\n]+)$');
   const MD_OL_START = new RegExp('^' + MD_SPACE + '*\\d+\\.' + MD_SPACE);
   const MD_TABLE_DIVIDER = new RegExp('^' + MD_SPACE + '*\\|?' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*(\\|' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*)+\\|?' + MD_SPACE + '*$');
   const MD_BLOCK_TAGS = ['address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul'];
@@ -255,6 +255,67 @@
       MD_UL_START.test(next) || MD_OL_START.test(next) || mdIsTableStart(lines, i);
   }
 
+  // bms_markdown_columns()
+  function mdColumns(whitespace, column) {
+    for (let i = 0; i < whitespace.length; i += 1) {
+      column += whitespace.charAt(i) === '\t' ? 4 - (column % 4) : 1;
+    }
+    return column;
+  }
+
+  // bms_markdown_list_item(), with prefix, the item's line up to its text.
+  function mdListItem(line) {
+    const match = line.match(MD_LIST_ITEM);
+    if (!match) { return null; }
+    const indent = mdColumns(match[1], 0);
+    const digits = match[3] === undefined ? '' : match[3];
+    return {
+      indent: indent,
+      textColumn: mdColumns(match[4], indent + match[2].length),
+      ordered: digits !== '',
+      number: digits === '' ? '' : (digits.replace(/^0+/, '') || '0'),
+      prefix: match[1] + match[2] + match[4],
+      text: mdTrim(match[5])
+    };
+  }
+
+  // bms_markdown_parse_list(): the list whose first item is line i, as its
+  // items, each with the line it is on and the lists nested under it, and
+  // its lists, each with its kind, first number, and items; list 0 is the
+  // outermost. end is the line after the list.
+  function mdParseList(lines, i) {
+    const items = [];
+    const lists = [];
+    const open = [];
+    while (i < lines.length) {
+      const item = mdListItem(mdRtrim(lines[i]));
+      if (!item) { break; }
+      while (open.length && items[open[open.length - 1]].textColumn > item.indent) {
+        open.pop();
+      }
+      let list = 0;
+      if (!open.length) {
+        if (lists.length && lists[0].ordered !== item.ordered) { break; }
+        if (!lists.length) { lists.push({ ordered: item.ordered, start: item.number, items: [] }); }
+      } else {
+        const parent = items[open[open.length - 1]];
+        list = parent.lists.length ? parent.lists[parent.lists.length - 1] : -1;
+        if (list === -1 || lists[list].ordered !== item.ordered) {
+          list = lists.length;
+          lists.push({ ordered: item.ordered, start: item.number, items: [] });
+          parent.lists.push(list);
+        }
+      }
+      item.line = i;
+      item.lists = [];
+      items.push(item);
+      lists[list].items.push(items.length - 1);
+      open.push(items.length - 1);
+      i += 1;
+    }
+    return { end: i, items: items, lists: lists };
+  }
+
   // The blocks of bms_markdown_to_html(), as line ranges: start is the first
   // line of a block, end the line after its last.
   function mdParseBlocks(lines) {
@@ -297,19 +358,17 @@
         blocks.push({ kind: 'table', start: start, end: i });
         continue;
       }
-      let run = null;
       if (MD_QUOTE.test(line)) {
-        run = { kind: 'quote', pattern: MD_QUOTE };
-      } else if (MD_UL_ITEM.test(line)) {
-        run = { kind: 'ul', pattern: MD_UL_ITEM };
-      } else if (MD_OL_ITEM.test(line)) {
-        run = { kind: 'ol', pattern: MD_OL_ITEM };
-      }
-      if (run) {
-        while (i < count && run.pattern.test(mdRtrim(lines[i]))) {
+        while (i < count && MD_QUOTE.test(mdRtrim(lines[i]))) {
           i += 1;
         }
-        blocks.push({ kind: run.kind, start: start, end: i });
+        blocks.push({ kind: 'quote', start: start, end: i });
+        continue;
+      }
+      if (mdListItem(line)) {
+        const list = mdParseList(lines, i);
+        i = list.end;
+        blocks.push({ kind: list.lists[0].ordered ? 'ol' : 'ul', start: start, end: i, items: list.items, lists: list.lists });
         continue;
       }
       i += 1;
@@ -345,13 +404,6 @@
         block.marker = line.slice(0, line.length - heading[2].length);
       } else if (block.kind === 'code') {
         block.code = content.slice(block.start + 1, block.closed ? block.end - 1 : block.end).join('\n');
-      } else if (block.kind === 'ul' || block.kind === 'ol') {
-        const pattern = block.kind === 'ul' ? MD_UL_ITEM : MD_OL_ITEM;
-        block.items = [];
-        for (let i = block.start; i < block.end; i += 1) {
-          const item = mdRtrim(content[i]).match(pattern);
-          block.items.push({ line: i, prefix: item[1], text: mdTrim(item[2]) });
-        }
       } else if (block.kind === 'table') {
         block.rows = [];
         for (let i = block.start; i < block.end; i += 1) {
@@ -422,20 +474,189 @@
     return level;
   }
 
-  // bms_clean_url(): where a link or an image may point.
+  // bms_clean_url(): where a link or an image may point. It reads the URL
+  // as the server does, as UTF-8 bytes and by the rules of PHP's
+  // parse_url(), so the panes link where the public page links.
+  function mdUtf8(value) {
+    let bytes = '';
+    for (const character of String(value)) {
+      let code = character.codePointAt(0);
+      if (code >= 0xD800 && code <= 0xDFFF) { code = 0xFFFD; }
+      if (code < 0x80) {
+        bytes += character;
+      } else if (code < 0x800) {
+        bytes += String.fromCharCode(0xC0 | (code >> 6), 0x80 | (code & 63));
+      } else if (code < 0x10000) {
+        bytes += String.fromCharCode(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+      } else {
+        bytes += String.fromCharCode(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 63), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+      }
+    }
+    return bytes;
+  }
+
+  // strtol(value, &end, 10) for a port: the number, or null when no digit
+  // was read.
+  function mdStrtol(value) {
+    const match = value.match(/^[ \t\n\x0B\f\r]*([+-]?)(\d+)/);
+    if (!match) { return null; }
+    return (match[1] === '-' ? -1 : 1) * parseInt(match[2], 10);
+  }
+
+  // PHP's parse_url() (php_url_parse_ex2() in ext/standard/url.c), step by
+  // step, for the two parts bms_clean_url() reads: the scheme and the path.
+  // null where parse_url() returns false.
+  function mdParseUrl(bytes) {
+    const ue = bytes.length;
+    const at = function (index) { return bytes.charAt(index); };
+    const digit = function (index) { return /[0-9]/.test(at(index)); };
+    const memchr = function (character, from, to) {
+      for (let index = from; index < to; index += 1) { if (at(index) === character) { return index; } }
+      return -1;
+    };
+    const memrchr = function (character, from, to) {
+      for (let index = to - 1; index >= from; index -= 1) { if (at(index) === character) { return index; } }
+      return -1;
+    };
+    const strcspn = function (from, characters) {
+      let end = ue;
+      for (let index = 0; index < characters.length; index += 1) {
+        const found = memchr(characters.charAt(index), from, end);
+        if (found !== -1) { end = found; }
+      }
+      return end;
+    };
+    const twoSlashes = function (index) { return index + 1 < ue && at(index) === '/' && at(index + 1) === '/'; };
+    const result = { scheme: null, path: null };
+    let port = 0;
+    let s = 0;
+    let e = memchr(':', 0, ue);
+    let p;
+    let step = '';
+
+    if (e > 0) {
+      for (p = s; p < e && step === ''; p += 1) {
+        if (!/[A-Za-z0-9+.\-]/.test(at(p))) {
+          if (e + 1 < ue && e < strcspn(s, '?#')) {
+            step = 'port';
+          } else if (twoSlashes(s)) {
+            s += 2;
+            step = 'host';
+          } else {
+            step = 'path';
+          }
+        }
+      }
+      if (step === '') {
+        if (e + 1 === ue) {
+          result.scheme = bytes.slice(s, e);
+          return result;
+        }
+        if (at(e + 1) !== '/') {
+          p = e + 1;
+          while (p < ue && digit(p)) { p += 1; }
+          if ((p === ue || at(p) === '/') && p - e < 7) {
+            step = 'port';
+          } else {
+            result.scheme = bytes.slice(s, e);
+            s = e + 1;
+            step = 'path';
+          }
+        } else {
+          result.scheme = bytes.slice(s, e);
+          step = 'host';
+          if (e + 2 < ue && at(e + 2) === '/') {
+            s = e + 3;
+            if (result.scheme.toLowerCase() === 'file' && e + 3 < ue && at(e + 3) === '/') {
+              if (e + 5 < ue && at(e + 5) === ':') { s = e + 4; }
+              step = 'path';
+            }
+          } else {
+            s = e + 1;
+            step = 'path';
+          }
+        }
+      }
+    } else if (e === 0) {
+      step = 'port';
+    } else if (twoSlashes(s)) {
+      s += 2;
+      step = 'host';
+    } else {
+      step = 'path';
+    }
+
+    if (step === 'port') {
+      p = e + 1;
+      let pp = p;
+      while (pp < ue && pp - p < 6 && digit(pp)) { pp += 1; }
+      if (pp - p > 0 && pp - p < 6 && (pp === ue || at(pp) === '/')) {
+        port = parseInt(bytes.slice(p, pp), 10);
+        if (port > 65535) { return null; }
+        if (twoSlashes(s)) { s += 2; }
+        step = 'host';
+      } else if (p === pp && pp === ue) {
+        return null;
+      } else if (twoSlashes(s)) {
+        s += 2;
+        step = 'host';
+      } else {
+        step = 'path';
+      }
+    }
+
+    if (step === 'host') {
+      e = strcspn(s, '/?#');
+      p = memrchr('@', s, e);
+      if (p !== -1) { s = p + 1; }
+      p = s < ue && at(s) === '[' && at(e - 1) === ']' ? -1 : memrchr(':', s, e);
+      if (p !== -1) {
+        if (!port) {
+          p += 1;
+          if (e - p > 5) { return null; }
+          if (e - p > 0) {
+            port = mdStrtol(bytes.slice(p, e));
+            if (port === null || port < 0 || port > 65535) { return null; }
+          }
+          p -= 1;
+        }
+      } else {
+        p = e;
+      }
+      if (p - s < 1) { return null; }
+      if (e === ue) { return result; }
+      s = e;
+    }
+
+    e = ue;
+    p = memchr('#', s, e);
+    if (p !== -1) { e = p; }
+    p = memchr('?', s, e);
+    if (p !== -1) { e = p; }
+    if (s < e || s === ue) {
+      // parse_url() writes each control character of a part as "_".
+      result.path = bytes.slice(s, e).replace(/[\x00-\x1F\x7F]/g, '_');
+    }
+    return result;
+  }
+
   function mdCleanUrl(url) {
     const value = mdTrim(String(url).replace(/\\/g, '/'));
     if (value === '' || value.indexOf('\0') !== -1 || /[\r\n]/.test(value)) { return '#'; }
     if (value.charAt(0) === '#') { return /^#[A-Za-z0-9_\-:.]+$/.test(value) ? value : '#'; }
     if (value.slice(0, 2) === '//') { return '#'; }
-    const scheme = value.match(/^([A-Za-z][A-Za-z0-9+.\-]*):/);
-    if (scheme && !/^[A-Za-z][A-Za-z0-9+.\-]*:\d*(\/|$)/.test(value)) {
-      return ['http', 'https', 'mailto'].indexOf(scheme[1].toLowerCase()) !== -1 ? value : '#';
+    const bytes = mdUtf8(value);
+    const parts = mdParseUrl(bytes);
+    if (parts && parts.scheme) {
+      return ['http', 'https', 'mailto'].indexOf(parts.scheme.toLowerCase()) !== -1 ? value : '#';
     }
-    let decoded = value;
-    try { decoded = decodeURIComponent(value); } catch (error) { decoded = value; }
-    const path = decoded.split(/[?#]/)[0];
-    if (/^\.\.?\//.test(path) || /(^|\/)\.\.(\/|$)/.test(path)) { return '#'; }
+    // rawurldecode(), then the path as parse_url() reads it, or the whole
+    // decoded URL where it reads none.
+    const decoded = bytes.replace(/%([0-9A-Fa-f]{2})/g, function (whole, hex) { return String.fromCharCode(parseInt(hex, 16)); });
+    const decodedParts = mdParseUrl(decoded);
+    const path = decodedParts && decodedParts.path !== null ? decodedParts.path : decoded;
+    // PHP's "$" also matches before a final newline.
+    if (path.slice(0, 2) === './' || path.slice(0, 3) === '../' || /(^|\/)\.\.(\/|(?=\n?$))/.test(path)) { return '#'; }
     if (value.charAt(0) === '/' || /^[A-Za-z0-9][A-Za-z0-9._~\/?#=&%+\-]*$/.test(value)) { return value; }
     return '#';
   }
@@ -605,9 +826,7 @@
       return '<blockquote' + attr + '>' + mdRenderLevel(block.inner, mapped) + '</blockquote>';
     }
     if (block.kind === 'ul' || block.kind === 'ol') {
-      return '<' + block.kind + attr + '>' + block.items.map(function (item, itemIndex) {
-        return '<li' + (mapped ? mdAttr('data-md-item', String(itemIndex)) : '') + '>' + mdRenderInline(item.text) + '</li>';
-      }).join('') + '</' + block.kind + '>';
+      return mdRenderList(block, 0, attr, mapped);
     }
     if (block.kind === 'protected') {
       return '<div class="editor-protected-block" contenteditable="false"' + attr + '>' +
@@ -615,6 +834,18 @@
         mdRenderMarkdown(level.content.slice(block.start, block.end).join('\n')) + '</div>';
     }
     return '<p' + attr + '>' + mdRenderInline(block.text) + '</p>';
+  }
+
+  // bms_markdown_list_html(): list number list of a list block, with the
+  // lists nested under each item. In the pane, each item carries its number
+  // in the block, which counts its items in the order of their lines.
+  function mdRenderList(block, list, attr, mapped) {
+    const tag = block.lists[list].ordered ? 'ol' : 'ul';
+    const start = block.lists[list].ordered && block.lists[list].start !== '1' ? mdAttr('start', block.lists[list].start) : '';
+    return '<' + tag + attr + start + '>' + block.lists[list].items.map(function (index) {
+      return '<li' + (mapped ? mdAttr('data-md-item', String(index)) : '') + '>' + mdRenderInline(block.items[index].text) +
+        block.items[index].lists.map(function (nested) { return mdRenderList(block, nested, '', mapped); }).join('') + '</li>';
+    }).join('') + '</' + tag + '>';
   }
 
   function mdRenderLevel(level, mapped) {
@@ -642,9 +873,9 @@
       if (!block || block.sig !== undefined) { return; }
       block.sig = node.outerHTML;
       if (block.kind === 'ul' || block.kind === 'ol') {
-        Array.from(node.children).forEach(function (item) {
-          const itemIndex = item.getAttribute('data-md-item');
-          if (itemIndex !== null && block.items[Number(itemIndex)]) { block.items[Number(itemIndex)].sig = item.outerHTML; }
+        node.querySelectorAll('li[data-md-item]').forEach(function (item) {
+          const itemIndex = Number(item.getAttribute('data-md-item'));
+          if (block.items[itemIndex]) { block.items[itemIndex].sig = mdItemSignature(item); }
         });
       } else if (block.kind === 'table') {
         node.querySelectorAll('tr[data-md-row]').forEach(function (row) {
@@ -770,10 +1001,60 @@
     return ' "' + title + '"';
   }
 
+  // The elements whose text bms_html_block_spaces() keeps apart from the
+  // text beside it: blocks, list items, table cells, and line breaks.
+  const MD_TEXT_BLOCK_TAGS = /^(address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
+
+  // The text of a node, with a space between the text of two blocks, list
+  // items, table cells, or lines where nothing else separates them, as
+  // bms_html_block_spaces() gives it on the server: "<li>a</li><li>b</li>"
+  // reads "a b", not "ab".
+  function mdSpacedText(node) {
+    let text = '';
+    let apart = false;
+    (function walk(parent) {
+      Array.from(parent.childNodes).forEach(function (child) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const value = child.nodeValue || '';
+          if (value === '') { return; }
+          if (apart && /\S$/.test(text) && /^\S/.test(value)) { text += ' '; }
+          text += value;
+          apart = false;
+          return;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) { return; }
+        const block = MD_TEXT_BLOCK_TAGS.test(child.tagName);
+        apart = apart || block;
+        walk(child);
+        apart = apart || block;
+      });
+    })(node);
+    return text;
+  }
+
+  // The elements of MD_TEXT_BLOCK_TAGS that have no block of their own in
+  // Markdown: read in a line, their text is kept apart by a space.
+  const MD_SPACED_TAGS = ['caption', 'dd', 'dt', 'summary', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr'];
+
+  // The Markdown of nodes read in a row, with a space between the text of
+  // an element of MD_SPACED_TAGS and the text beside it where nothing else
+  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text".
+  function mdInlineNodes(nodes, singleLine) {
+    let markdown = '';
+    let apart = false;
+    nodes.forEach(function (node) {
+      const value = mdInline(node, singleLine);
+      if (value === '') { return; }
+      const spaced = node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
+      if ((apart || spaced) && /[^\s\u0000]$/.test(markdown) && /^[^\s\u0000]/.test(value)) { markdown += ' '; }
+      markdown += value;
+      apart = spaced;
+    });
+    return markdown;
+  }
+
   function mdInlineChildren(node, singleLine) {
-    return Array.from(node.childNodes).map(function (child) {
-      return mdInline(child, singleLine);
-    }).join('');
+    return mdInlineNodes(Array.from(node.childNodes), singleLine);
   }
 
   // A line break typed in the pane comes back as MD_HARD_BREAK and a new
@@ -799,7 +1080,7 @@
       return mdWrapMarker(mdInlineChildren(node, singleLine), written.charAt(0) === '_' ? '_' : '*');
     }
     if (tag === 'code') {
-      const code = (node.textContent || '').replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');
+      const code = mdSpacedText(node).replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');
       return code === '' ? '' : '`' + code + '`';
     }
     if (tag === 'a') {
@@ -829,7 +1110,7 @@
 
   // A heading, list item, or table cell is one line.
   function mdInlineLine(nodes) {
-    return mdTrim(nodes.map(function (node) { return mdInline(node, true); }).join(''));
+    return mdTrim(mdInlineNodes(nodes, true));
   }
 
   // A paragraph keeps its lines where no line after the first can start
@@ -837,7 +1118,7 @@
   // is written as a hard break, two spaces at the end of the line.
   function mdParagraphLines(nodes) {
     const parts = [];
-    nodes.map(function (node) { return mdInline(node, false); }).join('').split('\n').forEach(function (part) {
+    mdInlineNodes(nodes, false).split('\n').forEach(function (part) {
       const text = part.replace(/\u0000/g, '').replace(/^ +| +$/g, '');
       if (text !== '') { parts.push({ text: text, hard: part.indexOf(MD_HARD_BREAK) !== -1 }); }
     });
@@ -852,10 +1133,23 @@
     });
   }
 
+  function mdIsList(node) {
+    return node.nodeType === Node.ELEMENT_NODE && /^(ul|ol)$/i.test(node.tagName);
+  }
+
   function mdListItemText(item) {
     return mdInlineLine(Array.from(item.childNodes).filter(function (child) {
-      return !(child.nodeType === Node.ELEMENT_NODE && /^(ul|ol)$/i.test(child.tagName));
+      return !mdIsList(child);
     }));
+  }
+
+  // A list item as it looks, without the lists nested under it.
+  function mdItemSignature(item) {
+    const copy = item.cloneNode(true);
+    Array.from(copy.childNodes).forEach(function (child) {
+      if (mdIsList(child)) { copy.removeChild(child); }
+    });
+    return copy.outerHTML;
   }
 
   function mdCodeText(pre) {
@@ -875,7 +1169,8 @@
           if (node !== code || index !== children.length - 1) { text += '\n'; }
           return;
         }
-        if ((tag === 'div' || tag === 'p') && text !== '' && text.slice(-1) !== '\n') { text += '\n'; }
+        if (/^(div|p|li|tr)$/.test(tag) && text !== '' && text.slice(-1) !== '\n') { text += '\n'; }
+        if (/^t[dh]$/.test(tag) && /\S$/.test(text)) { text += ' '; }
         walk(child);
       });
     }
@@ -915,33 +1210,6 @@
     return '| ' + cells.join(' | ') + ' |';
   }
 
-  function mdListLines(list, indent) {
-    const ordered = list.tagName.toLowerCase() === 'ol';
-    let number = ordered ? (parseInt(list.getAttribute('start') || '1', 10) || 1) : 0;
-    let childIndent = indent + '  ';
-    const lines = [];
-    Array.from(list.children).forEach(function (child) {
-      const tag = child.tagName.toLowerCase();
-      if (tag === 'ul' || tag === 'ol') {
-        Array.prototype.push.apply(lines, mdListLines(child, childIndent));
-        return;
-      }
-      const text = tag === 'li' ? mdListItemText(child) : mdInlineLine([child]);
-      if (text !== '') {
-        const marker = ordered ? number + '. ' : '- ';
-        number += 1;
-        lines.push(indent + marker + text);
-        childIndent = indent + ' '.repeat(marker.length);
-      }
-      if (tag === 'li') {
-        child.querySelectorAll(':scope > ul, :scope > ol').forEach(function (nested) {
-          Array.prototype.push.apply(lines, mdListLines(nested, childIndent));
-        });
-      }
-    });
-    return lines;
-  }
-
   function mdQuoteText(text) {
     return text === '' ? '>' : '> ' + text;
   }
@@ -971,12 +1239,8 @@
     if (tag === 'pre') {
       return '```' + mdCodeLanguage(node) + '\n' + mdCodeText(node) + '\n```';
     }
-    if (tag === 'ul' || tag === 'ol') {
-      return mdListLines(node, '').join('\n');
-    }
-    if (tag === 'li') {
-      const text = mdListItemText(node);
-      return text === '' ? '' : '- ' + text;
+    if (tag === 'ul' || tag === 'ol' || tag === 'li') {
+      return mdListLines(null, null, node).map(function (line) { return line.text; }).join('\n');
     }
     if (tag === 'table') {
       const rows = Array.from(node.querySelectorAll('tr')).map(function (row) {
@@ -1015,22 +1279,6 @@
     return markdown.trim() === '' ? [] : markdown.split('\n').map(mdNewLine);
   }
 
-  // The next item after an item the owner added to a list.
-  function mdNextListPrefix(previous, ordered) {
-    if (!previous) { return ordered ? '1. ' : '- '; }
-    if (!ordered) { return previous; }
-    const match = previous.match(/^(\D*)(\d+)(\.[\s\S]*)$/);
-    if (!match) { return '1. '; }
-    const digits = match[2].split('');
-    let i = digits.length - 1;
-    while (i >= 0 && digits[i] === '9') {
-      digits[i] = '0';
-      i -= 1;
-    }
-    if (i < 0) { digits.unshift('1'); } else { digits[i] = String(Number(digits[i]) + 1); }
-    return match[1] + digits.join('') + match[3];
-  }
-
   function mdMarkedIndex(node, attribute, count, last, claimed) {
     const value = node.getAttribute(attribute);
     if (value === null || !/^\d+$/.test(value)) { return -1; }
@@ -1038,52 +1286,142 @@
     return index > last && index < count && !claimed[index] ? index : -1;
   }
 
-  function mdEditedListLines(level, block, list) {
-    const ordered = block.kind === 'ol';
+  // The number an ol element of the pane starts at.
+  function mdListStart(list) {
+    const start = list.tagName.toLowerCase() === 'ol' ? mdTrim(list.getAttribute('start') || '') : '';
+    return /^\d+$/.test(start) ? (start.replace(/^0+/, '') || '0') : '1';
+  }
+
+  // The marker of the item after one with marker in the same list: the same
+  // bullet, or the next number with as many digits at least.
+  function mdNextMarker(marker) {
+    const match = marker.match(/^(\d+)([\s\S]*)$/);
+    if (!match) { return marker; }
+    const digits = match[1].split('');
+    let i = digits.length - 1;
+    while (i >= 0 && digits[i] === '9') {
+      digits[i] = '0';
+      i -= 1;
+    }
+    if (i < 0) { digits.unshift('1'); } else { digits[i] = String(Number(digits[i]) + 1); }
+    return digits.join('') + match[2];
+  }
+
+  // The lines of a list of the pane (a ul, an ol, or a lone li), written so
+  // that each item nests where it does in the pane, as mdParseList reads
+  // the lines back. block is the list block the element was rendered from,
+  // or null when there is no Markdown to keep.
+  //
+  // - An item that was not edited keeps its line, and an edited one its
+  //   indentation, marker, and number, while that still nests the item
+  //   where it is. One that would not is indented as the item before it in
+  //   its list, or, first in its list, to the text of the item it is under.
+  // - The first item of a numbered list gets the number the list starts at
+  //   in the pane, so the list keeps its numbers.
+  // - An added item gets the indentation and marker of the item before it
+  //   in its list, with the next number, or, first in its list, "- " or the
+  //   number the list starts at.
+  // - An item with no text is left out, and the lists under it go under the
+  //   item before it.
+  function mdListLines(level, block, list) {
     const lines = [];
     const claimed = {};
     let last = -1;
-    let previous = '';
-    Array.from(list.childNodes).forEach(function (child) {
-      if (child.nodeType === Node.TEXT_NODE) {
-        const text = mdTrim(mdInline(child, true));
-        if (text !== '') {
-          previous = mdNextListPrefix(previous, ordered);
-          lines.push(mdNewLine(previous + text));
+    // Each item written, with the item last written under it; root stands
+    // for the outermost list. open holds the items a later item can nest
+    // under, outermost first, as in mdParseList.
+    const root = { child: null };
+    const open = [];
+
+    function lead(prefix) {
+      return prefix.match(/^[ \t\n\x0B\f\r]*/)[0];
+    }
+
+    function place(prefix) {
+      const item = mdListItem(prefix + 'x');
+      let depth = open.length;
+      while (depth && open[depth - 1].textColumn > item.indent) { depth -= 1; }
+      return { depth: depth, parent: depth ? open[depth - 1] : root, item: item };
+    }
+
+    function write(original, unchanged, text, ordered, start, parent) {
+      const previous = parent.child;
+      const continues = previous !== null && previous.ordered === ordered;
+      let prefix = original && original.ordered === ordered ? original.prefix : '';
+      if (prefix === '' || place(prefix).parent !== parent) {
+        let indent = '';
+        if (previous) {
+          indent = previous.lead;
+        } else if (parent !== root) {
+          indent = parent.lead + ' '.repeat(parent.textColumn - mdColumns(parent.lead, 0));
         }
-        return;
+        let marker = ordered ? start + '. ' : '- ';
+        if (prefix !== '') {
+          marker = prefix.slice(lead(prefix).length);
+        } else if (continues) {
+          marker = mdNextMarker(previous.marker);
+        }
+        prefix = indent + marker;
       }
-      if (child.nodeType !== Node.ELEMENT_NODE) { return; }
-      const tag = child.tagName.toLowerCase();
-      if (tag === 'ul' || tag === 'ol') {
-        mdListLines(child, previous.replace(/\S[\s\S]*$/, '') + '  ').forEach(function (text) { lines.push(mdNewLine(text)); });
-        return;
+      if (ordered && !continues) {
+        const number = prefix.match(/^[ \t\n\x0B\f\r]*(\d+)/)[1];
+        if ((number.replace(/^0+/, '') || '0') !== start) {
+          prefix = lead(prefix) + start + prefix.slice(lead(prefix).length + number.length);
+        }
       }
-      const index = tag === 'li' ? mdMarkedIndex(child, 'data-md-item', block.items.length, last, claimed) : -1;
-      const item = index === -1 ? null : block.items[index];
-      if (item) {
-        claimed[index] = true;
-        last = index;
-        if (child.outerHTML === item.sig) {
-          lines.push(mdRawLine(level, item.line));
-          previous = item.prefix;
+      const placed = place(prefix);
+      const item = { lead: lead(prefix), marker: prefix.slice(lead(prefix).length), ordered: ordered, textColumn: placed.item.textColumn, child: null };
+      open.length = placed.depth;
+      open.push(item);
+      parent.child = item;
+      if (unchanged && prefix === original.prefix) {
+        lines.push(mdRawLine(level, original.line));
+      } else {
+        lines.push(mdNewLine(prefix + (unchanged ? mdRtrim(level.content[original.line]).slice(original.prefix.length) : text)));
+      }
+      return item;
+    }
+
+    function walk(nodes, ordered, start, parent) {
+      let previous = null;
+      nodes.forEach(function (child) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const text = mdTrim(mdInline(child, true));
+          if (text !== '') { previous = write(null, false, text, ordered, start, parent); }
           return;
         }
-      }
-      const text = tag === 'li' ? mdListItemText(child) : mdInlineLine([child]);
-      const prefix = item ? item.prefix : mdNextListPrefix(previous, ordered);
-      if (text !== '') {
-        lines.push(mdNewLine(prefix + text));
-        previous = prefix;
-      }
-      if (tag === 'li') {
-        child.querySelectorAll(':scope > ul, :scope > ol').forEach(function (nested) {
-          mdListLines(nested, prefix.replace(/\S[\s\S]*$/, '') + ' '.repeat(prefix.replace(/^\s*/, '').length)).forEach(function (line) {
-            lines.push(mdNewLine(line));
+        if (child.nodeType !== Node.ELEMENT_NODE) { return; }
+        if (mdIsList(child)) {
+          walk(Array.from(child.childNodes), child.tagName.toLowerCase() === 'ol', mdListStart(child), previous || parent);
+          return;
+        }
+        const isItem = child.tagName.toLowerCase() === 'li';
+        const index = block && isItem ? mdMarkedIndex(child, 'data-md-item', block.items.length, last, claimed) : -1;
+        const original = index === -1 ? null : block.items[index];
+        const unchanged = original !== null && mdItemSignature(child) === original.sig;
+        const text = unchanged ? original.text : (isItem ? mdListItemText(child) : mdInlineLine([child]));
+        if (text !== '') {
+          if (original) {
+            claimed[index] = true;
+            last = index;
+          }
+          previous = write(original, unchanged, text, ordered, start, parent);
+        }
+        if (isItem) {
+          Array.from(child.childNodes).forEach(function (nested) {
+            if (mdIsList(nested)) {
+              walk(Array.from(nested.childNodes), nested.tagName.toLowerCase() === 'ol', mdListStart(nested), previous || parent);
+            }
           });
-        });
-      }
-    });
+        }
+      });
+    }
+
+    if (list.tagName.toLowerCase() === 'li') {
+      walk([list], false, '1', root);
+    } else {
+      walk(Array.from(list.childNodes), list.tagName.toLowerCase() === 'ol', mdListStart(list), root);
+    }
     return lines;
   }
 
@@ -1204,7 +1542,7 @@
       return mdEditedCodeLines(level, block, node);
     }
     if ((block.kind === 'ul' || block.kind === 'ol') && tag === block.kind) {
-      return mdEditedListLines(level, block, node);
+      return mdListLines(level, block, node);
     }
     if (block.kind === 'table' && tag === 'table') {
       return mdEditedTableLines(level, block, node);
@@ -1402,7 +1740,7 @@
     let text = '';
     const current = root.getAttribute('data-current-mode') || 'visual';
     if (current === 'visual' && visual) {
-      text = visual.textContent || '';
+      text = mdSpacedText(visual);
     } else if (textarea) {
       text = textarea.value || '';
     }
@@ -1655,7 +1993,7 @@
       const selected = textarea.value.slice(range.start, range.end) || 'link text';
       const url = window.prompt('Enter the link URL');
       if (url) {
-        replaceTextareaSelection(textarea, '[' + selected + '](' + cleanUrl(url) + ')', selected.length + 3);
+        replaceTextareaSelection(textarea, '[' + selected + '](' + mdCleanUrl(url) + ')', selected.length + 3);
       }
       return;
     }
@@ -1944,12 +2282,14 @@
     activeDialogReturnTarget = trigger || document.activeElement;
     picker.hidden = false;
     picker.setAttribute('aria-hidden', 'false');
+    // Focus moves to the picker's selected tab, so the owner starts on the
+    // tab that is open. Without tabs, it moves to the picker's first
+    // control, or to the picker itself when it has none.
     const panel = picker.querySelector('.media-picker-panel');
-    const first = picker.querySelector('[data-media-tab][aria-selected="true"], input[type="file"], [data-insert-media], [data-close-media-picker]');
-    if (first) {
-      first.focus();
-    } else if (panel) {
-      panel.focus();
+    const tab = picker.querySelector('[data-media-tab][aria-selected="true"]');
+    const target = tab || (panel ? focusableElements(panel)[0] || panel : null);
+    if (target) {
+      target.focus();
     }
     return true;
   }
@@ -2250,7 +2590,7 @@
     if (command === 'createLink') {
       const url = window.prompt('Enter the link URL');
       if (url) {
-        document.execCommand(command, false, cleanUrl(url));
+        document.execCommand(command, false, mdCleanUrl(url));
         visual.dispatchEvent(new Event('input', { bubbles: true }));
       }
       return;
