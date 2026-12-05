@@ -30,8 +30,9 @@
  *
  * - The Copy buttons copy their field and say Copied: Media's details
  *   window, the media editor, and the address in both editors.
- * - Every Add Media button in both editors opens the media picker, and
- *   Escape closes it and gives focus back to the button.
+ * - Every Add Media button in both editors opens the media picker with
+ *   focus on its first control (Work 59C, L44), and Escape, or its Close
+ *   button, closes it and gives focus back to the button.
  * - Restore on the revision screens asks first, and declining keeps the
  *   screen.
  * - An Admin screen's heartbeat asks the scheduled-post runner with a CSRF
@@ -303,8 +304,12 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         $buttons = (array)($result['mediaPicker'][$screen] ?? []);
         $closed = array_filter($buttons, static fn(array $button): bool => empty($button['opened']));
         bts_check(count($buttons) === $expected && $closed === [], $screen . ': each Add Media button opens the media picker (' . implode('; ', array_map(static fn(array $button): string => $button['place'] . ' ' . $button['button'] . ' → ' . ($button['opened'] ? $button['title'] : 'closed'), $buttons)) . ')');
+        $outside = array_filter($buttons, static fn(array $button): bool => empty($button['first']));
+        bts_check(count($buttons) === $expected && $outside === [], $screen . ': focus moves to the media picker\'s first control when each Add Media button opens it (' . implode('; ', array_map(static fn(array $button): string => $button['place'] . ' ' . $button['button'] . ' → ' . ($button['focused'] ?? '') . (empty($button['first']) ? '' : ', its first control'), $buttons)) . ')');
         $kept = array_filter($buttons, static fn(array $button): bool => empty($button['escape']) || empty($button['focus']));
         bts_check(count($buttons) === $expected && $kept === [], $screen . ': Escape closes the media picker and gives focus back to each Add Media button (' . implode('; ', array_map(static fn(array $button): string => $button['place'] . ' ' . $button['button'] . ' → ' . (empty($button['escape']) ? 'still open' : (empty($button['focus']) ? 'closed, focus elsewhere' : 'closed')), $buttons)) . ')');
+        $kept = array_filter($buttons, static fn(array $button): bool => empty($button['close']) || empty($button['closeFocus']));
+        bts_check(count($buttons) === $expected && $kept === [], $screen . ': Close closes the media picker and gives focus back to each Add Media button (' . implode('; ', array_map(static fn(array $button): string => $button['place'] . ' ' . $button['button'] . ' → ' . (empty($button['close']) ? 'still open' : (empty($button['closeFocus']) ? 'closed, focus elsewhere' : 'closed')), $buttons)) . ')');
     }
     foreach (['revisions.php', 'compare-revision.php'] as $screen) {
         $confirm = (array)($result['confirm'][$screen] ?? []);

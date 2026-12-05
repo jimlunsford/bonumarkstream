@@ -2062,12 +2062,13 @@
     activeDialogReturnTarget = trigger || document.activeElement;
     picker.hidden = false;
     picker.setAttribute('aria-hidden', 'false');
+    // Focus moves to the picker's first control, or to the picker itself
+    // when it has none. The backdrop comes first in the picker, but it is
+    // not a control.
     const panel = picker.querySelector('.media-picker-panel');
-    const first = picker.querySelector('[data-media-tab][aria-selected="true"], input[type="file"], [data-insert-media], [data-close-media-picker]');
+    const first = panel ? focusableElements(panel)[0] || panel : null;
     if (first) {
       first.focus();
-    } else if (panel) {
-      panel.focus();
     }
     return true;
   }
