@@ -1,5 +1,6 @@
 // Checks in Chrome what the editor's Link button stores (Work 59D, L49),
-// and what HTML pasted into the middle of a paragraph becomes (L47).
+// what HTML pasted into the middle of a paragraph becomes (L47), and the
+// word count of each mode (L48).
 // Started by scripts/editor-fidelity-runtime-test.php against a disposable
 // install.
 //
@@ -9,7 +10,8 @@
 // each with the word it links; and the file names of two Stream Posts that
 // hold those words: visual (linked in the Visual pane) and markdown (linked
 // in Markdown mode); and pastes, each a Stream Post's file name, the text
-// the caret is put after in its Visual pane, and the HTML pasted there.
+// the caret is put after in its Visual pane, and the HTML pasted there; and
+// counts, the file names of Stream Posts whose word counts are read.
 // Writes results.json:
 //   visual    for the Visual pane: the links it shows once the words are
 //             linked (text => href), the Markdown that Markdown mode then
@@ -20,6 +22,10 @@
 //             saved
 //   pastes    for each paste, by file name: the Markdown that Markdown mode
 //             shows after it, and whether Update Post saved
+//   counts    for each counted post, by file name: the word and character
+//             counts the Visual pane shows, those Markdown mode shows, and
+//             those Markdown mode shows once a list item "- c" is typed at
+//             the end
 //   errors    page errors and failed steps
 const {chromium} = require('playwright-core');
 const fs = require('fs');
@@ -31,7 +37,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER
 }
 const args = JSON.parse(rawArguments || '{}');
 fs.mkdirSync(out, {recursive: true});
-const result = {visual: {}, markdown: {}, pastes: {}, errors: []};
+const result = {visual: {}, markdown: {}, pastes: {}, counts: {}, errors: []};
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
@@ -149,6 +155,30 @@ const result = {visual: {}, markdown: {}, pastes: {}, errors: []};
       await save();
       result.markdown.saved = true;
     });
+
+    const counts = async () => ({
+      words: (await page.locator('[data-editor-word-count]').textContent()).trim(),
+      characters: (await page.locator('[data-editor-character-count]').textContent()).trim(),
+    });
+    for (const file of args.counts || []) {
+      await step('Word counts of ' + file, async () => {
+        await open(file);
+        await mode('visual');
+        const visual = await counts();
+        await mode('markdown');
+        // Long Markdown is counted once typing pauses: let that happen.
+        await page.waitForTimeout(600);
+        const markdown = await counts();
+        await page.evaluate(() => {
+          const field = document.querySelector('#body_markdown');
+          field.focus();
+          field.setSelectionRange(field.value.length, field.value.length);
+        });
+        await page.keyboard.type('\n- c');
+        await page.waitForTimeout(600);
+        result.counts[file] = {visual, markdown, typed: await counts()};
+      });
+    }
 
     for (const paste of args.pastes || []) {
       await step('Paste into ' + paste.file, async () => {
