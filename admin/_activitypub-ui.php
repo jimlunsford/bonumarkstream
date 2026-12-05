@@ -27,6 +27,25 @@ function bms_ap_admin_time(string $value): string {
     catch (Throwable $e) { return bms_ap_admin_h($value); }
     return '<time datetime="'.bms_ap_admin_h($date->format(DATE_ATOM)).'">'.bms_ap_admin_h(bms_format_stored_datetime($value)).'</time>';
 }
+/**
+ * A remote reply's text as Reply moderation shows it: each paragraph, list
+ * item, quote, and line on a line of its own. It is read from the sanitized
+ * HTML kept for the reply, which still has its blocks; the text kept beside
+ * it has a space between them, or nothing in replies v0.8.7 and earlier
+ * kept. A reply kept with no HTML shows that text.
+ */
+function bms_ap_admin_reply_lines(array $reply): string {
+    $html=(string)($reply['content_html']??'');
+    if (trim($html)==='') { return trim((string)($reply['content_text']??'')); }
+    // A run of tags that begins or ends a block, or breaks a line, ends the line.
+    $text=preg_replace_callback('#(?:<[^<>]*>)+#', static fn(array $match): string => preg_match('#<\s*/?\s*(?:'.BMS_HTML_BLOCK_TAGS.')\b#i',$match[0])===1 ? "\n" : $match[0], $html) ?? $html;
+    $lines=[];
+    foreach (preg_split('/\R/u', html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?: [] as $line) {
+        $line=trim(preg_replace('/[ \t]+/u',' ',$line) ?? $line);
+        if ($line!=='') { $lines[]=$line; }
+    }
+    return implode("\n",$lines);
+}
 function bms_ap_admin_attention(array $checks, array $queueSummary, array $queueIssues): array {
     $failures=array_values(array_filter($checks, static fn(array $c): bool => ($c['status']??'')!=='pass'));
     $failed=0; $pending=0; $delivered=0;
