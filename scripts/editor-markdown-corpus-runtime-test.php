@@ -27,13 +27,17 @@
  *   same kind, first number, nesting, and item text; for the cases with
  *   nested lists or numbered lists that do not start at 1, the lists
  *   corpus_lists() names (Work 59C);
+ * - each link, image, and media element in the Visual pane and in the
+ *   Preview pane must point where the server's does (Work 59C, M15);
  * - shown again in Markdown with no edit: it must be byte-identical;
  * - a letter is typed and deleted in the Visual pane: byte-identical;
  * - the paragraph before it, the paragraph after it, and the edits the case
  *   names inside it are made, one at a time: only the edited line changes.
  *
  * The whole corpus, opened in the Visual pane of a Stream Post and of a Page,
- * must show every list as the public Stream Post and Page show it.
+ * must show every list as the public Stream Post and Page show it, and the
+ * Visual and Preview panes must point every link, image, and media element
+ * where the public page does.
  *
  * Then the real Admin forms: a body holding the whole corpus is saved as a
  * Stream Post with Update Post and as a Page with Save, from Visual
@@ -41,6 +45,13 @@
  * its first paragraph. The stored bodies must be byte-identical or differ by
  * the edit alone, and the public pages must render as before the edit, apart
  * from the edit: titles, list items, and code languages included.
+ *
+ * Last, links made in the Visual pane of a Stream Post, and saved with
+ * Update Post, must be stored with their URLs, never "#" (Work 59C, M15):
+ * a paragraph of links copied and pasted with Chrome's own copy and paste,
+ * a link pasted from another page, a link pasted as Markdown text, and links
+ * to https, mailto, and relative URLs made with the link control, in Visual
+ * and in Markdown mode.
  *
  * BMS_EDITOR_CORPUS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires Chrome and the
@@ -139,6 +150,25 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
     foreach ($forms as [$slug, $type]) {
         $records[] = [$slug, $type, corpus_stored($body)];
     }
+    // Stream Posts that links are made in, and what each must store.
+    $links = [
+        ['links-paste', 'paste', "Source with a [docs link](https://example.com/docs) and [mail](mailto:owner@example.com).\n\nCopied here.\n\nOutside here.\n\nText here.", [
+            'a paragraph of links copied and pasted in the Visual pane' => ['[docs link](https://example.com/docs)', 2, '[mail](mailto:owner@example.com)', 2],
+            'a link pasted from another page' => ['[an outside link](https://example.com/outside)', 1],
+            'a link pasted as Markdown text' => ['[a pasted text link](https://example.com/text-paste)', 1],
+        ]],
+        ['links-control', 'control', 'Web link, mail link, and page link.', [
+            'an https link made with the Visual link control' => ['[Web](https://example.com/control)', 1],
+            'a mailto link made with the Visual link control' => ['[mail](mailto:owner@example.com)', 1],
+            'a relative link made with the Visual link control' => ['[page](about/)', 1],
+        ]],
+        ['links-markdown-control', 'markdown-control', 'Write to me.', [
+            'a mailto link made with the Markdown link control' => ['[me](mailto:owner@example.com)', 1],
+        ]],
+    ];
+    foreach ($links as [$slug, , $markdown]) {
+        $records[] = [$slug, 'stream', corpus_stored($markdown)];
+    }
 
     $site = bts_site_start(['source' => $source]);
     bts_run($site, <<<'PHP'
@@ -180,7 +210,7 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
     }
 
     @mkdir($report, 0700, true);
-    file_put_contents($report . '/cases.json', json_encode(['runs' => $runs, 'forms' => $forms], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    file_put_contents($report . '/cases.json', json_encode(['runs' => $runs, 'forms' => $forms, 'links' => array_map(static fn(array $link): array => [$link[0], $link[1]], $links)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     $log = $report . '/browser.log';
     $browser = proc_open(['node', __DIR__ . '/editor-markdown-corpus-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
     fclose($pipes[0]);
@@ -188,7 +218,8 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
     $results = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $editors = $results['editors'] ?? [];
     $saved = $results['saved'] ?? [];
-    if (!bts_check($status === 0 && count($editors) === 2 && count($saved) === count($forms), 'Chrome ran the corpus in both editors and made every Admin form save (' . count($editors) . ' editors, ' . count($saved) . ' saves)')) {
+    $linked = array_filter($results['links'] ?? [], static fn($outcome): bool => is_array($outcome) && !isset($outcome['error']));
+    if (!bts_check($status === 0 && count($editors) === 2 && count($saved) === count($forms) && count($linked) === count($links), 'Chrome ran the corpus in both editors and made every Admin form save (' . count($editors) . ' editors, ' . count($saved) . ' corpus saves, ' . count($linked) . ' of ' . count($links) . ' link saves)')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
 
@@ -217,8 +248,16 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
                     $problems[] = 'edit after ' . json_encode($edit['text'], JSON_UNESCAPED_UNICODE) . ': ' . corpus_show(is_string($actual) ? $actual : null, $expected);
                 }
             }
+            $targets = $outcome['targets'] ?? null;
+            foreach (['pane' => 'the Visual pane', 'preview' => 'the Preview pane'] as $key => $name) {
+                if (!is_array($targets) || ($targets[$key] ?? null) !== ($targets['server'] ?? [])) {
+                    $problems[] = $name . ' points to ' . json_encode($targets[$key] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' where the server renders ' . json_encode($targets['server'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                }
+            }
+            $targetCount = count((array)($targets['server'] ?? []));
             $listCount = count((array)($lists['server'] ?? []));
             bts_check($problems === [], $label . ' editor, ' . $run['id'] . ': ' . ($listCount > 0 ? 'the Visual pane shows its ' . $listCount . ' list' . ($listCount === 1 ? '' : 's') . ' as the server renders ' . ($listCount === 1 ? 'it' : 'them') . ($run['lists'] !== null ? ', nested and numbered as written' : '') . ', ' : '')
+                . ($targetCount > 0 ? 'the Visual and Preview panes point its ' . $targetCount . ' link' . ($targetCount === 1 ? '' : 's') . ', image' . ($targetCount === 1 ? '' : 's') . ', and media where the server does, ' : '')
                 . 'no edit and a typed-and-deleted letter are byte-identical, and each of ' . count($run['edits']) . ' edits changes only its line' . ($problems === [] ? '' : ' (' . implode('; ', $problems) . ')'));
         }
     }
@@ -229,6 +268,20 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
         $pane = $shown['pane'] ?? null;
         bts_check(is_array($pane) && count($pane) > 10 && $pane === ($shown['public'] ?? null), 'The Visual pane of the whole corpus shows every list as the public ' . $label . ' shows it (' . (is_array($pane) ? count($pane) : 0) . ' lists'
             . (is_array($pane) && $pane === ($shown['public'] ?? null) ? '' : '; first difference: ' . json_encode(array_values(array_diff_assoc((array)$pane, (array)($shown['public'] ?? [])))[0] ?? 'count', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . ')');
+        $pointed = $results['public_targets'][$type] ?? [];
+        $public = $pointed['public'] ?? null;
+        foreach (['pane' => 'Visual', 'preview' => 'Preview'] as $key => $name) {
+            $shownTargets = $pointed[$key] ?? null;
+            $differences = [];
+            foreach ((array)$public as $index => $target) {
+                if (($shownTargets[$index] ?? null) !== $target) {
+                    $differences[] = json_encode($target, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' shown as ' . json_encode($shownTargets[$index] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                }
+            }
+            $same = is_array($public) && count($public) > 20 && $shownTargets === $public;
+            bts_check($same, 'The ' . $name . ' pane of the whole corpus points every link, image, and media element where the public ' . $label . ' does (' . (is_array($public) ? count($public) : 0) . ' targets'
+                . ($same ? '' : '; ' . count($differences) . ' differ, first: ' . implode('; ', array_slice($differences, 0, 4)) . (is_array($shownTargets) && is_array($public) && count($shownTargets) !== count($public) ? '; ' . count($shownTargets) . ' shown' : '')) . ')');
+        }
     }
 
     // The real Admin forms.
@@ -271,6 +324,27 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
 
     $revisions = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site)['prefix'] . "revisions` WHERE slug = 'corpus-edit'")->fetchColumn();
     bts_check($revisions === 1, 'The Visual-edit save records the previous version as a revision (' . $revisions . ')');
+
+    // Links made in the editor, saved with Update Post.
+    foreach ($links as [$slug, , $markdown, $expectations]) {
+        $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'stream']);
+        $stored = $row === [] ? '' : (string)$row['content_body'];
+        $updated = (string)($row['updated_at'] ?? '') !== '2026-01-05 09:00:00';
+        $error = (string)($results['links'][$slug]['error'] ?? '');
+        foreach ($expectations as $what => $needles) {
+            $missing = [];
+            foreach (array_chunk($needles, 2) as [$needle, $count]) {
+                if (substr_count($stored, $needle) !== $count) {
+                    $missing[] = $needle . ' ' . $count . '×, found ' . substr_count($stored, $needle) . '×';
+                }
+            }
+            bts_check($updated && $missing === [], 'Update Post stores ' . $what . ' with its URL (' . ($updated ? ($missing === [] ? 'stored' : implode('; ', $missing) . '; stored: ' . json_encode(trim($stored), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) : 'not saved' . ($error !== '' ? ': ' . $error : '')) . ')');
+        }
+        $empty = preg_match_all('/\]\(#[^A-Za-z0-9_\-:.]/', $stored);
+        bts_check($updated && $empty === 0, 'Update Post stores no link to "#" in ' . $slug . ' (' . ($updated ? $empty . ' found' . ($empty > 0 ? ': ' . json_encode(trim($stored), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : '') : 'not saved') . ')');
+        $shownBody = corpus_public_body((string)bts_request($site, $publicPath($slug, 'stream'), $visitor)['body'], $publicClass('stream'));
+        bts_check($shownBody !== null && !str_contains($shownBody, 'href="#"'), 'The public Stream Post ' . $slug . ' links nowhere to "#"');
+    }
 });
 
 if (!$keepReport) {

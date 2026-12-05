@@ -33,6 +33,17 @@
  * - Indented lines that are not under a list item must render as they did
  *   before (the HTML named below is what 7036ef3 rendered).
  *
+ * Work 59C (M15): mdCleanUrl() in assets/editor.js, the editor's copy of
+ * bms_clean_url(), took "https:/" for a host and a port, so the Visual and
+ * Preview panes pointed every absolute http and https link at "#".
+ *
+ * - Node.js runs mdCleanUrl() from assets/editor.js over absolute http and
+ *   https URLs, mailto:, javascript:, data: and other schemes, host:port,
+ *   URLs that start with //, paths with ./ and ../, #anchors, relative and
+ *   site paths, encoded paths, whitespace and control characters, non-ASCII
+ *   URLs, and 6000 generated ones; each answer must equal bms_clean_url()'s.
+ *   Needs the node command.
+ *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
  */
@@ -199,6 +210,104 @@ $asBefore = [
 foreach ($asBefore as $label => [$markdown, $expected]) {
     $html = bms_markdown_to_html($markdown, false);
     renderer_check($html === $expected, $label . ' renders as before (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+
+// Work 59C (M15): the editor's copy of bms_clean_url(), mdCleanUrl() in
+// assets/editor.js, must answer as the server does for every URL.
+
+/** mdCleanUrl() of an editor.js for each URL, run by Node.js: the results, or the error. */
+function renderer_editor_clean_urls(string $editor, array $urls): array
+{
+    $script = <<<'JS'
+        const fs = require('fs');
+        const vm = require('vm');
+        const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const source = fs.readFileSync(input.editor, 'utf8');
+        const from = source.indexOf('  // bms_clean_url(): where a link or an image may point.');
+        const to = source.indexOf('  // bms_media_type_from_url()', from);
+        const trim = source.match(/\n  function mdTrim\(value\) \{\n[\s\S]*?\n  \}\n/);
+        if (from === -1 || to === -1 || !trim) { throw new Error('mdCleanUrl() or mdTrim() is missing from ' + input.editor); }
+        const context = {};
+        vm.runInNewContext(trim[0] + source.slice(from, to) + '\nthis.clean = mdCleanUrl;', context);
+        process.stdout.write(JSON.stringify(input.urls.map((url) => context.clean(url))));
+        JS;
+    $process = proc_open(['node', '-e', $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) {
+        return ['error' => 'Node.js did not start'];
+    }
+    fwrite($pipes[0], json_encode(['editor' => $editor, 'urls' => $urls], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    fclose($pipes[0]);
+    $output = (string)stream_get_contents($pipes[1]);
+    $errors = (string)stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $status = proc_close($process);
+    $results = json_decode($output, true);
+    if ($status !== 0 || !is_array($results) || count($results) !== count($urls)) {
+        return ['error' => 'Node.js exited with ' . $status . ': ' . trim($errors)];
+    }
+    return ['results' => $results];
+}
+
+$urlCases = [
+    'absolute http and https URLs' => ['https://example.com', 'https://example.com/', 'http://example.com/a_b_c/?x=1&y=2#frag', 'HTTPS://EXAMPLE.COM/Path',
+        'https://example.com:8080/path', 'https://user:pass@example.com/', 'https://[::1]:8080/x', 'https://example.com/a(b)', 'https://exa mple.com/a b',
+        'https:/one-slash', 'https:', 'http:///three-slashes', 'https://example.com:99999/', 'https://example.com:abc/', 'https://h:1234' . "\u{00E9}" . '/'],
+    'mailto: URLs' => ['mailto:owner@example.com', 'MAILTO:Owner@Example.com', 'mailto:', 'mailto:/path', 'mailto:123', 'mailto:12345678', 'mailto:///x'],
+    'javascript: URLs' => ['javascript:alert(1)', 'JavaScript:alert(1)', '  javascript:alert(1)', "java\tscript:alert(1)", 'jav%61script:alert(1)', 'javascript&#58;alert(1)'],
+    'data: URLs' => ['data:text/html,<script>alert(1)</script>', 'data:image/png;base64,iVBORw0KGgo=', 'DATA:text/plain,x'],
+    'other schemes' => ['ftp://example.com/file', 'file:///etc/passwd', 'tel:+15555550100', 'vbscript:msgbox(1)', 'about:blank', '1abc:def'],
+    'host:port' => ['localhost:8080', 'example.com:80/path', 'a.com:80', 'http:80', 'https:443/path', 'foo:12345', 'foo:123456', 'foo:99999', 'foo:0', ':80'],
+    'URLs that start with //' => ['//example.com', '//example.com/path', '///path', '\\\\example.com'],
+    'paths with ./ and ../' => ['../secret', './local', '..', '.', 'a/../b', 'a/..', '/x/../y', '/../x', 'a/b/../../c', '.../x', 'a/...', '?/../x', 'a?b=/../c'],
+    '#anchors' => ['#top', '#section-2', '#a:b.c_d', '#', '#bad anchor', '#bad<tag>', '#/path'],
+    'relative and site paths' => ['about', 'about/', 'page.html', 'page?x=1&y=2', 'page#frag', 'www.example.com', '/stream/', '/media/a b.png', '/media/clip.mp4',
+        '~user', '_under', '-dash', 'a+b=c', '?query', 'path with space'],
+    'encoded paths' => ['%2e%2e/secret', '%2E%2E%2Fsecret', 'a/%2e%2e/b', '.%2e/x', '%2e/x', '/a%2F..%2Fb', '%2F%2Fexample.com', 'caf%C3%A9', 'a%20b', '%FF', '%', '%G1',
+        'a%3A./b', 'x%3A//host/./y', '/x:99999/..%0A', '/foo:80?a=/../'],
+    'spaces, backslashes, and control characters' => ['', '   ', '  https://example.com  ', "https://example.com\n", "a\nb", "a\rb", "a\0b", "\0",
+        'https:\\\\example.com\\path', '\\path', "\t/tabbed", "https://example.com/\u{00A0}"],
+    'non-ASCII URLs' => ["https://\u{4F8B}\u{3048}.jp/\u{30D1}\u{30B9}", "https://example.com/\u{00E9}", "\u{00E9}", "/\u{00E9}", "\u{00E9}:80", "mailto:j\u{00F6}ran@example.com", "\u{1F642}"],
+];
+
+// Generated URLs, the same on every run: a scheme-like start, an
+// authority-like middle, and a path-like end, and runs of short pieces.
+mt_srand(5915);
+$pick = static fn(array $list): string => $list[mt_rand(0, count($list) - 1)];
+$starts = ['http://', 'https://', 'HTTP://', 'mailto:', 'file://', 'file:///', 'x:', 'a b:', '/', '', 'http:', 'https:/', 'http:///', '%2F%2F', 'http%3A//', 'javascript:', ' https://', 'https:\\\\'];
+$middles = ['', 'example.com', 'user@example.com', 'user:pw@example.com', '@', ':', 'h:', 'h:80', 'h:0', 'h:65535', 'h:65536', 'h:99999', 'h:123456', 'h:-1', 'h:+1', 'h: 1', 'h:1a', 'h:a',
+    '[::1]', '[::1]:80', '[::1', '[x]:', "\u{00E9}.com", "h:1\u{00E9}", "h:1234\u{00E9}", 'a:b@c:d', 'h:%31'];
+$ends = ['', '/', '/a', '/../x', '/./x', '/a/..', '/a/../b', '?q=1', '?/../x', '#f', '#/../x', '/a?b#c', '/%2e%2e/x', '/..%0A', "/..\n", '/a b', "/\u{00E9}", '/:80', '//x', '/%3A80'];
+$pieces = ['http', 'https', 'mailto', 'javascript', 'file', 'x', 'a', 'localhost', 'example.com', '://', ':', '/', '//', '..', '.', '../', './', '%2e', '%2F', '%3A', '%0A', '%00', '%FF', '%',
+    '?', '#', '@', '[', ']', '80', '65536', '123456', '0', '-1', ' ', "\t", "\n", "\0", '\\', '~', '_', '+', '=', '&', ';', '(', ')', '<', "\u{00E9}", "\u{65E5}"];
+$generated = [];
+for ($i = 0; $i < 3000; $i++) {
+    $generated[] = $pick($starts) . $pick($middles) . $pick($ends) . (mt_rand(0, 3) === 0 ? $pick($ends) : '');
+    $url = '';
+    for ($j = mt_rand(1, 7); $j > 0; $j--) {
+        $url .= $pick($pieces);
+    }
+    $generated[] = $url;
+}
+$urlCases[count($generated) . ' generated URLs'] = $generated;
+
+$allUrls = array_merge(...array_values($urlCases));
+$editorRun = renderer_editor_clean_urls($source . '/assets/editor.js', $allUrls);
+renderer_check(isset($editorRun['results']), 'Node.js runs mdCleanUrl() from assets/editor.js' . (isset($editorRun['error']) ? ' (' . $editorRun['error'] . ')' : ''));
+$editorResults = $editorRun['results'] ?? [];
+$at = 0;
+foreach ($urlCases as $group => $urls) {
+    $differences = [];
+    foreach ($urls as $url) {
+        $server = bms_clean_url($url);
+        $editor = $editorResults[$at++] ?? null;
+        if ($editor !== $server) {
+            $differences[] = json_encode($url, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ': server ' . json_encode($server, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                . ', editor ' . json_encode($editor, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        }
+    }
+    renderer_check($editorResults !== [] && $differences === [], 'mdCleanUrl() and bms_clean_url() agree on ' . $group . ' (' . (count($urls) - count($differences)) . ' of ' . count($urls)
+        . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6)) . (count($differences) > 6 ? '; and ' . (count($differences) - 6) . ' more' : '')) . ')');
 }
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";

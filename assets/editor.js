@@ -474,20 +474,189 @@
     return level;
   }
 
-  // bms_clean_url(): where a link or an image may point.
+  // bms_clean_url(): where a link or an image may point. It reads the URL
+  // as the server does, as UTF-8 bytes and by the rules of PHP's
+  // parse_url(), so the panes link where the public page links.
+  function mdUtf8(value) {
+    let bytes = '';
+    for (const character of String(value)) {
+      let code = character.codePointAt(0);
+      if (code >= 0xD800 && code <= 0xDFFF) { code = 0xFFFD; }
+      if (code < 0x80) {
+        bytes += character;
+      } else if (code < 0x800) {
+        bytes += String.fromCharCode(0xC0 | (code >> 6), 0x80 | (code & 63));
+      } else if (code < 0x10000) {
+        bytes += String.fromCharCode(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+      } else {
+        bytes += String.fromCharCode(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 63), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+      }
+    }
+    return bytes;
+  }
+
+  // strtol(value, &end, 10) for a port: the number, or null when no digit
+  // was read.
+  function mdStrtol(value) {
+    const match = value.match(/^[ \t\n\x0B\f\r]*([+-]?)(\d+)/);
+    if (!match) { return null; }
+    return (match[1] === '-' ? -1 : 1) * parseInt(match[2], 10);
+  }
+
+  // PHP's parse_url() (php_url_parse_ex2() in ext/standard/url.c), step by
+  // step, for the two parts bms_clean_url() reads: the scheme and the path.
+  // null where parse_url() returns false.
+  function mdParseUrl(bytes) {
+    const ue = bytes.length;
+    const at = function (index) { return bytes.charAt(index); };
+    const digit = function (index) { return /[0-9]/.test(at(index)); };
+    const memchr = function (character, from, to) {
+      for (let index = from; index < to; index += 1) { if (at(index) === character) { return index; } }
+      return -1;
+    };
+    const memrchr = function (character, from, to) {
+      for (let index = to - 1; index >= from; index -= 1) { if (at(index) === character) { return index; } }
+      return -1;
+    };
+    const strcspn = function (from, characters) {
+      let end = ue;
+      for (let index = 0; index < characters.length; index += 1) {
+        const found = memchr(characters.charAt(index), from, end);
+        if (found !== -1) { end = found; }
+      }
+      return end;
+    };
+    const twoSlashes = function (index) { return index + 1 < ue && at(index) === '/' && at(index + 1) === '/'; };
+    const result = { scheme: null, path: null };
+    let port = 0;
+    let s = 0;
+    let e = memchr(':', 0, ue);
+    let p;
+    let step = '';
+
+    if (e > 0) {
+      for (p = s; p < e && step === ''; p += 1) {
+        if (!/[A-Za-z0-9+.\-]/.test(at(p))) {
+          if (e + 1 < ue && e < strcspn(s, '?#')) {
+            step = 'port';
+          } else if (twoSlashes(s)) {
+            s += 2;
+            step = 'host';
+          } else {
+            step = 'path';
+          }
+        }
+      }
+      if (step === '') {
+        if (e + 1 === ue) {
+          result.scheme = bytes.slice(s, e);
+          return result;
+        }
+        if (at(e + 1) !== '/') {
+          p = e + 1;
+          while (p < ue && digit(p)) { p += 1; }
+          if ((p === ue || at(p) === '/') && p - e < 7) {
+            step = 'port';
+          } else {
+            result.scheme = bytes.slice(s, e);
+            s = e + 1;
+            step = 'path';
+          }
+        } else {
+          result.scheme = bytes.slice(s, e);
+          step = 'host';
+          if (e + 2 < ue && at(e + 2) === '/') {
+            s = e + 3;
+            if (result.scheme.toLowerCase() === 'file' && e + 3 < ue && at(e + 3) === '/') {
+              if (e + 5 < ue && at(e + 5) === ':') { s = e + 4; }
+              step = 'path';
+            }
+          } else {
+            s = e + 1;
+            step = 'path';
+          }
+        }
+      }
+    } else if (e === 0) {
+      step = 'port';
+    } else if (twoSlashes(s)) {
+      s += 2;
+      step = 'host';
+    } else {
+      step = 'path';
+    }
+
+    if (step === 'port') {
+      p = e + 1;
+      let pp = p;
+      while (pp < ue && pp - p < 6 && digit(pp)) { pp += 1; }
+      if (pp - p > 0 && pp - p < 6 && (pp === ue || at(pp) === '/')) {
+        port = parseInt(bytes.slice(p, pp), 10);
+        if (port > 65535) { return null; }
+        if (twoSlashes(s)) { s += 2; }
+        step = 'host';
+      } else if (p === pp && pp === ue) {
+        return null;
+      } else if (twoSlashes(s)) {
+        s += 2;
+        step = 'host';
+      } else {
+        step = 'path';
+      }
+    }
+
+    if (step === 'host') {
+      e = strcspn(s, '/?#');
+      p = memrchr('@', s, e);
+      if (p !== -1) { s = p + 1; }
+      p = s < ue && at(s) === '[' && at(e - 1) === ']' ? -1 : memrchr(':', s, e);
+      if (p !== -1) {
+        if (!port) {
+          p += 1;
+          if (e - p > 5) { return null; }
+          if (e - p > 0) {
+            port = mdStrtol(bytes.slice(p, e));
+            if (port === null || port < 0 || port > 65535) { return null; }
+          }
+          p -= 1;
+        }
+      } else {
+        p = e;
+      }
+      if (p - s < 1) { return null; }
+      if (e === ue) { return result; }
+      s = e;
+    }
+
+    e = ue;
+    p = memchr('#', s, e);
+    if (p !== -1) { e = p; }
+    p = memchr('?', s, e);
+    if (p !== -1) { e = p; }
+    if (s < e || s === ue) {
+      // parse_url() writes each control character of a part as "_".
+      result.path = bytes.slice(s, e).replace(/[\x00-\x1F\x7F]/g, '_');
+    }
+    return result;
+  }
+
   function mdCleanUrl(url) {
     const value = mdTrim(String(url).replace(/\\/g, '/'));
     if (value === '' || value.indexOf('\0') !== -1 || /[\r\n]/.test(value)) { return '#'; }
     if (value.charAt(0) === '#') { return /^#[A-Za-z0-9_\-:.]+$/.test(value) ? value : '#'; }
     if (value.slice(0, 2) === '//') { return '#'; }
-    const scheme = value.match(/^([A-Za-z][A-Za-z0-9+.\-]*):/);
-    if (scheme && !/^[A-Za-z][A-Za-z0-9+.\-]*:\d*(\/|$)/.test(value)) {
-      return ['http', 'https', 'mailto'].indexOf(scheme[1].toLowerCase()) !== -1 ? value : '#';
+    const bytes = mdUtf8(value);
+    const parts = mdParseUrl(bytes);
+    if (parts && parts.scheme) {
+      return ['http', 'https', 'mailto'].indexOf(parts.scheme.toLowerCase()) !== -1 ? value : '#';
     }
-    let decoded = value;
-    try { decoded = decodeURIComponent(value); } catch (error) { decoded = value; }
-    const path = decoded.split(/[?#]/)[0];
-    if (/^\.\.?\//.test(path) || /(^|\/)\.\.(\/|$)/.test(path)) { return '#'; }
+    // rawurldecode(), then the path as parse_url() reads it, or the whole
+    // decoded URL where it reads none.
+    const decoded = bytes.replace(/%([0-9A-Fa-f]{2})/g, function (whole, hex) { return String.fromCharCode(parseInt(hex, 16)); });
+    const decodedParts = mdParseUrl(decoded);
+    const path = decodedParts && decodedParts.path !== null ? decodedParts.path : decoded;
+    // PHP's "$" also matches before a final newline.
+    if (path.slice(0, 2) === './' || path.slice(0, 3) === '../' || /(^|\/)\.\.(\/|(?=\n?$))/.test(path)) { return '#'; }
     if (value.charAt(0) === '/' || /^[A-Za-z0-9][A-Za-z0-9._~\/?#=&%+\-]*$/.test(value)) { return value; }
     return '#';
   }
@@ -1773,7 +1942,7 @@
       const selected = textarea.value.slice(range.start, range.end) || 'link text';
       const url = window.prompt('Enter the link URL');
       if (url) {
-        replaceTextareaSelection(textarea, '[' + selected + '](' + cleanUrl(url) + ')', selected.length + 3);
+        replaceTextareaSelection(textarea, '[' + selected + '](' + mdCleanUrl(url) + ')', selected.length + 3);
       }
       return;
     }
@@ -2369,7 +2538,7 @@
     if (command === 'createLink') {
       const url = window.prompt('Enter the link URL');
       if (url) {
-        document.execCommand(command, false, cleanUrl(url));
+        document.execCommand(command, false, mdCleanUrl(url));
         visual.dispatchEvent(new Event('input', { bubbles: true }));
       }
       return;

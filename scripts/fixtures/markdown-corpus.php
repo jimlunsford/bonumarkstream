@@ -134,6 +134,10 @@ function corpus_cases(): array
         ['inline-media', "Listen: [Episode one](/media/episode.mp3) and watch [A clip](/media/clip.mp4 \"Clip title\"). Raw image: <img src=\"/media/raw.jpg\" alt=\"Raw alt\" title=\"Raw title\"> and lazy <img data-src=\"/media/lazy.jpg\" alt=\"\">. End of media.", [
             ['p', 'End of media.', ' Edited.', 'End of media.', 'End of media. Edited.'],
         ]],
+        // Images and media at absolute addresses (Work 59C, M15).
+        ['inline-remote-media', "Remote: ![A remote photo](https://example.com/photos/remote.png \"Remote title\"), a raw <img src=\"https://example.com/raw-remote.jpg\" alt=\"Raw remote\"> and [A remote clip](https://example.com/media/remote-clip.mp4). End of remote media.", [
+            ['p', 'End of remote media.', ' Edited.', 'End of remote media.', 'End of remote media. Edited.'],
+        ]],
         ['inline-autolinks', "Visit https://example.com/path?x=1&y=2. Or (https://example.com/a(b)) and https://example.com/trailing, then [mail me](mailto:someone@example.com) and [anchor](#section-2). End of links.", [
             ['p', 'End of links.', ' Edited.', 'End of links.', 'End of links. Edited.'],
         ]],
