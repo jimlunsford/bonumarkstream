@@ -57,7 +57,7 @@ $reasons = [
     'ambiguous' => 'This block lines up with more than one earlier block, so it is not restored: compare the revision with the post.',
     'moved' => 'This block is in another place than in the revision, so it is not restored: compare the revision with the post.',
     'removed' => 'v0.8.7’s editor removed blocks like this one, but it may also have been deleted on purpose, so it is not put back: compare the revision with the post.',
-    'address' => 'Link Recovery put back an address that this revision does not have, so it is not restored: compare the revision with the post.',
+    'address' => 'A link in this block was given an address that this revision does not have, so it is not restored: compare the revision with the post.',
 ];
 $restoreForm = static function (array $item, array $plan, string $label, string $description) use ($escape, $before): string {
     return '<form method="post" class="inline-form">'

@@ -32,7 +32,8 @@
  *
  * A link whose address Link Recovery put back counts as unchanged, so the
  * two screens agree: the block is still found, and restoring it keeps that
- * address, which its original must hold.
+ * address, which its original must hold. An address the original does not
+ * hold, such as one the owner typed by hand, makes the block unsure.
  */
 
 require_once __DIR__ . '/editor-v087.php';
@@ -569,7 +570,8 @@ function bms_editor_recovery_anchor(array $matches): array
  * the owner edited it in the save that rewrote it, 'ambiguous' when it lines
  * up with more than one earlier block, 'moved', 'removed' when v0.8.7 would
  * have removed it but it may have been deleted on purpose, 'address' when
- * Link Recovery put back an address the original does not hold), from and
+ * a link v0.8.7 saved as # was given an address the original does not hold,
+ * by Link Recovery or by hand), from and
  * to (its current lines) or insert (for a block v0.8.7 removed: the current
  * line to put it after, -1 for the start, false when unknown), current and
  * original text, the revision the original is in, and changes (what
@@ -643,7 +645,7 @@ function bms_editor_recovery_analyze(array $row): array
         array_push($findings, ...$item['findings']);
     }
 
-    // Keep what still differs from its original, and check any address Link Recovery put back.
+    // Keep what still differs from its original, and check any address put back since.
     $currentText = implode("\n", $currentLines);
     $blocks = [];
     foreach ($findings as $finding) {

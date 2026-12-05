@@ -19,13 +19,17 @@
  *   it is now and as the revision had it, the revision, and what changed; so
  *   is a post saved from Markdown mode, saved twice, saved again unchanged, a
  *   draft, a scheduled post whose revision has no post id, and a revision
- *   kept as a file; a post the owner only edited, a post without revisions,
+ *   kept as a file; a post the owner only edited (also one whose figure was
+ *   deleted with the paragraph next to it edited), a post without revisions,
  *   a Page and a post in Trash are not listed, and the screen says Pages are
  *   not covered;
  * - a block the owner also edited, after v0.8.7 rewrote it or in the save
  *   that rewrote it, is unsure, with Compare Revision and no Restore; so is a
  *   block that cannot be lined up with one earlier block: one that two
- *   different earlier blocks could be, and one the owner moved;
+ *   different earlier blocks could be, and one the owner moved; and so is a
+ *   block whose Restore could undo the owner's own change: a # link the
+ *   owner later gave another address, and an imported figure deleted in a
+ *   save that shows no other sign of v0.8.7;
  * - Restore of one block, and of every block of a post, writes back exactly
  *   those blocks, keeps the version before as a revision, and changes no
  *   other byte or field; restoring every found block of each post gives back
@@ -187,6 +191,14 @@ function editor_recovery_posts(array $v087): array
     // The owner later moved the flat list below the paragraphs.
     $above = $v087['list-above-paragraphs'];
     $posts['moved-later'] = $post('Moved later', editor_recovery_replace($above['visual'], "- One\n- One A\n\n", '') . "\n- One\n- One A\n", [$revision($above['original']), $revision($above['visual'])], null);
+    // Blocks whose Restore could undo a change of the owner's. The owner
+    // later typed another address into the link v0.8.7 saved as #.
+    $typed = $v087['hash-and-title'];
+    $posts['address-typed'] = $post('Address typed later', editor_recovery_replace($typed['visual'], '[the owner](#)', '[the owner](mailto:new@example.test)'), [$revision($typed['original']), $revision($typed['visual'])], null);
+    // The owner deleted an imported figure and edited the last paragraph in
+    // one save, which shows no other sign of v0.8.7.
+    $figure = $v087['figure-dropped'];
+    $posts['figure-deleted'] = $post('Figure deleted', $figure['visual'] . "\nA closing paragraph, edited.\n", [$revision($figure['original'] . "\nA closing paragraph.\n")], null);
     // Link Recovery and Editor Recovery on the same links.
     $posts['agree-editor-first'] = $post('Agree, Editor Recovery first', $v087['hash-and-title']['visual'], [$revision($v087['hash-and-title']['original'])], $v087['hash-and-title']['original']);
     $posts['agree-links-first'] = $post('Agree, Link Recovery first', $v087['hash-links']['visual'], [$revision($v087['hash-links']['original'])], $v087['hash-links']['original']);
@@ -198,6 +210,8 @@ function editor_recovery_posts(array $v087): array
     $posts['file-revision'] = $post('File revision', $v087['image-title']['visual'], [['body' => $v087['image-title']['original'], 'status' => 'published', 'file' => true]], $v087['image-title']['original']);
     $posts['saved-again'] = $post('Saved again unchanged', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original']), $revision($v087['nested-list']['visual']), $revision($v087['nested-list']['visual'])], $v087['nested-list']['original']);
     // Not listed.
+    // As above, with the edit in the paragraph next to the figure: one edit of the owner's.
+    $posts['figure-beside-edit'] = $post('Figure deleted beside an edit', editor_recovery_replace($figure['visual'], 'Before the figure.', 'Before the figure, edited.'), [$revision($figure['original'])], null);
     $posts['owner-edit'] = $post('Owner edit only', editor_recovery_replace($v087['hard-wrap']['original'], 'line breaks.', 'line breaks, edited.'), [$revision($v087['hard-wrap']['original'])], null);
     $posts['about-page'] = $post('About page', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], null, 'published', 'page');
     $posts['in-trash'] = $post('In Trash', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], null, 'trash');
@@ -521,12 +535,21 @@ bts_section('Editor recovery screen', static function () use ($source): void {
             && str_contains($blocks[0]['reason'], $reason) && in_array($blocks[0]['original'], ["- One\n  - One A", "* One\n  * One A"], true) && $blocks[0]['now'] === "- One\n- One A",
             'A block that cannot be lined up, ' . $how . ', is unsure, with Compare Revision and no Restore (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $blocks)) . ')');
     }
+    // Blocks whose Restore could undo a change of the owner's.
+    $typed = $all['items']['Address typed later']['blocks'] ?? [];
+    bts_check(array_column($typed, 'state') === ['unsure'] && !$typed[0]['restore'] && $typed[0]['compare'] > 0 && $typed[0]['compare'] === $typed[0]['revision']
+        && str_contains($typed[0]['reason'], 'was given an address that this revision does not have') && str_contains($typed[0]['original'], 'mailto:owner@example.test') && str_contains((string)$typed[0]['now'], 'mailto:new@example.test'),
+        'A block whose # link the owner later gave another address is unsure, with Compare Revision and no Restore (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $typed)) . ')');
+    $deleted = $all['items']['Figure deleted']['blocks'] ?? [];
+    bts_check(array_column($deleted, 'state') === ['unsure'] && !$deleted[0]['restore'] && $deleted[0]['compare'] > 0 && $deleted[0]['compare'] === $deleted[0]['revision']
+        && str_contains($deleted[0]['reason'], 'deleted on purpose') && $deleted[0]['now'] === null && str_starts_with($deleted[0]['original'], '<figure>'),
+        'An imported figure deleted in a save that shows no other sign of v0.8.7 is unsure, with Compare Revision and no Restore (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $deleted)) . ')');
     $compareId = (int)($all['items']['Edited after']['blocks'][0]['compare'] ?? 0);
     $compare = bts_request($site, '/admin/compare-revision.php?id=' . $compareId, $owner);
     bts_check($compare['status'] === 200 && str_contains($compare['body'], 'One A'), 'Compare Revision opens the revision of an unsure block (HTTP ' . $compare['status'] . ')');
 
     // Not listed.
-    foreach (['Owner edit only' => 'A post the owner only edited', 'No revisions' => 'A post without revisions', 'About page' => 'A Page', 'In Trash' => 'A post in Trash'] as $title => $label) {
+    foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'About page' => 'A Page', 'In Trash' => 'A post in Trash'] as $title => $label) {
         bts_check(!isset($all['items'][$title]), $label . ' is not listed');
     }
     $tools = bts_request($site, '/admin/tools.php', $owner);
@@ -653,7 +676,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         $left[$title] = array_column($item['blocks'], 'state');
     }
     ksort($left);
-    bts_check($left === ['Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
+    bts_check($left === ['Address typed later' => ['unsure'], 'Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Figure deleted' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
     $edited = editor_recovery_state($site, $editedId)['row']['content_body'];
     bts_check(str_contains($edited, '- One C, written later') && str_contains($edited, '"Read the docs"'), 'Restoring the found block of a post with an unsure one leaves the unsure block as it is');
     $public = bts_request($site, '/stream/visual-link-title/', $owner);
