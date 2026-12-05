@@ -38,7 +38,8 @@
  *   lists those links; an address Link Recovery put back is kept, and the
  *   block is still found;
  * - a restore of a post followers have sends them an Update;
- * - a site without rewritten blocks says so;
+ * - a site without rewritten blocks says so, with no Restore label, as Link
+ *   Recovery does when no link points at #;
  * - with about 15,000 posts at memory_limit=128M, the first, next and last
  *   pages, and a page of 400 posts without results, answer 200 and stay well
  *   below the limit.
@@ -301,7 +302,7 @@ function editor_recovery_text(?DOMNode $node): string
 function editor_recovery_read_screen(string $html): array
 {
     $xpath = editor_recovery_dom($html);
-    $screen = ['summary' => [], 'items' => [], 'empty' => '', 'next' => '', 'pager' => ''];
+    $screen = ['summary' => [], 'items' => [], 'empty' => '', 'risk' => false, 'next' => '', 'pager' => ''];
     foreach ($xpath->query('//dl[contains(@class, "system-summary")]/div') as $row) {
         $screen['summary'][editor_recovery_text($xpath->query('./dt', $row)->item(0))] = editor_recovery_text($xpath->query('./dd', $row)->item(0));
     }
@@ -343,7 +344,8 @@ function editor_recovery_read_screen(string $html): array
         }
         $screen['items'][$title] = ['blocks' => $blocks, 'buttons' => $buttons];
     }
-    $screen['empty'] = editor_recovery_text($xpath->query('//section[@id="rewritten-blocks"]//div[contains(@class, "settings-empty-state")]/h3')->item(0));
+    $screen['empty'] = editor_recovery_text($xpath->query('//section[@id="rewritten-blocks"]//div[contains(@class, "settings-empty-state")]/*[self::h2 or self::h3]')->item(0));
+    $screen['risk'] = $xpath->query('//section[@id="rewritten-blocks"]//span[contains(@class, "operation-risk-label")]')->length > 0;
     $next = $xpath->query('//nav[contains(@class, "import-pagination")]//a[@rel="next"]')->item(0);
     $screen['next'] = $next === null ? '' : (string)$next->getAttribute('href');
     $screen['pager'] = editor_recovery_text($xpath->query('//nav[contains(@class, "import-pagination")]/span')->item(0));
@@ -660,7 +662,15 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     $empty = bts_site_start(['source' => $source]);
     $owner = bts_login($empty);
     $response = bts_request($empty, '/admin/editor-recovery.php', $owner);
-    bts_check($response['status'] === 200 && str_contains($response['body'], 'No rewritten blocks were found.') && str_contains($response['body'], 'No Stream Post has a revision'), 'A site without revisions says no rewritten blocks were found');
+    $screen = editor_recovery_read_screen($response['body']);
+    bts_check($response['status'] === 200 && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post has a revision') && !$screen['risk'],
+        'A site without revisions says no rewritten blocks were found, with no Restore label');
+    editor_recovery_seed($empty, ['owner-edit' => ['title' => 'Only edited', 'status' => 'published', 'type' => 'stream', 'body' => "One paragraph, edited.\n\n- One\n  - One A\n", 'revisions' => [['body' => "One paragraph.\n\n- One\n  - One A\n", 'status' => 'published']], 'restored' => null]]);
+    $response = bts_request($empty, '/admin/editor-recovery.php', $owner);
+    $screen = editor_recovery_read_screen($response['body']);
+    bts_check($response['status'] === 200 && $screen['items'] === [] && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post holds a block that v0.8.7’s editor made')
+        && ($screen['summary']['Stream Posts with revisions'] ?? '') === '1' && !$screen['risk'] && $screen['next'] === '',
+        'A site whose posts the owner only edited says no rewritten blocks were found, with no Restore label (' . editor_recovery_show($screen['summary']) . ')');
 });
 
 bts_section('A restore sends followers an Update', static function () use ($source): void {

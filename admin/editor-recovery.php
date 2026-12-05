@@ -91,14 +91,15 @@ bms_admin_header('Editor Recovery');
       <div><dt>Rewritten blocks on this page</dt><dd><?= $found ?> found, <?= $unsure ?> unsure</dd></div>
     </dl>
 
+    <?php if ($screen['items'] === [] && $screen['before'] === 0 && !$screen['more']): ?>
+    <section class="system-section" id="rewritten-blocks">
+      <div class="settings-empty-state"><h2>No rewritten blocks were found.</h2><p class="meta"><?= (int)$screen['total_posts'] === 0 ? 'No Stream Post has a revision, so there is nothing to compare.' : 'No Stream Post holds a block that v0.8.7’s editor made of a block in one of its revisions.' ?></p></div>
+    </section>
+    <?php else: ?>
     <section class="system-section" id="rewritten-blocks" aria-labelledby="rewritten-blocks-heading">
       <div class="settings-record-heading"><div><h2 id="rewritten-blocks-heading">Rewritten blocks</h2><p class="meta">Each block is shown as it is now and as the earlier revision had it. A block is found when the post holds exactly what v0.8.7’s editor made of the earlier block; Restore puts the earlier block back and changes nothing else. The version before the restore is kept as a revision. A block marked unsure is not restored: compare the revision with the post and choose.</p></div><span class="operation-risk-label is-sensitive">Restore writes the post</span></div>
       <?php if ($screen['items'] === []): ?>
-        <?php if ($screen['before'] === 0 && !$screen['more']): ?>
-          <div class="settings-empty-state"><h3>No rewritten blocks were found.</h3><p class="meta"><?= (int)$screen['total_posts'] === 0 ? 'No Stream Post has a revision, so there is nothing to compare.' : 'No Stream Post holds a block that v0.8.7’s editor made of a block in one of its revisions.' ?></p></div>
-        <?php else: ?>
-          <div class="settings-empty-state"><h3>None in these posts.</h3><p class="meta">No post checked on this page holds a block that v0.8.7’s editor rewrote.<?= $screen['more'] ? ' Older posts are checked on the next page.' : '' ?></p></div>
-        <?php endif; ?>
+        <div class="settings-empty-state"><h3>None in these posts.</h3><p class="meta">No post checked on this page holds a block that v0.8.7’s editor rewrote.<?= $screen['more'] ? ' Older posts are checked on the next page.' : '' ?></p></div>
       <?php else: ?>
         <div class="import-preview-list">
         <?php foreach ($screen['items'] as $item): ?>
@@ -146,6 +147,7 @@ bms_admin_header('Editor Recovery');
         </div>
       <?php endif; ?>
     </section>
+    <?php endif; ?>
 
     <?php if ($screen['before'] > 0 || $screen['more']): ?>
       <nav class="import-pagination" aria-label="Editor recovery pages">
