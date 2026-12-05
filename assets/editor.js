@@ -174,7 +174,8 @@
   //   link, bare link, code span, and bold or italic text in it that was not
   //   itself edited keeps the Markdown it was written with: its target, its
   //   title, and its markers. A list item keeps its marker, number, and
-  //   indentation, a heading its marker, and a code block its fences and
+  //   indentation while they still nest it where the pane shows it (see
+  //   mdListLines), a heading its marker, and a code block its fences and
   //   language.
   //
   // Imported HTML images (figure, picture, noscript, and wp:image comments)
@@ -189,9 +190,8 @@
   const MD_HEADING_START = new RegExp('^#{1,6}' + MD_SPACE);
   const MD_RULE = new RegExp('^' + MD_SPACE + '*[-*_]{3,}' + MD_SPACE + '*$');
   const MD_QUOTE = new RegExp('^>' + MD_SPACE + '?([^\\n]*)$');
-  const MD_UL_ITEM = new RegExp('^(' + MD_SPACE + '*[-*+]' + MD_SPACE + '+)([^\\n]+)$');
+  const MD_LIST_ITEM = new RegExp('^(' + MD_SPACE + '*)([-*+]|(\\d+)\\.)(' + MD_SPACE + '+)([^\\n]+)$');
   const MD_UL_START = new RegExp('^' + MD_SPACE + '*[-*+]' + MD_SPACE);
-  const MD_OL_ITEM = new RegExp('^(' + MD_SPACE + '*\\d+\\.' + MD_SPACE + '+)([^\\n]+)$');
   const MD_OL_START = new RegExp('^' + MD_SPACE + '*\\d+\\.' + MD_SPACE);
   const MD_TABLE_DIVIDER = new RegExp('^' + MD_SPACE + '*\\|?' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*(\\|' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*)+\\|?' + MD_SPACE + '*$');
   const MD_BLOCK_TAGS = ['address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul'];
@@ -255,6 +255,67 @@
       MD_UL_START.test(next) || MD_OL_START.test(next) || mdIsTableStart(lines, i);
   }
 
+  // bms_markdown_columns()
+  function mdColumns(whitespace, column) {
+    for (let i = 0; i < whitespace.length; i += 1) {
+      column += whitespace.charAt(i) === '\t' ? 4 - (column % 4) : 1;
+    }
+    return column;
+  }
+
+  // bms_markdown_list_item(), with prefix, the item's line up to its text.
+  function mdListItem(line) {
+    const match = line.match(MD_LIST_ITEM);
+    if (!match) { return null; }
+    const indent = mdColumns(match[1], 0);
+    const digits = match[3] === undefined ? '' : match[3];
+    return {
+      indent: indent,
+      textColumn: mdColumns(match[4], indent + match[2].length),
+      ordered: digits !== '',
+      number: digits === '' ? '' : (digits.replace(/^0+/, '') || '0'),
+      prefix: match[1] + match[2] + match[4],
+      text: mdTrim(match[5])
+    };
+  }
+
+  // bms_markdown_parse_list(): the list whose first item is line i, as its
+  // items, each with the line it is on and the lists nested under it, and
+  // its lists, each with its kind, first number, and items; list 0 is the
+  // outermost. end is the line after the list.
+  function mdParseList(lines, i) {
+    const items = [];
+    const lists = [];
+    const open = [];
+    while (i < lines.length) {
+      const item = mdListItem(mdRtrim(lines[i]));
+      if (!item) { break; }
+      while (open.length && items[open[open.length - 1]].textColumn > item.indent) {
+        open.pop();
+      }
+      let list = 0;
+      if (!open.length) {
+        if (lists.length && lists[0].ordered !== item.ordered) { break; }
+        if (!lists.length) { lists.push({ ordered: item.ordered, start: item.number, items: [] }); }
+      } else {
+        const parent = items[open[open.length - 1]];
+        list = parent.lists.length ? parent.lists[parent.lists.length - 1] : -1;
+        if (list === -1 || lists[list].ordered !== item.ordered) {
+          list = lists.length;
+          lists.push({ ordered: item.ordered, start: item.number, items: [] });
+          parent.lists.push(list);
+        }
+      }
+      item.line = i;
+      item.lists = [];
+      items.push(item);
+      lists[list].items.push(items.length - 1);
+      open.push(items.length - 1);
+      i += 1;
+    }
+    return { end: i, items: items, lists: lists };
+  }
+
   // The blocks of bms_markdown_to_html(), as line ranges: start is the first
   // line of a block, end the line after its last.
   function mdParseBlocks(lines) {
@@ -297,19 +358,17 @@
         blocks.push({ kind: 'table', start: start, end: i });
         continue;
       }
-      let run = null;
       if (MD_QUOTE.test(line)) {
-        run = { kind: 'quote', pattern: MD_QUOTE };
-      } else if (MD_UL_ITEM.test(line)) {
-        run = { kind: 'ul', pattern: MD_UL_ITEM };
-      } else if (MD_OL_ITEM.test(line)) {
-        run = { kind: 'ol', pattern: MD_OL_ITEM };
-      }
-      if (run) {
-        while (i < count && run.pattern.test(mdRtrim(lines[i]))) {
+        while (i < count && MD_QUOTE.test(mdRtrim(lines[i]))) {
           i += 1;
         }
-        blocks.push({ kind: run.kind, start: start, end: i });
+        blocks.push({ kind: 'quote', start: start, end: i });
+        continue;
+      }
+      if (mdListItem(line)) {
+        const list = mdParseList(lines, i);
+        i = list.end;
+        blocks.push({ kind: list.lists[0].ordered ? 'ol' : 'ul', start: start, end: i, items: list.items, lists: list.lists });
         continue;
       }
       i += 1;
@@ -345,13 +404,6 @@
         block.marker = line.slice(0, line.length - heading[2].length);
       } else if (block.kind === 'code') {
         block.code = content.slice(block.start + 1, block.closed ? block.end - 1 : block.end).join('\n');
-      } else if (block.kind === 'ul' || block.kind === 'ol') {
-        const pattern = block.kind === 'ul' ? MD_UL_ITEM : MD_OL_ITEM;
-        block.items = [];
-        for (let i = block.start; i < block.end; i += 1) {
-          const item = mdRtrim(content[i]).match(pattern);
-          block.items.push({ line: i, prefix: item[1], text: mdTrim(item[2]) });
-        }
       } else if (block.kind === 'table') {
         block.rows = [];
         for (let i = block.start; i < block.end; i += 1) {
@@ -605,9 +657,7 @@
       return '<blockquote' + attr + '>' + mdRenderLevel(block.inner, mapped) + '</blockquote>';
     }
     if (block.kind === 'ul' || block.kind === 'ol') {
-      return '<' + block.kind + attr + '>' + block.items.map(function (item, itemIndex) {
-        return '<li' + (mapped ? mdAttr('data-md-item', String(itemIndex)) : '') + '>' + mdRenderInline(item.text) + '</li>';
-      }).join('') + '</' + block.kind + '>';
+      return mdRenderList(block, 0, attr, mapped);
     }
     if (block.kind === 'protected') {
       return '<div class="editor-protected-block" contenteditable="false"' + attr + '>' +
@@ -615,6 +665,18 @@
         mdRenderMarkdown(level.content.slice(block.start, block.end).join('\n')) + '</div>';
     }
     return '<p' + attr + '>' + mdRenderInline(block.text) + '</p>';
+  }
+
+  // bms_markdown_list_html(): list number list of a list block, with the
+  // lists nested under each item. In the pane, each item carries its number
+  // in the block, which counts its items in the order of their lines.
+  function mdRenderList(block, list, attr, mapped) {
+    const tag = block.lists[list].ordered ? 'ol' : 'ul';
+    const start = block.lists[list].ordered && block.lists[list].start !== '1' ? mdAttr('start', block.lists[list].start) : '';
+    return '<' + tag + attr + start + '>' + block.lists[list].items.map(function (index) {
+      return '<li' + (mapped ? mdAttr('data-md-item', String(index)) : '') + '>' + mdRenderInline(block.items[index].text) +
+        block.items[index].lists.map(function (nested) { return mdRenderList(block, nested, '', mapped); }).join('') + '</li>';
+    }).join('') + '</' + tag + '>';
   }
 
   function mdRenderLevel(level, mapped) {
@@ -642,9 +704,9 @@
       if (!block || block.sig !== undefined) { return; }
       block.sig = node.outerHTML;
       if (block.kind === 'ul' || block.kind === 'ol') {
-        Array.from(node.children).forEach(function (item) {
-          const itemIndex = item.getAttribute('data-md-item');
-          if (itemIndex !== null && block.items[Number(itemIndex)]) { block.items[Number(itemIndex)].sig = item.outerHTML; }
+        node.querySelectorAll('li[data-md-item]').forEach(function (item) {
+          const itemIndex = Number(item.getAttribute('data-md-item'));
+          if (block.items[itemIndex]) { block.items[itemIndex].sig = mdItemSignature(item); }
         });
       } else if (block.kind === 'table') {
         node.querySelectorAll('tr[data-md-row]').forEach(function (row) {
@@ -852,10 +914,23 @@
     });
   }
 
+  function mdIsList(node) {
+    return node.nodeType === Node.ELEMENT_NODE && /^(ul|ol)$/i.test(node.tagName);
+  }
+
   function mdListItemText(item) {
     return mdInlineLine(Array.from(item.childNodes).filter(function (child) {
-      return !(child.nodeType === Node.ELEMENT_NODE && /^(ul|ol)$/i.test(child.tagName));
+      return !mdIsList(child);
     }));
+  }
+
+  // A list item as it looks, without the lists nested under it.
+  function mdItemSignature(item) {
+    const copy = item.cloneNode(true);
+    Array.from(copy.childNodes).forEach(function (child) {
+      if (mdIsList(child)) { copy.removeChild(child); }
+    });
+    return copy.outerHTML;
   }
 
   function mdCodeText(pre) {
@@ -915,33 +990,6 @@
     return '| ' + cells.join(' | ') + ' |';
   }
 
-  function mdListLines(list, indent) {
-    const ordered = list.tagName.toLowerCase() === 'ol';
-    let number = ordered ? (parseInt(list.getAttribute('start') || '1', 10) || 1) : 0;
-    let childIndent = indent + '  ';
-    const lines = [];
-    Array.from(list.children).forEach(function (child) {
-      const tag = child.tagName.toLowerCase();
-      if (tag === 'ul' || tag === 'ol') {
-        Array.prototype.push.apply(lines, mdListLines(child, childIndent));
-        return;
-      }
-      const text = tag === 'li' ? mdListItemText(child) : mdInlineLine([child]);
-      if (text !== '') {
-        const marker = ordered ? number + '. ' : '- ';
-        number += 1;
-        lines.push(indent + marker + text);
-        childIndent = indent + ' '.repeat(marker.length);
-      }
-      if (tag === 'li') {
-        child.querySelectorAll(':scope > ul, :scope > ol').forEach(function (nested) {
-          Array.prototype.push.apply(lines, mdListLines(nested, childIndent));
-        });
-      }
-    });
-    return lines;
-  }
-
   function mdQuoteText(text) {
     return text === '' ? '>' : '> ' + text;
   }
@@ -971,12 +1019,8 @@
     if (tag === 'pre') {
       return '```' + mdCodeLanguage(node) + '\n' + mdCodeText(node) + '\n```';
     }
-    if (tag === 'ul' || tag === 'ol') {
-      return mdListLines(node, '').join('\n');
-    }
-    if (tag === 'li') {
-      const text = mdListItemText(node);
-      return text === '' ? '' : '- ' + text;
+    if (tag === 'ul' || tag === 'ol' || tag === 'li') {
+      return mdListLines(null, null, node).map(function (line) { return line.text; }).join('\n');
     }
     if (tag === 'table') {
       const rows = Array.from(node.querySelectorAll('tr')).map(function (row) {
@@ -1015,22 +1059,6 @@
     return markdown.trim() === '' ? [] : markdown.split('\n').map(mdNewLine);
   }
 
-  // The next item after an item the owner added to a list.
-  function mdNextListPrefix(previous, ordered) {
-    if (!previous) { return ordered ? '1. ' : '- '; }
-    if (!ordered) { return previous; }
-    const match = previous.match(/^(\D*)(\d+)(\.[\s\S]*)$/);
-    if (!match) { return '1. '; }
-    const digits = match[2].split('');
-    let i = digits.length - 1;
-    while (i >= 0 && digits[i] === '9') {
-      digits[i] = '0';
-      i -= 1;
-    }
-    if (i < 0) { digits.unshift('1'); } else { digits[i] = String(Number(digits[i]) + 1); }
-    return match[1] + digits.join('') + match[3];
-  }
-
   function mdMarkedIndex(node, attribute, count, last, claimed) {
     const value = node.getAttribute(attribute);
     if (value === null || !/^\d+$/.test(value)) { return -1; }
@@ -1038,52 +1066,142 @@
     return index > last && index < count && !claimed[index] ? index : -1;
   }
 
-  function mdEditedListLines(level, block, list) {
-    const ordered = block.kind === 'ol';
+  // The number an ol element of the pane starts at.
+  function mdListStart(list) {
+    const start = list.tagName.toLowerCase() === 'ol' ? mdTrim(list.getAttribute('start') || '') : '';
+    return /^\d+$/.test(start) ? (start.replace(/^0+/, '') || '0') : '1';
+  }
+
+  // The marker of the item after one with marker in the same list: the same
+  // bullet, or the next number with as many digits at least.
+  function mdNextMarker(marker) {
+    const match = marker.match(/^(\d+)([\s\S]*)$/);
+    if (!match) { return marker; }
+    const digits = match[1].split('');
+    let i = digits.length - 1;
+    while (i >= 0 && digits[i] === '9') {
+      digits[i] = '0';
+      i -= 1;
+    }
+    if (i < 0) { digits.unshift('1'); } else { digits[i] = String(Number(digits[i]) + 1); }
+    return digits.join('') + match[2];
+  }
+
+  // The lines of a list of the pane (a ul, an ol, or a lone li), written so
+  // that each item nests where it does in the pane, as mdParseList reads
+  // the lines back. block is the list block the element was rendered from,
+  // or null when there is no Markdown to keep.
+  //
+  // - An item that was not edited keeps its line, and an edited one its
+  //   indentation, marker, and number, while that still nests the item
+  //   where it is. One that would not is indented as the item before it in
+  //   its list, or, first in its list, to the text of the item it is under.
+  // - The first item of a numbered list gets the number the list starts at
+  //   in the pane, so the list keeps its numbers.
+  // - An added item gets the indentation and marker of the item before it
+  //   in its list, with the next number, or, first in its list, "- " or the
+  //   number the list starts at.
+  // - An item with no text is left out, and the lists under it go under the
+  //   item before it.
+  function mdListLines(level, block, list) {
     const lines = [];
     const claimed = {};
     let last = -1;
-    let previous = '';
-    Array.from(list.childNodes).forEach(function (child) {
-      if (child.nodeType === Node.TEXT_NODE) {
-        const text = mdTrim(mdInline(child, true));
-        if (text !== '') {
-          previous = mdNextListPrefix(previous, ordered);
-          lines.push(mdNewLine(previous + text));
+    // Each item written, with the item last written under it; root stands
+    // for the outermost list. open holds the items a later item can nest
+    // under, outermost first, as in mdParseList.
+    const root = { child: null };
+    const open = [];
+
+    function lead(prefix) {
+      return prefix.match(/^[ \t\n\x0B\f\r]*/)[0];
+    }
+
+    function place(prefix) {
+      const item = mdListItem(prefix + 'x');
+      let depth = open.length;
+      while (depth && open[depth - 1].textColumn > item.indent) { depth -= 1; }
+      return { depth: depth, parent: depth ? open[depth - 1] : root, item: item };
+    }
+
+    function write(original, unchanged, text, ordered, start, parent) {
+      const previous = parent.child;
+      const continues = previous !== null && previous.ordered === ordered;
+      let prefix = original && original.ordered === ordered ? original.prefix : '';
+      if (prefix === '' || place(prefix).parent !== parent) {
+        let indent = '';
+        if (previous) {
+          indent = previous.lead;
+        } else if (parent !== root) {
+          indent = parent.lead + ' '.repeat(parent.textColumn - mdColumns(parent.lead, 0));
         }
-        return;
+        let marker = ordered ? start + '. ' : '- ';
+        if (prefix !== '') {
+          marker = prefix.slice(lead(prefix).length);
+        } else if (continues) {
+          marker = mdNextMarker(previous.marker);
+        }
+        prefix = indent + marker;
       }
-      if (child.nodeType !== Node.ELEMENT_NODE) { return; }
-      const tag = child.tagName.toLowerCase();
-      if (tag === 'ul' || tag === 'ol') {
-        mdListLines(child, previous.replace(/\S[\s\S]*$/, '') + '  ').forEach(function (text) { lines.push(mdNewLine(text)); });
-        return;
+      if (ordered && !continues) {
+        const number = prefix.match(/^[ \t\n\x0B\f\r]*(\d+)/)[1];
+        if ((number.replace(/^0+/, '') || '0') !== start) {
+          prefix = lead(prefix) + start + prefix.slice(lead(prefix).length + number.length);
+        }
       }
-      const index = tag === 'li' ? mdMarkedIndex(child, 'data-md-item', block.items.length, last, claimed) : -1;
-      const item = index === -1 ? null : block.items[index];
-      if (item) {
-        claimed[index] = true;
-        last = index;
-        if (child.outerHTML === item.sig) {
-          lines.push(mdRawLine(level, item.line));
-          previous = item.prefix;
+      const placed = place(prefix);
+      const item = { lead: lead(prefix), marker: prefix.slice(lead(prefix).length), ordered: ordered, textColumn: placed.item.textColumn, child: null };
+      open.length = placed.depth;
+      open.push(item);
+      parent.child = item;
+      if (unchanged && prefix === original.prefix) {
+        lines.push(mdRawLine(level, original.line));
+      } else {
+        lines.push(mdNewLine(prefix + (unchanged ? mdRtrim(level.content[original.line]).slice(original.prefix.length) : text)));
+      }
+      return item;
+    }
+
+    function walk(nodes, ordered, start, parent) {
+      let previous = null;
+      nodes.forEach(function (child) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const text = mdTrim(mdInline(child, true));
+          if (text !== '') { previous = write(null, false, text, ordered, start, parent); }
           return;
         }
-      }
-      const text = tag === 'li' ? mdListItemText(child) : mdInlineLine([child]);
-      const prefix = item ? item.prefix : mdNextListPrefix(previous, ordered);
-      if (text !== '') {
-        lines.push(mdNewLine(prefix + text));
-        previous = prefix;
-      }
-      if (tag === 'li') {
-        child.querySelectorAll(':scope > ul, :scope > ol').forEach(function (nested) {
-          mdListLines(nested, prefix.replace(/\S[\s\S]*$/, '') + ' '.repeat(prefix.replace(/^\s*/, '').length)).forEach(function (line) {
-            lines.push(mdNewLine(line));
+        if (child.nodeType !== Node.ELEMENT_NODE) { return; }
+        if (mdIsList(child)) {
+          walk(Array.from(child.childNodes), child.tagName.toLowerCase() === 'ol', mdListStart(child), previous || parent);
+          return;
+        }
+        const isItem = child.tagName.toLowerCase() === 'li';
+        const index = block && isItem ? mdMarkedIndex(child, 'data-md-item', block.items.length, last, claimed) : -1;
+        const original = index === -1 ? null : block.items[index];
+        const unchanged = original !== null && mdItemSignature(child) === original.sig;
+        const text = unchanged ? original.text : (isItem ? mdListItemText(child) : mdInlineLine([child]));
+        if (text !== '') {
+          if (original) {
+            claimed[index] = true;
+            last = index;
+          }
+          previous = write(original, unchanged, text, ordered, start, parent);
+        }
+        if (isItem) {
+          Array.from(child.childNodes).forEach(function (nested) {
+            if (mdIsList(nested)) {
+              walk(Array.from(nested.childNodes), nested.tagName.toLowerCase() === 'ol', mdListStart(nested), previous || parent);
+            }
           });
-        });
-      }
-    });
+        }
+      });
+    }
+
+    if (list.tagName.toLowerCase() === 'li') {
+      walk([list], false, '1', root);
+    } else {
+      walk(Array.from(list.childNodes), list.tagName.toLowerCase() === 'ol', mdListStart(list), root);
+    }
     return lines;
   }
 
@@ -1204,7 +1322,7 @@
       return mdEditedCodeLines(level, block, node);
     }
     if ((block.kind === 'ul' || block.kind === 'ol') && tag === block.kind) {
-      return mdEditedListLines(level, block, node);
+      return mdListLines(level, block, node);
     }
     if (block.kind === 'table' && tag === 'table') {
       return mdEditedTableLines(level, block, node);

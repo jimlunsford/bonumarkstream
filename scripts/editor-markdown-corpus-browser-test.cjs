@@ -11,7 +11,34 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || process.env.BMS_DB_DANGER_RESET
   throw Error('A disposable loopback install is required.');
 }
 const {runs, forms} = JSON.parse(fs.readFileSync(path.join(out, 'cases.json'), 'utf8'));
-const result = {version: '', editors: {}, saved: []};
+const result = {version: '', editors: {}, public_lists: {}, saved: []};
+
+// Runs in the page: the outermost lists in the element selector names, or
+// in html, each as its kind, the number it starts at, and its items, each
+// with its text and the lists nested under it, written as HTML.
+const listsIn = ({selector, html}) => {
+  let root = null;
+  if (typeof html === 'string') {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    root = template.content;
+  } else {
+    root = document.querySelector(selector);
+  }
+  if (!root) { return null; }
+  const isList = (node) => node.nodeType === 1 && /^(UL|OL)$/.test(node.tagName);
+  const write = (list) => {
+    const tag = list.tagName.toLowerCase();
+    const start = tag === 'ol' && list.hasAttribute('start') ? ' start="' + list.getAttribute('start') + '"' : '';
+    return '<' + tag + start + '>' + Array.from(list.children).map((item) => {
+      const text = Array.from(item.childNodes).filter((child) => !isList(child)).map((child) => child.textContent).join('').replace(/\s+/g, ' ').trim();
+      return '<li>' + text + Array.from(item.children).filter(isList).map(write).join('') + '</li>';
+    }).join('') + '</' + tag + '>';
+  };
+  return Array.from(root.querySelectorAll('ul, ol'))
+    .filter((list) => !(list.parentElement && list.parentElement.closest('ul, ol')))
+    .map(write);
+};
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
@@ -84,6 +111,12 @@ const result = {version: '', editors: {}, saved: []};
         const outcome = {edits: []};
         try {
           await show(run.markdown);
+          // The lists of the Visual pane, and those the server renders.
+          outcome.lists = {
+            pane: await page.evaluate(listsIn, {selector: '#visual-editor'}),
+            server: await page.evaluate(listsIn, {html: run.html}),
+            expected: run.lists === null ? null : await page.evaluate(listsIn, {html: run.lists}),
+          };
           outcome.none = await read();
           await show(run.markdown);
           await touch(run.edits[0]);
@@ -106,6 +139,20 @@ const result = {version: '', editors: {}, saved: []};
         result.editors[editor][run.id] = outcome;
       }
       console.log('CORPUS ' + editor + ' ' + runs.length + ' cases');
+    }
+
+    // The whole corpus in the Visual pane and on the public page, before
+    // any form saves it.
+    for (const [type, slug, editUrl, publicUrl, content] of [
+      ['stream', 'corpus-markdown', '/admin/edit.php?type=published&file=corpus-markdown.md', '/stream/corpus-markdown/', '.stream-card-content'],
+      ['page', 'corpus-page-markdown', '/admin/page-edit.php?type=published&file=corpus-page-markdown.md', '/pages/corpus-page-markdown/', '.site-page-content'],
+    ]) {
+      await open(editUrl);
+      await mode('visual');
+      const pane = await page.evaluate(listsIn, {selector: '#visual-editor'});
+      await page.goto(base + publicUrl);
+      const shown = await page.evaluate(listsIn, {selector: content});
+      result.public_lists[type] = {slug, pane, public: shown};
     }
 
     // The real Admin forms, on whole-corpus bodies.

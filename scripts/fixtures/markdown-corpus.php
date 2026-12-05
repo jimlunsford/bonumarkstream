@@ -87,6 +87,36 @@ function corpus_cases(): array
         ['list-inline', "- Item with `code`, [link](https://example.com/x \"X title\") end one\n- Item two with ![img](/media/i.png \"I title\")", [
             ['li', 'end one', ' edited', 'end one', 'end one edited'],
         ]],
+        // Work 59C: nested lists, bulleted and numbered mixed at any depth, and
+        // numbered lists that start at their first number.
+        ['list-mixed', "1. Gather the tools\n   - Hammer\n   - Saw\n2. Build the frame\n   3. Measure twice\n   4. Cut once\n      * Check the angle\n3. Paint it", [
+            ['li', 'Saw', ' edited', '   - Saw', '   - Saw edited'],
+            ['li', 'Build the frame', ' edited', '2. Build the frame', '2. Build the frame edited'],
+            ['li', 'Cut once', ' edited', '   4. Cut once', '   4. Cut once edited'],
+            ['li', 'Check the angle', ' edited', '      * Check the angle', '      * Check the angle edited'],
+        ]],
+        ['list-start-numbers', "5. Fifth item\n6. Sixth item\n   0. Nested from zero\n   1. Nested next\n\n007. Leading zeros\n\n1. Starts at one", [
+            ['li', 'Fifth item', ' edited', '5. Fifth item', '5. Fifth item edited'],
+            ['li', 'Nested from zero', ' edited', '   0. Nested from zero', '   0. Nested from zero edited'],
+            ['li', 'Leading zeros', ' edited', '007. Leading zeros', '007. Leading zeros edited'],
+        ]],
+        ['list-deep', "- Level one\n  - Level two\n    - Level three\n      1. Level four\n- Back to one\n\t+ Tab child\n\t\t* Tab grandchild\n  - Two spaces under one", [
+            ['li', 'Level four', ' edited', '      1. Level four', '      1. Level four edited'],
+            ['li', 'Tab grandchild', ' edited', "\t\t* Tab grandchild", "\t\t* Tab grandchild edited"],
+            ['li', 'Two spaces under one', ' edited', '  - Two spaces under one', '  - Two spaces under one edited'],
+        ]],
+        ['list-after-paragraph', "Lead-in line\n- Item under the lead-in\n  1. Its first step\n\n- After a blank line\n  - Its child", [
+            ['li', 'Its first step', ' edited', '  1. Its first step', '  1. Its first step edited'],
+            ['li', 'Its child', ' edited', '  - Its child', '  - Its child edited'],
+        ]],
+        ['list-indented-not-nested', "Not a list\n\n    - Indented item, no list above\n  - Its sibling\n\n1. Numbered\n  - Two spaces are not enough under 1.", [
+            ['li', 'Its sibling', ' edited', '  - Its sibling', '  - Its sibling edited'],
+            ['li', 'under 1.', ' edited', '  - Two spaces are not enough under 1.', '  - Two spaces are not enough under 1. edited'],
+        ]],
+        ['quote-nested-list', "> - Quoted parent\n>   - Quoted child\n>     3. Quoted grandchild", [
+            ['blockquote li', 'Quoted child', ' edited', '>   - Quoted child', '>   - Quoted child edited'],
+            ['blockquote li', 'Quoted grandchild', ' edited', '>     3. Quoted grandchild', '>     3. Quoted grandchild edited'],
+        ]],
         ['paragraph-lines', "First line of a wrapped paragraph\nsecond line of it\n   indented third line\nlast line with two trailing spaces  \nfinal line.", [
             ['p', 'final line.', ' Edited.', 'final line.', 'final line. Edited.'],
             ['p', 'second line of it', ' too', "second line of it\n", "second line of it too\n"],
@@ -126,6 +156,24 @@ function corpus_cases(): array
         ['adjacent-blocks', CORPUS_ALPHA . "\n- List right after\n## Heading right after\n> Quote right after\n```\ncode right after\n```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n" . CORPUS_OMEGA, [], true],
         ['spacing', "\n\n  " . CORPUS_ALPHA . "\n\n\n\nMiddle paragraph.   \n\t\n" . CORPUS_OMEGA . "\n\n\n", [], true],
         ['leading-title', "# Leading title\n\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
+    ];
+}
+
+/**
+ * The corpus cases with nested lists, or numbered lists that do not start
+ * at 1, and the HTML each must render between its Alpha and Omega
+ * paragraphs (Work 59C). Before Work 59C, they rendered flat and from 1.
+ */
+function corpus_lists(): array
+{
+    return [
+        'ul-nested' => '<ul><li>Parent item<ul><li>Nested child<ul><li>Deep grandchild</li></ul></li><li>Second nested child</li></ul></li><li>Second parent<ul><li>Tab-indented child</li></ul></li></ul>',
+        'ol-start' => '<ol start="3"><li>Third step</li><li>Fourth step</li><li>Fifth step</li></ol>',
+        'list-mixed' => '<ol><li>Gather the tools<ul><li>Hammer</li><li>Saw</li></ul></li><li>Build the frame<ol start="3"><li>Measure twice</li><li>Cut once<ul><li>Check the angle</li></ul></li></ol></li><li>Paint it</li></ol>',
+        'list-start-numbers' => '<ol start="5"><li>Fifth item</li><li>Sixth item<ol start="0"><li>Nested from zero</li><li>Nested next</li></ol></li></ol>' . "\n" . '<ol start="7"><li>Leading zeros</li></ol>' . "\n" . '<ol><li>Starts at one</li></ol>',
+        'list-deep' => '<ul><li>Level one<ul><li>Level two<ul><li>Level three<ol><li>Level four</li></ol></li></ul></li></ul></li><li>Back to one<ul><li>Tab child<ul><li>Tab grandchild</li></ul></li><li>Two spaces under one</li></ul></li></ul>',
+        'list-after-paragraph' => '<p>Lead-in line</p>' . "\n" . '<ul><li>Item under the lead-in<ol><li>Its first step</li></ol></li></ul>' . "\n" . '<ul><li>After a blank line<ul><li>Its child</li></ul></li></ul>',
+        'quote-nested-list' => '<blockquote><ul><li>Quoted parent<ul><li>Quoted child<ol start="3"><li>Quoted grandchild</li></ol></li></ul></li></ul></blockquote>',
     ];
 }
 

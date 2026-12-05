@@ -18,6 +18,21 @@
  *   and asterisks, emphasis around and inside link labels, and code spans and
  *   images inside labels.
  *
+ * Work 59C (L41): lists used to render flat and always from 1, so an
+ * indented item showed as one more item of the list above it and
+ * "3. Third" showed as 1.
+ *
+ * - The corpus cases with nested lists or numbered lists that do not start
+ *   at 1 must render exactly as named below, and differently from 7afeee0.
+ * - Further inputs check each nesting and numbering rule of
+ *   bms_markdown_parse_list(): bulleted lists in bulleted lists, numbered in
+ *   bulleted and the reverse, three levels and more, the indentation an item
+ *   needs under "- ", "1. ", and "10. ", tabs, a numbered list's first number
+ *   at the top and nested, a list right after a paragraph, and two lists
+ *   separated by a blank line.
+ * - Indented lines that are not under a list item must render as they did
+ *   before (the HTML named below is what 7036ef3 rendered).
+ *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
  */
@@ -79,11 +94,20 @@ $before = is_array($snapshot['cases'] ?? null) ? $snapshot['cases'] : [];
 $runs = corpus_runs();
 renderer_check(count($runs) > 30 && count($before) === count($runs), 'The 7afeee0 rendering of every corpus case is on file (' . count($before) . ' of ' . count($runs) . ')');
 
+$lists = corpus_lists();
 $same = [];
 $different = [];
 foreach ($runs as $run) {
     $id = $run['id'];
     $now = ['public' => bms_markdown_to_html($run['markdown']), 'plain' => bms_markdown_to_html($run['markdown'], false)];
+    if (isset($lists[$id])) {
+        // The cases Work 59C changes, and the lists each must render between
+        // the Alpha and Omega paragraphs, with and without the first H1.
+        $expected = '<p>' . CORPUS_ALPHA . '</p>' . "\n" . $lists[$id] . "\n" . '<p>' . CORPUS_OMEGA . '</p>';
+        renderer_check($now['public'] === $expected && $now['plain'] === $expected, 'Corpus case ' . $id . ' renders its lists nested and numbered as written' . ($now['public'] === $expected ? '' : ' (' . json_encode($now['public'], JSON_UNESCAPED_SLASHES) . ')'));
+        renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
+        continue;
+    }
     if (isset($changed[$id])) {
         foreach (['public', 'plain'] as $mode) {
             renderer_check(renderer_links($now[$mode]) === $changed[$id], 'Corpus case ' . $id . ' (' . $mode . ') renders working links: ' . json_encode(renderer_links($now[$mode]), JSON_UNESCAPED_SLASHES));
@@ -126,6 +150,55 @@ $emphasis = [
 foreach ($emphasis as $markdown => $expected) {
     $html = bms_inline_markdown($markdown);
     renderer_check($html === $expected, 'Emphasis renders around links: ' . $markdown . ' (' . $html . ')');
+}
+
+// Work 59C (L41): nested lists and list numbers. [Markdown, the HTML it must render.]
+$nesting = [
+    'A bulleted list in a bulleted list' => ["- a\n  - b\n- c", '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>'],
+    'A numbered list in a bulleted list' => ["- a\n  1. b\n  2. c", '<ul><li>a<ol><li>b</li><li>c</li></ol></li></ul>'],
+    'A bulleted list in a numbered list' => ["1. a\n   - b\n2. c", '<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>'],
+    'A numbered list in a numbered list' => ["1. a\n   1. b\n2. c", '<ol><li>a<ol><li>b</li></ol></li><li>c</li></ol>'],
+    'Three levels, mixed' => ["- a\n  1. b\n     - c\n- d", '<ul><li>a<ol><li>b<ul><li>c</li></ul></li></ol></li><li>d</li></ul>'],
+    'Six levels' => ["- 1\n  - 2\n    - 3\n      - 4\n        - 5\n          - 6", '<ul><li>1<ul><li>2<ul><li>3<ul><li>4<ul><li>5<ul><li>6</li></ul></li></ul></li></ul></li></ul></li></ul></li></ul>'],
+    'Under "1. " an item needs three spaces' => ["1. a\n   - b", '<ol><li>a<ul><li>b</li></ul></li></ol>'],
+    'Under "10. " an item needs four spaces' => ["10. a\n    - b", '<ol start="10"><li>a<ul><li>b</li></ul></li></ol>'],
+    'Three spaces under "10. " make a sibling' => ["10. a\n   11. b", '<ol start="10"><li>a</li><li>b</li></ol>'],
+    'A tab reaches the text of "1. "' => ["1. a\n\t- b", '<ol><li>a<ul><li>b</li></ul></li></ol>'],
+    'A tab after the marker' => ["-\ta\n    - b\n  - c", '<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>'],
+    'More indentation nests under the same item' => ["- a\n      - b\n  - c", '<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>'],
+    'Less indentation goes to the nearest item it reaches' => ["- a\n  - b\n    - c\n   - d\n- e", '<ul><li>a<ul><li>b<ul><li>c</li></ul></li><li>d</li></ul></li><li>e</li></ul>'],
+    'Another kind under an item starts a list there' => ["- a\n  1. b\n  - c", '<ul><li>a<ol><li>b</li></ol><ul><li>c</li></ul></li></ul>'],
+    'Another kind in the outermost list ends it' => ["- a\n  - b\n1. c", '<ul><li>a<ul><li>b</li></ul></li></ul>' . "\n" . '<ol><li>c</li></ol>'],
+    '-, *, and + are one kind' => ["- a\n  * b\n  + c", '<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>'],
+    'A numbered list starts at its first number' => ["3. a\n4. b", '<ol start="3"><li>a</li><li>b</li></ol>'],
+    'A nested numbered list starts at its first number' => ["1. a\n   5. b\n   6. c\n2. d", '<ol><li>a<ol start="5"><li>b</li><li>c</li></ol></li><li>d</li></ol>'],
+    'Later numbers are not used' => ["2. a\n9. b\n1. c", '<ol start="2"><li>a</li><li>b</li><li>c</li></ol>'],
+    'Leading zeros, and zero' => ["007. a\n\n0. b\n\n000. c", '<ol start="7"><li>a</li></ol>' . "\n" . '<ol start="0"><li>b</li></ol>' . "\n" . '<ol start="0"><li>c</li></ol>'],
+    'A list right after a paragraph' => ["Para\n- a\n  - b", '<p>Para</p>' . "\n" . '<ul><li>a<ul><li>b</li></ul></li></ul>'],
+    'Two lists separated by a blank line' => ["- a\n  - b\n\n  - c", '<ul><li>a<ul><li>b</li></ul></li></ul>' . "\n" . '<ul><li>c</li></ul>'],
+    'A numbered list after a blank line starts at its own number' => ["1. a\n2. b\n\n3. c", '<ol><li>a</li><li>b</li></ol>' . "\n" . '<ol start="3"><li>c</li></ol>'],
+    'Inline Markdown in nested items' => ["- **a**\n  - [b](/x_y \"T\")", '<ul><li><strong>a</strong><ul><li><a href="/x_y" title="T">b</a></li></ul></li></ul>'],
+    'A nested list in a quote' => ["> 2. a\n>    - b", '<blockquote><ol start="2"><li>a<ul><li>b</li></ul></li></ol></blockquote>'],
+];
+foreach ($nesting as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+
+// Indented lines that are not under a list item render as they did at 7036ef3.
+$asBefore = [
+    'An indented item with no list above' => ["Para\n\n    - indented item", '<p>Para</p>' . "\n" . '<ul><li>indented item</li></ul>'],
+    'An indented first item, then one at the margin' => ["   - a\n- b", '<ul><li>a</li><li>b</li></ul>'],
+    'Two spaces under "1. " are not enough' => ["1. a\n  - b", '<ol><li>a</li></ol>' . "\n" . '<ul><li>b</li></ul>'],
+    'An item indented less than a wide marker\'s text' => ["-     wide\n  - x", '<ul><li>wide</li><li>x</li></ul>'],
+    'An indented line that is not an item ends the list' => ["- a\n  not an item", '<ul><li>a</li></ul>' . "\n" . '<p>not an item</p>'],
+    'An indented line in a paragraph' => ["Para\n    indented line", '<p>Para indented line</p>'],
+    'An indented paragraph' => ["    Indented paragraph", '<p>Indented paragraph</p>'],
+    'A marker with no space is not an item' => ["-a\n1.b", '<p>-a 1.b</p>'],
+];
+foreach ($asBefore as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, $label . ' renders as before (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
 }
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";

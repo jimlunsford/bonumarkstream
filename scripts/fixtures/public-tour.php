@@ -5,7 +5,7 @@
  * bpt_site() starts a disposable install (scripts/fixtures/disposable-site.php)
  * and fills it with synthetic records, so every public page has something to
  * show: Stream Posts with an image and a gallery, a video, a quotation and
- * code, a pinned post, Pages, an owner Profile with a cover, photos and
+ * code, nested and numbered lists, a pinned post, Pages, an owner Profile with a cover, photos and
  * featured work, a commenter account with a Profile, approved comments and a
  * reply, and, with ActivityPub on, followed accounts with cached posts and
  * federated replies. Every value a page shows is fixed, and no value depends
@@ -118,8 +118,8 @@ function bpt_seed(string $site, string $configuration): void
         $place = $pdo->query('SELECT * FROM `' . $prefix . 'places` ORDER BY id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 
         // Stream Posts, newest first: an image with a gallery and a place, a
-        // video, a quotation, code, a list, an untitled note, a long read and
-        // a pinned note.
+        // video, a quotation, code, a list, an untitled note, a long read,
+        // nested and numbered lists, and a pinned note.
         $harbor = '/media/2026/01/tour-harbor.png';
         $posts = [];
         foreach ([
@@ -131,6 +131,8 @@ function bpt_seed(string $site, string $configuration): void
             ['first-light', 'First light', "Morning notes with **bold** text, *emphasis*, a [link](https://example.com/), and a list:\n\n- coffee\n- the canal path\n- a notebook\n\nThat was the morning.", '2026-01-08', ['tags' => ['mornings']]],
             ['plain-note', '', 'A short note without a title. Sometimes that is all a post needs.', '2026-01-07', []],
             ['long-read', 'Notes on shade', "## Where the shade falls\n\nShade moves through the day. A table makes it plain:\n\n| Hour | Shade |\n| --- | --- |\n| 8 AM | West wall |\n| 4 PM | East wall |\n\n### A smaller heading\n\n1. Plant on the east side.\n2. Water early.\n\n---\n\nThat is the whole method.", '2026-01-06', ['tags' => ['desert plants']]],
+            ['trail-lists', 'Packing for the trail', "What goes in the pack for a day on the trail:\n\n1. Water\n   - Two bottles\n   - A filter, just in case\n2. Food\n   1. Breakfast before leaving\n   2. Lunch in the pack\n      - Something salty\n      - Something sweet\n3. Layers\n\nAnd before leaving, picking up where that list stopped:\n\n4. Check the forecast\n5. Tell someone the route",
+                '2026-01-05', ['tags' => ['walks']]],
             ['pinned-note', 'Start here', 'This note stays at the top of the Stream. It explains what this site is about.', '2026-01-04', []],
         ] as [$slug, $title, $body, $date, $extra]) {
             $page = ['slug' => $slug, 'title' => $title, 'description' => '', 'body' => $body, 'date' => $date, 'stream_created_at' => $date . ' 09:00:00'] + $extra;
@@ -143,7 +145,7 @@ function bpt_seed(string $site, string $configuration): void
 
         // Pages.
         foreach ([['about', 'About', "About this site and the person who writes it.\n\n![A harbor at dusk]({$harbor})\n\n## Contact\n\nWrite to the owner. Replies take a few days.\n\n- Email\n- The comment form"],
-            ['colophon', 'Colophon', "Made with Bonumark Stream.\n\n> Built to last.\n\n```\nphp scripts/run-migrations.php\n```"]] as [$slug, $title, $body]) {
+            ['colophon', 'Colophon', "Made with Bonumark Stream.\n\n1. Written in Markdown\n   - Lists nest under their items\n   - Numbered lists keep their first number\n2. Served by PHP\n\n> Built to last.\n\n```\nphp scripts/run-migrations.php\n```"]] as [$slug, $title, $body]) {
             bms_upsert_database_content(['slug' => $slug, 'title' => $title, 'description' => 'The ' . strtolower($title) . ' Page', 'date' => '2026-01-03', 'body' => $body], 'pages/published', $slug . '.md', $owner);
         }
         $pdo->exec('UPDATE `' . $prefix . "posts` SET created_at = '2026-01-03 09:00:00', updated_at = '2026-01-05 10:00:00', published_at = '2026-01-03 09:00:00' WHERE post_type = 'page'");

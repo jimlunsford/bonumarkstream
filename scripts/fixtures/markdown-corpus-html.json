@@ -1,5 +1,5 @@
 {
-    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A: public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
+    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
     "renderer": "7afeee0",
     "cases": {
         "headings": {
@@ -77,6 +77,30 @@
         "list-inline": {
             "public": "<p>Alpha paragraph.</p>\n<ul><li>Item with <code>code</code>, <a href=\"https://example.com/x\" title=\"X title\">link</a> end one</li><li>Item two with <img src=\"/media/i.png\" alt=\"img\" loading=\"lazy\" decoding=\"async\" title=\"I title\"></li></ul>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<ul><li>Item with <code>code</code>, <a href=\"https://example.com/x\" title=\"X title\">link</a> end one</li><li>Item two with <img src=\"/media/i.png\" alt=\"img\" loading=\"lazy\" decoding=\"async\" title=\"I title\"></li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "list-mixed": {
+            "public": "<p>Alpha paragraph.</p>\n<ol><li>Gather the tools</li></ol>\n<ul><li>Hammer</li><li>Saw</li></ul>\n<ol><li>Build the frame</li><li>Measure twice</li><li>Cut once</li></ol>\n<ul><li>Check the angle</li></ul>\n<ol><li>Paint it</li></ol>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ol><li>Gather the tools</li></ol>\n<ul><li>Hammer</li><li>Saw</li></ul>\n<ol><li>Build the frame</li><li>Measure twice</li><li>Cut once</li></ol>\n<ul><li>Check the angle</li></ul>\n<ol><li>Paint it</li></ol>\n<p>Omega paragraph.</p>"
+        },
+        "list-start-numbers": {
+            "public": "<p>Alpha paragraph.</p>\n<ol><li>Fifth item</li><li>Sixth item</li><li>Nested from zero</li><li>Nested next</li></ol>\n<ol><li>Leading zeros</li></ol>\n<ol><li>Starts at one</li></ol>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ol><li>Fifth item</li><li>Sixth item</li><li>Nested from zero</li><li>Nested next</li></ol>\n<ol><li>Leading zeros</li></ol>\n<ol><li>Starts at one</li></ol>\n<p>Omega paragraph.</p>"
+        },
+        "list-deep": {
+            "public": "<p>Alpha paragraph.</p>\n<ul><li>Level one</li><li>Level two</li><li>Level three</li></ul>\n<ol><li>Level four</li></ol>\n<ul><li>Back to one</li><li>Tab child</li><li>Tab grandchild</li><li>Two spaces under one</li></ul>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<ul><li>Level one</li><li>Level two</li><li>Level three</li></ul>\n<ol><li>Level four</li></ol>\n<ul><li>Back to one</li><li>Tab child</li><li>Tab grandchild</li><li>Two spaces under one</li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "list-after-paragraph": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Lead-in line</p>\n<ul><li>Item under the lead-in</li></ul>\n<ol><li>Its first step</li></ol>\n<ul><li>After a blank line</li><li>Its child</li></ul>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Lead-in line</p>\n<ul><li>Item under the lead-in</li></ul>\n<ol><li>Its first step</li></ol>\n<ul><li>After a blank line</li><li>Its child</li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "list-indented-not-nested": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Not a list</p>\n<ul><li>Indented item, no list above</li><li>Its sibling</li></ul>\n<ol><li>Numbered</li></ol>\n<ul><li>Two spaces are not enough under 1.</li></ul>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Not a list</p>\n<ul><li>Indented item, no list above</li><li>Its sibling</li></ul>\n<ol><li>Numbered</li></ol>\n<ul><li>Two spaces are not enough under 1.</li></ul>\n<p>Omega paragraph.</p>"
+        },
+        "quote-nested-list": {
+            "public": "<p>Alpha paragraph.</p>\n<blockquote><ul><li>Quoted parent</li><li>Quoted child</li></ul>\n<ol><li>Quoted grandchild</li></ol></blockquote>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<blockquote><ul><li>Quoted parent</li><li>Quoted child</li></ul>\n<ol><li>Quoted grandchild</li></ol></blockquote>\n<p>Omega paragraph.</p>"
         },
         "paragraph-lines": {
             "public": "<p>Alpha paragraph.</p>\n<p>First line of a wrapped paragraph second line of it indented third line last line with two trailing spaces final line.</p>\n<p>Omega paragraph.</p>",

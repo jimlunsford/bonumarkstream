@@ -73,23 +73,9 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
             continue;
         }
 
-        if (preg_match('/^\s*[-*+]\s+(.+)$/', $line)) {
-            $items = [];
-            while ($i < $count && preg_match('/^\s*[-*+]\s+(.+)$/', rtrim($lines[$i]), $m)) {
-                $items[] = '<li>' . bms_inline_markdown(trim($m[1])) . '</li>';
-                $i++;
-            }
-            $html[] = '<ul>' . implode('', $items) . '</ul>';
-            continue;
-        }
-
-        if (preg_match('/^\s*\d+\.\s+(.+)$/', $line)) {
-            $items = [];
-            while ($i < $count && preg_match('/^\s*\d+\.\s+(.+)$/', rtrim($lines[$i]), $m)) {
-                $items[] = '<li>' . bms_inline_markdown(trim($m[1])) . '</li>';
-                $i++;
-            }
-            $html[] = '<ol>' . implode('', $items) . '</ol>';
+        if (bms_markdown_list_item($line) !== null) {
+            [$listHtml, $i] = bms_markdown_parse_list($lines, $i);
+            $html[] = $listHtml;
             continue;
         }
 
@@ -111,6 +97,117 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
     }
 
     return implode("\n", $html);
+}
+
+/**
+ * A list item is one line: any indentation, then -, *, or + for a bulleted
+ * item or a number and a full stop for a numbered one, then at least one
+ * space or tab, then the item's text. Returns the column its marker starts
+ * at, the column its text starts at, its kind, its number without leading
+ * zeros, and its text; null when the line is not a list item. A tab reaches
+ * the next multiple of four columns; any other character counts one.
+ *
+ * @return array{indent: int, text_column: int, ordered: bool, number: string, text: string}|null
+ */
+function bms_markdown_list_item(string $line): ?array
+{
+    if (preg_match('/^(\s*)([-*+]|(\d+)\.)(\s+)(.+)$/', $line, $m) !== 1) {
+        return null;
+    }
+    $indent = bms_markdown_columns($m[1], 0);
+    $number = ltrim($m[3], '0');
+    return [
+        'indent' => $indent,
+        'text_column' => bms_markdown_columns($m[4], $indent + strlen($m[2])),
+        'ordered' => $m[3] !== '',
+        'number' => $m[3] === '' ? '' : ($number === '' ? '0' : $number),
+        'text' => trim($m[5]),
+    ];
+}
+
+/** The column reached by writing $whitespace from column $column. */
+function bms_markdown_columns(string $whitespace, int $column): int
+{
+    $length = strlen($whitespace);
+    for ($index = 0; $index < $length; $index++) {
+        $column += $whitespace[$index] === "\t" ? 4 - ($column % 4) : 1;
+    }
+    return $column;
+}
+
+/**
+ * The list whose first item is line $i: its HTML and the line after it.
+ *
+ * - A blank line, or any other line that is not a list item, ends the list.
+ * - An item nests under the item above it when its marker starts at or past
+ *   the column where that item's text starts: two spaces in under "- ",
+ *   three under "1. ", four under "10. ". More indentation nests it under
+ *   the same item. An item indented less belongs to the nearest item above
+ *   whose text column it reaches, or to the outermost list.
+ * - Bulleted and numbered lists mix at any depth. In the outermost list, an
+ *   item of the other kind ends the list. Under an item, it starts a new
+ *   list there.
+ * - A numbered list starts at its first item's number.
+ *
+ * @return array{0: string, 1: int}
+ */
+function bms_markdown_parse_list(array $lines, int $i): array
+{
+    $count = count($lines);
+    // Each item with its nested lists, and each list with its kind, first
+    // number, and items. List 0 is the outermost.
+    $items = [];
+    $lists = [];
+    // The items a later item can nest under, outermost first.
+    $open = [];
+    while ($i < $count) {
+        $item = bms_markdown_list_item(rtrim($lines[$i]));
+        if ($item === null) {
+            break;
+        }
+        while ($open !== [] && $items[$open[count($open) - 1]]['text_column'] > $item['indent']) {
+            array_pop($open);
+        }
+        if ($open === []) {
+            if ($lists !== [] && $lists[0]['ordered'] !== $item['ordered']) {
+                break;
+            }
+            if ($lists === []) {
+                $lists[] = ['ordered' => $item['ordered'], 'start' => $item['number'], 'items' => []];
+            }
+            $list = 0;
+        } else {
+            $parent = $open[count($open) - 1];
+            $nested = $items[$parent]['lists'];
+            $list = $nested === [] ? null : $nested[count($nested) - 1];
+            if ($list === null || $lists[$list]['ordered'] !== $item['ordered']) {
+                $list = count($lists);
+                $lists[] = ['ordered' => $item['ordered'], 'start' => $item['number'], 'items' => []];
+                $items[$parent]['lists'][] = $list;
+            }
+        }
+        $items[] = $item + ['lists' => []];
+        $lists[$list]['items'][] = count($items) - 1;
+        $open[] = count($items) - 1;
+        $i++;
+    }
+
+    return [bms_markdown_list_html($lists, $items, 0), $i];
+}
+
+function bms_markdown_list_html(array $lists, array $items, int $list): string
+{
+    $tag = $lists[$list]['ordered'] ? 'ol' : 'ul';
+    $start = $lists[$list]['ordered'] && $lists[$list]['start'] !== '1' ? ' start="' . $lists[$list]['start'] . '"' : '';
+    $html = '<' . $tag . $start . '>';
+    foreach ($lists[$list]['items'] as $index) {
+        $html .= '<li>' . bms_inline_markdown($items[$index]['text']);
+        foreach ($items[$index]['lists'] as $nested) {
+            $html .= bms_markdown_list_html($lists, $items, $nested);
+        }
+        $html .= '</li>';
+    }
+    return $html . '</' . $tag . '>';
 }
 
 

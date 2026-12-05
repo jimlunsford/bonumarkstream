@@ -9,9 +9,10 @@
  * bms_inline_markdown() in _bonumark_stream/app/markdown.php render: each
  * heading level, rules, fenced code with and without a language and left
  * open, tables with and without outer pipes, alignment, and short or long
- * rows, quotes with blocks inside and nested quotes, bullet lists with each
- * marker and with indented items, ordered lists with any first number,
- * paragraphs written over several lines, code spans, bold and italic in both
+ * rows, quotes with blocks inside and nested quotes, bulleted and numbered
+ * lists nested and mixed at any depth, with each marker, with tabs, and
+ * starting at any number, indented items that are not nested, lists in
+ * quotes, paragraphs written over several lines, code spans, bold and italic in both
  * spellings, links and images with and without titles, audio and video
  * links, raw <img> tags, bare links, unsafe links, HTML-looking text,
  * non-breaking spaces, imported HTML images (figure, picture, noscript, and
@@ -22,10 +23,17 @@
  * In Chrome, in the Stream Post editor and in the Page editor, each case is
  * put in the Markdown field and shown in the Visual pane, then:
  *
+ * - each list in the Visual pane must be the list the server renders: the
+ *   same kind, first number, nesting, and item text; for the cases with
+ *   nested lists or numbered lists that do not start at 1, the lists
+ *   corpus_lists() names (Work 59C);
  * - shown again in Markdown with no edit: it must be byte-identical;
  * - a letter is typed and deleted in the Visual pane: byte-identical;
  * - the paragraph before it, the paragraph after it, and the edits the case
  *   names inside it are made, one at a time: only the edited line changes.
+ *
+ * The whole corpus, opened in the Visual pane of a Stream Post and of a Page,
+ * must show every list as the public Stream Post and Page show it.
  *
  * Then the real Admin forms: a body holding the whole corpus is saved as a
  * Stream Post with Update Post and as a Page with Save, from Visual
@@ -143,6 +151,24 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
         bts_out(['seeded' => count($arguments['records'])]);
         PHP, ['records' => $records]);
 
+    // What the server renders for each case, without the first H1 stripped,
+    // as the Visual pane shows it.
+    $rendered = bts_run($site, <<<'PHP'
+        if (!function_exists('bms_markdown_to_html')) {
+            require __DIR__ . '/_bonumark_stream/app/markdown.php';
+        }
+        $html = [];
+        foreach ($arguments['runs'] as $id => $markdown) {
+            $html[$id] = bms_markdown_to_html($markdown, false);
+        }
+        bts_out($html);
+        PHP, ['runs' => array_column($runs, 'markdown', 'id')]);
+    $nested = corpus_lists();
+    foreach ($runs as $index => $run) {
+        $runs[$index]['html'] = (string)($rendered[$run['id']] ?? '');
+        $runs[$index]['lists'] = $nested[$run['id']] ?? null;
+    }
+
     $visitor = [];
     $publicPath = static fn(string $slug, string $type): string => $type === 'page' ? '/pages/' . $slug . '/' : '/stream/' . $slug . '/';
     $publicClass = static fn(string $type): string => $type === 'page' ? 'site-page-content' : 'stream-card-content';
@@ -171,6 +197,13 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
         foreach ($runs as $run) {
             $outcome = $editors[$editor][$run['id']] ?? [];
             $problems = [];
+            $lists = $outcome['lists'] ?? null;
+            if (!is_array($lists) || ($lists['pane'] ?? null) !== ($lists['server'] ?? [])) {
+                $problems[] = 'the Visual pane shows ' . json_encode($lists['pane'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' where the server renders ' . json_encode($lists['server'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            }
+            if ($run['lists'] !== null && (!is_array($lists) || ($lists['pane'] ?? null) !== ($lists['expected'] ?? []))) {
+                $problems[] = 'the Visual pane shows ' . json_encode($lists['pane'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', not the nested and numbered ' . json_encode($lists['expected'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            }
             foreach (['none' => 'no edit', 'touch' => 'a letter typed and deleted'] as $variant => $name) {
                 $actual = $outcome[$variant] ?? null;
                 if ($actual !== $run['markdown']) {
@@ -184,8 +217,18 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
                     $problems[] = 'edit after ' . json_encode($edit['text'], JSON_UNESCAPED_UNICODE) . ': ' . corpus_show(is_string($actual) ? $actual : null, $expected);
                 }
             }
-            bts_check($problems === [], $label . ' editor, ' . $run['id'] . ': no edit and a typed-and-deleted letter are byte-identical, and each of ' . count($run['edits']) . ' edits changes only its line' . ($problems === [] ? '' : ' (' . implode('; ', $problems) . ')'));
+            $listCount = count((array)($lists['server'] ?? []));
+            bts_check($problems === [], $label . ' editor, ' . $run['id'] . ': ' . ($listCount > 0 ? 'the Visual pane shows its ' . $listCount . ' list' . ($listCount === 1 ? '' : 's') . ' as the server renders ' . ($listCount === 1 ? 'it' : 'them') . ($run['lists'] !== null ? ', nested and numbered as written' : '') . ', ' : '')
+                . 'no edit and a typed-and-deleted letter are byte-identical, and each of ' . count($run['edits']) . ' edits changes only its line' . ($problems === [] ? '' : ' (' . implode('; ', $problems) . ')'));
         }
+    }
+
+    // The whole corpus in the Visual pane and on the public page.
+    foreach (['stream' => 'Stream Post', 'page' => 'Page'] as $type => $label) {
+        $shown = $results['public_lists'][$type] ?? [];
+        $pane = $shown['pane'] ?? null;
+        bts_check(is_array($pane) && count($pane) > 10 && $pane === ($shown['public'] ?? null), 'The Visual pane of the whole corpus shows every list as the public ' . $label . ' shows it (' . (is_array($pane) ? count($pane) : 0) . ' lists'
+            . (is_array($pane) && $pane === ($shown['public'] ?? null) ? '' : '; first difference: ' . json_encode(array_values(array_diff_assoc((array)$pane, (array)($shown['public'] ?? [])))[0] ?? 'count', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . ')');
     }
 
     // The real Admin forms.
@@ -216,8 +259,9 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
             'image title' => 'title="Diagram title"',
             'video link' => '<video controls preload="metadata" src="/media/clip.mp4"></video>',
             'code language' => '<code class="language-php">',
-            'ordered list from 3' => '<ol><li>Third step</li><li>Fourth step</li><li>Fifth step</li></ol>',
-            'nested list items' => '<li>Parent item</li><li>Nested child</li><li>Deep grandchild</li><li>Second nested child</li><li>Second parent</li><li>Tab-indented child</li>',
+            'ordered list from 3' => '<ol start="3"><li>Third step</li><li>Fourth step</li><li>Fifth step</li></ol>',
+            'nested list items' => '<ul><li>Parent item<ul><li>Nested child<ul><li>Deep grandchild</li></ul></li><li>Second nested child</li></ul></li><li>Second parent<ul><li>Tab-indented child</li></ul></li></ul>',
+            'mixed nested lists and their numbers' => '<ol><li>Gather the tools<ul><li>Hammer</li><li>Saw</li></ul></li><li>Build the frame<ol start="3"><li>Measure twice</li><li>Cut once<ul><li>Check the angle</li></ul></li></ol></li><li>Paint it</li></ol>',
             'table' => '<th>Name</th><th>Value</th>',
             'imported figure image' => 'alt="Figure alt"',
         ] as $name => $needle) {
