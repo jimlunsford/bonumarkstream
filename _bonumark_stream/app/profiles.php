@@ -2154,9 +2154,9 @@ function bms_profile_metadata_plain_text(string $text, int $limit = 160): string
     }
 
     if (function_exists('bms_markdown_to_html')) {
-        $text = strip_tags((string)bms_markdown_to_html($text, false));
+        $text = strip_tags(bms_html_block_spaces((string)bms_markdown_to_html($text, false)));
     } else {
-        $text = strip_tags($text);
+        $text = strip_tags(bms_html_block_spaces($text));
     }
     $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '');

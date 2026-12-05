@@ -15,7 +15,7 @@ function bms_activitypub_stage5_activity_types(): array
 
 function bms_activitypub_remote_plain_text(string $value, int $limit = 5000): string
 {
-    $value = html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $value = html_entity_decode(strip_tags(bms_html_block_spaces($value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $value = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $value) ?? '';
     $value = preg_replace('/[ \t]+/u', ' ', $value) ?? $value;
     $value = preg_replace('/\R{3,}/u', "\n\n", $value) ?? $value;
@@ -59,7 +59,10 @@ function bms_activitypub_sanitize_remote_html_node(DOMNode $node): string
         $children .= bms_activitypub_sanitize_remote_html_node($child);
     }
     if (!in_array($tag, ['p', 'br', 'a', 'strong', 'b', 'em', 'i', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li'], true)) {
-        return $children;
+        // A block that is taken out, such as a div, a heading, or a table
+        // cell, keeps its text apart from the text beside it: the marks
+        // become a space where the two would otherwise run together.
+        return preg_match('#^(?:' . BMS_HTML_BLOCK_TAGS . ')$#', $tag) === 1 ? '<bms-block>' . $children . '<bms-block>' : $children;
     }
     if ($tag === 'br') {
         return '<br>';
@@ -96,7 +99,7 @@ function bms_activitypub_sanitize_remote_html_fallback(string $html, string $tex
         $safeLinks[$token] = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '" rel="nofollow noopener noreferrer">' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</a>';
         return $token;
     }, $html) ?? $html;
-    $plain = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $plain = html_entity_decode(strip_tags(bms_html_block_spaces($html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $plain = preg_replace('/\R{3,}/u', "\n\n", $plain) ?? $plain;
     $parts = preg_split('/(BMSREMOTELINK' . preg_quote($tokenSalt, '/') . '[0-9]+TOKEN)/', $plain, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$plain];
     $safe = '';
@@ -138,7 +141,11 @@ function bms_activitypub_sanitize_remote_html(string $html, bool $allowEmpty = f
     foreach ($root->childNodes as $child) {
         $safe .= bms_activitypub_sanitize_remote_html_node($child);
     }
-    $safe = trim($safe);
+    // Where a block was taken out, a space keeps its text apart from the
+    // text beside it, unless a paragraph, list, quote, or line break that
+    // stays already does.
+    $safe = preg_replace_callback('#(?:<[^<>]*>)+#', static fn(array $match): string => str_contains($match[0], '<bms-block>') && preg_match('#<(?:/?(?:p|pre|blockquote|ul|ol|li)|br)>#', $match[0]) === 1 ? str_replace('<bms-block>', '', $match[0]) : $match[0], $safe) ?? $safe;
+    $safe = trim(str_replace('<bms-block>', '', bms_html_block_spaces($safe, 'bms-block')));
     if ($safe === '') {
         $safe = '<p>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'), false) . '</p>';
     }

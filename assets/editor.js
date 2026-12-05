@@ -1001,10 +1001,60 @@
     return ' "' + title + '"';
   }
 
+  // The elements whose text bms_html_block_spaces() keeps apart from the
+  // text beside it: blocks, list items, table cells, and line breaks.
+  const MD_TEXT_BLOCK_TAGS = /^(address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
+
+  // The text of a node, with a space between the text of two blocks, list
+  // items, table cells, or lines where nothing else separates them, as
+  // bms_html_block_spaces() gives it on the server: "<li>a</li><li>b</li>"
+  // reads "a b", not "ab".
+  function mdSpacedText(node) {
+    let text = '';
+    let apart = false;
+    (function walk(parent) {
+      Array.from(parent.childNodes).forEach(function (child) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const value = child.nodeValue || '';
+          if (value === '') { return; }
+          if (apart && /\S$/.test(text) && /^\S/.test(value)) { text += ' '; }
+          text += value;
+          apart = false;
+          return;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) { return; }
+        const block = MD_TEXT_BLOCK_TAGS.test(child.tagName);
+        apart = apart || block;
+        walk(child);
+        apart = apart || block;
+      });
+    })(node);
+    return text;
+  }
+
+  // The elements of MD_TEXT_BLOCK_TAGS that have no block of their own in
+  // Markdown: read in a line, their text is kept apart by a space.
+  const MD_SPACED_TAGS = ['caption', 'dd', 'dt', 'summary', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr'];
+
+  // The Markdown of nodes read in a row, with a space between the text of
+  // an element of MD_SPACED_TAGS and the text beside it where nothing else
+  // separates them: "<dt>Term</dt><dd>Text</dd>" reads "Term Text".
+  function mdInlineNodes(nodes, singleLine) {
+    let markdown = '';
+    let apart = false;
+    nodes.forEach(function (node) {
+      const value = mdInline(node, singleLine);
+      if (value === '') { return; }
+      const spaced = node.nodeType === Node.ELEMENT_NODE && MD_SPACED_TAGS.indexOf(node.tagName.toLowerCase()) !== -1;
+      if ((apart || spaced) && /[^\s\u0000]$/.test(markdown) && /^[^\s\u0000]/.test(value)) { markdown += ' '; }
+      markdown += value;
+      apart = spaced;
+    });
+    return markdown;
+  }
+
   function mdInlineChildren(node, singleLine) {
-    return Array.from(node.childNodes).map(function (child) {
-      return mdInline(child, singleLine);
-    }).join('');
+    return mdInlineNodes(Array.from(node.childNodes), singleLine);
   }
 
   // A line break typed in the pane comes back as MD_HARD_BREAK and a new
@@ -1030,7 +1080,7 @@
       return mdWrapMarker(mdInlineChildren(node, singleLine), written.charAt(0) === '_' ? '_' : '*');
     }
     if (tag === 'code') {
-      const code = (node.textContent || '').replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');
+      const code = mdSpacedText(node).replace(/\u00A0/g, ' ').replace(/`/g, '').replace(/[\r\n]+/g, ' ');
       return code === '' ? '' : '`' + code + '`';
     }
     if (tag === 'a') {
@@ -1060,7 +1110,7 @@
 
   // A heading, list item, or table cell is one line.
   function mdInlineLine(nodes) {
-    return mdTrim(nodes.map(function (node) { return mdInline(node, true); }).join(''));
+    return mdTrim(mdInlineNodes(nodes, true));
   }
 
   // A paragraph keeps its lines where no line after the first can start
@@ -1068,7 +1118,7 @@
   // is written as a hard break, two spaces at the end of the line.
   function mdParagraphLines(nodes) {
     const parts = [];
-    nodes.map(function (node) { return mdInline(node, false); }).join('').split('\n').forEach(function (part) {
+    mdInlineNodes(nodes, false).split('\n').forEach(function (part) {
       const text = part.replace(/\u0000/g, '').replace(/^ +| +$/g, '');
       if (text !== '') { parts.push({ text: text, hard: part.indexOf(MD_HARD_BREAK) !== -1 }); }
     });
@@ -1119,7 +1169,8 @@
           if (node !== code || index !== children.length - 1) { text += '\n'; }
           return;
         }
-        if ((tag === 'div' || tag === 'p') && text !== '' && text.slice(-1) !== '\n') { text += '\n'; }
+        if (/^(div|p|li|tr)$/.test(tag) && text !== '' && text.slice(-1) !== '\n') { text += '\n'; }
+        if (/^t[dh]$/.test(tag) && /\S$/.test(text)) { text += ' '; }
         walk(child);
       });
     }
@@ -1689,7 +1740,7 @@
     let text = '';
     const current = root.getAttribute('data-current-mode') || 'visual';
     if (current === 'visual' && visual) {
-      text = visual.textContent || '';
+      text = mdSpacedText(visual);
     } else if (textarea) {
       text = textarea.value || '';
     }

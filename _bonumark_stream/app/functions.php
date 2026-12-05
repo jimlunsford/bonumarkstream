@@ -315,9 +315,41 @@ function bms_scheduled_status_label(array $page): string
 
 
 
+/**
+ * The HTML elements whose text stays apart from the text beside it when
+ * tags are taken out: blocks, list items, table cells, and line breaks, as
+ * alternatives in a regular expression.
+ */
+const BMS_HTML_BLOCK_TAGS = 'address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
+
+/**
+ * HTML with a space between the text of two blocks, list items, table
+ * cells, or lines, so that strip_tags() cannot run them together:
+ * "<li>a</li><li>b</li>" gives "a b", not "ab". A space is added only
+ * after a run of tags that begins or ends one of them and has text on
+ * both sides; inline tags such as <strong> and <a> get none. $blocks names
+ * the tags that count, as alternatives in a regular expression.
+ */
+function bms_html_block_spaces(string $html, string $blocks = BMS_HTML_BLOCK_TAGS): string
+{
+    if (!str_contains($html, '<')) {
+        return $html;
+    }
+    $result = preg_replace_callback('#(?:<[^<>]*>)+#', static function (array $match) use ($html, $blocks): string {
+        [$tags, $at] = $match[0];
+        $after = $at + strlen($tags);
+        if ($at === 0 || $after >= strlen($html) || str_contains(" \t\n\r\f\v", $html[$at - 1]) || str_contains(" \t\n\r\f\v", $html[$after])) {
+            return $tags;
+        }
+        $block = preg_match('#<\s*/?\s*(?:' . $blocks . ')\b#i', $tags) === 1;
+        return $block ? $tags . ' ' : $tags;
+    }, $html, flags: PREG_OFFSET_CAPTURE);
+    return $result ?? $html;
+}
+
 function bms_plain_text(string $text): string
 {
-    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = html_entity_decode(strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
     return trim($text);
 }
@@ -325,7 +357,7 @@ function bms_plain_text(string $text): string
 
 function bms_site_identity_text_segment(string $text): string
 {
-    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = html_entity_decode(strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
     return $text;
 }
@@ -1288,7 +1320,7 @@ function bms_stream_limit_text(string $text, int $limit, string $suffix = '…')
 function bms_seo_clean_title(string $title): string
 {
     $title = html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-    $title = trim(strip_tags($title));
+    $title = trim(strip_tags(bms_html_block_spaces($title)));
     $title = preg_replace('/\s+/u', ' ', $title) ?? $title;
     return trim($title);
 }

@@ -213,7 +213,7 @@ class BMS_JsonImporter implements BMS_ImporterInterface
     private function recordToItem(array $record, string $sourceName, int $index): BMS_ImportItem
     {
         $body = $this->firstString($record, ['body', 'content', 'markdown', 'text', 'post_content', 'description_html']);
-        $body = html_entity_decode(trim(strip_tags($body)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $body = html_entity_decode(trim(strip_tags(bms_html_block_spaces($body))), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $title = $this->firstString($record, ['title', 'name', 'post_title', 'subject']);
         $slug = $this->firstString($record, ['slug', 'post_name', 'uri', 'id']);
         $dateRaw = $this->firstString($record, ['date', 'date_published', 'published_at', 'created_at', 'post_date', 'timestamp']);
