@@ -1,0 +1,252 @@
+{
+    "commit": "2e25085412ccd0e58c1f90eb0117fccd57a56cc9",
+    "note": "Written by scripts/editor-recovery-differential-test.php from what v0.8.7's own editor sent and its own save stored. {base} stands for the address of the site.",
+    "items": {
+        "nested-list": {
+            "markdown": "\nIntro line.\n\n- One\n- One A\n- One B\n- Two\n- Two A, deeper\n\nAfter the list.\n",
+            "original": "\nIntro line.\n\n- One\n  - One A\n  - One B\n- Two\n    - Two A, deeper\n\nAfter the list.\n",
+            "visual": "\nIntro line.\n\n- One\n- One A\n- One B\n- Two\n- Two A, deeper\n\nAfter the list.\n",
+            "visual-twice": "\nIntro line.\n\n- One\n- One A\n- One B\n- Two\n- Two A, deeper\n\nAfter the list.\n"
+        },
+        "ordered-start": {
+            "markdown": "\nSteps:\n\n1. Third\n2. Fourth\n3. Seventh\n",
+            "original": "\nSteps:\n\n3. Third\n4. Fourth\n7. Seventh\n",
+            "visual": "\nSteps:\n\n1. Third\n2. Fourth\n3. Seventh\n",
+            "visual-twice": "\nSteps:\n\n1. Third\n2. Fourth\n3. Seventh\n"
+        },
+        "link-title": {
+            "markdown": "\nSee [the docs](https://example.com/docs) for more.\n",
+            "original": "\nSee [the docs](https://example.com/docs \"Read the docs\") for more.\n",
+            "visual": "\nSee [the docs](https://example.com/docs) for more.\n",
+            "visual-twice": "\nSee [the docs](https://example.com/docs) for more.\n"
+        },
+        "image-title": {
+            "markdown": "\n![A photo](/media/2025/01/photo.jpg)\n",
+            "original": "\n![A photo](/media/2025/01/photo.jpg \"Photo title\")\n",
+            "visual": "\n![A photo](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![A photo](/media/2025/01/photo.jpg)\n"
+        },
+        "code-language": {
+            "markdown": "\n```\n<?php echo 'hi'; ?>\n```\n",
+            "original": "\n```php\n<?php echo 'hi'; ?>\n```\n",
+            "visual": "\n```\n<?php echo 'hi'; ?>\n```\n",
+            "visual-twice": "\n```\n<?php echo 'hi'; ?>\n```\n"
+        },
+        "hard-wrap": {
+            "markdown": "\nThis is a paragraph written with hard line breaks.\n",
+            "original": "\nThis is a paragraph\nwritten with hard\nline breaks.\n",
+            "visual": "\nThis is a paragraph written with hard line breaks.\n",
+            "visual-twice": "\nThis is a paragraph written with hard line breaks.\n"
+        },
+        "list-links": {
+            "markdown": "\n- Read\n\n[one](https://example.com/one)\n\nfirst\n- Then\n\ntwo\n\nand\n\nthree\n",
+            "original": "\n- Read [one](https://example.com/one) first\n- Then *two* and `three`\n",
+            "visual": "\n- Read\n\n[one](https://example.com/one)\n\nfirst\n\n- Then\n\ntwo\n\nand\n\nthree\n",
+            "visual-twice": "\n- Read\n\n[one](https://example.com/one)\n\nfirst\n\n- Then\n\ntwo\n\nand\n\nthree\n"
+        },
+        "strong-underscore": {
+            "markdown": "\nThis is **important** and *subtle*.\n",
+            "original": "\nThis is __important__ and _subtle_.\n",
+            "visual": "\nThis is **important** and *subtle*.\n",
+            "visual-twice": "\nThis is **important** and *subtle*.\n"
+        },
+        "image-alt": {
+            "markdown": "\n![Image](/media/2025/01/photo.jpg)\n",
+            "original": "\n![](/media/2025/01/photo.jpg)\n",
+            "visual": "\n![Image](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![Image](/media/2025/01/photo.jpg)\n"
+        },
+        "linked-image": {
+            "markdown": "\n[!\\[Logo\\](/media/2025/01/photo.jpg)](https://example.com/)\n",
+            "original": "\n[![Logo](/media/2025/01/photo.jpg)](https://example.com/)\n",
+            "visual": "\n[!\\\\[Logo\\](/media/2025/01/photo.jpg)](https://example.com/)\n",
+            "visual-twice": "\n[!\\\\ Logo\\](/media/2025/01/photo.jpg)]([https://example.com/](https://example.com/))\n"
+        },
+        "hash-links": {
+            "markdown": "\nWrite to [me](#) or see [notes](#) and [up](#).\n",
+            "original": "\nWrite to [me](mailto:owner@example.test) or see [notes](notes.html) and [up](../up/).\n",
+            "visual": "\nWrite to [me](#) or see [notes](#) and [up](#).\n",
+            "visual-twice": "\nWrite to [me](#) or see [notes](#) and [up](#).\n"
+        },
+        "hash-and-title": {
+            "markdown": "\n- Email\n\n[the owner](#)\n- and a nested item\n",
+            "original": "\n- Email [the owner](mailto:owner@example.test \"Mail\")\n  - and a nested item\n",
+            "visual": "\n- Email\n\n[the owner](#)\n\n- and a nested item\n",
+            "visual-twice": "\n- Email\n\n[the owner](#)\n\n- and a nested item\n"
+        },
+        "nested-and-title": {
+            "markdown": "\nIntro line.\n\n- One\n- One A\n- One B\n- One C\n- Two\n\nSee [the docs](https://example.com/docs) for more.\n",
+            "original": "\nIntro line.\n\n- One\n  - One A\n  - One B\n  - One C\n- Two\n\nSee [the docs](https://example.com/docs \"Read the docs\") for more.\n",
+            "visual": "\nIntro line.\n\n- One\n- One A\n- One B\n- One C\n- Two\n\nSee [the docs](https://example.com/docs) for more.\n",
+            "visual-twice": "\nIntro line.\n\n- One\n- One A\n- One B\n- One C\n- Two\n\nSee [the docs](https://example.com/docs) for more.\n"
+        },
+        "figure-dropped": {
+            "markdown": "\nBefore the figure.\n\nAfter the figure.\n",
+            "original": "\nBefore the figure.\n\n<figure><img src=\"data:image/png;base64,AAAA\" alt=\"Inline\"><figcaption>Gone</figcaption></figure>\n\nAfter the figure.\n",
+            "visual": "\nBefore the figure.\n\nAfter the figure.\n",
+            "visual-twice": "\nBefore the figure.\n\nAfter the figure.\n"
+        },
+        "code-indent": {
+            "markdown": "\n```\nindented code\nand a tab\n```\n",
+            "original": "\n```\n    indented code\n\tand a tab\n```\n",
+            "visual": "\n```\nindented code\nand a tab\n```\n",
+            "visual-twice": "\n```\nindented code\nand a tab\n```\n"
+        },
+        "table": {
+            "markdown": "\n| Name | Value |\n| --- | --- |\n| a | 1 |\n| b |  |\n",
+            "original": "\n| Name | Value |\n|:---|---:|\n| a | 1 |\n| b |\n",
+            "visual": "\n| Name | Value |\n| --- | --- |\n| a | 1 |\n| b |  |\n",
+            "visual-twice": "\n| Name | Value |\n| --- | --- |\n| a | 1 |\n| b |  |\n"
+        },
+        "blockquote": {
+            "markdown": "\n> Quoted line one line two\n>\n> - quoted list\n",
+            "original": "\n> Quoted line one\n> line two\n>\n> - quoted list\n",
+            "visual": "\n> Quoted line one line two\n>\n> - quoted list\n",
+            "visual-twice": "\n> Quoted line one line two\n>\n> - quoted list\n"
+        },
+        "autolink": {
+            "markdown": "\nVisit [https://example.com/path](https://example.com/path).\n",
+            "original": "\nVisit https://example.com/path.\n",
+            "visual": "\nVisit [https://example.com/path](https://example.com/path).\n",
+            "visual-twice": "\nVisit [https://example.com/path](https://example.com/path).\n"
+        },
+        "html-image": {
+            "markdown": "\n![Raw HTML image](/media/2025/01/photo.jpg)\n",
+            "original": "\n<img src=\"/media/2025/01/photo.jpg\" alt=\"Raw HTML image\">\n",
+            "visual": "\n![Raw HTML image](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![Raw HTML image](/media/2025/01/photo.jpg)\n"
+        },
+        "emphasis-leak": {
+            "markdown": "\nSome *emphasis then [a link](https://example.com/x</em>y) here.*\n\nNext paragraph.\n\n- and a list\n",
+            "original": "\nSome _emphasis then [a link](https://example.com/x_y) here.\n\nNext paragraph.\n\n- and a list\n",
+            "visual": "\nSome *emphasis then [a link](https://example.com/x&lt;/em&gt;y) here.*\n\nNext paragraph.\n\n- and a list\n",
+            "visual-twice": "\nSome *emphasis then [a link](https://example.com/x&amp;lt;/em&amp;gt;y) here.*\n\nNext paragraph.\n\n- and a list\n"
+        },
+        "emphasis-stray": {
+            "markdown": "\nA [link](https://example.com/a<em>b) with snakecase text.\n",
+            "original": "\nA [link](https://example.com/a_b) with snake_case text.\n",
+            "visual": "\nA [link](https://example.com/a&lt;em&gt;b) with snakecase text.\n",
+            "visual-twice": "\nA [link](https://example.com/a&amp;lt;em&amp;gt;b) with snakecase text.\n"
+        },
+        "entities": {
+            "markdown": "\nTom &amp; Jerry &lt;3 and a b, 5 > 3 & 2 < 4\n",
+            "original": "\nTom &amp; Jerry &lt;3 and a&nbsp;b, 5 > 3 & 2 < 4\n",
+            "visual": "\nTom &amp; Jerry &lt;3 and a b, 5 > 3 & 2 < 4\n",
+            "visual-twice": "\nTom &amp; Jerry &lt;3 and a b, 5 > 3 & 2 < 4\n"
+        },
+        "escaped": {
+            "markdown": "\nNot \\*emphasis\\* and a\\_b.\n",
+            "original": "\nNot \\*emphasis\\* and a\\_b.\n",
+            "visual": "\nNot \\*emphasis\\* and a\\_b.\n",
+            "visual-twice": "\nNot \\*emphasis\\* and a\\_b.\n"
+        },
+        "hr": {
+            "markdown": "\nAbove\n\n---\n\nBelow\n",
+            "original": "\nAbove\n\n***\n\nBelow\n",
+            "visual": "\nAbove\n\n---\n\nBelow\n",
+            "visual-twice": "\nAbove\n\n---\n\nBelow\n"
+        },
+        "headings": {
+            "markdown": "\n## Title with *emphasis* ##\n\n####### seven\n",
+            "original": "\n## Title with *emphasis* ##\n\n####### seven\n",
+            "visual": "\n## Title with *emphasis* ##\n\n####### seven\n",
+            "visual-twice": "\n## Title with *emphasis* ##\n\n####### seven\n"
+        },
+        "audio-video": {
+            "markdown": "\n[Audio](/media/song.mp3) and [Video](https://example.com/clip.mp4)\n",
+            "original": "\n[Listen](/media/song.mp3) and [watch](https://example.com/clip.mp4)\n",
+            "visual": "\n[Audio](/media/song.mp3) and [Video](https://example.com/clip.mp4)\n",
+            "visual-twice": "\n[Audio](/media/song.mp3) and [Video](https://example.com/clip.mp4)\n"
+        },
+        "code-dollar": {
+            "markdown": "\nUse `$&` and `$'` in replacements.\n",
+            "original": "\nUse `$&` and `$'` in replacements.\n",
+            "visual": "\nUse `%%CODE0%%amp;amp;` and `%%CODE1%%amp;#039;` in replacements.\n",
+            "visual-twice": "\nUse `%%CODE0%%amp;amp;` and `%%CODE1%%amp;#039;` in replacements.\n"
+        },
+        "nbsp": {
+            "markdown": "\na b and c d\n",
+            "original": "\na b and c  d\n",
+            "visual": "\na b and c d\n",
+            "visual-twice": "\na b and c d\n"
+        },
+        "unicode": {
+            "markdown": "\nCafé naïve 日本語 🙂 — “quotes”\n",
+            "original": "\nCafé naïve 日本語 🙂 — “quotes”\n",
+            "visual": "\nCafé naïve 日本語 🙂 — “quotes”\n",
+            "visual-twice": "\nCafé naïve 日本語 🙂 — “quotes”\n"
+        },
+        "figure": {
+            "markdown": "\n![Fig](/media/2025/01/photo.jpg)\n",
+            "original": "\n<figure class=\"wp-block-image\"><img src=\"/media/2025/01/photo.jpg\" alt=\"Fig\"/><figcaption>Caption</figcaption></figure>\n",
+            "visual": "\n![Fig](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![Fig](/media/2025/01/photo.jpg)\n"
+        },
+        "ampersand-url": {
+            "markdown": "\n[Search](https://example.com/?a=1&b=2)\n",
+            "original": "\n[Search](https://example.com/?a=1&b=2)\n",
+            "visual": "\n[Search](https://example.com/?a=1&amp;b=2)\n",
+            "visual-twice": "\n[Search](https://example.com/?a=1&amp;amp;b=2)\n"
+        },
+        "line-break": {
+            "markdown": "\nLine one Line two\n",
+            "original": "\nLine one  \nLine two\n",
+            "visual": "\nLine one Line two\n",
+            "visual-twice": "\nLine one Line two\n"
+        },
+        "bullets": {
+            "markdown": "\n- one\n- two\n",
+            "original": "\n* one\n+ two\n",
+            "visual": "\n- one\n- two\n",
+            "visual-twice": "\n- one\n- two\n"
+        },
+        "hashtag": {
+            "markdown": "\n#hashtag at the start\n",
+            "original": "\n#hashtag at the start\n",
+            "visual": "\n#hashtag at the start\n",
+            "visual-twice": "\n#hashtag at the start\n"
+        },
+        "missing-image": {
+            "markdown": "\n![Gone](/media/2025/03/gone.jpg)\n",
+            "original": "\n![Gone](/media/2025/03/gone.jpg)\n",
+            "visual": "\n![Gone](/media/2025/03/gone.jpg)\n",
+            "visual-twice": "\n![Gone](/media/2025/03/gone.jpg)\n"
+        },
+        "external-image": {
+            "markdown": "\n![Ext](https://cdn.example.com/x.png)\n",
+            "original": "\n![Ext](https://cdn.example.com/x.png)\n",
+            "visual": "\n![Ext](https://cdn.example.com/x.png)\n",
+            "visual-twice": "\n![Ext](https://cdn.example.com/x.png)\n"
+        },
+        "old-upload": {
+            "markdown": "\n![Old](/media/2025/02/sunset-beach.png)\n",
+            "original": "\n![Old](https://old.example.com/wp-content/uploads/2019/05/sunset-beach.png)\n",
+            "visual": "\n![Old](/media/2025/02/sunset-beach.png)\n",
+            "visual-twice": "\n![Old](/media/2025/02/sunset-beach.png)\n"
+        },
+        "relative-image": {
+            "markdown": "\n![Rel](/media/2025/01/photo.jpg)\n",
+            "original": "\n![Rel](photo.jpg)\n",
+            "visual": "\n![Rel](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![Rel](/media/2025/01/photo.jpg)\n"
+        },
+        "site-image": {
+            "markdown": "\n![Site](/media/2025/01/photo.jpg)\n",
+            "original": "\n![Site]({base}/media/2025/01/photo.jpg)\n",
+            "visual": "\n![Site](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![Site](/media/2025/01/photo.jpg)\n"
+        },
+        "unclosed-fence": {
+            "markdown": "\nBefore\n\n```\nlet a = 1;\n\nlet b = 2;\n```\n",
+            "original": "\nBefore\n\n```js\nlet a = 1;\n\nlet b = 2;\n",
+            "visual": "\nBefore\n\n```\nlet a = 1;\n\nlet b = 2;\n```\n",
+            "visual-twice": "\nBefore\n\n```\nlet a = 1;\n\nlet b = 2;\n```\n"
+        },
+        "tight-blocks": {
+            "markdown": "\nA paragraph\n\n- then a list\n\n# then a heading\n\nthen text\n",
+            "original": "\nA paragraph\n- then a list\n# then a heading\nthen text\n",
+            "visual": "\nA paragraph\n\n- then a list\n\n# then a heading\n\nthen text\n",
+            "visual-twice": "\nA paragraph\n\n- then a list\n\n# then a heading\n\nthen text\n"
+        }
+    }
+}
