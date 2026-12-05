@@ -12,8 +12,10 @@
 //   mediaPicker  per editor and Add Media button (label and toolbar or
 //                card), whether the picker opened and its title, the control
 //                that had focus once it opened and whether that is the
-//                picker's first control, and whether Escape, then Close,
-//                closed it and gave focus back to the button
+//                picker's selected tab, and whether Escape, then Close,
+//                closed it and gave focus back to the button; under
+//                <editor>-library, the same for the first button when the
+//                picker opens again after Media Library was chosen
 //   confirm      per screen, the question its data-confirm form asked, and
 //                whether declining it kept the screen
 //   heartbeat    the Admin's scheduled-post heartbeat: its first request's
@@ -110,6 +112,18 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
       await copy('media-edit.php', page.locator('[data-copy-target="media_url"]'), page.locator('#media_url'));
     });
 
+    // Runs in the page: the control that has focus in the open media picker,
+    // and whether it is the picker's selected tab.
+    const focusInPicker = () => {
+      const panel = document.querySelector('.media-picker:not([hidden]) .media-picker-panel');
+      const active = document.activeElement;
+      const name = (node) => !node || node === document.body ? 'the page' : (node.getAttribute('aria-label') || node.textContent || node.tagName).trim().replace(/\s+/g, ' ');
+      return {
+        focused: (panel && panel.contains(active) ? 'in the picker: ' : 'outside the picker: ') + name(active),
+        selected: Boolean(panel && panel.contains(active) && active.matches('[role="tab"][data-media-tab][aria-selected="true"]')),
+      };
+    };
+
     // In the editors: the address Copy button, and each Add Media button opens
     // the editor's media picker. A button in a closed sidebar card is clicked
     // after opening the card, and the Markdown toolbar's in Markdown mode, as
@@ -148,7 +162,7 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
             opened,
             title: opened ? (await page.locator('.media-picker:not([hidden]) #media-picker-title').textContent()).trim() : '',
             focused: '',
-            first: false,
+            selected: false,
             escape: false,
             focus: false,
             close: false,
@@ -156,18 +170,8 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
           };
           result.mediaPicker[screen].push(entry);
           if (opened) {
-            // Focus is on the picker's first control: the first element of
-            // its panel that Tab reaches.
-            const focused = await page.evaluate(() => {
-              const panel = document.querySelector('.media-picker:not([hidden]) .media-picker-panel');
-              const active = document.activeElement;
-              const first = panel ? Array.from(panel.querySelectorAll('a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'))
-                .find((node) => !node.hidden && node.offsetParent !== null) : null;
-              const name = (node) => !node || node === document.body ? 'the page' : (node.getAttribute('aria-label') || node.textContent || node.tagName).trim().replace(/\s+/g, ' ');
-              return {name: (panel && panel.contains(active) ? 'in the picker: ' : 'outside the picker: ') + name(active), first: Boolean(first) && active === first};
-            });
-            entry.focused = focused.name;
-            entry.first = focused.first;
+            // Focus is on the picker's selected tab.
+            Object.assign(entry, await page.evaluate(focusInPicker));
             // Escape closes the picker and gives focus back to the button.
             await page.keyboard.press('Escape');
             entry.escape = await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000}).then(() => true, () => false);
@@ -183,6 +187,22 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
             entry.close = await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000}).then(() => true, () => false);
             entry.closeFocus = entry.close && await button.evaluate((element) => document.activeElement === element);
           }
+        }
+        // The picker keeps the tab chosen last: opened again after Media
+        // Library was chosen, focus is on Media Library.
+        const button = page.locator('[data-open-media-picker]').first();
+        await reveal(button);
+        await button.click();
+        await page.locator('.media-picker:not([hidden]) [data-media-tab="library"]').click();
+        await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
+        await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000});
+        await button.click();
+        const opened = await page.locator('.media-picker:not([hidden])').waitFor({timeout: 3000}).then(() => true, () => false);
+        result.mediaPicker[screen + '-library'] = Object.assign({button: (await button.textContent()).trim(), opened}, opened ? await page.evaluate(focusInPicker) : {});
+        if (opened) {
+          await page.keyboard.press('Escape');
+          await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 3000});
+          result.mediaPicker[screen + '-library'].focus = await button.evaluate((element) => document.activeElement === element);
         }
       });
     }
