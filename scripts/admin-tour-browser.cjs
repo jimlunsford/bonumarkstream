@@ -731,6 +731,7 @@ function forcedTargets() {
             await record('import-preview-wordpress');
           });
         }
+        await screen('link-recovery', '/admin/link-recovery.php');
         await screen('upgrade', '/admin/upgrade.php');
         // The upgrade review of a newer package, and a refused older one.
         const upload = async (file) => {

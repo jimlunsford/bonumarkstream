@@ -645,6 +645,8 @@
     if (value === '' || value.indexOf('\0') !== -1 || /[\r\n]/.test(value)) { return '#'; }
     if (value.charAt(0) === '#') { return /^#[A-Za-z0-9_\-:.]+$/.test(value) ? value : '#'; }
     if (value.slice(0, 2) === '//') { return '#'; }
+    // A phone number, before parse_url() can read tel:911 as a host and a port.
+    if (/^tel:/i.test(value)) { return value; }
     const bytes = mdUtf8(value);
     const parts = mdParseUrl(bytes);
     if (parts && parts.scheme) {
@@ -993,6 +995,35 @@
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');
   }
 
+  // The address the Link button stores: as the owner typed it, with
+  // whitespace and parentheses percent-encoded, so the Markdown link stays
+  // one link. Never # unless # was typed. '' when nothing was typed.
+  function linkButtonTarget(typed) {
+    return String(typed === null || typeof typed === 'undefined' ? '' : typed).trim().replace(/[\s()]/g, function (character) {
+      return character === '(' ? '%28' : (character === ')' ? '%29' : encodeURIComponent(character));
+    });
+  }
+
+  // The Link button in the Visual pane: the selection becomes a link, or,
+  // with nothing selected, the address is put in as a link to itself. Each
+  // link made points where the public page will point (mdCleanUrl(), which
+  // may be #), and carries the Markdown it stands for in data-md, so the
+  // address is stored as typed (mdTarget()).
+  function createLinkAtSelection(visual, target) {
+    const marker = 'https://bonumark.invalid/link-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount || selection.isCollapsed || !selectionInside(visual)) {
+      insertHtmlAtSelection('<a' + mdAttr('href', marker) + '>' + escapeHtml(target) + '</a>', visual);
+    } else {
+      document.execCommand('createLink', false, marker);
+    }
+    const href = mdCleanUrl(target);
+    visual.querySelectorAll('a[href="' + marker + '"]').forEach(function (link) {
+      link.setAttribute('href', href);
+      link.setAttribute('data-md', '[' + mdTrim(mdInlineChildren(link, true)) + '](' + target + ')');
+    });
+  }
+
   function mdTitle(node, written) {
     if (!node.hasAttribute('title')) { return ''; }
     const title = node.getAttribute('title').replace(/"/g, '');
@@ -1008,8 +1039,9 @@
   // The text of a node, with a space between the text of two blocks, list
   // items, table cells, or lines where nothing else separates them, as
   // bms_html_block_spaces() gives it on the server: "<li>a</li><li>b</li>"
-  // reads "a b", not "ab".
-  function mdSpacedText(node) {
+  // reads "a b", not "ab". With withoutLabels, the label the Visual pane
+  // puts on imported HTML is left out.
+  function mdSpacedText(node, withoutLabels) {
     let text = '';
     let apart = false;
     (function walk(parent) {
@@ -1023,6 +1055,7 @@
           return;
         }
         if (child.nodeType !== Node.ELEMENT_NODE) { return; }
+        if (withoutLabels && child.classList.contains('editor-protected-label')) { return; }
         const block = MD_TEXT_BLOCK_TAGS.test(child.tagName);
         apart = apart || block;
         walk(child);
@@ -1731,22 +1764,59 @@
     scheduleComposerViewportFill(root);
   }
 
+  // The text of Markdown as the Visual pane shows it: rendered as the pane
+  // renders it, read as mdSpacedText() reads the pane, without the label of
+  // imported HTML. The last answer is kept, for the same Markdown.
+  const mdShownTextCache = { markdown: null, text: '' };
+
+  function mdShownText(markdown) {
+    if (mdShownTextCache.markdown !== markdown) {
+      const template = document.createElement('template');
+      template.innerHTML = mdRenderLevel(mdBuildDocument(markdown), false);
+      mdShownTextCache.markdown = markdown;
+      mdShownTextCache.text = mdSpacedText(template.content, true);
+    }
+    return mdShownTextCache.text;
+  }
+
+  // Markdown longer than this is counted once typing pauses, so rendering
+  // it does not slow typing down.
+  const MD_COUNT_NOW_LIMIT = 20000;
+  const MD_COUNT_DELAY = 250;
+  const editorMetricTimers = new WeakMap();
+
+  // The word count reads the words the Visual pane shows, in every mode, so
+  // Markdown mode counts what Visual counts: "- a" is one word, and the
+  // label on imported HTML is no word. The character count reads the same
+  // text, each run of spaces and line breaks as one character: the words
+  // and one space between each two.
   function updateEditorMetrics(root) {
     const textarea = root.querySelector('#body_markdown');
     const visual = root.querySelector('#visual-editor');
     const wordsNode = root.querySelector('[data-editor-word-count]');
     const charsNode = root.querySelector('[data-editor-character-count]');
     if (!wordsNode || !charsNode) { return; }
-    let text = '';
+    window.clearTimeout(editorMetricTimers.get(root));
+    editorMetricTimers.delete(root);
+    let shown = '';
     const current = root.getAttribute('data-current-mode') || 'visual';
     if (current === 'visual' && visual) {
-      text = mdSpacedText(visual);
+      shown = mdSpacedText(visual, true);
     } else if (textarea) {
-      text = textarea.value || '';
+      const text = textarea.value || '';
+      if (text.length > MD_COUNT_NOW_LIMIT && mdShownTextCache.markdown !== text) {
+        editorMetricTimers.set(root, window.setTimeout(function () {
+          editorMetricTimers.delete(root);
+          mdShownText(textarea.value || '');
+          updateEditorMetrics(root);
+        }, MD_COUNT_DELAY));
+        return;
+      }
+      shown = mdShownText(text);
     }
-    const trimmed = text.trim();
+    const trimmed = shown.trim();
     const words = trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
-    const chars = text.replace(/\s+$/g, '').length;
+    const chars = trimmed.replace(/\s+/g, ' ').length;
     wordsNode.textContent = words + (words === 1 ? ' word' : ' words');
     charsNode.textContent = chars + (chars === 1 ? ' character' : ' characters');
   }
@@ -1919,6 +1989,86 @@
     }
   }
 
+  // The blocks the Visual pane splits to take pasted blocks: the paragraph
+  // or heading the caret is in.
+  const PASTE_SPLIT_TAGS = /^(p|h[1-6])$/i;
+
+  // Pasted HTML, at the selection in the Visual pane. A lone paragraph goes
+  // in at the caret, as text of the paragraph it is pasted into. Other
+  // blocks (a list, a code block, a table, a quote, several paragraphs)
+  // never go inside a paragraph or heading: it is split at the caret, and
+  // the pasted blocks go between its halves. A half with no text is not
+  // kept, so pasting at the start or end of a paragraph adds no empty one.
+  function insertPastedHtml(html, container) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const nodes = Array.from(template.content.childNodes).filter(function (node) {
+      return !(node.nodeType === Node.TEXT_NODE && (node.nodeValue || '').trim() === '');
+    });
+    if (nodes.length === 1 && nodes[0].nodeType === Node.ELEMENT_NODE && nodes[0].tagName.toLowerCase() === 'p') {
+      insertHtmlAtSelection(nodes[0].innerHTML, container);
+      return;
+    }
+    const selection = window.getSelection();
+    if (!nodes.some(mdIsBlockNode) || !selection || !selection.rangeCount || !selectionInside(container)) {
+      insertHtmlAtSelection(html, container);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    let block = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentNode;
+    while (block && block !== container && !(block.nodeType === Node.ELEMENT_NODE && PASTE_SPLIT_TAGS.test(block.tagName))) {
+      block = block.parentNode;
+    }
+    if (!block || block === container) {
+      insertHtmlAtSelection(html, container);
+      return;
+    }
+    range.deleteContents();
+    const textOf = function (from, to) {
+      const part = document.createRange();
+      part.setStart(from[0], from[1]);
+      part.setEnd(to[0], to[1]);
+      const holder = document.createElement('div');
+      holder.appendChild(part.cloneContents());
+      return !mdNodeIsEmpty(holder);
+    };
+    const caretPoint = [range.startContainer, range.startOffset];
+    const hasHead = textOf([block, 0], caretPoint);
+    const hasTail = textOf(caretPoint, [block, block.childNodes.length]);
+    let caretIn = null;
+    if (hasHead && hasTail) {
+      const tail = document.createRange();
+      tail.setStart(caretPoint[0], caretPoint[1]);
+      tail.setEnd(block, block.childNodes.length);
+      const second = document.createElement(block.tagName.toLowerCase());
+      second.appendChild(tail.extractContents());
+      block.after.apply(block, nodes.concat([second]));
+      caretIn = second;
+    } else if (hasTail) {
+      block.before.apply(block, nodes);
+      caretIn = block;
+    } else if (hasHead) {
+      block.after.apply(block, nodes);
+    } else {
+      block.replaceWith.apply(block, nodes);
+    }
+    const caret = document.createRange();
+    if (caretIn) {
+      caret.selectNodeContents(caretIn);
+      caret.collapse(true);
+    } else {
+      const last = nodes[nodes.length - 1];
+      if (last.nodeType === Node.ELEMENT_NODE && !/^(hr|img|audio|video)$/i.test(last.tagName)) {
+        caret.selectNodeContents(last);
+        caret.collapse(false);
+      } else {
+        caret.setStartAfter(last);
+        caret.collapse(true);
+      }
+    }
+    selection.removeAllRanges();
+    selection.addRange(caret);
+  }
 
   function insertTextIntoTextarea(textarea, text) {
     const start = textarea.selectionStart || textarea.value.length;
@@ -1991,9 +2141,9 @@
     if (command === 'link') {
       const range = selectedRange(textarea);
       const selected = textarea.value.slice(range.start, range.end) || 'link text';
-      const url = window.prompt('Enter the link URL');
-      if (url) {
-        replaceTextareaSelection(textarea, '[' + selected + '](' + mdCleanUrl(url) + ')', selected.length + 3);
+      const target = linkButtonTarget(window.prompt('Enter the link URL'));
+      if (target) {
+        replaceTextareaSelection(textarea, '[' + selected + '](' + target + ')', selected.length + 3);
       }
       return;
     }
@@ -2588,9 +2738,9 @@
     visual.focus();
 
     if (command === 'createLink') {
-      const url = window.prompt('Enter the link URL');
-      if (url) {
-        document.execCommand(command, false, mdCleanUrl(url));
+      const target = linkButtonTarget(window.prompt('Enter the link URL'));
+      if (target) {
+        createLinkAtSelection(visual, target);
         visual.dispatchEvent(new Event('input', { bubbles: true }));
       }
       return;
@@ -2899,7 +3049,7 @@
       }
       if (!cleanHtml) { return; }
       event.preventDefault();
-      insertHtmlAtSelection(cleanHtml, visual);
+      insertPastedHtml(cleanHtml, visual);
       visual.dispatchEvent(new Event('input', { bubbles: true }));
       updateEditorMetrics(root);
       scheduleComposerViewportFill(root);

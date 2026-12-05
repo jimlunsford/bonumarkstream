@@ -1,0 +1,462 @@
+<?php
+/**
+ * Link recovery test (Work 59D, M16).
+ *
+ * v0.8.7 wrote mailto:, relative and image addresses as # whenever a post was
+ * saved from the full Admin editor. Admin → System → Link Recovery lists the
+ * links and images that point at #, with the address an earlier revision had
+ * in their place, and puts one back only when the owner asks.
+ *
+ * In a disposable install, with posts whose current Markdown is what
+ * v0.8.7's own editor saved (its conversion, run in Chrome, gave the bodies
+ * below) and whose revisions hold the originals, in the format v0.8.7 wrote
+ * them:
+ *
+ * - the screen lists each # link with its original and the revision it came
+ *   from: a link whose text changed spacing or emphasis, two links with the
+ *   same text, a revision older than one that already had #, a scheduled
+ *   post's revision recorded without a post id, a revision kept as a file,
+ *   and a Page; it lists a link no revision explains as Original unknown,
+ *   and a link that could be either of two earlier links as unsure, without
+ *   Restore; # inside code, and Trash, are not listed;
+ * - Restore of one link, and of every link of a post, writes back exactly
+ *   those addresses, keeps the version before as a revision, and changes no
+ *   other byte of the post or any other field;
+ * - a request without a valid token, a form for a post that changed after
+ *   the page loaded, a request for an unsure link, and one for a Page change
+ *   nothing;
+ * - a site without # links says so;
+ * - with about 15,000 posts that each have a # link and a revision, at
+ *   memory_limit=128M, the first, second and last pages answer 200 and stay
+ *   well below the limit.
+ *
+ * BMS_LINK_RECOVERY_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit.
+ * BMS_LINK_RECOVERY_LARGE_POSTS sets the size of the large archive (15,000 by
+ * default). Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
+ * BMS_DB_DANGER_RESET=1.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_LINK_RECOVERY_TEST_SOURCE') ?: dirname(__DIR__);
+$largeCount = max(2000, (int)(getenv('BMS_LINK_RECOVERY_LARGE_POSTS') ?: 15000));
+const LINK_RECOVERY_MEMORY_CEILING = 48 * 1024 * 1024;
+
+/**
+ * The items: current Markdown as v0.8.7 saved it, and what its revisions
+ * held. 'revisions' are oldest first; null post_id records a revision without
+ * a post id, as a scheduled post's save does; 'file' keeps the revision as a
+ * file under content/revisions/ instead of in the database.
+ */
+function link_recovery_fixture(): array
+{
+    return [
+        'v087-post' => [
+            'title' => 'Mail and archive', 'status' => 'published', 'type' => 'stream',
+            // v0.8.7 kept the titled mailto: link as text, wrote the other
+            // addresses as #, split the list item at its link, and the owner
+            // later changed "Write to" to "Please write to".
+            'body' => "\nPlease write to [me](mailto:me@example.test \"Mail me\") or read [the archive](#). See [home](https://example.test/) too.\n\n![Image](#)\n\n- a\n\n[**Contact**](#)\n\nitem\n- [tel](#)\n",
+            'revisions' => [
+                ['body' => "\nWrite to [me](mailto:me@example.test \"Mail me\") or read [the archive](archive/2024/). See [home](https://example.test/) too.\n\n![](media/pic.png)\n\n- a [__Contact__](contact.html) item\n- [tel](tel:+15550100)\n", 'status' => 'published'],
+            ],
+            'expect' => [['the archive', 'found', 'archive/2024/'], ['Image', 'found', 'media/pic.png'], ['**Contact**', 'found', 'contact.html'], ['tel', 'found', 'tel:+15550100']],
+        ],
+        'twice-here' => [
+            'title' => 'Twice here', 'status' => 'draft', 'type' => 'stream',
+            'body' => "\nSay [here](#) and then say [here](#) again.\n",
+            'revisions' => [
+                ['body' => "\nSay [here](mailto:first@example.test) and then\nsay [here](notes/second.html) again.\n", 'status' => 'draft'],
+                // A later save of the damaged text: this revision has # too.
+                ['body' => "\nSay [here](#) and then say [here](#) again.\n", 'status' => 'draft'],
+            ],
+            'expect' => [['here', 'found', 'mailto:first@example.test'], ['here', 'found', 'notes/second.html']],
+        ],
+        'two-x' => [
+            'title' => 'Two x', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nOne [x](#) or [x](#).\n",
+            'revisions' => [['body' => "\nOne [x](mailto:a@example.test) or [x](mailto:b@example.test).\n", 'status' => 'published']],
+            'expect' => [['x', 'found', 'mailto:a@example.test'], ['x', 'found', 'mailto:b@example.test']],
+        ],
+        'ambiguous' => [
+            'title' => 'Ambiguous', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nOnly [x](#) now.\n",
+            'revisions' => [['body' => "\nEither [x](mailto:a@example.test) or [x](mailto:b@example.test).\n", 'status' => 'published']],
+            'expect' => [['x', 'unsure', 'mailto:a@example.test mailto:b@example.test']],
+        ],
+        'code-and-real' => [
+            'title' => 'Code and real', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nCode `[c](mailto:c@example.test)` stays and [real](#) goes.\n",
+            'revisions' => [['body' => "\nCode `[c](mailto:c@example.test)` stays and [real](mailto:r@example.test) goes.\n", 'status' => 'published']],
+            'expect' => [['real', 'found', 'mailto:r@example.test']],
+        ],
+        'linked-logo' => [
+            'title' => 'Linked logo', 'status' => 'published', 'type' => 'stream',
+            // v0.8.7 broke a linked image into this; no revision has it.
+            'body' => "\nLinked [!\\[Logo\\](#)](#) image.\n",
+            'revisions' => [['body' => "\nLinked [![Logo](media/logo.png)](about/) image.\n", 'status' => 'published']],
+            'expect' => [['!\\[Logo\\', 'unknown', '']],
+        ],
+        'no-revisions' => [
+            'title' => 'No revisions', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nCreated with [a link](#) from the Link button.\n",
+            // A revision of an earlier post with this slug, recorded before
+            // this one was created, is not this post's.
+            'revisions' => [['body' => "\nCreated with [a link](mailto:old@example.test) long ago.\n", 'status' => 'published', 'post_id' => null, 'created_at' => '2024-01-01 00:00:00']],
+            'expect' => [['a link', 'unknown', '']],
+        ],
+        'scheduled-post' => [
+            'title' => 'Scheduled post', 'status' => 'scheduled', 'type' => 'stream',
+            'body' => "\nLater [mail](#).\n",
+            'revisions' => [['body' => "\nLater [mail](mailto:later@example.test).\n", 'status' => 'draft', 'post_id' => null]],
+            'expect' => [['mail', 'found', 'mailto:later@example.test']],
+        ],
+        'file-revision' => [
+            'title' => 'File revision', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nOld [page](#).\n",
+            'revisions' => [['body' => "\nOld [page](old/page.html).\n", 'status' => 'published', 'file' => true]],
+            'expect' => [['page', 'found', 'old/page.html']],
+        ],
+        'contact-page' => [
+            'title' => 'Contact page', 'status' => 'published', 'type' => 'page',
+            'body' => "\n[Email](#) us.\n",
+            'revisions' => [['body' => "\n[Email](mailto:page@example.test) us.\n", 'status' => 'published']],
+            'expect' => [['Email', 'found', 'mailto:page@example.test']],
+        ],
+        'about-page' => [
+            'title' => 'About page', 'status' => 'published', 'type' => 'page',
+            'body' => "\nBack [Home](#).\n",
+            'revisions' => [],
+            'expect' => [['Home', 'unknown', '']],
+        ],
+        'code-only' => [
+            'title' => 'Code only', 'status' => 'published', 'type' => 'stream',
+            'body' => "\nWrite `[c](#)` like this:\n\n```\n[d](#)\n```\n",
+            'revisions' => [],
+            'expect' => [],
+        ],
+        'in-trash' => [
+            'title' => 'In Trash', 'status' => 'trash', 'type' => 'stream',
+            'body' => "\nTrashed [t](#).\n",
+            'revisions' => [],
+            'expect' => [],
+        ],
+    ];
+}
+
+/** Seed the fixture's posts, Pages and revisions; returns slug => post id. */
+function link_recovery_seed(string $site): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $post = $pdo->prepare('INSERT INTO `' . $prefix . 'posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?, \'\', ?, ?, \'database\', \'database\', ?, ?, ?, NULL, \'2025-01-02\', ?, ?, \'2025-01-02 00:00:00\', \'2025-01-02 00:00:00\', ?)');
+        // The columns and values v0.8.7's bms_record_revision_from_page() wrote.
+        $revision = $pdo->prepare('INSERT INTO `' . $prefix . 'revisions` (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'database\', ?, ?, ?)');
+        $ids = [];
+        $minute = 0;
+        foreach ($arguments['items'] as $slug => $item) {
+            $page = $item['type'] === 'page';
+            $front = ['stream_created_at' => '2025-01-02 00:00:00'] + ($item['status'] === 'scheduled' ? ['scheduled_at' => '2031-01-01 00:00:00'] : []);
+            $folder = $page ? ($item['status'] === 'published' ? 'pages/published' : 'pages/drafts') : ($item['status'] === 'published' ? 'published' : ($item['status'] === 'scheduled' ? 'scheduled' : ($item['status'] === 'trash' ? 'trash' : 'drafts')));
+            $post->execute([$owner, $item['title'], $slug, $item['status'], $item['type'], $item['body'], json_encode($front, JSON_UNESCAPED_SLASHES), $page ? 'Page' : 'Stream', $page ? 'page' : 'stream',
+                'content/' . $folder . '/' . $slug . '.md', $item['status'] === 'scheduled' ? '2031-01-01 00:00:00' : null, hash('sha256', $item['body']), $item['status'] === 'published' ? '2025-01-02 00:00:00' : null]);
+            $id = (int)$pdo->lastInsertId();
+            $ids[$slug] = $id;
+            foreach ($item['revisions'] as $earlier) {
+                $minute++;
+                $created = $earlier['created_at'] ?? gmdate('Y-m-d H:i:s', strtotime('2025-06-01 00:00:00 UTC') + $minute * 60);
+                $path = 'content/revisions/' . $slug . '/' . gmdate('Ymd-His', strtotime($created . ' UTC')) . '-' . $earlier['status'] . '.md';
+                $body = $earlier['body'];
+                if (!empty($earlier['file'])) {
+                    // A revision kept as a file, with the database holding no text.
+                    @mkdir(bms_root_path('content/revisions/' . $slug), 0700, true);
+                    file_put_contents(bms_root_path($path), "---\ntitle: \"" . $item['title'] . "\"\nslug: \"" . $slug . "\"\nstatus: \"published\"\n---\n" . $body);
+                    $body = null;
+                }
+                $revision->execute([array_key_exists('post_id', $earlier) ? $earlier['post_id'] : $id, $slug, $item['title'], $earlier['status'], $slug . '.md', $path, $body, json_encode($front, JSON_UNESCAPED_SLASHES), hash('sha256', (string)$earlier['body']), $owner, $created]);
+            }
+        }
+        // As on a real site, where migration 0031 or the publish itself
+        // marked them: published Stream Posts that never reached followers
+        // are withheld from federation, so a save sends nothing.
+        $pdo->exec('UPDATE `' . $prefix . "posts` SET federation_withheld = 1 WHERE post_type = 'stream' AND status = 'published'");
+        if (function_exists('bms_stream_sort_keys_fill')) {
+            bms_stream_sort_keys_fill($pdo, '`' . $prefix . 'posts`');
+        }
+        bts_out($ids);
+        PHP, ['items' => link_recovery_fixture()]);
+}
+
+/** A posts row, and the revisions of the post, as the database holds them. */
+function link_recovery_state(string $site, int $id): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $row = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE id = ?');
+        $row->execute([(int)$arguments['id']]);
+        $revisions = $pdo->prepare('SELECT id, post_id, status, content_body FROM `' . $prefix . 'revisions` WHERE post_id = ? ORDER BY id ASC');
+        $revisions->execute([(int)$arguments['id']]);
+        bts_out(['row' => $row->fetch(PDO::FETCH_ASSOC), 'revisions' => $revisions->fetchAll(PDO::FETCH_ASSOC), 'all_revisions' => (int)$pdo->query('SELECT COUNT(*) FROM `' . $prefix . 'revisions`')->fetchColumn()]);
+        PHP, ['id' => $id]);
+}
+
+/**
+ * What the screen shows: for each section, title => list of
+ * [link text, state, addresses] rows, and the restore forms' button labels.
+ */
+function link_recovery_read_screen(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    $xpath = new DOMXPath($document);
+    $text = static fn(?DOMNode $node): string => $node === null ? '' : trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
+    $screen = ['found' => [], 'unknown' => [], 'forms' => []];
+    foreach ($xpath->query('//section[@id="links-with-original"]//article[contains(@class, "import-preview-item")]') as $item) {
+        $title = $text($xpath->query('.//h3', $item)->item(0));
+        $rows = [];
+        foreach ($xpath->query('.//article[contains(@class, "settings-history-record")]', $item) as $row) {
+            $cells = $xpath->query('./div[contains(@class, "settings-record-cell")]', $row);
+            $codes = [];
+            foreach ($xpath->query('.//code', $cells->item(1)) as $code) {
+                $codes[] = $code->textContent;
+            }
+            $rows[] = [$text($xpath->query('.//strong', $cells->item(0))->item(0)), strtolower($text($xpath->query('.//span[contains(@class, "static-pill")]', $cells->item(3))->item(0))), implode(' ', $codes),
+                $xpath->query('.//form', $cells->item(4))->length > 0];
+        }
+        $screen['found'][$title] = $rows;
+        foreach ($xpath->query('.//form//button', $item) as $button) {
+            $screen['forms'][$title][] = $text($button);
+        }
+    }
+    foreach ($xpath->query('//section[@id="links-original-unknown"]//article[contains(@class, "import-preview-item")]') as $item) {
+        $rows = [];
+        foreach ($xpath->query('.//li/span[contains(@class, "import-problem-name")]', $item) as $name) {
+            $rows[] = $name->textContent;
+        }
+        $screen['unknown'][$text($xpath->query('.//h3', $item)->item(0))] = $rows;
+    }
+    return $screen;
+}
+
+/** The fields of the restore form whose button reads $label (screen-reader text included). */
+function link_recovery_form(string $html, string $label): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    $xpath = new DOMXPath($document);
+    foreach ($xpath->query('//form[.//button]') as $form) {
+        $button = trim(preg_replace('/\s+/u', ' ', $xpath->query('.//button', $form)->item(0)->textContent) ?? '');
+        if ($button !== $label) {
+            continue;
+        }
+        $fields = [];
+        foreach ($xpath->query('.//input[@type="hidden"]', $form) as $input) {
+            $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+        }
+        return $fields;
+    }
+    throw new RuntimeException('No restore form has the button ' . $label . '.');
+}
+
+/** The posts row without the columns a body save rewrites. */
+function link_recovery_other_columns(array $row): array
+{
+    unset($row['content_body'], $row['content_hash'], $row['updated_at']);
+    return $row;
+}
+
+/** $body with the # at $marker's address replaced by $address: the only change a restore may make. */
+function link_recovery_expected(string $body, string $marker, string $address): string
+{
+    $at = strpos($body, $marker);
+    if ($at === false) {
+        throw new RuntimeException('The fixture has no ' . $marker . '.');
+    }
+    $hash = $at + strlen($marker) - 2;
+    return substr($body, 0, $hash) . $address . substr($body, $hash + 1);
+}
+
+bts_section('Link recovery screen', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $ids = link_recovery_seed($site);
+    $items = link_recovery_fixture();
+    $owner = bts_login($site);
+    $response = bts_request($site, '/admin/link-recovery.php', $owner);
+    bts_check($response['status'] === 200, 'Admin → System → Link Recovery answers 200 (HTTP ' . $response['status'] . ')');
+    $screen = link_recovery_read_screen($response['body']);
+
+    foreach ($items as $slug => $item) {
+        $found = array_values(array_filter($item['expect'], static fn(array $link): bool => $link[1] !== 'unknown'));
+        $unknown = array_values(array_filter($item['expect'], static fn(array $link): bool => $link[1] === 'unknown'));
+        $rows = array_map(static fn(array $row): array => array_slice($row, 0, 3), $screen['found'][$item['title']] ?? []);
+        bts_check($rows === $found, $item['title'] . ': links with an original are ' . json_encode($found, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' (' . json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+        $names = $screen['unknown'][$item['title']] ?? [];
+        bts_check($names === array_column($unknown, 0), $item['title'] . ': links with no original found are ' . json_encode(array_column($unknown, 0), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' (' . json_encode($names, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+    }
+    bts_check(!str_contains($response['body'], 'Code only') && !str_contains($response['body'], 'In Trash'), '# inside code, and a post in Trash, are not listed');
+    preg_match('/Posts and Pages with # links<\/dt><dd>(\d+)<\/dd>/', $response['body'], $itemTotal);
+    preg_match('/Links pointing at #<\/dt><dd>(\d+)<\/dd>/', $response['body'], $linkTotal);
+    bts_check((int)($itemTotal[1] ?? 0) === 11 && (int)($linkTotal[1] ?? 0) === 16, 'The summary counts 11 posts and Pages and the 16 links in them that point at # (' . ($itemTotal[1] ?? '?') . ', ' . ($linkTotal[1] ?? '?') . ')');
+    $restoreRows = [];
+    foreach ($screen['found'] as $title => $rows) {
+        foreach ($rows as $row) {
+            if ($row[3]) {
+                $restoreRows[] = $title . ': ' . $row[0];
+            }
+        }
+    }
+    bts_check(count($restoreRows) === 11 && !array_filter($restoreRows, static fn(string $row): bool => str_starts_with($row, 'Ambiguous') || str_starts_with($row, 'Contact page')),
+        'Restore is offered for each found link of a Stream Post, and not for the unsure link or the Page (' . count($restoreRows) . ')');
+    bts_check(str_contains($response['body'], 'Pages keep no revisions'), 'The Page says why Restore is not offered for it');
+    bts_check(($screen['forms']['Mail and archive'] ?? [])[0] === 'Restore all 4 links in “Mail and archive”', 'A post with several found links offers Restore all (' . json_encode($screen['forms']['Mail and archive'] ?? []) . ')');
+    $tools = bts_request($site, '/admin/tools.php', $owner);
+    bts_check(str_contains($tools['body'], '/admin/link-recovery.php'), 'Admin → System lists Link Recovery');
+
+    // Restore one link.
+    $id = (int)$ids['v087-post'];
+    $before = link_recovery_state($site, $id);
+    $form = link_recovery_form($response['body'], 'Restore “the archive” in “Mail and archive”');
+    $result = bts_request($site, '/admin/link-recovery.php', $owner, $form);
+    bts_check($result['status'] === 302, 'Restore answers with a redirect (HTTP ' . $result['status'] . ')');
+    $after = link_recovery_state($site, $id);
+    $expected = link_recovery_expected($items['v087-post']['body'], '[the archive](#)', 'archive/2024/');
+    bts_check($after['row']['content_body'] === $expected, 'Restore writes back exactly that address and changes no other byte of the text');
+    bts_check(link_recovery_other_columns($after['row']) === link_recovery_other_columns($before['row']), 'Restore changes no other field of the post');
+    bts_check($after['row']['content_hash'] === hash('sha256', $expected . "\n" . (string)$before['row']['content_front_matter']), 'The post\'s content hash describes the restored text');
+    $newest = end($after['revisions']);
+    bts_check(count($after['revisions']) === count($before['revisions']) + 1 && $newest['content_body'] === $items['v087-post']['body'] && $newest['status'] === 'published',
+        'Restore keeps the version before it as a revision of the post');
+    $page = bts_request($site, '/admin/link-recovery.php', $owner);
+    bts_check(str_contains($page['body'], 'Restored 1 link in “Mail and archive”'), 'The screen says what was restored');
+    $screen = link_recovery_read_screen($page['body']);
+    bts_check(array_column($screen['found']['Mail and archive'] ?? [], 0) === ['Image', '**Contact**', 'tel'], 'The restored link is no longer listed');
+
+    // Restore every link of a post.
+    $form = link_recovery_form($page['body'], 'Restore all 3 links in “Mail and archive”');
+    bts_request($site, '/admin/link-recovery.php', $owner, $form);
+    $all = link_recovery_state($site, $id);
+    $expected = link_recovery_expected(link_recovery_expected(link_recovery_expected($expected, '![Image](#)', 'media/pic.png'), '[**Contact**](#)', 'contact.html'), '[tel](#)', 'tel:+15550100');
+    bts_check($all['row']['content_body'] === $expected, 'Restore all writes back each address and nothing else');
+    bts_check(count($all['revisions']) === count($after['revisions']) + 1 && end($all['revisions'])['content_body'] === $after['row']['content_body'], 'Restore all keeps one revision of the version before it');
+    bts_check(link_recovery_other_columns($all['row']) === link_recovery_other_columns($before['row']), 'Restore all changes no other field of the post');
+    $draft = (int)$ids['twice-here'];
+    $page = bts_request($site, '/admin/link-recovery.php', $owner);
+    bts_request($site, '/admin/link-recovery.php', $owner, link_recovery_form($page['body'], 'Restore all 2 links in “Twice here”'));
+    $twice = link_recovery_state($site, $draft);
+    bts_check($twice['row']['content_body'] === "\nSay [here](mailto:first@example.test) and then say [here](notes/second.html) again.\n" && $twice['row']['status'] === 'draft',
+        'Two links with the same text get their own addresses back, in a draft that stays a draft');
+    $public = bts_request($site, '/stream/v087-post/', $owner);
+    bts_check(str_contains($public['body'], 'href="archive/2024/"') && str_contains($public['body'], 'href="tel:+15550100"') && str_contains($public['body'], 'href="contact.html"'),
+        'The public page links the restored addresses, the phone number too');
+
+    // Requests that must change nothing.
+    $page = bts_request($site, '/admin/link-recovery.php', $owner);
+    $form = link_recovery_form($page['body'], 'Restore all 2 links in “Two x”');
+    $twoX = (int)$ids['two-x'];
+    $state = link_recovery_state($site, $twoX);
+    $forged = $form;
+    $forged['csrf_token'] = 'not-the-token';
+    $refused = bts_request($site, '/admin/link-recovery.php', $owner, $forged);
+    unset($forged['csrf_token']);
+    $missing = bts_request($site, '/admin/link-recovery.php', $owner, $forged);
+    bts_check($refused['status'] === 403 && $missing['status'] === 403, 'A request with a wrong or no token is refused (HTTP ' . $refused['status'] . ', ' . $missing['status'] . ')');
+    bts_check(link_recovery_state($site, $twoX) === $state, 'A refused request changes nothing');
+    bts_run($site, '$pdo->prepare(\'UPDATE `\' . $prefix . \'posts` SET content_body = ? WHERE id = ?\')->execute([$arguments[\'body\'], (int)$arguments[\'id\']]); bts_out(true);', ['body' => "\nOne [x](#) or [x](#). Edited.\n", 'id' => $twoX]);
+    $changed = link_recovery_state($site, $twoX);
+    bts_request($site, '/admin/link-recovery.php', $owner, $form);
+    $page = bts_request($site, '/admin/link-recovery.php', $owner);
+    bts_check(link_recovery_state($site, $twoX) === $changed && str_contains($page['body'], 'changed after this page loaded'), 'A form for a post that changed after the page loaded changes nothing, and says so');
+    $ambiguous = (int)$ids['ambiguous'];
+    $state = link_recovery_state($site, $ambiguous);
+    $hash = (string)bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/link-recovery.php"; $row = bms_link_recovery_row((int)$arguments["id"]); bts_out(bms_link_recovery_content_hash(bms_database_row_to_content_page($row)));', ['id' => $ambiguous]);
+    $fingerprint = hash('sha256', $ambiguous . "\n" . json_encode([0 => 'mailto:a@example.test'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    bts_request($site, '/admin/link-recovery.php', $owner, ['csrf_token' => bts_token($page['body']), 'post_id' => (string)$ambiguous, 'links' => '0', 'content_hash' => $hash, 'plan' => $fingerprint]);
+    bts_check(link_recovery_state($site, $ambiguous) === $state, 'A request to restore an unsure link changes nothing');
+    $pageId = (int)$ids['contact-page'];
+    $state = link_recovery_state($site, $pageId);
+    $hash = (string)bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/link-recovery.php"; $row = bms_link_recovery_row((int)$arguments["id"]); bts_out(bms_link_recovery_content_hash(bms_database_row_to_content_page($row)));', ['id' => $pageId]);
+    $fingerprint = hash('sha256', $pageId . "\n" . json_encode([0 => 'mailto:page@example.test'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    bts_request($site, '/admin/link-recovery.php', $owner, ['csrf_token' => bts_token($page['body']), 'post_id' => (string)$pageId, 'links' => '0', 'content_hash' => $hash, 'plan' => $fingerprint]);
+    bts_check(link_recovery_state($site, $pageId) === $state, 'A request to restore a Page\'s link changes nothing');
+    $guest = [];
+    $anonymous = bts_request($site, '/admin/link-recovery.php', $guest);
+    bts_check($anonymous['status'] === 302 && str_contains($anonymous['location'], 'login.php'), 'The screen asks a visitor to sign in');
+
+    $empty = bts_site_start(['source' => $source]);
+    $owner = bts_login($empty);
+    $response = bts_request($empty, '/admin/link-recovery.php', $owner);
+    bts_check($response['status'] === 200 && str_contains($response['body'], 'No links point at #.'), 'A site without # links says so');
+});
+
+bts_section('Link recovery with a large archive at memory_limit=128M', static function () use ($source, $largeCount): void {
+    $hook = sys_get_temp_dir() . '/bms-link-recovery-hook-' . bin2hex(random_bytes(4)) . '.php';
+    $log = $hook . '.log';
+    file_put_contents($hook, "<?php\nregister_shutdown_function(static function (): void {\n    file_put_contents(" . var_export($log, true) . ", json_encode(['id' => (string)(\$_SERVER['HTTP_X_BMS_MEASURE_ID'] ?? ''), 'script' => (string)(\$_SERVER['SCRIPT_FILENAME'] ?? ''), 'peak' => memory_get_peak_usage()]) . \"\\n\", FILE_APPEND | LOCK_EX);\n});\n");
+    try {
+        $site = bts_site_start(['source' => $source, 'php_ini' => ['memory_limit=128M', 'max_execution_time=120', 'auto_prepend_file=' . $hook]]);
+        bts_run($site, <<<'PHP'
+            $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+            $digits = '(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)';
+            $sequence = '(SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 10000 * f.d AS n FROM ' . $digits . ' a CROSS JOIN ' . $digits . ' b CROSS JOIN ' . $digits . ' c CROSS JOIN ' . $digits . ' e CROSS JOIN ' . $digits . ' f) seq';
+            $pdo->prepare('INSERT INTO `' . $prefix . 'posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) '
+                . "SELECT ?, CONCAT('Archived post ', seq.n), CONCAT('archived-post-', seq.n), 'published', 'stream', '', "
+                . "CONCAT('\nArchived post ', seq.n, ': write to [me](#) or read [the notes](#). ', REPEAT('A sentence that fills out an ordinary archived post. ', 20), '\n'), "
+                . "'{}', 'database', 'database', 'Stream', 'stream', CONCAT('content/published/archived-post-', seq.n, '.md'), NULL, '2020-01-01', NULL, SHA2(CONCAT('archived-post-', seq.n), 256), '2020-01-01 00:00:00', '2020-01-01 00:00:00', '2020-01-01 00:00:00' "
+                . 'FROM ' . $sequence . ' WHERE seq.n < ?')->execute([$owner, (int)$arguments['count']]);
+            $pdo->exec('INSERT INTO `' . $prefix . 'revisions` (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) '
+                . "SELECT id, slug, title, 'published', CONCAT(slug, '.md'), CONCAT('content/revisions/', slug, '/20250601-000000-published.md'), REPLACE(REPLACE(content_body, '[me](#)', '[me](mailto:me@example.test)'), '[the notes](#)', '[the notes](notes/)'), '{}', 'database', 'x', author_id, '2025-06-01 00:00:00' FROM `" . $prefix . 'posts`');
+            bts_out(true);
+            PHP, ['count' => $largeCount]);
+        $owner = bts_login($site);
+        $perPage = 20;
+        $last = (int)ceil($largeCount / $perPage);
+        $measure = static function (string $path) use ($site, $log, &$owner): array {
+            $id = bin2hex(random_bytes(8));
+            $started = microtime(true);
+            $response = bts_request($site, $path, $owner, null, ['headers' => ['X-Bms-Measure-Id: ' . $id], 'timeout' => 180]);
+            $seconds = microtime(true) - $started;
+            $peak = 0;
+            for ($attempt = 0; $attempt < 100 && $peak === 0; $attempt++) {
+                clearstatcache();
+                foreach (is_file($log) ? (file($log, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [] as $line) {
+                    $entry = json_decode($line, true);
+                    if (is_array($entry) && ($entry['id'] ?? '') === $id && str_ends_with((string)($entry['script'] ?? ''), 'link-recovery.php')) {
+                        $peak = max($peak, (int)($entry['peak'] ?? 0));
+                    }
+                }
+                if ($peak === 0) {
+                    usleep(50000);
+                }
+            }
+            return ['status' => $response['status'], 'peak' => $peak, 'seconds' => $seconds, 'body' => $response['body']];
+        };
+        $measure('/admin/link-recovery.php');
+        foreach (['first page' => '/admin/link-recovery.php', 'page 2' => '/admin/link-recovery.php?page=2', 'last page' => '/admin/link-recovery.php?page=' . $last] as $label => $path) {
+            $result = $measure($path);
+            $screen = link_recovery_read_screen($result['body']);
+            $rows = array_sum(array_map('count', $screen['found']));
+            bts_check($result['status'] === 200 && $result['peak'] > 0 && $result['peak'] < LINK_RECOVERY_MEMORY_CEILING,
+                'The ' . $label . ' answers 200 with ' . number_format($largeCount) . ' posts below ' . (LINK_RECOVERY_MEMORY_CEILING / 1048576) . ' MB (HTTP ' . $result['status'] . ', peak ' . number_format($result['peak'] / 1048576, 1) . ' MB, ' . number_format($result['seconds'], 2) . ' s)');
+            $expectedRows = $label === 'last page' ? 2 * ($largeCount - ($last - 1) * $perPage) : 2 * $perPage;
+            bts_check($rows === $expectedRows && str_contains($result['body'], 'Page ' . ($label === 'first page' ? 1 : ($label === 'page 2' ? 2 : $last)) . ' of ' . $last),
+                'The ' . $label . ' lists its ' . ($expectedRows / 2) . ' posts with both originals each (' . $rows . ' rows)');
+        }
+        bts_check(preg_match('/Posts and Pages with # links<\/dt><dd>(\d+)<\/dd>/', $result['body'], $count) === 1 && (int)$count[1] === $largeCount, 'The summary counts all ' . number_format($largeCount) . ' posts');
+    } finally {
+        @unlink($hook);
+        @unlink($log);
+    }
+});
+
+bts_finish('Link recovery test');

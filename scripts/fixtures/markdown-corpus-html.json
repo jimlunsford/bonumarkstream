@@ -1,5 +1,5 @@
 {
-    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
+    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C and Work 59D added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
     "renderer": "7afeee0",
     "cases": {
         "headings": {
@@ -129,6 +129,10 @@
         "inline-underscore-urls": {
             "public": "<p>Alpha paragraph.</p>\n<p>Read the <a href=\"https://example.com/setup<em>guide</em>v2\" title=\"Setup<em>title\">setup guide</a> or <a href=\"https://example.com/a</em>b<em>c/\">https://example.com/a</em>b_c/</a> today. End of underscores.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>Read the <a href=\"https://example.com/setup<em>guide</em>v2\" title=\"Setup<em>title\">setup guide</a> or <a href=\"https://example.com/a</em>b<em>c/\">https://example.com/a</em>b_c/</a> today. End of underscores.</p>\n<p>Omega paragraph.</p>"
+        },
+        "inline-tel": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Call <a href=\"#\">the office</a>, dial <a href=\"#\">emergency</a> or <a href=\"#\">the desk</a>, but <a href=\"#\">up a level</a> and <a href=\"#\">next door</a> stay unlinked. End of phone links.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Call <a href=\"#\">the office</a>, dial <a href=\"#\">emergency</a> or <a href=\"#\">the desk</a>, but <a href=\"#\">up a level</a> and <a href=\"#\">next door</a> stay unlinked. End of phone links.</p>\n<p>Omega paragraph.</p>"
         },
         "inline-unsafe": {
             "public": "<p>Alpha paragraph.</p>\n<p>Unsafe <a href=\"#\">script link</a>) stays safe, &lt;b&gt;tags&lt;/b&gt; show as text, 5 &lt; 6 &amp; 7 &gt; 3, café ünïcode ✓ 🙂. End of unsafe.</p>\n<p>Omega paragraph.</p>",

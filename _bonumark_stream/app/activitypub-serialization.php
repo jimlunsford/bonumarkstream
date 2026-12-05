@@ -179,7 +179,7 @@ function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null):
             $value = html_entity_decode((string)$match[3], ENT_QUOTES | ENT_HTML5, 'UTF-8');
             if ($value === ''
                 || str_starts_with($value, '#')
-                || preg_match('#^(?:https?|mailto|data):#i', $value) === 1
+                || preg_match('#^(?:https?|mailto|tel|data):#i', $value) === 1
                 || str_starts_with($value, '//')) {
                 return (string)$match[0];
             }

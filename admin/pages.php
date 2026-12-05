@@ -22,8 +22,19 @@ function bms_pages_admin_preview_text(array $item, int $limit = 150): string
     if ($source === '') {
         return '';
     }
-    $source = preg_replace('/[`*_>#\[\]()-]+/', ' ', $source) ?? $source;
-    $source = trim(preg_replace('/\s+/', ' ', strip_tags($source)) ?? $source);
+    // A description the save made from the Page's text is plain text and is
+    // shown as it is: cleaning it again would take out tag-like text a code
+    // span kept, such as "<div>".
+    if ($description === '' || $description !== bms_plain_excerpt((string)($item['body'] ?? ''), 160)) {
+        // Tags come out before the Markdown marks, which take out ">": a tag
+        // left without it would take the rest of the text with it. A "<"
+        // that begins no tag stays, and code spans keep their text as written.
+        $source = bms_text_keep_code_spans($source, static function (string $source): string {
+            $source = bms_html_strip_tags(bms_html_block_spaces($source));
+            return preg_replace('/[`*_>#\[\]()-]+/', ' ', $source) ?? $source;
+        });
+    }
+    $source = trim(preg_replace('/\s+/', ' ', $source) ?? $source);
     if (function_exists('mb_strlen') && function_exists('mb_substr')) {
         return bms_text_length($source) > $limit ? rtrim(bms_text_substr($source, 0, $limit - 1)) . '…' : $source;
     }

@@ -43,6 +43,7 @@ $groups = [
     ],
     'Maintain software' => [
         ['Upgrade', 'upgrade.php', 'Check a trusted release ZIP before explicitly authorizing software replacement.'],
+        ['Link Recovery', 'link-recovery.php', 'Find links an earlier editor wrote as # and put their earlier addresses back.'],
         ['Help', 'help.php', 'Product reference, maintenance and recovery guidance.'],
     ],
 ];

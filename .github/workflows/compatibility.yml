@@ -182,6 +182,20 @@ jobs:
           git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean_root"
           echo "BMS_CLEAN_ROOT=$clean_root" >> "$GITHUB_ENV"
 
+      - name: Prepare the source before Work 59D for the migration 0036 upgrade test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # main at ec0e796, whose database is complete through 0035. The
+          # 0036 upgrade test installs it and saves posts with its own code.
+          base_commit=ec0e79675df6f4073ed56b9dc97b54c8f0a3558e
+          base_root="$RUNNER_TEMP/bonumark-stream-ec0e796"
+          rm -rf "$base_root"
+          mkdir -p "$base_root"
+          git fetch --no-tags --depth=1 origin "$base_commit"
+          git archive "$base_commit" | tar -xf - -C "$base_root"
+          echo "BMS_GENERATED_TEXT_TEST_BASE=$base_root" >> "$GITHUB_ENV"
+
       - name: Lint PHP
         shell: bash
         run: |
@@ -1175,6 +1189,63 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/plain-text-blocks-runtime-test.php
 
+      - name: Run link recovery HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/link-recovery-runtime-test.php
+
+      - name: Run editor fidelity browser regression
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/editor-fidelity-runtime-test.php
+
+      - name: Run text for titles, descriptions, and feeds HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/seo-text-runtime-test.php
+
+      - name: Run remote reply text HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/activitypub-reply-lines-runtime-test.php
+
       - name: Run abandoned temporary files HTTP regression test
         if: always()
         env:
@@ -1328,6 +1399,20 @@ jobs:
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
           php scripts/pwa-colors-upgrade-test.php
+
+      - name: Run migration 0036 upgrade test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/generated-text-upgrade-test.php
 
       - name: Run imports in steps HTTP regression test
         if: always()
@@ -1645,6 +1730,7 @@ jobs:
           php scripts/stream-sort-key-runtime-test.php
           php scripts/import-previews-upgrade-test.php
           php scripts/pwa-colors-upgrade-test.php
+          php scripts/generated-text-upgrade-test.php
           php scripts/import-steps-runtime-test.php
           php scripts/export-steps-runtime-test.php
           php scripts/export-import-sites-runtime-test.php

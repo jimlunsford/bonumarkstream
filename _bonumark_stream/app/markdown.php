@@ -565,6 +565,13 @@ function bms_clean_url(string $url): string
         return '#';
     }
 
+    // A phone number opens the visitor's phone app. Checked before
+    // parse_url(), which reads a short number such as tel:911 as a host
+    // and a port.
+    if (preg_match('/^tel:/i', $url) === 1) {
+        return $url;
+    }
+
     $scheme = parse_url($url, PHP_URL_SCHEME);
     if (is_string($scheme) && $scheme !== '') {
         return in_array(strtolower($scheme), ['http', 'https', 'mailto'], true) ? $url : '#';

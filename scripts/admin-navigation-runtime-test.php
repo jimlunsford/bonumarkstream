@@ -241,7 +241,7 @@ try {
         'system-check.php' => ['System', 'location'], 'scheduled-tasks.php' => ['System', 'location'],
         'export.php' => ['System', 'location'], 'import.php' => ['System', 'location'],
         'import-markdown.php' => ['System', 'location'], 'upgrade.php' => ['System', 'location'],
-        'help.php' => ['System', 'location'],
+        'link-recovery.php' => ['System', 'location'], 'help.php' => ['System', 'location'],
     ];
     foreach ($settings as $route) {
         $routes[$route] = ['Settings', 'location'];
@@ -304,7 +304,7 @@ try {
     }
     bms_navigation_test_expect((bool)array_filter($contentLinks, static fn(array $link): bool => str_contains($link['href'], '?compose=1#stream-composer')), 'Frontend composer remains a secondary Content destination');
     bms_navigation_test_expect(!(bool)array_filter(bms_navigation_test_links($pages['content.php'], 'primary-button'), static fn(array $link): bool => str_contains($link['href'], '?compose=1')), 'Content does not promote the frontend composer to a primary Admin action');
-    foreach (['system-check.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'upgrade.php', 'help.php'] as $route) {
+    foreach (['system-check.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'upgrade.php', 'link-recovery.php', 'help.php'] as $route) {
         bms_navigation_test_expect(str_contains($pages['tools.php'], '/admin/' . $route), 'System landing preserves ' . $route);
     }
     bms_navigation_test_expect(str_contains($pages['help.php'], '/admin/welcome.php'), 'Help preserves discoverable onboarding access');

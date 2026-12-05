@@ -347,6 +347,47 @@ function bms_html_block_spaces(string $html, string $blocks = BMS_HTML_BLOCK_TAG
     return $result ?? $html;
 }
 
+/**
+ * $html without its tags and comments, as strip_tags() gives it, except
+ * that a "<" that begins no tag stays, with the text after it. strip_tags()
+ * reads "<3 this" in "I <3 this", or "<b then" with no ">" after it, as a
+ * tag that runs to the next ">" or to the end. Here a tag is "<" and a
+ * letter, or "</" and a letter, up to the next ">" outside quotes; a
+ * comment runs from "<!--" to "-->", and "<!" or "<?" to the next ">".
+ */
+function bms_html_strip_tags(string $html): string
+{
+    if (!str_contains($html, '<')) {
+        return $html;
+    }
+    $text = preg_replace('#<!--.*?-->|<[!?][^<>]*>|</?[A-Za-z](?:[^<>"\']|"[^"]*"|\'[^\']*\')*>#s', '', $html);
+    return $text ?? strip_tags($html);
+}
+
+/**
+ * $text with $clean applied to all but its code spans, whose text is then
+ * put back as written, without the backticks: tags, entities, and Markdown
+ * marks in a code span stay, as the public page shows them, so
+ * "Use `<div>` here" keeps "<div>". A code span runs from a backtick to the
+ * next, as bms_inline_markdown() reads it.
+ */
+function bms_text_keep_code_spans(string $text, callable $clean): string
+{
+    if (!str_contains($text, '`')) {
+        return $clean($text);
+    }
+    // Two private-use characters mark each span's place. Authored text
+    // loses them first, so it cannot spell a mark.
+    $text = str_replace(["\u{E000}", "\u{E001}"], '', $text);
+    $spans = [];
+    $text = preg_replace_callback('/`([^`]+)`/', static function (array $match) use (&$spans): string {
+        $mark = "\u{E000}" . count($spans) . "\u{E001}";
+        $spans[$mark] = $match[1];
+        return $mark;
+    }, $text) ?? $text;
+    return strtr($clean($text), $spans);
+}
+
 function bms_plain_text(string $text): string
 {
     $text = html_entity_decode(strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -1244,13 +1285,20 @@ function bms_stream_clean_text_for_seo(string $text): string
 {
     $text = preg_replace('/```.*?```/s', ' ', $text) ?? $text;
     $text = preg_replace('/~~~.*?~~~/s', ' ', $text) ?? $text;
-    $text = preg_replace('/^\s{0,3}#{1,6}\s+/m', '', $text) ?? $text;
-    $text = preg_replace('/!\[[^\]]*\]\([^\)]*\)/', ' ', $text) ?? $text;
-    $text = preg_replace('/\[([^\]]+)\]\([^\)]*\)/', '$1', $text) ?? $text;
-    $text = preg_replace('/`([^`]+)`/', '$1', $text) ?? $text;
-    $text = preg_replace('/^[\s>*_`#~\-+=|]+/m', ' ', $text) ?? $text;
-    $text = preg_replace('/[`*_>#~|]+/', ' ', $text) ?? $text;
-    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    // Code spans keep their text as written, as the public page shows it.
+    $text = bms_text_keep_code_spans($text, static function (string $text): string {
+        // Tags come out first: the Markdown marks below take out ">", and a
+        // tag left without it would take the rest of the text with it.
+        // Blocks, list items, and table cells keep their text apart, and a
+        // "<" that begins no tag, as in "I <3 this", stays.
+        $text = bms_html_strip_tags(bms_html_block_spaces($text));
+        $text = preg_replace('/^\s{0,3}#{1,6}\s+/m', '', $text) ?? $text;
+        $text = preg_replace('/!\[[^\]]*\]\([^\)]*\)/', ' ', $text) ?? $text;
+        $text = preg_replace('/\[([^\]]+)\]\([^\)]*\)/', '$1', $text) ?? $text;
+        $text = preg_replace('/^[\s>*_`#~\-+=|]+/m', ' ', $text) ?? $text;
+        $text = preg_replace('/[`*_>#~|]+/', ' ', $text) ?? $text;
+        return html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    });
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
     return trim($text);
 }
@@ -1320,7 +1368,7 @@ function bms_stream_limit_text(string $text, int $limit, string $suffix = '…')
 function bms_seo_clean_title(string $title): string
 {
     $title = html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-    $title = trim(strip_tags(bms_html_block_spaces($title)));
+    $title = trim(bms_html_strip_tags(bms_html_block_spaces($title)));
     $title = preg_replace('/\s+/u', ' ', $title) ?? $title;
     return trim($title);
 }
@@ -1344,9 +1392,15 @@ function bms_seo_title_lower(string $title): string
     return function_exists('mb_strtolower') ? mb_strtolower($title, 'UTF-8') : strtolower($title);
 }
 
-function bms_seo_strip_site_title(string $title, ?string $siteTitle = null): string
+/**
+ * $title without the site title before or after it. A $plain title, such as
+ * one made from a Stream Post's text, keeps its text as it is: cleaning it
+ * would take out tag-like text a code span kept, such as "<div>". Any other
+ * title has its tags taken out and its entities decoded.
+ */
+function bms_seo_strip_site_title(string $title, ?string $siteTitle = null, bool $plain = false): string
 {
-    $title = bms_seo_clean_title($title);
+    $title = $plain ? trim(preg_replace('/\s+/u', ' ', $title) ?? $title) : bms_seo_clean_title($title);
     $siteTitle = bms_seo_clean_title($siteTitle ?? bms_seo_site_title());
     if ($title === '' || $siteTitle === '') {
         return $title;
@@ -1396,10 +1450,11 @@ function bms_seo_join_title_parts(array $parts, int $limit = 70): string
     return bms_stream_limit_text($title, $limit, '…');
 }
 
-function bms_seo_document_title(string $primaryTitle = '', int $limit = 70): string
+/** The document title for $primaryTitle; $plain as bms_seo_strip_site_title() reads it. */
+function bms_seo_document_title(string $primaryTitle = '', int $limit = 70, bool $plain = false): string
 {
     $siteTitle = bms_seo_site_title();
-    $primaryTitle = bms_seo_strip_site_title($primaryTitle, $siteTitle);
+    $primaryTitle = bms_seo_strip_site_title($primaryTitle, $siteTitle, $plain);
 
     if ($primaryTitle === '') {
         return bms_stream_limit_text($siteTitle, $limit, '…');
@@ -1461,7 +1516,10 @@ function bms_public_seo_view_data(string $template, array $data): array
     $documentTitle = '';
     $socialTitle = '';
 
-    $providedPrimary = bms_seo_strip_site_title((string)($data['seo_title_primary'] ?? ''), $siteTitle);
+    // seo_title_plain marks a seo_title_primary that is plain text, such as
+    // a search title made from a Stream Post's text.
+    $plain = !empty($data['seo_title_plain']);
+    $providedPrimary = bms_seo_strip_site_title((string)($data['seo_title_primary'] ?? ''), $siteTitle, $plain);
 
     if ($template === 'home') {
         $documentTitle = bms_seo_home_title();
@@ -1491,7 +1549,7 @@ function bms_public_seo_view_data(string $template, array $data): array
     }
 
     if ($documentTitle === '') {
-        $documentTitle = bms_seo_document_title($primary);
+        $documentTitle = bms_seo_document_title($primary, 70, $plain && $primary === $providedPrimary);
     }
     if ($socialTitle === '') {
         $socialTitle = $primary !== '' ? $primary : $documentTitle;
@@ -1576,14 +1634,25 @@ function bms_stream_generated_seo_title(string $body, string $createdAt = '', st
         $postTitle = 'Stream update';
     }
 
-    return bms_stream_limit_text(bms_seo_strip_site_title($postTitle), 70, '…');
+    // The post title is plain text: a tag-like code span it keeps stays.
+    return bms_stream_limit_text(bms_seo_strip_site_title($postTitle, null, true), 70, '…');
+}
+
+/**
+ * The description bms_stream_generated_description() makes from a Stream
+ * Post's text, or '' when the post has no text to make one from.
+ */
+function bms_stream_text_description(string $body, int $limit = 160): string
+{
+    $text = bms_stream_clean_text_for_seo($body);
+    return $text !== '' ? bms_stream_limit_text($text, $limit, '…') : '';
 }
 
 function bms_stream_generated_description(string $body, string $createdAt = '', string $featuredMedia = '', int $limit = 160): string
 {
-    $text = bms_stream_clean_text_for_seo($body);
+    $text = bms_stream_text_description($body, $limit);
     if ($text !== '') {
-        return bms_stream_limit_text($text, $limit, '…');
+        return $text;
     }
 
     $site = (string)bms_setting_or_config('site_name', 'Bonumark Stream');

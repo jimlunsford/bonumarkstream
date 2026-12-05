@@ -1677,8 +1677,13 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
  * Front-end Quick edit deliberately leaves title, slug, status, publishing
  * dates, media, Local Places, link previews, SEO data, authorship, pin state,
  * likes, comments, and all other record fields untouched.
+ *
+ * $options: 'source' names the change for publication handlers ('quick_edit'
+ * by default), and 'exact' => true stores $body byte for byte, without the
+ * line-ending and whitespace clean-up Quick edit's text gets, as Link
+ * recovery does so a restore changes only an address.
  */
-function bms_update_stream_post_body(array $page, string $body): array
+function bms_update_stream_post_body(array $page, string $body, array $options = []): array
 {
     if (!bms_is_installed() || !bms_database_content_columns_ready()) {
         throw new RuntimeException('Database-first content is unavailable.');
@@ -1689,8 +1694,11 @@ function bms_update_stream_post_body(array $page, string $body): array
         throw new RuntimeException('Stream post could not be updated.');
     }
 
-    $body = str_replace(["\r\n", "\r"], "\n", $body);
-    $body = trim($body);
+    $exact = !empty($options['exact']);
+    if (!$exact) {
+        $body = str_replace(["\r\n", "\r"], "\n", $body);
+        $body = trim($body);
+    }
     if (strlen($body) > 1024 * 1024 * 2) {
         throw new RuntimeException('Stream post text is too large. Keep it under 2 MB.');
     }
@@ -1709,14 +1717,15 @@ function bms_update_stream_post_body(array $page, string $body): array
         'id' => $postId,
         'post_type' => 'stream',
     ]);
-    if ($stmt->rowCount() < 1 && trim((string)($page['body'] ?? '')) !== $body) {
+    $before = (string)($page['body'] ?? '');
+    if ($stmt->rowCount() < 1 && ($exact ? $before : trim($before)) !== $body) {
         throw new RuntimeException('Stream post could not be updated.');
     }
     bms_stream_sort_key_refresh($postId);
 
     $updated['content_hash'] = $contentHash;
     $updated['updated_at'] = gmdate('Y-m-d H:i:s');
-    bms_dispatch_publication_transition($page, $updated, ['source' => 'quick_edit']);
+    bms_dispatch_publication_transition($page, $updated, ['source' => (string)($options['source'] ?? 'quick_edit')]);
     return $updated;
 }
 

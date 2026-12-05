@@ -44,6 +44,16 @@
  *   URLs, and 6000 generated ones; each answer must equal bms_clean_url()'s.
  *   Needs the node command.
  *
+ * Work 59D: a tel: address is a link, on the public page and in the panes.
+ *
+ * - bms_clean_url() and mdCleanUrl() keep tel: addresses, in any letter
+ *   case, short numbers such as tel:911 included, and still point ./ and
+ *   ../ addresses at #.
+ * - The corpus case inline-tel renders its phone links, and its ./ and ../
+ *   links still point at #.
+ * - mdCleanUrl() agrees with bms_clean_url() on tel: addresses and on the
+ *   generated URLs, which now include ones that start with tel:.
+ *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
  */
@@ -97,6 +107,14 @@ $changed = [
     'inline-underscore-urls' => [
         ['https://example.com/setup_guide_v2', 'Setup_title', 'setup guide', 'setup guide'],
         ['https://example.com/a_b_c/', null, 'https://example.com/a_b_c/', 'https://example.com/a_b_c/'],
+    ],
+    // Work 59D: phone links are links; ./ and ../ still point at #.
+    'inline-tel' => [
+        ['tel:+15550100', null, 'the office', 'the office'],
+        ['tel:911', null, 'emergency', 'emergency'],
+        ['TEL:+1-555-0100;ext=12', null, 'the desk', 'the desk'],
+        ['#', null, 'up a level', 'up a level'],
+        ['#', null, 'next door', 'next door'],
     ],
 ];
 
@@ -257,6 +275,8 @@ $urlCases = [
     'javascript: URLs' => ['javascript:alert(1)', 'JavaScript:alert(1)', '  javascript:alert(1)', "java\tscript:alert(1)", 'jav%61script:alert(1)', 'javascript&#58;alert(1)'],
     'data: URLs' => ['data:text/html,<script>alert(1)</script>', 'data:image/png;base64,iVBORw0KGgo=', 'DATA:text/plain,x'],
     'other schemes' => ['ftp://example.com/file', 'file:///etc/passwd', 'tel:+15555550100', 'vbscript:msgbox(1)', 'about:blank', '1abc:def'],
+    'tel: URLs' => ['tel:+15550100', 'TEL:+1-555-0100;ext=12', 'Tel:5550100', 'tel:911', 'tel:555', 'tel:65535', 'tel:', 'tel:%2B15550100', 'tel://5550100', ' tel:+15550100 ',
+        "tel:+1555\n0100", "tel:+1555\0", 'tele:123', 'xtel:123', 'tel+15550100', 'tel:../x', 'tel:./x'],
     'host:port' => ['localhost:8080', 'example.com:80/path', 'a.com:80', 'http:80', 'https:443/path', 'foo:12345', 'foo:123456', 'foo:99999', 'foo:0', ':80'],
     'URLs that start with //' => ['//example.com', '//example.com/path', '///path', '\\\\example.com'],
     'paths with ./ and ../' => ['../secret', './local', '..', '.', 'a/../b', 'a/..', '/x/../y', '/../x', 'a/b/../../c', '.../x', 'a/...', '?/../x', 'a?b=/../c'],
@@ -274,7 +294,7 @@ $urlCases = [
 // authority-like middle, and a path-like end, and runs of short pieces.
 mt_srand(5915);
 $pick = static fn(array $list): string => $list[mt_rand(0, count($list) - 1)];
-$starts = ['http://', 'https://', 'HTTP://', 'mailto:', 'file://', 'file:///', 'x:', 'a b:', '/', '', 'http:', 'https:/', 'http:///', '%2F%2F', 'http%3A//', 'javascript:', ' https://', 'https:\\\\'];
+$starts = ['http://', 'https://', 'HTTP://', 'mailto:', 'tel:', 'TEL:', 'file://', 'file:///', 'x:', 'a b:', '/', '', 'http:', 'https:/', 'http:///', '%2F%2F', 'http%3A//', 'javascript:', ' https://', 'https:\\\\'];
 $middles = ['', 'example.com', 'user@example.com', 'user:pw@example.com', '@', ':', 'h:', 'h:80', 'h:0', 'h:65535', 'h:65536', 'h:99999', 'h:123456', 'h:-1', 'h:+1', 'h: 1', 'h:1a', 'h:a',
     '[::1]', '[::1]:80', '[::1', '[x]:', "\u{00E9}.com", "h:1\u{00E9}", "h:1234\u{00E9}", 'a:b@c:d', 'h:%31'];
 $ends = ['', '/', '/a', '/../x', '/./x', '/a/..', '/a/../b', '?q=1', '?/../x', '#f', '#/../x', '/a?b#c', '/%2e%2e/x', '/..%0A', "/..\n", '/a b', "/\u{00E9}", '/:80', '//x', '/%3A80'];
@@ -290,6 +310,14 @@ for ($i = 0; $i < 3000; $i++) {
     $generated[] = $url;
 }
 $urlCases[count($generated) . ' generated URLs'] = $generated;
+
+// Work 59D: where each address must point, on the server and in the editor.
+$pointed = [
+    'tel:+15550100' => 'tel:+15550100', 'TEL:+1-555-0100;ext=12' => 'TEL:+1-555-0100;ext=12', 'tel:911' => 'tel:911', 'tel:555' => 'tel:555',
+    ' tel:+15550100 ' => 'tel:+15550100', "tel:+1555\n0100" => '#', 'tele:123' => '#', 'mailto:owner@example.com' => 'mailto:owner@example.com',
+    './x' => '#', '../x' => '#', 'a/../b' => '#', '//example.com' => '#', 'javascript:alert(1)' => '#',
+];
+$urlCases['addresses with a known answer'] = array_keys($pointed);
 
 $allUrls = array_merge(...array_values($urlCases));
 $editorRun = renderer_editor_clean_urls($source . '/assets/editor.js', $allUrls);
@@ -309,6 +337,16 @@ foreach ($urlCases as $group => $urls) {
     renderer_check($editorResults !== [] && $differences === [], 'mdCleanUrl() and bms_clean_url() agree on ' . $group . ' (' . (count($urls) - count($differences)) . ' of ' . count($urls)
         . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6)) . (count($differences) > 6 ? '; and ' . (count($differences) - 6) . ' more' : '')) . ')');
 }
+
+$serverPointed = [];
+$editorPointed = [];
+$at = count($allUrls) - count($pointed);
+foreach (array_keys($pointed) as $url) {
+    $serverPointed[$url] = bms_clean_url($url);
+    $editorPointed[$url] = $editorResults[$at++] ?? null;
+}
+renderer_check($serverPointed === $pointed, 'bms_clean_url() keeps tel: addresses and points ./ and ../ at #' . ($serverPointed === $pointed ? '' : ' (' . json_encode(array_diff_assoc($serverPointed, $pointed), JSON_UNESCAPED_SLASHES) . ')'));
+renderer_check($editorPointed === $pointed, 'mdCleanUrl() keeps tel: addresses and points ./ and ../ at #' . ($editorPointed === $pointed ? '' : ' (' . json_encode(array_diff_assoc(array_map('strval', $editorPointed), $pointed), JSON_UNESCAPED_SLASHES) . ')'));
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);

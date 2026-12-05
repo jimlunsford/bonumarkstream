@@ -147,6 +147,10 @@ function corpus_cases(): array
             ['p', 'End of underscores.', ' Edited.', 'End of underscores.', 'End of underscores. Edited.'],
             ['a', 'setup', ' full', '[setup guide](', '[setup full guide]('],
         ]],
+        // Phone links are links; ./ and ../ addresses still point at # (Work 59D).
+        ['inline-tel', "Call [the office](tel:+15550100), dial [emergency](tel:911) or [the desk](TEL:+1-555-0100;ext=12), but [up a level](../x) and [next door](./x) stay unlinked. End of phone links.", [
+            ['p', 'End of phone links.', ' Edited.', 'End of phone links.', 'End of phone links. Edited.'],
+        ]],
         ['inline-unsafe',"Unsafe [script link](javascript:alert(1)) stays safe, <b>tags</b> show as text, 5 < 6 & 7 > 3, caf\u{00E9} \u{00FC}n\u{00EF}code \u{2713} \u{1F642}. End of unsafe.", [
             ['p', 'End of unsafe.', ' Edited.', 'End of unsafe.', 'End of unsafe. Edited.'],
         ]],
