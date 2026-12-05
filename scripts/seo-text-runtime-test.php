@@ -9,9 +9,18 @@
  * first, with the blocks, list items, and table cells apart (Work 59C's
  * bms_html_block_spaces()), and keep the text.
  *
+ * Work 59D, L54: they, and bms_seo_clean_title() behind every document title
+ * and og:title, read "<" and a letter or digit as the start of a tag, so
+ * "I <3 this" read "I" and "a<b then" lost its end; and tags in a code span
+ * came out with the rest, so "Use `<div>` here" read "Use here". A "<" that
+ * begins no tag now stays, a code span keeps its text, and a title or
+ * description the save makes from the text is shown as it is, not cleaned of
+ * tags again.
+ *
  * In a disposable install, for Stream Posts saved by the composer, with a
- * list, with paragraphs, inline tags, and a table, and with a meta
- * description of their owner's that has a tag in it:
+ * list, with paragraphs, inline tags, and a table, with "<3", with "a<b"
+ * and no ">", with a tag in a code span, and with a meta description of
+ * their owner's that has a tag in it, or "<3":
  *
  * - the title, search title, and meta description the save generates;
  * - the public post's <title>, meta description, og:title, and
@@ -22,11 +31,12 @@
  *
  * for a Stream Post with media whose text starts with HTML: no noindex
  * robots tag, and the sitemap lists it; and for Pages saved by Admin → New
- * Page, with a list, with a meta description that has a tag in it, and with
- * no stored description (as an imported Page can have):
+ * Page, with a list, with "<3" in the text and the title, with a tag in a
+ * code span, with a meta description that has a tag in it, and with no
+ * stored description (as an imported Page can have):
  *
  * - the meta description the save stores;
- * - the public Page's meta description and og:description;
+ * - the public Page's meta description and og:description, and og:title;
  * - Admin → Pages: the Page's preview text.
  *
  * BMS_SEO_TEXT_TEST_SOURCE optionally selects the application tree to test,
@@ -113,6 +123,11 @@ $posts = [
     'seo-list' => ['Intro <ul><li>a</li></ul> tail', '', 'Intro a tail', 'a list'],
     'seo-blocks' => ['<p>Hello</p> world <strong>bold</strong> word <table><tr><td>Cell c</td><td>Cell d</td></tr></table> end', '', 'Hello world bold word Cell c Cell d end', 'paragraphs, inline tags, and a table'],
     'seo-described' => ['Plain body text', 'Desc <em>kept</em> after', 'Desc kept after', 'a meta description with a tag in it'],
+    // L54.
+    'seo-heart' => ['I <3 this', '', 'I <3 this', 'the text "I <3 this"'],
+    'seo-less' => ['Check if a<b then stop', '', 'Check if a<b then stop', 'the text "a<b" with no ">" after it'],
+    'seo-code' => ['Use `<div>` here', '', 'Use <div> here', 'a tag in a code span'],
+    'seo-described-heart' => ['Body of a post with a description', 'We <3 tests', 'We <3 tests', 'a meta description with "<3" in it'],
 ];
 
 bts_section('Stream Posts saved by the composer', static function () use ($site, &$owner, $posts): void {
@@ -190,6 +205,9 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
         'seo-page' => ['Page with a list', 'Intro <ul><li>a</li></ul> tail', '', 'Intro a tail', 'a list'],
         'seo-page-described' => ['Page with a description', 'Plain page body', 'Desc <em>kept</em> after', 'Desc kept after', 'a meta description with a tag in it'],
         'seo-page-blank' => ['Page with no description', '<p>Hello</p> world <strong>bold</strong> word <table><tr><td>Cell c</td><td>Cell d</td></tr></table> end', '', 'Hello world bold word Cell c Cell d end', 'no stored description and paragraphs, inline tags, and a table'],
+        // L54.
+        'seo-page-heart' => ['We <3 Pages', 'I <3 this', '', 'I <3 this', 'the title "We <3 Pages" and the text "I <3 this"'],
+        'seo-page-code' => ['Page with code', 'Use `<div>` here', '', 'Use <div> here', 'a tag in a code span'],
     ];
     foreach ($pages as $slug => [$title, $body, $description, $expected, $what]) {
         $form = bts_request($site, '/admin/page-new.php', $owner);
@@ -197,7 +215,7 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
             'body_markdown' => $body, 'page_description' => $description, 'page_submit_action' => 'publish']);
         $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'page']);
         bts_check($response['status'] === 302 && (string)($row['status'] ?? '') === 'published', 'Admin → New Page publishes the Page with ' . $what);
-        if ($slug === 'seo-page') {
+        if ($description === '') {
             seo_text_expect((string)($row['description'] ?? ''), $expected, 'The meta description the save stores for a Page with ' . $what);
         }
     }
@@ -206,10 +224,11 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
 
     $visitor = [];
     $list = (string)bts_request($site, '/admin/pages.php', $owner)['body'];
-    foreach ($pages as $slug => [, , , $expected, $what]) {
+    foreach ($pages as $slug => [$title, , , $expected, $what]) {
         $head = seo_text_head((string)bts_request($site, '/pages/' . $slug . '/', $visitor)['body']);
         seo_text_expect($head['description'], $expected, 'The Page\'s meta description, from ' . $what);
         seo_text_expect($head['og:description'], $expected, 'The Page\'s og:description, from ' . $what);
+        seo_text_expect($head['og:title'], $title, 'The Page\'s og:title, from ' . $what);
         $record = seo_text_record($list, '/pages/' . $slug . '/</code>');
         seo_text_expect($record['preview'] ?? null, $expected, 'Its preview text in Admin → Pages, from ' . $what);
     }

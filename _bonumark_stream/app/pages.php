@@ -99,10 +99,14 @@ function bms_page_seo_title(array $page): string
 function bms_page_seo_description(array $page): string
 {
     $description = trim((string)($page['description'] ?? $page['front_matter']['description'] ?? ''));
-    if ($description !== '') {
+    $generated = bms_plain_excerpt((string)($page['body'] ?? ''), 160);
+    if ($description !== '' && $description !== $generated) {
         return bms_plain_excerpt($description, 160);
     }
-    return bms_plain_excerpt((string)($page['body'] ?? ''), 160);
+    // A description the save made from the Page's text is plain text and is
+    // used as it is: cleaning it again would take out tag-like text a code
+    // span kept, such as "<div>".
+    return $generated;
 }
 
 function bms_page_robots_directive(array $page): string

@@ -854,10 +854,33 @@ function bms_stream_seo_title(array $page): string
     );
 }
 
+/**
+ * Whether a Stream Post's search title is the one its save makes from its
+ * text, or it has none and bms_stream_seo_title() makes that one: such a
+ * title is plain text.
+ */
+function bms_stream_seo_title_is_plain(array $page): bool
+{
+    $seoTitle = trim((string)($page['seo_title'] ?? $page['front_matter']['seo_title'] ?? ''));
+    return $seoTitle === '' || $seoTitle === bms_stream_generated_seo_title(
+        (string)($page['body'] ?? ''),
+        bms_stream_public_datetime_value($page),
+        (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''),
+        []
+    );
+}
+
 function bms_stream_seo_description(array $page, int $limit = 160): string
 {
     $description = trim((string)($page['description'] ?? ''));
     if ($description !== '') {
+        // A description the save made from the post's text is plain text
+        // and is used as it is: cleaning it again would take out tag-like
+        // text a code span kept, such as "<div>". Any other description is
+        // cleaned of tags and Markdown.
+        if ($description === bms_stream_text_description((string)($page['body'] ?? ''))) {
+            return bms_stream_limit_text($description, $limit, '…');
+        }
         return bms_plain_excerpt($description, $limit);
     }
 
@@ -931,6 +954,7 @@ function bms_render_stream_single(array $page): string
 
     $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
     $titleRaw = bms_stream_seo_title($page);
+    $titlePlain = bms_stream_seo_title_is_plain($page);
     $descriptionRaw = bms_stream_seo_description($page);
     $streamSlug = bms_slugify((string)($page['slug'] ?? ''));
     $canonical = bms_site_url($streamSlug !== '' ? 'stream/' . $streamSlug . '/' : '');
@@ -965,7 +989,8 @@ function bms_render_stream_single(array $page): string
     $view = [
         'site_name' => $siteNameRaw,
         'title' => $titleRaw,
-        'seo_title_primary' => function_exists('bms_seo_strip_site_title') ? bms_seo_strip_site_title($titleRaw, $siteNameRaw) : $titleRaw,
+        'seo_title_primary' => function_exists('bms_seo_strip_site_title') ? bms_seo_strip_site_title($titleRaw, $siteNameRaw, $titlePlain) : $titleRaw,
+        'seo_title_plain' => $titlePlain,
         'description' => $descriptionRaw,
         'canonical' => $canonical,
         'published_meta' => $publishedMeta,
