@@ -73,6 +73,10 @@ function edr_corpus(string $base): array
         'nested-and-title' => "Intro line.\n\n- One\n  - One A\n  - One B\n  - One C\n- Two\n\nSee [the docs](https://example.com/docs \"Read the docs\") for more.",
         // A block v0.8.7 removed: an imported figure whose image has no usable address.
         'figure-dropped' => "Before the figure.\n\n<figure><img src=\"data:image/png;base64,AAAA\" alt=\"Inline\"><figcaption>Gone</figcaption></figure>\n\nAfter the figure.",
+        // Two different lists v0.8.7 made the same, for a block that lines up with either.
+        'two-same-lists' => "- One\n  - One A\n\nText.\n\n* One\n  * One A",
+        // A list above three paragraphs, for a block the owner moved below them.
+        'list-above-paragraphs' => "- One\n  - One A\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.",
         // Other changes the conversion made.
         'code-indent' => "```\n    indented code\n\tand a tab\n```",
         'table' => "| Name | Value |\n|:---|---:|\n| a | 1 |\n| b |",

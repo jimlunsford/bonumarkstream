@@ -23,7 +23,9 @@
  *   a Page and a post in Trash are not listed, and the screen says Pages are
  *   not covered;
  * - a block the owner also edited, after v0.8.7 rewrote it or in the save
- *   that rewrote it, is unsure, with Compare Revision and no Restore;
+ *   that rewrote it, is unsure, with Compare Revision and no Restore; so is a
+ *   block that cannot be lined up with one earlier block: one that two
+ *   different earlier blocks could be, and one the owner moved;
  * - Restore of one block, and of every block of a post, writes back exactly
  *   those blocks, keeps the version before as a revision, and changes no
  *   other byte or field; restoring every found block of each post gives back
@@ -111,6 +113,8 @@ function editor_recovery_expected(): array
         'hash-and-title' => [['Nesting', 'Titles', 'Link addresses', 'List items split']],
         'nested-and-title' => [['Nesting'], ['Titles']],
         'figure-dropped' => [['Image removed']],
+        'two-same-lists' => [['Nesting'], ['Nesting', 'Bullets and rules']],
+        'list-above-paragraphs' => [['Nesting']],
         'code-indent' => [['Code indentation']],
         'table' => [['Table alignment']],
         'blockquote' => [['Line breaks']],
@@ -174,6 +178,14 @@ function editor_recovery_posts(array $v087): array
     $posts['edited-after'] = $post('Edited after', editor_recovery_replace($both['visual'], "- One C\n", "- One C, written later\n"), [$revision($both['original']), $revision($both['visual'])], null);
     // The owner added "One C" in the editor and saved: v0.8.7 rewrote the list with the edit.
     $posts['edited-in-save'] = $post('Edited in the save', $both['visual'], [$revision(editor_recovery_replace($both['original'], "  - One C\n", ''))], null);
+    // Blocks that cannot be lined up with one earlier block. The owner later
+    // deleted the text and one of two lists v0.8.7 made the same: the list
+    // left lines up with either.
+    $two = $v087['two-same-lists'];
+    $posts['lines-up-twice'] = $post('Lines up twice', editor_recovery_replace($two['visual'], "\n\nText.\n\n- One\n- One A", ''), [$revision($two['original']), $revision($two['visual'])], null);
+    // The owner later moved the flat list below the paragraphs.
+    $above = $v087['list-above-paragraphs'];
+    $posts['moved-later'] = $post('Moved later', editor_recovery_replace($above['visual'], "- One\n- One A\n\n", '') . "\n- One\n- One A\n", [$revision($above['original']), $revision($above['visual'])], null);
     // Link Recovery and Editor Recovery on the same links.
     $posts['agree-editor-first'] = $post('Agree, Editor Recovery first', $v087['hash-and-title']['visual'], [$revision($v087['hash-and-title']['original'])], $v087['hash-and-title']['original']);
     $posts['agree-links-first'] = $post('Agree, Link Recovery first', $v087['hash-links']['visual'], [$revision($v087['hash-links']['original'])], $v087['hash-links']['original']);
@@ -500,6 +512,13 @@ bts_section('Editor recovery screen', static function () use ($source): void {
             && str_contains($blocks[0]['reason'], 'so it is not restored') && str_contains($blocks[0]['original'], '  - One A') && $blocks[1]['restore'] && str_contains($blocks[1]['changes'], 'Titles'),
             'A list ' . $how . ' is unsure, with Compare Revision and no Restore; the other rewritten block of the post is found (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $blocks)) . ')');
     }
+    // Blocks that cannot be lined up with one earlier block.
+    foreach (['Lines up twice' => ['lines up with more than one earlier block', 'a list two different earlier lists could be'], 'Moved later' => ['is in another place than in the revision', 'a list the owner moved after v0.8.7 rewrote it']] as $title => [$reason, $how]) {
+        $blocks = $all['items'][$title]['blocks'] ?? [];
+        bts_check(array_column($blocks, 'state') === ['unsure'] && !$blocks[0]['restore'] && $blocks[0]['compare'] > 0 && $blocks[0]['compare'] === $blocks[0]['revision']
+            && str_contains($blocks[0]['reason'], $reason) && in_array($blocks[0]['original'], ["- One\n  - One A", "* One\n  * One A"], true) && $blocks[0]['now'] === "- One\n- One A",
+            'A block that cannot be lined up, ' . $how . ', is unsure, with Compare Revision and no Restore (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $blocks)) . ')');
+    }
     $compareId = (int)($all['items']['Edited after']['blocks'][0]['compare'] ?? 0);
     $compare = bts_request($site, '/admin/compare-revision.php?id=' . $compareId, $owner);
     bts_check($compare['status'] === 200 && str_contains($compare['body'], 'One A'), 'Compare Revision opens the revision of an unsure block (HTTP ' . $compare['status'] . ')');
@@ -631,7 +650,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     foreach ($all['items'] as $title => $item) {
         $left[$title] = array_column($item['blocks'], 'state');
     }
-    bts_check($left === ['Edited in the save' => ['unsure'], 'Edited after' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
+    ksort($left);
+    bts_check($left === ['Edited after' => ['unsure'], 'Edited in the save' => ['unsure'], 'Lines up twice' => ['unsure'], 'Moved later' => ['unsure']], 'Nothing restored is listed again; the unsure blocks still are (' . editor_recovery_show($left) . ')');
     $edited = editor_recovery_state($site, $editedId)['row']['content_body'];
     bts_check(str_contains($edited, '- One C, written later') && str_contains($edited, '"Read the docs"'), 'Restoring the found block of a post with an unsure one leaves the unsure block as it is');
     $public = bts_request($site, '/stream/visual-link-title/', $owner);

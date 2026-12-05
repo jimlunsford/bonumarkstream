@@ -86,6 +86,18 @@
             "visual": "\nBefore the figure.\n\nAfter the figure.\n",
             "visual-twice": "\nBefore the figure.\n\nAfter the figure.\n"
         },
+        "two-same-lists": {
+            "markdown": "\n- One\n- One A\n\nText.\n\n- One\n- One A\n",
+            "original": "\n- One\n  - One A\n\nText.\n\n* One\n  * One A\n",
+            "visual": "\n- One\n- One A\n\nText.\n\n- One\n- One A\n",
+            "visual-twice": "\n- One\n- One A\n\nText.\n\n- One\n- One A\n"
+        },
+        "list-above-paragraphs": {
+            "markdown": "\n- One\n- One A\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n",
+            "original": "\n- One\n  - One A\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n",
+            "visual": "\n- One\n- One A\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n",
+            "visual-twice": "\n- One\n- One A\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.\n"
+        },
         "code-indent": {
             "markdown": "\n```\nindented code\nand a tab\n```\n",
             "original": "\n```\n    indented code\n\tand a tab\n```\n",
