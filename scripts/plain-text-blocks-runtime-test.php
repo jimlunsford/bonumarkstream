@@ -27,6 +27,8 @@
  * - Admin: the Dashboard's title for a scheduled Stream Post with no title,
  *   and the import preview's excerpts of a JSON file and of a Markdown file
  *   with HTML in it;
+ * - the Account page's excerpts of the owner's comments: one written as
+ *   HTML paragraphs, and one with "<3" in it (Work 59D, L55);
  * - the editor, in Chrome (scripts/plain-text-blocks-browser-test.cjs): the
  *   word count of a Visual pane with a list, a nested item, and a table, and
  *   after Enter and Shift+Enter are typed there; and the Markdown that HTML
@@ -159,6 +161,24 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $dashboard = bts_request($site, '/admin/', $owner);
     $title = preg_match('#<h3>([^<]*Second item[^<]*)</h3>#', (string)$dashboard['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
     plain_text_expect($title, 'First item Second item', 'The Dashboard\'s title for a scheduled Stream Post with no title and an HTML list for a body');
+
+    // The Account page's excerpts of the owner's comments (Work 59D, L55).
+    $comments = ['<p>Bread</p><p>Coffee</p>' => 'Bread Coffee', 'I <3 this' => 'I <3 this'];
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "comments` (post_slug, post_id, user_id, body, status, created_at, updated_at, approved_at) VALUES ('commented-post', NULL, ?, ?, 'approved', ?, ?, ?)");
+        foreach (array_values($arguments['comments']) as $index => $body) {
+            $when = '2026-01-0' . ($index + 1) . ' 09:00:00';
+            $insert->execute([$owner, $body, $when, $when, $when]);
+        }
+        bts_out(true);
+        PHP, ['comments' => array_keys($comments)]);
+    $account = (string)bts_request($site, '/account.php', $owner)['body'];
+    preg_match_all('#<article class="account-activity-item">.*?<p>([^<]*)</p>#s', $account, $matches);
+    $excerpts = array_map(static fn(string $excerpt): string => html_entity_decode($excerpt, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches[1] ?? []);
+    foreach ($comments as $body => $expected) {
+        bts_check(in_array($expected, $excerpts, true), 'The Account page\'s excerpt of a comment written ' . plain_text_show($body) . ' reads ' . plain_text_show($expected) . (in_array($expected, $excerpts, true) ? '' : ' (excerpts ' . plain_text_show($excerpts) . ')'));
+    }
 
     // Admin: the import preview's excerpts.
     foreach ([

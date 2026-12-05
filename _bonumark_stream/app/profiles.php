@@ -2110,7 +2110,9 @@ function bms_account_recent_stream_posts(int $userId, int $limit = 6): array
 
 function bms_account_activity_excerpt(string $body, int $limit = 160): string
 {
-    $text = trim(preg_replace('/\s+/', ' ', strip_tags($body)) ?? '');
+    // Blocks keep their text apart, and a "<" that begins no tag stays, as
+    // in "I <3 this".
+    $text = trim(preg_replace('/\s+/', ' ', bms_html_strip_tags(bms_html_block_spaces($body))) ?? '');
     if ($text === '') {
         return '';
     }
