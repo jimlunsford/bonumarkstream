@@ -1787,8 +1787,9 @@
 
   // The word count reads the words the Visual pane shows, in every mode, so
   // Markdown mode counts what Visual counts: "- a" is one word, and the
-  // label on imported HTML is no word. Characters are those of the pane in
-  // Visual mode, and of the Markdown in the other modes.
+  // label on imported HTML is no word. The character count reads the same
+  // text, each run of spaces and line breaks as one character: the words
+  // and one space between each two.
   function updateEditorMetrics(root) {
     const textarea = root.querySelector('#body_markdown');
     const visual = root.querySelector('#visual-editor');
@@ -1797,14 +1798,12 @@
     if (!wordsNode || !charsNode) { return; }
     window.clearTimeout(editorMetricTimers.get(root));
     editorMetricTimers.delete(root);
-    let text = '';
     let shown = '';
     const current = root.getAttribute('data-current-mode') || 'visual';
     if (current === 'visual' && visual) {
-      text = mdSpacedText(visual, true);
-      shown = text;
+      shown = mdSpacedText(visual, true);
     } else if (textarea) {
-      text = textarea.value || '';
+      const text = textarea.value || '';
       if (text.length > MD_COUNT_NOW_LIMIT && mdShownTextCache.markdown !== text) {
         editorMetricTimers.set(root, window.setTimeout(function () {
           editorMetricTimers.delete(root);
@@ -1817,7 +1816,7 @@
     }
     const trimmed = shown.trim();
     const words = trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0;
-    const chars = text.replace(/\s+$/g, '').length;
+    const chars = trimmed.replace(/\s+/g, ' ').length;
     wordsNode.textContent = words + (words === 1 ? ' word' : ' words');
     charsNode.textContent = chars + (chars === 1 ? ' character' : ' characters');
   }

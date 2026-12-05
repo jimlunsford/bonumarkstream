@@ -22,12 +22,14 @@
  *   empty paragraph Enter makes, a list takes its place; a pasted phrase
  *   stays in its paragraph, or in its list item. Typing after the paste
  *   goes on where the pasted HTML ends.
- * - L48, the word count. Visual and Markdown modes show the same count for
- *   the same post: list markers, heading and quote marks, link addresses,
- *   images, table rules, code fences, and HTML tags are no words, and the
- *   "Imported HTML. Edit it in Markdown mode." label is never counted.
- *   Typing a list item in Markdown mode adds one word, also in a post over
- *   20,000 characters, which Markdown mode counts once typing pauses.
+ * - L48, the word and character counts. Visual and Markdown modes show the
+ *   same counts for the same post: list markers, heading and quote marks,
+ *   link addresses, images, table rules, code fences, and HTML tags are no
+ *   words and no characters, and the "Imported HTML. Edit it in Markdown
+ *   mode." label is never counted. The characters are those of the words
+ *   and one space between each two. Typing a list item in Markdown mode adds
+ *   one word, also in a post over 20,000 characters, which Markdown mode
+ *   counts once typing pauses.
  *
  * BMS_EDITOR_FIDELITY_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_* with
@@ -137,17 +139,18 @@ bts_section('Editor fidelity', static function () use ($source): void {
         'paste-item-phrase' => ["- first item\n- second item", 'first', '<b>bold phrase</b>', '', ["- first**bold phrase** item\n- second item"]],
         'paste-enter' => ["Enter here.", 'Enter here.', '<ul><li>one</li><li>two</li></ul>', '', ['Enter here.', "- one\n- two"], true],
     ];
-    // L48: slug => [body, the words the Visual pane shows]. An imported
-    // figure is shown in the Visual pane as a protected block, with its label.
+    // L48: slug => [body, the number of words the Visual pane shows, and
+    // their text, one space apart]. An imported figure is shown in the
+    // Visual pane as a protected block, with its label.
     $figure = '<figure class="wp-block-image"><img src="/media/missing.png" alt="Figure alt"><figcaption>Figure caption</figcaption></figure>';
     $countPosts = [
         'count-mixed' => ["## Title words\n\nIntro with **bold** and *em* text.\n\n- a\n- b\n\n1. first\n\n> quoted text\n\n"
             . "A [two words](https://example.test/) link and ![alt text](/media/missing.png) image.\n\n| H1 | H2 |\n|---|---|\n| c1 | c2 |\n\n"
-            . "```\ncode line\n```\n\n" . $figure, 25],
-        'count-list' => ["- a", 1],
-        'count-figure' => ["Before text.\n\n" . $figure . "\n\nAfter text.", 4],
+            . "```\ncode line\n```\n\n" . $figure, 25, 'Title words Intro with bold and em text. a b first quoted text A two words link and image. H1 H2 c1 c2 code line'],
+        'count-list' => ["- a", 1, 'a'],
+        'count-figure' => ["Before text.\n\n" . $figure . "\n\nAfter text.", 4, 'Before text. After text.'],
         // Over 20,000 characters, Markdown mode counts once typing pauses.
-        'count-long' => [implode(' ', array_fill(0, 4000, 'words')), 4000],
+        'count-long' => [implode(' ', array_fill(0, 4000, 'words')), 4000, implode(' ', array_fill(0, 4000, 'words'))],
     ];
     $posts = ['links-visual' => "\n" . $words . "\n", 'links-markdown' => "\n" . $words . "\n", 'phone-links' => "\n" . $phoneBody . "\n"];
     foreach ($countPosts as $slug => [$body]) {
@@ -239,15 +242,24 @@ bts_section('Editor fidelity', static function () use ($source): void {
         bts_check($paneLinks === $phoneExpected, $label . ' links the same' . ($paneLinks === $phoneExpected ? '' : ' (' . editor_fidelity_show($paneLinks) . ')'));
     }
 
-    foreach ($countPosts as $slug => [$body, $expected]) {
+    foreach ($countPosts as $slug => [$body, $expected, $shownText]) {
         $counts = (array)($result['counts'][$slug . '.md'] ?? []);
         $words = static fn(string $mode): string => (string)($counts[$mode]['words'] ?? 'no count');
+        $characters = static fn(string $mode): string => (string)($counts[$mode]['characters'] ?? 'no count');
         $label = $expected . ' word' . ($expected === 1 ? '' : 's');
         $shownBody = strlen($body) > 300 ? 'a post of ' . number_format(strlen($body)) . ' characters' : editor_fidelity_show($body);
         bts_check($words('visual') === $label, 'The Visual pane counts ' . $label . ' in ' . $shownBody . ' (' . $words('visual') . ')');
         bts_check($words('markdown') === $label, 'Markdown mode counts the same ' . $label . ' (' . $words('markdown') . ')');
         $more = ($expected + 1) . ' words';
         bts_check($words('typed') === $more, 'Typing a list item "- c" in Markdown mode makes it ' . $more . ' (' . $words('typed') . ')');
+        // L48: characters are counted in the same text, in both modes.
+        $length = strlen($shownText);
+        $chars = $length . ' character' . ($length === 1 ? '' : 's');
+        $shownLabel = $length > 120 ? 'its ' . $label . ', one space apart' : editor_fidelity_show($shownText);
+        bts_check($characters('visual') === $chars, 'The Visual pane counts ' . $chars . ', those of ' . $shownLabel . ' (' . $characters('visual') . ')');
+        bts_check($characters('markdown') === $chars, 'Markdown mode counts the same ' . $chars . ' (' . $characters('markdown') . ')');
+        $moreChars = ($length + 2) . ' characters';
+        bts_check($characters('typed') === $moreChars, 'Typing a list item "- c" in Markdown mode makes it ' . $moreChars . ' (' . $characters('typed') . ')');
     }
 
     foreach ($pastes as $slug => [$body, $after, $html, $typed, $blocks]) {
