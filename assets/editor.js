@@ -1948,6 +1948,86 @@
     }
   }
 
+  // The blocks the Visual pane splits to take pasted blocks: the paragraph
+  // or heading the caret is in.
+  const PASTE_SPLIT_TAGS = /^(p|h[1-6])$/i;
+
+  // Pasted HTML, at the selection in the Visual pane. A lone paragraph goes
+  // in at the caret, as text of the paragraph it is pasted into. Other
+  // blocks (a list, a code block, a table, a quote, several paragraphs)
+  // never go inside a paragraph or heading: it is split at the caret, and
+  // the pasted blocks go between its halves. A half with no text is not
+  // kept, so pasting at the start or end of a paragraph adds no empty one.
+  function insertPastedHtml(html, container) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const nodes = Array.from(template.content.childNodes).filter(function (node) {
+      return !(node.nodeType === Node.TEXT_NODE && (node.nodeValue || '').trim() === '');
+    });
+    if (nodes.length === 1 && nodes[0].nodeType === Node.ELEMENT_NODE && nodes[0].tagName.toLowerCase() === 'p') {
+      insertHtmlAtSelection(nodes[0].innerHTML, container);
+      return;
+    }
+    const selection = window.getSelection();
+    if (!nodes.some(mdIsBlockNode) || !selection || !selection.rangeCount || !selectionInside(container)) {
+      insertHtmlAtSelection(html, container);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    let block = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentNode;
+    while (block && block !== container && !(block.nodeType === Node.ELEMENT_NODE && PASTE_SPLIT_TAGS.test(block.tagName))) {
+      block = block.parentNode;
+    }
+    if (!block || block === container) {
+      insertHtmlAtSelection(html, container);
+      return;
+    }
+    range.deleteContents();
+    const textOf = function (from, to) {
+      const part = document.createRange();
+      part.setStart(from[0], from[1]);
+      part.setEnd(to[0], to[1]);
+      const holder = document.createElement('div');
+      holder.appendChild(part.cloneContents());
+      return !mdNodeIsEmpty(holder);
+    };
+    const caretPoint = [range.startContainer, range.startOffset];
+    const hasHead = textOf([block, 0], caretPoint);
+    const hasTail = textOf(caretPoint, [block, block.childNodes.length]);
+    let caretIn = null;
+    if (hasHead && hasTail) {
+      const tail = document.createRange();
+      tail.setStart(caretPoint[0], caretPoint[1]);
+      tail.setEnd(block, block.childNodes.length);
+      const second = document.createElement(block.tagName.toLowerCase());
+      second.appendChild(tail.extractContents());
+      block.after.apply(block, nodes.concat([second]));
+      caretIn = second;
+    } else if (hasTail) {
+      block.before.apply(block, nodes);
+      caretIn = block;
+    } else if (hasHead) {
+      block.after.apply(block, nodes);
+    } else {
+      block.replaceWith.apply(block, nodes);
+    }
+    const caret = document.createRange();
+    if (caretIn) {
+      caret.selectNodeContents(caretIn);
+      caret.collapse(true);
+    } else {
+      const last = nodes[nodes.length - 1];
+      if (last.nodeType === Node.ELEMENT_NODE && !/^(hr|img|audio|video)$/i.test(last.tagName)) {
+        caret.selectNodeContents(last);
+        caret.collapse(false);
+      } else {
+        caret.setStartAfter(last);
+        caret.collapse(true);
+      }
+    }
+    selection.removeAllRanges();
+    selection.addRange(caret);
+  }
 
   function insertTextIntoTextarea(textarea, text) {
     const start = textarea.selectionStart || textarea.value.length;
@@ -2928,7 +3008,7 @@
       }
       if (!cleanHtml) { return; }
       event.preventDefault();
-      insertHtmlAtSelection(cleanHtml, visual);
+      insertPastedHtml(cleanHtml, visual);
       visual.dispatchEvent(new Event('input', { bubbles: true }));
       updateEditorMetrics(root);
       scheduleComposerViewportFill(root);

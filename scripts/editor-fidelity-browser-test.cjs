@@ -1,4 +1,5 @@
-// Checks in Chrome what the editor's Link button stores (Work 59D, L49).
+// Checks in Chrome what the editor's Link button stores (Work 59D, L49),
+// and what HTML pasted into the middle of a paragraph becomes (L47).
 // Started by scripts/editor-fidelity-runtime-test.php against a disposable
 // install.
 //
@@ -7,7 +8,9 @@
 // Arguments: password; links, the addresses to type into the Link button,
 // each with the word it links; and the file names of two Stream Posts that
 // hold those words: visual (linked in the Visual pane) and markdown (linked
-// in Markdown mode). Writes results.json:
+// in Markdown mode); and pastes, each a Stream Post's file name, the text
+// the caret is put after in its Visual pane, and the HTML pasted there.
+// Writes results.json:
 //   visual    for the Visual pane: the links it shows once the words are
 //             linked (text => href), the Markdown that Markdown mode then
 //             shows, whether Update Post saved, and the links the Visual
@@ -15,6 +18,8 @@
 //   markdown  for Markdown mode: the Markdown once the words are linked,
 //             the links the Visual pane then shows, and whether Update Post
 //             saved
+//   pastes    for each paste, by file name: the Markdown that Markdown mode
+//             shows after it, and whether Update Post saved
 //   errors    page errors and failed steps
 const {chromium} = require('playwright-core');
 const fs = require('fs');
@@ -26,7 +31,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER
 }
 const args = JSON.parse(rawArguments || '{}');
 fs.mkdirSync(out, {recursive: true});
-const result = {visual: {}, markdown: {}, errors: []};
+const result = {visual: {}, markdown: {}, pastes: {}, errors: []};
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
@@ -144,6 +149,26 @@ const result = {visual: {}, markdown: {}, errors: []};
       await save();
       result.markdown.saved = true;
     });
+
+    for (const paste of args.pastes || []) {
+      await step('Paste into ' + paste.file, async () => {
+        await open(paste.file);
+        await mode('visual');
+        await selectInPane(paste.after, true);
+        await page.evaluate(([html, text]) => {
+          const transfer = new DataTransfer();
+          transfer.setData('text/html', html);
+          transfer.setData('text/plain', text);
+          document.querySelector('#visual-editor').dispatchEvent(new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true}));
+        }, [paste.html, paste.text || 'pasted text']);
+        // The caret stays where the pasted HTML ends: typing goes on there.
+        await page.keyboard.type(paste.typed || '');
+        await mode('markdown');
+        result.pastes[paste.file] = {markdown: await page.locator('#body_markdown').inputValue()};
+        await save();
+        result.pastes[paste.file].saved = true;
+      });
+    }
     await context.close();
   } catch (error) {
     result.errors.push(String(error && error.stack || error));

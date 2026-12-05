@@ -11,6 +11,12 @@
  *   nothing selected, the Visual pane puts the address in as a link to
  *   itself. The Visual pane links where the public page links, before and
  *   after the post is saved.
+ * - L47, HTML pasted into the middle of a paragraph in the Visual pane. A
+ *   pasted list, code block, and table are saved as blocks of their own,
+ *   with the halves of the paragraph before and after them; pasted at the
+ *   end of a paragraph, a list adds no empty paragraph; a pasted phrase
+ *   stays in its paragraph. Typing after the paste goes on where the pasted
+ *   HTML ends.
  *
  * BMS_EDITOR_FIDELITY_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_* with
@@ -94,7 +100,21 @@ bts_section('Editor fidelity', static function () use ($source): void {
     ];
     $solo = 'mailto:solo@example.test';
     $words = implode(' ', array_keys($links)) . ' end.';
-    editor_fidelity_posts($site, ['links-visual' => "\n" . $words . "\n", 'links-markdown' => "\n" . $words . "\n"]);
+    // L47: slug => [body, text the caret goes after, HTML pasted, typed
+    // after, the blocks saved].
+    $pastes = [
+        'paste-list' => ["First half second half.", 'First half', '<ul><li>one</li><li>two</li></ul>', '', ['First half', "- one\n- two", 'second half.']],
+        'paste-code' => ["Code before code after.", 'Code before', "<pre><code>line one\nline two</code></pre>", '', ['Code before', "```\nline one\nline two\n```", 'code after.']],
+        'paste-table' => ["Table before table after.", 'Table before', '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>', '', ['Table before', "| A | B |\n| --- | --- |\n| 1 | 2 |", 'table after.']],
+        'paste-end' => ["End of paragraph.", 'End of paragraph.', '<ul><li>last item</li></ul>', '', ['End of paragraph.', '- last item']],
+        'paste-start' => ["Start of paragraph.", '', '<ul><li>first item</li></ul>', 'Typed ', ['- first item', 'Typed Start of paragraph.']],
+        'paste-phrase' => ["Inline here stays.", 'Inline here', '<b>bold phrase</b>', '', ['Inline here**bold phrase** stays.']],
+    ];
+    $posts = ['links-visual' => "\n" . $words . "\n", 'links-markdown' => "\n" . $words . "\n"];
+    foreach ($pastes as $slug => [$body]) {
+        $posts[$slug] = "\n" . $body . "\n";
+    }
+    editor_fidelity_posts($site, $posts);
 
     $report = sys_get_temp_dir() . '/bms-editor-fidelity-' . bin2hex(random_bytes(4));
     mkdir($report, 0700, true);
@@ -105,6 +125,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
         'solo' => $solo,
         'visual' => 'links-visual.md',
         'markdown' => 'links-markdown.md',
+        'pastes' => array_map(static fn(string $slug, array $paste): array => ['file' => $slug . '.md', 'after' => $paste[1], 'html' => $paste[2], 'typed' => $paste[3]], array_keys($pastes), $pastes),
     ]);
     $browser = proc_open(['node', __DIR__ . '/editor-fidelity-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
     fclose($pipes[0]);
@@ -140,6 +161,16 @@ bts_section('Editor fidelity', static function () use ($source): void {
             ksort($expected);
             bts_check($paneLinks === $expected, ucfirst($pane) . ' links where the public page links: ' . editor_fidelity_show($expected) . ($paneLinks === $expected ? '' : ' (pane ' . editor_fidelity_show($paneLinks) . ')'));
         }
+    }
+
+    foreach ($pastes as $slug => [$body, $after, $html, $typed, $blocks]) {
+        $shown = (string)($result['pastes'][$slug . '.md']['markdown'] ?? '');
+        $stored = (string)(bts_row($site, 'posts', 'slug = ?', [$slug])['content_body'] ?? '');
+        $savedBlocks = preg_split('/\n[ \t]*\n/', trim(str_replace("\r\n", "\n", $stored))) ?: [];
+        $shownBlocks = preg_split('/\n[ \t]*\n/', trim($shown)) ?: [];
+        bts_check($savedBlocks === $blocks && $shownBlocks === $blocks, editor_fidelity_show($html) . ' pasted ' . ($after === '' ? 'at the start of' : 'after ' . editor_fidelity_show($after) . ' in') . ' ' . editor_fidelity_show($body)
+            . ($typed === '' ? '' : ', then ' . editor_fidelity_show($typed) . ' typed,') . ' is saved as the blocks ' . editor_fidelity_show($blocks)
+            . ($savedBlocks === $blocks && $shownBlocks === $blocks ? '' : ' (Markdown mode ' . editor_fidelity_show($shown) . ', saved ' . editor_fidelity_show($stored) . ')'));
     }
     bts_remove_tree($report);
     bts_site_stop($site);
