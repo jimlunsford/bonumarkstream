@@ -47,7 +47,7 @@ function bms_admin_navigation_areas(): array
         'media' => ['label' => 'Media', 'path' => 'media.php', 'capability' => 'manage_media', 'files' => ['media.php', 'media-upload.php', 'media-edit.php', 'media-regenerate.php']],
         'comments' => ['label' => 'Comments', 'path' => 'comments.php', 'capability' => 'manage_comments', 'files' => ['comments.php', 'users.php', 'user-new.php', 'user-edit.php']],
         'settings' => ['label' => 'Settings', 'path' => 'settings-index.php', 'capability' => 'manage_settings', 'files' => $settingsFiles],
-        'system' => ['label' => 'System', 'path' => 'tools.php', 'capability' => 'view_system', 'files' => ['tools.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'import-markdown.php', 'upgrade.php', 'link-recovery.php', 'system-check.php', 'help.php', 'welcome.php']],
+        'system' => ['label' => 'System', 'path' => 'tools.php', 'capability' => 'view_system', 'files' => ['tools.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'import-markdown.php', 'upgrade.php', 'link-recovery.php', 'editor-recovery.php', 'system-check.php', 'help.php', 'welcome.php']],
     ];
 }
 
@@ -95,6 +95,7 @@ function bms_admin_context_links(string $area): array
             ['label' => 'Import', 'path' => 'import.php', 'capability' => 'view_system', 'files' => ['import.php', 'import-markdown.php']],
             ['label' => 'Upgrade', 'path' => 'upgrade.php', 'capability' => 'view_system'],
             ['label' => 'Link recovery', 'path' => 'link-recovery.php', 'capability' => 'view_system'],
+            ['label' => 'Editor recovery', 'path' => 'editor-recovery.php', 'capability' => 'view_system'],
             ['label' => 'Help', 'path' => 'help.php', 'capability' => 'view_admin'],
         ],
         default => [],

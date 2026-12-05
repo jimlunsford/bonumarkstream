@@ -44,6 +44,7 @@ $groups = [
     'Maintain software' => [
         ['Upgrade', 'upgrade.php', 'Check a trusted release ZIP before explicitly authorizing software replacement.'],
         ['Link Recovery', 'link-recovery.php', 'Find links an earlier editor wrote as # and put their earlier addresses back.'],
+        ['Editor Recovery', 'editor-recovery.php', 'Find blocks v0.8.7’s editor rewrote, such as flattened lists, and put the earlier blocks back.'],
         ['Help', 'help.php', 'Product reference, maintenance and recovery guidance.'],
     ],
 ];
