@@ -1,0 +1,154 @@
+// Checks in Chrome what the editor's Link button stores (Work 59D, L49).
+// Started by scripts/editor-fidelity-runtime-test.php against a disposable
+// install.
+//
+//   node editor-fidelity-browser-test.cjs <base URL> <JSON arguments> <report directory>
+//
+// Arguments: password; links, the addresses to type into the Link button,
+// each with the word it links; and the file names of two Stream Posts that
+// hold those words: visual (linked in the Visual pane) and markdown (linked
+// in Markdown mode). Writes results.json:
+//   visual    for the Visual pane: the links it shows once the words are
+//             linked (text => href), the Markdown that Markdown mode then
+//             shows, whether Update Post saved, and the links the Visual
+//             pane shows when the saved post is opened again
+//   markdown  for Markdown mode: the Markdown once the words are linked,
+//             the links the Visual pane then shows, and whether Update Post
+//             saved
+//   errors    page errors and failed steps
+const {chromium} = require('playwright-core');
+const fs = require('fs');
+const path = require('path');
+
+const [base, rawArguments, out] = process.argv.slice(2);
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
+  throw Error('A disposable loopback install is required.');
+}
+const args = JSON.parse(rawArguments || '{}');
+fs.mkdirSync(out, {recursive: true});
+const result = {visual: {}, markdown: {}, errors: []};
+
+(async () => {
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
+  try {
+    const context = await browser.newContext({viewport: {width: 1440, height: 900}});
+    await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', (error) => result.errors.push(page.url() + ': ' + error.message));
+    // The Link button asks for the address: answer with the next one.
+    let answer = null;
+    page.on('dialog', (dialog) => {
+      if (dialog.type() === 'prompt' && answer !== null) {
+        const value = answer;
+        answer = null;
+        return dialog.accept(value);
+      }
+      return dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss();
+    });
+    const step = async (label, callback) => {
+      process.stdout.write(new Date().toISOString() + ' ' + label + '\n');
+      try {
+        await callback();
+      } catch (error) {
+        result.errors.push(label + ': ' + String(error.message || error).split('\n')[0]);
+      }
+    };
+
+    await page.goto(base + '/admin/login.php');
+    await page.locator('[name=username]').fill('owner');
+    await page.locator('[name=password]').fill(args.password);
+    await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+
+    const open = async (file) => {
+      await page.goto(base + '/admin/edit.php?type=published&file=' + file);
+      await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+    };
+    const mode = async (name) => {
+      await page.locator('#editor-tab-' + name).click();
+      await page.locator('[data-bonumark-editor][data-current-mode="' + name + '"]').waitFor({state: 'attached'});
+    };
+    const save = async () => {
+      await Promise.all([page.waitForNavigation(), page.locator('.publish-main-button').first().click()]);
+    };
+    // The links of the Visual pane: text => href, as the pane has them.
+    const paneLinks = () => page.evaluate(() => {
+      const links = {};
+      document.querySelectorAll('#visual-editor a').forEach((link) => { links[link.textContent.trim()] = link.getAttribute('href'); });
+      return links;
+    });
+    // Selects text in the Visual pane, as a drag over it would; with
+    // collapse, puts the caret right after it instead.
+    const selectInPane = (text, collapse) => page.evaluate(([text, collapse]) => {
+      const visual = document.querySelector('#visual-editor');
+      const walker = document.createTreeWalker(visual, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.nodeValue.indexOf(text);
+        if (at !== -1) {
+          visual.focus();
+          const range = document.createRange();
+          range.setStart(node, collapse ? at + text.length : at);
+          range.setEnd(node, at + text.length);
+          window.getSelection().removeAllRanges();
+          window.getSelection().addRange(range);
+          return;
+        }
+      }
+      throw Error('The Visual pane does not hold ' + JSON.stringify(text));
+    }, [text, !!collapse]);
+    // Selects text in Markdown mode; with collapse, puts the caret after it.
+    const selectInMarkdown = (text, collapse) => page.evaluate(([text, collapse]) => {
+      const field = document.querySelector('#body_markdown');
+      const at = field.value.indexOf(text);
+      if (at === -1) { throw Error('Markdown mode does not hold ' + JSON.stringify(text)); }
+      field.focus();
+      field.setSelectionRange(collapse ? at + text.length : at, at + text.length);
+    }, [text, !!collapse]);
+
+    await step('Link button, Visual pane', async () => {
+      await open(args.visual);
+      await mode('visual');
+      for (const [word, address] of args.links) {
+        await selectInPane(word);
+        answer = address;
+        await page.locator('[data-command="createLink"]').first().click();
+      }
+      // With nothing selected, the address is put in as its own link.
+      await selectInPane(args.end, true);
+      answer = args.solo;
+      await page.locator('[data-command="createLink"]').first().click();
+      result.visual.pane = await paneLinks();
+      await mode('markdown');
+      result.visual.markdown = await page.locator('#body_markdown').inputValue();
+      await save();
+      result.visual.saved = true;
+      await open(args.visual);
+      await mode('visual');
+      result.visual.reopened = await paneLinks();
+    });
+
+    await step('Link button, Markdown mode', async () => {
+      await open(args.markdown);
+      await mode('markdown');
+      for (const [word, address] of args.links) {
+        await selectInMarkdown(word);
+        answer = address;
+        await page.locator('[data-markdown-command="link"]').first().click();
+      }
+      await selectInMarkdown(args.end, true);
+      answer = args.solo;
+      await page.locator('[data-markdown-command="link"]').first().click();
+      result.markdown.markdown = await page.locator('#body_markdown').inputValue();
+      await mode('visual');
+      result.markdown.pane = await paneLinks();
+      await save();
+      result.markdown.saved = true;
+    });
+    await context.close();
+  } catch (error) {
+    result.errors.push(String(error && error.stack || error));
+  } finally {
+    await browser.close();
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result, null, 2));
+  }
+})();

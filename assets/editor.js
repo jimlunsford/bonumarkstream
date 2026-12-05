@@ -993,6 +993,35 @@
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');
   }
 
+  // The address the Link button stores: as the owner typed it, with
+  // whitespace and parentheses percent-encoded, so the Markdown link stays
+  // one link. Never # unless # was typed. '' when nothing was typed.
+  function linkButtonTarget(typed) {
+    return String(typed === null || typeof typed === 'undefined' ? '' : typed).trim().replace(/[\s()]/g, function (character) {
+      return character === '(' ? '%28' : (character === ')' ? '%29' : encodeURIComponent(character));
+    });
+  }
+
+  // The Link button in the Visual pane: the selection becomes a link, or,
+  // with nothing selected, the address is put in as a link to itself. Each
+  // link made points where the public page will point (mdCleanUrl(), which
+  // may be #), and carries the Markdown it stands for in data-md, so the
+  // address is stored as typed (mdTarget()).
+  function createLinkAtSelection(visual, target) {
+    const marker = 'https://bonumark.invalid/link-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount || selection.isCollapsed || !selectionInside(visual)) {
+      insertHtmlAtSelection('<a' + mdAttr('href', marker) + '>' + escapeHtml(target) + '</a>', visual);
+    } else {
+      document.execCommand('createLink', false, marker);
+    }
+    const href = mdCleanUrl(target);
+    visual.querySelectorAll('a[href="' + marker + '"]').forEach(function (link) {
+      link.setAttribute('href', href);
+      link.setAttribute('data-md', '[' + mdTrim(mdInlineChildren(link, true)) + '](' + target + ')');
+    });
+  }
+
   function mdTitle(node, written) {
     if (!node.hasAttribute('title')) { return ''; }
     const title = node.getAttribute('title').replace(/"/g, '');
@@ -1991,9 +2020,9 @@
     if (command === 'link') {
       const range = selectedRange(textarea);
       const selected = textarea.value.slice(range.start, range.end) || 'link text';
-      const url = window.prompt('Enter the link URL');
-      if (url) {
-        replaceTextareaSelection(textarea, '[' + selected + '](' + mdCleanUrl(url) + ')', selected.length + 3);
+      const target = linkButtonTarget(window.prompt('Enter the link URL'));
+      if (target) {
+        replaceTextareaSelection(textarea, '[' + selected + '](' + target + ')', selected.length + 3);
       }
       return;
     }
@@ -2588,9 +2617,9 @@
     visual.focus();
 
     if (command === 'createLink') {
-      const url = window.prompt('Enter the link URL');
-      if (url) {
-        document.execCommand(command, false, mdCleanUrl(url));
+      const target = linkButtonTarget(window.prompt('Enter the link URL'));
+      if (target) {
+        createLinkAtSelection(visual, target);
         visual.dispatchEvent(new Event('input', { bubbles: true }));
       }
       return;
