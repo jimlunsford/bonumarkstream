@@ -1,0 +1,413 @@
+<?php
+/**
+ * Migration 0036: titles and descriptions made from a post's text by the
+ * helpers of v0.8.7 and earlier.
+ *
+ * When those fields are blank, saving a Stream Post stores the title, the
+ * search title, and the meta description made from its text, and saving a
+ * Page its meta description. Through v0.8.7 the text they were made from
+ * lost everything from its first HTML tag on, because ">" was taken out
+ * before the tags: "Intro <ul><li>a</li></ul> tail" read "Intro", and text
+ * that began with a tag read as nothing, so the post was given a title such
+ * as "Media post from Dec 5, 2026". A "<" that began no tag took the rest
+ * of the text with it ("I <3 this" read "I"), and a code span lost text that
+ * looked like a tag ("Use `<div>` here" read "Use here").
+ *
+ * The bms_generated_text_old_*() functions are copies of that generator as
+ * v0.8.7 had it, kept as they are so the migration recognizes what it
+ * stored whatever the current helpers become. The search title is
+ * recognized as v0.8.7 made it and as the source after it did, which kept
+ * the text of two HTML blocks apart.
+ *
+ * A stored value is made again, with the current generator and as saving
+ * the post now would make it, only when it equals exactly what the old
+ * generator makes from the post's current text and the current generator
+ * makes something different. A value the owner wrote, one an import
+ * brought, and one made from text edited since stay as they are. Slugs,
+ * dates, and every other value stay too, and nothing is sent to ActivityPub
+ * followers. Whether the sitemap lists each post is then computed again,
+ * since a post with media whose text read as nothing was marked noindex.
+ */
+
+/** v0.8.7's bms_stream_clean_text_for_seo(). */
+function bms_generated_text_old_clean(string $text): string
+{
+    $text = preg_replace('/```.*?```/s', ' ', $text) ?? $text;
+    $text = preg_replace('/~~~.*?~~~/s', ' ', $text) ?? $text;
+    $text = preg_replace('/^\s{0,3}#{1,6}\s+/m', '', $text) ?? $text;
+    $text = preg_replace('/!\[[^\]]*\]\([^\)]*\)/', ' ', $text) ?? $text;
+    $text = preg_replace('/\[([^\]]+)\]\([^\)]*\)/', '$1', $text) ?? $text;
+    $text = preg_replace('/`([^`]+)`/', '$1', $text) ?? $text;
+    $text = preg_replace('/^[\s>*_`#~\-+=|]+/m', ' ', $text) ?? $text;
+    $text = preg_replace('/[`*_>#~|]+/', ' ', $text) ?? $text;
+    $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = preg_replace('/\s+/', ' ', $text) ?? $text;
+    return trim($text);
+}
+
+/** v0.8.7's bms_text_length(). */
+function bms_generated_text_old_length(string $value): int
+{
+    return function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : count(preg_split('//u', $value, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+}
+
+/** v0.8.7's bms_text_substr(). */
+function bms_generated_text_old_substr(string $value, int $start, ?int $length = null): string
+{
+    if (function_exists('mb_substr')) {
+        return $length === null
+            ? (string)mb_substr($value, $start, null, 'UTF-8')
+            : (string)mb_substr($value, $start, $length, 'UTF-8');
+    }
+    $characters = preg_split('//u', $value, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    return implode('', array_slice($characters, $start, $length));
+}
+
+/** v0.8.7's bms_stream_limit_text(). */
+function bms_generated_text_old_limit(string $text, int $limit, string $suffix = '…'): string
+{
+    $text = trim(preg_replace('/\s+/', ' ', $text) ?? $text);
+    if ($text === '' || $limit < 1) {
+        return '';
+    }
+
+    $length = bms_generated_text_old_length($text);
+    if ($length <= $limit) {
+        return $text;
+    }
+
+    $cut = bms_generated_text_old_substr($text, 0, max(0, $limit - bms_generated_text_old_length($suffix)));
+    $cut = preg_replace('/\s+\S*$/u', '', $cut) ?: $cut;
+    return rtrim($cut, " \t\n\r\0\x0B.,;:!?") . $suffix;
+}
+
+/** v0.8.7's bms_stream_first_sentence(). */
+function bms_generated_text_old_first_sentence(string $body): string
+{
+    $text = bms_generated_text_old_clean($body);
+    if ($text === '') {
+        return '';
+    }
+
+    if (preg_match('/^(.{20,110}?[.!?])\s/u', $text, $match) === 1) {
+        return trim($match[1]);
+    }
+
+    return bms_generated_text_old_limit($text, 90, '');
+}
+
+/** v0.8.7's bms_stream_generated_post_title(): the title a save stored. */
+function bms_generated_text_old_post_title(string $body, string $createdAt = '', string $featuredMedia = '', array $media = [], int $limit = 70): string
+{
+    $candidate = bms_generated_text_old_first_sentence($body);
+    if ($candidate !== '') {
+        $candidate = trim($candidate, " \t\n\r\0\x0B.,;:!?");
+        return bms_generated_text_old_limit($candidate, $limit, '…');
+    }
+
+    $mediaName = trim((string)($media['original_filename'] ?? $media['filename'] ?? ''));
+    if ($mediaName === '' && $featuredMedia !== '') {
+        $mediaName = basename($featuredMedia);
+    }
+    if ($mediaName !== '') {
+        $mediaName = preg_replace('/\.[A-Za-z0-9]{1,8}$/', '', $mediaName) ?? $mediaName;
+        $mediaName = str_replace(['-', '_'], ' ', $mediaName);
+        $mediaName = trim(preg_replace('/\s+/', ' ', $mediaName) ?? $mediaName);
+        if ($mediaName !== '') {
+            return bms_generated_text_old_limit($mediaName, $limit, '…');
+        }
+    }
+
+    $time = strtotime($createdAt) ?: time();
+    return 'Media post from ' . date('M j, Y', $time);
+}
+
+/**
+ * bms_html_block_spaces() with the block tags it knew when the source after
+ * v0.8.7 added it.
+ */
+function bms_generated_text_old_block_spaces(string $html): string
+{
+    if (!str_contains($html, '<')) {
+        return $html;
+    }
+    $blocks = 'address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
+    $result = preg_replace_callback('#(?:<[^<>]*>)+#', static function (array $match) use ($html, $blocks): string {
+        [$tags, $at] = $match[0];
+        $after = $at + strlen($tags);
+        if ($at === 0 || $after >= strlen($html) || str_contains(" \t\n\r\f\v", $html[$at - 1]) || str_contains(" \t\n\r\f\v", $html[$after])) {
+            return $tags;
+        }
+        $block = preg_match('#<\s*/?\s*(?:' . $blocks . ')\b#i', $tags) === 1;
+        return $block ? $tags . ' ' : $tags;
+    }, $html, flags: PREG_OFFSET_CAPTURE);
+    return $result ?? $html;
+}
+
+/**
+ * v0.8.7's bms_seo_clean_title(), or with $blocks the source's after it,
+ * which kept the text of two HTML blocks apart.
+ */
+function bms_generated_text_old_seo_clean_title(string $title, bool $blocks): string
+{
+    $title = html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $title = trim(strip_tags($blocks ? bms_generated_text_old_block_spaces($title) : $title));
+    $title = preg_replace('/\s+/u', ' ', $title) ?? $title;
+    return trim($title);
+}
+
+/** v0.8.7's bms_seo_title_lower(). */
+function bms_generated_text_old_lower(string $title): string
+{
+    return function_exists('mb_strtolower') ? mb_strtolower($title, 'UTF-8') : strtolower($title);
+}
+
+/** v0.8.7's bms_seo_site_title(); $blocks as for bms_generated_text_old_seo_clean_title(). */
+function bms_generated_text_old_site_title(bool $blocks): string
+{
+    $siteTitle = bms_generated_text_old_seo_clean_title((string)bms_setting_or_config('site_name', 'Bonumark Stream'), $blocks);
+    return $siteTitle !== '' ? $siteTitle : 'Bonumark Stream';
+}
+
+/**
+ * v0.8.7's bms_seo_strip_site_title() for the site's own title; $blocks as
+ * for bms_generated_text_old_seo_clean_title().
+ */
+function bms_generated_text_old_strip_site_title(string $title, bool $blocks): string
+{
+    $title = bms_generated_text_old_seo_clean_title($title, $blocks);
+    $siteTitle = bms_generated_text_old_seo_clean_title(bms_generated_text_old_site_title($blocks), $blocks);
+    if ($title === '' || $siteTitle === '') {
+        return $title;
+    }
+
+    $separators = [' | ', ' - ', ' – ', ' — ', ' · ', ' • ', ': '];
+    $changed = true;
+    while ($changed && $title !== '') {
+        $changed = false;
+        foreach ($separators as $separator) {
+            $suffix = $separator . $siteTitle;
+            $prefix = $siteTitle . $separator;
+            $titleLower = bms_generated_text_old_lower($title);
+            $suffixLower = bms_generated_text_old_lower($suffix);
+            $prefixLower = bms_generated_text_old_lower($prefix);
+
+            if (str_ends_with($titleLower, $suffixLower)) {
+                $title = trim((string)(function_exists('mb_substr') ? mb_substr($title, 0, -1 * (function_exists('mb_strlen') ? mb_strlen($suffix) : strlen($suffix)), 'UTF-8') : substr($title, 0, -1 * strlen($suffix))));
+                $changed = true;
+                break;
+            }
+            if (str_starts_with($titleLower, $prefixLower)) {
+                $title = trim((string)(function_exists('mb_substr') ? mb_substr($title, (function_exists('mb_strlen') ? mb_strlen($prefix) : strlen($prefix)), null, 'UTF-8') : substr($title, strlen($prefix))));
+                $changed = true;
+                break;
+            }
+        }
+    }
+
+    return bms_generated_text_old_lower($title) === bms_generated_text_old_lower($siteTitle) ? '' : $title;
+}
+
+/**
+ * v0.8.7's bms_stream_generated_seo_title(): the search title a save
+ * stored; $blocks as for bms_generated_text_old_seo_clean_title().
+ */
+function bms_generated_text_old_seo_title(string $body, string $createdAt, string $featuredMedia, array $media, bool $blocks): string
+{
+    $postTitle = trim(bms_generated_text_old_post_title($body, $createdAt, $featuredMedia, $media, 70));
+    if ($postTitle === '') {
+        $postTitle = 'Stream update';
+    }
+
+    return bms_generated_text_old_limit(bms_generated_text_old_strip_site_title($postTitle, $blocks), 70, '…');
+}
+
+/** v0.8.7's bms_stream_generated_description(): the meta description a save stored. */
+function bms_generated_text_old_description(string $body, string $createdAt = '', string $featuredMedia = '', int $limit = 160): string
+{
+    $text = bms_generated_text_old_clean($body);
+    if ($text !== '') {
+        return bms_generated_text_old_limit($text, $limit, '…');
+    }
+
+    $site = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $time = strtotime($createdAt) ?: time();
+    if (trim($featuredMedia) !== '') {
+        return 'Media post from ' . $site . ' on ' . date('F j, Y', $time) . '.';
+    }
+    return 'Short-form stream post from ' . $site . ' on ' . date('F j, Y', $time) . '.';
+}
+
+/** v0.8.7's bms_plain_excerpt(): the meta description a Page's save stored. */
+function bms_generated_text_old_excerpt(string $text, int $limit = 160): string
+{
+    $text = bms_generated_text_old_clean($text);
+    if ($text === '') {
+        return '';
+    }
+    return bms_generated_text_old_limit($text, $limit, '…');
+}
+
+/**
+ * What a Stream Post's save gave the generator, worked out from the fields
+ * it stored as bms_stream_prepare_metadata_fields() works it out from the
+ * fields it is given: [text, created at, featured media, media context].
+ */
+function bms_generated_text_stream_inputs(array $frontMatter, string $body): array
+{
+    $createdAt = trim((string)($frontMatter['stream_created_at'] ?? $frontMatter['created_at'] ?? $frontMatter['date'] ?? date('Y-m-d H:i:s')));
+    $featuredMedia = trim((string)($frontMatter['featured_media'] ?? ''));
+    $mediaGallery = bms_normalize_media_gallery($frontMatter['media_gallery'] ?? [], $featuredMedia);
+    if ($mediaGallery) {
+        $featuredMedia = (string)$mediaGallery[0];
+    }
+    $text = $body;
+    if (trim($text) === '' && $featuredMedia === '') {
+        $locationLabel = trim((string)($frontMatter['location_name'] ?? $frontMatter['location_area'] ?? $frontMatter['location_locality'] ?? ''));
+        if ($locationLabel !== '') {
+            $text = 'Checked in at ' . $locationLabel . '.';
+        }
+    }
+    return [$text, $createdAt, $featuredMedia, bms_stream_media_context_from_path($featuredMedia)];
+}
+
+/**
+ * For one row of the posts table, the values to store: field => new value,
+ * where 'title', 'description', and 'seo_title' (in the front matter) can
+ * appear. Each is one the old generator made from the post's current text
+ * and the current generator makes differently.
+ */
+function bms_generated_text_changes(array $row): array
+{
+    $postType = (string)($row['post_type'] ?? '');
+    $body = (string)($row['content_body'] ?? '');
+    $frontMatter = json_decode((string)($row['content_front_matter'] ?? ''), true);
+    $frontMatter = is_array($frontMatter) ? $frontMatter : [];
+    $stored = ['description' => $row['description'] ?? null];
+    if ($postType === 'stream') {
+        [$text, $createdAt, $featuredMedia, $media] = bms_generated_text_stream_inputs($frontMatter, $body);
+        $stored['title'] = $row['title'] ?? null;
+        $stored['seo_title'] = $frontMatter['seo_title'] ?? null;
+        $old = [
+            'title' => [bms_generated_text_old_post_title($text, $createdAt, $featuredMedia, $media, 70)],
+            'seo_title' => [
+                bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, false),
+                bms_generated_text_old_seo_title($text, $createdAt, $featuredMedia, $media, true),
+            ],
+            'description' => [bms_generated_text_old_description($text, $createdAt, $featuredMedia)],
+        ];
+        $new = [
+            'title' => static fn(): string => bms_stream_admin_title_from_body($text, $createdAt, $featuredMedia, $media),
+            'seo_title' => static fn(): string => bms_stream_generated_seo_title($text, $createdAt, $featuredMedia, $media),
+            'description' => static fn(): string => bms_stream_generated_description($text, $createdAt, $featuredMedia),
+        ];
+    } elseif ($postType === 'page') {
+        $old = ['description' => [bms_generated_text_old_excerpt($body, 160)]];
+        $new = ['description' => static fn(): string => bms_plain_excerpt($body, 160)];
+    } else {
+        return [];
+    }
+
+    $changes = [];
+    foreach ($old as $field => $values) {
+        $value = $stored[$field] ?? null;
+        if (!is_string($value) || !in_array($value, $values, true)) {
+            continue;
+        }
+        $current = $new[$field]();
+        if ($current !== $value) {
+            $changes[$field] = $current;
+        }
+    }
+    return $changes;
+}
+
+/**
+ * Migration 0036's PHP step. Reads the posts table in batches of $batch
+ * rows by id, so an archive of any size takes constant memory. For each
+ * post and Page it stores the values bms_generated_text_changes() gives:
+ * the title and description in their columns, and in the front matter,
+ * where a save stores them too, along with the search title. The content
+ * hash follows the front matter, as a save computes it, if it matched
+ * before. Then it stores whether the sitemap lists the post, where that
+ * changed. Repeating it changes nothing more. Returns how many values it
+ * changed: ['title' => n, 'seo_title' => n, 'description' => n,
+ * 'in_sitemap' => n].
+ */
+function bms_generated_text_migrate(PDO $pdo, string $prefix, int $batch = 500): array
+{
+    require_once __DIR__ . '/sitemap.php';
+    bms_setting_forget();
+    bms_apply_site_timezone();
+
+    $table = '`' . $prefix . 'posts`';
+    $select = $pdo->prepare('SELECT id, author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_hash, markdown_path, date_published, created_at, updated_at, published_at, scheduled_at, in_sitemap'
+        . ' FROM ' . $table . ' WHERE id > ? ORDER BY id LIMIT ' . max(1, $batch));
+    $counts = ['title' => 0, 'seo_title' => 0, 'description' => 0, 'in_sitemap' => 0];
+    $after = 0;
+    while (true) {
+        $select->execute([$after]);
+        $rows = $select->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return $counts;
+        }
+        foreach ($rows as $row) {
+            $after = (int)$row['id'];
+            $set = [];
+            $params = [];
+            $changes = bms_generated_text_changes($row);
+            if ($changes !== []) {
+                $before = (string)$row['content_front_matter'];
+                $frontMatter = json_decode($before, true);
+                $frontMatter = is_array($frontMatter) ? $frontMatter : [];
+                $edited = $frontMatter;
+                foreach ($changes as $field => $value) {
+                    $stored = $field === 'seo_title' ? $frontMatter['seo_title'] : $row[$field];
+                    if (array_key_exists($field, $edited) && $edited[$field] === $stored) {
+                        $edited[$field] = $value;
+                    }
+                }
+                $encoded = $edited !== $frontMatter ? json_encode($edited, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : $before;
+                if (!is_string($encoded)) {
+                    // Front matter that cannot be written again keeps every
+                    // value, so the columns keep theirs too.
+                    $changes = [];
+                    $encoded = $before;
+                }
+                foreach ($changes as $field => $value) {
+                    if ($field !== 'seo_title') {
+                        $row[$field] = $value;
+                        $set[] = $field . ' = ?';
+                        $params[] = $value;
+                    }
+                    $counts[$field]++;
+                }
+                if ($encoded !== $before) {
+                    $row['content_front_matter'] = $encoded;
+                    $set[] = 'content_front_matter = ?';
+                    $params[] = $encoded;
+                    $body = (string)$row['content_body'];
+                    if (hash_equals((string)($row['content_hash'] ?? ''), hash('sha256', $body . "\n" . $before))) {
+                        $set[] = 'content_hash = ?';
+                        $params[] = hash('sha256', $body . "\n" . $encoded);
+                    }
+                }
+            }
+            // The sitemap's choice reads the post as it now stands. A post
+            // with no stored place yet gets one, this with it, when a list
+            // is next read.
+            if ($row['in_sitemap'] !== null) {
+                $listed = bms_stream_sitemap_lists(bms_database_row_to_content_page($row)) ? 1 : 0;
+                if ($listed !== (int)$row['in_sitemap']) {
+                    $counts['in_sitemap']++;
+                    $set[] = 'in_sitemap = ?';
+                    $params[] = $listed;
+                }
+            }
+            if ($set !== []) {
+                $params[] = (int)$row['id'];
+                $pdo->prepare('UPDATE ' . $table . ' SET ' . implode(', ', $set) . ' WHERE id = ?')->execute($params);
+            }
+        }
+    }
+}
