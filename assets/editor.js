@@ -645,6 +645,8 @@
     if (value === '' || value.indexOf('\0') !== -1 || /[\r\n]/.test(value)) { return '#'; }
     if (value.charAt(0) === '#') { return /^#[A-Za-z0-9_\-:.]+$/.test(value) ? value : '#'; }
     if (value.slice(0, 2) === '//') { return '#'; }
+    // A phone number, before parse_url() can read tel:911 as a host and a port.
+    if (/^tel:/i.test(value)) { return value; }
     const bytes = mdUtf8(value);
     const parts = mdParseUrl(bytes);
     if (parts && parts.scheme) {

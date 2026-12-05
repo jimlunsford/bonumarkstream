@@ -1,6 +1,6 @@
 // Checks in Chrome what the editor's Link button stores (Work 59D, L49),
-// what HTML pasted into the middle of a paragraph becomes (L47), and the
-// word count of each mode (L48).
+// where the panes point phone links, what HTML pasted into the middle of a
+// paragraph becomes (L47), and the word count of each mode (L48).
 // Started by scripts/editor-fidelity-runtime-test.php against a disposable
 // install.
 //
@@ -9,7 +9,8 @@
 // Arguments: password; links, the addresses to type into the Link button,
 // each with the word it links; and the file names of two Stream Posts that
 // hold those words: visual (linked in the Visual pane) and markdown (linked
-// in Markdown mode); and pastes, each a Stream Post's file name, the text
+// in Markdown mode); phone, the file name of a Stream Post with phone
+// links; and pastes, each a Stream Post's file name, the text
 // the caret is put after in its Visual pane, whether Enter is pressed
 // there, the HTML pasted, and the text typed after it; and counts, the file
 // names of Stream Posts whose word counts are read.
@@ -21,6 +22,8 @@
 //   markdown  for Markdown mode: the Markdown once the words are linked,
 //             the links the Visual pane then shows, and whether Update Post
 //             saved
+//   phone     the links the Visual pane and the Preview pane show for the
+//             post with phone links (text => href)
 //   pastes    for each paste, by file name: the Markdown that Markdown mode
 //             shows after it, and whether Update Post saved
 //   counts    for each counted post, by file name: the word and character
@@ -156,6 +159,20 @@ const result = {visual: {}, markdown: {}, pastes: {}, counts: {}, errors: []};
       await save();
       result.markdown.saved = true;
     });
+
+    if (args.phone) {
+      await step('Phone links', async () => {
+        await open(args.phone);
+        await mode('visual');
+        result.phone = {visual: await paneLinks()};
+        await mode('preview');
+        result.phone.preview = await page.evaluate(() => {
+          const links = {};
+          document.querySelectorAll('[data-editor-preview] a').forEach((link) => { links[link.textContent.trim()] = link.getAttribute('href'); });
+          return links;
+        });
+      });
+    }
 
     const counts = async () => ({
       words: (await page.locator('[data-editor-word-count]').textContent()).trim(),

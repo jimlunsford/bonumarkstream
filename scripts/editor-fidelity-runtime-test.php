@@ -11,6 +11,10 @@
  *   nothing selected, the Visual pane puts the address in as a link to
  *   itself. The Visual pane links where the public page links, before and
  *   after the post is saved.
+ * - Phone links. A tel: address written in a post, such as tel:+15550100 or
+ *   tel:911, is a link on the public page, in the feed, in the copy sent to
+ *   ActivityPub followers, and in the Visual and Preview panes. ./ and ../
+ *   addresses still point at # there.
  * - L47, HTML pasted into the middle of a paragraph in the Visual pane. A
  *   pasted list, code block, and table are saved as blocks of their own,
  *   with the halves of the paragraph before and after them; pasted at the
@@ -107,6 +111,19 @@ bts_section('Editor fidelity', static function () use ($source): void {
     ];
     $solo = 'mailto:solo@example.test';
     $words = implode(' ', array_keys($links)) . ' end.';
+    // Phone links: link text => [address written in the post, where the
+    // public page, the feed, the copy sent to followers, and the panes
+    // point it].
+    $phone = [
+        'the office' => ['tel:+15550100', 'tel:+15550100'],
+        'emergency' => ['tel:911', 'tel:911'],
+        'the desk' => ['TEL:+1-555-0100;ext=12', 'TEL:+1-555-0100;ext=12'],
+        'up a level' => ['../x', '#'],
+        'next door' => ['./x', '#'],
+    ];
+    $phoneBody = 'Call ' . implode(', ', array_map(static fn(string $text, array $link): string => '[' . $text . '](' . $link[0] . ')', array_keys($phone), $phone)) . '.';
+    $phoneExpected = array_map(static fn(array $link): string => $link[1], $phone);
+    ksort($phoneExpected);
     // L47: slug => [body, text the caret goes after, HTML pasted, typed
     // after, the blocks saved, and whether Enter is pressed before the
     // paste].
@@ -132,7 +149,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
         // Over 20,000 characters, Markdown mode counts once typing pauses.
         'count-long' => [implode(' ', array_fill(0, 4000, 'words')), 4000],
     ];
-    $posts = ['links-visual' => "\n" . $words . "\n", 'links-markdown' => "\n" . $words . "\n"];
+    $posts = ['links-visual' => "\n" . $words . "\n", 'links-markdown' => "\n" . $words . "\n", 'phone-links' => "\n" . $phoneBody . "\n"];
     foreach ($countPosts as $slug => [$body]) {
         $posts[$slug] = "\n" . $body . "\n";
     }
@@ -150,6 +167,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
         'solo' => $solo,
         'visual' => 'links-visual.md',
         'markdown' => 'links-markdown.md',
+        'phone' => 'phone-links.md',
         'counts' => array_map(static fn(string $slug): string => $slug . '.md', array_keys($countPosts)),
         'pastes' => array_map(static fn(string $slug, array $paste): array => ['file' => $slug . '.md', 'after' => $paste[1], 'html' => $paste[2], 'typed' => $paste[3], 'enter' => (bool)($paste[5] ?? false)], array_keys($pastes), $pastes),
     ]);
@@ -187,6 +205,38 @@ bts_section('Editor fidelity', static function () use ($source): void {
             ksort($expected);
             bts_check($paneLinks === $expected, ucfirst($pane) . ' links where the public page links: ' . editor_fidelity_show($expected) . ($paneLinks === $expected ? '' : ' (pane ' . editor_fidelity_show($paneLinks) . ')'));
         }
+    }
+
+    // Phone links: the public page, the feeds, the copy sent to followers,
+    // and both panes link tel:, and still point ./ and ../ at #.
+    $texts = array_keys($phone);
+    $public = bts_request($site, '/stream/phone-links/', $owner);
+    $publicLinks = editor_fidelity_public_links((string)$public['body'], $texts);
+    ksort($publicLinks);
+    bts_check($public['status'] === 200 && $publicLinks === $phoneExpected, 'The public page links ' . editor_fidelity_show($phoneExpected)
+        . ($publicLinks === $phoneExpected ? '' : ' (HTTP ' . $public['status'] . ', ' . editor_fidelity_show($publicLinks) . ')'));
+    foreach (['/feed.xml', '/stream/feed.xml'] as $feedPath) {
+        $feed = (string)bts_request($site, $feedPath, $owner)['body'];
+        $feedLinks = [];
+        foreach ($phone as $text => [, $href]) {
+            if (str_contains($feed, '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . $text . '</a>')) {
+                $feedLinks[$text] = $href;
+            }
+        }
+        ksort($feedLinks);
+        bts_check($feedLinks === $phoneExpected, 'The feed item in ' . $feedPath . ' links the same' . ($feedLinks === $phoneExpected ? '' : ' (found ' . editor_fidelity_show($feedLinks) . ')'));
+    }
+    $federated = (string)bts_run($site, <<<'PHP'
+        $row = $pdo->query('SELECT * FROM `' . $prefix . "posts` WHERE slug = 'phone-links'")->fetch(PDO::FETCH_ASSOC);
+        bts_out((string)(bms_activitypub_post_object(bms_database_row_to_content_page($row), 'https://example.test')['content'] ?? ''));
+        PHP);
+    $federatedLinks = editor_fidelity_public_links($federated, $texts);
+    ksort($federatedLinks);
+    bts_check($federatedLinks === $phoneExpected, 'The copy sent to ActivityPub followers links the same' . ($federatedLinks === $phoneExpected ? '' : ' (' . editor_fidelity_show($federatedLinks) . ')'));
+    foreach (['visual' => 'The Visual pane', 'preview' => 'The Preview pane'] as $pane => $label) {
+        $paneLinks = array_intersect_key((array)($result['phone'][$pane] ?? []), $phoneExpected);
+        ksort($paneLinks);
+        bts_check($paneLinks === $phoneExpected, $label . ' links the same' . ($paneLinks === $phoneExpected ? '' : ' (' . editor_fidelity_show($paneLinks) . ')'));
     }
 
     foreach ($countPosts as $slug => [$body, $expected]) {

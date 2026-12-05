@@ -357,8 +357,8 @@ bts_section('Link recovery screen', static function () use ($source): void {
     bts_check($twice['row']['content_body'] === "\nSay [here](mailto:first@example.test) and then say [here](notes/second.html) again.\n" && $twice['row']['status'] === 'draft',
         'Two links with the same text get their own addresses back, in a draft that stays a draft');
     $public = bts_request($site, '/stream/v087-post/', $owner);
-    bts_check(str_contains($public['body'], 'href="archive/2024/"') && str_contains($public['body'], 'href="tel:+15550100"') === false && str_contains($public['body'], 'href="contact.html"'),
-        'The public page links the restored addresses (tel: shows as # there, as Bonumark links only web and mail addresses)');
+    bts_check(str_contains($public['body'], 'href="archive/2024/"') && str_contains($public['body'], 'href="tel:+15550100"') && str_contains($public['body'], 'href="contact.html"'),
+        'The public page links the restored addresses, the phone number too');
 
     // Requests that must change nothing.
     $page = bts_request($site, '/admin/link-recovery.php', $owner);
