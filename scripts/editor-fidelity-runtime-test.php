@@ -14,9 +14,10 @@
  * - L47, HTML pasted into the middle of a paragraph in the Visual pane. A
  *   pasted list, code block, and table are saved as blocks of their own,
  *   with the halves of the paragraph before and after them; pasted at the
- *   end of a paragraph, a list adds no empty paragraph; a pasted phrase
- *   stays in its paragraph. Typing after the paste goes on where the pasted
- *   HTML ends.
+ *   end of a paragraph, a list adds no empty paragraph; pasted into the
+ *   empty paragraph Enter makes, a list takes its place; a pasted phrase
+ *   stays in its paragraph, or in its list item. Typing after the paste
+ *   goes on where the pasted HTML ends.
  * - L48, the word count. Visual and Markdown modes show the same count for
  *   the same post: list markers, heading and quote marks, link addresses,
  *   images, table rules, code fences, and HTML tags are no words, and the
@@ -107,7 +108,8 @@ bts_section('Editor fidelity', static function () use ($source): void {
     $solo = 'mailto:solo@example.test';
     $words = implode(' ', array_keys($links)) . ' end.';
     // L47: slug => [body, text the caret goes after, HTML pasted, typed
-    // after, the blocks saved].
+    // after, the blocks saved, and whether Enter is pressed before the
+    // paste].
     $pastes = [
         'paste-list' => ["First half second half.", 'First half', '<ul><li>one</li><li>two</li></ul>', '', ['First half', "- one\n- two", 'second half.']],
         'paste-code' => ["Code before code after.", 'Code before', "<pre><code>line one\nline two</code></pre>", '', ['Code before', "```\nline one\nline two\n```", 'code after.']],
@@ -115,6 +117,8 @@ bts_section('Editor fidelity', static function () use ($source): void {
         'paste-end' => ["End of paragraph.", 'End of paragraph.', '<ul><li>last item</li></ul>', '', ['End of paragraph.', '- last item']],
         'paste-start' => ["Start of paragraph.", '', '<ul><li>first item</li></ul>', 'Typed ', ['- first item', 'Typed Start of paragraph.']],
         'paste-phrase' => ["Inline here stays.", 'Inline here', '<b>bold phrase</b>', '', ['Inline here**bold phrase** stays.']],
+        'paste-item-phrase' => ["- first item\n- second item", 'first', '<b>bold phrase</b>', '', ["- first**bold phrase** item\n- second item"]],
+        'paste-enter' => ["Enter here.", 'Enter here.', '<ul><li>one</li><li>two</li></ul>', '', ['Enter here.', "- one\n- two"], true],
     ];
     // L48: slug => [body, the words the Visual pane shows]. An imported
     // figure is shown in the Visual pane as a protected block, with its label.
@@ -147,7 +151,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
         'visual' => 'links-visual.md',
         'markdown' => 'links-markdown.md',
         'counts' => array_map(static fn(string $slug): string => $slug . '.md', array_keys($countPosts)),
-        'pastes' => array_map(static fn(string $slug, array $paste): array => ['file' => $slug . '.md', 'after' => $paste[1], 'html' => $paste[2], 'typed' => $paste[3]], array_keys($pastes), $pastes),
+        'pastes' => array_map(static fn(string $slug, array $paste): array => ['file' => $slug . '.md', 'after' => $paste[1], 'html' => $paste[2], 'typed' => $paste[3], 'enter' => (bool)($paste[5] ?? false)], array_keys($pastes), $pastes),
     ]);
     $browser = proc_open(['node', __DIR__ . '/editor-fidelity-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
     fclose($pipes[0]);
@@ -197,11 +201,12 @@ bts_section('Editor fidelity', static function () use ($source): void {
     }
 
     foreach ($pastes as $slug => [$body, $after, $html, $typed, $blocks]) {
+        $enter = (bool)($pastes[$slug][5] ?? false);
         $shown = (string)($result['pastes'][$slug . '.md']['markdown'] ?? '');
         $stored = (string)(bts_row($site, 'posts', 'slug = ?', [$slug])['content_body'] ?? '');
         $savedBlocks = preg_split('/\n[ \t]*\n/', trim(str_replace("\r\n", "\n", $stored))) ?: [];
         $shownBlocks = preg_split('/\n[ \t]*\n/', trim($shown)) ?: [];
-        bts_check($savedBlocks === $blocks && $shownBlocks === $blocks, editor_fidelity_show($html) . ' pasted ' . ($after === '' ? 'at the start of' : 'after ' . editor_fidelity_show($after) . ' in') . ' ' . editor_fidelity_show($body)
+        bts_check($savedBlocks === $blocks && $shownBlocks === $blocks, editor_fidelity_show($html) . ' pasted ' . ($after === '' ? 'at the start of' : ($enter ? 'into the paragraph Enter makes after ' : 'after ') . editor_fidelity_show($after) . ' in') . ' ' . editor_fidelity_show($body)
             . ($typed === '' ? '' : ', then ' . editor_fidelity_show($typed) . ' typed,') . ' is saved as the blocks ' . editor_fidelity_show($blocks)
             . ($savedBlocks === $blocks && $shownBlocks === $blocks ? '' : ' (Markdown mode ' . editor_fidelity_show($shown) . ', saved ' . editor_fidelity_show($stored) . ')'));
     }

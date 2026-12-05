@@ -10,8 +10,9 @@
 // each with the word it links; and the file names of two Stream Posts that
 // hold those words: visual (linked in the Visual pane) and markdown (linked
 // in Markdown mode); and pastes, each a Stream Post's file name, the text
-// the caret is put after in its Visual pane, and the HTML pasted there; and
-// counts, the file names of Stream Posts whose word counts are read.
+// the caret is put after in its Visual pane, whether Enter is pressed
+// there, the HTML pasted, and the text typed after it; and counts, the file
+// names of Stream Posts whose word counts are read.
 // Writes results.json:
 //   visual    for the Visual pane: the links it shows once the words are
 //             linked (text => href), the Markdown that Markdown mode then
@@ -185,6 +186,9 @@ const result = {visual: {}, markdown: {}, pastes: {}, counts: {}, errors: []};
         await open(paste.file);
         await mode('visual');
         await selectInPane(paste.after, true);
+        if (paste.enter) {
+          await page.keyboard.press('Enter');
+        }
         await page.evaluate(([html, text]) => {
           const transfer = new DataTransfer();
           transfer.setData('text/html', html);
