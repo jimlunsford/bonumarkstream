@@ -763,7 +763,7 @@ bts_section('Editor recovery with a large archive at memory_limit=128M', static 
         $results = [];
         $results['first page'] = $measure('/admin/editor-recovery.php');
         $results['next page'] = $measure($results['first page']['screen']['next'] !== '' ? html_entity_decode($results['first page']['screen']['next'], ENT_QUOTES, 'UTF-8') : '/admin/editor-recovery.php?before=1');
-        $results['a page of posts without results'] = $measure('/admin/editor-recovery.php?before=' . (int)$marks['clean_start']);
+        $results['page of posts without results'] = $measure('/admin/editor-recovery.php?before=' . (int)$marks['clean_start']);
         $results['last page'] = $measure('/admin/editor-recovery.php?before=' . (int)$marks['oldest']);
         foreach ($results as $label => $result) {
             bts_check($result['status'] === 200 && $result['peak'] > 0 && $result['peak'] < EDITOR_RECOVERY_MEMORY_CEILING,
@@ -778,7 +778,7 @@ bts_section('Editor recovery with a large archive at memory_limit=128M', static 
         bts_check(($results['first page']['screen']['summary']['Stream Posts with revisions'] ?? '') === (string)$largeCount, 'The summary counts all ' . number_format($largeCount) . ' posts');
         bts_check(array_key_first($results['first page']['screen']['items']) === 'Archived post ' . ($largeCount - 1) && array_key_first($results['next page']['screen']['items']) === 'Archived post ' . ($largeCount - 21),
             'Older posts continues where the first page ended (' . array_key_first($results['next page']['screen']['items']) . ')');
-        $quiet = $results['a page of posts without results'];
+        $quiet = $results['page of posts without results'];
         bts_check($quiet['screen']['items'] === [] && $quiet['screen']['empty'] === 'None in these posts.' && $quiet['screen']['next'] !== '' && $quiet['screen']['pager'] === '400 of ' . $largeCount . ' posts checked on this page',
             'A page of posts without results stops after 400 posts, says none were found there, and links to older posts (' . $quiet['screen']['pager'] . ')');
         bts_check($results['last page']['screen']['next'] === '' && array_key_last($results['last page']['screen']['items']) === 'Archived post 0', 'The last page ends with the oldest post and offers no older posts');
