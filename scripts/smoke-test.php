@@ -73,9 +73,10 @@ function bm_smoke_is_repository_only(string $relative): bool
 
 /**
  * Every file in the tree, sorted. With $skipGitFolder, used for a source tree
- * (--source-tree), a .git folder at the root is left out: it holds Git's own
- * data, not package files, so the test can run in a repository checkout. A
- * release package is checked without it, since a package must not have one.
+ * (--source-tree), .git at the root is left out: Git's folder in a checkout,
+ * or in a worktree the file that names it. It holds Git's own data, not
+ * package files, so the test can run in a repository checkout. A release
+ * package is checked without it, since a package must not have one.
  */
 function bm_smoke_files(string $root, bool $skipGitFolder): array
 {
@@ -83,7 +84,7 @@ function bm_smoke_files(string $root, bool $skipGitFolder): array
     $iterator = new RecursiveIteratorIterator(
         new RecursiveCallbackFilterIterator(
             new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
-            static fn(SplFileInfo $item): bool => !($skipGitFolder && $item->getFilename() === '.git' && $item->getPath() === $root && $item->isDir())
+            static fn(SplFileInfo $item): bool => !($skipGitFolder && $item->getFilename() === '.git' && $item->getPath() === $root)
         ),
         RecursiveIteratorIterator::LEAVES_ONLY
     );
