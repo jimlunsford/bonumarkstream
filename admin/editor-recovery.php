@@ -52,11 +52,11 @@ $where = static function (array $block): string {
     return $block['from'] === $block['to'] ? 'Line ' . ($block['from'] + 1) : 'Lines ' . ($block['from'] + 1) . ' to ' . ($block['to'] + 1);
 };
 $reasons = [
-    'edited' => 'This block was also edited after v0.8.7 rewrote it, so it is not restored: compare the revision with the post and edit the post.',
+    'edited' => 'This block was also edited after the editor of v0.5.0 to v0.8.7 rewrote it, so it is not restored: compare the revision with the post and edit the post.',
     'edited_in_save' => 'This block was also edited in the save that rewrote it, so it is not restored: compare the revision with the post and edit the post.',
     'ambiguous' => 'This block lines up with more than one earlier block, so it is not restored: compare the revision with the post.',
     'moved' => 'This block is in another place than in the revision, so it is not restored: compare the revision with the post.',
-    'removed' => 'v0.8.7’s editor removed blocks like this one, but it may also have been deleted on purpose, so it is not put back: compare the revision with the post.',
+    'removed' => 'The editor of v0.5.0 to v0.8.7 removed blocks like this one, but it may also have been deleted on purpose, so it is not put back: compare the revision with the post.',
     'address' => 'A link in this block was given an address that this revision does not have, so it is not restored: compare the revision with the post.',
 ];
 $restoreForm = static function (array $item, array $plan, string $label, string $description) use ($escape, $before): string {
@@ -82,7 +82,7 @@ echo bms_admin_recovery_views('editor-recovery.php');
 ?>
 <div class="system-workspace">
   <p class="system-intro">Blocks of your Stream Posts that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor, such as nested lists made flat, lists numbered again from 1, link and image titles, code languages and alternative text changed, and hard-wrapped lines joined, with the block as an earlier revision of the same post had it. Reading this page changes nothing. A block changes only when you choose Restore.</p>
-  <p class="system-note">Pages are not covered: they keep no revisions. Saves made by v0.5.0 to v0.8.5, whose editor also rewrote a post when it was saved, are listed too; saves made by earlier versions are listed only where they rewrote a block exactly as one of those versions did. Links written as <code>#</code> are also listed under <a href="<?= $escape(bms_admin_url('link-recovery.php')) ?>">Links</a>; restoring a block here puts back its links’ addresses too.</p>
+  <p class="system-note">Pages are not covered: they keep no revisions. Links written as <code>#</code> are also listed under <a href="<?= $escape(bms_admin_url('link-recovery.php')) ?>">Links</a>; restoring a block here puts back its links’ addresses too.</p>
   <?php if ($screen === null): ?>
     <div class="notice-stack"><div class="flash notice error" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Posts could not be read</strong><p><?= $escape($loadError) ?></p></div></div></div>
   <?php else: ?>
@@ -94,13 +94,13 @@ echo bms_admin_recovery_views('editor-recovery.php');
 
     <?php if ($screen['items'] === [] && $screen['before'] === 0 && !$screen['more']): ?>
     <section class="system-section" id="rewritten-blocks">
-      <div class="settings-empty-state"><h2>No rewritten blocks were found.</h2><p class="meta"><?= (int)$screen['total_posts'] === 0 ? 'No Stream Post has a revision, so there is nothing to compare.' : 'No Stream Post holds a block that v0.8.7’s editor made of a block in one of its revisions.' ?></p></div>
+      <div class="settings-empty-state"><h2>No rewritten blocks were found.</h2><p class="meta"><?= (int)$screen['total_posts'] === 0 ? 'No Stream Post has a revision, so there is nothing to compare.' : 'No Stream Post holds a block that the editor of v0.5.0 to v0.8.7 made of a block in one of its revisions.' ?></p></div>
     </section>
     <?php else: ?>
     <section class="system-section" id="rewritten-blocks" aria-labelledby="rewritten-blocks-heading">
       <div class="settings-record-heading"><div><h2 id="rewritten-blocks-heading">Rewritten blocks</h2><p class="meta">Each block is shown as it is now and as the earlier revision had it. A block is found when the post holds exactly what the editor of v0.5.0 to v0.8.7 made of the earlier block; Restore puts the earlier block back and changes nothing else. The version before the restore is kept as a revision. A block marked unsure is not restored: compare the revision with the post and choose.</p></div><span class="operation-risk-label is-sensitive">Restore writes the post</span></div>
       <?php if ($screen['items'] === []): ?>
-        <div class="settings-empty-state"><h3>None in these posts.</h3><p class="meta">No post checked on this page holds a block that v0.8.7’s editor rewrote.<?= $screen['more'] ? ' Older posts are checked on the next page.' : '' ?></p></div>
+        <div class="settings-empty-state"><h3>None in these posts.</h3><p class="meta">No post checked on this page holds a block that the editor of v0.5.0 to v0.8.7 rewrote.<?= $screen['more'] ? ' Older posts are checked on the next page.' : '' ?></p></div>
       <?php else: ?>
         <div class="import-preview-list">
         <?php foreach ($screen['items'] as $item): ?>
@@ -117,8 +117,8 @@ echo bms_admin_recovery_views('editor-recovery.php');
                 <?= $restoreForm($item, $all, 'Restore all ' . count($all) . ' blocks', 'in “' . $title($item) . '”') ?>
               <?php endif; ?>
             </div>
-            <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only this post’s newest revisions were compared: it has more than this screen reads for one post. A block v0.8.7’s editor rewrote in an older save is not listed here; its older revisions are in <a href="<?= $escape(bms_admin_url('revisions.php?slug=' . rawurlencode($item['slug']))) ?>">Revisions</a>.</p><?php endif; ?>
-            <?php if (!empty($item['unreadable'])): ?><p class="system-note">One of this post’s revisions holds text this check cannot convert as v0.8.7 did, so revisions older than it were not compared.</p><?php endif; ?>
+            <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only this post’s newest revisions were compared: it has more than this screen reads for one post. A block the editor of v0.5.0 to v0.8.7 rewrote in an older save is not listed here; its older revisions are in <a href="<?= $escape(bms_admin_url('revisions.php?slug=' . rawurlencode($item['slug']))) ?>">Revisions</a>.</p><?php endif; ?>
+            <?php if (!empty($item['unreadable'])): ?><p class="system-note">One of this post’s revisions holds text this check cannot convert as the editor of v0.5.0 to v0.8.7 did, so revisions older than it were not compared.</p><?php endif; ?>
             <?php foreach ($item['blocks'] as $block): ?>
               <?php $revision = (array)$block['revision']; $number = (int)$block['ordinal'] + 1; ?>
               <div class="system-check-row" id="editor-recovery-<?= (int)$item['post_id'] ?>-block-<?= $number ?>">

@@ -60,7 +60,11 @@
  *   Recovery does when no link points at #;
  * - the screen's opening sentence, its explanation of Rewritten blocks, and
  *   the Recovery entry of Admin → System name the editor of v0.5.0 to v0.8.7
- *   (Work 59F, L59);
+ *   (Work 59F, L59); so do the reasons an edited or a deleted block is not
+ *   restored, the notes beside a post whose older revisions were not
+ *   compared, what the screen says when it finds nothing, and Recovery →
+ *   Links' note on the Editor view, and the note under the opening sentence
+ *   no longer repeats which saves are listed (L59, follow-up);
  * - with about 15,000 posts at memory_limit=128M, the first, next and last
  *   pages, and a page of 400 posts without results, answer 200 and stay well
  *   below the limit.
@@ -498,8 +502,10 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check(($first['screen']['summary']['Stream Posts with revisions'] ?? '') === (string)$candidates,
         'The summary counts the ' . $candidates . ' Stream Posts with revisions (' . ($first['screen']['summary']['Stream Posts with revisions'] ?? '?') . ')');
     bts_check(str_contains($first['body'], 'Pages are not covered: they keep no revisions.'), 'The screen says Pages are not covered');
-    bts_check(str_contains($first['body'], 'Saves made by v0.5.0 to v0.8.5, whose editor also rewrote a post when it was saved, are listed too; saves made by earlier versions are listed only where they rewrote a block exactly as one of those versions did.'),
-        'The screen says which earlier saves it covers');
+    // The opening sentence names the editor of v0.5.0 to v0.8.7, so the note
+    // under it no longer repeats which saves are listed (Work 59F, L59).
+    bts_check(!str_contains($first['body'], 'Saves made by v0.5.0 to v0.8.5') && str_contains($first['body'], 'Pages are not covered: they keep no revisions. Links written as'),
+        'The note under the opening sentence no longer repeats which saves are listed, and keeps what it says of Pages and Links');
     // The editor of every version whose saves are listed (Work 59F, L59).
     foreach ([
         'Blocks of your Stream Posts that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor,' => 'The screen\'s opening sentence',
@@ -575,6 +581,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
             && str_contains($blocks[0]['reason'], 'so it is not restored') && str_contains($blocks[0]['original'], '  - One A') && $blocks[1]['restore'] && str_contains($blocks[1]['changes'], 'Titles'),
             'A list ' . $how . ' is unsure, with Compare Revision and no Restore; the other rewritten block of the post is found (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $blocks)) . ')');
     }
+    $edited = (string)($all['items']['Edited after']['blocks'][0]['reason'] ?? '');
+    bts_check(str_starts_with($edited, 'This block was also edited after the editor of v0.5.0 to v0.8.7 rewrote it,'), 'The reason an edited block is not restored names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($edited));
     // Blocks that cannot be lined up with one earlier block.
     foreach (['Lines up twice' => ['lines up with more than one earlier block', 'a list two different earlier lists could be'], 'Moved later' => ['is in another place than in the revision', 'a list the owner moved after v0.8.7 rewrote it']] as $title => [$reason, $how]) {
         $blocks = $all['items'][$title]['blocks'] ?? [];
@@ -591,6 +599,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check(array_column($deleted, 'state') === ['unsure'] && !$deleted[0]['restore'] && $deleted[0]['compare'] > 0 && $deleted[0]['compare'] === $deleted[0]['revision']
         && str_contains($deleted[0]['reason'], 'deleted on purpose') && $deleted[0]['now'] === null && str_starts_with($deleted[0]['original'], '<figure>'),
         'An imported figure deleted in a save that shows no other sign of v0.8.7 is unsure, with Compare Revision and no Restore (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ($block['restore'] ? ' with Restore' : '') . ': ' . $block['reason'], $deleted)) . ')');
+    $removed = (string)($deleted[0]['reason'] ?? '');
+    bts_check(str_starts_with($removed, 'The editor of v0.5.0 to v0.8.7 removed blocks like this one,'), 'The reason a deleted block is not put back names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($removed));
     $compareId = (int)($all['items']['Edited after']['blocks'][0]['compare'] ?? 0);
     $compare = bts_request($site, '/admin/compare-revision.php?id=' . $compareId, $owner);
     bts_check($compare['status'] === 200 && str_contains($compare['body'], 'One A'), 'Compare Revision opens the revision of an unsure block (HTTP ' . $compare['status'] . ')');
@@ -605,6 +615,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check(str_contains($tools['body'], $entry), 'Admin → System\'s Recovery entry names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($entry));
     $links = bts_request($site, '/admin/link-recovery.php', $owner);
     bts_check(str_contains($links['body'], 'href="/admin/editor-recovery.php"'), 'Recovery → Links links to the Editor view');
+    $note = 'Other changes the editor of v0.5.0 to v0.8.7 made to a post, such as flattened lists or dropped titles, are listed under';
+    bts_check(str_contains($links['body'], $note), 'Recovery → Links\' note on the Editor view names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($note));
 
     // Restore one block of a post with two.
     $id = (int)$ids['visual-nested-and-title'];
@@ -740,7 +752,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     editor_recovery_seed($empty, ['owner-edit' => ['title' => 'Only edited', 'status' => 'published', 'type' => 'stream', 'body' => "One paragraph, edited.\n\n- One\n  - One A\n", 'revisions' => [['body' => "One paragraph.\n\n- One\n  - One A\n", 'status' => 'published']], 'restored' => null]]);
     $response = bts_request($empty, '/admin/editor-recovery.php', $owner);
     $screen = editor_recovery_read_screen($response['body']);
-    bts_check($response['status'] === 200 && $screen['items'] === [] && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post holds a block that v0.8.7’s editor made')
+    bts_check($response['status'] === 200 && $screen['items'] === [] && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post holds a block that the editor of v0.5.0 to v0.8.7 made')
         && ($screen['summary']['Stream Posts with revisions'] ?? '') === '1' && !$screen['risk'] && $screen['next'] === '',
         'A site whose posts the owner only edited says no rewritten blocks were found, with no Restore label (' . editor_recovery_show($screen['summary']) . ')');
 });
@@ -925,6 +937,11 @@ bts_section('Long histories, very long posts, and revisions the port cannot read
             && in_array('/admin/revisions.php?slug=' . $slug, array_map(static fn(string $href): string => (string)preg_replace('#^https?://[^/]+#', '', $href), $item['links']), true),
             ($slug === 'too-many-revisions' ? 'A post with more revisions than are read' : 'A post with more revision text than is read') . ' is listed with no blocks and no Restore, saying its older revisions were not compared, with a link to its revisions (' . $describe($item) . ')');
     }
+    $named = static fn(?array $item, string $text): bool => $item !== null && array_filter($item['notes'], static fn(string $note): bool => str_contains($note, $text)) !== [];
+    bts_check($named($items['Five hundred and one revisions'] ?? null, 'A block the editor of v0.5.0 to v0.8.7 rewrote in an older save is not listed here;'),
+        'The note beside a post whose older revisions were not compared names the editor of v0.5.0 to v0.8.7');
+    bts_check($named($items['A revision the port cannot read'] ?? null, 'cannot convert as the editor of v0.5.0 to v0.8.7 did,'),
+        'The note beside a post with a revision the port cannot read names the editor of v0.5.0 to v0.8.7');
     $item = $items['A revision the port cannot read'] ?? null;
     bts_check($item !== null && $item['blocks'] === [] && $item['buttons'] === [] && $hasNote($item, 'One of this post’s revisions holds text this check cannot convert'),
         'A post with a revision the port cannot read is listed with no blocks and no Restore, saying revisions older than it were not compared (' . $describe($item) . ')');
@@ -1022,6 +1039,7 @@ bts_section('Editor recovery with a large archive at memory_limit=128M', static 
         $quiet = $results['page of posts without results'];
         bts_check($quiet['screen']['items'] === [] && $quiet['screen']['empty'] === 'None in these posts.' && $quiet['screen']['next'] !== '' && $quiet['screen']['pager'] === '400 of ' . $largeCount . ' posts checked on this page',
             'A page of posts without results stops after 400 posts, says none were found there, and links to older posts (' . $quiet['screen']['pager'] . ')');
+        bts_check(str_contains((string)$quiet['body'], 'No post checked on this page holds a block that the editor of v0.5.0 to v0.8.7 rewrote.'), 'That page names the editor of v0.5.0 to v0.8.7');
         bts_check($results['last page']['screen']['next'] === '' && array_key_last($results['last page']['screen']['items']) === 'Archived post 0', 'The last page ends with the oldest post and offers no older posts');
     } finally {
         @unlink($hook);

@@ -96,7 +96,7 @@ echo bms_admin_recovery_views('link-recovery.php');
 ?>
 <div class="system-workspace">
   <p class="system-intro">Links and images that point at <code>#</code> instead of an address, with the address an earlier revision of the same post had in their place. Reading this page changes nothing. A link changes only when you choose Restore.</p>
-  <p class="system-note">Other changes v0.8.7’s editor made to a post, such as flattened lists or dropped titles, are listed under <a href="<?= htmlspecialchars(bms_admin_url('editor-recovery.php'), ENT_QUOTES, 'UTF-8') ?>">Editor</a>.</p>
+  <p class="system-note">Other changes the editor of v0.5.0 to v0.8.7 made to a post, such as flattened lists or dropped titles, are listed under <a href="<?= htmlspecialchars(bms_admin_url('editor-recovery.php'), ENT_QUOTES, 'UTF-8') ?>">Editor</a>.</p>
   <?php if ($screen === null): ?>
     <div class="notice-stack"><div class="flash notice error" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Links could not be read</strong><p><?= htmlspecialchars($loadError, ENT_QUOTES, 'UTF-8') ?></p></div></div></div>
   <?php elseif ($screen['total_items'] === 0): ?>
