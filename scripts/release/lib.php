@@ -23,6 +23,7 @@ require_once dirname(__DIR__) . '/fixtures/export-ignore.php';
 
 const BMR_PACKAGE_NAME = 'bonumark-stream';
 const BMR_MANIFEST = '_bonumark_stream/RELEASE-MANIFEST.json';
+const BMR_LEDGER = 'BUILDS.json';
 
 /** The repository these tools belong to. */
 function bmr_root(): string
@@ -237,6 +238,53 @@ function bmr_tree_version(string $tree): string
 function bmr_version_valid(string $version): bool
 {
     return preg_match('/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/D', $version) === 1;
+}
+
+/** Below zero when $a comes before $b, zero when they are the same, above zero after. */
+function bmr_version_compare(string $a, string $b): int
+{
+    return version_compare($a, $b);
+}
+
+/** The release line of a version: 0.8.7 is on the 0.8 line. */
+function bmr_version_line(string $version): string
+{
+    return implode('.', array_slice(explode('.', $version), 0, 2));
+}
+
+/**
+ * The builds the ledger of delivered builds records, in its order. Exits
+ * when the file is missing or is not a ledger.
+ *
+ * @return list<array<string,mixed>>
+ */
+function bmr_ledger_builds(string $path): array
+{
+    if (!is_file($path)) {
+        bmr_fail('The ledger of delivered builds, ' . $path . ', is missing.');
+    }
+    $ledger = json_decode((string)file_get_contents($path), true);
+    if (!is_array($ledger) || !is_array($ledger['builds'] ?? null) || !array_is_list($ledger['builds'])) {
+        bmr_fail($path . ' is not a ledger of delivered builds: it has no "builds" list.');
+    }
+    foreach ($ledger['builds'] as $index => $build) {
+        if (!is_array($build) || !bmr_version_valid((string)($build['version'] ?? ''))) {
+            bmr_fail($path . ': build ' . ($index + 1) . ' has no version such as 1.2.3.');
+        }
+    }
+    return $ledger['builds'];
+}
+
+/** The highest version the ledger records, or '' when it records none. */
+function bmr_ledger_last_version(array $builds): string
+{
+    $last = '';
+    foreach ($builds as $build) {
+        if ($last === '' || bmr_version_compare((string)$build['version'], $last) > 0) {
+            $last = (string)$build['version'];
+        }
+    }
+    return $last;
 }
 
 /**

@@ -115,6 +115,7 @@ jobs:
           run_test scripts/unreferenced-functions-test.php
           run_test scripts/function-exists-guards-test.php
           run_test scripts/default-settings-test.php
+          run_test scripts/release/release-tools-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
@@ -280,6 +281,7 @@ jobs:
           php scripts/unreferenced-functions-test.php
           php scripts/function-exists-guards-test.php
           php scripts/default-settings-test.php
+          php scripts/release/release-tools-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
