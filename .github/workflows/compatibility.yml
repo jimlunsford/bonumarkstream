@@ -196,6 +196,21 @@ jobs:
           git archive "$base_commit" | tar -xf - -C "$base_root"
           echo "BMS_GENERATED_TEXT_TEST_BASE=$base_root" >> "$GITHUB_ENV"
 
+      - name: Prepare main before Work 59F for the migration 0037 upgrade test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # main at 0ea797c, whose database is complete through 0036. The
+          # 0037 upgrade test upgrades a site that ec0e796 saved to it, and
+          # then to this source.
+          base_commit=0ea797cfa79fd6aed5cbedb63f83bbd83a053790
+          base_root="$RUNNER_TEMP/bonumark-stream-0ea797c"
+          rm -rf "$base_root"
+          mkdir -p "$base_root"
+          git fetch --no-tags --depth=1 origin "$base_commit"
+          git archive "$base_commit" | tar -xf - -C "$base_root"
+          echo "BMS_TRASH_TEXT_TEST_BASE=$base_root" >> "$GITHUB_ENV"
+
       - name: Prepare the builds for the Editor Recovery differential test
         shell: bash
         run: |
@@ -1465,6 +1480,20 @@ jobs:
           cd "$BMS_CLEAN_ROOT"
           php scripts/generated-text-upgrade-test.php
 
+      - name: Run migration 0037 upgrade test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/trash-generated-text-upgrade-test.php
+
       - name: Run imports in steps HTTP regression test
         if: always()
         env:
@@ -1782,6 +1811,7 @@ jobs:
           php scripts/import-previews-upgrade-test.php
           php scripts/pwa-colors-upgrade-test.php
           php scripts/generated-text-upgrade-test.php
+          php scripts/trash-generated-text-upgrade-test.php
           php scripts/import-steps-runtime-test.php
           php scripts/export-steps-runtime-test.php
           php scripts/export-import-sites-runtime-test.php
