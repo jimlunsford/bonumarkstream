@@ -186,8 +186,10 @@
       "size": 1671434,
       "build_commit": "2e25085412ccd0e58c1f90eb0117fccd57a56cc9",
       "date": "2026-11-30",
-      "delivered_to": [],
-      "proof": "It reproduces exactly from the build commit with scripts/release/build.sh. The Work 61 audit records the delivered ZIP as SHA-256 2faabf45...74b7 and 1,671,434 bytes, and the unmerged branch claude/beautiful-thompson-kwdzae (draft pull request 71) records the same full SHA-256 and size in docs/releases/v0.8.7.md. Where it went is not recorded."
+      "delivered_to": [
+        "jimlunsford.net"
+      ],
+      "proof": "It reproduces exactly from the build commit with scripts/release/build.sh. The Work 61 audit records the delivered ZIP as SHA-256 2faabf45...74b7 and 1,671,434 bytes, and the unmerged branch claude/beautiful-thompson-kwdzae (draft pull request 71) records the same full SHA-256 and size in docs/releases/v0.8.7.md. Installed on jimlunsford.net: owner's statement, 2026-12-06."
     }
   ]
 }

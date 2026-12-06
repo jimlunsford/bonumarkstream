@@ -20,25 +20,25 @@ Bonumark Stream is a self-hosted, single-owner PHP/MySQL microblog CMS. Owner: J
 
 ## Versioning and releases
 
-- Sequential MAJOR.MINOR.PATCH. Never reuse a version number for different bytes. A ZIP that was delivered or installed anywhere keeps its number forever; the next change gets the next number.
+- Sequential MAJOR.MINOR.PATCH. Never reuse a version number for different bytes. A ZIP that was delivered or installed anywhere keeps its number forever; the next change gets the next number. Test packages built in disposable local sites are never pushed or delivered, are deleted afterward, and don't use up a version number.
 - A built ZIP is not a public release. Tags, GitHub releases, and the "Latest" marker require Jim's explicit go.
 - Development builds are marked unreleased in `_bonumark_stream/CHANGELOG.md` and `docs/releases/vX.Y.Z.md`. Every build also gets an entry in the root `CHANGELOG.md`, marked as an unreleased development build until Jim approves public release.
-- A version bump updates every marker together: `VERSION`, `_bonumark_stream/VERSION`, `_bonumark_stream/PACKAGE.json`, `_bonumark_stream/RELEASE-MANIFEST.json`, cache/asset version metadata, and the docs that state the current version.
-- `RELEASE-MANIFEST.json` lists every file in the release package with its SHA-256. Repository-only paths (`CLAUDE.md`, `.github/`, `docs/development/`, `.gitattributes`) are export-ignored and not listed. Any added, removed, or changed packaged file needs the manifest regenerated, or the strict package checks fail.
-- A ZIP must be built from an exact commit. Record that commit and the ZIP's SHA-256.
+- Version markers and the manifest are written by `scripts/release/bump.php` and `scripts/release/manifest.php`. A bump moves every marker together: `VERSION`, `_bonumark_stream/VERSION`, `_bonumark_stream/PACKAGE.json`, `_bonumark_stream/RELEASE-MANIFEST.json`, cache/asset version metadata, and the docs that state the current version.
+- `RELEASE-MANIFEST.json` lists every file in the release package with its SHA-256. Repository-only paths are export-ignored and not listed; `.gitattributes` export-ignore is the one list of them (`CLAUDE.md`, `BUILDS.json`, `.github/`, `docs/development/`, `scripts/release/`, `.gitattributes`). Any added, removed, or changed packaged file needs the manifest regenerated, or the strict package checks fail. The strict release steps run on `release/*` branches and whenever `VERSION` or the manifest changes.
+- A ZIP must be built from an exact commit. Every delivered build goes into `BUILDS.json` with `scripts/release/ledger.php --add` (commit, SHA-256, size, date), and each place it's installed with `--add-place`. The ledger is append-only.
 
 ## Work cycle
 
 - Work is numbered: Work 41, Work 42, ... PR numbers are independent of Work numbers.
 - Branches: `work/<number>-<short-description>`. Packaging branches: `release/v<version>-<purpose>`.
-- Open draft PRs against `main`. Jim reviews and approves. Merge only on his explicit go, then confirm CI on `main`.
+- Open draft PRs against `main`. Jim reviews and approves. Merge only on his explicit go, then confirm CI on `main`. Merge a packaging PR before any other change to packaged files reaches `main`.
 - Approval to implement is not approval to merge, tag, release, deploy, or change infrastructure. Each needs its own go.
 - Never delete branches, rewrite published history, or resurrect the retired `develop` branch.
 
 ## Verification before delivering
 
 - Run the relevant `scripts/` tests, and the full suite for any build. The commands are in `.github/workflows/compatibility.yml`.
-- All four CI jobs (PHP 8.1 and 8.3 × MySQL and MariaDB) must pass on the PR head.
+- All six CI jobs (two PHP-next lint jobs, and four database jobs: PHP 8.1 and 8.3 × MySQL and MariaDB) must pass on the PR head.
 - For builds, check version markers, PHP syntax, JSON validity, the release manifest, package integrity, migrations, and the upgrade from the previous build in a disposable install.
 - For UI changes, check desktop (1440×900) and phone (390×844) with screenshots. Contrast meets WCAG AA.
 - Report what passed, what failed, and anything you could not verify, marked NOT VERIFIED. Never claim acceptance you didn't test.
