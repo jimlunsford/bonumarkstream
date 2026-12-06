@@ -1,0 +1,523 @@
+<?php
+/**
+ * Release tools test. No database or server is used; Git is.
+ *
+ * Runs the tools in scripts/release/ against disposable copies of this tree,
+ * each made a Git repository of its own, so the real markers, manifest, and
+ * .gitattributes are what is tested: a marker that drifts fails here before
+ * a build needs it.
+ *
+ *   php scripts/release/release-tools-test.php
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    if (!headers_sent()) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=UTF-8');
+    }
+    exit('CLI only.');
+}
+
+error_reporting(E_ALL);
+require __DIR__ . '/lib.php';
+
+$failures = 0;
+$passes = 0;
+function rtt_check(bool $condition, string $label, string $details = ''): void
+{
+    global $failures, $passes;
+    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
+    if ($condition) {
+        $passes++;
+        return;
+    }
+    $failures++;
+    if (trim($details) !== '') {
+        fwrite(STDOUT, '    ' . str_replace("\n", "\n    ", trim($details)) . "\n");
+    }
+}
+
+/**
+ * Run a release tool.
+ *
+ * @param list<string> $arguments
+ * @return array{0:int,1:string} exit code and everything it printed
+ */
+function rtt_tool(string $tool, array $arguments): array
+{
+    [$code, $stdout, $stderr] = bmr_run(array_merge([PHP_BINARY, bmr_root() . '/scripts/release/' . $tool], $arguments));
+    return [$code, $stdout . $stderr];
+}
+
+/** git in $tree, as a fixed author; returns what it printed. */
+function rtt_git(string $tree, array $arguments): string
+{
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['git', '-C', $tree, '-c', 'user.name=Release tools test', '-c', 'user.email=release-tools-test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false'], $arguments));
+    if ($code !== 0) {
+        throw new RuntimeException('git ' . implode(' ', $arguments) . ' failed: ' . trim($stderr));
+    }
+    return $stdout;
+}
+
+/** A Git repository holding a copy of this tree, committed once. */
+function rtt_fixture(string $label): string
+{
+    $root = bmr_root();
+    $tree = bmr_temp_dir('test-' . $label);
+    if (bmr_is_git_checkout($root)) {
+        $files = array_values(array_filter(explode("\0", bmr_git($root, ['ls-files', '-z']))));
+    } else {
+        $files = [];
+        $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
+            new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+            static fn(SplFileInfo $item): bool => !($item->getFilename() === '.git' && $item->getPath() === $root)
+        ));
+        foreach ($iterator as $item) {
+            $files[] = substr($item->getPathname(), strlen($root) + 1);
+        }
+    }
+    foreach ($files as $relative) {
+        if (!is_file($root . '/' . $relative) || is_link($root . '/' . $relative)) {
+            continue;
+        }
+        if (!is_dir(dirname($tree . '/' . $relative))) {
+            mkdir(dirname($tree . '/' . $relative), 0700, true);
+        }
+        copy($root . '/' . $relative, $tree . '/' . $relative);
+    }
+    rtt_git($tree, ['init', '-q', '-b', 'main']);
+    rtt_git($tree, ['add', '-A']);
+    rtt_git($tree, ['commit', '-q', '-m', 'Fixture']);
+    return $tree;
+}
+
+/** Write a ledger that records these versions. */
+function rtt_ledger(string $path, array $versions): string
+{
+    $builds = array_map(static fn(string $version): array => ['version' => $version], $versions);
+    file_put_contents($path, json_encode(['builds' => $builds], JSON_PRETTY_PRINT) . "\n");
+    return $path;
+}
+
+/** The files Git sees as changed or new in $tree. */
+function rtt_changed(string $tree): array
+{
+    $lines = array_filter(explode("\n", rtt_git($tree, ['status', '--porcelain', '--untracked-files=all'])));
+    return array_values(array_map(static fn(string $line): string => substr($line, 3), $lines));
+}
+
+/** VERSION with one part raised: 'patch' 0.8.7 -> 0.8.8, 'minor' -> 0.9.0. */
+function rtt_next(string $version, string $part): string
+{
+    [$major, $minor, $patch] = array_map('intval', explode('.', $version));
+    return $part === 'minor' ? $major . '.' . ($minor + 1) . '.0' : $major . '.' . $minor . '.' . ($patch + 1);
+}
+
+$version = bmr_tree_version(bmr_root());
+fwrite(STDOUT, '     This tree is version ' . $version . ".\n");
+
+// ---------------------------------------------------------------------------
+// Item 2: scripts/release/bump.php
+// ---------------------------------------------------------------------------
+$tree = rtt_fixture('bump');
+$work = bmr_temp_dir('test-bump-work');
+$patch = rtt_next($version, 'patch');
+$ledger = rtt_ledger($work . '/BUILDS.json', ['0.1.0', $version]);
+
+[$code, $output] = rtt_tool('bump.php', ['--dry-run', '--tree', $tree, '--ledger', $ledger, $patch]);
+rtt_check($code === 0, 'bump.php --dry-run ' . $patch . ' succeeds', $output);
+rtt_check(rtt_changed($tree) === [], 'bump.php --dry-run writes nothing', implode("\n", rtt_changed($tree)));
+$markerFiles = ['VERSION', '_bonumark_stream/VERSION', '_bonumark_stream/PACKAGE.json', '_bonumark_stream/config.sample.php',
+    '_bonumark_stream/app/functions.php', 'sw.js', 'docs/API.md', 'docs/openapi/bonumark-stream-api.json', 'README.md',
+    'docs/INSTALL.md', 'docs/REMOTE-POSTING.md', 'docs/UPGRADING.md'];
+$missing = array_values(array_filter($markerFiles, static fn(string $file): bool => !str_contains($output, "\n" . $file . ':')));
+rtt_check($missing === [], 'bump.php --dry-run lists a change in every marker file', 'Not listed: ' . implode(', ', $missing));
+
+[$code, $output] = rtt_tool('bump.php', ['--tree', $tree, '--ledger', $ledger, $patch]);
+rtt_check($code === 0, 'bump.php ' . $patch . ' succeeds', $output);
+$read = static fn(string $relative): string => (string)@file_get_contents($tree . '/' . $relative);
+$package = json_decode($read('_bonumark_stream/PACKAGE.json'), true);
+$openApi = json_decode($read('docs/openapi/bonumark-stream-api.json'), true);
+$markers = [
+    'VERSION' => trim($read('VERSION')) === $patch,
+    '_bonumark_stream/VERSION' => trim($read('_bonumark_stream/VERSION')) === $patch,
+    'PACKAGE.json version' => ($package['version'] ?? '') === $patch,
+    'config.sample.php version' => str_contains($read('_bonumark_stream/config.sample.php'), "'version' => '" . $patch . "'"),
+    'functions.php default version' => str_contains($read('_bonumark_stream/app/functions.php'), "'version' => '" . $patch . "'"),
+    'sw.js cache name' => str_contains($read('sw.js'), 'bonumark-stream-static-v' . $patch . "'"),
+    'API.md example' => str_contains($read('docs/API.md'), '"version": "' . $patch . '"'),
+    'OpenAPI info.version' => ($openApi['info']['version'] ?? '') === $patch,
+    'README.md current version' => str_contains($read('README.md'), 'Current version: **' . $patch . '**'),
+    'INSTALL.md build line' => str_contains($read('docs/INSTALL.md'), 'Bonumark Stream v' . $patch . ' is '),
+    'REMOTE-POSTING.md heading' => str_contains($read('docs/REMOTE-POSTING.md'), '## Current status in v' . $patch),
+    'UPGRADING.md heading' => str_contains($read('docs/UPGRADING.md'), '## v' . $patch . ' development build'),
+];
+rtt_check(!in_array(false, $markers, true), 'Every marker names ' . $patch . ' after the bump', 'Not moved: ' . implode(', ', array_keys(array_filter($markers, static fn(bool $moved): bool => !$moved))));
+$changed = rtt_changed($tree);
+$unexpected = array_values(array_diff($changed, [...$markerFiles, BMR_MANIFEST]));
+rtt_check($unexpected === [], 'The bump changes only marker files and the manifest', implode("\n", $unexpected));
+[$code, $output] = rtt_tool('manifest.php', ['--check', $tree]);
+rtt_check($code === 0, 'The manifest the bump wrote passes manifest.php --check', $output);
+$manifest = json_decode($read(BMR_MANIFEST), true);
+rtt_check(($manifest['version'] ?? '') === $patch, 'The manifest the bump wrote has version ' . $patch);
+[$code, $output] = rtt_tool('bump.php', ['--dry-run', '--tree', $tree, '--ledger', rtt_ledger($work . '/after.json', [$version]), rtt_next($patch, 'patch')]);
+rtt_check($code === 0, 'A further bump finds every marker at ' . $patch, $output);
+
+// Refusals. Each leaves the tree as it was.
+rtt_git($tree, ['checkout', '-q', '--', '.']);
+$refused = static function (array $arguments, string $label, string $expect) use ($tree): void {
+    $before = rtt_changed($tree);
+    [$code, $output] = rtt_tool('bump.php', $arguments);
+    rtt_check($code === 1 && str_contains($output, $expect) && rtt_changed($tree) === $before, $label, 'exit ' . $code . ': ' . $output);
+};
+$refused(['--tree', $tree, '--ledger', $ledger, $version], 'bump.php refuses a version that is in the ledger', 'is in the ledger');
+$refused(['--tree', $tree, '--ledger', rtt_ledger($work . '/ahead.json', [$version, rtt_next($patch, 'minor')]), $patch], 'bump.php refuses a version that is not greater than the last one in the ledger', 'is not greater than');
+$refused(['--tree', $tree, '--ledger', rtt_ledger($work . '/behind.json', ['0.1.0']), $version], 'bump.php refuses the version VERSION already holds', 'is not greater than ' . $version . ', the version in');
+$refused(['--tree', $tree, '--ledger', $work . '/none.json', $patch], 'bump.php refuses to run without a ledger', 'is missing');
+file_put_contents($tree . '/README.md', str_replace('Current version: **' . $version . '**', 'Current version: **0.1.0**', $read('README.md')));
+$refused(['--tree', $tree, '--ledger', $ledger, $patch], 'bump.php refuses, writing nothing, when a marker names another version', 'README.md: "Current version" should name ' . $version);
+rtt_git($tree, ['checkout', '-q', '--', '.']);
+file_put_contents($tree . '/docs/untracked-notes.md', "# Notes\n");
+$refused(['--tree', $tree, '--ledger', $ledger, $patch], 'bump.php refuses when a file is not tracked, since the manifest would leave it out', 'docs/untracked-notes.md');
+unlink($tree . '/docs/untracked-notes.md');
+[$code, $output] = rtt_tool('bump.php', ['--tree', $tree, '--ledger', $ledger, '0.8']);
+rtt_check($code === 2 && rtt_changed($tree) === [], 'bump.php refuses a version that is not MAJOR.MINOR.PATCH', $output);
+
+// A bump that starts a release line also moves the line's markers.
+$minor = rtt_next($version, 'minor');
+[$code, $output] = rtt_tool('bump.php', ['--dry-run', '--tree', $tree, '--ledger', $ledger, $minor]);
+$line = bmr_version_line($version);
+$newLine = bmr_version_line($minor);
+rtt_check($code === 0
+    && str_contains($output, '+ | ' . $newLine . '.x | Yes |') && str_contains($output, '+ | ' . $line . '.x | Upgrade source only |')
+    && str_contains($output, 'v' . $newLine . '.x is the current development line'),
+    'bump.php ' . $minor . ' supports the ' . $newLine . ' line in SECURITY.md and names it in README.md', $output);
+
+// ---------------------------------------------------------------------------
+// Item 3: scripts/release/build.sh
+// ---------------------------------------------------------------------------
+/** Run build.sh; returns its exit code and everything it printed. */
+function rtt_build(array $arguments): array
+{
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['bash', bmr_root() . '/scripts/release/build.sh'], $arguments));
+    return [$code, $stdout . $stderr];
+}
+
+$repository = rtt_fixture('build');
+$commit = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
+$out = bmr_temp_dir('test-build-out');
+$zipName = 'bonumark-stream-v' . $version . '.zip';
+[$code, $output] = rtt_build(['-C', $repository, $commit, $out]);
+$zipPath = $out . '/' . $zipName;
+$digest = is_file($zipPath) ? (string)hash_file('sha256', $zipPath) : '';
+rtt_check($code === 0 && $digest !== '' && str_contains($output, 'SHA-256: ' . $digest) && str_contains($output, 'Size:    ' . filesize($zipPath) . ' bytes')
+    && str_contains($output, 'Commit:  ' . $commit) && str_contains($output, 'the two ZIPs are identical'),
+    'build.sh builds ' . $zipName . ' twice from the commit and prints its commit, SHA-256 and size', $output);
+$entries = [];
+$zip = new ZipArchive();
+if ($digest !== '' && $zip->open($zipPath) === true) {
+    for ($index = 0; $index < $zip->numFiles; $index++) {
+        $name = (string)$zip->getNameIndex($index);
+        if (!str_ends_with($name, '/')) {
+            $entries[] = $name;
+        }
+    }
+    $comment = (string)$zip->getArchiveComment();
+    $zip->close();
+}
+$expected = array_map(static fn(string $path): string => 'bonumark-stream-v' . $version . '/' . $path,
+    array_merge(bmr_packaged_files($repository), [BMR_MANIFEST]));
+sort($entries);
+sort($expected);
+rtt_check($entries !== [] && $entries === $expected, 'The ZIP holds every packaged file in one folder and nothing export-ignored',
+    'Only in the ZIP: ' . implode(', ', array_slice(array_diff($entries, $expected), 0, 10)) . "\nMissing: " . implode(', ', array_slice(array_diff($expected, $entries), 0, 10)));
+rtt_check(($comment ?? '') === $commit, 'The ZIP names its commit');
+[$code, $output] = rtt_build(['-C', $repository, $commit, $out]);
+rtt_check($code === 0 && is_file($zipPath) && hash_file('sha256', $zipPath) === $digest, 'Building the same commit again gives the same bytes', $output);
+file_put_contents($tree . '/docs/build-note.md', "A change.\n");
+rtt_git($tree, ['add', '-A']);
+rtt_git($tree, ['commit', '-q', '-m', 'Another commit']);
+[$code, $output] = rtt_build(['-C', $tree, 'HEAD', $out]);
+rtt_check($code === 1 && str_contains($output, 'already exists with other bytes') && hash_file('sha256', $zipPath) === $digest,
+    'build.sh refuses to replace a ZIP that holds other bytes', $output);
+[$code, $output] = rtt_build(['-C', $repository, $commit, $repository . '/build-output']);
+rtt_check($code === 1 && str_contains($output, 'is inside the repository') && !file_exists($repository . '/build-output'),
+    'build.sh refuses an output folder inside the repository and leaves none behind', $output);
+[$code, $output] = rtt_build(['-C', $repository, 'no-such-commit', $out]);
+rtt_check($code === 1 && str_contains($output, 'No such commit'), 'build.sh refuses a commit that does not exist', $output);
+[$code, $output] = rtt_build([]);
+rtt_check($code === 2 && str_contains($output, 'Usage:'), 'build.sh with no commit prints its usage', $output);
+
+// ---------------------------------------------------------------------------
+// Item 4: scripts/release/ledger.php, and the release order it implies:
+// the bump commit, the build, then the ledger entry. Each check below runs
+// as CI runs it, against the commit a pull request would merge into.
+// ---------------------------------------------------------------------------
+/** Run ledger.php --check on $repository with these further arguments. */
+function rtt_ledger_check(string $repository, array $arguments = []): array
+{
+    return rtt_tool('ledger.php', array_merge(['--check', '--tree', $repository], $arguments));
+}
+
+/** The builds in $repository's BUILDS.json. */
+function rtt_ledger_builds(string $repository): array
+{
+    return json_decode((string)file_get_contents($repository . '/' . BMR_LEDGER), true)['builds'];
+}
+
+/** Write $builds to $repository's BUILDS.json as ledger.php writes it. */
+function rtt_ledger_write(string $repository, array $builds): void
+{
+    $about = json_decode((string)file_get_contents($repository . '/' . BMR_LEDGER), true)['about'];
+    $json = json_encode(['about' => $about, 'builds' => $builds], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    file_put_contents($repository . '/' . BMR_LEDGER, preg_replace_callback('/^( +)/m', static fn(array $match): string => str_repeat(' ', intdiv(strlen($match[1]), 2)), $json) . "\n");
+}
+
+$repository = rtt_fixture('ledger');
+$git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
+$mainCommit = $git(['rev-parse', 'HEAD']);
+[$code, $output] = rtt_ledger_check($repository);
+rtt_check($code === 0 && str_contains($output, 'PASS'), 'This tree\'s ' . BMR_LEDGER . ' is a ledger, written as ledger.php writes it', $output);
+// VERSION may be the ledger's last build, a bump past it whose build is not
+// delivered yet, or behind it when a build was delivered from a branch that
+// main never merged, as v0.8.6 was. The next build goes past both.
+$ledgerVersions = array_column(rtt_ledger_builds($repository), 'version');
+$ledgerLast = (string)end($ledgerVersions);
+fwrite(STDOUT, '     The ledger\'s last build is ' . $ledgerLast . '; VERSION is ' . $version . ".\n");
+$packagedLedger = in_array(BMR_LEDGER, bmr_packaged_files($repository), true);
+rtt_check(!$packagedLedger, BMR_LEDGER . ' is repository-only: .gitattributes export-ignores it, so no package holds it');
+
+// Step 1: the bump commit.
+$next = rtt_next(bmr_version_compare($version, $ledgerLast) >= 0 ? $version : $ledgerLast, 'patch');
+[$code, $output] = rtt_tool('bump.php', ['--tree', $repository, $next]);
+rtt_check($code === 0, 'Release order, step 1: bump.php ' . $next . ' moves the markers and writes the manifest', $output);
+$git(['commit', '-q', '-am', 'Bump to ' . $next]);
+$bumpCommit = $git(['rev-parse', 'HEAD']);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $mainCommit, '--strict']);
+rtt_check($code === 0 && str_contains($output, 'VERSION changed from ' . $version . ' to ' . $next) && str_contains($output, 'is not in the ledger'),
+    'Step 1: the ledger check passes on the bump commit, strict, against the base', $output);
+[$code, $output] = rtt_tool('manifest.php', ['--check', $repository]);
+rtt_check($code === 0, 'Step 1: manifest.php --check passes on the bump commit', $output);
+
+// Step 2: the build.
+$buildOut = bmr_temp_dir('test-ledger-build');
+[$code, $output] = rtt_build(['-C', $repository, $bumpCommit, $buildOut]);
+$builtZip = $buildOut . '/bonumark-stream-v' . $next . '.zip';
+rtt_check($code === 0 && is_file($builtZip) && rtt_changed($repository) === [], 'Release order, step 2: build.sh builds the bump commit and changes nothing in the repository', $output);
+
+// Step 3: the ledger entry, once the ZIP is delivered. Where it is installed
+// is private and stays out of the repository: the ledger takes no place but
+// a GitHub release, and a refusal does not repeat the place it was given.
+$privatePlace = 'install.example.org';
+[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--zip', $builtZip, '--to', $privatePlace, '--date', '2026-12-06']);
+rtt_check($code === 1 && str_contains($output, 'delivered_to holds something other than a GitHub release') && !str_contains($output, $privatePlace) && rtt_changed($repository) === [],
+    'ledger.php --add refuses a place that is not a GitHub release, does not repeat it, and changes nothing', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--zip', $builtZip, '--date', '2026-12-06']);
+$added = rtt_ledger_builds($repository);
+$entry = end($added);
+rtt_check($code === 0 && ($entry['version'] ?? '') === $next && ($entry['build_commit'] ?? '') === $bumpCommit && ($entry['sha256'] ?? '') === hash_file('sha256', $builtZip)
+    && ($entry['size'] ?? 0) === filesize($builtZip) && ($entry['delivered_to'] ?? null) === [] && rtt_changed($repository) === [BMR_LEDGER],
+    'Release order, step 3: ledger.php --add records the delivered ZIP, changing only ' . BMR_LEDGER, $output);
+$git(['commit', '-q', '-am', 'Record the ' . $next . ' build']);
+$ledgerCommit = $git(['rev-parse', 'HEAD']);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $mainCommit, '--strict']);
+rtt_check($code === 0 && str_contains($output, 'Reproduced bonumark-stream-v' . $next . '.zip') && str_contains($output, 'holds the same files as bonumark-stream-v' . $next . '.zip'),
+    'Step 3: the ledger check passes on the ledger commit, strict, against the base: the entry reproduces, and the package holds the build\'s files', $output);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $bumpCommit]);
+rtt_check($code === 0, 'Step 3: the ledger check passes against the bump commit too, as a push of the ledger commit alone is checked', $output);
+[$code, $output] = rtt_tool('manifest.php', ['--check', $repository]);
+rtt_check($code === 0, 'Step 3: manifest.php --check still passes: the ledger is not in the package', $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--date', '2026-12-06']);
+rtt_check($code === 1 && str_contains($output, 'is already in the ledger') && rtt_changed($repository) === [], 'ledger.php --add refuses a version the ledger already holds', $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add', $mainCommit, '--tree', $repository, '--zip', $builtZip]);
+rtt_check($code === 1 && str_contains($output, 'is not the ZIP build.sh makes') && rtt_changed($repository) === [], 'ledger.php --add refuses a delivered ZIP that is not the build of the commit', $output);
+
+// Step 4: the merge into main, which brings the new VERSION to main, so CI
+// takes the strict path there. A pull request is checked as the commit that
+// would merge it into main's head, and a push to main against main's previous
+// head.
+$git(['checkout', '-q', '--detach', $mainCommit]);
+$git(['merge', '-q', '--no-ff', '-m', 'Merge the packaging branch', $ledgerCommit]);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $mainCommit, '--strict']);
+rtt_check($code === 0 && str_contains($output, 'holds the same files as bonumark-stream-v' . $next . '.zip'),
+    'Release order, step 4: merged into a main that has not moved since the branch, the strict ledger check passes: main packages the delivered build', $output);
+$git(['checkout', '-q', '--detach', $mainCommit]);
+file_put_contents($repository . '/docs/THEMING.md', "A change merged into main after the branch.\n", FILE_APPEND);
+$git(['commit', '-q', '-am', 'Another change to a packaged file on main']);
+$movedMain = $git(['rev-parse', 'HEAD']);
+$git(['merge', '-q', '--no-ff', '-m', 'Merge the packaging branch', $ledgerCommit]);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $movedMain, '--strict']);
+rtt_check($code === 1 && str_contains($output, 'differs from it in 1 files, such as docs/THEMING.md'),
+    'Step 4: merged after another change to a packaged file reached main, the strict ledger check fails: main would package other files than the delivered build', 'exit ' . $code . ': ' . $output);
+$git(['checkout', '-q', 'main']);
+
+// What the check refuses. Each case starts from the ledger commit.
+$refusedCheck = static function (array $arguments, string $label, string $expect) use ($repository): void {
+    [$code, $output] = rtt_ledger_check($repository, $arguments);
+    rtt_check($code === 1 && str_contains($output, $expect), $label, 'exit ' . $code . ': ' . $output);
+};
+$reset = static function () use ($repository, $ledgerCommit): void {
+    rtt_git($repository, ['reset', '-q', '--hard', $ledgerCommit]);
+};
+file_put_contents($repository . '/docs/INSTALL.md', "A change after the build.\n", FILE_APPEND);
+$git(['commit', '-q', '-am', 'Change a packaged file']);
+$refusedCheck(['--base', $mainCommit, '--strict'], 'A strict build of a version in the ledger that would hold other files fails', 'differs from it in 1 files, such as docs/INSTALL.md');
+[$code, $output] = rtt_ledger_check($repository, ['--base', $ledgerCommit]);
+rtt_check($code === 0, 'Without --strict the same change passes: only the strict path compares a package with its delivered build', $output);
+$reset();
+
+$builds = rtt_ledger_builds($repository);
+$builds[count($builds) - 2]['sha256'] = str_repeat('0', 64);
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $mainCommit], 'Changing an existing entry fails', 'changed: sha256');
+$reset();
+$builds = rtt_ledger_builds($repository);
+array_pop($builds);
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $ledgerCommit], 'Removing an entry fails', 'is gone');
+$reset();
+$release = 'GitHub release v' . $next;
+$builds = rtt_ledger_builds($repository);
+$builds[count($builds) - 1]['delivered_to'][] = $release;
+rtt_ledger_write($repository, $builds);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $ledgerCommit]);
+rtt_check($code === 0, 'Adding a GitHub release to the end of an entry\'s delivered_to passes', $output);
+$released = array_key_first(array_filter(array_slice($builds, 0, -1, true), static fn(array $build): bool => $build['delivered_to'] !== []));
+$builds[$released]['delivered_to'] = [];
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $ledgerCommit], 'Removing a GitHub release from an entry\'s delivered_to fails', 'delivered_to (a GitHub release may only be added after the others)');
+$reset();
+$builds = rtt_ledger_builds($repository);
+$builds[count($builds) - 1]['delivered_to'][] = $privatePlace;
+rtt_ledger_write($repository, $builds);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $ledgerCommit]);
+rtt_check($code === 1 && str_contains($output, 'delivered_to holds something other than a GitHub release of its version') && !str_contains($output, $privatePlace),
+    'A place in delivered_to that is not a GitHub release fails, and the check does not repeat it', 'exit ' . $code . ': ' . $output);
+$builds[count($builds) - 1]['delivered_to'] = ['GitHub release v' . $ledgerLast];
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $ledgerCommit], 'A GitHub release of another version in delivered_to fails', 'delivered_to holds something other than a GitHub release of its version');
+$reset();
+
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, $privatePlace, '--tree', $repository]);
+rtt_check($code === 1 && str_contains($output, '--add-place records only a GitHub release') && !str_contains($output, $privatePlace) && rtt_changed($repository) === [],
+    'ledger.php --add-place refuses a place that is not a GitHub release, does not repeat it, and changes nothing', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, 'GitHub release v' . $ledgerLast, '--tree', $repository]);
+rtt_check($code === 1 && str_contains($output, '--add-place records only a GitHub release') && rtt_changed($repository) === [],
+    'ledger.php --add-place refuses a GitHub release of another version', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, $release, '--tree', $repository]);
+$builds = rtt_ledger_builds($repository);
+rtt_check($code === 0 && end($builds)['delivered_to'] === [$release] && rtt_changed($repository) === [BMR_LEDGER] && rtt_ledger_check($repository, ['--base', $ledgerCommit])[0] === 0,
+    'ledger.php --add-place records the GitHub release that carries the ZIP, and the check passes', $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, $release, '--tree', $repository]);
+rtt_check($code === 1 && str_contains($output, 'is already recorded as delivered to ' . $release), 'ledger.php --add-place refuses a GitHub release it already records', 'exit ' . $code . ': ' . $output);
+$reset();
+$builds = rtt_ledger_builds($repository);
+array_pop($builds);
+rtt_ledger_write($repository, $builds);
+[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--zip', $builtZip, '--to', $release, '--date', '2026-12-06']);
+$builds = rtt_ledger_builds($repository);
+rtt_check($code === 0 && end($builds)['delivered_to'] === [$release] && rtt_ledger_check($repository, ['--base', $ledgerCommit])[0] === 0,
+    'ledger.php --add --to records a GitHub release that already carries the ZIP', $output);
+$reset();
+
+file_put_contents($repository . '/VERSION', $ledgerLast . "\n");
+$refusedCheck(['--base', $ledgerCommit], 'A version bump that reuses a number in the ledger fails', 'which the ledger already holds');
+file_put_contents($repository . '/VERSION', '0.1.0' . "\n");
+$refusedCheck(['--base', $ledgerCommit], 'A version bump to a number not greater than the ledger\'s last fails', 'is not greater than ' . $next);
+file_put_contents($repository . '/VERSION', rtt_next($next, 'patch') . "\n");
+[$code, $output] = rtt_ledger_check($repository, ['--base', $ledgerCommit]);
+rtt_check($code === 0, 'A version bump past the ledger\'s last passes', $output);
+$reset();
+
+$builds = rtt_ledger_builds($repository);
+$builds[count($builds) - 1]['sha256'] = str_repeat('a', 64);
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $bumpCommit], 'A new entry whose build commit does not reproduce its SHA-256 fails', 'build.sh does not reproduce it');
+$builds[count($builds) - 1]['sha256'] = hash_file('sha256', $builtZip);
+$builds[count($builds) - 1]['build_commit'] = null;
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $bumpCommit], 'A new entry without a build commit fails', 'a new entry names the commit build.sh built it from');
+$builds[count($builds) - 1]['build_commit'] = $bumpCommit;
+$builds[count($builds) - 1]['reused_version'] = true;
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $bumpCommit], 'A new entry that marks a reused version fails', 'a new build never reuses a version');
+$reset();
+file_put_contents($repository . '/' . BMR_LEDGER, str_replace('  "builds"', '    "builds"', (string)file_get_contents($repository . '/' . BMR_LEDGER)));
+$refusedCheck([], 'A ledger not written as ledger.php writes it fails', 'is not written as scripts/release/ledger.php writes it');
+file_put_contents($repository . '/' . BMR_LEDGER, "{\"builds\": [\n");
+$refusedCheck([], 'A ledger that is not JSON fails', 'is not JSON');
+$reset();
+$builds = rtt_ledger_builds($repository);
+$builds[0]['shipped'] = true;
+rtt_ledger_write($repository, $builds);
+$refusedCheck([], 'An entry with a field the ledger does not have fails', 'has a field the ledger does not have: shipped');
+$reset();
+
+// The ledger's creation: a base without BUILDS.json. Entries from before the
+// ledger may have no build commit; every entry with one is rebuilt.
+$git(['rm', '-q', BMR_LEDGER]);
+$git(['commit', '-q', '-m', 'A base without a ledger']);
+$noLedger = $git(['rev-parse', 'HEAD']);
+$history = ['version' => '0.1.0', 'zip' => 'bonumark-stream-v0.1.0.zip', 'sha256' => str_repeat('b', 64), 'size' => 1000, 'build_commit' => null,
+    'date' => '2026-01-01', 'delivered_to' => [], 'proof' => 'A build from before the ledger.'];
+file_put_contents($repository . '/' . BMR_LEDGER, rtt_git($repository, ['show', $ledgerCommit . ':' . BMR_LEDGER]));
+rtt_ledger_write($repository, [$history, $entry]);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $noLedger]);
+rtt_check($code === 0 && str_contains($output, 'this change creates it') && str_contains($output, 'Reproduced bonumark-stream-v' . $next . '.zip'),
+    'Creating the ledger passes: an older build without a build commit is allowed, and the one with a build commit reproduces', $output);
+rtt_ledger_write($repository, [$history, ['sha256' => str_repeat('c', 64)] + $entry]);
+$refusedCheck(['--base', $noLedger], 'Creating the ledger with an entry its build commit does not reproduce fails', 'build.sh does not reproduce it');
+$git(['reset', '-q', '--hard', $ledgerCommit]);
+$refusedCheck(['--base', 'no-such-base'], 'A base that names no commit fails', 'names no commit here');
+
+// ---------------------------------------------------------------------------
+// Item 5: scripts/release/strict-path.php, against fixture diffs.
+// ---------------------------------------------------------------------------
+/**
+ * Run strict-path.php on $repository; returns the exit code, what it
+ * printed, and what it wrote for the steps that follow.
+ */
+function rtt_strict_path(string $repository, array $arguments): array
+{
+    $environment = bmr_temp_dir('test-strict-env') . '/github_env';
+    [$code, $output] = rtt_tool('strict-path.php', array_merge(['--tree', $repository, '--github-env', $environment], $arguments));
+    return [$code, $output, (string)@file_get_contents($environment)];
+}
+
+$repository = rtt_fixture('strict');
+$git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
+$base = $git(['rev-parse', 'HEAD']);
+$decides = static function (array $arguments, bool $strict, string $reason, string $label) use ($repository, $base): void {
+    [$code, $output, $environment] = rtt_strict_path($repository, $arguments);
+    $expected = 'BMS_STRICT=' . ($strict ? '1' : '0') . "\n";
+    rtt_check($code === 0 && str_contains($output, $strict ? 'Decision: strict.' : 'Decision: not strict.') && str_contains($output, $reason)
+        && str_starts_with($environment, $expected) && str_contains($environment, 'BMS_BASE=' . (in_array('--base', $arguments, true) && preg_match('/^0*$/', (string)$arguments[array_search('--base', $arguments, true) + 1]) !== 1 ? $base : '') . "\n"),
+        $label, 'exit ' . $code . ': ' . $output . "\nwrote: " . $environment);
+};
+file_put_contents($repository . '/docs/INSTALL.md', "A documentation change.\n", FILE_APPEND);
+$git(['commit', '-q', '-am', 'Change neither']);
+$neither = $git(['rev-parse', 'HEAD']);
+$decides(['--base', $base, '--branch', 'work/61-release-tooling'], false, 'VERSION and _bonumark_stream/RELEASE-MANIFEST.json are as in the base',
+    'strict-path.php: a change to neither VERSION nor the manifest, on a work branch, is not strict');
+$decides(['--base', $base, '--branch', 'release/v' . $next . '-development-build'], true, 'is a release/ branch',
+    'strict-path.php: the same change on a release/ branch is strict');
+file_put_contents($repository . '/VERSION', $next . "\n");
+$git(['commit', '-q', '-am', 'Change VERSION']);
+$decides(['--base', $base, '--branch', 'work/62-next'], true, 'VERSION changed from the base',
+    'strict-path.php: a change to VERSION is strict on any branch');
+$git(['reset', '-q', '--hard', $neither]);
+[$code, $output] = rtt_tool('manifest.php', [$repository]);
+$git(['commit', '-q', '-am', 'Change the manifest']);
+$decides(['--base', $base, '--branch', 'work/62-next'], true, '_bonumark_stream/RELEASE-MANIFEST.json changed from the base',
+    'strict-path.php: a change to the release manifest is strict on any branch');
+$git(['reset', '-q', '--hard', $neither]);
+$decides(['--base', str_repeat('0', 40), '--branch', 'work/62-next'], true, 'names no commit here',
+    'strict-path.php: a base that names no commit, such as the zeros of a push that creates a branch, is strict');
+$decides(['--base', '', '--branch', 'work/62-next'], true, 'the base (none given) names no commit here',
+    'strict-path.php: no base at all is strict');
+[$code, $output] = rtt_tool('strict-path.php', ['--tree', $repository, '--base', $base]);
+rtt_check($code === 2 && str_contains($output, 'Usage:'), 'strict-path.php without --branch prints its usage', $output);
+
+fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
+exit($failures > 0 ? 1 : 0);

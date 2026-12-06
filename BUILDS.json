@@ -1,0 +1,192 @@
+{
+  "about": "Every Bonumark Stream build delivered anywhere, oldest first, with only what is public: where a build is installed is private and stays out of the repository, so delivered_to names only GitHub releases. Repository-only: .gitattributes export-ignores this file, so an entry never changes a package's bytes. An entry never changes and is never removed, except that a GitHub release may be added to the end of its delivered_to. scripts/release/ledger.php writes and checks it.",
+  "builds": [
+    {
+      "version": "0.3.2",
+      "zip": "bonumark-stream-v0.3.2.zip",
+      "sha256": "dc6c1b3744585e07656fa5d22da5d47f9c4d4bbd3f79fd12cccd22a74d4ad28d",
+      "size": 499847,
+      "build_commit": null,
+      "date": "2026-05-25",
+      "delivered_to": [
+        "GitHub release v0.3.2"
+      ],
+      "proof": "GitHub release asset of v0.3.2, downloaded and hashed; the hash matches the digest GitHub records. Its files equal tag v0.3.2 (f92252f), but it was not made with git archive, so no commit reproduces its bytes."
+    },
+    {
+      "version": "0.3.2",
+      "zip": "bonumark-stream-v0.3.2-readme-refresh.zip",
+      "sha256": "6b6229f501ade6d76185bd1a55fd5883af1c195a153223d217f94e21318a608e",
+      "size": 497405,
+      "build_commit": null,
+      "date": "2026-05-25",
+      "delivered_to": [
+        "GitHub release v0.3.2-readme-refresh"
+      ],
+      "proof": "GitHub release asset of v0.3.2-readme-refresh, downloaded and hashed; the hash matches the digest GitHub records. Its VERSION is 0.3.2, the number of the ZIP above, with other bytes: a reuse from before this ledger. Its files equal tag v0.3.2-readme-refresh (68c8b32), but it was not made with git archive.",
+      "reused_version": true
+    },
+    {
+      "version": "0.3.11",
+      "zip": "bonumark-stream-v0.3.11.zip",
+      "sha256": "de63fc535a7e2625fcdd0448a9213a933dbec43192712fb2ab797c670059509b",
+      "size": 511273,
+      "build_commit": null,
+      "date": "2026-05-26",
+      "delivered_to": [
+        "GitHub release v0.3.11"
+      ],
+      "proof": "GitHub release asset of v0.3.11, downloaded and hashed; the hash matches the digest GitHub records. Its files equal tag v0.3.11 (a70f7d1), but it was not made with git archive."
+    },
+    {
+      "version": "0.3.12",
+      "zip": "bonumark-stream-v0.3.12.zip",
+      "sha256": "c40ba6da00d19a23967c836e9316cf249ca5af8c80637e4bd827aafa340bbabe",
+      "size": 513599,
+      "build_commit": null,
+      "date": "2026-05-29",
+      "delivered_to": [
+        "GitHub release v0.3.12"
+      ],
+      "proof": "GitHub release asset of v0.3.12, downloaded and hashed; the hash matches the digest GitHub records. Its files equal tag v0.3.12 (5014fe2), but it was not made with git archive."
+    },
+    {
+      "version": "0.5.0",
+      "zip": "bonumark-stream-v0.5.0.zip",
+      "sha256": "bbc944c57ffaee9a1744ada5a124af2a024458410c5a0043aabe8558891e7471",
+      "size": 504799,
+      "build_commit": null,
+      "date": "2026-06-13",
+      "delivered_to": [
+        "GitHub release v0.5.0"
+      ],
+      "proof": "GitHub release asset of v0.5.0, downloaded and hashed; the hash matches the digest GitHub records. It holds the files of tag v0.5.0 (237c12a) and api/v1/stream/posts.php, which no commit of the tag holds, so it was not built from a commit."
+    },
+    {
+      "version": "0.5.30",
+      "zip": "bonumark-stream-v0.5.30.zip",
+      "sha256": "0e47e0480a2c6bcb0c3c929836b1490c00fe8ba0f34914d359bfcf8f3ce9d78c",
+      "size": 589299,
+      "build_commit": null,
+      "date": "2026-07-04",
+      "delivered_to": [
+        "GitHub release v0.5.30"
+      ],
+      "proof": "GitHub release asset of v0.5.30, downloaded and hashed; the hash matches the digest GitHub records. It holds the files of tag v0.5.30 (0f8ab44) and api/v1/stream/posts.php, which the tag does not, so it was not built from a commit."
+    },
+    {
+      "version": "0.5.42",
+      "zip": "bonumark-stream-v0.5.42.zip",
+      "sha256": "c13f2a0c8da631550506403ede212571ac1d832d7592d9376985429d700d1b43",
+      "size": 640898,
+      "build_commit": null,
+      "date": "2026-07-26",
+      "delivered_to": [
+        "GitHub release v0.5.42"
+      ],
+      "proof": "GitHub release asset of v0.5.42, downloaded and hashed; the hash matches the digest GitHub records. It holds the files of tag v0.5.42 (800ee4d) and api/v1/stream/posts.php, which the tag does not, so it was not built from a commit."
+    },
+    {
+      "version": "0.5.77",
+      "zip": "bonumark-stream-v0.5.77.zip",
+      "sha256": "76e390b27aae00fb1afe1881cca71fdda22c25050e5abd5a8d8373a1d11fc6f1",
+      "size": 765246,
+      "build_commit": null,
+      "date": "2026-08-06",
+      "delivered_to": [
+        "GitHub release v0.5.77"
+      ],
+      "proof": "GitHub release asset of v0.5.77, downloaded and hashed; the hash matches the digest GitHub records. It holds the files of tag v0.5.77 (c155f5c) and api/v1/stream/posts.php, which the tag does not, so it was not built from a commit."
+    },
+    {
+      "version": "0.6.0",
+      "zip": "bonumark-stream-v0.6.0.zip",
+      "sha256": "a795ddb82a2dc0a3046b89d4b9c2172935e01646d1366d48ebc0275ed55cb4ca",
+      "size": 896301,
+      "build_commit": null,
+      "date": "2026-08-13",
+      "delivered_to": [
+        "GitHub release v0.6.0"
+      ],
+      "proof": "GitHub release asset of v0.6.0, downloaded and hashed; the hash matches the digest GitHub records. It holds the files of tag v0.6.0 (d59345d) and api/v1/stream/posts.php, which the tag does not, so it was not built from a commit."
+    },
+    {
+      "version": "0.7.2",
+      "zip": "bonumark-stream-v0.7.2.zip",
+      "sha256": "97f1d77057f674d206c2f50c45f0f888b45fee6ce191a6d4b30c916efcfa5f41",
+      "size": 949613,
+      "build_commit": null,
+      "date": "2026-08-27",
+      "delivered_to": [
+        "GitHub release v0.7.2"
+      ],
+      "proof": "GitHub release asset of v0.7.2, downloaded and hashed; the hash matches the digest GitHub records. Its files equal tag v0.7.2 (cbe25cc) except _bonumark_stream/RELEASE-MANIFEST.json, which differs, so it was not built from a commit."
+    },
+    {
+      "version": "0.8.0",
+      "zip": "bonumark-stream-v0.8.0.zip",
+      "sha256": "6bff7f10576a53150e804c89d3e8b6f98bec2dc62d4b27ee490bad66ecb92385",
+      "size": 1103631,
+      "build_commit": "792de753a833ae49add083bcfd53ee97f67a0f0c",
+      "date": "2026-09-03",
+      "delivered_to": [],
+      "proof": "docs/releases/v0.8.1.md records its SHA-256 and size. It reproduces exactly from the build commit with scripts/release/build.sh. _bonumark_stream/CHANGELOG.md (0.8.1) says it was delivered, installed, and used for live interoperability testing."
+    },
+    {
+      "version": "0.8.1",
+      "zip": "bonumark-stream-v0.8.1.zip",
+      "sha256": "0a0e65ab6280510f07bd258fe45de81cc238487428ad6ace224932d90a226760",
+      "size": 1118446,
+      "build_commit": "eb796373e77254a79b9c1198efbc40bb5c02f1dc",
+      "date": "2026-09-06",
+      "delivered_to": [
+        "GitHub release v0.8.1"
+      ],
+      "proof": "GitHub release asset of v0.8.1, downloaded and hashed; the hash matches the digest GitHub records. It reproduces exactly from the build commit with scripts/release/build.sh."
+    },
+    {
+      "version": "0.8.2",
+      "zip": "bonumark-stream-v0.8.2.zip",
+      "sha256": "4a82ed8e04d7135c2fc4817e41f1ea963e2789c1a2bb48b3fd2f9e6d701fd6b6",
+      "size": 1162148,
+      "build_commit": "b919ab12638784bf65188a674344efa46ac8a84a",
+      "date": "2026-09-26",
+      "delivered_to": [
+        "GitHub release v0.8.2"
+      ],
+      "proof": "GitHub release asset of v0.8.2, downloaded and hashed; the hash matches the digest GitHub records. docs/releases/v0.8.2.md records the same SHA-256 and size. It reproduces exactly from the build commit with scripts/release/build.sh."
+    },
+    {
+      "version": "0.8.3",
+      "zip": "bonumark-stream-v0.8.3.zip",
+      "sha256": "1734ed8f8fdc6721973e9f641c493eb26877de9a8b0426d176322e3ca736881d",
+      "size": 1171558,
+      "build_commit": "cc3a9924bbfb3b0e7579cd30ebe8423495517d1e",
+      "date": "2026-11-04",
+      "delivered_to": [
+        "GitHub release v0.8.3"
+      ],
+      "proof": "GitHub release asset of v0.8.3, downloaded and hashed; the hash matches the digest GitHub records. docs/releases/v0.8.3.md records the same SHA-256 and size. It reproduces exactly from the build commit with scripts/release/build.sh."
+    },
+    {
+      "version": "0.8.6",
+      "zip": "bonumark-stream-v0.8.6.zip",
+      "sha256": "ca77d59e82b1b6bc6f439b2502c2f9fef5feb43fcc5227ceba2b9f584ad89ff0",
+      "size": 1648355,
+      "build_commit": "6b14b4a86233d44f3de0acaf0a617afca218b273",
+      "date": "2026-11-30",
+      "delivered_to": [],
+      "proof": "_bonumark_stream/CHANGELOG.md (0.8.6) records its SHA-256 and build commit, and that it was delivered for review. It reproduces exactly from the build commit, on branch release/v0.8.6-development-build, with scripts/release/build.sh."
+    },
+    {
+      "version": "0.8.7",
+      "zip": "bonumark-stream-v0.8.7.zip",
+      "sha256": "2faabf45619f38fa7faefc78c63798dd3e2437eb30c5128f12d3b3734d4c74b7",
+      "size": 1671434,
+      "build_commit": "2e25085412ccd0e58c1f90eb0117fccd57a56cc9",
+      "date": "2026-11-30",
+      "delivered_to": [],
+      "proof": "It reproduces exactly from the build commit with scripts/release/build.sh. The Work 61 audit records the delivered ZIP as SHA-256 2faabf45...74b7 and 1,671,434 bytes, and the unmerged branch claude/beautiful-thompson-kwdzae (draft pull request 71) records the same full SHA-256 and size in docs/releases/v0.8.7.md."
+    }
+  ]
+}

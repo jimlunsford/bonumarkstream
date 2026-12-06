@@ -33,6 +33,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 error_reporting(E_ALL);
+require_once __DIR__ . '/fixtures/export-ignore.php';
 $root = dirname(__DIR__);
 $failures = 0;
 $checks = 0;
@@ -53,7 +54,7 @@ $expect = static function (bool $condition, string $label) use (&$failures, &$ch
  */
 function bms_palette_shipped_files(string $root): array
 {
-    $skip = ['.git', '.github', 'CLAUDE.md', 'docs/development', '.gitattributes', 'node_modules',
+    $skip = ['.git', 'node_modules', ...array_map(static fn(string $path): string => rtrim($path, '/'), bm_export_ignored_paths($root) ?? []),
         '_bonumark_stream/config.php', '_bonumark_stream/installed.lock', '_bonumark_stream/setup-key.php', '_bonumark_stream/data',
         '_bonumark_stream/tmp', '_bonumark_stream/backups', '_bonumark_stream/import-staging', '_bonumark_stream/content', 'media'];
     $files = [];

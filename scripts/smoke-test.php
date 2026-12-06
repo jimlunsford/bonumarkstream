@@ -42,32 +42,41 @@ function bm_smoke_relative(string $root, string $path): string
     return str_replace('\\', '/', substr($path, strlen($root) + 1));
 }
 
+require_once __DIR__ . '/fixtures/export-ignore.php';
+
 /**
- * Repository-only paths. They stay in the repository, are export-ignored by
- * .gitattributes, and are never part of a release ZIP or its manifest.
- * A trailing slash marks a directory.
+ * Repository-only paths: the paths this tree's .gitattributes export-ignores,
+ * the one list of them, as scripts/fixtures/export-ignore.php reads it. They
+ * stay in the repository and are never part of a release ZIP or its
+ * manifest. A folder ends with a slash. A release package has no
+ * .gitattributes, since the file export-ignores itself, and so no such
+ * paths; there the release manifest check finds any file it should not hold.
  */
 function bm_smoke_repository_only_paths(): array
 {
-    return ['.gitattributes', '.github/', 'CLAUDE.md', 'docs/development/'];
+    static $paths = null;
+    if ($paths === null) {
+        try {
+            $paths = bm_export_ignored_paths(dirname(__DIR__)) ?? [];
+        } catch (RuntimeException) {
+            // The .gitattributes check below reports the line.
+            $paths = [];
+        }
+    }
+    return $paths;
 }
 
 function bm_smoke_is_repository_only(string $relative): bool
 {
-    $relative = ltrim(str_replace('\\', '/', $relative), '/');
-    foreach (bm_smoke_repository_only_paths() as $path) {
-        if (str_ends_with($path, '/') ? str_starts_with($relative, $path) : $relative === $path) {
-            return true;
-        }
-    }
-    return false;
+    return bm_export_ignored($relative, bm_smoke_repository_only_paths());
 }
 
 /**
  * Every file in the tree, sorted. With $skipGitFolder, used for a source tree
- * (--source-tree), a .git folder at the root is left out: it holds Git's own
- * data, not package files, so the test can run in a repository checkout. A
- * release package is checked without it, since a package must not have one.
+ * (--source-tree), .git at the root is left out: Git's folder in a checkout,
+ * or in a worktree the file that names it. It holds Git's own data, not
+ * package files, so the test can run in a repository checkout. A release
+ * package is checked without it, since a package must not have one.
  */
 function bm_smoke_files(string $root, bool $skipGitFolder): array
 {
@@ -75,7 +84,7 @@ function bm_smoke_files(string $root, bool $skipGitFolder): array
     $iterator = new RecursiveIteratorIterator(
         new RecursiveCallbackFilterIterator(
             new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
-            static fn(SplFileInfo $item): bool => !($skipGitFolder && $item->getFilename() === '.git' && $item->getPath() === $root && $item->isDir())
+            static fn(SplFileInfo $item): bool => !($skipGitFolder && $item->getFilename() === '.git' && $item->getPath() === $root)
         ),
         RecursiveIteratorIterator::LEAVES_ONLY
     );
@@ -444,32 +453,24 @@ if (!str_contains($adminHtaccess, '<FilesMatch "^_[^/]*\.php$">')
     bm_smoke_fail($failures, 'admin/.htaccess must refuse Admin partials (_*.php) with Apache deny rules compatible across authorization directive generations.');
 }
 
-// A repository tree carries .gitattributes. A release package built with git
-// archive leaves out every repository-only path, .gitattributes included.
+// A repository tree carries .gitattributes, the one list of repository-only
+// paths. A release package built with git archive leaves out every one of
+// them, .gitattributes included; there the release manifest check below
+// fails any file the package holds that its manifest does not list.
 $isRepositoryTree = is_file($root . '/.gitattributes');
 if ($isRepositoryTree) {
-    $exportIgnored = [];
-    foreach (preg_split('/\R/', (string)file_get_contents($root . '/.gitattributes')) ?: [] as $attributeLine) {
-        $attributeLine = trim($attributeLine);
-        if ($attributeLine === '' || str_starts_with($attributeLine, '#')) {
-            continue;
+    try {
+        $repositoryOnlyPaths = bm_export_ignored_paths($root) ?? [];
+        if (!in_array('.gitattributes', $repositoryOnlyPaths, true)) {
+            bm_smoke_fail($failures, '.gitattributes must export-ignore itself, or every release package would carry it.');
         }
-        $attributeParts = preg_split('/\s+/', $attributeLine) ?: [];
-        if (in_array('export-ignore', array_slice($attributeParts, 1), true)) {
-            $exportIgnored[] = ltrim((string)$attributeParts[0], '/');
+        foreach ($repositoryOnlyPaths as $repositoryOnlyPath) {
+            if (!file_exists($root . '/' . rtrim($repositoryOnlyPath, '/'))) {
+                bm_smoke_fail($failures, '.gitattributes export-ignores /' . $repositoryOnlyPath . ', which this tree does not have: a misspelled line would leave the real path in every package.');
+            }
         }
-    }
-    sort($exportIgnored);
-    $expectedExportIgnored = bm_smoke_repository_only_paths();
-    sort($expectedExportIgnored);
-    if ($exportIgnored !== $expectedExportIgnored) {
-        bm_smoke_fail($failures, '.gitattributes export-ignore entries must match the repository-only paths: ' . implode(', ', $expectedExportIgnored) . '.');
-    }
-} else {
-    foreach (bm_smoke_repository_only_paths() as $repositoryOnlyPath) {
-        if (file_exists($root . '/' . rtrim($repositoryOnlyPath, '/'))) {
-            bm_smoke_fail($failures, 'Release package contains a repository-only path: ' . $repositoryOnlyPath);
-        }
+    } catch (RuntimeException $e) {
+        bm_smoke_fail($failures, '.gitattributes is not in the form the release tools read: ' . $e->getMessage());
     }
 }
 
@@ -3927,6 +3928,34 @@ foreach (['assets/stream.js', 'assets/style.css'] as $assetPath) {
 parse_str((string)parse_url(bms_asset_url('assets/not-present.js'), PHP_URL_QUERY), $missingAssetQuery);
 if (isset($missingAssetQuery['h'])) {
     bm_smoke_fail($failures, 'Missing assets must not receive a fabricated fingerprint.');
+}
+
+// The upgrader installs and updates only package-managed files. Outside the
+// managed folders, bms_package_managed_files() names them: each file at the
+// root and directly in _bonumark_stream/ that a package holds must be on it,
+// or upgrades would leave the file out, and each file on it must be one the
+// package holds. An upgrade decides with the list of the version it starts
+// from, so scripts/release/upgrade-from.php checks a new root file reaches
+// an upgraded site.
+require_once $root . '/_bonumark_stream/app/functions.php';
+$packagedFiles = [];
+foreach (bm_smoke_files($root, true) as $packagedPath) {
+    $packagedRelative = bm_smoke_relative($root, $packagedPath);
+    if (!bm_smoke_is_repository_only($packagedRelative)) {
+        $packagedFiles[$packagedRelative] = true;
+    }
+}
+foreach (array_keys($packagedFiles) as $packagedRelative) {
+    $packagedRelative = (string)$packagedRelative;
+    $atRoot = !str_contains($packagedRelative, '/') || (str_starts_with($packagedRelative, '_bonumark_stream/') && substr_count($packagedRelative, '/') === 1);
+    if ($atRoot && !bms_package_managed_software_path($packagedRelative)) {
+        bm_smoke_fail($failures, 'A release package holds ' . $packagedRelative . ', which bms_package_managed_files() does not name, so upgrades would not install it.');
+    }
+}
+foreach (array_keys(bms_package_managed_files()) as $managedRelative) {
+    if (!isset($packagedFiles[$managedRelative])) {
+        bm_smoke_fail($failures, 'bms_package_managed_files() names ' . $managedRelative . ', which this tree does not hold.');
+    }
 }
 
 if ($failures !== []) {

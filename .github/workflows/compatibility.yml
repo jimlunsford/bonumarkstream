@@ -115,6 +115,7 @@ jobs:
           run_test scripts/unreferenced-functions-test.php
           run_test scripts/function-exists-guards-test.php
           run_test scripts/default-settings-test.php
+          run_test scripts/release/release-tools-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
@@ -185,6 +186,35 @@ jobs:
           # git archive, which leaves those paths out.
           git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean_root"
           echo "BMS_CLEAN_ROOT=$clean_root" >> "$GITHUB_ENV"
+
+      - name: Decide whether the strict release steps run
+        shell: bash
+        env:
+          # The commit this change is compared with: the pull request's base,
+          # the branch's previous head for a push, or the default branch for
+          # a push that creates a branch and for a manual run.
+          BMS_BASE_REVISION: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.event.repository.default_branch }}
+          BMS_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Strict on a release/ branch, and on any branch whose change
+          # touches VERSION or the release manifest. Writes BMS_STRICT and
+          # BMS_BASE for the steps below.
+          php scripts/release/strict-path.php --fetch --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
+
+      - name: Check the ledger of delivered builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          # BUILDS.json: an entry never changes or disappears, a new entry
+          # reproduces from its build commit, a version bump never reuses a
+          # number or goes below the last, and on the strict path a version
+          # in the ledger names a package with its delivered build's files.
+          strict=""
+          if [ "$BMS_STRICT" = 1 ]; then
+            strict="--strict"
+          fi
+          php scripts/release/ledger.php --check --fetch --base "$BMS_BASE" $strict
 
       - name: Prepare the source before Work 59D for the migration 0036 upgrade test
         shell: bash
@@ -280,9 +310,10 @@ jobs:
           php scripts/unreferenced-functions-test.php
           php scripts/function-exists-guards-test.php
           php scripts/default-settings-test.php
+          php scripts/release/release-tools-test.php
 
       - name: Run development source-tree smoke test
-        if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
+        if: ${{ env.BMS_STRICT != '1' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -290,7 +321,7 @@ jobs:
           php scripts/smoke-test.php --source-tree
 
       - name: Run development smoke test in the repository checkout
-        if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
+        if: ${{ env.BMS_STRICT != '1' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -299,7 +330,7 @@ jobs:
           php scripts/smoke-test.php --source-tree
 
       - name: Run strict release source-tree smoke test
-        if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
+        if: ${{ env.BMS_STRICT == '1' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1754,7 +1785,7 @@ jobs:
           php scripts/profile-export-runtime-test.php
 
       - name: Build and extract canonical release package
-        if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
+        if: ${{ env.BMS_STRICT == '1' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1772,7 +1803,7 @@ jobs:
           echo "BMS_PACKAGE_ROOT=$package_extract/$package_name" >> "$GITHUB_ENV"
 
       - name: Validate extracted release package
-        if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
+        if: ${{ env.BMS_STRICT == '1' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1813,7 +1844,7 @@ jobs:
           php scripts/palette-consistency-test.php
 
       - name: Run extracted release database and migration tests
-        if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
+        if: ${{ env.BMS_STRICT == '1' }}
         env:
           BMS_DB_HOST: 127.0.0.1
           BMS_DB_NAME: bonumark_ci
@@ -1878,12 +1909,12 @@ jobs:
           php scripts/public-sessions-runtime-test.php
 
       - name: Record release package checksum
-        if: ${{ startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/') }}
+        if: ${{ env.BMS_STRICT == '1' }}
         shell: bash
         run: sha256sum "$BMS_PACKAGE_ZIP"
 
       - name: Upload release-candidate package
-        if: ${{ matrix.php == '8.3' && matrix.database_image == 'mysql:8.4' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/')) }}
+        if: ${{ matrix.php == '8.3' && matrix.database_image == 'mysql:8.4' && env.BMS_STRICT == '1' }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BMS_PACKAGE_NAME }}

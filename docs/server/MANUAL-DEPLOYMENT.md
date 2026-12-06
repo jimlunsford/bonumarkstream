@@ -72,7 +72,7 @@ rsync -avc \
 
 Do **not** add `--delete` at the site root. A blind delete can remove custom themes or other owner data. After the overlay, `scripts/deployment-check.php` detects obsolete package-managed files that remain from older releases while preserving runtime data and custom themes. Remove only the exact obsolete paths it reports, after confirming your backup.
 
-The repository-only `.github/` directory is not required on a deployed web root and is excluded in the shell examples above. Release packages already leave out the repository-only `.github/`, `CLAUDE.md`, `docs/development/`, and `.gitattributes` paths; the `.github/` exclusion remains for older packages.
+The repository-only `.github/` directory is not required on a deployed web root and is excluded in the shell examples above. Release packages already leave out every repository-only path, the paths the repository's `.gitattributes` marks `export-ignore`, `.github/` among them; the `.github/` exclusion remains for older packages.
 
 The examples exclude `media/` so the overlay never changes uploads or the media folder's own ownership and permissions. The one package-managed file in that folder is `media/.htaccess`, which stops Apache and LiteSpeed from running PHP there and adds the passive-file security headers. The migration helper installs it from the release when you finish the deployment below, and writes nothing else in `media/`. If the account that runs the helper cannot write to `media/`, the helper says so; copy the file on its own instead:
 

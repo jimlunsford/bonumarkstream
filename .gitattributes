@@ -3,5 +3,7 @@
 # list, the release manifest, and the strict package checks agree.
 /.gitattributes export-ignore
 /.github/ export-ignore
+/BUILDS.json export-ignore
 /CLAUDE.md export-ignore
 /docs/development/ export-ignore
+/scripts/release/ export-ignore

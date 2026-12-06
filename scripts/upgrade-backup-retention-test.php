@@ -34,6 +34,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require __DIR__ . '/fixtures/disposable-site.php';
+require_once __DIR__ . '/fixtures/export-ignore.php';
 bts_require_database();
 
 $source = (string)getenv('BMS_BACKUP_RETENTION_TEST_SOURCE') ?: dirname(__DIR__);
@@ -71,11 +72,10 @@ function br_package(string $source, string $work, string $version): string
     $root = $work . '/bonumark-stream-v' . $version;
     mkdir($root, 0700, true);
     bts_copy_tree($source, $root);
-    foreach (['.github', 'docs/development'] as $repositoryOnly) {
-        bts_remove_tree($root . '/' . $repositoryOnly);
+    // The paths the source's .gitattributes export-ignores, as git archive.
+    foreach (bm_export_ignored_paths($source) ?? [] as $repositoryOnly) {
+        str_ends_with($repositoryOnly, '/') ? bts_remove_tree($root . '/' . rtrim($repositoryOnly, '/')) : @unlink($root . '/' . $repositoryOnly);
     }
-    @unlink($root . '/CLAUDE.md');
-    @unlink($root . '/.gitattributes');
     @mkdir($root . '/media', 0700);
     foreach (['media/.htaccess', 'media/.gitkeep'] as $packaged) {
         if (is_file($source . '/' . $packaged)) {
