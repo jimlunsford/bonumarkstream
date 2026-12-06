@@ -389,7 +389,7 @@ function bms_author_for_stream_page(array $page): array
     $fallback = [
         'id' => 0,
         'username' => '',
-        'display_name' => (string)bms_setting_or_config('author_name', 'Admin'),
+        'display_name' => (string)bms_setting_or_config('author_name'),
         'role' => 'admin',
         'profile_visibility' => 'private',
         'avatar_path' => '',
@@ -2259,7 +2259,7 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
 function bms_profile_page_html(?array $user): string
 {
     require_once __DIR__ . '/appearance.php';
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
     $titleRaw = $user ? (string)($user['display_name'] ?? $user['username']) : 'Profile not found';
     $canonicalPath = $user ? bms_public_profile_url_for_user($user) : bms_url_path('profile');
 

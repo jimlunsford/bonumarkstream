@@ -19,7 +19,7 @@ require_once __DIR__ . '/activitypub-inbox.php';
 
 function bms_activitypub_enabled(): bool
 {
-    return (string)bms_setting_or_config('activitypub_enabled', '0') === '1';
+    return (string)bms_setting_or_config('activitypub_enabled') === '1';
 }
 
 function bms_activitypub_actor_retirement(): ?array
@@ -87,7 +87,7 @@ function bms_activitypub_has_federation_history(): bool
 
 function bms_activitypub_configured_base_url(?string $baseUrl = null): array
 {
-    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url', ''));
+    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url'));
     if ($baseUrl === '') {
         return ['ok' => false, 'message' => 'A canonical base URL must be configured before ActivityPub can be enabled.'];
     }
@@ -110,8 +110,8 @@ function bms_activitypub_webfinger_routing_capability(?string $baseUrl = null, ?
     if (empty($url['ok'])) {
         return $url;
     }
-    $basePath = trim($basePath ?? (string)bms_setting_or_config('base_path', ''));
-    $urlPath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url', '')), PHP_URL_PATH) ?? ''), '/');
+    $basePath = trim($basePath ?? (string)bms_setting_or_config('base_path'));
+    $urlPath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), PHP_URL_PATH) ?? ''), '/');
     if (trim($basePath, '/') !== '' || $urlPath !== '') {
         return [
             'ok' => false,

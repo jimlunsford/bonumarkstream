@@ -829,7 +829,7 @@ function bms_page_settings_fields(array $page): void
     $description = bms_page_field_value($page, 'description', '');
     $seoTitle = bms_page_field_value($page, 'seo_title', '');
     $generatedSeoTitle = bms_page_generated_seo_title(bms_page_field_value($page, 'title', 'Untitled Page'));
-    $siteName = trim((string)bms_setting_or_config('site_name', 'Bonumark Stream'));
+    $siteName = trim((string)bms_setting_or_config('site_name'));
     $robots = bms_page_field_value($page, 'robots', '');
     ?>
     <section class="side-card editor-secondary-card page-settings-card" data-editor-card="page-settings" data-editor-default-collapsed="1" aria-label="Page settings">

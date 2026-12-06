@@ -27,7 +27,7 @@ function bms_activitypub_absolute_url(string $path = '', ?string $baseUrl = null
         return $path;
     }
 
-    $baseUrl = rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url', '')), '/');
+    $baseUrl = rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), '/');
     if ($path === '' || $path === '/') {
         return $baseUrl !== '' ? $baseUrl . '/' : '/';
     }
@@ -117,7 +117,7 @@ function bms_activitypub_datetime(string $value): string
 
 function bms_activitypub_account_host(?string $baseUrl = null): string
 {
-    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url', ''));
+    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url'));
     $host = strtolower(rtrim((string)(parse_url($baseUrl, PHP_URL_HOST) ?? ''), '.'));
     $port = (int)(parse_url($baseUrl, PHP_URL_PORT) ?? 0);
     return $port > 0 && $port !== 443 ? $host . ':' . $port : $host;
@@ -273,7 +273,7 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
         }
         $media = null;
         $relative = trim(str_replace('\\', '/', (string)(parse_url($url, PHP_URL_PATH) ?? '')), '/');
-        $basePath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url', '')), PHP_URL_PATH) ?? ''), '/');
+        $basePath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), PHP_URL_PATH) ?? ''), '/');
         if ($basePath !== '' && str_starts_with($relative, $basePath . '/')) {
             $relative = substr($relative, strlen($basePath) + 1);
         }

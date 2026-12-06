@@ -72,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$enabled = (string)bms_setting_or_config('remote_posting_enabled', '0') === '1';
+$enabled = (string)bms_setting_or_config('remote_posting_enabled') === '1';
 $directPublishEnabled = bms_api_direct_publish_enabled();
 $defaultStatus = bms_api_default_status();
 $publishConfirmationRequired = bms_api_publish_confirmation_required();

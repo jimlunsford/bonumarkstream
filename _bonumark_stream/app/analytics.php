@@ -11,12 +11,12 @@ require_once __DIR__ . '/database.php';
 
 function bms_analytics_enabled(): bool
 {
-    return (string)bms_setting_or_config('analytics_enabled', '0') === '1';
+    return (string)bms_setting_or_config('analytics_enabled') === '1';
 }
 
 function bms_analytics_retention_days(): int
 {
-    $days = (int)bms_setting_or_config('analytics_retention_days', '90');
+    $days = (int)bms_setting_or_config('analytics_retention_days');
     $allowed = [30, 90, 180, 365, 730];
     return in_array($days, $allowed, true) ? $days : 90;
 }

@@ -21,7 +21,7 @@ class BMS_Api_Exception extends RuntimeException
 
 function bms_api_enabled(): bool
 {
-    return (string)bms_setting_or_config('remote_posting_enabled', '0') === '1';
+    return (string)bms_setting_or_config('remote_posting_enabled') === '1';
 }
 
 /**
@@ -38,29 +38,29 @@ function bms_api_refused(Throwable $e, string $apiCode): Throwable
 
 function bms_api_rate_limit_per_minute(): int
 {
-    $limit = (int)bms_setting_or_config('remote_posting_rate_limit_per_minute', '60');
+    $limit = (int)bms_setting_or_config('remote_posting_rate_limit_per_minute');
     return max(5, min(600, $limit));
 }
 
 function bms_api_direct_publish_enabled(): bool
 {
-    return (string)bms_setting_or_config('remote_posting_direct_publish_enabled', '0') === '1';
+    return (string)bms_setting_or_config('remote_posting_direct_publish_enabled') === '1';
 }
 
 function bms_api_default_status(): string
 {
-    $status = strtolower(trim((string)bms_setting_or_config('remote_posting_default_status', 'draft')));
+    $status = strtolower(trim((string)bms_setting_or_config('remote_posting_default_status')));
     return $status === 'published' ? 'published' : 'draft';
 }
 
 function bms_api_publish_confirmation_required(): bool
 {
-    return (string)bms_setting_or_config('remote_posting_publish_confirmation_required', '1') !== '0';
+    return (string)bms_setting_or_config('remote_posting_publish_confirmation_required') !== '0';
 }
 
 function bms_api_remote_media_upload_enabled(): bool
 {
-    return (string)bms_setting_or_config('remote_media_upload_enabled', '0') === '1';
+    return (string)bms_setting_or_config('remote_media_upload_enabled') === '1';
 }
 
 function bms_api_normalize_requested_status(array $payload): string

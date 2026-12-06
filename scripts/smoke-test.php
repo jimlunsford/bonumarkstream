@@ -2165,7 +2165,6 @@ $publicationSource = @file_get_contents($root . '/_bonumark_stream/app/publicati
 $schedulerSource = @file_get_contents($root . '/_bonumark_stream/app/scheduler.php') ?: '';
 $activityPubMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0018_activitypub_foundation.php') ?: '';
 if (!str_contains($functionDefaults, "'activitypub_enabled' => '0'")
-    || !str_contains($configSample, "'activitypub_enabled' => '0'")
     || !str_contains($activityPubSource, 'function bms_activitypub_enabled(): bool')
     || !str_contains($activityPubSource, 'if (!bms_activitypub_enabled()')
     || !str_contains($activityPubSource, 'bms_activitypub_encrypt_private_key_with_key')

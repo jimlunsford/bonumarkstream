@@ -8,7 +8,7 @@ require_once __DIR__ . '/activitypub-owner.php';
 
 function bms_activitypub_follow_policy(): string
 {
-    $policy = strtolower(trim((string)bms_setting_or_config('activitypub_follow_policy', 'manual')));
+    $policy = strtolower(trim((string)bms_setting_or_config('activitypub_follow_policy')));
     return in_array($policy, ['manual', 'automatic'], true) ? $policy : 'manual';
 }
 

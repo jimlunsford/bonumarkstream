@@ -120,7 +120,7 @@ function bms_password_recovery_store_token(int $userId, string $token): void
 function bms_password_recovery_send_email(array $user, string $token): void
 {
     $settings = bms_mail_settings();
-    $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteName = (string)bms_setting_or_config('site_name');
     $url = bms_password_recovery_url($token);
     $displayName = trim((string)($user['display_name'] ?? $user['username'] ?? 'there'));
     $body = "Hi {$displayName},\n\n"

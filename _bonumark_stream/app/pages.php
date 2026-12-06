@@ -120,7 +120,7 @@ function bms_page_robots_directive(array $page): string
 
 function bms_render_page(array $page): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
     $titleRaw = trim((string)($page['title'] ?? 'Untitled Page')) ?: 'Untitled Page';
     $seoTitleRaw = bms_page_seo_title($page);
     $descriptionRaw = bms_page_seo_description($page);

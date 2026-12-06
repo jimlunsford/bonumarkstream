@@ -337,7 +337,7 @@ function bms_handle_activitypub_following_route(bool $conversation = false): voi
         }
     }
 
-    $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteName = (string)bms_setting_or_config('site_name');
     echo bms_render_public_theme_template('following', [
         'private_surface' => true,
         'site_name' => $siteName,

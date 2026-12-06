@@ -204,7 +204,7 @@ function bms_mail_settings(): array
     }
 
     if ($settings['mail_from_name'] === '') {
-        $settings['mail_from_name'] = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+        $settings['mail_from_name'] = (string)bms_setting_or_config('site_name');
     }
 
     if ($settings['mail_from_email'] === '') {

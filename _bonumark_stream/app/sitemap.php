@@ -4,22 +4,22 @@ require_once __DIR__ . '/profiles.php';
 
 function bms_sitemap_enabled(): bool
 {
-    return (string)bms_setting_or_config('sitemap_enabled', '1') === '1';
+    return (string)bms_setting_or_config('sitemap_enabled') === '1';
 }
 
 function bms_sitemap_include_stream_posts(): bool
 {
-    return (string)bms_setting_or_config('sitemap_include_stream_posts', '1') === '1';
+    return (string)bms_setting_or_config('sitemap_include_stream_posts') === '1';
 }
 
 function bms_sitemap_include_pages(): bool
 {
-    return (string)bms_setting_or_config('sitemap_include_pages', '1') === '1';
+    return (string)bms_setting_or_config('sitemap_include_pages') === '1';
 }
 
 function bms_sitemap_include_profiles(): bool
 {
-    return (string)bms_setting_or_config('sitemap_include_profiles', '0') === '1';
+    return (string)bms_setting_or_config('sitemap_include_profiles') === '1';
 }
 
 

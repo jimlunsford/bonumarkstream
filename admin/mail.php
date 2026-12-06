@@ -84,7 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         try {
             $settings = bms_mail_settings();
-            $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+            $siteName = (string)bms_setting_or_config('site_name');
             $body = "This is a Bonumark Stream test email.\n\n";
             $body .= 'Site: ' . $siteName . "\n";
             $body .= 'Version: ' . bms_version() . "\n";

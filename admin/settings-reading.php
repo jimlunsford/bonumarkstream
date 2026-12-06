@@ -47,10 +47,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $streamCount = bms_stream_posts_per_page();
 $streamDates = bms_stream_show_dates();
 $streamIndexPolicy = bms_stream_index_policy();
-$sitemapEnabled = (string)bms_setting_or_config('sitemap_enabled', '1') === '1';
-$sitemapStreamPosts = (string)bms_setting_or_config('sitemap_include_stream_posts', '1') === '1';
-$sitemapPages = (string)bms_setting_or_config('sitemap_include_pages', '1') === '1';
-$sitemapProfiles = (string)bms_setting_or_config('sitemap_include_profiles', '0') === '1';
+$sitemapEnabled = (string)bms_setting_or_config('sitemap_enabled') === '1';
+$sitemapStreamPosts = (string)bms_setting_or_config('sitemap_include_stream_posts') === '1';
+$sitemapPages = (string)bms_setting_or_config('sitemap_include_pages') === '1';
+$sitemapProfiles = (string)bms_setting_or_config('sitemap_include_profiles') === '1';
 $pwaEnabled = bms_pwa_enabled();
 $pwaShareTarget = bms_pwa_share_target_enabled();
 $rememberLoginEnabled = bms_remember_login_enabled();

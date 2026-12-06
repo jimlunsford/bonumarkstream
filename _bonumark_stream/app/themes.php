@@ -482,7 +482,7 @@ function bms_public_theme_cleanup_retired_bundled_leftovers(): array
         }
 
         if (function_exists('bms_set_setting')
-            && (string)bms_setting_or_config('active_public_theme', 'default') === $slug) {
+            && (string)bms_setting_or_config('active_public_theme') === $slug) {
             try {
                 bms_set_setting('active_public_theme', 'default');
             } catch (Throwable $e) {
@@ -607,7 +607,7 @@ function bms_public_theme_packages(): array
 
 function bms_active_public_theme_slug(): string
 {
-    $configured = (string)bms_setting_or_config('active_public_theme', 'default');
+    $configured = (string)bms_setting_or_config('active_public_theme');
     $slug = bms_theme_slug($configured);
     $themes = bms_public_theme_packages();
     if (isset($themes[$slug]) && bms_public_theme_can_activate($themes[$slug])) {

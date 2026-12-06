@@ -43,8 +43,8 @@ function bms_render_stream_index_from_database(bool $includeComposer = false, in
  */
 function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool $includeComposer, int $pageNumber, int $totalPages, string $context): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-    $taglineRaw = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
+    $taglineRaw = (string)bms_setting_or_config('site_tagline');
     $isArchive = $context === 'archive';
     $pinnedPosts = (!$isArchive && $pageNumber === 1) ? bms_filter_main_stream_posts(bms_list_pinned_stream_posts()) : [];
     $pinnedSlugs = [];
@@ -645,7 +645,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     $dateLabel = bms_stream_display_date($page);
     $dateIso = bms_stream_public_datetime_iso($page);
     $authorUser = bms_author_for_stream_page($page);
-    $authorName = (string)($authorUser['display_name'] ?? bms_setting_or_config('author_name', 'Admin'));
+    $authorName = (string)($authorUser['display_name'] ?? bms_setting_or_config('author_name'));
     $avatarMarkup = bms_user_avatar_markup($authorUser, '', 96, 96, false);
     $authorProfileUrl = ((int)($authorUser['id'] ?? 0) > 0 && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') ? bms_public_profile_url_for_user($authorUser) : '';
     $previewMode = bms_public_preview_mode();
@@ -904,7 +904,7 @@ function bms_render_stream_single(array $page): string
         header('Vary: Cookie', false);
     }
 
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
     $titleRaw = bms_stream_seo_title($page);
     $titlePlain = bms_stream_seo_title_is_plain($page);
     $descriptionRaw = bms_stream_seo_description($page);
@@ -988,7 +988,7 @@ function bms_render_public_content_page(array $page): string
  */
 function bms_render_stream_search(string $query = '', int $pageNumber = 1): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
     $query = trim($query);
     $results = ['total' => 0, 'page' => 1, 'total_pages' => 1, 'pages' => []];
     if ($query !== '') {
@@ -1098,8 +1098,8 @@ function bms_render_rss_feed_from_database(string $feedType = 'stream'): string
 /** The feed document for $items, already sorted and limited. */
 function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): string
 {
-    $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-    $tagline = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
+    $siteName = (string)bms_setting_or_config('site_name');
+    $tagline = (string)bms_setting_or_config('site_tagline');
     $feedTitle = $siteName . ' Stream';
     $feedDescription = bms_site_identity_plain_text($tagline) !== '' ? bms_site_identity_plain_text($tagline) : 'Short-form updates from ' . $siteName . '.';
     $feedLink = $feedType === 'root' ? bms_site_url() : bms_site_url('stream/');

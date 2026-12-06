@@ -744,66 +744,51 @@ function bms_upgrade_recovery_matches_package(string $version, string $packageSh
 }
 
 
-function bms_db_insert_initial_data(array $site, array $admin): void
+/**
+ * The settings a new site starts with: bms_default_settings(), with the
+ * values the owner entered in the installer ($site and $admin), and the
+ * settings config.php has no default for. install.php stores exactly these,
+ * after the migrations; bms_db_insert_initial_data() stores them for tests.
+ */
+function bms_initial_settings(array $site, array $admin): array
 {
-    $pdo = bms_db();
-    $settings = [
-        'site_name' => $site['site_name'] ?? 'Bonumark Stream',
-        'site_tagline' => $site['site_tagline'] ?? 'A self-hosted microblog CMS for publishing short-form posts on a site you control.',
-        'author_name' => $admin['display_name'] ?? 'Admin',
-        'timezone' => $site['timezone'] ?? 'UTC',
-        'base_path' => $site['base_path'] ?? '',
-        'base_url' => $site['base_url'] ?? '',
-        'public_path' => $site['public_path'] ?? '',
-        'site_admin_email' => $admin['email'] ?? '',
+    $settings = bms_default_settings();
+    foreach (['site_name', 'site_tagline', 'timezone', 'base_path', 'base_url', 'public_path'] as $key) {
+        if (isset($site[$key])) {
+            $settings[$key] = (string)$site[$key];
+        }
+    }
+    if (isset($admin['display_name'])) {
+        $settings['author_name'] = (string)$admin['display_name'];
+    }
+    $email = (string)($admin['email'] ?? '');
+    return array_merge($settings, [
+        'site_admin_email' => $email,
+        'mail_from_name' => $settings['site_name'],
+        'mail_from_email' => $email,
         'default_editor_mode' => 'visual',
-        'default_content_status' => 'draft',
-        'media_upload_limit_mb' => '32',
         'homepage_mode' => 'stream',
-        'active_public_theme' => 'default',
-        'stream_composer_enabled' => '1',
-        'stream_posts_per_page' => '20',
-        'stream_show_dates' => '1',
-        'stream_show_edit_links' => '0',
-        'stream_index_policy' => 'smart',
-        'sitemap_enabled' => '1',
-        'sitemap_include_stream_posts' => '1',
-        'sitemap_include_pages' => '1',
-        'sitemap_include_profiles' => '0',
-        'comments_enabled' => '1',
-        'comment_registration_enabled' => '0',
-        'comments_default_status' => 'approved',
-        'registration_mode' => 'disabled',
-        'registration_default_role' => 'commenter',
-        'registration_require_email_verification' => '1',
-        'registration_require_admin_approval' => '0',
-        'registration_honeypot_enabled' => '1',
         'homepage_eyebrow' => 'Own your short-form publishing',
         'site_footer_text' => '',
-        'show_powered_by' => '1',
-        'site_favicon_media_id' => '0',
-        'site_favicon_path' => '',
         'primary_navigation_enabled' => '0',
-        'public_navigation_account_links_enabled' => '1',
         'primary_navigation' => json_encode([
             ['label' => 'Home', 'url' => '/', 'target' => '_self'],
         ], JSON_UNESCAPED_SLASHES),
-        'mail_transport' => 'disabled',
-        'mail_from_name' => $site['site_name'] ?? 'Bonumark Stream',
-        'mail_from_email' => $admin['email'] ?? '',
-        'mail_reply_to' => '',
-        'mail_smtp_host' => '',
-        'mail_smtp_port' => '587',
-        'mail_smtp_encryption' => 'tls',
-        'mail_smtp_username' => '',
-        'mail_smtp_password' => '',
-        'content_storage_mode' => 'database',
+        // The version that installed the site.
         'fresh_install_baseline' => bms_version(),
         'version' => bms_version(),
-    ];
-    foreach ($settings as $key => $value) {
+    ]);
+}
+
+function bms_db_insert_initial_data(array $site, array $admin): void
+{
+    $pdo = bms_db();
+    foreach (bms_initial_settings($site, $admin) as $key => $value) {
         bms_set_setting($key, (string)$value);
     }
+    // From here on settings are read from the database, as after the
+    // installer: a test may then change one in the table directly.
+    bms_setting_forget();
 
     $adminEmail = trim((string)$admin['email']);
     $stmt = $pdo->prepare('INSERT INTO ' . bms_table('users') . ' (username, display_name, email, email_normalized, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (:username, :display_name, :email, :email_normalized, :email_verified_at, :password_hash, :role, :status, NOW(), NOW())');

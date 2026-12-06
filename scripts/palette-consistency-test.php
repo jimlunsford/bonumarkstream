@@ -5,9 +5,9 @@
  * 1. The installed-app colors default to black. No shipped file names the
  *    old blue-gray defaults, #111827 and #0f172a, except migration 0035,
  *    which replaces them, its test, and the files listed below with the
- *    reason. The install, the default configuration, the getters and the
- *    generated icon's fallback, migration 0005 and config.sample.php all
- *    use #000000, and migration 0035 rewrites only a stored old default.
+ *    reason. The default settings, which a new site stores, the getters'
+ *    and the generated icon's fallbacks, and migration 0005 all use
+ *    #000000, and migration 0035 rewrites only a stored old default.
  *
  * 2. An Admin preview loads only the preview bar's styles: admin-shell.css,
  *    for the bar's color tokens, and admin-preview-bar.css. Every selector in
@@ -98,11 +98,8 @@ foreach (bms_palette_shipped_files($root) as $relative) {
 $expect($found === [], 'No shipped file names #111827 or #0f172a outside the listed exceptions' . ($found === [] ? '' : ' (' . implode(', ', $found) . ')'));
 
 $sources = [
-    'install.php' => ["'pwa_theme_color' => '#000000'", "'pwa_background_color' => '#000000'"],
     '_bonumark_stream/app/functions.php' => ["'pwa_theme_color' => '#000000'", "'pwa_background_color' => '#000000'"],
-    '_bonumark_stream/config.sample.php' => ["'pwa_theme_color' => '#000000'", "'pwa_background_color' => '#000000'"],
     '_bonumark_stream/migrations/0005_pwa_mobile_share.php' => ["('pwa_theme_color', '#000000', NOW())", "('pwa_background_color', '#000000', NOW())"],
-    '_bonumark_stream/app/pwa.php' => ["bms_setting_or_config('pwa_theme_color', '#000000')", "bms_setting_or_config('pwa_background_color', '#000000')", "\$color = '000000';"],
 ];
 foreach ($sources as $relative => $needles) {
     $source = (string)@file_get_contents($root . '/' . $relative);
@@ -111,7 +108,8 @@ foreach ($sources as $relative => $needles) {
 }
 $pwa = (string)@file_get_contents($root . '/_bonumark_stream/app/pwa.php');
 $expect(preg_match("/return preg_match\\('\\/\\^#\\[0-9a-fA-F\\]\\{6\\}\\$\\/', \\\$color\\) === 1 \\? \\\$color : '#000000';/", $pwa) === 1
-    && substr_count($pwa, ": '#000000';") === 2, 'An invalid stored color falls back to #000000');
+    && substr_count($pwa, ": '#000000';") === 2 && str_contains($pwa, "\$color = '000000';"),
+    'An invalid stored color, and the generated icon\'s background, fall back to #000000');
 
 $migration = $root . '/_bonumark_stream/migrations/0035_pwa_default_colors.php';
 $steps = is_file($migration) ? require $migration : [];

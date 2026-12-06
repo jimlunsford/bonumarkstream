@@ -35,12 +35,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-$tagline = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
-$timezone = (string)bms_setting_or_config('timezone', 'UTC');
+$siteName = (string)bms_setting_or_config('site_name');
+$tagline = (string)bms_setting_or_config('site_tagline');
+$timezone = (string)bms_setting_or_config('timezone');
 $adminEmail = (string)bms_setting_or_config('site_admin_email', (string)(bms_current_user()['email'] ?? ''));
-$baseUrl = (string)bms_setting_or_config('base_url', '');
-$basePath = (string)bms_setting_or_config('base_path', '');
+$baseUrl = (string)bms_setting_or_config('base_url');
+$basePath = (string)bms_setting_or_config('base_path');
 
 bms_admin_header('General settings');
 ?>

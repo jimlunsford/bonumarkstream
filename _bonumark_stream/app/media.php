@@ -90,7 +90,7 @@ function bms_media_mime_matches_extension(string $extension, string $mime): bool
 
 function bms_current_media_upload_limit_mb(): int
 {
-    $mb = (int)bms_setting_or_config('media_upload_limit_mb', '32');
+    $mb = (int)bms_setting_or_config('media_upload_limit_mb');
     return max(1, min(128, $mb));
 }
 
@@ -171,7 +171,7 @@ function bms_media_validate_upload(array $file): array
 
 function bms_media_privacy_mode(): string
 {
-    $mode = strtolower(trim((string)bms_setting_or_config('media_privacy_mode', 'best_effort')));
+    $mode = strtolower(trim((string)bms_setting_or_config('media_privacy_mode')));
     return in_array($mode, ['best_effort', 'strict'], true) ? $mode : 'best_effort';
 }
 

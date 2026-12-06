@@ -257,7 +257,7 @@ function bms_handle_account_route(): void
     $profileIdentity = $user ? bms_profile_identity_for_user((int)$user['id'], $user) : bms_profile_identity_defaults();
     $profileFeaturedOptions = $user ? bms_profile_featured_content_options() : ['stream' => [], 'page' => []];
     $view = [
-        'site_name' => (string)bms_setting_or_config('site_name', 'Bonumark Stream'),
+        'site_name' => (string)bms_setting_or_config('site_name'),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'sign_out_script_url' => bms_asset_url('assets/sign-out.js'),

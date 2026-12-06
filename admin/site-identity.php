@@ -111,8 +111,8 @@ $currentFaviconMedia = is_array($currentFavicon['media'] ?? null) ? $currentFavi
 $faviconOptions = bms_site_identity_favicon_media_options();
 $currentFaviconId = (int)($currentFavicon['id'] ?? 0);
 
-$siteNameValue = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-$siteTaglineValue = (string)bms_setting_or_config('site_tagline', '');
+$siteNameValue = (string)bms_setting_or_config('site_name');
+$siteTaglineValue = (string)bms_setting_or_config('site_tagline');
 $homepageEyebrowValue = bms_homepage_eyebrow();
 $siteFooterValue = bms_site_footer_text();
 $poweredByEnabled = bms_show_powered_by();

@@ -261,7 +261,7 @@ function bms_link_preview_strip_local_site_suffix(string $title, string $remoteS
         return '';
     }
 
-    $localSiteName = bms_link_preview_trim_text((string)bms_setting_or_config('site_name', 'Bonumark Stream'), 0);
+    $localSiteName = bms_link_preview_trim_text((string)bms_setting_or_config('site_name'), 0);
     $remoteSiteName = bms_link_preview_trim_text($remoteSiteName, 0);
 
     /*

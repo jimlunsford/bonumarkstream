@@ -31,7 +31,15 @@ function bms_installed_lock_path(): string
     return dirname(__DIR__) . '/installed.lock';
 }
 
-function bms_default_config(): array
+/**
+ * The default of each setting that config.php can also hold: the one list of
+ * them. A site keeps its settings in the database. A new site stores these
+ * there: install.php and bms_db_insert_initial_data(), which tests use, store
+ * bms_initial_settings(), which starts from this list. While the database has
+ * no row for one of them, bms_setting_or_config() uses the site's config.php,
+ * then this list.
+ */
+function bms_default_settings(): array
 {
     return [
         'site_name' => 'Bonumark Stream',
@@ -62,22 +70,19 @@ function bms_default_config(): array
         'analytics_enabled' => '0',
         'analytics_retention_days' => '90',
         'analytics_last_cleanup_date' => '',
-        'version' => '0.8.7',
         'author_name' => 'Admin',
         'base_path' => '',
         'base_url' => '',
         'public_path' => '',
-        'stream_composer_enabled' => '1',
         'stream_posts_per_page' => '20',
         'stream_show_dates' => '1',
-        'stream_show_edit_links' => '0',
         'stream_index_policy' => 'smart',
         'sitemap_enabled' => '1',
         'sitemap_include_stream_posts' => '1',
         'sitemap_include_pages' => '1',
         'sitemap_include_profiles' => '0',
         'content_storage_mode' => 'database',
-                'comments_enabled' => '1',
+        'comments_enabled' => '1',
         'comment_registration_enabled' => '0',
         'comments_default_status' => 'approved',
         'registration_mode' => 'disabled',
@@ -96,8 +101,19 @@ function bms_default_config(): array
         'mail_smtp_encryption' => 'tls',
         'mail_smtp_username' => '',
         'mail_smtp_password' => '',
-        'mail_sendmail_path' => '/usr/sbin/sendmail',
         'timezone' => 'UTC',
+    ];
+}
+
+/**
+ * The defaults of config.php: the settings above, and the keys only
+ * config.php holds, which config.sample.php documents.
+ */
+function bms_default_config(): array
+{
+    return bms_default_settings() + [
+        'version' => '0.8.7',
+        'mail_sendmail_path' => '/usr/sbin/sendmail',
         'security_salt' => '',
         // Reverse proxies whose X-Forwarded-For is used; see config.sample.php.
         'trusted_proxies' => [],
@@ -164,7 +180,7 @@ function bms_setting_or_config(string $key, mixed $default = ''): mixed
 
 function bms_site_timezone_name(): string
 {
-    $timezone = trim((string)bms_setting_or_config('timezone', date_default_timezone_get() ?: 'UTC'));
+    $timezone = trim((string)bms_setting_or_config('timezone'));
     if ($timezone === '') {
         $timezone = 'UTC';
     }
@@ -508,7 +524,7 @@ function bms_root_path(string $path = ''): string
 
 function bms_public_path(string $path = ''): string
 {
-    $configured = trim((string)bms_setting_or_config('public_path', ''));
+    $configured = trim((string)bms_setting_or_config('public_path'));
     $publicRoot = $configured !== '' ? rtrim($configured, '/\\') : dirname(dirname(__DIR__));
     return $publicRoot . ($path ? '/' . ltrim($path, '/') : '');
 }
@@ -952,7 +968,7 @@ function bms_format_bytes_compact(int $bytes): string
  */
 function bms_upload_limit_capability(): array
 {
-    $bonumarkMb = max(1, min(128, (int)bms_setting_or_config('media_upload_limit_mb', '32')));
+    $bonumarkMb = max(1, min(128, (int)bms_setting_or_config('media_upload_limit_mb')));
     $bonumarkBytes = $bonumarkMb * 1024 * 1024;
 
     $uploadRaw = (string)ini_get('upload_max_filesize');
@@ -1029,7 +1045,7 @@ function bms_theme_zip_install_capability(): array
 
 function bms_base_path(): string
 {
-    $basePath = trim((string)bms_setting_or_config('base_path', ''));
+    $basePath = trim((string)bms_setting_or_config('base_path'));
     if ($basePath === '' || $basePath === '/') {
         // Before installation no base path is configured yet. Use the folder
         // the request runs from, so the installer, its redirects, and its
@@ -1217,7 +1233,7 @@ function bms_static_site_export_root(string $name = ''): string
  */
 function bms_site_origin_url(): string
 {
-    $base = rtrim((string)bms_setting_or_config('base_url', ''), '/');
+    $base = rtrim((string)bms_setting_or_config('base_url'), '/');
     $basePath = bms_base_path();
     if ($base === '' || $basePath === '') {
         return $base;
@@ -1378,13 +1394,13 @@ function bms_seo_clean_title(string $title): string
 
 function bms_seo_site_title(): string
 {
-    $siteTitle = bms_seo_clean_title((string)bms_setting_or_config('site_name', 'Bonumark Stream'));
+    $siteTitle = bms_seo_clean_title((string)bms_setting_or_config('site_name'));
     return $siteTitle !== '' ? $siteTitle : 'Bonumark Stream';
 }
 
 function bms_seo_site_tagline(): string
 {
-    return bms_seo_clean_title(bms_site_identity_plain_text((string)bms_setting_or_config('site_tagline', '')));
+    return bms_seo_clean_title(bms_site_identity_plain_text((string)bms_setting_or_config('site_tagline')));
 }
 
 function bms_seo_title_lower(string $title): string
@@ -1630,7 +1646,7 @@ function bms_stream_generated_description(string $body, string $createdAt = '', 
         return $text;
     }
 
-    $site = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $site = (string)bms_setting_or_config('site_name');
     $time = strtotime($createdAt) ?: time();
     if (trim($featuredMedia) !== '') {
         return 'Media post from ' . $site . ' on ' . date('F j, Y', $time) . '.';
@@ -2522,13 +2538,13 @@ function bms_homepage_mode(): string
 
 function bms_stream_show_dates(): bool
 {
-    return (string)bms_setting_or_config('stream_show_dates', '1') === '1';
+    return (string)bms_setting_or_config('stream_show_dates') === '1';
 }
 
 
 function bms_stream_index_policy(): string
 {
-    $policy = (string)bms_setting_or_config('stream_index_policy', 'smart');
+    $policy = (string)bms_setting_or_config('stream_index_policy');
     return in_array($policy, ['all', 'smart', 'noindex'], true) ? $policy : 'smart';
 }
 
@@ -2536,7 +2552,7 @@ function bms_stream_index_policy(): string
 
 function bms_stream_posts_per_page(): int
 {
-    $count = (int)bms_setting_or_config('stream_posts_per_page', '20');
+    $count = (int)bms_setting_or_config('stream_posts_per_page');
     if ($count < 1) {
         return 1;
     }
@@ -3768,7 +3784,7 @@ function bms_probe_public_url_mode(?string $baseUrl = null): array
 {
     $baseUrl = $baseUrl !== null && trim($baseUrl) !== ''
         ? rtrim(trim($baseUrl), '/')
-        : rtrim((string)bms_setting_or_config('base_url', ''), '/');
+        : rtrim((string)bms_setting_or_config('base_url'), '/');
     if ($baseUrl === '') {
         return [
             'status' => 'warn',

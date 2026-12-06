@@ -203,12 +203,12 @@ function bms_guest_user(): array
 
 function bms_remember_login_enabled(): bool
 {
-    return (string)bms_setting_or_config('remember_login_enabled', '1') === '1';
+    return (string)bms_setting_or_config('remember_login_enabled') === '1';
 }
 
 function bms_remember_login_days(): int
 {
-    $days = (int)bms_setting_or_config('remember_login_days', '30');
+    $days = (int)bms_setting_or_config('remember_login_days');
     if ($days < 1) {
         return 1;
     }

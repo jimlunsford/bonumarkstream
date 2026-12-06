@@ -37,24 +37,24 @@ function bms_scheduled_tasks_source_label(string $source): string
 
 function bms_scheduled_tasks_expected_interval_minutes(): int
 {
-    $minutes = (int)bms_setting_or_config('scheduled_tasks_expected_interval_minutes', '5');
+    $minutes = (int)bms_setting_or_config('scheduled_tasks_expected_interval_minutes');
     $allowed = [1, 5, 15, 30, 60];
     return in_array($minutes, $allowed, true) ? $minutes : 5;
 }
 
 function bms_scheduled_tasks_public_traffic_enabled(): bool
 {
-    return (string)bms_setting_or_config('scheduled_tasks_public_traffic_enabled', '1') !== '0';
+    return (string)bms_setting_or_config('scheduled_tasks_public_traffic_enabled') !== '0';
 }
 
 function bms_scheduled_tasks_heartbeat_enabled(): bool
 {
-    return (string)bms_setting_or_config('scheduled_tasks_heartbeat_enabled', '1') !== '0';
+    return (string)bms_setting_or_config('scheduled_tasks_heartbeat_enabled') !== '0';
 }
 
 function bms_scheduled_tasks_web_cron_enabled(): bool
 {
-    return (string)bms_setting_or_config('scheduled_tasks_web_cron_enabled', '0') === '1'
+    return (string)bms_setting_or_config('scheduled_tasks_web_cron_enabled') === '1'
         && trim((string)bms_setting('scheduled_tasks_web_cron_key_hash', '')) !== '';
 }
 

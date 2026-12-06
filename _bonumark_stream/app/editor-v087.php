@@ -933,7 +933,7 @@ function bms_v087_split_table_row(string $line): array
 /** v0.8.7's bms_site_url(): the configured base URL, then the path. */
 function bms_v087_site_url(string $path = ''): string
 {
-    $base = rtrim((string)bms_setting_or_config('base_url', ''), '/');
+    $base = rtrim((string)bms_setting_or_config('base_url'), '/');
     $urlPath = bms_url_path($path);
     return $base !== '' ? $base . $urlPath : $urlPath;
 }

@@ -27,7 +27,7 @@ function bms_site_footer_text(): string
 
 function bms_show_powered_by(): bool
 {
-    return (string)bms_setting_or_config('show_powered_by', '1') === '1';
+    return (string)bms_setting_or_config('show_powered_by') === '1';
 }
 
 
@@ -37,12 +37,12 @@ function bms_show_powered_by(): bool
 
 function bms_site_favicon_media_id(): int
 {
-    return max(0, (int)bms_setting_or_config('site_favicon_media_id', '0'));
+    return max(0, (int)bms_setting_or_config('site_favicon_media_id'));
 }
 
 function bms_site_favicon_path(): string
 {
-    $path = trim((string)bms_setting_or_config('site_favicon_path', ''));
+    $path = trim((string)bms_setting_or_config('site_favicon_path'));
     $path = str_replace('\\', '/', $path);
     $path = trim($path, '/');
     if ($path === '' || str_contains($path, "\0") || preg_match('#(^|/)\.\.(/|$)#', $path) === 1) {
@@ -182,7 +182,7 @@ function bms_save_public_navigation_enabled(bool $enabled): void
 
 function bms_public_navigation_account_links_enabled(): bool
 {
-    return (string)bms_setting_or_config('public_navigation_account_links_enabled', '1') === '1';
+    return (string)bms_setting_or_config('public_navigation_account_links_enabled') === '1';
 }
 
 function bms_save_public_navigation_account_links_enabled(bool $enabled): void
@@ -633,8 +633,8 @@ function bms_stream_count_label(int $count): string
 
 function bms_render_public_header(string $context = 'page', ?int $streamPostCount = null, ?string $currentPath = null): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-    $taglineRaw = (string)bms_setting_or_config('site_tagline', '');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
+    $taglineRaw = (string)bms_setting_or_config('site_tagline');
     $taglineHtml = bms_sanitize_site_identity_html($taglineRaw);
     $homeUrlRaw = bms_url_path();
     $previewMode = bms_public_preview_mode();

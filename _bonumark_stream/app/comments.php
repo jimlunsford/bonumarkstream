@@ -5,7 +5,7 @@ require_once __DIR__ . '/public-interactions.php';
 
 function bms_comments_enabled(): bool
 {
-    return (string)bms_setting_or_config('comments_enabled', '1') === '1';
+    return (string)bms_setting_or_config('comments_enabled') === '1';
 }
 
 function bms_comment_registration_enabled(): bool
@@ -13,7 +13,7 @@ function bms_comment_registration_enabled(): bool
     if (function_exists('bms_public_registration_enabled') && function_exists('bms_registration_default_role')) {
         return bms_public_registration_enabled() && bms_registration_default_role() === 'commenter';
     }
-    return (string)bms_setting_or_config('comment_registration_enabled', '1') === '1';
+    return (string)bms_setting_or_config('comment_registration_enabled') === '1';
 }
 
 function bms_comment_ip_hash(): string
@@ -174,7 +174,7 @@ function bms_create_comment(string $slug, string $body): array
     if (!$isModerator) {
         bms_comment_enforce_rate_limits((int)$user['id'], bms_comment_ip_hash());
     }
-    $status = bms_comment_normalize_status((string)bms_setting_or_config('comments_default_status', 'approved'));
+    $status = bms_comment_normalize_status((string)bms_setting_or_config('comments_default_status'));
     if ($status === 'approved' && !$isModerator && bms_comment_hold_first_comment_enabled() && !bms_comment_author_has_approved_comment((int)$user['id'])) {
         $status = 'pending';
     }
