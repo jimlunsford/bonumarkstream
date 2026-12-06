@@ -539,3 +539,46 @@ function bts_row(string $id, string $table, string $where, array $parameters = [
     $row = $statement->fetch(PDO::FETCH_ASSOC);
     return is_array($row) ? $row : [];
 }
+
+/**
+ * A file for php_ini auto_prepend_file that saves an edit of a post in the
+ * middle of a request, as the owner's save from another tab could land:
+ * while the file $marker exists, the first statement of a POST request that
+ * writes a post's body (UPDATE … posts SET content_body = …) first saves
+ * the edit $marker holds, JSON {"id": post id, "body": text}, on a
+ * connection of its own, and removes $marker. A restore has made all its
+ * checks by then; only its write is left. Returns the file's path.
+ */
+function bts_edit_before_write_hook(string $marker): string
+{
+    $hook = sys_get_temp_dir() . '/bms-edit-before-write-' . bin2hex(random_bytes(4)) . '.php';
+    $code = <<<'PHP'
+        <?php
+        // Written by bts_edit_before_write_hook() in scripts/fixtures/disposable-site.php.
+        if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && is_file(BTS_MARKER)) {
+            require_once dirname((string)$_SERVER['SCRIPT_FILENAME'], 2) . '/_bonumark_stream/app/auth.php';
+            final class BtsEditBeforeWrite extends PDOStatement
+            {
+                protected function __construct()
+                {
+                }
+
+                public function execute(?array $params = null): bool
+                {
+                    if (preg_match('/^UPDATE \S+posts SET content_body = /', $this->queryString) === 1 && is_file(BTS_MARKER)) {
+                        $edit = json_decode((string)file_get_contents(BTS_MARKER), true);
+                        unlink(BTS_MARKER);
+                        $db = bms_db_config();
+                        $other = new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                        $other->prepare('UPDATE ' . bms_table('posts') . ' SET content_body = ?, content_hash = ?, updated_at = NOW() WHERE id = ?')
+                            ->execute([(string)$edit['body'], hash('sha256', (string)$edit['body']), (int)$edit['id']]);
+                    }
+                    return parent::execute($params);
+                }
+            }
+            bms_db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [BtsEditBeforeWrite::class, []]);
+        }
+        PHP;
+    file_put_contents($hook, str_replace('BTS_MARKER', var_export($marker, true), $code));
+    return $hook;
+}

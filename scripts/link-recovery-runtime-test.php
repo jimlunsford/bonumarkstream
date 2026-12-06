@@ -24,7 +24,9 @@
  *   other byte of the post or any other field;
  * - a request without a valid token, a form for a post that changed after
  *   the page loaded, a request for an unsure link, and one for a Page change
- *   nothing;
+ *   nothing; an edit saved after Restore's checks, as its write begins, is
+ *   kept: Restore writes nothing, keeps no revision, and says the post
+ *   changed;
  * - a site without # links says so;
  * - with about 15,000 posts that each have a # link and a revision, at
  *   memory_limit=128M, the first, second and last pages answer 200 and stay
@@ -397,6 +399,36 @@ bts_section('Link recovery screen', static function () use ($source): void {
     $owner = bts_login($empty);
     $response = bts_request($empty, '/admin/link-recovery.php', $owner);
     bts_check($response['status'] === 200 && str_contains($response['body'], 'No links point at #.'), 'A site without # links says so');
+});
+
+bts_section('An edit saved between Restore\'s checks and its write', static function () use ($source): void {
+    $marker = sys_get_temp_dir() . '/bms-edit-before-write-' . bin2hex(random_bytes(4)) . '.json';
+    $hook = bts_edit_before_write_hook($marker);
+    try {
+        $site = bts_site_start(['source' => $source, 'php_ini' => ['auto_prepend_file=' . $hook]]);
+        $ids = link_recovery_seed($site);
+        $body = link_recovery_fixture()['v087-post']['body'];
+        $id = (int)$ids['v087-post'];
+        $owner = bts_login($site);
+        $page = bts_request($site, '/admin/link-recovery.php', $owner);
+        $form = link_recovery_form($page['body'], 'Restore “the archive” in “Mail and archive”');
+        $before = link_recovery_state($site, $id);
+        // The owner saves the post from another tab as Restore begins its write.
+        $edited = $body . "\nA paragraph the owner saved from another tab.\n";
+        file_put_contents($marker, json_encode(['id' => $id, 'body' => $edited]));
+        $result = bts_request($site, '/admin/link-recovery.php', $owner, $form);
+        $after = link_recovery_state($site, $id);
+        $page = bts_request($site, '/admin/link-recovery.php', $owner);
+        bts_check($result['status'] === 302 && !is_file($marker), 'The edit was saved after Restore\'s checks, as its write began (HTTP ' . $result['status'] . ')');
+        bts_check($after['row']['content_body'] === $edited, 'The edit is kept: Restore wrote nothing over it');
+        bts_check(count($after['revisions']) === count($before['revisions']) && $after['all_revisions'] === $before['all_revisions'], 'Restore keeps no revision, as it restored nothing');
+        bts_check(str_contains($page['body'], '“Mail and archive” changed after this page loaded, so nothing was restored.'), 'The screen says the post changed and nothing was restored');
+        bts_request($site, '/admin/link-recovery.php', $owner, link_recovery_form($page['body'], 'Restore “the archive” in “Mail and archive”'));
+        bts_check(link_recovery_state($site, $id)['row']['content_body'] === link_recovery_expected($edited, '[the archive](#)', 'archive/2024/'), 'Read again, Restore puts the address back and keeps the edit');
+    } finally {
+        @unlink($hook);
+        @unlink($marker);
+    }
 });
 
 bts_section('Link recovery with a large archive at memory_limit=128M', static function () use ($source, $largeCount): void {

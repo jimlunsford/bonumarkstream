@@ -585,8 +585,11 @@ function bms_link_recovery_item_restorable(array $item): bool
  * Put original addresses back into one Stream Post: the links numbered
  * $ordinals among its # links, as the screen showed them. $contentHash and
  * $fingerprint are the hash and plan fingerprint the screen showed; when
- * either no longer matches, nothing is written. The body keeps every other
- * byte. The version before is kept as a revision first, as a save keeps it.
+ * either no longer matches, nothing is written. The write itself succeeds
+ * only while the post is still exactly as it was read here, so an edit
+ * saved in the meantime is never written over: then nothing is written
+ * either. The body keeps every other byte. The version before is kept as a
+ * revision, as a save keeps it.
  *
  * @param list<int> $ordinals
  * @return array{title: string, restored: int}
@@ -637,8 +640,13 @@ function bms_link_recovery_restore(int $postId, array $ordinals, string $content
     if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $authorId = (int)$page['author_id'];
     }
+    try {
+        bms_update_stream_post_body($page, $body, ['source' => 'link_recovery', 'exact' => true, 'unchanged' => $row]);
+    } catch (BmsStreamPostChanged $e) {
+        throw new BmsLinkRecoveryRefused('“' . $title . '” changed after this page loaded, so nothing was restored. Review its links again.');
+    }
+    // Kept once the restore is written, so a refused one leaves no revision.
     bms_record_revision_from_page($page, $page['status'] === 'published' ? 'published' : 'draft', $filename, $authorId);
-    bms_update_stream_post_body($page, $body, ['source' => 'link_recovery', 'exact' => true]);
     return ['title' => $title, 'restored' => count($plan)];
 }
 

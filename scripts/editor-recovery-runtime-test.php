@@ -36,7 +36,9 @@
  *   the text v0.8.7 was given, and nothing restored is listed again;
  * - a request without a valid token, a form for a post that changed after
  *   the page loaded, a request for an unsure block, and one for a Page change
- *   nothing;
+ *   nothing; an edit saved after Restore's checks, as its write begins, is
+ *   kept: Restore writes nothing, keeps no revision, and says the post
+ *   changed;
  * - posts saved by the editor of v0.5.0 to v0.8.5
  *   (scripts/fixtures/editor-recovery-v085.json, written the same way from
  *   v0.8.5's own editor and save, which v0.5.0 and v0.5.42 store too), from
@@ -777,6 +779,36 @@ bts_section('Saves made by v0.5.0 to v0.8.5', static function () use ($source): 
     bts_check($missed === [], 'Restoring each of the ' . count($posts) . ' posts gives back exactly the text v0.8.5 was given (' . editor_recovery_show($missed) . ' differ)');
     $all = editor_recovery_all_pages($site, $owner);
     bts_check($all['items'] === [], 'Nothing restored is listed again (' . editor_recovery_show(array_keys($all['items'])) . ')');
+});
+
+bts_section('An edit saved between Restore\'s checks and its write', static function () use ($source): void {
+    $marker = sys_get_temp_dir() . '/bms-edit-before-write-' . bin2hex(random_bytes(4)) . '.json';
+    $hook = bts_edit_before_write_hook($marker);
+    try {
+        $site = bts_site_start(['source' => $source, 'php_ini' => ['auto_prepend_file=' . $hook]]);
+        $texts = editor_recovery_v087(bts_site($site)['base'])['link-title'];
+        $ids = editor_recovery_seed($site, ['edited-meanwhile' => ['title' => 'Edited meanwhile', 'status' => 'published', 'type' => 'stream', 'body' => $texts['visual'],
+            'revisions' => [['body' => $texts['original'], 'status' => 'published']], 'restored' => $texts['original']]]);
+        $id = (int)$ids['edited-meanwhile'];
+        $owner = bts_login($site);
+        $form = editor_recovery_post_form(editor_recovery_all_pages($site, $owner), 'Edited meanwhile');
+        $before = editor_recovery_state($site, $id);
+        // The owner saves the post from another tab as Restore begins its write.
+        $added = "\nA paragraph the owner saved from another tab.\n";
+        file_put_contents($marker, json_encode(['id' => $id, 'body' => $texts['visual'] . $added]));
+        $result = bts_request($site, '/admin/editor-recovery.php', $owner, $form);
+        $after = editor_recovery_state($site, $id);
+        $screen = bts_request($site, '/admin/editor-recovery.php', $owner);
+        bts_check($result['status'] === 302 && !is_file($marker), 'The edit was saved after Restore\'s checks, as its write began (HTTP ' . $result['status'] . ')');
+        bts_check($after['row']['content_body'] === $texts['visual'] . $added, 'The edit is kept: Restore wrote nothing over it');
+        bts_check(count($after['revisions']) === count($before['revisions']) && $after['all_revisions'] === $before['all_revisions'], 'Restore keeps no revision, as it restored nothing');
+        bts_check(str_contains($screen['body'], '“Edited meanwhile” changed after this page loaded, so nothing was restored.'), 'The screen says the post changed and nothing was restored');
+        bts_request($site, '/admin/editor-recovery.php', $owner, editor_recovery_post_form(editor_recovery_all_pages($site, $owner), 'Edited meanwhile'));
+        bts_check(editor_recovery_state($site, $id)['row']['content_body'] === $texts['original'] . $added, 'Read again, Restore puts the block back and keeps the edit');
+    } finally {
+        @unlink($hook);
+        @unlink($marker);
+    }
 });
 
 bts_section('A restore sends followers an Update', static function () use ($source): void {
