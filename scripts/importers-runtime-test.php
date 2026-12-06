@@ -52,6 +52,15 @@
  * paragraphs, a list, and a line break in cells, a "|" in a cell, and a
  * definition list in a definition. Every word of it is stored and shown.
  *
+ * WordPress text after a "<" (Work 59F, L60). Classic-editor posts with a
+ * heading "I &lt;3 this", a link labeled "I &lt;3 this", an image whose alt
+ * text is "I &lt;3 this", a raw "I <3 this" and a typed "Vec&lt;T&gt;" in
+ * paragraphs, and a heading "Vec&lt;T&gt;", and a block-editor post with
+ * each of these, import with all their text, and the text after them too:
+ * the HTML in the export's CDATA is read as written, not decoded first. An
+ * excerpt with a raw "<3" is stored as the post's description in full. The
+ * public pages show the text.
+ *
  * Generic JSON bodies (Work 59F, L50). A record's markdown field is Markdown
  * and its text field plain text: both are stored as written, so "Vec<T>"
  * and "I <3 this" stay, and the public page shows them as written. An HTML
@@ -194,7 +203,7 @@ function importers_wxr(array $posts): string
     $items = '';
     foreach ($posts as $post) {
         $items .= "<item>\n<title>{$post['title']}</title>\n<pubDate>{$post['pubDate']}</pubDate>\n<dc:creator><![CDATA[writer]]></dc:creator>\n"
-            . "<content:encoded><![CDATA[" . ($post['html'] ?? "<p>{$post['body']}</p>") . "]]></content:encoded>\n<excerpt:encoded><![CDATA[]]></excerpt:encoded>\n"
+            . "<content:encoded><![CDATA[" . ($post['html'] ?? "<p>{$post['body']}</p>") . "]]></content:encoded>\n<excerpt:encoded><![CDATA[" . ($post['excerpt'] ?? '') . "]]></excerpt:encoded>\n"
             . "<wp:post_id>{$post['id']}</wp:post_id>\n<wp:post_date><![CDATA[{$post['post_date']}]]></wp:post_date>\n<wp:post_date_gmt><![CDATA[{$post['post_date_gmt']}]]></wp:post_date_gmt>\n"
             . "<wp:post_name><![CDATA[{$post['slug']}]]></wp:post_name>\n<wp:status><![CDATA[{$post['status']}]]></wp:status>\n<wp:post_type><![CDATA[post]]></wp:post_type>\n"
             . "<wp:post_password><![CDATA[" . ($post['password'] ?? '') . "]]></wp:post_password>\n</item>\n";
@@ -533,6 +542,71 @@ bts_section('WordPress lists, tables, and definition lists (Work 59F, L51)', sta
         ['unmapped-post', '<thead><tr><th>First paragraph in a cell Second paragraph</th><th>Cell item one Cell item two</th></tr></thead><tbody><tr><td>Line one line two</td><td>Plain cell</td></tr></tbody>', 'the paragraphs, list, and line break in cells as one line each'],
         ['unmapped-post', '<p>Expression | Meaning</p>' . "\n" . '<p>a | b | a or b</p>', 'the table with "|" in a cell as a paragraph a row'],
         ['unmapped-post', '<p><strong>Outer term</strong></p>' . "\n" . '<p>Outer definition</p>' . "\n" . '<p><strong>Inner term</strong></p>' . "\n" . '<p>Inner definition</p>', 'the definition list in a definition after it'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
+    bts_site_stop($site);
+});
+
+bts_section('WordPress text after a "<" (Work 59F, L60)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $blockEditor = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">I &lt;3 this</h2>\n<!-- /wp:heading -->\n\n"
+        . "<!-- wp:paragraph -->\n<p>Typed I &lt;3 this, raw I <3 this, and <a href=\"https://example.com/linked\">I &lt;3 links</a> too.</p>\n<!-- /wp:paragraph -->\n\n"
+        . "<!-- wp:heading {\"level\":3} -->\n<h3 class=\"wp-block-heading\">Vec&lt;T&gt; in Rust</h3>\n<!-- /wp:heading -->\n\n"
+        . "<!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"https://example.com/block-heart.jpg\" alt=\"I &lt;3 images\"/></figure>\n<!-- /wp:image -->\n\n"
+        . "<!-- wp:paragraph -->\n<p>Block after.</p>\n<!-- /wp:paragraph -->";
+    // slug => [WordPress HTML, the Markdown it should store, what it holds]
+    $cases = [
+        'heart-heading' => ['<h2>I &lt;3 this</h2><p>after</p>', "## I <3 this\n\nafter", 'A heading "I &lt;3 this" and the paragraph after it'],
+        // A classic-editor post as WordPress stores it: paragraphs a blank line apart, without <p>.
+        'heart-classic' => ["I <3 this, raw.\n\nTyped Vec&lt;T&gt; in text.\n\n<h3>Vec&lt;T&gt; and Option&lt;Box&lt;T&gt;&gt;</h3>\nClassic after.\n\nLast line.", "I <3 this, raw.\n\nTyped Vec<T> in text.\n\n### Vec<T> and Option<Box<T>>\n\nClassic after.\n\nLast line.", 'A raw "<3" and a typed "Vec&lt;T&gt;" in paragraphs, a heading "Vec&lt;T&gt;", and the paragraphs after them'],
+        'heart-link' => ['<p>See <a href="https://example.com/heart">I &lt;3 this</a> today.</p><p>after</p>', "See [I <3 this](https://example.com/heart) today.\n\nafter", 'A link labeled "I &lt;3 this" and the paragraph after it'],
+        'heart-image' => ['<p><img src="https://example.com/heart.jpg" alt="I &lt;3 this"></p><p>after</p>', "![I <3 this](https://example.com/heart.jpg)\n\nafter", 'An image with the alt text "I &lt;3 this" and the paragraph after it'],
+        'heart-block-editor' => [$blockEditor, "## I <3 this\n\nTyped I <3 this, raw I <3 this, and [I <3 links](https://example.com/linked) too.\n\n### Vec<T> in Rust\n\n![I <3 images](https://example.com/block-heart.jpg)\n\nBlock after.", 'A block-editor post with each of these'],
+    ];
+    $posts = [];
+    $id = 80;
+    foreach ($cases as $slug => [$html]) {
+        $id++;
+        $day = sprintf('%02d', $id - 79);
+        $posts[] = ['id' => $id, 'title' => 'Post ' . $slug, 'slug' => $slug, 'html' => $html, 'excerpt' => $slug === 'heart-classic' ? 'I <3 excerpts, raw.' : '', 'pubDate' => 'Mon, ' . $day . ' Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-' . $day . ' 10:00:00', 'post_date_gmt' => '2024-04-' . $day . ' 10:00:00', 'status' => 'publish'];
+    }
+    importers_import($site, $owner, 'hearts.xml', 'text/xml', importers_wxr($posts));
+    $bodies = importers_bodies($site, array_keys($cases));
+    foreach ($cases as $slug => [, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ' are stored in full: ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+    $stmt = bts_pdo()->prepare('SELECT description FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug = ?');
+    $stmt->execute(['heart-classic']);
+    $description = $stmt->fetchColumn();
+    bts_check($description === 'I <3 excerpts, raw.', 'An excerpt with a raw "<3" is stored as the description in full: "I <3 excerpts, raw."' . ($description === 'I <3 excerpts, raw.' ? '' : ' (stored ' . importers_show($description) . ')'));
+
+    $visitor = [];
+    $pages = [];
+    foreach (array_keys($cases) as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['heart-heading', 'I &lt;3 this</h2>', 'the heading'],
+        ['heart-heading', '<p>after</p>', 'the paragraph after the heading'],
+        ['heart-classic', '<p>I &lt;3 this, raw.</p>', 'the raw "<3" paragraph'],
+        ['heart-classic', '<p>Typed Vec&lt;T&gt; in text.</p>', 'the typed "Vec<T>" paragraph'],
+        ['heart-classic', 'Vec&lt;T&gt; and Option&lt;Box&lt;T&gt;&gt;</h3>', 'the heading "Vec<T>"'],
+        ['heart-classic', '<p>Classic after.</p>', 'the paragraph after the heading'],
+        ['heart-classic', '<p>Last line.</p>', 'the last paragraph'],
+        ['heart-link', '<a href="https://example.com/heart"', 'the link'],
+        ['heart-link', '>I &lt;3 this</a> today.</p>', 'the link\'s label and the text after it'],
+        ['heart-image', 'src="https://example.com/heart.jpg"', 'the image'],
+        ['heart-image', '<p>after</p>', 'the paragraph after the image'],
+        ['heart-block-editor', 'I &lt;3 this</h2>', 'the heading'],
+        ['heart-block-editor', 'Typed I &lt;3 this, raw I &lt;3 this, and <a href="https://example.com/linked"', 'the paragraph'],
+        ['heart-block-editor', '>I &lt;3 links</a> too.</p>', 'the link\'s label and the text after it'],
+        ['heart-block-editor', 'Vec&lt;T&gt; in Rust</h3>', 'the heading "Vec<T>"'],
+        ['heart-block-editor', 'src="https://example.com/block-heart.jpg"', 'the image'],
+        ['heart-block-editor', '<p>Block after.</p>', 'the last paragraph'],
     ] as [$slug, $needle, $what]) {
         bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
     }

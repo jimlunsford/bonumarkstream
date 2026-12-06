@@ -353,17 +353,17 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         // draft that was never published has none.
         $dates = bms_import_date_fields(bms_import_utc_instant(trim($this->childValue($xmlItem, 'wp:post_date_gmt')), bms_utc_timezone()), $dateRaw);
 
-        $contentHtml = trim($this->childValue($xmlItem, 'content:encoded'));
+        $contentHtml = trim($this->childHtml($xmlItem, 'content:encoded'));
         if ($contentHtml === '') {
-            $contentHtml = trim($this->childValue($xmlItem, 'description'));
+            $contentHtml = trim($this->childHtml($xmlItem, 'description'));
         }
 
         $body = $this->htmlToMarkdown($contentHtml);
         $featuredImage = $this->featuredImageUrl($xmlItem, $attachments);
 
-        $description = $this->htmlToPlainText(trim($this->childValue($xmlItem, 'excerpt:encoded')));
+        $description = $this->htmlToPlainText(trim($this->childHtml($xmlItem, 'excerpt:encoded')));
         if ($description === '') {
-            $description = $this->htmlToPlainText(trim($this->childValue($xmlItem, 'description')));
+            $description = $this->htmlToPlainText(trim($this->childHtml($xmlItem, 'description')));
         }
 
         $terms = $this->termsFromItem($xmlItem);
@@ -435,6 +435,28 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             return '';
         }
         return $this->decodeXmlValue((string)$match[1]);
+    }
+
+    /**
+     * The HTML of an item's $tag field, such as a post's content. A CDATA
+     * section, in which WordPress writes it, holds the HTML as written, and
+     * is kept so; other text is XML, whose entities are decoded once.
+     * Decoding the HTML too, as childValue() does, would turn the post's own
+     * "&lt;" into a "<", and "Vec&lt;T&gt;" into a tag.
+     */
+    private function childHtml(string $xml, string $tag): string
+    {
+        if (preg_match($this->fieldPattern($tag), $xml, $match) !== 1) {
+            return '';
+        }
+        $value = trim((string)$match[1]);
+        $html = '';
+        $at = 0;
+        while (($start = strpos($value, '<![CDATA[', $at)) !== false && ($end = strpos($value, ']]>', $start + 9)) !== false) {
+            $html .= html_entity_decode(substr($value, $at, $start - $at), ENT_QUOTES | ENT_HTML5, 'UTF-8') . substr($value, $start + 9, $end - $start - 9);
+            $at = $end + 3;
+        }
+        return $html . html_entity_decode(substr($value, $at), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
     /**
@@ -545,28 +567,30 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         }
 
         $html = preg_replace('#<(script|style)[^>]*>.*?</\1>#is', '', $html) ?? $html;
+        // Each step below writes Markdown from decoded text, as HTML text
+        // (markdownAsHtml()), so the steps after it read a "<" in it as text.
         $html = preg_replace_callback('#<img\b([^>]*)>#i', function ($matches): string {
             $src = $this->attributeValue((string)$matches[1], 'src');
             if ($src === '') {
                 return '';
             }
             $alt = $this->attributeValue((string)$matches[1], 'alt');
-            return "\n\n![" . $this->markdownLinkText($alt !== '' ? $alt : 'Image') . '](' . $src . ")\n\n";
+            return "\n\n" . $this->markdownAsHtml('![' . $this->markdownLinkText($alt !== '' ? $alt : 'Image') . '](' . $src . ')') . "\n\n";
         }, $html) ?? $html;
 
         $html = preg_replace_callback('#<a\b([^>]*)>(.*?)</a>#is', function ($matches): string {
             $href = $this->attributeValue((string)$matches[1], 'href');
             $label = $this->htmlToPlainText((string)$matches[2]);
             if ($href === '' || $label === '') {
-                return $label;
+                return $this->markdownAsHtml($label);
             }
-            return '[' . $this->markdownLinkText($label) . '](' . $href . ')';
+            return $this->markdownAsHtml('[' . $this->markdownLinkText($label) . '](' . $href . ')');
         }, $html) ?? $html;
 
         for ($level = 6; $level >= 1; $level--) {
             $html = preg_replace_callback('#<h' . $level . '\b[^>]*>(.*?)</h' . $level . '>#is', function ($matches) use ($level): string {
                 $text = $this->htmlToPlainText((string)$matches[1]);
-                return $text !== '' ? "\n\n" . str_repeat('#', $level) . ' ' . $text . "\n\n" : '';
+                return $text !== '' ? "\n\n" . $this->markdownAsHtml(str_repeat('#', $level) . ' ' . $text) . "\n\n" : '';
             }, $html) ?? $html;
         }
 
@@ -587,13 +611,13 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         // A list item outside a list.
         $html = preg_replace_callback('#<li\b[^>]*>(.*?)</li>#is', function ($matches): string {
             $text = $this->htmlToPlainText((string)$matches[1]);
-            return $text !== '' ? "\n- " . $text : '';
+            return $text !== '' ? "\n" . $this->markdownAsHtml('- ' . $text) : '';
         }, $html) ?? $html;
 
         $html = preg_replace('#<br\s*/?>#i', "\n", $html) ?? $html;
         $html = preg_replace('#</(p|div|section|article|blockquote|ul|ol)>#i', "\n\n", $html) ?? $html;
         $html = preg_replace('#<(p|div|section|article|blockquote|ul|ol)[^>]*>#i', "\n\n", $html) ?? $html;
-        $html = strip_tags(bms_html_block_spaces($html));
+        $html = bms_html_strip_tags(bms_html_block_spaces($html));
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $html = preg_replace('/[ \t]+/', ' ', $html) ?? $html;
         $html = preg_replace('/\n[ \t]+/', "\n", $html) ?? $html;
@@ -602,10 +626,11 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         return strtr(trim($html), $structures);
     }
 
+    /** $html as one line of text. A "<" that begins no tag stays, with the text after it (bms_html_strip_tags()). */
     private function htmlToPlainText(string $html): string
     {
         $html = preg_replace('#<(script|style)[^>]*>.*?</\1>#is', '', $html) ?? $html;
-        $text = strip_tags(bms_html_block_spaces($html));
+        $text = bms_html_strip_tags(bms_html_block_spaces($html));
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = preg_replace('/\s+/', ' ', $text) ?? $text;
         return trim($text);
@@ -617,6 +642,17 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             return '';
         }
         return html_entity_decode((string)($match[2] ?? $match[3] ?? $match[4] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
+    /**
+     * Markdown written from decoded text, as HTML text: "&", "<", and ">"
+     * become entities, which htmlToMarkdown() decodes last. So "I <3 this"
+     * in a heading, a link's text, or an image's alt text stays text through
+     * the steps that remove tags, and "Vec<T>" is not read as a tag.
+     */
+    private function markdownAsHtml(string $markdown): string
+    {
+        return strtr($markdown, ['&' => '&amp;', '<' => '&lt;', '>' => '&gt;']);
     }
 
     private function markdownLinkText(string $text): string
