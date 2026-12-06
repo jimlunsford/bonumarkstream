@@ -1,5 +1,5 @@
 {
-  "about": "Every Bonumark Stream build delivered anywhere, oldest first. Repository-only: .gitattributes export-ignores this file, so an entry never changes a package's bytes. An entry never changes and is never removed, except that a place may be added to the end of its delivered_to. scripts/release/ledger.php writes and checks it.",
+  "about": "Every Bonumark Stream build delivered anywhere, oldest first, with only what is public: where a build is installed is private and stays out of the repository, so delivered_to names only GitHub releases. Repository-only: .gitattributes export-ignores this file, so an entry never changes a package's bytes. An entry never changes and is never removed, except that a GitHub release may be added to the end of its delivered_to. scripts/release/ledger.php writes and checks it.",
   "builds": [
     {
       "version": "0.3.2",
@@ -130,7 +130,7 @@
       "build_commit": "792de753a833ae49add083bcfd53ee97f67a0f0c",
       "date": "2026-09-03",
       "delivered_to": [],
-      "proof": "docs/releases/v0.8.1.md records its SHA-256 and size. It reproduces exactly from the build commit with scripts/release/build.sh. _bonumark_stream/CHANGELOG.md (0.8.1) says it was delivered, installed, and used for live interoperability testing; where is not recorded."
+      "proof": "docs/releases/v0.8.1.md records its SHA-256 and size. It reproduces exactly from the build commit with scripts/release/build.sh. _bonumark_stream/CHANGELOG.md (0.8.1) says it was delivered, installed, and used for live interoperability testing."
     },
     {
       "version": "0.8.1",
@@ -164,10 +164,9 @@
       "build_commit": "cc3a9924bbfb3b0e7579cd30ebe8423495517d1e",
       "date": "2026-11-04",
       "delivered_to": [
-        "GitHub release v0.8.3",
-        "jimlunsford.net"
+        "GitHub release v0.8.3"
       ],
-      "proof": "GitHub release asset of v0.8.3, downloaded and hashed; the hash matches the digest GitHub records. docs/releases/v0.8.3.md records the same SHA-256 and size, and that the owner installed v0.8.3 on jimlunsford.net after its release. It reproduces exactly from the build commit with scripts/release/build.sh."
+      "proof": "GitHub release asset of v0.8.3, downloaded and hashed; the hash matches the digest GitHub records. docs/releases/v0.8.3.md records the same SHA-256 and size. It reproduces exactly from the build commit with scripts/release/build.sh."
     },
     {
       "version": "0.8.6",
@@ -177,7 +176,7 @@
       "build_commit": "6b14b4a86233d44f3de0acaf0a617afca218b273",
       "date": "2026-11-30",
       "delivered_to": [],
-      "proof": "_bonumark_stream/CHANGELOG.md (0.8.6) records its SHA-256 and build commit, and that it was delivered for review; where is not recorded. It reproduces exactly from the build commit, on branch release/v0.8.6-development-build, with scripts/release/build.sh."
+      "proof": "_bonumark_stream/CHANGELOG.md (0.8.6) records its SHA-256 and build commit, and that it was delivered for review. It reproduces exactly from the build commit, on branch release/v0.8.6-development-build, with scripts/release/build.sh."
     },
     {
       "version": "0.8.7",
@@ -186,10 +185,8 @@
       "size": 1671434,
       "build_commit": "2e25085412ccd0e58c1f90eb0117fccd57a56cc9",
       "date": "2026-11-30",
-      "delivered_to": [
-        "jimlunsford.net"
-      ],
-      "proof": "It reproduces exactly from the build commit with scripts/release/build.sh. The Work 61 audit records the delivered ZIP as SHA-256 2faabf45...74b7 and 1,671,434 bytes, and the unmerged branch claude/beautiful-thompson-kwdzae (draft pull request 71) records the same full SHA-256 and size in docs/releases/v0.8.7.md. Installed on jimlunsford.net: owner's statement, 2026-12-06."
+      "delivered_to": [],
+      "proof": "It reproduces exactly from the build commit with scripts/release/build.sh. The Work 61 audit records the delivered ZIP as SHA-256 2faabf45...74b7 and 1,671,434 bytes, and the unmerged branch claude/beautiful-thompson-kwdzae (draft pull request 71) records the same full SHA-256 and size in docs/releases/v0.8.7.md."
     }
   ]
 }

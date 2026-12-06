@@ -3,8 +3,8 @@
  * The ledger of delivered builds, BUILDS.json: check it, or add to it.
  *
  *   php scripts/release/ledger.php --check [--base REVISION] [--strict] [--fetch] [--tree TREE]
- *   php scripts/release/ledger.php --add COMMIT [--zip DELIVERED.zip] [--to PLACE]... [--date YYYY-MM-DD] [--proof TEXT] [--tree TREE]
- *   php scripts/release/ledger.php --add-place VERSION PLACE [--tree TREE]
+ *   php scripts/release/ledger.php --add COMMIT [--zip DELIVERED.zip] [--to RELEASE]... [--date YYYY-MM-DD] [--proof TEXT] [--tree TREE]
+ *   php scripts/release/ledger.php --add-place VERSION RELEASE [--tree TREE]
  *
  * BUILDS.json lists every build delivered anywhere, oldest first, one entry
  * per ZIP:
@@ -17,23 +17,27 @@
  *                   that no commit reproduces
  *   date            the day it was delivered, in UTC; for an older build
  *                   whose delivery was not dated, its build commit's day
- *   delivered_to    where it went, such as a GitHub release,
- *                   dev.bonumark.org, the demo, or jimlunsford.net; empty
- *                   when that was not recorded
+ *   delivered_to    the GitHub releases that carry the ZIP, each named
+ *                   "GitHub release v" and a tag of the entry's version,
+ *                   such as "GitHub release v0.8.3"; empty when none does
  *   proof           how the entry is known
  *   reused_version  true only on a build from before this ledger that
  *                   reused an earlier build's version with other bytes
  *
- * The ledger is repository-only: .gitattributes export-ignores it, so
- * adding an entry never changes a package's bytes. An entry never changes
- * and is never removed; the one exception is a place added to the end of
- * its delivered_to when the same ZIP is delivered somewhere else later.
+ * The ledger records only what is public. Where a build is installed is
+ * private and stays out of the repository, so delivered_to takes nothing
+ * but a GitHub release. The ledger is repository-only: .gitattributes
+ * export-ignores it, so adding an entry never changes a package's bytes.
+ * An entry never changes and is never removed; the one exception is a
+ * GitHub release added to the end of its delivered_to when one carries the
+ * same ZIP later.
  *
  * --check fails when:
  *
  * - BUILDS.json is not a ledger: a field is missing, unknown or malformed,
- *   versions do not rise, two entries have one SHA-256, or the text is not
- *   as this tool writes it;
+ *   delivered_to names anything but a GitHub release of its entry's
+ *   version, versions do not rise, two entries have one SHA-256, or the
+ *   text is not as this tool writes it;
  * - with --base, against the base commit: an entry of its ledger changed or
  *   disappeared; a new entry names no build commit, marks a reused version,
  *   or is not what build.sh makes of its build commit; or VERSION changed to
@@ -50,8 +54,10 @@
  * --fetch fetches a commit that is not here from origin, alone, as CI needs.
  *
  * --add builds COMMIT with build.sh and appends its entry. With --zip, the
- * delivered ZIP must be the same bytes. --add-place adds PLACE to the
- * delivered_to of VERSION's entry. Both write BUILDS.json for you to commit.
+ * delivered ZIP must be the same bytes. --add-place adds RELEASE, a GitHub
+ * release that carries the same ZIP, to the delivered_to of VERSION's
+ * entry. Both refuse any other place, and both write BUILDS.json for you to
+ * commit.
  *
  * Exit codes: 0 passed or written, 1 failed or refused, 2 usage.
  */
@@ -68,14 +74,15 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/lib.php';
 
 const BMR_LEDGER_FIELDS = ['version', 'zip', 'sha256', 'size', 'build_commit', 'date', 'delivered_to', 'proof', 'reused_version'];
-const BMR_LEDGER_ABOUT = 'Every Bonumark Stream build delivered anywhere, oldest first. Repository-only: .gitattributes export-ignores this file, so an entry never changes a package\'s bytes. An entry never changes and is never removed, except that a place may be added to the end of its delivered_to. scripts/release/ledger.php writes and checks it.';
+const BMR_LEDGER_ABOUT = 'Every Bonumark Stream build delivered anywhere, oldest first, with only what is public: where a build is installed is private and stays out of the repository, so delivered_to names only GitHub releases. Repository-only: .gitattributes export-ignores this file, so an entry never changes a package\'s bytes. An entry never changes and is never removed, except that a GitHub release may be added to the end of its delivered_to. scripts/release/ledger.php writes and checks it.';
 
 function bmr_ledger_usage(): never
 {
     bmr_fail("Usage:\n"
         . "  php scripts/release/ledger.php --check [--base REVISION] [--strict] [--fetch] [--tree TREE]\n"
-        . "  php scripts/release/ledger.php --add COMMIT [--zip DELIVERED.zip] [--to PLACE]... [--date YYYY-MM-DD] [--proof TEXT] [--tree TREE]\n"
-        . "  php scripts/release/ledger.php --add-place VERSION PLACE [--tree TREE]", 2);
+        . "  php scripts/release/ledger.php --add COMMIT [--zip DELIVERED.zip] [--to RELEASE]... [--date YYYY-MM-DD] [--proof TEXT] [--tree TREE]\n"
+        . "  php scripts/release/ledger.php --add-place VERSION RELEASE [--tree TREE]\n"
+        . "RELEASE is a GitHub release that carries the ZIP, named as \"GitHub release vVERSION\". Where a build is installed is private: the ledger takes no other place.", 2);
 }
 
 /** The ledger's text, as this tool writes it: fields in their order, two-space JSON, a final newline. */
@@ -93,6 +100,16 @@ function bmr_ledger_json(array $builds): string
     }
     $json = json_encode(['about' => BMR_LEDGER_ABOUT, 'builds' => $entries], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     return (string)preg_replace_callback('/^( +)/m', static fn(array $match): string => str_repeat(' ', intdiv(strlen($match[1]), 2)), $json) . "\n";
+}
+
+/**
+ * Whether $place names a GitHub release of $version: "GitHub release v" and
+ * the version, with an optional suffix such as -readme-refresh. Where a
+ * build is installed is private, so no other place goes in the ledger.
+ */
+function bmr_ledger_is_release(string $place, string $version): bool
+{
+    return preg_match('/^GitHub release v(\d+\.\d+\.\d+)(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/D', $place, $match) === 1 && $match[1] === $version;
 }
 
 /** The problems with one entry; $history allows what only a build from before the ledger may have. */
@@ -136,7 +153,17 @@ function bmr_ledger_entry_problems(mixed $build, string $label, bool $history): 
     $places = $build['delivered_to'] ?? null;
     if (!is_array($places) || !array_is_list($places) || in_array(false, array_map(static fn(mixed $place): bool => is_string($place) && trim($place) === $place && $place !== '', $places), true)
         || count(array_unique($places)) !== count($places)) {
-        $problems[] = $label . ': delivered_to is not a list of distinct places.';
+        $problems[] = $label . ': delivered_to is not a list of distinct GitHub releases.';
+    } else {
+        $version = is_string($build['version'] ?? null) ? $build['version'] : '';
+        foreach ($places as $place) {
+            if (!bmr_ledger_is_release($place, $version)) {
+                // The value is not repeated here: it may name a place that is private.
+                $problems[] = $label . ': delivered_to holds something other than a GitHub release of its version, such as "GitHub release v' . ($version !== '' ? $version : '1.2.3')
+                    . '". Where a build is installed is private and stays out of the repository.';
+                break;
+            }
+        }
     }
     if (!is_string($build['proof'] ?? null) || trim($build['proof']) === '') {
         $problems[] = $label . ': proof is empty.';
@@ -177,7 +204,7 @@ function bmr_ledger_parse(string $text, string $label, bool $history): array
             continue;
         }
         if (isset($seen[$build['sha256']])) {
-            $problems[] = $entryLabel . ' has the SHA-256 of entry ' . $seen[$build['sha256']] . ': one ZIP has one entry, with every place it went.';
+            $problems[] = $entryLabel . ' has the SHA-256 of entry ' . $seen[$build['sha256']] . ': one ZIP has one entry, with every GitHub release that carries it.';
         }
         $seen[$build['sha256']] = $index + 1;
         $highest = '';
@@ -338,7 +365,11 @@ if ($mode === '--add' || $mode === '--add-place') {
         }
         $place = trim($place);
         if ($found === null || $place === '') {
-            bmr_fail($found === null ? 'Refused: the ledger has no build of version ' . $placeVersion . '.' : 'Refused: name the place.', $found === null ? 1 : 2);
+            bmr_fail($found === null ? 'Refused: the ledger has no build of version ' . $placeVersion . '.' : 'Refused: name the GitHub release.', $found === null ? 1 : 2);
+        }
+        if (!bmr_ledger_is_release($place, $builds[$found]['version'])) {
+            bmr_fail('Refused: --add-place records only a GitHub release that carries the ZIP, named as "GitHub release v' . $builds[$found]['version']
+                . '". Where a build is installed is private and stays out of the repository.');
         }
         if (in_array($place, $builds[$found]['delivered_to'], true)) {
             bmr_fail('Refused: ' . $builds[$found]['zip'] . ' is already recorded as delivered to ' . $place . '.');
@@ -377,7 +408,7 @@ if ($mode === '--add' || $mode === '--add-place') {
     $problems = bmr_ledger_parse(bmr_ledger_json(array_merge($builds, [$entry])), BMR_LEDGER, true)['problems'];
     $problems = array_merge($problems, bmr_ledger_entry_problems($entry, 'The new entry', false));
     if (($found = bmr_ledger_entry($builds, $entry['version'])) !== null) {
-        $problems[] = 'Version ' . $entry['version'] . ' is already in the ledger, as ' . $found['zip'] . ' (SHA-256 ' . $found['sha256'] . '). A delivered version keeps its bytes; to record another place it went, use --add-place.';
+        $problems[] = 'Version ' . $entry['version'] . ' is already in the ledger, as ' . $found['zip'] . ' (SHA-256 ' . $found['sha256'] . '). A delivered version keeps its bytes; to record a GitHub release that carries it, use --add-place.';
     }
     if ($problems !== []) {
         bmr_fail("Refused:\n  " . implode("\n  ", array_unique($problems)));
@@ -426,14 +457,14 @@ if ($baseRevision !== null && $ledger['builds'] !== null) {
         foreach (array_unique(array_merge(array_keys($old), array_keys($new))) as $field) {
             if ($field === 'delivered_to' && is_array($old[$field] ?? null) && is_array($new[$field] ?? null)) {
                 if (array_slice($new[$field], 0, count($old[$field])) !== $old[$field]) {
-                    $changed[] = 'delivered_to (a place may only be added after the others)';
+                    $changed[] = 'delivered_to (a GitHub release may only be added after the others)';
                 }
             } elseif (($old[$field] ?? null) !== ($new[$field] ?? null)) {
                 $changed[] = $field;
             }
         }
         if ($changed !== []) {
-            $problems[] = $label . ' changed: ' . implode(', ', $changed) . '. An entry never changes, except for a place added to its delivered_to.';
+            $problems[] = $label . ' changed: ' . implode(', ', $changed) . '. An entry never changes, except for a GitHub release added to its delivered_to.';
         }
     }
     foreach (array_slice($builds, $known, null, true) as $index => $build) {

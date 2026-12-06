@@ -306,12 +306,18 @@ $buildOut = bmr_temp_dir('test-ledger-build');
 $builtZip = $buildOut . '/bonumark-stream-v' . $next . '.zip';
 rtt_check($code === 0 && is_file($builtZip) && rtt_changed($repository) === [], 'Release order, step 2: build.sh builds the bump commit and changes nothing in the repository', $output);
 
-// Step 3: the ledger entry, once the ZIP is delivered.
-[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--zip', $builtZip, '--to', 'dev.bonumark.org', '--date', '2026-12-06']);
+// Step 3: the ledger entry, once the ZIP is delivered. Where it is installed
+// is private and stays out of the repository: the ledger takes no place but
+// a GitHub release, and a refusal does not repeat the place it was given.
+$privatePlace = 'install.example.org';
+[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--zip', $builtZip, '--to', $privatePlace, '--date', '2026-12-06']);
+rtt_check($code === 1 && str_contains($output, 'delivered_to holds something other than a GitHub release') && !str_contains($output, $privatePlace) && rtt_changed($repository) === [],
+    'ledger.php --add refuses a place that is not a GitHub release, does not repeat it, and changes nothing', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--zip', $builtZip, '--date', '2026-12-06']);
 $added = rtt_ledger_builds($repository);
 $entry = end($added);
 rtt_check($code === 0 && ($entry['version'] ?? '') === $next && ($entry['build_commit'] ?? '') === $bumpCommit && ($entry['sha256'] ?? '') === hash_file('sha256', $builtZip)
-    && ($entry['size'] ?? 0) === filesize($builtZip) && ($entry['delivered_to'] ?? []) === ['dev.bonumark.org'] && rtt_changed($repository) === [BMR_LEDGER],
+    && ($entry['size'] ?? 0) === filesize($builtZip) && ($entry['delivered_to'] ?? null) === [] && rtt_changed($repository) === [BMR_LEDGER],
     'Release order, step 3: ledger.php --add records the delivered ZIP, changing only ' . BMR_LEDGER, $output);
 $git(['commit', '-q', '-am', 'Record the ' . $next . ' build']);
 $ledgerCommit = $git(['rev-parse', 'HEAD']);
@@ -371,19 +377,48 @@ array_pop($builds);
 rtt_ledger_write($repository, $builds);
 $refusedCheck(['--base', $ledgerCommit], 'Removing an entry fails', 'is gone');
 $reset();
+$release = 'GitHub release v' . $next;
 $builds = rtt_ledger_builds($repository);
-$builds[count($builds) - 1]['delivered_to'][] = 'jimlunsford.net';
+$builds[count($builds) - 1]['delivered_to'][] = $release;
 rtt_ledger_write($repository, $builds);
 [$code, $output] = rtt_ledger_check($repository, ['--base', $ledgerCommit]);
-rtt_check($code === 0, 'Adding a place to the end of an entry\'s delivered_to passes', $output);
-$builds[count($builds) - 1]['delivered_to'] = ['jimlunsford.net'];
+rtt_check($code === 0, 'Adding a GitHub release to the end of an entry\'s delivered_to passes', $output);
+$released = array_key_first(array_filter(array_slice($builds, 0, -1, true), static fn(array $build): bool => $build['delivered_to'] !== []));
+$builds[$released]['delivered_to'] = [];
 rtt_ledger_write($repository, $builds);
-$refusedCheck(['--base', $ledgerCommit], 'Removing a place from an entry\'s delivered_to fails', 'delivered_to (a place may only be added after the others)');
+$refusedCheck(['--base', $ledgerCommit], 'Removing a GitHub release from an entry\'s delivered_to fails', 'delivered_to (a GitHub release may only be added after the others)');
 $reset();
-[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, 'jimlunsford.net', '--tree', $repository]);
 $builds = rtt_ledger_builds($repository);
-rtt_check($code === 0 && end($builds)['delivered_to'] === ['dev.bonumark.org', 'jimlunsford.net'] && rtt_ledger_check($repository, ['--base', $ledgerCommit])[0] === 0,
-    'ledger.php --add-place records another place the same ZIP went, and the check passes', $output);
+$builds[count($builds) - 1]['delivered_to'][] = $privatePlace;
+rtt_ledger_write($repository, $builds);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $ledgerCommit]);
+rtt_check($code === 1 && str_contains($output, 'delivered_to holds something other than a GitHub release of its version') && !str_contains($output, $privatePlace),
+    'A place in delivered_to that is not a GitHub release fails, and the check does not repeat it', 'exit ' . $code . ': ' . $output);
+$builds[count($builds) - 1]['delivered_to'] = ['GitHub release v' . $ledgerLast];
+rtt_ledger_write($repository, $builds);
+$refusedCheck(['--base', $ledgerCommit], 'A GitHub release of another version in delivered_to fails', 'delivered_to holds something other than a GitHub release of its version');
+$reset();
+
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, $privatePlace, '--tree', $repository]);
+rtt_check($code === 1 && str_contains($output, '--add-place records only a GitHub release') && !str_contains($output, $privatePlace) && rtt_changed($repository) === [],
+    'ledger.php --add-place refuses a place that is not a GitHub release, does not repeat it, and changes nothing', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, 'GitHub release v' . $ledgerLast, '--tree', $repository]);
+rtt_check($code === 1 && str_contains($output, '--add-place records only a GitHub release') && rtt_changed($repository) === [],
+    'ledger.php --add-place refuses a GitHub release of another version', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, $release, '--tree', $repository]);
+$builds = rtt_ledger_builds($repository);
+rtt_check($code === 0 && end($builds)['delivered_to'] === [$release] && rtt_changed($repository) === [BMR_LEDGER] && rtt_ledger_check($repository, ['--base', $ledgerCommit])[0] === 0,
+    'ledger.php --add-place records the GitHub release that carries the ZIP, and the check passes', $output);
+[$code, $output] = rtt_tool('ledger.php', ['--add-place', $next, $release, '--tree', $repository]);
+rtt_check($code === 1 && str_contains($output, 'is already recorded as delivered to ' . $release), 'ledger.php --add-place refuses a GitHub release it already records', 'exit ' . $code . ': ' . $output);
+$reset();
+$builds = rtt_ledger_builds($repository);
+array_pop($builds);
+rtt_ledger_write($repository, $builds);
+[$code, $output] = rtt_tool('ledger.php', ['--add', $bumpCommit, '--tree', $repository, '--zip', $builtZip, '--to', $release, '--date', '2026-12-06']);
+$builds = rtt_ledger_builds($repository);
+rtt_check($code === 0 && end($builds)['delivered_to'] === [$release] && rtt_ledger_check($repository, ['--base', $ledgerCommit])[0] === 0,
+    'ledger.php --add --to records a GitHub release that already carries the ZIP', $output);
 $reset();
 
 file_put_contents($repository . '/VERSION', $ledgerLast . "\n");
