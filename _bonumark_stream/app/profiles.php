@@ -401,17 +401,6 @@ function bms_apply_current_user_avatar_from_request(array $files, bool $removeAv
     return bms_current_user();
 }
 
-function bms_user_by_id_public(int $id): ?array
-{
-    if ($id < 1 || !bms_is_installed()) {
-        return null;
-    }
-    $stmt = bms_db()->prepare('SELECT id, username, display_name, role, status, bio, website, social_links, profile_visibility, avatar_path, created_at, updated_at FROM ' . bms_table('users') . ' WHERE id = :id AND status = :status LIMIT 1');
-    $stmt->execute(['id' => $id, 'status' => 'active']);
-    $user = $stmt->fetch();
-    return is_array($user) ? $user : null;
-}
-
 function bms_author_for_stream_page(array $page): array
 {
     $fallback = [
@@ -477,27 +466,6 @@ function bms_profile_member_since_label(array $user): string
     return date('M j, Y', $time);
 }
 
-
-function bms_author_published_stream_pages(int $userId, int $limit = 100): array
-{
-    if ($userId < 1 || !bms_is_installed()) {
-        return [];
-    }
-    $limit = max(1, min(250, $limit));
-    try {
-        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE author_id = :author_id AND status = :status AND post_type = :post_type ORDER BY COALESCE(published_at, updated_at, created_at) DESC LIMIT ' . $limit);
-        $stmt->execute(['author_id' => $userId, 'status' => 'published', 'post_type' => 'stream']);
-        $pages = [];
-        foreach (($stmt->fetchAll() ?: []) as $row) {
-            if (function_exists('bms_database_row_to_content_page')) {
-                $pages[] = bms_database_row_to_content_page($row);
-            }
-        }
-        return function_exists('bms_sort_stream_posts') ? bms_sort_stream_posts($pages) : $pages;
-    } catch (Throwable $e) {
-        return [];
-    }
-}
 
 
 

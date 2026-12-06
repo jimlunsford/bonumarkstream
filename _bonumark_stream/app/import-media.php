@@ -50,11 +50,6 @@ function bms_import_remote_image_public_host_ips(string $host): array
     return bms_network_public_host_ips($host);
 }
 
-function bms_import_remote_image_host_is_public(string $host): bool
-{
-    return bms_import_remote_image_public_host_ips($host) !== [];
-}
-
 /** @return array{scheme:string,host:string,port:int,ips:list<string>}|null */
 function bms_import_remote_image_fetch_target(string $url): ?array
 {
@@ -400,41 +395,6 @@ function bms_import_extract_staged_media_urls(string $body): array
         }
     }
     return array_values(array_unique($urls));
-}
-
-/** @return list<string> */
-function bms_import_extract_staging_tokens_from_preview(?array $preview): array
-{
-    if (!is_array($preview)) {
-        return [];
-    }
-    $tokens = [];
-    $items = is_array($preview['items'] ?? null) ? $preview['items'] : [];
-    foreach ($items as $item) {
-        if (!is_array($item)) {
-            continue;
-        }
-        $candidateUrls = bms_import_extract_staged_media_urls((string)($item['body'] ?? ''));
-        $featuredMedia = trim((string)($item['featured_media'] ?? ''));
-        $mediaGallery = bms_normalize_media_gallery($item['media_gallery'] ?? [], $featuredMedia);
-        foreach ($mediaGallery as $galleryMedia) {
-            if (bms_import_is_staged_media_url((string)$galleryMedia)) {
-                $candidateUrls[] = (string)$galleryMedia;
-            }
-        }
-        foreach ($candidateUrls as $url) {
-            $parsed = bms_import_parse_staged_media_url($url);
-            if ($parsed['token'] !== '') {
-                $tokens[] = $parsed['token'];
-            }
-        }
-    }
-    // A Bonumark export stages its media library under one token.
-    $libraryToken = strtolower(preg_replace('/[^a-f0-9]/i', '', (string)($preview['media_library']['token'] ?? '')) ?? '');
-    if (strlen($libraryToken) === 24) {
-        $tokens[] = $libraryToken;
-    }
-    return array_values(array_unique($tokens));
 }
 
 function bms_import_cleanup_staging_token(string $token): void

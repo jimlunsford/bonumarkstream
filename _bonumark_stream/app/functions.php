@@ -307,12 +307,6 @@ function bms_format_scheduled_datetime(string $utc): string
     return bms_format_stored_datetime($utc);
 }
 
-function bms_scheduled_status_label(array $page): string
-{
-    $scheduledAt = (string)($page['scheduled_at'] ?? ($page['front_matter']['scheduled_at'] ?? ''));
-    return $scheduledAt !== '' ? bms_format_scheduled_datetime($scheduledAt) : '';
-}
-
 
 
 /**
@@ -1586,31 +1580,6 @@ function bms_stream_first_sentence(string $body): string
     return bms_stream_limit_text($text, 90, '');
 }
 
-function bms_stream_title_case(string $text): string
-{
-    $text = trim($text);
-    if ($text === '') {
-        return '';
-    }
-
-    $small = ['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'or', 'over', 'the', 'to', 'with'];
-    $words = preg_split('/\s+/', strtolower($text)) ?: [];
-    $out = [];
-    $last = count($words) - 1;
-    foreach ($words as $i => $word) {
-        $word = trim($word);
-        if ($word === '') {
-            continue;
-        }
-        if ($i !== 0 && $i !== $last && in_array($word, $small, true)) {
-            $out[] = $word;
-            continue;
-        }
-        $out[] = function_exists('mb_convert_case') ? mb_convert_case($word, MB_CASE_TITLE, 'UTF-8') : ucfirst($word);
-    }
-    return implode(' ', $out);
-}
-
 function bms_stream_generated_post_title(string $body, string $createdAt = '', string $featuredMedia = '', array $media = [], int $limit = 70): string
 {
     $candidate = bms_stream_first_sentence($body);
@@ -2554,22 +2523,9 @@ function bms_homepage_mode(): string
     return 'stream';
 }
 
-function bms_stream_composer_enabled(): bool
-{
-    // The front-end composer is the canonical Stream Post creation surface.
-    // Keep this helper for theme and extension compatibility, but do not allow
-    // an old saved setting to remove the only supported creation workflow.
-    return true;
-}
-
 function bms_stream_show_dates(): bool
 {
     return (string)bms_setting_or_config('stream_show_dates', '1') === '1';
-}
-
-function bms_stream_show_edit_links(): bool
-{
-    return (string)bms_setting_or_config('stream_show_edit_links', '0') === '1';
 }
 
 
@@ -2695,12 +2651,6 @@ function bms_default_editor_mode(): string
     return in_array($mode, ['visual', 'markdown'], true) ? $mode : 'visual';
 }
 
-
-function bms_default_content_status(): string
-{
-    $status = (string)bms_setting_or_config('default_content_status', 'draft');
-    return in_array($status, ['draft', 'published'], true) ? $status : 'draft';
-}
 
 
 function bms_query_string(array $params): string

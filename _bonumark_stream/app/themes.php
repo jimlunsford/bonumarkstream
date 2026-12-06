@@ -186,32 +186,6 @@ function bms_theme_manifest_asset_errors(array $decoded): array
     return array_values(array_unique($errors));
 }
 
-function bms_public_theme_core_render_parts(): array
-{
-    return [
-        'layout',
-        'header',
-        'footer',
-        'home',
-        'archive',
-        'single',
-        'page',
-        'profile',
-        'account',
-        'following',
-        'comments',
-        'comments-mount',
-        'search',
-        'card',
-        'link-preview',
-        'media',
-        'location',
-        'composer',
-        'pagination',
-        'empty',
-    ];
-}
-
 function bms_public_theme_available_core_views(): array
 {
     $views = [];
@@ -659,11 +633,6 @@ function bms_active_public_theme(): array
     return $themes[$slug] ?? $themes['default'] ?? reset($themes);
 }
 
-function bms_active_public_theme_name(): string
-{
-    return (string)(bms_active_public_theme()['name'] ?? 'Midnight Ledger');
-}
-
 function bms_public_theme_asset_url(string $assetPath, ?string $slug = null): string
 {
     $assetPath = trim(str_replace('\\', '/', $assetPath));
@@ -784,16 +753,6 @@ function bms_public_theme_settings(?string $slug = null): array
     return $values;
 }
 
-function bms_public_theme_setting(string $key, mixed $default = '', ?string $slug = null): mixed
-{
-    $key = bms_theme_setting_key($key);
-    if ($key === '') {
-        return $default;
-    }
-    $values = bms_public_theme_settings($slug);
-    return array_key_exists($key, $values) ? $values[$key] : $default;
-}
-
 function bms_save_public_theme_settings(string $slug, array $rawSettings): void
 {
     require_once __DIR__ . '/database.php';
@@ -876,12 +835,6 @@ function bms_public_theme_delete_status(string $slug): array
         'private_path' => $privatePath,
         'public_asset_path' => $publicAssetPath,
     ];
-}
-
-function bms_public_theme_can_delete(string $slug): bool
-{
-    $status = bms_public_theme_delete_status($slug);
-    return !empty($status['can_delete']);
 }
 
 function bms_public_theme_delete_error(string $slug): string

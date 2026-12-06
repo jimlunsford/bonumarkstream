@@ -1590,11 +1590,6 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     ];
 }
 
-function bms_api_create_remote_draft(array $payload, array $token): array
-{
-    return bms_api_create_remote_stream_post($payload, $token, 'draft');
-}
-
 
 function bms_api_handle_media_endpoint(): never
 {

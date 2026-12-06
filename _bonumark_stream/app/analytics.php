@@ -374,32 +374,6 @@ function bms_analytics_content_label(array $row): string
     return (string)($row['page_path'] ?? '/');
 }
 
-function bms_analytics_dashboard_summary(): array
-{
-    if (!bms_analytics_enabled()) {
-        return [
-            'enabled' => false,
-            'today_views' => 0,
-            'seven_day_views' => 0,
-            'top_path' => '',
-            'top_label' => 'No data yet',
-            'top_referrer' => 'No data yet',
-        ];
-    }
-    $today = bms_analytics_summary('today');
-    $seven = bms_analytics_summary('7d');
-    $topEntry = $seven['entries'][0] ?? [];
-    $topReferrer = $seven['referrers'][0] ?? [];
-    return [
-        'enabled' => bms_analytics_enabled(),
-        'today_views' => (int)($today['total'] ?? 0),
-        'seven_day_views' => (int)($seven['total'] ?? 0),
-        'top_path' => (string)($topEntry['page_path'] ?? ''),
-        'top_label' => $topEntry ? bms_analytics_content_label($topEntry) : 'No data yet',
-        'top_referrer' => (string)($topReferrer['referrer_domain'] ?? 'No data yet'),
-    ];
-}
-
 function bms_analytics_export_csv(string $range = '30d'): string
 {
     $summary = bms_analytics_summary($range);

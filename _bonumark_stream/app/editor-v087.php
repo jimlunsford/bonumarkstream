@@ -954,12 +954,6 @@ function bms_v087_media_image_src(string $url): string
     return $clean !== '#' ? $clean : $rawUrl;
 }
 
-/** Forget the media look-ups kept for this request. */
-function bms_v087_media_cache_clear(): void
-{
-    bms_v087_media_cache(null);
-}
-
 /** The media look-ups kept for this request; null clears them. */
 function bms_v087_media_cache(?array $replace = []): array
 {
@@ -2357,28 +2351,6 @@ function bms_v087_node_find_all(BmsV087Node $node, string $name, array &$found =
         bms_v087_node_find_all($child, $name, $found);
     }
     return $found;
-}
-
-/** A node's tree as innerHTML would write it, for checks. */
-function bms_v087_node_html(BmsV087Node $node): string
-{
-    $html = '';
-    foreach ($node->children as $child) {
-        if (!$child->element) {
-            $html .= str_replace(['&', "\u{A0}", '<', '>'], ['&amp;', '&nbsp;', '&lt;', '&gt;'], $child->text);
-            continue;
-        }
-        $html .= '<' . $child->name;
-        foreach ($child->attributes as $name => $value) {
-            $html .= ' ' . $name . '="' . str_replace(['&', "\u{A0}", '"', '<', '>'], ['&amp;', '&nbsp;', '&quot;', '&lt;', '&gt;'], $value) . '"';
-        }
-        $html .= '>';
-        if (in_array($child->name, ['img', 'br', 'hr', 'source'], true)) {
-            continue;
-        }
-        $html .= bms_v087_node_html($child) . '</' . $child->name . '>';
-    }
-    return $html;
 }
 
 /*

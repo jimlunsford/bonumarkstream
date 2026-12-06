@@ -11,13 +11,6 @@ function bms_registration_modes(): array
     ];
 }
 
-function bms_registration_role_options(): array
-{
-    return [
-        'commenter' => 'Commenter',
-    ];
-}
-
 function bms_registration_mode(): string
 {
     $mode = strtolower(trim((string)bms_setting_or_config('registration_mode', 'disabled')));
@@ -184,11 +177,6 @@ function bms_registration_verification_url(string $token): string
 {
     // Emailed links must be absolute, like password reset links.
     return bms_site_url('account.php?action=verify&token=' . rawurlencode($token));
-}
-
-function bms_registration_resend_url(): string
-{
-    return bms_url_path('account.php');
 }
 
 function bms_registration_resend_identifier_hash(string $identifier): string

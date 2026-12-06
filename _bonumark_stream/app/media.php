@@ -47,13 +47,6 @@ function bms_media_url(string $relativePath): string
     return bms_url_path('media/' . $relativePath);
 }
 
-function bms_media_safe_name(string $originalName): string
-{
-    $name = pathinfo($originalName, PATHINFO_FILENAME);
-    $slug = bms_slugify($name !== '' ? $name : 'media');
-    return $slug !== '' ? $slug : 'media';
-}
-
 function bms_media_file_hash(string $path): string
 {
     return is_file($path) ? hash_file('sha256', $path) : '';
@@ -1026,11 +1019,6 @@ function bms_media_delete_permanently(int $id): void
     }
     $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('media') . ' WHERE id = :id');
     $stmt->execute(['id' => $id]);
-}
-
-function bms_media_delete(int $id): void
-{
-    bms_media_trash($id);
 }
 
 function bms_media_bulk_action(array $ids, string $action): array

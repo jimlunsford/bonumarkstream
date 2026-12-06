@@ -287,12 +287,6 @@ function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array 
     return $result;
 }
 
-/** The statuses whose items the screen reads; Trash is left alone. */
-function bms_link_recovery_statuses(): array
-{
-    return ['published', 'draft', 'scheduled'];
-}
-
 /** The SQL condition that keeps the posts whose text may hold a # address. */
 function bms_link_recovery_sql_filter(): string
 {

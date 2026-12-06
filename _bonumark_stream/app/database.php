@@ -1495,14 +1495,6 @@ function bms_database_content_page_for_status(array $page, string $status, strin
     return $updated;
 }
 
-function bms_delete_database_content_record(string $section, string $filename): void
-{
-    if (!bms_is_installed()) {
-        return;
-    }
-    bms_delete_post_metadata_by_filename($section, $filename);
-}
-
 function bms_revision_page_from_row(array $revision): array
 {
     $frontMatter = [];
@@ -1893,20 +1885,6 @@ function bms_get_or_create_term(string $type, string $name): int
     return $id;
 }
 
-function bms_delete_post_metadata(string $slug, string $status): void
-{
-    if (!bms_is_installed()) {
-        return;
-    }
-    $post = bms_find_post_by_slug_status($slug, $status);
-    if (!$post) {
-        return;
-    }
-    $pdo = bms_db();
-    $pdo->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => (int)$post['id']]);
-    $pdo->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => (int)$post['id']]);
-}
-
 function bms_delete_post_metadata_by_filename(string $section, string $filename): void
 {
     if (!bms_is_installed()) {
@@ -2267,23 +2245,6 @@ function bms_empty_trash(): int
         }
     }
     return $count;
-}
-
-function bms_sync_all_content_metadata(): void
-{
-    if (!bms_is_installed()) {
-        return;
-    }
-    foreach (['drafts', 'scheduled', 'published'] as $section) {
-        foreach (bms_list_content_records($section) as $page) {
-            bms_sync_stream_metadata($page, $section, (string)$page['filename']);
-        }
-    }
-    foreach (['pages/drafts', 'pages/published'] as $section) {
-        foreach (bms_list_content_records($section) as $page) {
-            bms_sync_page_metadata($page, $section, (string)$page['filename']);
-        }
-    }
 }
 
 function bms_find_post_by_markdown_path(string $section, string $filename): ?array

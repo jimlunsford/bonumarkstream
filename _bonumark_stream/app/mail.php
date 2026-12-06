@@ -341,15 +341,6 @@ function bms_mail_build_headers_array(array $message, bool $includeRecipientsAnd
     return $headers;
 }
 
-function bms_mail_build_headers(array $message, string $lineEnding = "\r\n"): string
-{
-    $boundary = bms_mail_has_attachments($message)
-        ? ($message['_boundary'] ?? bms_mail_boundary())
-        : null;
-
-    return implode($lineEnding, bms_mail_build_headers_array($message, false, $boundary, true));
-}
-
 function bms_mail_render_body(array $message, ?string $boundary = null): string
 {
     $body = (string)($message['body'] ?? '');

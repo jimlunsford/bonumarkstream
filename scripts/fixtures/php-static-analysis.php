@@ -8,8 +8,9 @@
  * The files it reads are the application's: every PHP file outside scripts/,
  * and the four CLI tools in scripts/ that an owner runs
  * (run-scheduled-tasks.php, run-migrations.php, deployment-check.php and
- * deploy-update.php). Tests and development tools are left out, so a
- * function only a test calls counts as unused.
+ * deploy-update.php). Tests and development tools are left out;
+ * scripts/unreferenced-functions-test.php reads them only for the functions
+ * they call.
  *
  * What a file has loaded at a point in its code (its "context") is worked
  * out from the require, require_once, include and include_once lines whose

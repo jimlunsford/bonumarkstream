@@ -3,30 +3,6 @@ require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/media.php';
 require_once __DIR__ . '/themes.php';
 
-function bms_theme_options(): array
-{
-    // Deprecated legacy dark/light visual-mode options. Public theme packages now
-    // own their own settings through theme.json.
-    return [];
-}
-
-function bms_public_theme(): string
-{
-    // Backward-compatible helper for old code paths. New code should use
-    // bms_active_public_theme_slug().
-    return function_exists('bms_active_public_theme_slug') ? bms_active_public_theme_slug() : 'default';
-}
-
-function bms_public_theme_name(): string
-{
-    return bms_public_theme_package_name();
-}
-
-function bms_public_theme_package_name(): string
-{
-    return function_exists('bms_active_public_theme_name') ? bms_active_public_theme_name() : 'Midnight Ledger';
-}
-
 function bms_public_theme_class(string $context = ''): string
 {
     $themeSlug = function_exists('bms_active_public_theme_slug') ? bms_active_public_theme_slug() : 'default';
@@ -212,14 +188,6 @@ function bms_public_navigation_account_links_enabled(): bool
 function bms_save_public_navigation_account_links_enabled(bool $enabled): void
 {
     bms_set_setting('public_navigation_account_links_enabled', $enabled ? '1' : '0');
-}
-
-function bms_normalize_navigation_order(mixed $value, int $fallback): int
-{
-    if (is_numeric($value)) {
-        return max(0, min(9999, (int)$value));
-    }
-    return max(0, min(9999, $fallback));
 }
 
 function bms_normalize_navigation_item(array $item, int $position = 0): ?array
@@ -585,30 +553,6 @@ function bms_save_navigation_items(array $items): void
     }
 
     bms_set_setting('primary_navigation', json_encode(bms_sort_navigation_items($normalizedItems), JSON_UNESCAPED_SLASHES));
-}
-
-function bms_render_public_navigation(string $class = 'public-nav', ?string $currentPath = null, bool $includeAccountItems = true): string
-{
-    if (!bms_public_navigation_enabled()) {
-        return '';
-    }
-
-    $items = bms_public_navigation_items($includeAccountItems);
-    if (!$items) {
-        return '';
-    }
-
-    $html = '<nav class="' . htmlspecialchars($class, ENT_QUOTES, 'UTF-8') . '" aria-label="Primary navigation">';
-    foreach ($items as $item) {
-        $label = htmlspecialchars((string)$item['label'], ENT_QUOTES, 'UTF-8');
-        $url = htmlspecialchars(bms_resolve_navigation_url((string)$item['url']), ENT_QUOTES, 'UTF-8');
-        $active = bms_navigation_item_is_active($item, $currentPath);
-        $target = (string)($item['target'] ?? '_self') === '_blank' ? ' target="_blank" rel="noopener"' : '';
-        $classAttr = $active ? ' class="is-active" aria-current="page"' : '';
-        $html .= '<a href="' . $url . '"' . $target . $classAttr . '>' . $label . '</a>';
-    }
-    $html .= '</nav>';
-    return $html;
 }
 
 function bms_render_public_navigation_list(string $class = 'site-nav', string $id = 'site-primary-nav', ?string $currentPath = null, bool $includeAccountItems = true): string

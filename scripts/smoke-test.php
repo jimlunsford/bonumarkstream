@@ -2270,7 +2270,7 @@ if (!str_contains($apacheRoutes, 'activitypub/objects/([1-9][0-9]*)/generations/
 if (str_contains($activityPubRoutes, 'curl_')
     || !str_contains($activityPubSecurity, 'CURLOPT_RESOLVE')
     || !str_contains($activityPubSecurity, 'CURLOPT_FOLLOWLOCATION => false')
-    || !str_contains($activityPubSecurity, 'function bms_activitypub_verify_rfc9421_http_signature')
+    || !str_contains($activityPubSecurity, 'function bms_activitypub_prepare_rfc9421_http_signature')
     || !str_contains($activityPubSecurity, "'format' => 'rfc9421'")
     || !str_contains($activityPubInbox, "delivery_type = 'follower_response'")
     || !str_contains($activityPubInbox, 'event_id IS NULL')) {

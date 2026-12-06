@@ -32,17 +32,6 @@ function bms_admin_action_link(array $action): string
     return '<a class="' . $class . '" href="' . $href . '"' . $target . '>' . $label . '</a>';
 }
 
-function bms_view_site_action(string $label = 'View Site'): array
-{
-    return [
-        'label' => $label,
-        'href' => bms_url_path(),
-        'style' => 'secondary',
-        'target' => true,
-        'class' => 'view-site-action',
-    ];
-}
-
 function bms_view_stream_post_action(array $page, string $label = 'View Post'): array
 {
     return [

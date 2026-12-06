@@ -1466,21 +1466,6 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
     }
 }
 
-function bms_profile_social_link_definitions(): array
-{
-    return [
-        'x' => ['label' => 'X', 'placeholder' => 'https://x.com/username'],
-        'bluesky' => ['label' => 'Bluesky', 'placeholder' => 'https://bsky.app/profile/username.bsky.social'],
-        'github' => ['label' => 'GitHub', 'placeholder' => 'https://github.com/username'],
-        'instagram' => ['label' => 'Instagram', 'placeholder' => 'https://instagram.com/username'],
-        'youtube' => ['label' => 'YouTube', 'placeholder' => 'https://youtube.com/@username'],
-        'linkedin' => ['label' => 'LinkedIn', 'placeholder' => 'https://linkedin.com/in/username'],
-        'facebook' => ['label' => 'Facebook', 'placeholder' => 'https://facebook.com/username'],
-        'tiktok' => ['label' => 'TikTok', 'placeholder' => 'https://tiktok.com/@username'],
-        'mastodon' => ['label' => 'Mastodon', 'placeholder' => 'https://mastodon.social/@username'],
-    ];
-}
-
 function bms_profile_social_links_decode(mixed $raw): array
 {
     if (is_array($raw)) {
@@ -1492,28 +1477,6 @@ function bms_profile_social_links_decode(mixed $raw): array
     }
     $decoded = json_decode($raw, true);
     return is_array($decoded) ? $decoded : [];
-}
-
-function bms_normalize_profile_social_url(string $url, string $label): string
-{
-    $url = trim($url);
-    if ($url === '') {
-        return '';
-    }
-    if (strlen($url) > 500) {
-        throw new RuntimeException($label . ' URL is too long. Keep it under 500 characters.');
-    }
-    if (!preg_match('#^https?://#i', $url)) {
-        $url = 'https://' . $url;
-    }
-    if (!filter_var($url, FILTER_VALIDATE_URL)) {
-        throw new RuntimeException('Enter a valid ' . $label . ' URL or leave it blank.');
-    }
-    $scheme = strtolower((string)(parse_url($url, PHP_URL_SCHEME) ?? ''));
-    if (!in_array($scheme, ['http', 'https'], true)) {
-        throw new RuntimeException($label . ' URL must start with http:// or https://.');
-    }
-    return $url;
 }
 
 function bms_normalize_profile_social_label(string $label, string $fallback): string
@@ -1528,73 +1491,6 @@ function bms_normalize_profile_social_label(string $label, string $fallback): st
         $label = substr($label, 0, 60);
     }
     return trim($label) !== '' ? trim($label) : $fallback;
-}
-
-function bms_profile_social_link_form_values(array $user): array
-{
-    $values = [];
-    foreach (bms_profile_social_link_definitions() as $id => $definition) {
-        $values[$id] = '';
-    }
-    $values['custom_1_label'] = '';
-    $values['custom_1_url'] = '';
-    $values['custom_2_label'] = '';
-    $values['custom_2_url'] = '';
-
-    $customIndex = 1;
-    foreach (bms_profile_social_links_decode($user['social_links'] ?? '') as $item) {
-        if (!is_array($item)) {
-            continue;
-        }
-        $id = (string)($item['id'] ?? '');
-        $url = trim((string)($item['url'] ?? ''));
-        if ($url === '') {
-            continue;
-        }
-        if (array_key_exists($id, $values)) {
-            $values[$id] = $url;
-            continue;
-        }
-        if (str_starts_with($id, 'custom_') && $customIndex <= 2) {
-            $values['custom_' . $customIndex . '_label'] = (string)($item['label'] ?? '');
-            $values['custom_' . $customIndex . '_url'] = $url;
-            $customIndex++;
-        }
-    }
-
-    return $values;
-}
-
-function bms_normalize_profile_social_links_from_input(array $input): string
-{
-    $links = [];
-    foreach (bms_profile_social_link_definitions() as $id => $definition) {
-        $label = (string)($definition['label'] ?? ucfirst($id));
-        $url = bms_normalize_profile_social_url((string)($input[$id] ?? ''), $label);
-        if ($url !== '') {
-            $links[] = ['id' => $id, 'label' => $label, 'url' => $url];
-        }
-    }
-
-    for ($i = 1; $i <= 2; $i++) {
-        $labelKey = 'custom_' . $i . '_label';
-        $urlKey = 'custom_' . $i . '_url';
-        $rawLabel = trim((string)($input[$labelKey] ?? ''));
-        $url = bms_normalize_profile_social_url((string)($input[$urlKey] ?? ''), 'Custom link ' . $i);
-        if ($url === '') {
-            continue;
-        }
-        if ($rawLabel === '') {
-            throw new RuntimeException('Custom link ' . $i . ' needs a label.');
-        }
-        $links[] = [
-            'id' => 'custom_' . $i,
-            'label' => bms_normalize_profile_social_label($rawLabel, 'Custom Link ' . $i),
-            'url' => $url,
-        ];
-    }
-
-    return json_encode($links, JSON_UNESCAPED_SLASHES) ?: '[]';
 }
 
 function bms_profile_social_links_for_user(array $user): array
@@ -1703,87 +1599,6 @@ function bms_update_current_user_account(string $username, string $email = '', s
         'email_change' => $emailChange,
         'pending_email' => $emailChange === 'pending' ? $email : '',
     ];
-}
-
-function bms_update_current_user_profile(string $username, string $displayName, string $email = '', string $bio = '', string $website = '', string $profileVisibility = 'public', array $socialLinksInput = []): array
-{
-    $current = bms_current_user();
-    $currentId = (int)($current['id'] ?? 0);
-    $username = bms_normalize_username($username);
-    $displayName = trim($displayName);
-    $bio = trim($bio);
-    $website = trim($website);
-    $profileVisibility = $profileVisibility === 'private' ? 'private' : 'public';
-
-    if (strlen($username) < 3) {
-        throw new RuntimeException('Username must be at least 3 characters.');
-    }
-
-    if ($displayName === '') {
-        throw new RuntimeException('Display name cannot be empty.');
-    }
-
-    if (strlen($displayName) > 120) {
-        throw new RuntimeException('Display name is too long. Keep it under 120 characters.');
-    }
-
-    // This helper never changes the email address. An email change needs
-    // the current password and confirmation; see Account details.
-    if (bms_normalize_email($email) !== bms_normalize_email((string)($current['email'] ?? ''))) {
-        throw new RuntimeException('Change your email address from Account details. It needs your current password.');
-    }
-
-    if ($website !== '') {
-        if (!preg_match('#^https?://#i', $website)) {
-            $website = 'https://' . $website;
-        }
-        if (!filter_var($website, FILTER_VALIDATE_URL)) {
-            throw new RuntimeException('Enter a valid website URL or leave it blank.');
-        }
-    }
-
-    if (strlen($bio) > 1000) {
-        throw new RuntimeException('Profile bio is too long. Keep it under 1000 characters.');
-    }
-
-    $socialLinks = bms_normalize_profile_social_links_from_input($socialLinksInput);
-
-    $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('users') . ' WHERE username = :username AND id <> :id LIMIT 1');
-    $stmt->execute(['username' => $username, 'id' => $currentId]);
-    if ($stmt->fetchColumn() !== false) {
-        throw new RuntimeException('That username is already taken.');
-    }
-
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, bio = :bio, website = :website, social_links = :social_links, profile_visibility = :profile_visibility, updated_at = NOW() WHERE id = :id');
-    $stmt->execute([
-        'username' => $username,
-        'display_name' => $displayName,
-        'bio' => $bio,
-        'website' => $website,
-        'social_links' => $socialLinks,
-        'profile_visibility' => $profileVisibility,
-        'id' => $currentId,
-    ]);
-
-    if (bms_normalize_role((string)($current['role'] ?? 'commenter')) === 'admin') {
-        bms_set_setting('author_name', $displayName);
-    }
-    return bms_find_user_by_id($currentId) ?? bms_current_user();
-}
-
-function bms_create_commenter_account(string $username, string $displayName, string $email, string $password, string $confirmPassword): array
-{
-    if (function_exists('bms_registration_create_public_account')) {
-        $result = bms_registration_create_public_account($username, $displayName, $email, $password, $confirmPassword);
-        return is_array($result['user'] ?? null) ? $result['user'] : [];
-    }
-    if (bms_setting_or_config('comment_registration_enabled', '1') !== '1') {
-        throw new RuntimeException('Comment account registration is currently closed.');
-    }
-    if ($password !== $confirmPassword) {
-        throw new RuntimeException('Password and confirmation do not match.');
-    }
-    return bms_create_user($username, $displayName, $email, 'commenter', $password);
 }
 
 function bms_update_current_user_password(string $currentPassword, string $newPassword, string $confirmPassword): void

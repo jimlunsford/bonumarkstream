@@ -673,18 +673,6 @@ function bms_stream_author_initials(): string
     return $initials !== '' ? $initials : 'B';
 }
 
-function bms_stream_absolute_url_for_post(array $page): string
-{
-    $relative = bms_stream_url_for_post($page);
-    $basePath = bms_base_path();
-    if ($basePath !== '' && str_starts_with($relative, $basePath . '/')) {
-        $relative = substr($relative, strlen($basePath) + 1);
-    } else {
-        $relative = ltrim($relative, '/');
-    }
-    return bms_site_url($relative);
-}
-
 
 function bms_stream_card_view_data(array $page, bool $single = false, int $index = 0, bool $pinned = false): array
 {

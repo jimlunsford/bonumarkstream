@@ -247,35 +247,6 @@ function bms_scheduled_tasks_disable_web_cron(): void
     bms_set_setting('scheduled_tasks_web_cron_key_hash', '');
 }
 
-function bms_scheduled_posts_due_count(): int
-{
-    if (!bms_is_installed() || !bms_database_content_columns_ready()) {
-        return 0;
-    }
-    try {
-        $stmt = bms_db()->query("SELECT COUNT(*) FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP()");
-        return (int)$stmt->fetchColumn();
-    } catch (Throwable $e) {
-        return 0;
-    }
-}
-
-function bms_upcoming_scheduled_posts(int $limit = 5): array
-{
-    if (!bms_is_installed() || !bms_database_content_columns_ready()) {
-        return [];
-    }
-    $limit = max(1, min(20, $limit));
-    try {
-        $stmt = bms_db()->prepare("SELECT * FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' ORDER BY scheduled_at ASC, id ASC LIMIT " . $limit);
-        $stmt->execute();
-        $rows = $stmt->fetchAll() ?: [];
-        return array_map('bms_database_row_to_content_page', $rows);
-    } catch (Throwable $e) {
-        return [];
-    }
-}
-
 function bms_scheduled_utc_to_site_date(string $utc): string
 {
     $utc = trim($utc);
