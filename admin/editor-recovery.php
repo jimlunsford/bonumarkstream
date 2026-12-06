@@ -82,7 +82,7 @@ echo bms_admin_recovery_views('editor-recovery.php');
 ?>
 <div class="system-workspace">
   <p class="system-intro">Blocks of your Stream Posts that v0.8.7’s editor rewrote when a post was saved from the full editor, such as nested lists made flat, lists numbered again from 1, link and image titles, code languages and alternative text changed, and hard-wrapped lines joined, with the block as an earlier revision of the same post had it. Reading this page changes nothing. A block changes only when you choose Restore.</p>
-  <p class="system-note">Pages are not covered: they keep no revisions. Saves made by versions before v0.8.6 are listed where they rewrote a block exactly as v0.8.7 did. Links written as <code>#</code> are also listed under <a href="<?= $escape(bms_admin_url('link-recovery.php')) ?>">Links</a>; restoring a block here puts back its links’ addresses too.</p>
+  <p class="system-note">Pages are not covered: they keep no revisions. Saves made by v0.5.0 to v0.8.5, whose editor also rewrote a post when it was saved, are listed too; saves made by earlier versions are listed only where they rewrote a block exactly as one of those versions did. Links written as <code>#</code> are also listed under <a href="<?= $escape(bms_admin_url('link-recovery.php')) ?>">Links</a>; restoring a block here puts back its links’ addresses too.</p>
   <?php if ($screen === null): ?>
     <div class="notice-stack"><div class="flash notice error" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Posts could not be read</strong><p><?= $escape($loadError) ?></p></div></div></div>
   <?php else: ?>

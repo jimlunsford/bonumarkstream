@@ -366,7 +366,8 @@ function bts_run(string $id, string $code, array $arguments = []): mixed
     $file = $site['root'] . '/bts-fixture-' . bin2hex(random_bytes(4)) . '.php';
     $preamble = "<?php\ndeclare(strict_types=1);\nif (PHP_SAPI !== 'cli') { exit; }\n"
         . "require __DIR__ . '/_bonumark_stream/app/database.php';\n"
-        . "bms_apply_site_timezone();\n"
+        // Earlier builds, such as v0.5.0, have no site timezone.
+        . "if (function_exists('bms_apply_site_timezone')) { bms_apply_site_timezone(); }\n"
         . "\$arguments = json_decode((string)(\$argv[1] ?? '[]'), true) ?: [];\n"
         . "\$pdo = bms_db();\n\$prefix = bms_table_prefix();\n"
         . "function bts_out(mixed \$value): void { echo json_encode(\$value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); }\n";

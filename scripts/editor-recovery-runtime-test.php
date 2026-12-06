@@ -37,6 +37,12 @@
  * - a request without a valid token, a form for a post that changed after
  *   the page loaded, a request for an unsure block, and one for a Page change
  *   nothing;
+ * - posts saved by the editor of v0.5.0 to v0.8.5
+ *   (scripts/fixtures/editor-recovery-v085.json, written the same way from
+ *   v0.8.5's own editor and save, which v0.5.0 and v0.5.42 store too), from
+ *   Visual mode, from Markdown mode and twice, are listed as found, from the
+ *   revision before the first of those saves, and restoring each gives back
+ *   the text that editor was given;
  * - Link Recovery and Editor Recovery agree after a restore on either: a
  *   block restored here gets its links' addresses back and neither screen
  *   lists those links; an address Link Recovery put back is kept, and the
@@ -75,16 +81,29 @@ $source = (string)getenv('BMS_EDITOR_RECOVERY_TEST_SOURCE') ?: dirname(__DIR__);
 $largeCount = max(2000, (int)(getenv('BMS_EDITOR_RECOVERY_LARGE_POSTS') ?: 15000));
 const EDITOR_RECOVERY_MEMORY_CEILING = 48 * 1024 * 1024;
 const EDITOR_RECOVERY_FIXTURE = __DIR__ . '/fixtures/editor-recovery-v087.json';
+const EDITOR_RECOVERY_FIXTURE_V085 = __DIR__ . '/fixtures/editor-recovery-v085.json';
 
-/** What v0.8.7 stored for each corpus document, for the site at $base: name => original, markdown, visual, visual-twice. */
-function editor_recovery_v087(string $base): array
+/** What a build stored for each document of a fixture, for the site at $base: name => original, markdown, visual, visual-twice. */
+function editor_recovery_fixture(string $file, string $base): array
 {
-    $fixture = json_decode((string)file_get_contents(EDITOR_RECOVERY_FIXTURE), true);
+    $fixture = json_decode((string)file_get_contents($file), true);
     $items = [];
     foreach ((array)($fixture['items'] ?? []) as $name => $texts) {
         $items[$name] = array_map(static fn(string $text): string => str_replace('{base}', $base, $text), $texts);
     }
     return $items;
+}
+
+/** What v0.8.7 stored for each corpus document, for the site at $base. */
+function editor_recovery_v087(string $base): array
+{
+    return editor_recovery_fixture(EDITOR_RECOVERY_FIXTURE, $base);
+}
+
+/** What v0.8.5 stored, as v0.5.0 to v0.8.5 all do, for each document of edr_corpus_v085(), for the site at $base. */
+function editor_recovery_v085(string $base): array
+{
+    return editor_recovery_fixture(EDITOR_RECOVERY_FIXTURE_V085, $base);
 }
 
 /** The title of a corpus document's post. */
@@ -474,7 +493,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check(($first['screen']['summary']['Stream Posts with revisions'] ?? '') === (string)$candidates,
         'The summary counts the ' . $candidates . ' Stream Posts with revisions (' . ($first['screen']['summary']['Stream Posts with revisions'] ?? '?') . ')');
     bts_check(str_contains($first['body'], 'Pages are not covered: they keep no revisions.'), 'The screen says Pages are not covered');
-    bts_check(str_contains($first['body'], 'Saves made by versions before v0.8.6 are listed where they rewrote a block exactly as v0.8.7 did.'), 'The screen says which earlier saves it covers');
+    bts_check(str_contains($first['body'], 'Saves made by v0.5.0 to v0.8.5, whose editor also rewrote a post when it was saved, are listed too; saves made by earlier versions are listed only where they rewrote a block exactly as one of those versions did.'),
+        'The screen says which earlier saves it covers');
     bts_check(count($all['pages']) > 1 && str_contains($all['pages'][1]['screen']['summary']['Checked on this page'] ?? '', 'newest first'), 'Posts are listed newest first, a page at a time');
     $listedOnce = [];
     foreach ($all['pages'] as $page) {
@@ -709,6 +729,54 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check($response['status'] === 200 && $screen['items'] === [] && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post holds a block that v0.8.7’s editor made')
         && ($screen['summary']['Stream Posts with revisions'] ?? '') === '1' && !$screen['risk'] && $screen['next'] === '',
         'A site whose posts the owner only edited says no rewritten blocks were found, with no Restore label (' . editor_recovery_show($screen['summary']) . ')');
+});
+
+bts_section('Saves made by v0.5.0 to v0.8.5', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $base = bts_site($site)['base'];
+    bts_run($site, edr_media_code(), ['media' => edr_media()]);
+    $v085 = editor_recovery_v085($base);
+    $originals = array_map(static fn(array $texts): string => $texts['original'], $v085);
+    bts_check($originals === edr_corpus_v085($base), 'The fixture holds what v0.8.5 stored for each document of its corpus (' . count($v085) . ' documents)');
+    $post = static fn(string $title, string $body, array $revisions): array => ['title' => $title, 'status' => 'published', 'type' => 'stream', 'body' => $body,
+        'revisions' => array_map(static fn(string $text): array => ['body' => $text, 'status' => 'published'], $revisions), 'restored' => $revisions[0]];
+    // Each document v0.8.5's editor rewrote: saved from Visual mode; from
+    // Markdown mode, where that stored something else; and twice from Visual
+    // mode, where the second save rewrote the first's text again.
+    $posts = [];
+    foreach ($v085 as $name => $texts) {
+        $title = editor_recovery_title($name);
+        if ($texts['visual'] !== $texts['original']) {
+            $posts['visual-' . $name] = $post($title . ', saved by v0.8.5', $texts['visual'], [$texts['original']]);
+        }
+        if ($texts['markdown'] !== $texts['original'] && $texts['markdown'] !== $texts['visual']) {
+            $posts['markdown-' . $name] = $post($title . ', saved by v0.8.5 from Markdown mode', $texts['markdown'], [$texts['original']]);
+        }
+        if ($texts['visual-twice'] !== $texts['visual']) {
+            $posts['twice-' . $name] = $post($title . ', saved twice by v0.8.5', $texts['visual-twice'], [$texts['original'], $texts['visual']]);
+        }
+    }
+    $ids = editor_recovery_seed($site, $posts);
+    $owner = bts_login($site);
+    $all = editor_recovery_all_pages($site, $owner);
+    foreach ($posts as $slug => $item) {
+        $blocks = $all['items'][$item['title']]['blocks'] ?? [];
+        $first = (int)(editor_recovery_state($site, (int)$ids[$slug])['revisions'][0]['id'] ?? 0);
+        bts_check($blocks !== [] && array_unique(array_column($blocks, 'state')) === ['found'] && !in_array(false, array_column($blocks, 'restore'), true) && array_unique(array_column($blocks, 'revision')) === [$first],
+            $item['title'] . ': found, with Restore, from the revision before the first of its saves (' . editor_recovery_show(array_map(static fn(array $block): string => $block['state'] . ': ' . $block['changes'], $blocks)) . ')');
+    }
+    $restored = [];
+    foreach ($posts as $slug => $item) {
+        if (($all['items'][$item['title']]['buttons'] ?? []) === []) {
+            continue;
+        }
+        $result = bts_request($site, '/admin/editor-recovery.php', $owner, editor_recovery_post_form($all, $item['title']));
+        $restored[$slug] = $result['status'] === 302 && editor_recovery_state($site, (int)$ids[$slug])['row']['content_body'] === $item['restored'];
+    }
+    $missed = array_values(array_diff(array_keys($posts), array_keys(array_filter($restored))));
+    bts_check($missed === [], 'Restoring each of the ' . count($posts) . ' posts gives back exactly the text v0.8.5 was given (' . editor_recovery_show($missed) . ' differ)');
+    $all = editor_recovery_all_pages($site, $owner);
+    bts_check($all['items'] === [], 'Nothing restored is listed again (' . editor_recovery_show(array_keys($all['items'])) . ')');
 });
 
 bts_section('A restore sends followers an Update', static function () use ($source): void {

@@ -33,7 +33,22 @@
  *
  * Image addresses depend on the site: v0.8.7 looked an image up in the media
  * library and on disk. The port does the same against the site as it is now.
+ *
+ * Earlier builds. Every build from v0.5.0 to v0.8.7 saved a post through the
+ * same editor script and the same steps; only the renderer of step 1
+ * changed, in v0.8.6. The renderer of v0.5.0 to v0.8.5 (the same
+ * markdown.php in all of them, 52607fd for v0.8.5) is kept below too: three
+ * of its functions differ from v0.8.7's, and they are copied as they were,
+ * renamed bms_v085_*. The differential test runs v0.5.0, v0.5.42 and v0.8.5
+ * themselves, which between them hold every editor script of those builds,
+ * against the port as it runs that renderer.
  */
+
+/**
+ * The renderers the port runs, by the last build that shipped each:
+ * 'v0.8.7' for v0.8.6 and v0.8.7, 'v0.8.5' for v0.5.0 to v0.8.5.
+ */
+const BMS_V087_RENDERERS = ['v0.8.7', 'v0.8.5'];
 
 /** JavaScript's whitespace (String.prototype.trim() and \s), as the body of a PCRE class for the u modifier. */
 const BMS_V087_JS_SPACE = '\x{09}-\x{0D}\x{20}\x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}';
@@ -61,29 +76,67 @@ final class BmsV087Unsupported extends RuntimeException
  * joined by a blank line giving the whole). A group's text can be empty: an
  * image v0.8.7 dropped.
  *
- * @return ?array{texts: list<string>, blocks: list<array{0: int, 1: int}>, groups: list<array{from: int, to: int, texts: list<string>}>}
+ * $renderers names the renderers that filled the visual editor, from
+ * BMS_V087_RENDERERS: by default v0.8.7's alone. With more than one, 'texts'
+ * holds the texts of each in turn, its rounds as above; a renderer whose
+ * first text and parts are those of one before it adds nothing, since the
+ * steps after it are the same. 'renderers' gives the renderer of each text,
+ * and the groups split every text. The answer is null when the port cannot
+ * say exactly for any of them.
+ *
+ * @param list<string> $renderers
+ * @return ?array{texts: list<string>, renderers: list<string>, blocks: list<array{0: int, 1: int}>, groups: list<array{from: int, to: int, texts: list<string>}>}
  */
-function bms_v087_editor_outputs(string $markdown, int $visualRounds = 3): ?array
+function bms_v087_editor_outputs(string $markdown, int $visualRounds = 3, array $renderers = ['v0.8.7']): ?array
 {
+    if ($renderers === [] || array_diff($renderers, BMS_V087_RENDERERS) !== []) {
+        throw new InvalidArgumentException('Unknown renderer.');
+    }
     if (strlen($markdown) > BMS_V087_MAX_BYTES || str_contains($markdown, "\0") || !mb_check_encoding($markdown, 'UTF-8')) {
         return null;
     }
+    $variants = [];
+    $from = [];
+    $blocks = null;
+    $rendered = [];
+    $stages = [];
     try {
-        $render = bms_v087_render($markdown);
-        $units = [];
-        foreach ($render['units'] as $index) {
-            $units[] = [$index, $index];
-        }
-        $tree = BmsV087Parser::parse($render['html'], $render['starts']);
-        $stage = bms_v087_stage($tree, $units, count($render['blocks']));
-        $variants = [$stage];
-        for ($round = 1; $round <= $visualRounds; $round++) {
-            $previous = $variants[count($variants) - 1];
-            $next = bms_v087_visual_round($previous);
-            if ($next['text'] === $previous['text']) {
-                break;
+        foreach (array_values(array_unique($renderers)) as $renderer) {
+            $render = bms_v087_render($markdown, $renderer);
+            if ($blocks === null) {
+                $blocks = $render['blocks'];
+            } elseif ($render['blocks'] !== $blocks) {
+                throw new BmsV087Unsupported('The renderers read different blocks.');
             }
-            $variants[] = $next;
+            if (isset($rendered[$render['html']])) {
+                // The same HTML as a renderer before: the same texts.
+                continue;
+            }
+            $rendered[$render['html']] = true;
+            $units = [];
+            foreach ($render['units'] as $index) {
+                $units[] = [$index, $index];
+            }
+            $tree = BmsV087Parser::parse($render['html'], $render['starts']);
+            $stage = bms_v087_stage($tree, $units, count($blocks));
+            unset($tree);
+            if (in_array($stage, $stages, true)) {
+                continue;
+            }
+            $stages[] = $stage;
+            $own = [$stage];
+            for ($round = 1; $round <= $visualRounds; $round++) {
+                $previous = $own[count($own) - 1];
+                $next = bms_v087_visual_round($previous);
+                if ($next['text'] === $previous['text']) {
+                    break;
+                }
+                $own[] = $next;
+            }
+            foreach ($own as $variant) {
+                $variants[] = $variant;
+                $from[] = $renderer;
+            }
         }
     } catch (BmsV087Unsupported $e) {
         return null;
@@ -97,7 +150,7 @@ function bms_v087_editor_outputs(string $markdown, int $visualRounds = 3): ?arra
         }
     }
     $groups = [];
-    $count = count($render['blocks']);
+    $count = count($blocks);
     $start = 0;
     while ($start < $count) {
         $end = $reach[$start] ?? $start;
@@ -127,27 +180,49 @@ function bms_v087_editor_outputs(string $markdown, int $visualRounds = 3): ?arra
             $pieces = [];
         }
     }
-    return ['texts' => $texts, 'blocks' => $render['blocks'], 'groups' => $groups];
+    return ['texts' => $texts, 'renderers' => $from, 'blocks' => $blocks, 'groups' => $groups];
 }
 
 /**
- * v0.8.7's renderer on $markdown, with where each block came from: the HTML
- * the editor was filled with; blocks, the first and last line in $markdown
- * of each block; and for each block the renderer wrote (a unit), the offset
- * in the HTML where its HTML starts and the block it belongs to. Units whose
- * lines overlap, such as an imported figure on a line with a quote mark,
- * count as one block.
+ * The renderer that bms_v087_render() is running: one of
+ * BMS_V087_RENDERERS. $renderer, when given, becomes it.
+ */
+function bms_v087_renderer(?string $renderer = null): string
+{
+    static $current = 'v0.8.7';
+    if ($renderer !== null) {
+        $current = $renderer;
+    }
+    return $current;
+}
+
+/**
+ * $renderer's renderer on $markdown, with where each block came from: the
+ * HTML the editor was filled with; blocks, the first and last line in
+ * $markdown of each block; and for each block the renderer wrote (a unit),
+ * the offset in the HTML where its HTML starts and the block it belongs to.
+ * Units whose lines overlap, such as an imported figure on a line with a
+ * quote mark, count as one block. The renderers differ only in inline text,
+ * so they read the same blocks.
  *
  * @return array{html: string, blocks: list<array{0: int, 1: int}>, units: list<int>, starts: list<int>}
  */
-function bms_v087_render(string $markdown): array
+function bms_v087_render(string $markdown, string $renderer = 'v0.8.7'): array
 {
+    if (!in_array($renderer, BMS_V087_RENDERERS, true)) {
+        throw new InvalidArgumentException('Unknown renderer.');
+    }
     // bms_markdown_to_html($markdown, false), as the editor called it.
     $text = str_replace(["\r\n", "\r"], "\n", $markdown);
     $text = bms_v087_markdown_normalize_public_spacing($text);
     [$text, $lineMap] = bms_v087_markdown_normalize_imported_html_images_mapped($text);
     $found = [];
-    $html = bms_v087_markdown_block_html(explode("\n", $text), $found);
+    $before = bms_v087_renderer($renderer);
+    try {
+        $html = bms_v087_markdown_block_html(explode("\n", $text), $found);
+    } finally {
+        bms_v087_renderer($before);
+    }
     $blocks = [];
     $units = [];
     $starts = [];
@@ -234,7 +309,7 @@ function bms_v087_markdown_block_html(array $lines, ?array &$blocks): string
             $level = strlen($m[1]);
             $text = trim($m[2]);
             $id = bms_v087_heading_id($text);
-            $html[] = '<h' . $level . ' id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '">' . bms_v087_inline_markdown($text) . '</h' . $level . '>';
+            $html[] = '<h' . $level . ' id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '">' . bms_v087_inline($text) . '</h' . $level . '>';
             $i++;
         } elseif (preg_match('/^\s*[-*_]{3,}\s*$/', $line)) {
             $html[] = '<hr>';
@@ -255,7 +330,7 @@ function bms_v087_markdown_block_html(array $lines, ?array &$blocks): string
         } elseif (preg_match('/^\s*[-*+]\s+(.+)$/', $line)) {
             $items = [];
             while ($i < $count && preg_match('/^\s*[-*+]\s+(.+)$/', rtrim($lines[$i]), $m)) {
-                $items[] = '<li>' . bms_v087_inline_markdown(trim($m[1])) . '</li>';
+                $items[] = '<li>' . bms_v087_inline(trim($m[1])) . '</li>';
                 $i++;
             }
             $last = $i - 1;
@@ -263,7 +338,7 @@ function bms_v087_markdown_block_html(array $lines, ?array &$blocks): string
         } elseif (preg_match('/^\s*\d+\.\s+(.+)$/', $line)) {
             $items = [];
             while ($i < $count && preg_match('/^\s*\d+\.\s+(.+)$/', rtrim($lines[$i]), $m)) {
-                $items[] = '<li>' . bms_v087_inline_markdown(trim($m[1])) . '</li>';
+                $items[] = '<li>' . bms_v087_inline(trim($m[1])) . '</li>';
                 $i++;
             }
             $last = $i - 1;
@@ -284,7 +359,7 @@ function bms_v087_markdown_block_html(array $lines, ?array &$blocks): string
                 $last = $i;
                 $i++;
             }
-            $html[] = '<p>' . bms_v087_inline_markdown(implode(' ', array_map('trim', $paragraph))) . '</p>';
+            $html[] = '<p>' . bms_v087_inline(implode(' ', array_map('trim', $paragraph))) . '</p>';
         }
 
         if ($record) {
@@ -626,6 +701,141 @@ function bms_v087_inline_markdown(string $text): string
     return str_replace($marker, '', $text);
 }
 
+/** Inline Markdown, as the renderer of bms_v087_renderer() wrote it. */
+function bms_v087_inline(string $text): string
+{
+    return bms_v087_renderer() === 'v0.8.5' ? bms_v085_inline_markdown($text) : bms_v087_inline_markdown($text);
+}
+
+/*
+ * The renderer of v0.5.0 to v0.8.5 where it differs from v0.8.7's:
+ * _bonumark_stream/app/markdown.php at 52607fd, the same file in every build
+ * from v0.5.0 to v0.8.5, renamed. Its placeholder keys, such as %%CODE0%%,
+ * could be written as text; a web address ran on into a placeholder written
+ * right after it; a placeholder was put back inside a link's address or
+ * title; and keys were put back one at a time, each also inside what the
+ * keys before it put back. Inline code kept its quotes, which the browser
+ * reads the same. Everything else is v0.8.7's renderer above.
+ */
+
+function bms_v085_autolink_plain_urls(string $html): string
+{
+    $parts = preg_split('/(<[^>]+>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE);
+    if (!is_array($parts)) {
+        throw new BmsV087Unsupported('Autolink split failed.');
+    }
+
+    $insideAnchor = false;
+    foreach ($parts as $index => $part) {
+        if ($part === '') {
+            continue;
+        }
+
+        if (str_starts_with($part, '<')) {
+            if (preg_match('/^<a\s/i', $part) === 1) {
+                $insideAnchor = true;
+            } elseif (preg_match('/^<\/a>/i', $part) === 1) {
+                $insideAnchor = false;
+            }
+            continue;
+        }
+
+        if ($insideAnchor) {
+            continue;
+        }
+
+        $parts[$index] = preg_replace_callback('~\bhttps?://[^\s<]+~iu', static function (array $m): string {
+            $urlText = (string)$m[0];
+            $trailing = '';
+
+            while ($urlText !== '' && preg_match('/[\.,;:!?\)\]]$/u', $urlText) === 1) {
+                $last = substr($urlText, -1);
+                if (($last === ')' && substr_count($urlText, '(') >= substr_count($urlText, ')')) || ($last === ']' && substr_count($urlText, '[') >= substr_count($urlText, ']'))) {
+                    break;
+                }
+                $trailing = $last . $trailing;
+                $urlText = substr($urlText, 0, strlen($urlText) - 1);
+            }
+
+            $href = bms_v087_clean_url(htmlspecialchars_decode($urlText, ENT_QUOTES));
+            if ($href === '#') {
+                return $urlText . $trailing;
+            }
+
+            return '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . $urlText . '</a>' . $trailing;
+        }, $part) ?? throw new BmsV087Unsupported('Autolink failed.');
+    }
+
+    return implode('', $parts);
+}
+
+function bms_v085_markdown_normalize_raw_images(string $text, array &$placeholders): string
+{
+    return preg_replace_callback('#<img\b([^>]*)>#i', static function (array $matches) use (&$placeholders): string {
+        $attributes = (string)($matches[1] ?? '');
+        $src = bms_v087_markdown_image_source_from_attributes($attributes);
+        if ($src === '') {
+            return '';
+        }
+        $alt = bms_v087_markdown_attribute_value($attributes, 'alt');
+        $title = bms_v087_markdown_attribute_value($attributes, 'title');
+        $key = '%%RAWIMAGE' . count($placeholders) . '%%';
+        $placeholders[$key] = bms_v087_markdown_image_html($src, $alt !== '' ? $alt : 'Imported image', $title);
+        return $key;
+    }, $text) ?? throw new BmsV087Unsupported('Raw image rewrite failed.');
+}
+
+function bms_v085_inline_markdown(string $text): string
+{
+    $placeholders = [];
+    $text = preg_replace_callback('/`([^`]+)`/', function ($m) use (&$placeholders) {
+        $key = '%%CODE' . count($placeholders) . '%%';
+        $placeholders[$key] = '<code>' . htmlspecialchars($m[1], ENT_NOQUOTES, 'UTF-8') . '</code>';
+        return $key;
+    }, $text) ?? throw new BmsV087Unsupported('Code span rewrite failed.');
+
+    $text = bms_v085_markdown_normalize_raw_images($text, $placeholders);
+
+    $text = htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8');
+
+    $text = preg_replace_callback('/!\[([^\]]*)\]\((<[^>]+>|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', function ($m) use (&$placeholders) {
+        $src = trim((string)$m[2]);
+        if (str_starts_with($src, '<') && str_ends_with($src, '>')) {
+            $src = substr($src, 1, -1);
+        }
+        $key = '%%IMAGE' . count($placeholders) . '%%';
+        $placeholders[$key] = bms_v087_markdown_image_html($src, (string)$m[1], isset($m[3]) ? (string)$m[3] : '');
+        return $key;
+    }, $text) ?? throw new BmsV087Unsupported('Image rewrite failed.');
+
+    $text = preg_replace_callback('/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', function ($m) {
+        $label = bms_v087_media_label_text((string)$m[1]);
+        $href = bms_v087_clean_url(htmlspecialchars_decode($m[2], ENT_QUOTES));
+        $type = bms_v087_media_type_from_url($href);
+        if ($type === 'audio') {
+            return '<audio controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></audio>';
+        }
+        if ($type === 'video') {
+            return '<video controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></video>';
+        }
+        $title = isset($m[3]) ? ' title="' . htmlspecialchars($m[3], ENT_QUOTES, 'UTF-8') . '"' : '';
+        return '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $title . '>' . $label . '</a>';
+    }, $text) ?? throw new BmsV087Unsupported('Link rewrite failed.');
+
+    $text = bms_v085_autolink_plain_urls($text);
+
+    $text = preg_replace('/\*\*([^*]+)\*\*/', '<strong>$1</strong>', $text) ?? throw new BmsV087Unsupported('Emphasis failed.');
+    $text = preg_replace('/__([^_]+)__/', '<strong>$1</strong>', $text) ?? throw new BmsV087Unsupported('Emphasis failed.');
+    $text = preg_replace('/(?<!\*)\*([^*]+)\*(?!\*)/', '<em>$1</em>', $text) ?? throw new BmsV087Unsupported('Emphasis failed.');
+    $text = preg_replace('/(?<!_)_([^_]+)_(?!_)/', '<em>$1</em>', $text) ?? throw new BmsV087Unsupported('Emphasis failed.');
+
+    foreach ($placeholders as $key => $value) {
+        $text = str_replace($key, $value, $text);
+    }
+
+    return $text;
+}
+
 function bms_v087_clean_url(string $url): string
 {
     $url = trim(str_replace('\\', '/', $url));
@@ -688,14 +898,14 @@ function bms_v087_parse_table(array $lines, int $i): array
 
     $html = '<div class="markdown-table-wrap"><table><thead><tr>';
     foreach ($headers as $header) {
-        $html .= '<th>' . bms_v087_inline_markdown(trim($header)) . '</th>';
+        $html .= '<th>' . bms_v087_inline(trim($header)) . '</th>';
     }
     $html .= '</tr></thead><tbody>';
     foreach ($rows as $row) {
         $html .= '<tr>';
         foreach ($headers as $index => $_) {
             $cell = $row[$index] ?? '';
-            $html .= '<td>' . bms_v087_inline_markdown(trim($cell)) . '</td>';
+            $html .= '<td>' . bms_v087_inline(trim($cell)) . '</td>';
         }
         $html .= '</tr>';
     }

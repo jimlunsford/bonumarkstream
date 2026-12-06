@@ -3,11 +3,12 @@
  * Documents for the Editor Recovery tests (Work 59E, M17).
  *
  * edr_corpus() gives named post bodies that cover every kind of damage
- * v0.8.7's editor did on a save, and links v0.8.7 pointed at #. edr_generate()
- * gives seeded documents built from the same pieces in random order and
- * nesting, for the differential test. edr_media_code() is PHP code for
- * bts_run() that gives an install the media files and records these
- * documents refer to, the same in every install.
+ * v0.8.7's editor did on a save, and links v0.8.7 pointed at #.
+ * edr_corpus_v085() gives those the editor of v0.5.0 to v0.8.5 rewrote
+ * otherwise. edr_generate() gives seeded documents built from the same
+ * pieces in random order and nesting, for the differential test.
+ * edr_media_code() is PHP code for bts_run() that gives an install the media
+ * files and records these documents refer to, the same in every install.
  *
  * $base is the address of the site the documents are written for, such as
  * http://127.0.0.1:8123; documents refer to its media by full address too.
@@ -105,6 +106,38 @@ function edr_corpus(string $base): array
         'site-image' => '![Site](' . $base . '/media/2025/01/photo.jpg)',
         'unclosed-fence' => "Before\n\n```js\nlet a = 1;\n\nlet b = 2;",
         'tight-blocks' => "A paragraph\n- then a list\n# then a heading\nthen text",
+    ];
+    $corpus = [];
+    foreach ($documents as $name => $body) {
+        $corpus[$name] = "\n" . $body . "\n";
+    }
+    return $corpus;
+}
+
+/**
+ * Documents the renderer of v0.5.0 to v0.8.5 writes differently from
+ * v0.8.7's, framed as edr_corpus() frames them: name => post body. Its
+ * placeholder keys could be written as text, a web address ran on into the
+ * inline code or image right after it, a placeholder was put back inside a
+ * link's address or title or an image's alternative text, and the control
+ * character v0.8.7 removes was kept. In the last, the two escape the quotes
+ * in inline code differently, and the browser reads them the same.
+ */
+function edr_corpus_v085(string $base): array
+{
+    $documents = [
+        'key-text' => 'Use `x` and then %%CODE0%% and %%IMAGE1%% again.',
+        'url-code' => 'See https://example.com/path`code` here.',
+        'url-image' => 'See https://example.com/![Alt](/media/2025/01/photo.jpg) here.',
+        'link-code-address' => '[label](https://example.com/`x`)',
+        'link-code-title' => '[label](https://example.com/ "`t`")',
+        'image-code-alt' => '![`x`](/media/2025/01/photo.jpg)',
+        'raw-image-code' => '<img src="/media/2025/01/photo.jpg" alt="`x`">',
+        'image-in-link-address' => '[x](https://example.com/![i](' . $base . '/media/2025/01/photo.jpg))',
+        'control-character' => "A \u{1A} control character.",
+        // A block either renderer rewrites the same way beside one only the earlier one does.
+        'nested-and-url-code' => "- One\n  - One A\n\nSee https://example.com/path`code` here.",
+        'code-quotes' => 'Use `a = "b"` and `it\'s`.',
     ];
     $corpus = [];
     foreach ($documents as $name => $body) {

@@ -196,19 +196,26 @@ jobs:
           git archive "$base_commit" | tar -xf - -C "$base_root"
           echo "BMS_GENERATED_TEXT_TEST_BASE=$base_root" >> "$GITHUB_ENV"
 
-      - name: Prepare v0.8.7 for the Editor Recovery differential test
+      - name: Prepare the builds for the Editor Recovery differential test
         shell: bash
         run: |
           set -euo pipefail
-          # v0.8.7 (2e25085), whose editor Editor Recovery's PHP port follows.
-          # The differential test runs that editor in Chrome against the port.
-          v087_commit=2e25085412ccd0e58c1f90eb0117fccd57a56cc9
-          v087_root="$RUNNER_TEMP/bonumark-stream-v087"
-          rm -rf "$v087_root"
-          mkdir -p "$v087_root"
-          git fetch --no-tags --depth=1 origin "$v087_commit"
-          git archive "$v087_commit" | tar -xf - -C "$v087_root"
-          echo "BMS_EDITOR_RECOVERY_V087_SOURCE=$v087_root" >> "$GITHUB_ENV"
+          # The builds whose editor Editor Recovery's PHP port follows:
+          # v0.8.7 (2e25085), and v0.8.5 (52607fd), v0.5.42 (800ee4d) and
+          # v0.5.0 (237c12a), which hold every editor script of v0.5.0 to
+          # v0.8.5. The differential test runs each build's editor in Chrome
+          # against the port.
+          builds_root="$RUNNER_TEMP/bonumark-stream-builds"
+          rm -rf "$builds_root"
+          for build in v0.8.7:2e25085412ccd0e58c1f90eb0117fccd57a56cc9 v0.8.5:52607fd8d332af544250b936744bd09c4cd23f07 \
+            v0.5.42:800ee4d99a7738d5db49c29f702378af8ff2613a v0.5.0:237c12a2073513b0d3dd3e4970c7ba38fdf9694a; do
+            version="${build%%:*}"
+            commit="${build#*:}"
+            mkdir -p "$builds_root/$version"
+            git fetch --no-tags --depth=1 origin "$commit"
+            git archive "$commit" | tar -xf - -C "$builds_root/$version"
+          done
+          echo "BMS_EDITOR_RECOVERY_BUILDS=$builds_root" >> "$GITHUB_ENV"
 
       - name: Lint PHP
         shell: bash

@@ -22,13 +22,15 @@
  * the later text is lined up with the earlier one's blocks. A run of lines
  * of the later text is the same block when it is equal to an earlier block,
  * and v0.8.7's rewrite of it when it is byte for byte what the conversion
- * makes of that block. A block of the current Markdown is followed back
- * through the revisions this way. It is found when every step back was one
- * of those two and at least one was a rewrite: its original is the block as
- * it stood before the oldest rewrite. It is unsure when the owner also
- * edited it (in the save that rewrote it, or after), when it lines up with
- * more than one earlier block, or when it was moved. Restore is offered only
- * for a found block.
+ * makes of that block. Every build from v0.5.0 on rewrote a post on a save
+ * the same way, from a renderer that changed once, in v0.8.6; the port runs
+ * both renderers, and a rewrite by either counts. A block of the current
+ * Markdown is followed back through the revisions this way. It is found
+ * when every step back was one of those two and at least one was a
+ * rewrite: its original is the block as it stood before the oldest rewrite.
+ * It is unsure when the owner also edited it (in the save that rewrote it,
+ * or after), when it lines up with more than one earlier block, or when it
+ * was moved. Restore is offered only for a found block.
  *
  * A post is read through its newest BMS_EDITOR_RECOVERY_MAX_REVISIONS
  * revisions and at most BMS_EDITOR_RECOVERY_POST_BYTES of their text. A post
@@ -628,10 +630,11 @@ function bms_editor_recovery_analyze(array $row): array
             continue;
         }
         $result['bytes'] += strlen($olderBody);
-        $outputs = bms_v087_editor_outputs($olderBody);
+        // What the editor of v0.8.6 and v0.8.7, or of v0.5.0 to v0.8.5, saved for it.
+        $outputs = bms_v087_editor_outputs($olderBody, 3, BMS_V087_RENDERERS);
         unset($olderBody);
         if ($outputs === null) {
-            // The port cannot say what v0.8.7 made of this revision: stop here.
+            // The port cannot say what the editor made of this revision: stop here.
             $result['unreadable'] = true;
             break;
         }

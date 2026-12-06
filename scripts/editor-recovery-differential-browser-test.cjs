@@ -1,6 +1,8 @@
-// Runs v0.8.7's own editor in Chrome (Work 59E, M17). Started by
+// Runs a build's own editor in Chrome (Work 59E, M17). Started by
 // scripts/editor-recovery-differential-test.php against a disposable install
-// of v0.8.7 (2e25085), whose default editor mode is Markdown.
+// of v0.8.7 (2e25085), v0.8.5 (52607fd), v0.5.42 (800ee4d) or v0.5.0
+// (237c12a), whose default editor mode is Markdown. Their editor pages work
+// alike for everything this script does.
 //
 //   node editor-recovery-differential-browser-test.cjs <base URL> <arguments file> <report directory>
 //
@@ -19,7 +21,7 @@
 // the four pages open at a time has a browser context of its own.
 //
 // For each post in saves, the post is opened, the pane is chosen, and the
-// post's main Update button is clicked, so v0.8.7 itself stores what its
+// post's main Update button is clicked, so the build itself stores what its
 // editor sent.
 //
 // Writes results.json: converts (file name => list of the texts read),
