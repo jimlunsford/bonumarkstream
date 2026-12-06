@@ -78,7 +78,7 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
 
     // Upgrade packages nobody installed, and the folders of checks and
     // installs that stopped partway, unless an upgrade waits for recovery.
-    if (!function_exists('bms_upgrade_recovery_state') || bms_upgrade_recovery_state() === []) {
+    if (bms_upgrade_recovery_state() === []) {
         $upgrades = bms_root_path('tmp/upgrades');
         $candidates = array_merge(
             bms_temporary_files_entries($upgrades . '/pending', '/^[a-f0-9]{32}\.zip$/'),

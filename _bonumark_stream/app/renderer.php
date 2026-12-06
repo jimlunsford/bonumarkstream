@@ -43,8 +43,8 @@ function bms_render_stream_index_from_database(bool $includeComposer = false, in
  */
 function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool $includeComposer, int $pageNumber, int $totalPages, string $context): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-    $taglineRaw = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
+    $taglineRaw = (string)bms_setting_or_config('site_tagline');
     $isArchive = $context === 'archive';
     $pinnedPosts = (!$isArchive && $pageNumber === 1) ? bms_filter_main_stream_posts(bms_list_pinned_stream_posts()) : [];
     $pinnedSlugs = [];
@@ -101,7 +101,7 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
-        'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
+        'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),
         'body_class' => bms_public_theme_class($bodyContext),
         'header_html' => bms_render_public_header($isArchive ? 'stream' : 'home', $totalPosts, $navCurrentPath),
@@ -173,38 +173,34 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     if (bms_static_site_export_rendering()) {
         return null;
     }
-    $canEdit = function_exists('bms_current_user_can') && bms_current_user_can('edit_content');
-    $canPublish = function_exists('bms_current_user_can') && bms_current_user_can('publish_content');
-    if (!function_exists('bms_is_logged_in') || !bms_is_logged_in() || !$canEdit) {
+    $canEdit = bms_current_user_can('edit_content');
+    $canPublish = bms_current_user_can('publish_content');
+    if (!bms_is_logged_in() || !$canEdit) {
         return null;
     }
 
     $flashes = [];
-    if (function_exists('bms_get_flash')) {
-        foreach (bms_get_flash() as $flash) {
-            $type = preg_replace('/[^a-z0-9_-]+/i', '', (string)($flash['type'] ?? 'info')) ?: 'info';
-            $message = trim((string)($flash['message'] ?? ''));
-            if ($message !== '') {
-                $flashes[] = [
-                    'type' => $type,
-                    'message' => $message,
-                    'class' => $type === 'success' ? 'is-success' : ($type === 'error' ? 'is-error' : 'is-warning'),
-                ];
-            }
+    foreach (bms_get_flash() as $flash) {
+        $type = preg_replace('/[^a-z0-9_-]+/i', '', (string)($flash['type'] ?? 'info')) ?: 'info';
+        $message = trim((string)($flash['message'] ?? ''));
+        if ($message !== '') {
+            $flashes[] = [
+                'type' => $type,
+                'message' => $message,
+                'class' => $type === 'success' ? 'is-success' : ($type === 'error' ? 'is-error' : 'is-warning'),
+            ];
         }
     }
 
     $prefillBody = '';
-    if (function_exists('bms_share_target_take_pending_payload') && function_exists('bms_share_target_body_from_payload')) {
-        $sharedPayload = bms_share_target_take_pending_payload();
-        if (!empty($sharedPayload) && !bms_share_target_payload_is_empty($sharedPayload)) {
-            $prefillBody = bms_share_target_body_from_payload($sharedPayload);
-            $flashes[] = [
-                'type' => 'success',
-                'message' => 'Shared content is ready. Edit it, then hit Post.',
-                'class' => 'is-success',
-            ];
-        }
+    $sharedPayload = bms_share_target_take_pending_payload();
+    if (!empty($sharedPayload) && !bms_share_target_payload_is_empty($sharedPayload)) {
+        $prefillBody = bms_share_target_body_from_payload($sharedPayload);
+        $flashes[] = [
+            'type' => 'success',
+            'message' => 'Shared content is ready. Edit it, then hit Post.',
+            'class' => 'is-success',
+        ];
     }
 
     $returnSource = $returnToOverride !== null ? $returnToOverride : (string)($_SERVER['REQUEST_URI'] ?? bms_url_path());
@@ -214,16 +210,16 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
 
     $view = [
         'action_url' => bms_admin_url('quick-post.php'),
-        'csrf' => function_exists('bms_csrf_token') ? bms_csrf_token() : '',
+        'csrf' => bms_csrf_token(),
         'return_to' => bms_stream_safe_return_url($returnSource),
-        'accept' => function_exists('bms_allowed_media_accept_attribute') ? bms_allowed_media_accept_attribute() : 'image/*,audio/*,video/*,.pdf,.doc,.docx,.txt',
+        'accept' => bms_allowed_media_accept_attribute(),
         'textarea_id' => 'stream_body',
         'file_id' => 'stream_media',
         'help_id' => 'stream-compose-help',
         'preview_id' => 'stream-compose-preview',
         'link_preview_id' => 'stream-link-preview',
         'link_preview_endpoint' => bms_admin_url('link-preview.php'),
-        'location_picker_html' => function_exists('bms_place_picker_markup') ? bms_place_picker_markup(['location_place_id' => $recovery['location_place_id'] ?? '', 'location_display_mode' => $recovery['location_display_mode'] ?? 'exact'], 'front') : '',
+        'location_picker_html' => bms_place_picker_markup(['location_place_id' => $recovery['location_place_id'] ?? '', 'location_display_mode' => $recovery['location_display_mode'] ?? 'exact'], 'front'),
         'scheduled_runner_url' => bms_admin_url('scheduled-runner.php'),
         'placeholder' => 'What is happening?',
         'body_value' => $recovery['stream_body'] ?? $prefillBody,
@@ -239,7 +235,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'attach_label' => 'Attach media',
         'max_files' => 4,
         'help_text' => 'Attach up to four photos, or one audio, video, or document file. Use Advanced only when you need manual URL or search controls.',
-        'timezone_label' => function_exists('bms_site_timezone_name') ? bms_site_timezone_name() : 'UTC',
+        'timezone_label' => bms_site_timezone_name(),
         'flashes' => $flashes,
     ];
 
@@ -269,7 +265,7 @@ function bms_render_stream_composer(?string $returnToOverride = null, array $ove
 
 function bms_render_public_flash_notices(): string
 {
-    if (bms_static_site_export_rendering() || !function_exists('bms_is_logged_in') || !bms_is_logged_in() || !function_exists('bms_get_flash')) {
+    if (bms_static_site_export_rendering() || !bms_is_logged_in()) {
         return '';
     }
 
@@ -312,7 +308,7 @@ function bms_render_stream_cards(array $pages, bool $pinned = false): string
         $items .= bms_render_stream_card($page, false, (int)$index, $pinned);
     }
 
-    if ($items !== '' && function_exists('bms_markdown_prioritize_first_image')) {
+    if ($items !== '') {
         $items = bms_markdown_prioritize_first_image($items);
     }
 
@@ -328,7 +324,7 @@ function bms_stream_public_datetime(array $page): array
         return ['value' => $scheduledAt, 'timezone' => 'utc'];
     }
     if ($status === 'published' && $publishedAt !== '') {
-        $isUtc = function_exists('bms_stream_published_at_is_utc') && bms_stream_published_at_is_utc($page);
+        $isUtc = bms_stream_published_at_is_utc($page);
         return ['value' => $publishedAt, 'timezone' => $isUtc ? 'utc' : 'local'];
     }
     $createdAt = trim((string)($page['stream_created_at'] ?? $page['front_matter']['stream_created_at'] ?? $page['date'] ?? ''));
@@ -349,9 +345,9 @@ function bms_stream_public_datetime_timestamp(array $page): ?int
         return null;
     }
     try {
-        $timezone = (string)($date['timezone'] ?? '') === 'utc' && function_exists('bms_utc_timezone')
+        $timezone = (string)($date['timezone'] ?? '') === 'utc'
             ? bms_utc_timezone()
-            : (function_exists('bms_site_timezone') ? bms_site_timezone() : null);
+            : bms_site_timezone();
         $dt = $timezone instanceof DateTimeZone ? new DateTimeImmutable($raw, $timezone) : new DateTimeImmutable($raw);
         return $dt->getTimestamp();
     } catch (Throwable $e) {
@@ -398,18 +394,14 @@ function bms_stream_media_url_from_value(string $media): string
     }
 
     $media = html_entity_decode(str_replace('\\', '/', $media), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-    if (function_exists('bms_media_resolve_existing_public_relative_from_url')) {
-        $resolved = bms_media_resolve_existing_public_relative_from_url($media);
-        if ($resolved !== '') {
-            return bms_url_path($resolved);
-        }
+    $resolved = bms_media_resolve_existing_public_relative_from_url($media);
+    if ($resolved !== '') {
+        return bms_url_path($resolved);
     }
 
-    if (function_exists('bms_media_public_relative_from_url')) {
-        $relative = bms_media_public_relative_from_url($media);
-        if ($relative !== '' && is_file(bms_public_path($relative))) {
-            return bms_url_path($relative);
-        }
+    $relative = bms_media_public_relative_from_url($media);
+    if ($relative !== '' && is_file(bms_public_path($relative))) {
+        return bms_url_path($relative);
     }
 
     if (preg_match('#^https?://#i', $media) === 1) {
@@ -436,9 +428,7 @@ function bms_stream_media_gallery_paths(array $page): array
 {
     $featured = trim((string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''));
     $raw = $page['media_gallery'] ?? $page['front_matter']['media_gallery'] ?? [];
-    $paths = function_exists('bms_normalize_media_gallery')
-        ? bms_normalize_media_gallery($raw, $featured)
-        : array_values(array_filter([$featured]));
+    $paths = bms_normalize_media_gallery($raw, $featured);
 
     $images = [];
     foreach ($paths as $path) {
@@ -494,12 +484,10 @@ function bms_stream_media_label_from_url(string $mediaUrl): string
 function bms_stream_media_item_alt(array $page, string $path, int $position = 1, int $count = 1): string
 {
     $alt = '';
-    if (function_exists('bms_media_find_by_public_path')) {
-        $media = bms_media_find_by_public_path($path);
-        $candidate = trim((string)($media['alt_text'] ?? ''));
-        if ($candidate !== '' && !in_array(strtolower($candidate), ['uploaded image', 'uploaded media'], true)) {
-            $alt = $candidate;
-        }
+    $media = bms_media_find_by_public_path($path);
+    $candidate = trim((string)($media['alt_text'] ?? ''));
+    if ($candidate !== '' && !in_array(strtolower($candidate), ['uploaded image', 'uploaded media'], true)) {
+        $alt = $candidate;
     }
     // Missing metadata is not an image description. Empty alt remains empty.
     return $alt;
@@ -524,14 +512,14 @@ function bms_stream_media_view_data(array $page, array $options = []): ?array
             $url = (string)$galleryItem['url'];
             $path = (string)$galleryItem['path'];
             $alt = bms_stream_media_item_alt($page, $path, $position, $count);
-            $imageAttributes = function_exists('bms_media_image_attributes') ? bms_media_image_attributes($url, $alt, [
+            $imageAttributes = bms_media_image_attributes($url, $alt, [
                 'loading' => 'lazy',
                 'decoding' => 'async',
                 'fetchpriority' => '',
                 'sizes' => bms_stream_gallery_image_sizes($count, $position),
                 'widths' => [320, 480, 640, 768, 960, 1200],
                 'class' => 'stream-media-gallery-image',
-            ]) : '';
+            ]);
             $items[] = [
                 'position' => $position,
                 'url' => $url,
@@ -578,7 +566,7 @@ function bms_stream_media_view_data(array $page, array $options = []): ?array
 
     $alt = bms_stream_media_item_alt($page, (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''), 1, 1);
     $imageAttributes = '';
-    if ($type === 'image' && function_exists('bms_media_image_attributes')) {
+    if ($type === 'image') {
         $imageAttributes = bms_media_image_attributes($mediaUrl, $alt, [
             'loading' => (string)($options['loading'] ?? 'lazy'),
             'decoding' => 'async',
@@ -614,9 +602,6 @@ function bms_render_stream_media_attachment(array $page, array $options = []): s
 
 function bms_stream_link_preview_view_data(array $page): ?array
 {
-    if (!function_exists('bms_link_preview_from_page')) {
-        return null;
-    }
     $payload = bms_link_preview_from_page($page);
     if (($payload['url'] ?? '') === '') {
         return null;
@@ -653,50 +638,17 @@ function bms_stream_edit_url(array $page): string
     return bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($filename));
 }
 
-function bms_stream_author_initials(): string
-{
-    $author = trim((string)bms_setting_or_config('author_name', 'Admin'));
-    if ($author === '') {
-        return 'B';
-    }
-    $parts = preg_split('/\s+/', $author) ?: [];
-    $initials = '';
-    foreach ($parts as $part) {
-        $part = trim($part);
-        if ($part !== '') {
-            $initials .= strtoupper(substr($part, 0, 1));
-        }
-        if (strlen($initials) >= 2) {
-            break;
-        }
-    }
-    return $initials !== '' ? $initials : 'B';
-}
-
-function bms_stream_absolute_url_for_post(array $page): string
-{
-    $relative = bms_stream_url_for_post($page);
-    $basePath = bms_base_path();
-    if ($basePath !== '' && str_starts_with($relative, $basePath . '/')) {
-        $relative = substr($relative, strlen($basePath) + 1);
-    } else {
-        $relative = ltrim($relative, '/');
-    }
-    return bms_site_url($relative);
-}
-
-
 function bms_stream_card_view_data(array $page, bool $single = false, int $index = 0, bool $pinned = false): array
 {
     $title = trim((string)($page['title'] ?? ''));
     $dateRaw = bms_stream_public_datetime_value($page);
     $dateLabel = bms_stream_display_date($page);
     $dateIso = bms_stream_public_datetime_iso($page);
-    $authorUser = function_exists('bms_author_for_stream_page') ? bms_author_for_stream_page($page) : [];
-    $authorName = (string)($authorUser['display_name'] ?? bms_setting_or_config('author_name', 'Admin'));
-    $avatarMarkup = function_exists('bms_user_avatar_markup') ? bms_user_avatar_markup($authorUser, '', 96, 96, false) : '<span class="stream-author-avatar stream-author-initials">' . htmlspecialchars(bms_stream_author_initials(), ENT_QUOTES, 'UTF-8') . '</span>';
-    $authorProfileUrl = ((int)($authorUser['id'] ?? 0) > 0 && (string)($authorUser['profile_visibility'] ?? 'public') === 'public' && function_exists('bms_public_profile_url_for_user')) ? bms_public_profile_url_for_user($authorUser) : '';
-    $previewMode = function_exists('bms_public_preview_mode') && bms_public_preview_mode();
+    $authorUser = bms_author_for_stream_page($page);
+    $authorName = (string)($authorUser['display_name'] ?? bms_setting_or_config('author_name'));
+    $avatarMarkup = bms_user_avatar_markup($authorUser, '', 96, 96, false);
+    $authorProfileUrl = ((int)($authorUser['id'] ?? 0) > 0 && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') ? bms_public_profile_url_for_user($authorUser) : '';
+    $previewMode = bms_public_preview_mode();
     $pageUrl = $previewMode ? '#preview' : bms_stream_url_for_post($page);
     $body = trim((string)($page['body'] ?? ''));
     $bodyHtml = $body !== '' ? bms_markdown_to_html($body) : '';
@@ -706,14 +658,14 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     ];
     $mediaHtml = bms_render_stream_media_attachment($page, $mediaOptions);
     $linkPreviewHtml = bms_render_stream_link_preview($page);
-    $locationHtml = function_exists('bms_render_stream_location') ? bms_render_stream_location($page) : '';
+    $locationHtml = bms_render_stream_location($page);
     $slug = (string)($page['slug'] ?? '');
     $publicCounts = $previewMode ? ['likes' => 0, 'comments' => 0] : ($page['_public_interaction_counts'] ?? bms_public_interaction_counts_for_slug($slug));
     $likeCount = $publicCounts['likes'];
-    $liked = !bms_static_site_export_rendering() && !$previewMode && function_exists('bms_stream_visitor_liked_slug') ? bms_stream_visitor_liked_slug($slug) : false;
-    $likeLabel = function_exists('bms_stream_like_label') ? bms_stream_like_label($likeCount) : ((string)$likeCount . ' likes');
+    $liked = !bms_static_site_export_rendering() && !$previewMode ? bms_stream_visitor_liked_slug($slug) : false;
+    $likeLabel = bms_stream_like_label($likeCount);
     $commentCount = $publicCounts['comments'];
-    $commentLabel = function_exists('bms_comment_label') ? bms_comment_label($commentCount) : ((string)$commentCount . ' Comments');
+    $commentLabel = bms_comment_label($commentCount);
     $editUrl = '';
     $quickEdit = [];
     $trashAction = [];
@@ -721,17 +673,17 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     $pinActionUrl = '';
     $pinCsrf = '';
     $pinReturnTo = '';
-    if (!bms_static_site_export_rendering() && function_exists('bms_is_logged_in') && bms_is_logged_in()) {
+    if (!bms_static_site_export_rendering() && bms_is_logged_in()) {
         $subject = $page;
         $filename = basename((string)($page['filename'] ?? ''));
-        if ($filename !== '' && function_exists('bms_content_subject_for_file')) {
+        if ($filename !== '') {
             $section = ((string)($page['section'] ?? 'published')) === 'drafts' ? 'drafts' : 'published';
             $subject = bms_content_subject_for_file($section, $filename, $page);
         }
-        if (function_exists('bms_current_user_can') && bms_current_user_can('edit_content', $subject)) {
+        if (bms_current_user_can('edit_content', $subject)) {
             $editUrl = bms_stream_edit_url($page);
             if (!$previewMode && (string)($page['section'] ?? 'published') === 'published' && bms_is_stream_post($page)) {
-                $csrfToken = function_exists('bms_csrf_token') ? bms_csrf_token() : '';
+                $csrfToken = bms_csrf_token();
                 $contentHash = hash('sha256', (string)($page['raw'] ?? ''));
                 $quickEdit = [
                     'enabled' => true,
@@ -755,10 +707,10 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
                 ];
             }
         }
-        if (!$previewMode && function_exists('bms_current_user_can') && bms_current_user_can('publish_content', $subject) && bms_is_stream_post($page)) {
+        if (!$previewMode && bms_current_user_can('publish_content', $subject) && bms_is_stream_post($page)) {
             $pinAction = bms_is_pinned_stream_post($page) ? 'unpin' : 'pin';
             $pinActionUrl = bms_admin_url('pin.php');
-            $pinCsrf = function_exists('bms_csrf_token') ? bms_csrf_token() : '';
+            $pinCsrf = bms_csrf_token();
             $pinReturnTo = bms_stream_safe_return_url((string)($_SERVER['REQUEST_URI'] ?? bms_stream_home_url()));
         }
     }
@@ -815,9 +767,9 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
             'count' => $commentCount,
             'label' => $commentLabel,
             'url' => $single ? '#comments' : $pageUrl . '#comments',
-            'enabled' => !$previewMode && function_exists('bms_comment_count_for_slug') && function_exists('bms_comment_label'),
+            'enabled' => !$previewMode,
         ],
-        'back_url' => $single ? ($previewMode && $previewEditUrl !== '' ? $previewEditUrl : (function_exists('bms_stream_home_url') ? bms_stream_home_url() : bms_url_path())) : '',
+        'back_url' => $single ? ($previewMode && $previewEditUrl !== '' ? $previewEditUrl : bms_stream_home_url()) : '',
         'back_label' => $previewMode ? 'Back to editor' : 'Back to stream',
         'edit_url' => $previewMode ? '' : $editUrl,
         'quick_edit' => $previewMode ? [] : $quickEdit,
@@ -833,7 +785,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
 function bms_render_stream_card(array $page, bool $single = false, int $index = 0, bool $pinned = false): string
 {
     $html = bms_render_public_theme_template('card', bms_stream_card_view_data($page, $single, $index, $pinned));
-    if ($single && $html !== '' && function_exists('bms_markdown_prioritize_first_image')) {
+    if ($single && $html !== '') {
         $html = bms_markdown_prioritize_first_image($html);
     }
     return $html;
@@ -908,7 +860,7 @@ function bms_stream_robots_directive(array $page): string
         return preg_replace('/[^a-z,\s-]+/', '', $explicit) ?? $explicit;
     }
 
-    $policy = function_exists('bms_stream_index_policy') ? bms_stream_index_policy() : 'smart';
+    $policy = bms_stream_index_policy();
     if ($policy === 'all') {
         return '';
     }
@@ -952,7 +904,7 @@ function bms_render_stream_single(array $page): string
         header('Vary: Cookie', false);
     }
 
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
     $titleRaw = bms_stream_seo_title($page);
     $titlePlain = bms_stream_seo_title_is_plain($page);
     $descriptionRaw = bms_stream_seo_description($page);
@@ -964,10 +916,9 @@ function bms_render_stream_single(array $page): string
     if ($publishedRaw !== '') {
         $publishedMeta = '<meta property="article:published_time" content="' . htmlspecialchars($publishedIso, ENT_QUOTES, 'UTF-8') . '">';
     }
-    $authorUser = function_exists('bms_author_for_stream_page') ? bms_author_for_stream_page($page) : [];
+    $authorUser = bms_author_for_stream_page($page);
     if ((int)($authorUser['id'] ?? 0) > 0
-        && (string)($authorUser['profile_visibility'] ?? 'public') === 'public'
-        && function_exists('bms_public_profile_url_for_user')) {
+        && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') {
         $authorProfileUrl = bms_public_profile_url_for_user($authorUser);
         // profiles.php, loaded above, turns the folder-relative Profile path
         // into the site URL.
@@ -982,14 +933,14 @@ function bms_render_stream_single(array $page): string
     $robotsDirective = bms_stream_robots_directive($page);
     $robotsMeta = $robotsDirective !== '' ? '<meta name="robots" content="' . htmlspecialchars($robotsDirective, ENT_QUOTES, 'UTF-8') . '">' : '';
 
-    $previewMode = function_exists('bms_public_preview_mode') && bms_public_preview_mode();
+    $previewMode = bms_public_preview_mode();
     // The message of an action taken on this page, such as Pin, shows here.
     $notices = $previewMode ? '' : bms_render_public_flash_notices();
 
     $view = [
         'site_name' => $siteNameRaw,
         'title' => $titleRaw,
-        'seo_title_primary' => function_exists('bms_seo_strip_site_title') ? bms_seo_strip_site_title($titleRaw, $siteNameRaw, $titlePlain) : $titleRaw,
+        'seo_title_primary' => bms_seo_strip_site_title($titleRaw, $siteNameRaw, $titlePlain),
         'seo_title_plain' => $titlePlain,
         'description' => $descriptionRaw,
         'canonical' => $canonical,
@@ -999,7 +950,7 @@ function bms_render_stream_single(array $page): string
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
-        'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
+        'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),
         // A preview keeps the live page's classes; bms_public_theme_class()
         // adds the preview classes to them.
@@ -1010,7 +961,7 @@ function bms_render_stream_single(array $page): string
         'notices_html' => $notices,
         'card_html' => bms_render_stream_card($page, true),
         'remote_reactions' => $remoteReactions,
-        'comments_html' => function_exists('bms_render_comments_mount') ? bms_render_comments_mount($page) : '',
+        'comments_html' => bms_render_comments_mount($page),
         'page' => $page,
     ];
 
@@ -1037,7 +988,7 @@ function bms_render_public_content_page(array $page): string
  */
 function bms_render_stream_search(string $query = '', int $pageNumber = 1): string
 {
-    $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteNameRaw = (string)bms_setting_or_config('site_name');
     $query = trim($query);
     $results = ['total' => 0, 'page' => 1, 'total_pages' => 1, 'pages' => []];
     if ($query !== '') {
@@ -1067,7 +1018,7 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1): stri
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
-        'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
+        'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),
         'body_class' => bms_public_theme_class('search-page'),
         'header_html' => bms_render_public_header('search', null, 'search.php'),
@@ -1147,8 +1098,8 @@ function bms_render_rss_feed_from_database(string $feedType = 'stream'): string
 /** The feed document for $items, already sorted and limited. */
 function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): string
 {
-    $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
-    $tagline = (string)bms_setting_or_config('site_tagline', 'A self-hosted microblog stream for owning short-form publishing.');
+    $siteName = (string)bms_setting_or_config('site_name');
+    $tagline = (string)bms_setting_or_config('site_tagline');
     $feedTitle = $siteName . ' Stream';
     $feedDescription = bms_site_identity_plain_text($tagline) !== '' ? bms_site_identity_plain_text($tagline) : 'Short-form updates from ' . $siteName . '.';
     $feedLink = $feedType === 'root' ? bms_site_url() : bms_site_url('stream/');
@@ -1199,27 +1150,23 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
 function bms_unpublish_file(string $publishedFilename): array
 {
     $filename = basename($publishedFilename);
-    $page = function_exists('bms_find_database_content_by_markdown_path') ? bms_find_database_content_by_markdown_path('published', $filename) : null;
+    $page = bms_find_database_content_by_markdown_path('published', $filename);
     if (!$page) {
         throw new RuntimeException('Published stream post not found.');
     }
 
-    $authorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file('published', $filename) : null;
+    $authorId = bms_content_author_id_for_file('published', $filename);
     if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $authorId = (int)$page['author_id'];
     }
-    if (function_exists('bms_record_revision_from_page')) {
-        bms_record_revision_from_page($page, 'published', $filename, $authorId);
-    }
-    $draft = function_exists('bms_database_content_page_for_status') ? bms_database_content_page_for_status($page, 'draft', 'stream') : $page;
-    $draftFilename = function_exists('bms_database_content_filename_for_page') ? bms_database_content_filename_for_page($draft) : $filename;
-    if (function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status((string)($draft['slug'] ?? ''), 'draft', 'stream')) {
+    bms_record_revision_from_page($page, 'published', $filename, $authorId);
+    $draft = bms_database_content_page_for_status($page, 'draft', 'stream');
+    $draftFilename = bms_database_content_filename_for_page($draft);
+    if (bms_find_database_content_by_slug_status((string)($draft['slug'] ?? ''), 'draft', 'stream')) {
         throw new RuntimeException('A draft with this slug already exists. Delete or rename the draft first.');
     }
 
-    if (function_exists('bms_sync_stream_metadata')) {
-        bms_sync_stream_metadata($draft, 'drafts', $draftFilename, $authorId);
-    }
+    bms_sync_stream_metadata($draft, 'drafts', $draftFilename, $authorId);
 
     $result = $draft + ['filename' => $draftFilename];
     return $result;
@@ -1230,7 +1177,7 @@ function bms_delete_content_file(string $type, string $filename): array
     $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'scheduled' : 'drafts');
     $originalStatus = $section === 'published' ? 'published' : ($section === 'scheduled' ? 'scheduled' : 'draft');
     $filename = basename($filename);
-    $page = function_exists('bms_find_database_content_by_markdown_path') ? bms_find_database_content_by_markdown_path($section, $filename) : null;
+    $page = bms_find_database_content_by_markdown_path($section, $filename);
     if (!$page) {
         throw new RuntimeException('Content record not found.');
     }
@@ -1276,8 +1223,8 @@ function bms_publish_file(string $draftFilename): array
 {
     $filename = basename($draftFilename);
     $sourceSection = 'drafts';
-    $page = function_exists('bms_find_database_content_by_markdown_path') ? bms_find_database_content_by_markdown_path('drafts', $filename) : null;
-    if (!$page && function_exists('bms_find_database_content_by_markdown_path')) {
+    $page = bms_find_database_content_by_markdown_path('drafts', $filename);
+    if (!$page) {
         $page = bms_find_database_content_by_markdown_path('scheduled', $filename);
         if ($page) {
             $sourceSection = 'scheduled';
@@ -1287,20 +1234,18 @@ function bms_publish_file(string $draftFilename): array
         throw new RuntimeException('Draft or scheduled post not found.');
     }
 
-    $authorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file($sourceSection, $filename) : null;
+    $authorId = bms_content_author_id_for_file($sourceSection, $filename);
     if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $authorId = (int)$page['author_id'];
     }
-    $published = function_exists('bms_database_content_page_for_status') ? bms_database_content_page_for_status($page, 'published', 'stream') : $page;
-    $publishedFilename = function_exists('bms_database_content_filename_for_page') ? bms_database_content_filename_for_page($published) : basename((string)($published['slug'] ?? pathinfo($filename, PATHINFO_FILENAME)) . '.md');
-    $existingPublished = function_exists('bms_find_database_content_by_slug_status') ? bms_find_database_content_by_slug_status((string)($published['slug'] ?? ''), 'published', 'stream') : null;
+    $published = bms_database_content_page_for_status($page, 'published', 'stream');
+    $publishedFilename = bms_database_content_filename_for_page($published);
+    $existingPublished = bms_find_database_content_by_slug_status((string)($published['slug'] ?? ''), 'published', 'stream');
     if ($existingPublished) {
         throw new RuntimeException('A published stream post already uses this slug.');
     }
 
-    if (function_exists('bms_sync_stream_metadata')) {
-        bms_sync_stream_metadata($published, 'published', $publishedFilename, $authorId);
-    }
+    bms_sync_stream_metadata($published, 'published', $publishedFilename, $authorId);
 
     return $published + ['filename' => $publishedFilename];
 }

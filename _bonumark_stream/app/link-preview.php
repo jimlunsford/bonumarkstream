@@ -55,16 +55,6 @@ function bms_link_preview_public_host_ips(string $host): array
     return bms_network_public_host_ips($host);
 }
 
-function bms_link_preview_host_is_public(string $host): bool
-{
-    return bms_link_preview_public_host_ips($host) !== [];
-}
-
-function bms_link_preview_url_is_fetchable(string $url): bool
-{
-    return bms_link_preview_fetch_target($url) !== null;
-}
-
 /** @return array{scheme:string,host:string,port:int,ips:list<string>}|null */
 function bms_link_preview_fetch_target(string $url): ?array
 {
@@ -271,7 +261,7 @@ function bms_link_preview_strip_local_site_suffix(string $title, string $remoteS
         return '';
     }
 
-    $localSiteName = bms_link_preview_trim_text((string)bms_setting_or_config('site_name', 'Bonumark Stream'), 0);
+    $localSiteName = bms_link_preview_trim_text((string)bms_setting_or_config('site_name'), 0);
     $remoteSiteName = bms_link_preview_trim_text($remoteSiteName, 0);
 
     /*

@@ -29,16 +29,12 @@ try {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'Stream post was not identified.'], 400);
     }
 
-    $page = function_exists('bms_find_database_content_by_markdown_path')
-        ? bms_find_database_content_by_markdown_path('published', $file)
-        : null;
+    $page = bms_find_database_content_by_markdown_path('published', $file);
     if (!$page || (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') !== 'stream') {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'Stream post was not found.'], 404);
     }
 
-    $subject = function_exists('bms_content_subject_for_file')
-        ? bms_content_subject_for_file('published', $file, $page)
-        : $page;
+    $subject = bms_content_subject_for_file('published', $file, $page);
     if (!bms_current_user_can('edit_content', $subject)) {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'You do not have permission to edit this post.'], 403);
     }
@@ -67,15 +63,11 @@ try {
     }
 
     if ($body !== trim((string)($page['body'] ?? ''))) {
-        $authorId = function_exists('bms_content_author_id_for_file')
-            ? bms_content_author_id_for_file('published', $file)
-            : null;
+        $authorId = bms_content_author_id_for_file('published', $file);
         if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
             $authorId = (int)$page['author_id'];
         }
-        if (function_exists('bms_record_revision_from_page')) {
-            bms_record_revision_from_page($page, 'published', $file, $authorId);
-        }
+        bms_record_revision_from_page($page, 'published', $file, $authorId);
         $page = bms_update_stream_post_body($page, $body);
     }
 

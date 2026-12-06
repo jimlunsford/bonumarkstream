@@ -31,7 +31,15 @@ function bms_installed_lock_path(): string
     return dirname(__DIR__) . '/installed.lock';
 }
 
-function bms_default_config(): array
+/**
+ * The default of each setting that config.php can also hold: the one list of
+ * them. A site keeps its settings in the database. A new site stores these
+ * there: install.php and bms_db_insert_initial_data(), which tests use, store
+ * bms_initial_settings(), which starts from this list. While the database has
+ * no row for one of them, bms_setting_or_config() uses the site's config.php,
+ * then this list.
+ */
+function bms_default_settings(): array
 {
     return [
         'site_name' => 'Bonumark Stream',
@@ -62,22 +70,19 @@ function bms_default_config(): array
         'analytics_enabled' => '0',
         'analytics_retention_days' => '90',
         'analytics_last_cleanup_date' => '',
-        'version' => '0.8.7',
         'author_name' => 'Admin',
         'base_path' => '',
         'base_url' => '',
         'public_path' => '',
-        'stream_composer_enabled' => '1',
         'stream_posts_per_page' => '20',
         'stream_show_dates' => '1',
-        'stream_show_edit_links' => '0',
         'stream_index_policy' => 'smart',
         'sitemap_enabled' => '1',
         'sitemap_include_stream_posts' => '1',
         'sitemap_include_pages' => '1',
         'sitemap_include_profiles' => '0',
         'content_storage_mode' => 'database',
-                'comments_enabled' => '1',
+        'comments_enabled' => '1',
         'comment_registration_enabled' => '0',
         'comments_default_status' => 'approved',
         'registration_mode' => 'disabled',
@@ -96,8 +101,19 @@ function bms_default_config(): array
         'mail_smtp_encryption' => 'tls',
         'mail_smtp_username' => '',
         'mail_smtp_password' => '',
-        'mail_sendmail_path' => '/usr/sbin/sendmail',
         'timezone' => 'UTC',
+    ];
+}
+
+/**
+ * The defaults of config.php: the settings above, and the keys only
+ * config.php holds, which config.sample.php documents.
+ */
+function bms_default_config(): array
+{
+    return bms_default_settings() + [
+        'version' => '0.8.7',
+        'mail_sendmail_path' => '/usr/sbin/sendmail',
         'security_salt' => '',
         // Reverse proxies whose X-Forwarded-For is used; see config.sample.php.
         'trusted_proxies' => [],
@@ -164,7 +180,7 @@ function bms_setting_or_config(string $key, mixed $default = ''): mixed
 
 function bms_site_timezone_name(): string
 {
-    $timezone = trim((string)bms_setting_or_config('timezone', date_default_timezone_get() ?: 'UTC'));
+    $timezone = trim((string)bms_setting_or_config('timezone'));
     if ($timezone === '') {
         $timezone = 'UTC';
     }
@@ -305,12 +321,6 @@ function bms_format_stored_datetime(string $value, ?DateTimeZone $storedIn = nul
 function bms_format_scheduled_datetime(string $utc): string
 {
     return bms_format_stored_datetime($utc);
-}
-
-function bms_scheduled_status_label(array $page): string
-{
-    $scheduledAt = (string)($page['scheduled_at'] ?? ($page['front_matter']['scheduled_at'] ?? ''));
-    return $scheduledAt !== '' ? bms_format_scheduled_datetime($scheduledAt) : '';
 }
 
 
@@ -514,7 +524,7 @@ function bms_root_path(string $path = ''): string
 
 function bms_public_path(string $path = ''): string
 {
-    $configured = trim((string)bms_setting_or_config('public_path', ''));
+    $configured = trim((string)bms_setting_or_config('public_path'));
     $publicRoot = $configured !== '' ? rtrim($configured, '/\\') : dirname(dirname(__DIR__));
     return $publicRoot . ($path ? '/' . ltrim($path, '/') : '');
 }
@@ -549,6 +559,13 @@ function bms_content_path(string $path = ''): string
  * Installer provisioning and System Check diagnostics intentionally share
  * this definition so hosting requirements cannot silently drift apart.
  *
+ * Earlier versions also created _bonumark_stream/content/versions/, which
+ * no published release since v0.3.2 writes to, and tmp/static-site-exports/,
+ * which exports no longer use. Neither is created now. A Markdown or Full
+ * export still carries any files left in content/versions/, and the cleanup
+ * of stale temporary files still clears old exports from
+ * tmp/static-site-exports/.
+ *
  * @return array<string,array{label:string,relative_path:string,path:string,purpose:string}>
  */
 function bms_runtime_directory_definitions(): array
@@ -572,12 +589,6 @@ function bms_runtime_directory_definitions(): array
             'path' => bms_root_path('tmp/exports'),
             'purpose' => 'Temporary package export files.',
         ],
-        'static_site_exports' => [
-            'label' => 'Static site export temp writable',
-            'relative_path' => '_bonumark_stream/tmp/static-site-exports',
-            'path' => bms_root_path('tmp/static-site-exports'),
-            'purpose' => 'Optional static-site export staging.',
-        ],
         'upgrade_temp' => [
             'label' => 'Upgrade temp writable',
             'relative_path' => '_bonumark_stream/tmp/upgrades',
@@ -589,12 +600,6 @@ function bms_runtime_directory_definitions(): array
             'relative_path' => '_bonumark_stream/backups/upgrades',
             'path' => bms_root_path('backups/upgrades'),
             'purpose' => 'Pre-upgrade software backups.',
-        ],
-        'content_versions' => [
-            'label' => 'Content versions writable',
-            'relative_path' => '_bonumark_stream/content/versions',
-            'path' => bms_content_path('versions'),
-            'purpose' => 'Private content version files used by portability and editing workflows.',
         ],
         'import_staging' => [
             'label' => 'Import staging writable',
@@ -958,7 +963,7 @@ function bms_format_bytes_compact(int $bytes): string
  */
 function bms_upload_limit_capability(): array
 {
-    $bonumarkMb = max(1, min(128, (int)bms_setting_or_config('media_upload_limit_mb', '32')));
+    $bonumarkMb = max(1, min(128, (int)bms_setting_or_config('media_upload_limit_mb')));
     $bonumarkBytes = $bonumarkMb * 1024 * 1024;
 
     $uploadRaw = (string)ini_get('upload_max_filesize');
@@ -1035,7 +1040,7 @@ function bms_theme_zip_install_capability(): array
 
 function bms_base_path(): string
 {
-    $basePath = trim((string)bms_setting_or_config('base_path', ''));
+    $basePath = trim((string)bms_setting_or_config('base_path'));
     if ($basePath === '' || $basePath === '/') {
         // Before installation no base path is configured yet. Use the folder
         // the request runs from, so the installer, its redirects, and its
@@ -1223,7 +1228,7 @@ function bms_static_site_export_root(string $name = ''): string
  */
 function bms_site_origin_url(): string
 {
-    $base = rtrim((string)bms_setting_or_config('base_url', ''), '/');
+    $base = rtrim((string)bms_setting_or_config('base_url'), '/');
     $basePath = bms_base_path();
     if ($base === '' || $basePath === '') {
         return $base;
@@ -1384,16 +1389,13 @@ function bms_seo_clean_title(string $title): string
 
 function bms_seo_site_title(): string
 {
-    $siteTitle = bms_seo_clean_title((string)bms_setting_or_config('site_name', 'Bonumark Stream'));
+    $siteTitle = bms_seo_clean_title((string)bms_setting_or_config('site_name'));
     return $siteTitle !== '' ? $siteTitle : 'Bonumark Stream';
 }
 
 function bms_seo_site_tagline(): string
 {
-    if (function_exists('bms_site_identity_plain_text')) {
-        return bms_seo_clean_title(bms_site_identity_plain_text((string)bms_setting_or_config('site_tagline', '')));
-    }
-    return bms_seo_clean_title((string)bms_setting_or_config('site_tagline', ''));
+    return bms_seo_clean_title(bms_site_identity_plain_text((string)bms_setting_or_config('site_tagline')));
 }
 
 function bms_seo_title_lower(string $title): string
@@ -1586,31 +1588,6 @@ function bms_stream_first_sentence(string $body): string
     return bms_stream_limit_text($text, 90, '');
 }
 
-function bms_stream_title_case(string $text): string
-{
-    $text = trim($text);
-    if ($text === '') {
-        return '';
-    }
-
-    $small = ['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'or', 'over', 'the', 'to', 'with'];
-    $words = preg_split('/\s+/', strtolower($text)) ?: [];
-    $out = [];
-    $last = count($words) - 1;
-    foreach ($words as $i => $word) {
-        $word = trim($word);
-        if ($word === '') {
-            continue;
-        }
-        if ($i !== 0 && $i !== $last && in_array($word, $small, true)) {
-            $out[] = $word;
-            continue;
-        }
-        $out[] = function_exists('mb_convert_case') ? mb_convert_case($word, MB_CASE_TITLE, 'UTF-8') : ucfirst($word);
-    }
-    return implode(' ', $out);
-}
-
 function bms_stream_generated_post_title(string $body, string $createdAt = '', string $featuredMedia = '', array $media = [], int $limit = 70): string
 {
     $candidate = bms_stream_first_sentence($body);
@@ -1664,7 +1641,7 @@ function bms_stream_generated_description(string $body, string $createdAt = '', 
         return $text;
     }
 
-    $site = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $site = (string)bms_setting_or_config('site_name');
     $time = strtotime($createdAt) ?: time();
     if (trim($featuredMedia) !== '') {
         return 'Media post from ' . $site . ' on ' . date('F j, Y', $time) . '.';
@@ -1733,6 +1710,8 @@ function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): str
     $slug = $baseSlug;
     $counter = 2;
     while (true) {
+        // A file waiting in a Markdown Folders folder holds its slug too:
+        // its import replaces a post with the same slug and status.
         $published = bms_content_path('published/' . $slug . '.md');
         $draft = bms_content_path('drafts/' . $slug . '.md');
         $databaseConflict = function_exists('bms_database_slug_exists') && bms_database_slug_exists($slug, $currentSlug, 'stream');
@@ -1778,6 +1757,7 @@ function bms_page_unique_slug(string $baseSlug, string $currentSlug = ''): strin
     $slug = $baseSlug;
     $counter = 2;
     while (true) {
+        // Files waiting in the Markdown Folders folders hold their slugs too.
         $published = bms_content_path('pages/published/' . $slug . '.md');
         $draft = bms_content_path('pages/drafts/' . $slug . '.md');
         $streamPublished = bms_content_path('published/' . $slug . '.md');
@@ -1814,6 +1794,7 @@ function bms_page_slug_needs_generation(string $slug): bool
 
 function bms_page_prepare_metadata_fields(array $fields, string $body, string $currentSlug = ''): array
 {
+    require_once __DIR__ . '/renderer.php';
     $title = trim((string)($fields['title'] ?? ''));
     if ($title === '') {
         $title = bms_first_heading($body) ?: 'Untitled Page';
@@ -2553,28 +2534,15 @@ function bms_homepage_mode(): string
     return 'stream';
 }
 
-function bms_stream_composer_enabled(): bool
-{
-    // The front-end composer is the canonical Stream Post creation surface.
-    // Keep this helper for theme and extension compatibility, but do not allow
-    // an old saved setting to remove the only supported creation workflow.
-    return true;
-}
-
 function bms_stream_show_dates(): bool
 {
-    return (string)bms_setting_or_config('stream_show_dates', '1') === '1';
-}
-
-function bms_stream_show_edit_links(): bool
-{
-    return (string)bms_setting_or_config('stream_show_edit_links', '0') === '1';
+    return (string)bms_setting_or_config('stream_show_dates') === '1';
 }
 
 
 function bms_stream_index_policy(): string
 {
-    $policy = (string)bms_setting_or_config('stream_index_policy', 'smart');
+    $policy = (string)bms_setting_or_config('stream_index_policy');
     return in_array($policy, ['all', 'smart', 'noindex'], true) ? $policy : 'smart';
 }
 
@@ -2582,7 +2550,7 @@ function bms_stream_index_policy(): string
 
 function bms_stream_posts_per_page(): int
 {
-    $count = (int)bms_setting_or_config('stream_posts_per_page', '20');
+    $count = (int)bms_setting_or_config('stream_posts_per_page');
     if ($count < 1) {
         return 1;
     }
@@ -2694,12 +2662,6 @@ function bms_default_editor_mode(): string
     return in_array($mode, ['visual', 'markdown'], true) ? $mode : 'visual';
 }
 
-
-function bms_default_content_status(): string
-{
-    $status = (string)bms_setting_or_config('default_content_status', 'draft');
-    return in_array($status, ['draft', 'published'], true) ? $status : 'draft';
-}
 
 
 function bms_query_string(array $params): string
@@ -3820,7 +3782,7 @@ function bms_probe_public_url_mode(?string $baseUrl = null): array
 {
     $baseUrl = $baseUrl !== null && trim($baseUrl) !== ''
         ? rtrim(trim($baseUrl), '/')
-        : rtrim((string)bms_setting_or_config('base_url', ''), '/');
+        : rtrim((string)bms_setting_or_config('base_url'), '/');
     if ($baseUrl === '') {
         return [
             'status' => 'warn',

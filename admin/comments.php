@@ -170,13 +170,11 @@ bms_admin_header('Comments');
           $postSlug = trim((string)($comment['post_slug'] ?? ''));
           $postTitle = trim((string)($comment['post_title'] ?? '')) ?: ($postSlug !== '' ? $postSlug : 'Stream Post unavailable');
           $postUrl = $postSlug !== '' ? bms_stream_url($postSlug) : '';
-          $profileUrl = function_exists('bms_public_profile_url_for_user') ? bms_public_profile_url_for_user($comment) : '';
+          $profileUrl = bms_public_profile_url_for_user($comment);
           $authorUrl = $canManageUsers && (int)($comment['user_id'] ?? 0) > 0
               ? bms_admin_url('user-edit.php?id=' . (int)$comment['user_id'])
               : $profileUrl;
-          $avatarMarkup = function_exists('bms_user_avatar_markup')
-              ? bms_user_avatar_markup($comment, 'comment-admin-avatar-image', 96, 32, false)
-              : '';
+          $avatarMarkup = bms_user_avatar_markup($comment, 'comment-admin-avatar-image', 96, 32, false);
           $createdAt = bms_comments_admin_date((string)($comment['created_at'] ?? ''));
           $statusClass = bms_comments_admin_status_class($status);
           $primaryAction = $status === 'approved' ? 'pending' : 'approve';

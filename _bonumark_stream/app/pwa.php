@@ -12,35 +12,35 @@ function bms_pwa_limit_text(string $value, int $limit): string
 
 function bms_pwa_enabled(): bool
 {
-    return (string)bms_setting_or_config('pwa_enabled', '1') === '1';
+    return (string)bms_setting_or_config('pwa_enabled') === '1';
 }
 
 function bms_pwa_share_target_enabled(): bool
 {
-    return bms_pwa_enabled() && (string)bms_setting_or_config('pwa_share_target_enabled', '1') === '1';
+    return bms_pwa_enabled() && (string)bms_setting_or_config('pwa_share_target_enabled') === '1';
 }
 
 function bms_pwa_theme_color(): string
 {
-    $color = trim((string)bms_setting_or_config('pwa_theme_color', '#000000'));
+    $color = trim((string)bms_setting_or_config('pwa_theme_color'));
     return preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1 ? $color : '#000000';
 }
 
 function bms_pwa_background_color(): string
 {
-    $color = trim((string)bms_setting_or_config('pwa_background_color', '#000000'));
+    $color = trim((string)bms_setting_or_config('pwa_background_color'));
     return preg_match('/^#[0-9a-fA-F]{6}$/', $color) === 1 ? $color : '#000000';
 }
 
 function bms_pwa_app_name(): string
 {
-    $name = trim(bms_plain_text((string)bms_setting_or_config('site_name', 'Bonumark Stream')));
+    $name = trim(bms_plain_text((string)bms_setting_or_config('site_name')));
     return $name !== '' ? bms_pwa_limit_text($name, 80) : 'Bonumark Stream';
 }
 
 function bms_pwa_short_name(): string
 {
-    $name = trim(bms_plain_text((string)bms_setting_or_config('site_name', 'Bonumark')));
+    $name = trim(bms_plain_text((string)bms_setting_or_config('site_name')));
     if ($name === '') {
         return 'Bonumark';
     }
@@ -49,7 +49,7 @@ function bms_pwa_short_name(): string
 
 function bms_pwa_description(): string
 {
-    $description = trim(bms_plain_text((string)bms_setting_or_config('site_tagline', 'A self-hosted microblog CMS for publishing short-form posts on a site you control.')));
+    $description = trim(bms_plain_text((string)bms_setting_or_config('site_tagline')));
     if ($description === '') {
         $description = 'A self-hosted microblog CMS for publishing short-form posts on a site you control.';
     }

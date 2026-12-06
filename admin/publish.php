@@ -8,8 +8,8 @@ $file = basename($_POST['file'] ?? '');
 $return = (string)($_POST['return'] ?? 'edit');
 $type = (string)($_POST['type'] ?? 'draft');
 $section = $type === 'scheduled' ? 'scheduled' : 'drafts';
-$page = function_exists('bms_find_database_content_by_markdown_path') ? bms_find_database_content_by_markdown_path($section, $file) : null;
-if (!$page && $section !== 'scheduled' && function_exists('bms_find_database_content_by_markdown_path')) {
+$page = bms_find_database_content_by_markdown_path($section, $file);
+if (!$page && $section !== 'scheduled') {
     $scheduledPage = bms_find_database_content_by_markdown_path('scheduled', $file);
     if (is_array($scheduledPage)) {
         $section = 'scheduled';

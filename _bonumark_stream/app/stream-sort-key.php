@@ -27,6 +27,8 @@
  * database, before it reads.
  */
 
+require_once __DIR__ . '/database.php';
+
 /** Settings a stored key reads: changing one recomputes every post's key. */
 function bms_stream_sort_key_settings(): array
 {

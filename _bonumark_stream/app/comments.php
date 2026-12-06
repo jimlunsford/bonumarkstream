@@ -5,7 +5,7 @@ require_once __DIR__ . '/public-interactions.php';
 
 function bms_comments_enabled(): bool
 {
-    return (string)bms_setting_or_config('comments_enabled', '1') === '1';
+    return (string)bms_setting_or_config('comments_enabled') === '1';
 }
 
 function bms_comment_registration_enabled(): bool
@@ -13,7 +13,7 @@ function bms_comment_registration_enabled(): bool
     if (function_exists('bms_public_registration_enabled') && function_exists('bms_registration_default_role')) {
         return bms_public_registration_enabled() && bms_registration_default_role() === 'commenter';
     }
-    return (string)bms_setting_or_config('comment_registration_enabled', '1') === '1';
+    return (string)bms_setting_or_config('comment_registration_enabled') === '1';
 }
 
 function bms_comment_ip_hash(): string
@@ -174,7 +174,7 @@ function bms_create_comment(string $slug, string $body): array
     if (!$isModerator) {
         bms_comment_enforce_rate_limits((int)$user['id'], bms_comment_ip_hash());
     }
-    $status = bms_comment_normalize_status((string)bms_setting_or_config('comments_default_status', 'approved'));
+    $status = bms_comment_normalize_status((string)bms_setting_or_config('comments_default_status'));
     if ($status === 'approved' && !$isModerator && bms_comment_hold_first_comment_enabled() && !bms_comment_author_has_approved_comment((int)$user['id'])) {
         $status = 'pending';
     }
@@ -337,8 +337,8 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         $comments[] = [
             'author_name' => (string)($comment['display_name'] ?? 'Commenter'),
             'username' => (string)($comment['username'] ?? ''),
-            'profile_url' => function_exists('bms_public_profile_url_for_user') ? bms_public_profile_url_for_user($comment) : bms_url_path('profile/' . rawurlencode((string)($comment['username'] ?? ''))),
-            'avatar_html' => function_exists('bms_user_avatar_markup') ? bms_user_avatar_markup($comment, 'comment-avatar-image', 96, 96, false) : '<span class="stream-author-avatar stream-author-initials">' . htmlspecialchars(bms_user_initials($comment), ENT_QUOTES, 'UTF-8') . '</span>',
+            'profile_url' => bms_public_profile_url_for_user($comment),
+            'avatar_html' => bms_user_avatar_markup($comment, 'comment-avatar-image', 96, 96, false),
             'body' => (string)($comment['body'] ?? ''),
             'created_at' => (string)($comment['created_at'] ?? ''),
             'source' => 'local',
@@ -402,13 +402,14 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         'can_create_comment_account' => $canCreateCommentAccount,
         'login_url' => bms_url_path('account.php?return_to=' . rawurlencode($commentReturnTo)),
         'register_url' => bms_url_path('account.php?action=register&return_to=' . rawurlencode($commentReturnTo) . '#create-account'),
-        'csrf' => function_exists('bms_csrf_token') ? bms_csrf_token() : '',
+        'csrf' => bms_csrf_token(),
         'comments_url' => bms_url_path('comments.php'),
     ];
 }
 
 function bms_render_comments_panel(string $slug, string $notice = ''): string
 {
+    require_once __DIR__ . '/themes.php';
     return bms_render_public_theme_template('comments', bms_comments_view_data($slug, $notice));
 }
 
@@ -436,6 +437,7 @@ function bms_comments_preview_view_data(array $page): array
 
 function bms_render_comments_preview_panel(array $page): string
 {
+    require_once __DIR__ . '/themes.php';
     return bms_render_public_theme_template('comments', bms_comments_preview_view_data($page));
 }
 
@@ -461,7 +463,8 @@ function bms_comments_mount_view_data(array $page): ?array
 
 function bms_render_comments_mount(array $page): string
 {
-    if (function_exists('bms_public_preview_mode') && bms_public_preview_mode()) {
+    require_once __DIR__ . '/themes.php';
+    if (bms_public_preview_mode()) {
         return bms_render_comments_preview_panel($page);
     }
     $view = bms_comments_mount_view_data($page);

@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/functions.php';
+require_once __DIR__ . '/database.php';
 
 /** Submission receipts are session UI state, never a second content store. */
 function bms_composer_request_key(): string

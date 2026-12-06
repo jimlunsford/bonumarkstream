@@ -5,9 +5,9 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_media');
 
-$mode = function_exists('bms_media_regeneration_mode') ? bms_media_regeneration_mode((string)($_GET['mode'] ?? $_POST['mode'] ?? 'missing')) : 'missing';
+$mode = bms_media_regeneration_mode((string)($_GET['mode'] ?? $_POST['mode'] ?? 'missing'));
 $afterId = max(0, (int)($_GET['after_id'] ?? $_POST['after_id'] ?? 0));
-$limit = function_exists('bms_media_regeneration_batch_size') ? bms_media_regeneration_batch_size() : 5;
+$limit = bms_media_regeneration_batch_size();
 $result = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -31,9 +31,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$summary = function_exists('bms_media_regeneration_summary') ? bms_media_regeneration_summary() : ['total_images' => 0, 'with_variants' => 0, 'missing_variants' => 0, 'all_candidates' => 0];
-$environment = function_exists('bms_media_derivative_environment') ? bms_media_derivative_environment('image/jpeg') : [];
-$remaining = function_exists('bms_media_regeneration_count') ? bms_media_regeneration_count($mode) : 0;
+$summary = bms_media_regeneration_summary();
+$environment = bms_media_derivative_environment('image/jpeg');
+$remaining = bms_media_regeneration_count($mode);
 $nextAfter = is_array($result) ? (int)($result['last_id'] ?? $afterId) : $afterId;
 $hasMore = is_array($result) ? (bool)($result['has_more'] ?? false) : ($remaining > 0);
 

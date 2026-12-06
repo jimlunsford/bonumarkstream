@@ -744,66 +744,51 @@ function bms_upgrade_recovery_matches_package(string $version, string $packageSh
 }
 
 
-function bms_db_insert_initial_data(array $site, array $admin): void
+/**
+ * The settings a new site starts with: bms_default_settings(), with the
+ * values the owner entered in the installer ($site and $admin), and the
+ * settings config.php has no default for. install.php stores exactly these,
+ * after the migrations; bms_db_insert_initial_data() stores them for tests.
+ */
+function bms_initial_settings(array $site, array $admin): array
 {
-    $pdo = bms_db();
-    $settings = [
-        'site_name' => $site['site_name'] ?? 'Bonumark Stream',
-        'site_tagline' => $site['site_tagline'] ?? 'A self-hosted microblog CMS for publishing short-form posts on a site you control.',
-        'author_name' => $admin['display_name'] ?? 'Admin',
-        'timezone' => $site['timezone'] ?? 'UTC',
-        'base_path' => $site['base_path'] ?? '',
-        'base_url' => $site['base_url'] ?? '',
-        'public_path' => $site['public_path'] ?? '',
-        'site_admin_email' => $admin['email'] ?? '',
+    $settings = bms_default_settings();
+    foreach (['site_name', 'site_tagline', 'timezone', 'base_path', 'base_url', 'public_path'] as $key) {
+        if (isset($site[$key])) {
+            $settings[$key] = (string)$site[$key];
+        }
+    }
+    if (isset($admin['display_name'])) {
+        $settings['author_name'] = (string)$admin['display_name'];
+    }
+    $email = (string)($admin['email'] ?? '');
+    return array_merge($settings, [
+        'site_admin_email' => $email,
+        'mail_from_name' => $settings['site_name'],
+        'mail_from_email' => $email,
         'default_editor_mode' => 'visual',
-        'default_content_status' => 'draft',
-        'media_upload_limit_mb' => '32',
         'homepage_mode' => 'stream',
-        'active_public_theme' => 'default',
-        'stream_composer_enabled' => '1',
-        'stream_posts_per_page' => '20',
-        'stream_show_dates' => '1',
-        'stream_show_edit_links' => '0',
-        'stream_index_policy' => 'smart',
-        'sitemap_enabled' => '1',
-        'sitemap_include_stream_posts' => '1',
-        'sitemap_include_pages' => '1',
-        'sitemap_include_profiles' => '0',
-        'comments_enabled' => '1',
-        'comment_registration_enabled' => '0',
-        'comments_default_status' => 'approved',
-        'registration_mode' => 'disabled',
-        'registration_default_role' => 'commenter',
-        'registration_require_email_verification' => '1',
-        'registration_require_admin_approval' => '0',
-        'registration_honeypot_enabled' => '1',
         'homepage_eyebrow' => 'Own your short-form publishing',
         'site_footer_text' => '',
-        'show_powered_by' => '1',
-        'site_favicon_media_id' => '0',
-        'site_favicon_path' => '',
         'primary_navigation_enabled' => '0',
-        'public_navigation_account_links_enabled' => '1',
         'primary_navigation' => json_encode([
             ['label' => 'Home', 'url' => '/', 'target' => '_self'],
         ], JSON_UNESCAPED_SLASHES),
-        'mail_transport' => 'disabled',
-        'mail_from_name' => $site['site_name'] ?? 'Bonumark Stream',
-        'mail_from_email' => $admin['email'] ?? '',
-        'mail_reply_to' => '',
-        'mail_smtp_host' => '',
-        'mail_smtp_port' => '587',
-        'mail_smtp_encryption' => 'tls',
-        'mail_smtp_username' => '',
-        'mail_smtp_password' => '',
-        'content_storage_mode' => 'database',
+        // The version that installed the site.
         'fresh_install_baseline' => bms_version(),
         'version' => bms_version(),
-    ];
-    foreach ($settings as $key => $value) {
+    ]);
+}
+
+function bms_db_insert_initial_data(array $site, array $admin): void
+{
+    $pdo = bms_db();
+    foreach (bms_initial_settings($site, $admin) as $key => $value) {
         bms_set_setting($key, (string)$value);
     }
+    // From here on settings are read from the database, as after the
+    // installer: a test may then change one in the table directly.
+    bms_setting_forget();
 
     $adminEmail = trim((string)$admin['email']);
     $stmt = $pdo->prepare('INSERT INTO ' . bms_table('users') . ' (username, display_name, email, email_normalized, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (:username, :display_name, :email, :email_normalized, :email_verified_at, :password_hash, :role, :status, NOW(), NOW())');
@@ -1386,9 +1371,6 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     if (!$force && (string)bms_setting('database_first_import_complete', '0') === '1') {
         return 0;
     }
-    if (!function_exists('bms_list_import_markdown_files')) {
-        return 0;
-    }
     require_once __DIR__ . '/importers.php';
     $files = [];
     foreach (array_keys(bms_markdown_folder_sections()) as $section) {
@@ -1495,14 +1477,6 @@ function bms_database_content_page_for_status(array $page, string $status, strin
     return $updated;
 }
 
-function bms_delete_database_content_record(string $section, string $filename): void
-{
-    if (!bms_is_installed()) {
-        return;
-    }
-    bms_delete_post_metadata_by_filename($section, $filename);
-}
-
 function bms_revision_page_from_row(array $revision): array
 {
     $frontMatter = [];
@@ -1602,7 +1576,7 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
         return;
     }
 
-    if (function_exists('bms_upsert_database_content') && bms_database_content_columns_ready()) {
+    if (bms_database_content_columns_ready()) {
         bms_upsert_database_content($page, $section, $filename, $authorId);
         return;
     }
@@ -1769,7 +1743,7 @@ function bms_sync_page_metadata(array $page, string $section, string $filename, 
         return;
     }
 
-    if (function_exists('bms_upsert_database_content') && bms_database_content_columns_ready()) {
+    if (bms_database_content_columns_ready()) {
         bms_upsert_database_content($page, $section, $filename, $authorId);
         return;
     }
@@ -1891,20 +1865,6 @@ function bms_get_or_create_term(string $type, string $name): int
         throw new RuntimeException('The term could not be created.');
     }
     return $id;
-}
-
-function bms_delete_post_metadata(string $slug, string $status): void
-{
-    if (!bms_is_installed()) {
-        return;
-    }
-    $post = bms_find_post_by_slug_status($slug, $status);
-    if (!$post) {
-        return;
-    }
-    $pdo = bms_db();
-    $pdo->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => (int)$post['id']]);
-    $pdo->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => (int)$post['id']]);
 }
 
 function bms_delete_post_metadata_by_filename(string $section, string $filename): void
@@ -2245,9 +2205,7 @@ function bms_delete_trash_item_permanently(int $id): ?array
     $postId = (int)($item['post_id'] ?? 0);
     if ($postId > 0) {
         $pdo = bms_db();
-        if (function_exists('bms_activitypub_ensure_tombstone_before_permanent_delete')) {
-            bms_activitypub_ensure_tombstone_before_permanent_delete($postId);
-        }
+        bms_activitypub_ensure_tombstone_before_permanent_delete($postId);
         $pdo->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
         $pdo->prepare("DELETE FROM " . bms_table('posts') . " WHERE id = :id AND status = 'trash'")->execute(['id' => $postId]);
     }
@@ -2267,23 +2225,6 @@ function bms_empty_trash(): int
         }
     }
     return $count;
-}
-
-function bms_sync_all_content_metadata(): void
-{
-    if (!bms_is_installed()) {
-        return;
-    }
-    foreach (['drafts', 'scheduled', 'published'] as $section) {
-        foreach (bms_list_content_records($section) as $page) {
-            bms_sync_stream_metadata($page, $section, (string)$page['filename']);
-        }
-    }
-    foreach (['pages/drafts', 'pages/published'] as $section) {
-        foreach (bms_list_content_records($section) as $page) {
-            bms_sync_page_metadata($page, $section, (string)$page['filename']);
-        }
-    }
 }
 
 function bms_find_post_by_markdown_path(string $section, string $filename): ?array
@@ -2439,9 +2380,7 @@ function bms_restore_revision_over_current(int $id): array
         if (function_exists('bms_require_content_file_access')) {
             bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
         }
-        if (function_exists('bms_record_revision_from_page')) {
-            bms_record_revision_from_page($currentPage, $targetStatus, $filename, $targetAuthorId);
-        }
+        bms_record_revision_from_page($currentPage, $targetStatus, $filename, $targetAuthorId);
     }
     $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => $slug]), $targetStatus, 'stream');
     if ($currentPage) {
@@ -2457,10 +2396,8 @@ function bms_restore_revision_over_current(int $id): array
 
 // Config is only a bootstrap fallback after installation. The persisted General
 // Settings timezone is the runtime source of truth for every normal request.
-if (function_exists('bms_apply_site_timezone')) {
-    try {
-        bms_apply_site_timezone();
-    } catch (Throwable $e) {
-        // Keep config.php's timezone fallback if settings are unavailable during setup or repair.
-    }
+try {
+    bms_apply_site_timezone();
+} catch (Throwable $e) {
+    // Keep config.php's timezone fallback if settings are unavailable during setup or repair.
 }

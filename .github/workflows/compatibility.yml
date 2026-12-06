@@ -111,6 +111,10 @@ jobs:
           run_test scripts/admin-css-test.php
           run_test scripts/theme-css-test.php
           run_test scripts/javascript-cleanup-test.php
+          run_test scripts/include-closure-test.php
+          run_test scripts/unreferenced-functions-test.php
+          run_test scripts/function-exists-guards-test.php
+          run_test scripts/default-settings-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
@@ -272,6 +276,10 @@ jobs:
           php scripts/admin-css-test.php
           php scripts/theme-css-test.php
           php scripts/javascript-cleanup-test.php
+          php scripts/include-closure-test.php
+          php scripts/unreferenced-functions-test.php
+          php scripts/function-exists-guards-test.php
+          php scripts/default-settings-test.php
 
       - name: Run development source-tree smoke test
         if: ${{ !startsWith(github.ref, 'refs/heads/release/') && !startsWith(github.head_ref, 'release/') }}
@@ -1493,6 +1501,51 @@ jobs:
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
           php scripts/trash-generated-text-upgrade-test.php
+
+      - name: Run entry points test on a fresh and an upgraded site
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          # v0.8.7 (2e25085), fetched above for the Editor Recovery
+          # differential test, installs the site that is then upgraded.
+          export BMS_ENTRY_POINTS_V087="$BMS_EDITOR_RECOVERY_BUILDS/v0.8.7"
+          php scripts/entry-points-runtime-test.php
+
+      - name: Run default settings test on a fresh install
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/default-settings-runtime-test.php
+
+      - name: Run content folders test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/content-folders-runtime-test.php
 
       - name: Run imports in steps HTTP regression test
         if: always()

@@ -121,7 +121,7 @@ function bms_mail_decrypt_secret(string $stored): string
 /** The SMTP password exactly as stored in settings, or '' when none is saved there. */
 function bms_mail_stored_smtp_password(): string
 {
-    if (!function_exists('bms_setting') || !bms_is_installed() || !bms_has_database_config()) {
+    if (!bms_is_installed() || !bms_has_database_config()) {
         return '';
     }
     try {
@@ -204,7 +204,7 @@ function bms_mail_settings(): array
     }
 
     if ($settings['mail_from_name'] === '') {
-        $settings['mail_from_name'] = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+        $settings['mail_from_name'] = (string)bms_setting_or_config('site_name');
     }
 
     if ($settings['mail_from_email'] === '') {
@@ -339,15 +339,6 @@ function bms_mail_build_headers_array(array $message, bool $includeRecipientsAnd
     $headers[] = 'X-Mailer: Bonumark Stream';
 
     return $headers;
-}
-
-function bms_mail_build_headers(array $message, string $lineEnding = "\r\n"): string
-{
-    $boundary = bms_mail_has_attachments($message)
-        ? ($message['_boundary'] ?? bms_mail_boundary())
-        : null;
-
-    return implode($lineEnding, bms_mail_build_headers_array($message, false, $boundary, true));
 }
 
 function bms_mail_render_body(array $message, ?string $boundary = null): string

@@ -17,9 +17,7 @@ try {
         require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
         require_once __DIR__ . '/../_bonumark_stream/app/pages.php';
         require_once __DIR__ . '/../_bonumark_stream/app/sitemap.php';
-        $staticRendererReady = function_exists('bms_render_stream_index_from_database')
-            && function_exists('bms_render_page')
-            && function_exists('bms_send_xml_sitemap');
+        $staticRendererReady = true;
     }
 } catch (Throwable $e) {
     $staticRendererReady = false;

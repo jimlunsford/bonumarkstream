@@ -199,69 +199,8 @@ function bm_seed_database(PDO $pdo, string $prefix, array $site, array $admin): 
     $prefix = bm_sanitize_prefix($prefix);
     bms_install_schema($pdo, $prefix);
 
-    $settings = [
-        'site_name' => $site['site_name'],
-        'site_tagline' => $site['site_tagline'],
-        'author_name' => $admin['display_name'],
-        'timezone' => $site['timezone'],
-        'base_path' => $site['base_path'],
-        'base_url' => $site['base_url'],
-        'public_path' => '',
-        'site_admin_email' => $admin['email'] ?? '',
-        'default_editor_mode' => 'visual',
-        'default_content_status' => 'draft',
-        'homepage_mode' => 'stream',
-        'active_public_theme' => 'default',
-        'stream_composer_enabled' => '1',
-        'stream_posts_per_page' => '20',
-        'stream_show_dates' => '1',
-        'stream_show_edit_links' => '0',
-        'comments_enabled' => '1',
-        'comment_registration_enabled' => '0',
-        'comments_default_status' => 'approved',
-        'registration_mode' => 'disabled',
-        'registration_default_role' => 'commenter',
-        'registration_require_email_verification' => '1',
-        'registration_require_admin_approval' => '0',
-        'registration_honeypot_enabled' => '1',
-        'media_upload_limit_mb' => '32',
-        'homepage_eyebrow' => 'Own your short-form publishing',
-        'site_footer_text' => '',
-        'show_powered_by' => '1',
-        'site_favicon_media_id' => '0',
-        'site_favicon_path' => '',
-        'pwa_enabled' => '1',
-        'pwa_share_target_enabled' => '1',
-        'pwa_theme_color' => '#000000',
-        'pwa_background_color' => '#000000',
-        'scheduled_tasks_expected_interval_minutes' => '5',
-        'scheduled_tasks_public_traffic_enabled' => '1',
-        'scheduled_tasks_heartbeat_enabled' => '1',
-        'scheduled_tasks_web_cron_enabled' => '0',
-        'analytics_enabled' => '0',
-        'analytics_retention_days' => '90',
-        'analytics_last_cleanup_date' => '',
-        'primary_navigation_enabled' => '0',
-        'public_navigation_account_links_enabled' => '1',
-        'primary_navigation' => json_encode([
-            ['label' => 'Home', 'url' => '/', 'target' => '_self'],
-        ], JSON_UNESCAPED_SLASHES),
-        'mail_transport' => 'disabled',
-        'mail_from_name' => $site['site_name'] ?? 'Bonumark Stream',
-        'mail_from_email' => $admin['email'] ?? '',
-        'mail_reply_to' => '',
-        'mail_smtp_host' => '',
-        'mail_smtp_port' => '587',
-        'mail_smtp_encryption' => 'tls',
-        'mail_smtp_username' => '',
-        'mail_smtp_password' => '',
-        'content_storage_mode' => 'database',
-        'fresh_install_baseline' => bms_version(),
-        'version' => bms_version(),
-    ];
-
     $settingStmt = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (:setting_key, :setting_value, NOW()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()');
-    foreach ($settings as $key => $value) {
+    foreach (bms_initial_settings($site, $admin) as $key => $value) {
         $settingStmt->execute(['setting_key' => $key, 'setting_value' => (string)$value]);
     }
 

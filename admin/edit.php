@@ -12,14 +12,14 @@ $file = basename($_GET['file'] ?? ($_POST['file'] ?? ''));
 $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'scheduled' : 'drafts');
 
 $page = null;
-if ($file !== '' && function_exists('bms_find_database_content_by_markdown_path')) {
+if ($file !== '') {
     $page = bms_find_database_content_by_markdown_path($section, $file);
 }
 if (!$file || !$page) {
     bms_admin_error_page('Stream post not found', 'The requested Stream Post could not be found.', 404);
 }
 bms_require_content_file_access($section, $file, 'edit_content', $page);
-$originalAuthorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file($section, $file) : null;
+$originalAuthorId = bms_content_author_id_for_file($section, $file);
 if ($originalAuthorId === null && (int)($page['author_id'] ?? 0) > 0) {
     $originalAuthorId = (int)$page['author_id'];
 }
@@ -76,12 +76,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $sameRecord = $newSlug === $oldSlug;
         $targetStatus = $targetStatus ?? ($section === 'published' ? 'published' : ($section === 'scheduled' ? 'scheduled' : 'draft'));
-        if (!$sameRecord && function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
+        if (!$sameRecord && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
             bms_flash('Another ' . ($targetStatus === 'published' ? 'published stream post' : ($targetStatus === 'scheduled' ? 'scheduled stream post' : 'draft')) . ' already uses this slug.', 'error');
             bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
         }
 
-        if (!$sameRecord && function_exists('bms_find_database_content_by_slug_status')) {
+        if (!$sameRecord) {
             foreach (['draft', 'published', 'scheduled'] as $conflictStatus) {
                 if ($conflictStatus !== $targetStatus && bms_find_database_content_by_slug_status($newSlug, $conflictStatus, 'stream')) {
                     bms_flash('Another stream post already uses this slug. Change the slug or edit the existing post.', 'error');
@@ -95,41 +95,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_flash('Confirm the live URL change before saving this published Stream Post.', 'warning');
                 bms_redirect(bms_admin_url('edit.php?type=published&file=' . urlencode($file)));
             }
-            if (function_exists('bms_record_revision_from_page')) {
-                bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
-            }
+            bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
             if (is_file($path)) {
                 @unlink($path);
             }
-            if (function_exists('bms_sync_stream_metadata')) {
-                bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId);
-            }
+            bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId);
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
             bms_clear_submitted_autosave($file);
             bms_flash('Updated “' . $updatedPage['title'] . '”. The live stream post is current through dynamic rendering.', 'success');
             bms_redirect(bms_admin_url('edit.php?type=published&file=' . urlencode($newFilename)));
         }
         if ($targetStatus === 'scheduled') {
-            if (function_exists('bms_record_revision_from_page')) {
-                bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
-            }
-            if (function_exists('bms_schedule_post_page')) {
-                bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc);
-            }
+            bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
+            bms_schedule_post_page($updatedPage, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc);
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
             bms_clear_submitted_autosave($file);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
             bms_redirect(bms_admin_url('edit.php?type=scheduled&file=' . urlencode($newFilename)));
         }
-        if (function_exists('bms_record_revision_from_page')) {
-            bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
-        }
+        bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
         if (is_file($path)) {
             @unlink($path);
         }
-        if (function_exists('bms_sync_stream_metadata')) {
-            bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId);
-        }
+        bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId);
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave($file);
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
@@ -190,14 +178,12 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
         <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
       </form>
     <?php else: ?>
-      <?php if (function_exists('bms_is_pinned_stream_post')): ?>
-        <form id="pin-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('pin.php'), ENT_QUOTES, 'UTF-8') ?>">
-          <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-          <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
-          <input type="hidden" name="action" value="<?= bms_is_pinned_stream_post($page) ? 'unpin' : 'pin' ?>">
-          <input type="hidden" name="return_to" value="<?= htmlspecialchars(bms_admin_url('edit.php?type=published&file=' . rawurlencode($file)), ENT_QUOTES, 'UTF-8') ?>">
-        </form>
-      <?php endif; ?>
+      <form id="pin-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('pin.php'), ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="action" value="<?= bms_is_pinned_stream_post($page) ? 'unpin' : 'pin' ?>">
+        <input type="hidden" name="return_to" value="<?= htmlspecialchars(bms_admin_url('edit.php?type=published&file=' . rawurlencode($file)), ENT_QUOTES, 'UTF-8') ?>">
+      </form>
       <form id="unpublish-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">

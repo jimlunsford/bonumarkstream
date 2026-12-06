@@ -50,16 +50,12 @@ try {
         bms_stream_trash_finish(['ok' => false, 'message' => 'Stream post was not identified.'], 400, $returnTo);
     }
 
-    $page = function_exists('bms_find_database_content_by_markdown_path')
-        ? bms_find_database_content_by_markdown_path('published', $file)
-        : null;
+    $page = bms_find_database_content_by_markdown_path('published', $file);
     if (!$page || (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') !== 'stream') {
         bms_stream_trash_finish(['ok' => false, 'message' => 'Stream post was not found. It may already be in Trash.'], 404, $returnTo);
     }
 
-    $subject = function_exists('bms_content_subject_for_file')
-        ? bms_content_subject_for_file('published', $file, $page)
-        : $page;
+    $subject = bms_content_subject_for_file('published', $file, $page);
     if (!bms_current_user_can('edit_content', $subject)) {
         bms_stream_trash_finish(['ok' => false, 'message' => 'You do not have permission to move this post to Trash.'], 403, $returnTo);
     }

@@ -17,21 +17,41 @@ set_error_handler(static function (int $severity, string $message, string $file,
 });
 
 // Comment times go through bms_format_stored_datetime() in functions.php,
-// which reads the site's timezone from the configuration. A copy of
-// functions.php beside a temporary configuration puts the site in New York.
+// which reads the site's timezone from the configuration. A copy of the
+// application and of the Admin files _comments-ui.php loads, beside a
+// temporary configuration, puts the site in New York.
 $temporary = sys_get_temp_dir() . '/bms-comments-ui-test-' . bin2hex(random_bytes(4));
-mkdir($temporary . '/_bonumark_stream/app', 0700, true);
-copy(dirname(__DIR__) . '/_bonumark_stream/app/functions.php', $temporary . '/_bonumark_stream/app/functions.php');
+$copyTree = static function (string $from, string $to) use (&$copyTree): void {
+    mkdir($to, 0700, true);
+    foreach (scandir($from) ?: [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        is_dir($from . '/' . $name) ? $copyTree($from . '/' . $name, $to . '/' . $name) : copy($from . '/' . $name, $to . '/' . $name);
+    }
+};
+$removeTree = static function (string $path) use (&$removeTree): void {
+    if (is_dir($path) && !is_link($path)) {
+        foreach (scandir($path) ?: [] as $name) {
+            if ($name !== '.' && $name !== '..') {
+                $removeTree($path . '/' . $name);
+            }
+        }
+        @rmdir($path);
+        return;
+    }
+    @unlink($path);
+};
+$copyTree(dirname(__DIR__) . '/_bonumark_stream/app', $temporary . '/_bonumark_stream/app');
+mkdir($temporary . '/admin', 0700);
+foreach (['_comments-ui.php', '_layout.php', '_navigation.php'] as $partial) {
+    copy(dirname(__DIR__) . '/admin/' . $partial, $temporary . '/admin/' . $partial);
+}
 file_put_contents($temporary . '/_bonumark_stream/config.php', "<?php\nreturn ['timezone' => 'America/New_York'];\n");
-register_shutdown_function(static function () use ($temporary): void {
-    @unlink($temporary . '/_bonumark_stream/config.php');
-    @unlink($temporary . '/_bonumark_stream/app/functions.php');
-    @rmdir($temporary . '/_bonumark_stream/app');
-    @rmdir($temporary . '/_bonumark_stream');
-    @rmdir($temporary);
+register_shutdown_function(static function () use ($temporary, $removeTree): void {
+    $removeTree($temporary);
 });
-require $temporary . '/_bonumark_stream/app/functions.php';
-require_once dirname(__DIR__) . '/admin/_comments-ui.php';
+require_once $temporary . '/admin/_comments-ui.php';
 
 // Comment times are stored in UTC. 21:31:50 UTC on August 5 is 5:31 PM on
 // the site's clock in New York, four hours behind in summer. Admin names the

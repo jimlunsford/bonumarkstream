@@ -15,7 +15,7 @@ $section = match ($type) {
 };
 
 $page = null;
-if ($file !== '' && function_exists('bms_find_database_content_by_markdown_path')) {
+if ($file !== '') {
     $page = bms_find_database_content_by_markdown_path($section, $file);
 }
 if ($file === '' || !$page) {
@@ -23,7 +23,7 @@ if ($file === '' || !$page) {
 }
 
 bms_require_content_file_access($section, $file, 'edit_content', $page);
-$originalAuthorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file($section, $file) : null;
+$originalAuthorId = bms_content_author_id_for_file($section, $file);
 if ($originalAuthorId === null && (int)($page['author_id'] ?? 0) > 0) {
     $originalAuthorId = (int)$page['author_id'];
 }
@@ -43,7 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($targetStatus === 'scheduled') {
         try {
-            $scheduledAtUtc = function_exists('bms_scheduled_input_to_utc') ? bms_scheduled_input_to_utc((string)($_POST['stream_scheduled_at'] ?? '')) : null;
+            $scheduledAtUtc = bms_scheduled_input_to_utc((string)($_POST['stream_scheduled_at'] ?? ''));
             if ($scheduledAtUtc === null) {
                 throw new RuntimeException('Choose a future scheduled publish time.');
             }
@@ -85,11 +85,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $oldSlug = bms_slugify((string)($page['slug'] ?? pathinfo($file, PATHINFO_FILENAME)));
         $newSlug = bms_slugify((string)($updated['slug'] ?? pathinfo($newFilename, PATHINFO_FILENAME)));
 
-        if ($newSlug !== $oldSlug && function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
+        if ($newSlug !== $oldSlug && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
             throw new RuntimeException('Another stream post already uses this slug in the target status.');
         }
 
-        if ($newSlug !== $oldSlug && function_exists('bms_find_database_content_by_slug_status')) {
+        if ($newSlug !== $oldSlug) {
             foreach (['draft', 'published', 'scheduled'] as $conflictStatus) {
                 if ($conflictStatus !== $targetStatus && bms_find_database_content_by_slug_status($newSlug, $conflictStatus, 'stream')) {
                     throw new RuntimeException('Another stream post already uses this slug.');
@@ -97,13 +97,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        if ($type === 'published' && function_exists('bms_record_revision_from_page')) {
+        if ($type === 'published') {
             bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
         }
 
-        if ($targetStatus === 'scheduled' && function_exists('bms_schedule_post_page')) {
+        if ($targetStatus === 'scheduled') {
             bms_schedule_post_page($updated, 'scheduled', $newFilename, $originalAuthorId, (string)$scheduledAtUtc);
-        } elseif (function_exists('bms_sync_stream_metadata')) {
+        } else {
             bms_sync_stream_metadata($updated, $targetSection, $newFilename, $originalAuthorId);
         }
         if ($targetStatus === 'published') {
@@ -166,10 +166,10 @@ bms_admin_header('Quick Edit', $headerActions);
     <input type="date" id="stream_date" name="stream_date" value="<?= htmlspecialchars((string)$page['date'], ENT_QUOTES, 'UTF-8') ?>" required>
 
     <?php if ($type === 'scheduled' || bms_current_user_can('publish_content', bms_content_subject_for_file($section, $file, $page))): ?>
-      <?php $scheduledInput = function_exists('bms_utc_to_scheduled_input') ? bms_utc_to_scheduled_input((string)($page['scheduled_at'] ?? '')) : ''; ?>
+      <?php $scheduledInput = bms_utc_to_scheduled_input((string)($page['scheduled_at'] ?? '')); ?>
       <label for="stream_scheduled_at">Scheduled publish time</label>
       <input type="datetime-local" id="stream_scheduled_at" name="stream_scheduled_at" value="<?= htmlspecialchars($scheduledInput, ENT_QUOTES, 'UTF-8') ?>">
-      <p class="field-help">Required only when status is Scheduled. Uses site timezone: <strong><?= htmlspecialchars(function_exists('bms_site_timezone_name') ? bms_site_timezone_name() : date_default_timezone_get(), ENT_QUOTES, 'UTF-8') ?></strong>.</p>
+      <p class="field-help">Required only when status is Scheduled. Uses site timezone: <strong><?= htmlspecialchars(bms_site_timezone_name(), ENT_QUOTES, 'UTF-8') ?></strong>.</p>
     <?php endif; ?>
 
     <label for="stream_description">Meta description</label>

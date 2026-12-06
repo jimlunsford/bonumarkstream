@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/importers.php';
+
 class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
 {
     private const MAX_CAR_BYTES = 128_000_000;

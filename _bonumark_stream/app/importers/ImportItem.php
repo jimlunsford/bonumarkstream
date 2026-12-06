@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/functions.php';
+
 class BMS_ImportItem
 {
     public string $title;

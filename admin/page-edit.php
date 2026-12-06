@@ -12,7 +12,7 @@ $section = $type === 'published' ? 'pages/published' : 'pages/drafts';
 $file = basename((string)($_GET['file'] ?? $_POST['file'] ?? ''));
 $path = $file !== '' ? bms_content_path($section . '/' . $file) : '';
 $page = null;
-if ($file !== '' && function_exists('bms_find_database_content_by_markdown_path')) {
+if ($file !== '') {
     $page = bms_find_database_content_by_markdown_path($section, $file);
 }
 if ($file === '' || !$page) {
@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $oldSlug = bms_slugify((string)($page['slug'] ?? pathinfo($file, PATHINFO_FILENAME)));
         $newSlug = bms_slugify((string)($updatedPage['slug'] ?? pathinfo($newFilename, PATHINFO_FILENAME)));
         $sameRecord = $oldSlug === $newSlug && $targetSection === $section;
-        if (!$sameRecord && function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'page')) {
+        if (!$sameRecord && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'page')) {
             throw new RuntimeException('Another page already uses this slug.');
         }
         if ($section === 'pages/published' && $oldSlug !== $newSlug && empty($_POST['confirm_slug_change'])) {

@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/importers.php';
+
 class BMS_ImportResult
 {
     /** Warnings kept from the start and from the end of a long list. */

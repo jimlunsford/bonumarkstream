@@ -12,9 +12,7 @@ require_once __DIR__ . '/following.php';
 
 function bms_run_public_scheduled_posts_check(string $context): void
 {
-    if (function_exists('bms_maybe_publish_due_scheduled_posts_for_public_request')) {
-        bms_maybe_publish_due_scheduled_posts_for_public_request($context);
-    }
+    bms_maybe_publish_due_scheduled_posts_for_public_request($context);
 }
 
 /**
@@ -259,12 +257,12 @@ function bms_handle_account_route(): void
     $profileIdentity = $user ? bms_profile_identity_for_user((int)$user['id'], $user) : bms_profile_identity_defaults();
     $profileFeaturedOptions = $user ? bms_profile_featured_content_options() : ['stream' => [], 'page' => []];
     $view = [
-        'site_name' => (string)bms_setting_or_config('site_name', 'Bonumark Stream'),
+        'site_name' => (string)bms_setting_or_config('site_name'),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'sign_out_script_url' => bms_asset_url('assets/sign-out.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
-        'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
+        'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),
         'body_class' => bms_public_theme_class('account-page'),
         'header_html' => bms_render_public_header('account', null, 'account.php'),
@@ -349,7 +347,7 @@ function bms_handle_profile_route(): void
         $user = bms_find_public_user_by_username($username);
     } elseif ($id > 0) {
         $user = bms_find_public_user_by_id($id);
-    } elseif (function_exists('bms_current_user')) {
+    } else {
         $current = bms_current_user();
         if ((int)($current['id'] ?? 0) > 0) {
             $user = bms_find_public_user_by_id((int)$current['id']);
@@ -426,14 +424,9 @@ function bms_handle_stream_route(): void
     }
 
     if ($slug !== '') {
-        $page = null;
-        if (function_exists('bms_find_database_content_by_slug_status')) {
-            $page = bms_find_database_content_by_slug_status($slug, 'published', 'stream');
-        }
+        $page = bms_find_database_content_by_slug_status($slug, 'published', 'stream');
         if (!$page) {
-            $aliasTarget = function_exists('bms_activitypub_permalink_alias_target')
-                ? bms_activitypub_permalink_alias_target($slug)
-                : '';
+            $aliasTarget = bms_activitypub_permalink_alias_target($slug);
             if ($aliasTarget !== '') {
                 http_response_code(301);
                 bms_redirect($aliasTarget);

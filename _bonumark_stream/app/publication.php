@@ -8,6 +8,8 @@
  * make normal publishing depend on an external service.
  */
 
+require_once __DIR__ . '/functions.php';
+
 function bms_register_publication_transition_handler(string $name, callable $handler): void
 {
     $name = strtolower(trim($name));
