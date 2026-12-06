@@ -9,13 +9,10 @@ bms_require_capability('manage_appearance');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     $action = (string)($_POST['theme_action'] ?? '');
-    $slug = function_exists('bms_theme_slug') ? bms_theme_slug((string)($_POST['slug'] ?? 'default')) : 'default';
+    $slug = bms_theme_slug((string)($_POST['slug'] ?? 'default'));
 
     try {
         if ($action === 'activate') {
-            if (!function_exists('bms_activate_public_theme')) {
-                throw new RuntimeException('Theme activation is not available.');
-            }
             $theme = bms_activate_public_theme($slug);
             bms_flash('Theme activated: ' . (string)($theme['name'] ?? $slug) . '. Dynamic public routes use the new theme immediately; use Static Site Export only when you want a portable HTML copy.', 'success');
             bms_redirect(bms_admin_url('theme.php'));
@@ -29,15 +26,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$activePackage = function_exists('bms_active_public_theme_slug') ? bms_active_public_theme_slug() : 'default';
-$packages = function_exists('bms_public_theme_packages') ? bms_public_theme_packages() : ['default' => ['slug' => 'default', 'name' => 'Midnight Ledger', 'description' => 'The default Bonumark Stream public theme.']];
-$discoveryIssues = function_exists('bms_public_theme_discovery_issues') ? bms_public_theme_discovery_issues() : [];
+$activePackage = bms_active_public_theme_slug();
+$packages = bms_public_theme_packages();
+$discoveryIssues = bms_public_theme_discovery_issues();
 $themeCount = count($packages);
 $readyThemeCount = 0;
 foreach ($packages as $themePackage) {
     $packageHealth = is_array($themePackage['health'] ?? null)
         ? $themePackage['health']
-        : (function_exists('bms_public_theme_package_health') ? bms_public_theme_package_health($themePackage) : ['valid' => true]);
+        : bms_public_theme_package_health($themePackage);
     if (!empty($packageHealth['valid'])) {
         $readyThemeCount++;
     }
@@ -70,13 +67,13 @@ bms_admin_header('Themes', [
 <section class="appearance-theme-grid" aria-label="Installed themes">
   <?php foreach ($packages as $key => $theme): ?>
     <?php
-      $slug = function_exists('bms_theme_slug') ? bms_theme_slug($key) : $key;
-      $screenshotUrl = function_exists('bms_public_theme_screenshot_url') ? bms_public_theme_screenshot_url($theme) : '';
-      $health = is_array($theme['health'] ?? null) ? $theme['health'] : (function_exists('bms_public_theme_package_health') ? bms_public_theme_package_health($theme) : ['valid' => true, 'label' => 'Ready', 'errors' => [], 'warnings' => []]);
-      $summary = function_exists('bms_public_theme_manager_summary') ? bms_public_theme_manager_summary($theme) : ['valid' => !empty($health['valid']), 'asset_total' => 0, 'asset_missing' => 0, 'setting_total' => count((array)($theme['settings'] ?? [])), 'support_total' => 0, 'renderer' => 'Legacy Core Renderer', 'layout_total' => 0];
+      $slug = bms_theme_slug($key);
+      $screenshotUrl = bms_public_theme_screenshot_url($theme);
+      $health = is_array($theme['health'] ?? null) ? $theme['health'] : bms_public_theme_package_health($theme);
+      $summary = bms_public_theme_manager_summary($theme);
       $isActive = $slug === $activePackage;
       $isValidTheme = !empty($summary['valid']);
-      $deleteStatus = function_exists('bms_public_theme_delete_status') ? bms_public_theme_delete_status($slug) : ['can_delete' => false];
+      $deleteStatus = bms_public_theme_delete_status($slug);
       $canDeleteTheme = !empty($deleteStatus['can_delete']);
       $healthErrors = is_array($health['errors'] ?? null) ? $health['errors'] : [];
       $healthWarnings = is_array($health['warnings'] ?? null) ? $health['warnings'] : [];

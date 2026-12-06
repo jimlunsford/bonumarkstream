@@ -1,11 +1,13 @@
 <?php
 
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/activitypub-security.php';
 require_once __DIR__ . '/activitypub-serialization.php';
 require_once __DIR__ . '/activitypub-delivery.php';
 require_once __DIR__ . '/activitypub-interactions.php';
 require_once __DIR__ . '/activitypub-owner.php';
 require_once __DIR__ . '/activitypub-operations.php';
+require_once __DIR__ . '/activitypub-inbox.php';
 
 /**
  * ActivityPub foundation.
@@ -17,7 +19,7 @@ require_once __DIR__ . '/activitypub-operations.php';
 
 function bms_activitypub_enabled(): bool
 {
-    return (string)bms_setting_or_config('activitypub_enabled', '0') === '1';
+    return (string)bms_setting_or_config('activitypub_enabled') === '1';
 }
 
 function bms_activitypub_actor_retirement(): ?array
@@ -85,7 +87,7 @@ function bms_activitypub_has_federation_history(): bool
 
 function bms_activitypub_configured_base_url(?string $baseUrl = null): array
 {
-    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url', ''));
+    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url'));
     if ($baseUrl === '') {
         return ['ok' => false, 'message' => 'A canonical base URL must be configured before ActivityPub can be enabled.'];
     }
@@ -108,8 +110,8 @@ function bms_activitypub_webfinger_routing_capability(?string $baseUrl = null, ?
     if (empty($url['ok'])) {
         return $url;
     }
-    $basePath = trim($basePath ?? (string)bms_setting_or_config('base_path', ''));
-    $urlPath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url', '')), PHP_URL_PATH) ?? ''), '/');
+    $basePath = trim($basePath ?? (string)bms_setting_or_config('base_path'));
+    $urlPath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), PHP_URL_PATH) ?? ''), '/');
     if (trim($basePath, '/') !== '' || $urlPath !== '') {
         return [
             'ok' => false,
@@ -211,7 +213,7 @@ function bms_activitypub_system_check_items(): array
     $keyHealth = bms_activitypub_signing_key_health();
     $operationalState = bms_activitypub_operational_state();
     $deliverySuspended = bms_activitypub_delivery_suspended();
-    $queueIssues = function_exists('bms_activitypub_queue_issues') ? bms_activitypub_queue_issues(500) : [];
+    $queueIssues = bms_activitypub_queue_issues(500);
 
     return [
         ['label' => 'ActivityPub canonical URL', 'status' => !empty($url['ok']) ? 'pass' : 'fail', 'message' => (string)$url['message']],

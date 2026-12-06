@@ -59,8 +59,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     bms_redirect($returnUrl);
 }
 
-$allUsers = function_exists('bms_list_users') ? bms_list_users() : [bms_current_user()];
-$pendingCounts = function_exists('bms_user_pending_counts') ? bms_user_pending_counts() : ['pending_verification' => 0, 'pending_approval' => 0];
+$allUsers = bms_list_users();
+$pendingCounts = bms_user_pending_counts();
 $statusCounts = ['all' => count($allUsers), 'active' => 0, 'pending' => 0, 'inactive' => 0];
 foreach ($allUsers as $row) {
     $rowStatus = bms_normalize_user_status((string)($row['status'] ?? 'active'));
@@ -125,7 +125,7 @@ bms_admin_header('Commenter accounts', [
           $rowStatus = bms_normalize_user_status((string)($row['status'] ?? 'active'));
           $statusLabel = bms_user_status_label($rowStatus);
           $statusClass = bms_accounts_admin_status_class($rowStatus);
-          $pendingReason = function_exists('bms_user_pending_reason') ? bms_user_pending_reason($row) : '';
+          $pendingReason = bms_user_pending_reason($row);
           $emailVerified = trim((string)($row['email_verified_at'] ?? '')) !== '';
           $manageUrl = bms_admin_url('user-edit.php?id=' . $userId);
           $profileUrl = bms_public_profile_url_for_user($row);

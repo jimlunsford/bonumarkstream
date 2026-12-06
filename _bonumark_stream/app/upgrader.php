@@ -505,16 +505,6 @@ function bms_upgrade_recovery_package_status(string $packageVersion, string $pac
     return $recorded !== '' && $packageSha256 !== '' && hash_equals($recorded, $packageSha256) ? 'match' : 'different';
 }
 
-function bms_upgrade_recovery_can_resume_package(string $packageVersion, string $packageSha256 = '', bool $acknowledgeDifferentPackage = false): bool
-{
-    try {
-        $status = bms_upgrade_recovery_package_status($packageVersion, $packageSha256);
-    } catch (Throwable $e) {
-        return false;
-    }
-    return $status === 'match' || ($status === 'different' && $acknowledgeDifferentPackage);
-}
-
 /** A recovery that needs the owner's acknowledgement of a different package. */
 class BmsUpgradeRecoveryPackageException extends RuntimeException
 {
@@ -780,39 +770,6 @@ function bms_upgrade_existing_manifest_file_set(string $publicRoot, array $manif
         $existing[$relative] = is_file($publicRoot . '/' . $relative);
     }
     return $existing;
-}
-
-function bms_upgrade_remove_new_package_files(string $publicRoot, array $manifestFiles, array $existingBefore): array
-{
-    $privateThemeSlugs = bms_upgrade_package_theme_slugs($manifestFiles, '_bonumark_stream/themes');
-    $publicThemeSlugs = bms_upgrade_package_theme_slugs($manifestFiles, 'assets/themes');
-    $removed = [];
-
-    $paths = array_keys($manifestFiles);
-    usort($paths, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
-
-    foreach ($paths as $relative) {
-        $relative = str_replace('\\', '/', ltrim((string)$relative, '/'));
-        if ($relative === '' || !empty($existingBefore[$relative])) {
-            continue;
-        }
-        if (bms_upgrade_cleanup_preserved_path($publicRoot, $relative, $privateThemeSlugs, $publicThemeSlugs) || !bms_upgrade_cleanup_managed_path($relative)) {
-            continue;
-        }
-
-        $path = $publicRoot . '/' . $relative;
-        if (!is_file($path) || is_link($path)) {
-            continue;
-        }
-        if (!@unlink($path)) {
-            throw new RuntimeException('Could not remove newly copied upgrade file during rollback: ' . $relative);
-        }
-        $removed[] = $relative;
-    }
-
-    bms_upgrade_remove_empty_directories($publicRoot, $privateThemeSlugs, $publicThemeSlugs);
-    sort($removed);
-    return $removed;
 }
 
 function bms_upgrade_restore_changed_software(array $changedFiles, array $removedObsolete, string $backupRoot, string $publicRoot, array $existingBefore, array $manifestFiles): array

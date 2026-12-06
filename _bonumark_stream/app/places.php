@@ -74,7 +74,7 @@ function bms_places_table_ready(): bool
     if ($ready !== null) {
         return $ready;
     }
-    if (!function_exists('bms_is_installed') || !bms_is_installed()) {
+    if (!bms_is_installed()) {
         return $ready = false;
     }
     try {
@@ -340,7 +340,7 @@ function bms_place_from_page(array $page): ?array
 function bms_place_existing_front_matter_for_slug(string $slug): array
 {
     $slug = bms_slugify($slug);
-    if ($slug === '' || !function_exists('bms_find_database_content_by_slug_status')) {
+    if ($slug === '') {
         return [];
     }
     foreach (['published', 'scheduled', 'draft'] as $status) {

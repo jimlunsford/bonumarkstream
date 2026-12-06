@@ -21,7 +21,7 @@ class BMS_Api_Exception extends RuntimeException
 
 function bms_api_enabled(): bool
 {
-    return (string)bms_setting_or_config('remote_posting_enabled', '0') === '1';
+    return (string)bms_setting_or_config('remote_posting_enabled') === '1';
 }
 
 /**
@@ -38,29 +38,29 @@ function bms_api_refused(Throwable $e, string $apiCode): Throwable
 
 function bms_api_rate_limit_per_minute(): int
 {
-    $limit = (int)bms_setting_or_config('remote_posting_rate_limit_per_minute', '60');
+    $limit = (int)bms_setting_or_config('remote_posting_rate_limit_per_minute');
     return max(5, min(600, $limit));
 }
 
 function bms_api_direct_publish_enabled(): bool
 {
-    return (string)bms_setting_or_config('remote_posting_direct_publish_enabled', '0') === '1';
+    return (string)bms_setting_or_config('remote_posting_direct_publish_enabled') === '1';
 }
 
 function bms_api_default_status(): string
 {
-    $status = strtolower(trim((string)bms_setting_or_config('remote_posting_default_status', 'draft')));
+    $status = strtolower(trim((string)bms_setting_or_config('remote_posting_default_status')));
     return $status === 'published' ? 'published' : 'draft';
 }
 
 function bms_api_publish_confirmation_required(): bool
 {
-    return (string)bms_setting_or_config('remote_posting_publish_confirmation_required', '1') !== '0';
+    return (string)bms_setting_or_config('remote_posting_publish_confirmation_required') !== '0';
 }
 
 function bms_api_remote_media_upload_enabled(): bool
 {
-    return (string)bms_setting_or_config('remote_media_upload_enabled', '0') === '1';
+    return (string)bms_setting_or_config('remote_media_upload_enabled') === '1';
 }
 
 function bms_api_normalize_requested_status(array $payload): string
@@ -719,7 +719,7 @@ function bms_api_media_response(array $media): array
     $url = $publicPath !== '' ? bms_site_url($publicPath) : '';
     $altText = trim((string)($media['alt_text'] ?? ''));
     $markdownAlt = bms_api_markdown_alt_text($altText);
-    $privacy = function_exists('bms_media_privacy_status') ? bms_media_privacy_status($media) : [];
+    $privacy = bms_media_privacy_status($media);
     return [
         'media_id' => (int)($media['id'] ?? 0),
         'url' => $url,
@@ -1555,18 +1555,18 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         default => 'drafts',
     };
 
-    if ($targetStatus === 'scheduled' && function_exists('bms_schedule_post_page')) {
+    if ($targetStatus === 'scheduled') {
         $postId = bms_schedule_post_page($page, 'scheduled', $filename, $authorId, $scheduledAtUtc);
-    } elseif (function_exists('bms_upsert_database_content') && bms_database_content_columns_ready()) {
+    } elseif (bms_database_content_columns_ready()) {
         $postId = bms_upsert_database_content($page, $section, $filename, $authorId);
-    } elseif (function_exists('bms_sync_stream_metadata')) {
+    } else {
         bms_sync_stream_metadata($page, $section, $filename, $authorId);
         $found = bms_find_database_content_by_slug_status((string)$page['slug'], $targetStatus, 'stream');
         $postId = is_array($found) ? (int)($found['id'] ?? 0) : 0;
     }
 
     if ($postId < 1) {
-        $found = function_exists('bms_find_database_content_by_slug_status') ? bms_find_database_content_by_slug_status((string)$page['slug'], $targetStatus, 'stream') : null;
+        $found = bms_find_database_content_by_slug_status((string)$page['slug'], $targetStatus, 'stream');
         $postId = is_array($found) ? (int)($found['id'] ?? 0) : 0;
     }
 
@@ -1588,11 +1588,6 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         'media_gallery' => $mediaGallery,
         'media_position' => (string)($embeddedMedia['position'] ?? 'after'),
     ];
-}
-
-function bms_api_create_remote_draft(array $payload, array $token): array
-{
-    return bms_api_create_remote_stream_post($payload, $token, 'draft');
 }
 
 

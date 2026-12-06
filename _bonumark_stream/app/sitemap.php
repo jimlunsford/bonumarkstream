@@ -4,22 +4,22 @@ require_once __DIR__ . '/profiles.php';
 
 function bms_sitemap_enabled(): bool
 {
-    return (string)bms_setting_or_config('sitemap_enabled', '1') === '1';
+    return (string)bms_setting_or_config('sitemap_enabled') === '1';
 }
 
 function bms_sitemap_include_stream_posts(): bool
 {
-    return (string)bms_setting_or_config('sitemap_include_stream_posts', '1') === '1';
+    return (string)bms_setting_or_config('sitemap_include_stream_posts') === '1';
 }
 
 function bms_sitemap_include_pages(): bool
 {
-    return (string)bms_setting_or_config('sitemap_include_pages', '1') === '1';
+    return (string)bms_setting_or_config('sitemap_include_pages') === '1';
 }
 
 function bms_sitemap_include_profiles(): bool
 {
-    return (string)bms_setting_or_config('sitemap_include_profiles', '0') === '1';
+    return (string)bms_setting_or_config('sitemap_include_profiles') === '1';
 }
 
 
@@ -98,10 +98,10 @@ function bms_sitemap_lastmod_from_content(array $item): string
 
 function bms_sitemap_content_is_indexable(array $item, string $type): bool
 {
-    if ($type === 'page' && function_exists('bms_page_robots_directive')) {
+    if ($type === 'page') {
         return !str_contains(strtolower(bms_page_robots_directive($item)), 'noindex');
     }
-    if ($type === 'stream' && function_exists('bms_stream_robots_directive')) {
+    if ($type === 'stream') {
         return !str_contains(strtolower(bms_stream_robots_directive($item)), 'noindex');
     }
     $robots = strtolower(trim((string)($item['robots'] ?? ($item['front_matter']['robots'] ?? ''))));

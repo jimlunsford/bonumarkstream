@@ -11,16 +11,9 @@ function bms_registration_modes(): array
     ];
 }
 
-function bms_registration_role_options(): array
-{
-    return [
-        'commenter' => 'Commenter',
-    ];
-}
-
 function bms_registration_mode(): string
 {
-    $mode = strtolower(trim((string)bms_setting_or_config('registration_mode', 'disabled')));
+    $mode = strtolower(trim((string)bms_setting_or_config('registration_mode')));
     return array_key_exists($mode, bms_registration_modes()) ? $mode : 'disabled';
 }
 
@@ -41,12 +34,12 @@ function bms_registration_default_role(): string
 
 function bms_registration_require_email_verification(): bool
 {
-    return (string)bms_setting_or_config('registration_require_email_verification', '1') === '1';
+    return (string)bms_setting_or_config('registration_require_email_verification') === '1';
 }
 
 function bms_registration_require_admin_approval(): bool
 {
-    return (string)bms_setting_or_config('registration_require_admin_approval', '0') === '1';
+    return (string)bms_setting_or_config('registration_require_admin_approval') === '1';
 }
 
 function bms_registration_account_requires_admin_approval(string $role = 'commenter'): bool
@@ -76,7 +69,7 @@ function bms_public_sign_in_failure_message(): string
 
 function bms_registration_honeypot_enabled(): bool
 {
-    return (string)bms_setting_or_config('registration_honeypot_enabled', '1') === '1';
+    return (string)bms_setting_or_config('registration_honeypot_enabled') === '1';
 }
 
 function bms_registration_mail_ready(): bool
@@ -186,11 +179,6 @@ function bms_registration_verification_url(string $token): string
     return bms_site_url('account.php?action=verify&token=' . rawurlencode($token));
 }
 
-function bms_registration_resend_url(): string
-{
-    return bms_url_path('account.php');
-}
-
 function bms_registration_resend_identifier_hash(string $identifier): string
 {
     $identifier = strtolower(trim($identifier));
@@ -297,7 +285,7 @@ function bms_registration_verify_token(string $token): array
 function bms_registration_send_verification_email(array $user, string $token): void
 {
     $settings = bms_mail_settings();
-    $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteName = (string)bms_setting_or_config('site_name');
     $url = bms_registration_verification_url($token);
     $displayName = trim((string)($user['display_name'] ?? $user['username'] ?? 'there'));
     $body = "Hi {$displayName},\n\n"
@@ -662,7 +650,7 @@ function bms_account_request_email_change(int $userId, string $newEmail): void
 function bms_account_send_email_change_confirmation(array $user, string $newEmail, string $token): void
 {
     $settings = bms_mail_settings();
-    $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteName = (string)bms_setting_or_config('site_name');
     $url = bms_account_email_change_url($token);
     $displayName = trim((string)($user['display_name'] ?? $user['username'] ?? 'there'));
     $body = "Hi {$displayName},\n\n"

@@ -7,6 +7,8 @@
  * wrapper, semantic element, accessibility behavior, and application action.
  */
 
+require_once __DIR__ . '/themes.php';
+
 function bms_theme_layout_supported_schema_versions(): array
 {
     return [1];

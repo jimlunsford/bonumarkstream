@@ -58,7 +58,7 @@ function bms_import_previews_ready(): bool
     if ($ready) {
         return true;
     }
-    if (!function_exists('bms_is_installed') || !bms_is_installed()) {
+    if (!bms_is_installed()) {
         return false;
     }
     try {

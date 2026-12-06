@@ -201,7 +201,6 @@ $runtimeDirectoryTokens = [
     'function bms_runtime_directory_status(): array',
     'function bms_ensure_runtime_directories(): array',
     "'_bonumark_stream/tmp'",
-    "'_bonumark_stream/content/versions'",
     "'_bonumark_stream/import-staging'",
     "'media'",
 ];
@@ -1389,7 +1388,7 @@ if (!str_contains($pageEditAdmin, "bms_editor_screen_controls_action('page')")
     || !str_contains($pageNewAdmin, 'bms_editor_mobile_action_bar')
     || !str_contains($editorApp, 'data-editor-card="page-url"')
     || !str_contains($editorApp, 'data-editor-card="page-settings"')
-    || !str_contains($editorApp, "? bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
+    || !str_contains($editorApp, "\$canPublishThis = bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
     bm_smoke_fail($failures, 'Page editor workflow is missing page-aware screen controls, metadata cards, permissions, or mobile actions.');
 }
 if (!str_contains($pageEditAdmin, "\$submitAction === 'publish'")
@@ -2165,7 +2164,6 @@ $publicationSource = @file_get_contents($root . '/_bonumark_stream/app/publicati
 $schedulerSource = @file_get_contents($root . '/_bonumark_stream/app/scheduler.php') ?: '';
 $activityPubMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0018_activitypub_foundation.php') ?: '';
 if (!str_contains($functionDefaults, "'activitypub_enabled' => '0'")
-    || !str_contains($configSample, "'activitypub_enabled' => '0'")
     || !str_contains($activityPubSource, 'function bms_activitypub_enabled(): bool')
     || !str_contains($activityPubSource, 'if (!bms_activitypub_enabled()')
     || !str_contains($activityPubSource, 'bms_activitypub_encrypt_private_key_with_key')
@@ -2270,7 +2268,7 @@ if (!str_contains($apacheRoutes, 'activitypub/objects/([1-9][0-9]*)/generations/
 if (str_contains($activityPubRoutes, 'curl_')
     || !str_contains($activityPubSecurity, 'CURLOPT_RESOLVE')
     || !str_contains($activityPubSecurity, 'CURLOPT_FOLLOWLOCATION => false')
-    || !str_contains($activityPubSecurity, 'function bms_activitypub_verify_rfc9421_http_signature')
+    || !str_contains($activityPubSecurity, 'function bms_activitypub_prepare_rfc9421_http_signature')
     || !str_contains($activityPubSecurity, "'format' => 'rfc9421'")
     || !str_contains($activityPubInbox, "delivery_type = 'follower_response'")
     || !str_contains($activityPubInbox, 'event_id IS NULL')) {

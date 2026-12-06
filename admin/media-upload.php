@@ -14,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         $media = bms_media_upload($file, (string)($_POST['alt_text'] ?? ''), (string)($_POST['caption'] ?? ''));
-        $privacy = function_exists('bms_media_privacy_status') ? bms_media_privacy_status($media) : [];
+        $privacy = bms_media_privacy_status($media);
         $privacyStatus = (string)($privacy['status'] ?? '');
         if ($privacyStatus === 'unconfirmed') {
             bms_flash('Media uploaded with a randomized filename, but metadata removal could not be confirmed. Review the media privacy warning.', 'warning');
@@ -48,7 +48,7 @@ bms_admin_header('Add New Media', [
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <label for="media_file">Media file</label>
     <input id="media_file" type="file" name="media_file" accept="<?= htmlspecialchars(bms_allowed_media_accept_attribute(), ENT_QUOTES, 'UTF-8') ?>" required>
-    <p class="field-help">Supported formats: <?= htmlspecialchars(bms_allowed_media_extensions_label(), ENT_QUOTES, 'UTF-8') ?>. Maximum size: <?= function_exists('bms_current_media_upload_limit_mb') ? (int)bms_current_media_upload_limit_mb() : 8 ?> MB.</p>
+    <p class="field-help">Supported formats: <?= htmlspecialchars(bms_allowed_media_extensions_label(), ENT_QUOTES, 'UTF-8') ?>. Maximum size: <?= (int)bms_current_media_upload_limit_mb() ?> MB.</p>
 
     <label for="alt_text">Alt text / description</label>
     <input id="alt_text" type="text" name="alt_text" data-alt-text-limit="255" aria-describedby="alt-text-help" value="<?= htmlspecialchars((string)($_POST['alt_text'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="Describe the media for accessibility">

@@ -7,13 +7,13 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_settings');
 
-$baseUrl = (string)bms_setting_or_config('base_url', '');
+$baseUrl = (string)bms_setting_or_config('base_url');
 $httpsEnabled = str_starts_with(strtolower($baseUrl), 'https://');
 $currentUser = bms_current_user();
 $username = (string)($currentUser['username'] ?? 'admin');
 $registrationMode = bms_registration_mode();
 $registrationLabel = bms_registration_modes()[$registrationMode] ?? ucfirst($registrationMode);
-$remoteEnabled = (string)bms_setting_or_config('remote_posting_enabled', '0') === '1';
+$remoteEnabled = (string)bms_setting_or_config('remote_posting_enabled') === '1';
 $tokens = bms_api_list_tokens();
 $activeTokens = count(array_filter($tokens, static function (array $token): bool {
     if ((string)($token['status'] ?? '') !== 'active') {
@@ -23,7 +23,7 @@ $activeTokens = count(array_filter($tokens, static function (array $token): bool
     $expiresTimestamp = $expiresAt !== '' ? strtotime($expiresAt) : false;
     return $expiresTimestamp === false || $expiresTimestamp >= time();
 }));
-$rememberLoginEnabled = function_exists('bms_remember_login_enabled') ? bms_remember_login_enabled() : true;
+$rememberLoginEnabled = bms_remember_login_enabled();
 $mailRecoveryReady = bms_password_recovery_mail_ready();
 
 bms_admin_header('Security', [

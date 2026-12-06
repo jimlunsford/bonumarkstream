@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/importers.php';
+
 class BMS_JsonImporter implements BMS_ImporterInterface
 {
     /** The keys whose array or object holds the records, first to last. */

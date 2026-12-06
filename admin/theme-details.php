@@ -6,8 +6,8 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_appearance');
 
-$slug = function_exists('bms_theme_slug') ? bms_theme_slug((string)($_GET['slug'] ?? $_POST['slug'] ?? 'default')) : 'default';
-$packages = function_exists('bms_public_theme_packages') ? bms_public_theme_packages() : [];
+$slug = bms_theme_slug((string)($_GET['slug'] ?? $_POST['slug'] ?? 'default'));
+$packages = bms_public_theme_packages();
 $theme = $packages[$slug] ?? null;
 
 if (!$theme) {
@@ -35,16 +35,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$activeSlug = function_exists('bms_active_public_theme_slug') ? bms_active_public_theme_slug() : 'default';
+$activeSlug = bms_active_public_theme_slug();
 $isActive = $slug === $activeSlug;
 $health = is_array($theme['health'] ?? null) ? $theme['health'] : bms_public_theme_package_health($theme);
-$summary = function_exists('bms_public_theme_manager_summary') ? bms_public_theme_manager_summary($theme) : ['valid' => !empty($health['valid'])];
-$assetRows = function_exists('bms_public_theme_asset_inventory') ? bms_public_theme_asset_inventory($theme) : [];
-$layoutRows = function_exists('bms_public_theme_layout_inventory') ? bms_public_theme_layout_inventory($theme) : [];
-$supports = function_exists('bms_public_theme_supports_list') ? bms_public_theme_supports_list($theme) : [];
+$summary = bms_public_theme_manager_summary($theme);
+$assetRows = bms_public_theme_asset_inventory($theme);
+$layoutRows = bms_public_theme_layout_inventory($theme);
+$supports = bms_public_theme_supports_list($theme);
 $settings = is_array($theme['settings'] ?? null) ? $theme['settings'] : [];
-$screenshotUrl = function_exists('bms_public_theme_screenshot_url') ? bms_public_theme_screenshot_url($theme) : '';
-$deleteStatus = function_exists('bms_public_theme_delete_status') ? bms_public_theme_delete_status($slug) : ['can_delete' => false, 'errors' => []];
+$screenshotUrl = bms_public_theme_screenshot_url($theme);
+$deleteStatus = bms_public_theme_delete_status($slug);
 $canDelete = !empty($deleteStatus['can_delete']);
 $canActivate = !empty($summary['valid']);
 $errors = is_array($health['errors'] ?? null) ? $health['errors'] : [];

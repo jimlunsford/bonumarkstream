@@ -12,6 +12,8 @@
  * The key is never shown in a page. Installation deletes the key file.
  */
 
+require_once __DIR__ . '/functions.php';
+
 function bms_install_key_path(): string
 {
     return bms_root_path('setup-key.php');

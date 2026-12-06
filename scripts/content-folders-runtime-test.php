@@ -1,0 +1,263 @@
+<?php
+/**
+ * Content folders, runtime check (Work 60).
+ *
+ * Before the database held posts, each post was a Markdown file under
+ * _bonumark_stream/content/. What the site still reads there:
+ *
+ * - the Markdown Folders folders, content/drafts/, published/, pages/drafts/
+ *   and pages/published/, whose files wait to be imported. A new Stream Post
+ *   or Page, in Admin or in Import, never gets the slug of a waiting file of
+ *   its kind: the file's import would replace the post with that slug and
+ *   status.
+ * - content/versions/, which no published release since v0.3.2 writes to.
+ *   A Markdown or Full export carries any files an earlier version left
+ *   there.
+ * - content/revisions/, whose files hold the text of revisions recorded
+ *   without it. Admin → System → Recovery reads them; see
+ *   scripts/link-recovery-runtime-test.php.
+ *
+ * Checked here:
+ *
+ * 1. Slugs for posts and Pages in the database are chosen as before, and a
+ *    file waiting in a Markdown Folders folder still holds its slug.
+ * 2. Import finds the same duplicates as before: a post or Page in the
+ *    database, or a file waiting in a Markdown Folders folder. A file in
+ *    content/scheduled/, a folder nothing imports, is no longer one.
+ * 3. The runtime storage the installer and upgrades create and System Check
+ *    reports no longer includes content/versions/ or
+ *    tmp/static-site-exports/, and neither is created. The cleanup of stale
+ *    temporary files still clears old exports from tmp/static-site-exports/.
+ * 4. Markdown and Full exports carry the files left in content/versions/,
+ *    and a site without that folder exports without it.
+ *
+ *   BMS_CONTENT_FOLDERS_TEST_SOURCE  the tree to check; this checkout by default
+ *
+ * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
+ * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = rtrim((string)getenv('BMS_CONTENT_FOLDERS_TEST_SOURCE') ?: dirname(__DIR__), '/');
+
+/** Posts and Pages in the database, and files waiting in the content folders. */
+function cf_seed(string $site): void
+{
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . 'users` ORDER BY id LIMIT 1')->fetchColumn();
+        foreach ([['hello', 'published', 'stream'], ['hello-2', 'draft', 'stream'], ['notes', 'scheduled', 'stream'], ['about', 'published', 'page'], ['contact', 'draft', 'page']] as [$slug, $status, $type]) {
+            $fields = ['title' => ucfirst($slug), 'seo_title' => ucfirst($slug), 'slug' => $slug, 'status' => $status, 'content_type' => $type, 'date' => '2026-01-02'];
+            if ($status === 'scheduled') {
+                $fields['scheduled_at'] = '2099-01-02 12:00:00';
+            }
+            $section = $type === 'page' ? 'pages/' . ($status === 'draft' ? 'drafts' : 'published') : ($status === 'draft' ? 'drafts' : $status);
+            bms_upsert_database_content(bms_parse_markdown_string(bms_build_markdown_document($fields, 'Body of ' . $slug . '.')), $section, $slug . '.md', $owner);
+        }
+        // Waiting in Markdown Folders folders, and left in a folder nothing imports.
+        foreach (['drafts/waiting.md' => 'Waiting', 'pages/published/waiting-page.md' => 'Waiting page', 'scheduled/leftover.md' => 'Leftover'] as $path => $title) {
+            bms_write_file(bms_content_path($path), bms_build_markdown_document(['title' => $title, 'slug' => basename($path, '.md'), 'date' => '2026-01-03'], 'Waiting body.'));
+        }
+        PHP);
+}
+
+// Slugs asked for: kind, slug, the slug of the post being edited, the slug
+// given, and why.
+const CF_SLUG_CASES = [
+    ['stream', 'hello', '', 'hello-3', 'Stream Posts have hello and hello-2'],
+    ['stream', 'hello', 'hello', 'hello', 'a post keeps its own slug'],
+    ['stream', 'notes', '', 'notes-2', 'a scheduled Stream Post has notes'],
+    ['stream', 'about', '', 'about', 'only a Page has about'],
+    ['stream', 'new-post', '', 'new-post', 'nothing has new-post'],
+    ['page', 'about', '', 'about-2', 'a Page has about'],
+    ['page', 'about', 'about', 'about', 'a Page keeps its own slug'],
+    ['page', 'contact', '', 'contact-2', 'a draft Page has contact'],
+    ['page', 'hello', '', 'hello-3', 'Pages avoid the slugs of Stream Posts too'],
+    ['page', 'admin', '', 'page-admin', 'admin is reserved'],
+    ['stream', 'waiting', '', 'waiting-2', 'a file waits in content/drafts/'],
+    ['page', 'waiting', '', 'waiting-2', 'Pages avoid the files waiting for Stream Posts too'],
+    ['page', 'waiting-page', '', 'waiting-page-2', 'a file waits in content/pages/published/'],
+    ['stream', 'waiting-page', '', 'waiting-page', 'Stream Posts do not avoid the files waiting for Pages'],
+    ['stream', 'leftover', '', 'leftover', 'nothing imports content/scheduled/'],
+];
+
+// Items imported with "Skip duplicate slugs", then with "Rename duplicate
+// slugs": kind, slug, what is stored, and why.
+const CF_SKIP_CASES = [
+    ['stream', 'hello', 'skipped', 'a published Stream Post has hello'],
+    ['stream', 'hello-2', 'skipped', 'a draft Stream Post has hello-2'],
+    ['stream', 'notes', 'skipped', 'a scheduled Stream Post has notes'],
+    ['page', 'about', 'skipped', 'a Page has about'],
+    ['page', 'contact', 'skipped', 'a draft Page has contact'],
+    ['stream', 'waiting', 'skipped', 'a file waits in content/drafts/'],
+    ['page', 'waiting-page', 'skipped', 'a file waits in content/pages/published/'],
+    ['stream', 'fresh', 'fresh', 'nothing has fresh'],
+    ['stream', 'leftover', 'leftover', 'nothing imports content/scheduled/'],
+];
+
+const CF_RENAME_CASES = [
+    ['stream', 'hello', 'hello-3', 'Stream Posts have hello and hello-2'],
+    ['stream', 'fresh', 'fresh-2', 'the post imported above has fresh'],
+    ['page', 'about', 'about-2', 'a Page has about'],
+    ['stream', 'waiting', 'waiting-2', 'a file waits in content/drafts/'],
+    ['page', 'waiting-page', 'waiting-page-2', 'a file waits in content/pages/published/'],
+];
+
+fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . "\nSource: " . $source . "\n");
+
+bts_section('Slugs', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    cf_seed($site);
+    $slugs = bts_run($site, <<<'PHP'
+        $slugs = [];
+        foreach ($arguments['cases'] as $case) {
+            [$kind, $base, $current] = $case;
+            $slugs[] = $kind === 'page' ? bms_page_unique_slug($base, $current) : bms_stream_unique_slug($base, $current);
+        }
+        bts_out($slugs);
+        PHP, ['cases' => array_map(static fn(array $case): array => array_slice($case, 0, 3), CF_SLUG_CASES)]);
+    foreach (CF_SLUG_CASES as $i => [$kind, $base, $current, $expected, $why]) {
+        bts_check(($slugs[$i] ?? '') === $expected, ($kind === 'page' ? 'Page' : 'Stream Post') . ' slug ' . $base . ($current !== '' ? ' (now ' . $current . ')' : '') . ' becomes ' . $expected . ': ' . $why
+            . (($slugs[$i] ?? '') === $expected ? '' : ' (got ' . ($slugs[$i] ?? '(none)') . ')'));
+    }
+    bts_site_stop($site);
+});
+
+bts_section('Import duplicates', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    cf_seed($site);
+    $results = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/importers.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . 'users` ORDER BY id LIMIT 1')->fetchColumn();
+        $results = [];
+        foreach ($arguments['runs'] as [$policy, $items]) {
+            foreach ($items as [$type, $slug]) {
+                $context = bms_import_commit_context('original', true, $policy);
+                $context['author_id'] = $owner;
+                $summary = bms_import_empty_summary();
+                // Pages come only from a Bonumark export, whose items keep their slugs.
+                $item = bms_import_make_item(['title' => 'Imported ' . $slug, 'slug' => $slug, 'body' => 'Imported body.', 'date' => '2024-03-01',
+                    'created_at' => '2024-03-01 07:00:00', 'status' => 'published', 'content_type' => $type, 'source' => 'Content folders test',
+                    'meta' => $type === 'page' ? ['exact' => '1'] : []]);
+                $result = bms_import_commit_item($item, $context, $summary);
+                $stored = '';
+                if ((int)$result['post_id'] > 0) {
+                    $stmt = $pdo->prepare('SELECT slug FROM `' . $prefix . 'posts` WHERE id = ?');
+                    $stmt->execute([(int)$result['post_id']]);
+                    $stored = (string)$stmt->fetchColumn();
+                }
+                $results[] = $result['status'] === 'skipped' ? 'skipped' : $stored;
+            }
+        }
+        bts_out($results);
+        PHP, ['runs' => [
+            ['skip', array_map(static fn(array $case): array => [$case[0], $case[1]], CF_SKIP_CASES)],
+            ['rename', array_map(static fn(array $case): array => [$case[0], $case[1]], CF_RENAME_CASES)],
+        ]]);
+    foreach (array_merge(CF_SKIP_CASES, CF_RENAME_CASES) as $i => [$type, $slug, $expected, $why]) {
+        $policy = $i < count(CF_SKIP_CASES) ? 'Skip duplicate slugs' : 'Rename duplicate slugs';
+        bts_check(($results[$i] ?? '') === $expected, $policy . ': an imported ' . ($type === 'page' ? 'Page' : 'Stream Post') . ' ' . $slug . ' is '
+            . ($expected === 'skipped' ? 'skipped' : 'stored as ' . $expected) . ', ' . $why . (($results[$i] ?? '') === $expected ? '' : ' (got ' . ($results[$i] ?? '(none)') . ')'));
+    }
+    bts_site_stop($site);
+});
+
+bts_section('Why a waiting file holds its slug', static function () use ($source): void {
+    // A draft given the slug of a waiting file, as Admin would give it if
+    // slugs ignored the folder: Markdown Folders then replaces its text.
+    $site = bts_site_start(['source' => $source]);
+    $body = bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . 'users` ORDER BY id LIMIT 1')->fetchColumn();
+        bms_upsert_database_content(bms_parse_markdown_string(bms_build_markdown_document(['title' => 'Written in Admin', 'slug' => 'clash', 'status' => 'draft', 'content_type' => 'stream', 'date' => '2026-01-02'], 'Written in Admin.')), 'drafts', 'clash.md', $owner);
+        bms_write_file(bms_content_path('drafts/clash.md'), bms_build_markdown_document(['title' => 'Waiting file', 'slug' => 'clash', 'date' => '2026-01-03'], 'The waiting file.'));
+        bms_import_markdown_content_to_database(true);
+        bts_out(array_map('trim', $pdo->query('SELECT content_body FROM `' . $prefix . "posts` WHERE slug = 'clash'")->fetchAll(PDO::FETCH_COLUMN)));
+        PHP);
+    bts_check($body === ['The waiting file.'], 'Markdown Folders replaces the draft that has a waiting file\'s slug and status (' . json_encode($body) . ')');
+    bts_site_stop($site);
+});
+
+bts_section('Runtime storage and System Check', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $private = bts_site($site)['root'] . '/_bonumark_stream';
+    bts_remove_tree($private . '/content/versions');
+    bts_remove_tree($private . '/tmp/static-site-exports');
+    // What the installer and a completed upgrade run.
+    $runtime = bts_run($site, 'bts_out(array_values(bms_ensure_runtime_directories()));');
+    $paths = array_column($runtime, 'relative_path');
+    bts_check(!in_array('_bonumark_stream/content/versions', $paths, true) && !in_array('_bonumark_stream/tmp/static-site-exports', $paths, true),
+        'Runtime storage does not include content/versions/ or tmp/static-site-exports/ (' . implode(', ', $paths) . ')');
+    bts_check(!is_dir($private . '/content/versions') && !is_dir($private . '/tmp/static-site-exports'), 'The installer and upgrades create neither folder');
+    bts_check(count($runtime) === 7 && array_filter($runtime, static fn(array $directory): bool => empty($directory['writable'])) === [], 'The other ' . count($runtime) . ' runtime folders are created and writable');
+
+    $page = bts_request($site, '/admin/system-check.php', $owner);
+    preg_match_all('#<h3>(.*?)</h3>#s', $page['body'], $labels);
+    $labels = array_map(static fn(string $label): string => html_entity_decode($label, ENT_QUOTES, 'UTF-8'), $labels[1]);
+    bts_check($page['status'] === 200 && !in_array('Content versions writable', $labels, true) && !in_array('Static site export temp writable', $labels, true)
+        && !str_contains($page['body'], 'content/versions') && !str_contains($page['body'], 'static-site-exports'), 'System Check lists neither folder');
+    $expected = ['Private data writable', 'Private temporary storage writable', 'Temporary export storage writable', 'Upgrade temp writable', 'Upgrade backups writable', 'Import staging writable', 'Public media writable'];
+    bts_check(array_diff($expected, $labels) === [], 'System Check still lists the other runtime folders: ' . implode(', ', $expected));
+
+    // Exports left by an earlier version are still cleared after a day.
+    $old = $private . '/tmp/static-site-exports/export-' . str_repeat('a', 24);
+    $other = $private . '/tmp/static-site-exports/notes';
+    mkdir($old, 0700, true);
+    mkdir($other, 0700, true);
+    touch($old, time() - 2 * 86400);
+    touch($other, time() - 2 * 86400);
+    $removed = bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/temporary-files.php'; bts_out(bms_sweep_stale_temporary_files());");
+    bts_check(!is_dir($old) && is_dir($other) && (int)($removed['export_files'] ?? 0) === 1, 'The cleanup still clears an old export from tmp/static-site-exports/, and nothing else there');
+    bts_site_stop($site);
+});
+
+bts_section('Exports', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $private = bts_site($site)['root'] . '/_bonumark_stream';
+    $stored = "An earlier version.\n";
+    $versionFile = $private . '/content/versions/hello/20240101-000000.md';
+    @mkdir(dirname($versionFile), 0700, true);
+    file_put_contents($versionFile, $stored);
+
+    $export = static function (string $kind) use ($site, &$owner): array {
+        $form = bts_request($site, '/admin/export.php', $owner);
+        $response = bts_request($site, '/admin/export.php', $owner, ['csrf_token' => bts_token($form['body']), 'export_kind' => $kind], ['timeout' => 120]);
+        $entries = [];
+        if ($response['status'] === 200 && str_contains(implode("\n", $response['headers']), 'application/zip')) {
+            $file = tempnam(sys_get_temp_dir(), 'bms-cf-');
+            file_put_contents($file, $response['body']);
+            $zip = new ZipArchive();
+            if ($zip->open($file, ZipArchive::CHECKCONS) === true) {
+                for ($i = 0; $i < $zip->numFiles; $i++) {
+                    $name = (string)$zip->getNameIndex($i);
+                    $entries[$name] = (string)$zip->getFromIndex($i);
+                }
+                $zip->close();
+            }
+            @unlink($file);
+        }
+        return $entries;
+    };
+    foreach (['markdown' => 'Markdown', 'full' => 'Full'] as $kind => $label) {
+        $entries = $export($kind);
+        bts_check(isset($entries['markdown/manifest.json']) && ($entries['content/versions/hello/20240101-000000.md'] ?? null) === $stored,
+            'A ' . $label . ' export carries the file left in content/versions/, byte for byte');
+    }
+    bts_remove_tree($private . '/content/versions');
+    foreach (['markdown' => 'Markdown', 'full' => 'Full'] as $kind => $label) {
+        $entries = $export($kind);
+        $versions = array_filter(array_keys($entries), static fn(string $name): bool => str_starts_with($name, 'content/'));
+        bts_check(isset($entries['markdown/manifest.json']) && $versions === [], 'Without content/versions/, a ' . $label . ' export is built without it');
+    }
+    bts_site_stop($site);
+});
+
+bts_finish('Content folders runtime test');

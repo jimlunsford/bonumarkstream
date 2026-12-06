@@ -31,8 +31,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $defaultEditor = (string)bms_setting_or_config('default_editor_mode', 'visual');
-$mediaLimit = (int)bms_setting_or_config('media_upload_limit_mb', '32');
-$mediaPrivacyMode = (string)bms_setting_or_config('media_privacy_mode', 'best_effort');
+$mediaLimit = (int)bms_setting_or_config('media_upload_limit_mb');
+$mediaPrivacyMode = (string)bms_setting_or_config('media_privacy_mode');
 if (!in_array($mediaPrivacyMode, ['best_effort', 'strict'], true)) {
     $mediaPrivacyMode = 'best_effort';
 }

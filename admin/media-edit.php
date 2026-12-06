@@ -15,7 +15,7 @@ if (!$media) {
 }
 bms_require_media_item_access($media);
 
-$isTrashed = function_exists('bms_media_is_trashed') ? bms_media_is_trashed($media) : false;
+$isTrashed = bms_media_is_trashed($media);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
@@ -63,17 +63,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $url = bms_media_public_url_for_item($media);
 $markdown = bms_media_markdown($media);
-$kind = function_exists('bms_media_kind_label') ? bms_media_kind_label($media) : 'Media';
-$isImage = function_exists('bms_media_is_image_item') ? bms_media_is_image_item($media) : str_starts_with((string)($media['mime_type'] ?? ''), 'image/');
+$kind = bms_media_kind_label($media);
+$isImage = bms_media_is_image_item($media);
 $width = (int)($media['width'] ?? 0);
 $height = (int)($media['height'] ?? 0);
 $dimensions = $width > 0 && $height > 0 ? ($width . '×' . $height) : 'Not applicable';
-$usageSummary = function_exists('bms_media_usage_summary') ? bms_media_usage_summary($media) : 'Usage detection unavailable.';
-$variantReport = $isImage && function_exists('bms_media_image_variant_status') ? bms_media_image_variant_status($media) : [];
+$usageSummary = bms_media_usage_summary($media);
+$variantReport = $isImage ? bms_media_image_variant_status($media) : [];
 $variantEnvironment = is_array($variantReport['environment'] ?? null) ? $variantReport['environment'] : [];
 $variantTargets = is_array($variantReport['targets'] ?? null) ? $variantReport['targets'] : [];
 $variantSummary = $variantReport ? bms_media_variant_status_text($variantReport) : 'Not applicable';
-$privacy = function_exists('bms_media_privacy_status') ? bms_media_privacy_status($media) : ['status' => 'legacy_unchecked', 'label' => 'Not checked', 'class' => 'draft', 'note' => 'Privacy status unavailable.'];
+$privacy = bms_media_privacy_status($media);
 bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
     ['label' => 'Media Library', 'href' => bms_admin_url('media.php'), 'style' => 'secondary'],
     ['label' => 'Media Trash', 'href' => bms_admin_url('media.php?status=trash'), 'style' => 'secondary'],

@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $createdPage = bms_parse_markdown_string($raw);
         $filename = $createdPage['slug'] . '.md';
-        if (function_exists('bms_find_database_content_by_slug_status') && (bms_find_database_content_by_slug_status((string)$createdPage['slug'], 'draft', 'page') || bms_find_database_content_by_slug_status((string)$createdPage['slug'], 'published', 'page'))) {
+        if (bms_find_database_content_by_slug_status((string)$createdPage['slug'], 'draft', 'page') || bms_find_database_content_by_slug_status((string)$createdPage['slug'], 'published', 'page')) {
             throw new RuntimeException('A page with this slug already exists. Change the slug or edit the existing page.');
         }
         bms_insert_new_page($createdPage, $section, $filename, bms_current_user_id());

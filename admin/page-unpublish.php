@@ -6,14 +6,14 @@ bms_require_capability('manage_pages');
 bms_verify_csrf();
 $file = basename((string)($_POST['file'] ?? ''));
 try {
-    $page = function_exists('bms_find_database_content_by_markdown_path') ? bms_find_database_content_by_markdown_path('pages/published', $file) : null;
+    $page = bms_find_database_content_by_markdown_path('pages/published', $file);
     if ($file === '' || !$page) {
         throw new RuntimeException('Published page not found.');
     }
     bms_require_content_file_access('pages/published', $file, 'publish_content', $page);
     $draft = bms_database_content_page_for_status($page, 'draft', 'page');
     $draftFile = bms_database_content_filename_for_page($draft);
-    if (function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status((string)$draft['slug'], 'draft', 'page')) {
+    if (bms_find_database_content_by_slug_status((string)$draft['slug'], 'draft', 'page')) {
         throw new RuntimeException('A draft page already uses this slug.');
     }
     bms_update_existing_page($page, $draft, 'pages/drafts', $draftFile);

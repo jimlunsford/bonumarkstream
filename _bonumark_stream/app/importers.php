@@ -654,7 +654,7 @@ function bms_import_make_item(array $data): BMS_ImportItem
             'menu_label' => (string)($data['menu_label'] ?? ''),
             'menu_order' => (string)($data['menu_order'] ?? '100'),
         ];
-        $prepared = function_exists('bms_page_prepare_metadata_fields') ? bms_page_prepare_metadata_fields($fields, $body, '') : bms_stream_prepare_metadata_fields($fields, $body, '');
+        $prepared = bms_page_prepare_metadata_fields($fields, $body, '');
     } else {
         $fields = [
             'title' => $title,
@@ -715,10 +715,9 @@ function bms_import_unique_generated_slug(string $slug, string $contentType, arr
         if ($isTaken($candidate)) {
             continue;
         }
-        $used = function_exists('bms_database_slug_exists')
-            && ($contentType === 'page'
-                ? bms_database_slug_exists($candidate, '', 'page') || bms_database_slug_exists($candidate, '', 'stream')
-                : bms_database_slug_exists($candidate, '', 'stream'));
+        $used = $contentType === 'page'
+            ? bms_database_slug_exists($candidate, '', 'page') || bms_database_slug_exists($candidate, '', 'stream')
+            : bms_database_slug_exists($candidate, '', 'stream');
         if (!$used) {
             return $candidate;
         }
@@ -863,7 +862,7 @@ function bms_import_commit_context(string $targetStatus, bool $preserveDates, st
         'media_removed' => is_array($restore['media_removed'] ?? null) ? array_values(array_map('strval', $restore['media_removed'])) : [],
         'place_map' => is_array($restore['place_map'] ?? null) ? $restore['place_map'] : [],
         'media_cache' => [],
-        'author_id' => function_exists('bms_current_user_id') ? bms_current_user_id() : null,
+        'author_id' => bms_current_user_id(),
     ];
 }
 
@@ -992,18 +991,18 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             : bms_stream_unique_slug(bms_stream_slug_base($item->body, $createdAt, bms_stream_media_context_from_path($item->featuredMedia)));
     }
 
-    $duplicateExists = function_exists('bms_find_database_content_by_slug_status')
-        && (bms_find_database_content_by_slug_status($slug, 'published', $contentType) || bms_find_database_content_by_slug_status($slug, 'draft', $contentType) || bms_find_database_content_by_slug_status($slug, 'scheduled', $contentType));
+    $duplicateExists = bms_find_database_content_by_slug_status($slug, 'published', $contentType) || bms_find_database_content_by_slug_status($slug, 'draft', $contentType) || bms_find_database_content_by_slug_status($slug, 'scheduled', $contentType);
     if (!$duplicateExists) {
+        // A file waiting in a Markdown Folders folder holds the slug too:
+        // its import replaces a post with the same slug and status.
         if ($contentType === 'page') {
             $publishedPath = bms_content_path('pages/published/' . $slug . '.md');
             $draftPath = bms_content_path('pages/drafts/' . $slug . '.md');
         } else {
             $publishedPath = bms_content_path('published/' . $slug . '.md');
             $draftPath = bms_content_path('drafts/' . $slug . '.md');
-            $scheduledPath = bms_content_path('scheduled/' . $slug . '.md');
         }
-        $duplicateExists = is_file($publishedPath) || is_file($draftPath) || (!empty($scheduledPath) && is_file($scheduledPath));
+        $duplicateExists = is_file($publishedPath) || is_file($draftPath);
     }
     if ($duplicateExists) {
         if ($duplicatePolicy === 'skip') {
@@ -1038,7 +1037,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $mediaGallery = array_map(static fn($media): string => bms_portability_rewrite_media_value((string)$media, $changes['map']), $mediaGallery);
     }
 
-    $hasStagedMedia = function_exists('bms_import_extract_staged_media_urls') && count(bms_import_extract_staged_media_urls($body)) > 0;
+    $hasStagedMedia = count(bms_import_extract_staged_media_urls($body)) > 0;
     if (($mediaPolicy !== 'remote' && (!$exact || $mediaPolicy === 'skip')) || $hasStagedMedia) {
         $mediaResult = bms_import_apply_media_policy_to_body($body, $mediaPolicy, $context['media_cache']);
         $body = $mediaResult['body'];
@@ -1057,8 +1056,8 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         if ($galleryMedia === '') {
             continue;
         }
-        $isStaged = function_exists('bms_import_is_staged_media_url') && bms_import_is_staged_media_url($galleryMedia);
-        $isRemote = function_exists('bms_import_is_remote_http_url') && bms_import_is_remote_http_url($galleryMedia);
+        $isStaged = bms_import_is_staged_media_url($galleryMedia);
+        $isRemote = bms_import_is_remote_http_url($galleryMedia);
         $mediaNeedsProcessing = $isStaged
             || ($mediaPolicy === 'import' && $isRemote && !$exact)
             || ($mediaPolicy === 'skip' && ($isStaged || $isRemote));
@@ -1072,7 +1071,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
                 $summary['details'][] = $warning;
             }
             if (preg_match('/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
-                $mediaPath = function_exists('bms_import_local_url_to_media_path') ? bms_import_local_url_to_media_path((string)$mediaMatch[1]) : '';
+                $mediaPath = bms_import_local_url_to_media_path((string)$mediaMatch[1]);
                 $galleryMedia = $mediaPath !== '' ? $mediaPath : (string)$mediaMatch[1];
             } elseif ($mediaPolicy === 'skip') {
                 $galleryMedia = '';
@@ -1159,7 +1158,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $page['scheduled_at'] = $carried['scheduled_at'];
     }
     $filename = $page['slug'] . '.md';
-    if (function_exists('bms_find_database_content_by_slug_status') && bms_find_database_content_by_slug_status((string)$page['slug'], $status, $contentType)) {
+    if (bms_find_database_content_by_slug_status((string)$page['slug'], $status, $contentType)) {
         $summary['skipped']++;
         $summary['details'][] = 'Skipped duplicate content record: ' . $filename;
         return ['status' => 'skipped', 'post_id' => 0, 'message' => 'Skipped: a post with the slug ' . $page['slug'] . ' already exists.'];
@@ -1169,17 +1168,15 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     $authorId = $context['author_id'];
     bms_publication_import((bool)$context['federate'], static function () use ($contentType, $page, $databaseSection, $filename, $authorId): void {
         if ($contentType === 'page') {
-            if (function_exists('bms_sync_page_metadata')) {
-                bms_sync_page_metadata($page, $databaseSection, $filename, $authorId);
-            }
-        } elseif (function_exists('bms_sync_stream_metadata')) {
+            bms_sync_page_metadata($page, $databaseSection, $filename, $authorId);
+        } else {
             bms_sync_stream_metadata($page, $databaseSection, $filename, $authorId);
         }
     });
 
     // Columns the content record does not carry: the publication time, the
     // time a published post was scheduled for, and the pin state.
-    $post = function_exists('bms_find_post_by_slug_status') ? bms_find_post_by_slug_status((string)$page['slug'], $status, $contentType) : null;
+    $post = bms_find_post_by_slug_status((string)$page['slug'], $status, $contentType);
     $postId = is_array($post) ? (int)($post['id'] ?? 0) : 0;
     if ($postId < 1) {
         throw new RuntimeException('The post was not found after it was written.');

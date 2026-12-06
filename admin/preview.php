@@ -19,10 +19,7 @@ if ($file === '') {
     bms_admin_error_page('Content not found', 'The requested content record could not be found.', 404);
 }
 
-$page = null;
-if (function_exists('bms_find_database_content_by_markdown_path')) {
-    $page = bms_find_database_content_by_markdown_path($section, $file);
-}
+$page = bms_find_database_content_by_markdown_path($section, $file);
 
 if (!$page) {
     bms_admin_error_page('Content not found', 'The requested database record could not be found.', 404);

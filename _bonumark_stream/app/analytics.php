@@ -11,12 +11,12 @@ require_once __DIR__ . '/database.php';
 
 function bms_analytics_enabled(): bool
 {
-    return (string)bms_setting_or_config('analytics_enabled', '0') === '1';
+    return (string)bms_setting_or_config('analytics_enabled') === '1';
 }
 
 function bms_analytics_retention_days(): int
 {
-    $days = (int)bms_setting_or_config('analytics_retention_days', '90');
+    $days = (int)bms_setting_or_config('analytics_retention_days');
     $allowed = [30, 90, 180, 365, 730];
     return in_array($days, $allowed, true) ? $days : 90;
 }
@@ -356,13 +356,13 @@ function bms_analytics_content_label(array $row): string
     $slug = bms_slugify((string)($row['content_slug'] ?? ''));
     $type = (string)($row['content_type'] ?? '');
     try {
-        if ($slug !== '' && $type === 'stream' && function_exists('bms_find_database_content_by_slug_status')) {
+        if ($slug !== '' && $type === 'stream') {
             $post = bms_find_database_content_by_slug_status($slug, 'published', 'stream');
             if (is_array($post) && trim((string)($post['title'] ?? '')) !== '') {
                 return trim((string)$post['title']);
             }
         }
-        if ($slug !== '' && $type === 'page' && function_exists('bms_find_database_content_by_slug_status')) {
+        if ($slug !== '' && $type === 'page') {
             $page = bms_find_database_content_by_slug_status($slug, 'published', 'page');
             if (is_array($page) && trim((string)($page['title'] ?? '')) !== '') {
                 return trim((string)$page['title']);
@@ -372,32 +372,6 @@ function bms_analytics_content_label(array $row): string
         // Report paths remain usable when a content item has been removed.
     }
     return (string)($row['page_path'] ?? '/');
-}
-
-function bms_analytics_dashboard_summary(): array
-{
-    if (!bms_analytics_enabled()) {
-        return [
-            'enabled' => false,
-            'today_views' => 0,
-            'seven_day_views' => 0,
-            'top_path' => '',
-            'top_label' => 'No data yet',
-            'top_referrer' => 'No data yet',
-        ];
-    }
-    $today = bms_analytics_summary('today');
-    $seven = bms_analytics_summary('7d');
-    $topEntry = $seven['entries'][0] ?? [];
-    $topReferrer = $seven['referrers'][0] ?? [];
-    return [
-        'enabled' => bms_analytics_enabled(),
-        'today_views' => (int)($today['total'] ?? 0),
-        'seven_day_views' => (int)($seven['total'] ?? 0),
-        'top_path' => (string)($topEntry['page_path'] ?? ''),
-        'top_label' => $topEntry ? bms_analytics_content_label($topEntry) : 'No data yet',
-        'top_referrer' => (string)($topReferrer['referrer_domain'] ?? 'No data yet'),
-    ];
 }
 
 function bms_analytics_export_csv(string $range = '30d'): string

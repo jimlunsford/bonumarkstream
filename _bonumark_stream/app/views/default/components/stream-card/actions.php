@@ -32,7 +32,7 @@ $hasPinAction = (string)($data['pin_action'] ?? '') !== ''
             <?php
               $backUrl = trim((string)($data['back_url'] ?? ''));
               if ($backUrl === '' || $backUrl === 'stream/' || $backUrl === '/stream/') {
-                  $backUrl = function_exists('bms_stream_home_url') ? bms_stream_home_url() : '/';
+                  $backUrl = bms_stream_home_url();
               }
             ?>
             <a class="stream-meta-pill" href="<?= htmlspecialchars($backUrl, ENT_QUOTES, 'UTF-8') ?>"><span class="stream-meta-pill-icon" aria-hidden="true"></span><span><?= htmlspecialchars($backLabel, ENT_QUOTES, 'UTF-8') ?></span></a>

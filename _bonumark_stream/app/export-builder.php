@@ -519,6 +519,8 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'markdown_files':
             return bms_export_markdown_files_phase($cursor, $zip, $directory);
         case 'versions':
+            // Files an earlier version left in content/versions/, kept as
+            // owner data. Nothing writes there now.
             return bms_export_directory_phase($cursor, $zip, $directory, 'versions', bms_content_path('versions'), 'content/versions', false, $timeUp);
         case 'static_posts':
         case 'static_archive':
@@ -940,6 +942,7 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
  */
 function bms_export_write_static_sitemap(string $path): void
 {
+    require_once __DIR__ . '/sitemap.php';
     $output = fopen($path, 'wb');
     if ($output === false) {
         throw new RuntimeException('Could not write the static sitemap.');

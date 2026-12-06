@@ -29,6 +29,8 @@
  * since a post with media whose text read as nothing was marked noindex.
  */
 
+require_once __DIR__ . '/functions.php';
+
 /** v0.8.7's bms_stream_clean_text_for_seo(). */
 function bms_generated_text_old_clean(string $text): string
 {
@@ -165,7 +167,7 @@ function bms_generated_text_old_lower(string $title): string
 /** v0.8.7's bms_seo_site_title(); $blocks as for bms_generated_text_old_seo_clean_title(). */
 function bms_generated_text_old_site_title(bool $blocks): string
 {
-    $siteTitle = bms_generated_text_old_seo_clean_title((string)bms_setting_or_config('site_name', 'Bonumark Stream'), $blocks);
+    $siteTitle = bms_generated_text_old_seo_clean_title((string)bms_setting_or_config('site_name'), $blocks);
     return $siteTitle !== '' ? $siteTitle : 'Bonumark Stream';
 }
 
@@ -230,7 +232,7 @@ function bms_generated_text_old_description(string $body, string $createdAt = ''
         return bms_generated_text_old_limit($text, $limit, '…');
     }
 
-    $site = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $site = (string)bms_setting_or_config('site_name');
     $time = strtotime($createdAt) ?: time();
     if (trim($featuredMedia) !== '') {
         return 'Media post from ' . $site . ' on ' . date('F j, Y', $time) . '.';
@@ -279,6 +281,7 @@ function bms_generated_text_stream_inputs(array $frontMatter, string $body): arr
  */
 function bms_generated_text_changes(array $row): array
 {
+    require_once __DIR__ . '/renderer.php';
     $postType = (string)($row['post_type'] ?? '');
     $body = (string)($row['content_body'] ?? '');
     $frontMatter = json_decode((string)($row['content_front_matter'] ?? ''), true);

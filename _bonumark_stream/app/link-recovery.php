@@ -23,6 +23,8 @@
  * unsure: it is listed with what the revision had, and it is not restored.
  */
 
+require_once __DIR__ . '/database.php';
+
 /** Items listed on one page of the screen. */
 const BMS_LINK_RECOVERY_PER_PAGE = 20;
 /** Revisions read for one item, newest first. */
@@ -283,12 +285,6 @@ function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array 
         $result[$i] = $indexes !== [] ? ['indexes' => $indexes, 'moved' => false] : ['indexes' => $sameKey($key), 'moved' => true];
     }
     return $result;
-}
-
-/** The statuses whose items the screen reads; Trash is left alone. */
-function bms_link_recovery_statuses(): array
-{
-    return ['published', 'draft', 'scheduled'];
 }
 
 /** The SQL condition that keeps the posts whose text may hold a # address. */
@@ -636,7 +632,7 @@ function bms_link_recovery_restore(int $postId, array $ordinals, string $content
 
     $section = (string)$page['section'];
     $filename = (string)$page['filename'];
-    $authorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file($section, $filename) : null;
+    $authorId = bms_content_author_id_for_file($section, $filename);
     if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $authorId = (int)$page['author_id'];
     }

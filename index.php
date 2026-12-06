@@ -40,9 +40,7 @@ if (!bms_is_installed()) {
 }
 
 require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
-if (function_exists('bms_maybe_publish_due_scheduled_posts_for_public_request')) {
-    bms_maybe_publish_due_scheduled_posts_for_public_request('front-controller');
-}
+bms_maybe_publish_due_scheduled_posts_for_public_request('front-controller');
 
 if ($route === '' && isset($_GET['stream_page'])) {
     // Load More uses this explicit query key so shared-hosting installs do not
@@ -63,8 +61,8 @@ require_once __DIR__ . '/_bonumark_stream/app/registration.php';
 require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
 
 if (bms_homepage_mode() === 'stream') {
-    $includeComposer = function_exists('bms_is_logged_in') && bms_is_logged_in()
-        && function_exists('bms_current_user_can') && bms_current_user_can('edit_content');
+    $includeComposer = bms_is_logged_in()
+        && bms_current_user_can('edit_content');
     echo bms_render_stream_index_from_database($includeComposer, 1, 'home');
     exit;
 }

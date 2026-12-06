@@ -14,7 +14,7 @@ if (bms_is_logged_in()) {
 
 $error = '';
 $username = (string)($_POST['username'] ?? '');
-$rememberAvailable = function_exists('bms_remember_login_enabled') ? bms_remember_login_enabled() : true;
+$rememberAvailable = bms_remember_login_enabled();
 $remember = $rememberAvailable && !empty($_POST['remember_me']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf('admin-login');
@@ -27,7 +27,7 @@ $styleUrl = htmlspecialchars(bms_asset_url('assets/style.css'), ENT_QUOTES, 'UTF
 $adminStyleUrl = htmlspecialchars(bms_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
 $adminShellStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
 $signOutScriptUrl = htmlspecialchars(bms_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
-$pwaTags = function_exists('bms_pwa_meta_tags') ? bms_pwa_meta_tags() : '';
+$pwaTags = bms_pwa_meta_tags();
 // Showing the form starts no session: it carries a signed token instead.
 $csrfToken = bms_form_token('admin-login');
 ?>

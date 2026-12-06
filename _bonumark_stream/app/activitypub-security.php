@@ -7,6 +7,7 @@
  * validation and pinned-address transport in this file.
  */
 
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/network-guard.php';
 
 final class BmsActivityPubSecurityException extends RuntimeException
@@ -291,7 +292,7 @@ function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?c
     ], $transport, $resolver);
 
     if (in_array((int)($response['status'] ?? 0), [401, 403], true)) {
-        if ($signingKey === null && function_exists('bms_activitypub_active_signing_key')) {
+        if ($signingKey === null) {
             try {
                 $activeKey = bms_activitypub_active_signing_key(true);
                 $signingKey = is_array($activeKey) ? $activeKey : null;
@@ -670,11 +671,6 @@ function bms_activitypub_prepare_legacy_http_signature(array $request, int $now 
     ];
 }
 
-function bms_activitypub_verify_legacy_http_signature(array $request, string $publicKeyPem, int $now = 0): array
-{
-    return bms_activitypub_verify_prepared_http_signature(bms_activitypub_prepare_legacy_http_signature($request, $now), $publicKeyPem, $request['resolver'] ?? null);
-}
-
 function bms_activitypub_rfc9421_target_context(array $request, array $headers): array
 {
     $method = strtoupper(trim((string)($request['method'] ?? 'POST')));
@@ -801,11 +797,6 @@ function bms_activitypub_prepare_rfc9421_http_signature(array $request, int $now
         'fingerprint' => hash('sha256', "rfc9421\n" . $keyId . "\n" . base64_encode($signature) . "\n" . $created . "\n" . hash('sha256', $body)),
         'signed_headers' => $built['components'],
     ];
-}
-
-function bms_activitypub_verify_rfc9421_http_signature(array $request, string $publicKeyPem, int $now = 0): array
-{
-    return bms_activitypub_verify_prepared_http_signature(bms_activitypub_prepare_rfc9421_http_signature($request, $now), $publicKeyPem, $request['resolver'] ?? null);
 }
 
 /**

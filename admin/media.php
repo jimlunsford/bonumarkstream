@@ -5,13 +5,13 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_media');
 
-$status = function_exists('bms_media_normalize_status') ? bms_media_normalize_status((string)($_GET['status'] ?? $_POST['status'] ?? 'active')) : 'active';
+$status = bms_media_normalize_status((string)($_GET['status'] ?? $_POST['status'] ?? 'active'));
 $search = trim((string)($_GET['s'] ?? $_POST['s'] ?? ''));
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     $action = (string)($_POST['bulk_action'] ?? '');
-    $ids = function_exists('bms_media_ids_from_request') ? bms_media_ids_from_request($_POST) : [];
+    $ids = bms_media_ids_from_request($_POST);
 
     if ($action === '') {
         bms_flash('Choose a bulk media action.', 'error');
@@ -107,8 +107,8 @@ bms_admin_header('Media');
             $alt = (string)($media['alt_text'] ?? '');
             $caption = (string)($media['caption'] ?? '');
             $name = (string)($media['original_filename'] ?? $media['filename'] ?? 'Media item');
-            $kind = function_exists('bms_media_kind_label') ? bms_media_kind_label($media) : 'Media';
-            $isImage = function_exists('bms_media_is_image_item') ? bms_media_is_image_item($media) : str_starts_with((string)($media['mime_type'] ?? ''), 'image/');
+            $kind = bms_media_kind_label($media);
+            $isImage = bms_media_is_image_item($media);
             $width = (int)($media['width'] ?? 0);
             $height = (int)($media['height'] ?? 0);
             $dimensionLabel = $width > 0 && $height > 0 ? ($width . '×' . $height) : '';
@@ -116,7 +116,7 @@ bms_admin_header('Media');
             $metaParts = array_values(array_filter([$kind, $dimensionLabel, $sizeLabel], static fn ($value): bool => trim((string)$value) !== ''));
             $metaLabel = implode(' · ', $metaParts);
             $editUrl = bms_admin_url('media-edit.php?id=' . urlencode((string)$media['id']));
-            $privacy = function_exists('bms_media_privacy_status') ? bms_media_privacy_status($media) : ['label' => 'Not checked', 'class' => 'draft', 'note' => 'Privacy status unavailable.'];
+            $privacy = bms_media_privacy_status($media);
             $privacyLabel = (string)($privacy['label'] ?? 'Not checked');
             $privacyClass = preg_replace('/[^a-z0-9_-]+/i', '', (string)($privacy['class'] ?? 'draft')) ?: 'draft';
             $privacyNote = (string)($privacy['note'] ?? 'Privacy status unavailable.');

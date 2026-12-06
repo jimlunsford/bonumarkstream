@@ -7,6 +7,8 @@
  * documents. They do not write state, contact remote servers, or render themes.
  */
 
+require_once __DIR__ . '/database.php';
+
 function bms_activitypub_context(bool $includeSecurity = false): array|string
 {
     if (!$includeSecurity) {
@@ -25,7 +27,7 @@ function bms_activitypub_absolute_url(string $path = '', ?string $baseUrl = null
         return $path;
     }
 
-    $baseUrl = rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url', '')), '/');
+    $baseUrl = rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), '/');
     if ($path === '' || $path === '/') {
         return $baseUrl !== '' ? $baseUrl . '/' : '/';
     }
@@ -115,7 +117,7 @@ function bms_activitypub_datetime(string $value): string
 
 function bms_activitypub_account_host(?string $baseUrl = null): string
 {
-    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url', ''));
+    $baseUrl = trim($baseUrl ?? (string)bms_setting_or_config('base_url'));
     $host = strtolower(rtrim((string)(parse_url($baseUrl, PHP_URL_HOST) ?? ''), '.'));
     $port = (int)(parse_url($baseUrl, PHP_URL_PORT) ?? 0);
     return $port > 0 && $port !== 443 ? $host . ':' . $port : $host;
@@ -143,7 +145,7 @@ function bms_activitypub_profile_media_url(string $value, ?string $baseUrl = nul
     // An import's media is held until its post is saved, and counts as there.
     $exists = function_exists('bms_media_file_exists')
         ? bms_media_file_exists($value)
-        : !function_exists('bms_public_path') || is_file(bms_public_path($value));
+        : is_file(bms_public_path($value));
     if (!$exists) {
         return '';
     }
@@ -271,11 +273,11 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
         }
         $media = null;
         $relative = trim(str_replace('\\', '/', (string)(parse_url($url, PHP_URL_PATH) ?? '')), '/');
-        $basePath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url', '')), PHP_URL_PATH) ?? ''), '/');
+        $basePath = trim((string)(parse_url(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), PHP_URL_PATH) ?? ''), '/');
         if ($basePath !== '' && str_starts_with($relative, $basePath . '/')) {
             $relative = substr($relative, strlen($basePath) + 1);
         }
-        if (str_starts_with($relative, 'media/') && function_exists('bms_is_installed') && bms_is_installed()) {
+        if (str_starts_with($relative, 'media/') && bms_is_installed()) {
             try {
                 $mediaStmt = bms_db()->prepare('SELECT mime_type, width, height, alt_text, original_filename FROM ' . bms_table('media') . ' WHERE public_path = :public_path LIMIT 1');
                 $mediaStmt->execute(['public_path' => $relative]);
@@ -346,11 +348,9 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     if ($updated !== '' && $updated !== $published) {
         $object['updated'] = $updated;
     }
-    if (function_exists('bms_activitypub_reply_target_for_post')) {
-        $replyTarget = bms_activitypub_reply_target_for_post($postId);
-        if (is_array($replyTarget) && trim((string)($replyTarget['in_reply_to_uri'] ?? '')) !== '') {
-            $object['inReplyTo'] = (string)$replyTarget['in_reply_to_uri'];
-        }
+    $replyTarget = bms_activitypub_reply_target_for_post($postId);
+    if (is_array($replyTarget) && trim((string)($replyTarget['in_reply_to_uri'] ?? '')) !== '') {
+        $object['inReplyTo'] = (string)$replyTarget['in_reply_to_uri'];
     }
     $attachments = bms_activitypub_post_attachments($page, $baseUrl);
     if ($attachments !== []) {

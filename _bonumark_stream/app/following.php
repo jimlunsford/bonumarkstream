@@ -8,6 +8,8 @@
  * sanitized presentation data to the active public theme shell.
  */
 
+require_once __DIR__ . '/renderer.php';
+
 function bms_activitypub_following_access_state(bool $enabled, bool $loggedIn, bool $owner, bool $staticExport): string
 {
     if (!$enabled || $staticExport) {
@@ -247,6 +249,7 @@ function bms_activitypub_following_redirect_url(string $objectUri = ''): string
 
 function bms_handle_activitypub_following_route(bool $conversation = false): void
 {
+    require_once __DIR__ . '/routes.php';
     $access = bms_activitypub_following_access_state(
         bms_activitypub_enabled(),
         bms_is_logged_in(),
@@ -334,7 +337,7 @@ function bms_handle_activitypub_following_route(bool $conversation = false): voi
         }
     }
 
-    $siteName = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
+    $siteName = (string)bms_setting_or_config('site_name');
     echo bms_render_public_theme_template('following', [
         'private_surface' => true,
         'site_name' => $siteName,

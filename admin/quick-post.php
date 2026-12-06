@@ -70,9 +70,9 @@ try {
 
 
     if (preg_match('//u', $body) !== 1) { throw new InvalidArgumentException('Post text must be valid UTF-8.'); }
-    $locationFields = function_exists('bms_place_request_fields') ? bms_place_request_fields('') : [];
+    $locationFields = bms_place_request_fields('');
     $uploadField = $_FILES['stream_media'] ?? ($_FILES['stream_image'] ?? null);
-    $files = function_exists('bms_media_upload_files') ? bms_media_upload_files($uploadField) : (is_array($uploadField) ? [$uploadField] : []);
+    $files = bms_media_upload_files($uploadField);
     if (count($files) > 4) {
         throw new RuntimeException('Attach no more than four photos to one stream post.');
     }
@@ -132,9 +132,7 @@ try {
         'seo_title' => trim((string)($_POST['stream_seo_title'] ?? '')),
         'robots' => $robots,
     ];
-    if (function_exists('bms_link_preview_payload_from_request')) {
-        $fields = array_merge($fields, bms_link_preview_front_matter_fields(bms_link_preview_payload_from_request()));
-    }
+    $fields = array_merge($fields, bms_link_preview_front_matter_fields(bms_link_preview_payload_from_request()));
     $fields = array_merge($fields, $locationFields);
     $fields = bms_stream_prepare_metadata_fields($fields, $body);
 
@@ -145,20 +143,18 @@ try {
         throw new RuntimeException('Bonumark Stream could not create a valid post URL. Add more post text or enter a slug under Advanced.');
     }
 
-    if (function_exists('bms_find_database_content_by_slug_status')) {
-        foreach (['draft', 'published', 'scheduled'] as $existingStatus) {
-            if (bms_find_database_content_by_slug_status($slug, $existingStatus, 'stream')) {
-                throw new RuntimeException('Another stream post already uses this slug. Change the Advanced slug or edit the existing post.');
-            }
+    foreach (['draft', 'published', 'scheduled'] as $existingStatus) {
+        if (bms_find_database_content_by_slug_status($slug, $existingStatus, 'stream')) {
+            throw new RuntimeException('Another stream post already uses this slug. Change the Advanced slug or edit the existing post.');
         }
     }
 
     $filename = $slug . '.md';
     if ($replyObjectUri !== '') {
         bms_activitypub_save_owner_reply_post($page, $targetSection, $filename, bms_current_user_id(), $replyObjectUri);
-    } elseif ($targetStatus === 'scheduled' && function_exists('bms_schedule_post_page')) {
+    } elseif ($targetStatus === 'scheduled') {
         bms_schedule_post_page($page, 'scheduled', $filename, bms_current_user_id(), (string)$scheduledAtUtc);
-    } elseif (function_exists('bms_sync_stream_metadata')) {
+    } else {
         bms_sync_stream_metadata($page, $targetSection, $filename, bms_current_user_id());
     }
 
@@ -191,7 +187,7 @@ try {
     $safeToRetry = $requestStarted && (!$commitAttempted || $rolledBack);
     bms_composer_preserve_request($requestKey, $_POST, $safeToRetry);
     foreach (array_reverse($uploadedMedia) as $uploadedItem) {
-        if ($safeToRetry && function_exists('bms_media_discard_new_upload')) {
+        if ($safeToRetry) {
             bms_media_discard_new_upload($uploadedItem);
         }
     }

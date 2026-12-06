@@ -138,7 +138,7 @@ $counts = [
     'scheduled' => bms_stream_query_count(['statuses' => ['scheduled']]),
     'published' => bms_stream_query_count(['statuses' => ['published']]),
     'pinned' => bms_stream_query_count(['statuses' => ['published'], 'pinned' => true]),
-    'trash' => function_exists('bms_trash_count') ? bms_trash_count() : 0,
+    'trash' => bms_trash_count(),
 ];
 if ($status === 'trash') {
     $list = bms_trash_query_page($q, $sort === 'date_asc', $perPage, $requestedPage);
@@ -154,9 +154,7 @@ if ($status === 'trash') {
     ], $perPage, $requestedPage);
     $items = $list['pages'];
 }
-if (function_exists('bms_filter_content_items_for_current_user')) {
-    $items = bms_filter_content_items_for_current_user($items);
-}
+$items = bms_filter_content_items_for_current_user($items);
 $totalItems = $list['total'];
 $totalPages = $list['total_pages'];
 $currentPage = $list['page'];
@@ -270,14 +268,14 @@ bms_admin_header('Content');
           $itemStatus = (string)($item['content_status'] ?? 'draft');
           $itemType = $itemStatus === 'published' ? 'published' : ($itemStatus === 'scheduled' ? 'scheduled' : ($itemStatus === 'trash' ? 'trash' : 'draft'));
           $file = (string)($item['filename'] ?? '');
-          $canPublishItem = $itemStatus !== 'trash' && function_exists('bms_current_user_can') && function_exists('bms_content_subject_for_file') ? bms_current_user_can('publish_content', bms_content_subject_for_file($itemStatus === 'published' ? 'published' : ($itemStatus === 'scheduled' ? 'scheduled' : 'drafts'), $file, $item)) : false;
+          $canPublishItem = $itemStatus !== 'trash' ? bms_current_user_can('publish_content', bms_content_subject_for_file($itemStatus === 'published' ? 'published' : ($itemStatus === 'scheduled' ? 'scheduled' : 'drafts'), $file, $item)) : false;
           $itemTitle = trim((string)($item['title'] ?? ''));
           if ($itemTitle === '' || str_starts_with(strtolower($itemTitle), 'stream ')) {
               $itemTitle = bms_stream_admin_title_from_body((string)($item['body'] ?? ''), (string)($item['stream_created_at'] ?? $item['date'] ?? ''));
           }
           $itemPreview = bms_stream_preview_text($item, 120);
           $hasMedia = trim((string)($item['featured_media'] ?? $item['front_matter']['featured_media'] ?? '')) !== '';
-          $isPinned = function_exists('bms_is_pinned_stream_post') && bms_is_pinned_stream_post($item);
+          $isPinned = bms_is_pinned_stream_post($item);
           $displayDate = $itemStatus === 'trash'
               ? bms_format_stored_datetime((string)($item['deleted_at'] ?? ''))
               : bms_stream_display_date($item);

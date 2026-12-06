@@ -195,7 +195,7 @@ function bms_dispatch_activitypub_route(string $route): bool
         if ($contentType === null) {
             bms_activitypub_emit_error(406, 'No acceptable protocol representation is available.');
         }
-        $baseUrl = trim((string)bms_setting_or_config('base_url', ''));
+        $baseUrl = trim((string)bms_setting_or_config('base_url'));
         if ($route === 'activitypub_actor') {
             bms_activitypub_emit_json(bms_activitypub_actor_tombstone_document($retirement, $baseUrl), 410, $contentType);
         }
@@ -225,7 +225,7 @@ function bms_dispatch_activitypub_route(string $route): bool
             bms_activitypub_emit_error(405, 'Method not allowed.', ['Allow: POST', 'Cache-Control: no-store, private']);
         }
         try {
-            $baseUrl = trim((string)bms_setting_or_config('base_url', ''));
+            $baseUrl = trim((string)bms_setting_or_config('base_url'));
             if (empty(bms_activitypub_configured_base_url($baseUrl)['ok']) || !bms_is_installed()) {
                 bms_activitypub_emit_error(503, 'ActivityPub identity is not ready.', ['Cache-Control: no-store, private']);
             }
@@ -264,9 +264,9 @@ function bms_dispatch_activitypub_route(string $route): bool
         bms_activitypub_emit_error(406, 'No acceptable protocol representation is available.');
     }
 
-    $baseUrl = trim((string)bms_setting_or_config('base_url', ''));
+    $baseUrl = trim((string)bms_setting_or_config('base_url'));
     $baseUrlCheck = bms_activitypub_configured_base_url($baseUrl);
-    $routingCheck = bms_activitypub_webfinger_routing_capability($baseUrl, (string)bms_setting_or_config('base_path', ''));
+    $routingCheck = bms_activitypub_webfinger_routing_capability($baseUrl, (string)bms_setting_or_config('base_path'));
     if (empty($baseUrlCheck['ok']) || empty($routingCheck['ok']) || !bms_is_installed()) {
         bms_activitypub_emit_error(503, 'ActivityPub identity is not ready.');
     }

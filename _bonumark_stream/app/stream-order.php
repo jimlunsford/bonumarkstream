@@ -10,6 +10,8 @@
  * without sorting the archive.
  */
 
+require_once __DIR__ . '/database.php';
+
 /** Statuses a Stream Post list can hold, in the order Admin -> Content lists them. */
 function bms_stream_order_statuses(): array
 {

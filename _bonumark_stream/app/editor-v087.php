@@ -44,6 +44,8 @@
  * against the port as it runs that renderer.
  */
 
+require_once __DIR__ . '/database.php';
+
 /**
  * The renderers the port runs, by the last build that shipped each:
  * 'v0.8.7' for v0.8.6 and v0.8.7, 'v0.8.5' for v0.5.0 to v0.8.5.
@@ -931,7 +933,7 @@ function bms_v087_split_table_row(string $line): array
 /** v0.8.7's bms_site_url(): the configured base URL, then the path. */
 function bms_v087_site_url(string $path = ''): string
 {
-    $base = rtrim((string)bms_setting_or_config('base_url', ''), '/');
+    $base = rtrim((string)bms_setting_or_config('base_url'), '/');
     $urlPath = bms_url_path($path);
     return $base !== '' ? $base . $urlPath : $urlPath;
 }
@@ -950,12 +952,6 @@ function bms_v087_media_image_src(string $url): string
     }
     $clean = bms_v087_clean_url($rawUrl);
     return $clean !== '#' ? $clean : $rawUrl;
-}
-
-/** Forget the media look-ups kept for this request. */
-function bms_v087_media_cache_clear(): void
-{
-    bms_v087_media_cache(null);
 }
 
 /** The media look-ups kept for this request; null clears them. */
@@ -979,7 +975,7 @@ function bms_v087_media_filename_lookup_key(string $filename): string
 
     $extension = strtolower((string)pathinfo($filename, PATHINFO_EXTENSION));
     $name = (string)pathinfo($filename, PATHINFO_FILENAME);
-    $slug = function_exists('bms_slugify') ? bms_slugify($name) : strtolower((string)preg_replace('/[^A-Za-z0-9]+/', '-', $name));
+    $slug = bms_slugify($name);
     $slug = trim($slug, '-');
     if ($slug === '') {
         return '';
@@ -2355,28 +2351,6 @@ function bms_v087_node_find_all(BmsV087Node $node, string $name, array &$found =
         bms_v087_node_find_all($child, $name, $found);
     }
     return $found;
-}
-
-/** A node's tree as innerHTML would write it, for checks. */
-function bms_v087_node_html(BmsV087Node $node): string
-{
-    $html = '';
-    foreach ($node->children as $child) {
-        if (!$child->element) {
-            $html .= str_replace(['&', "\u{A0}", '<', '>'], ['&amp;', '&nbsp;', '&lt;', '&gt;'], $child->text);
-            continue;
-        }
-        $html .= '<' . $child->name;
-        foreach ($child->attributes as $name => $value) {
-            $html .= ' ' . $name . '="' . str_replace(['&', "\u{A0}", '"', '<', '>'], ['&amp;', '&nbsp;', '&quot;', '&lt;', '&gt;'], $value) . '"';
-        }
-        $html .= '>';
-        if (in_array($child->name, ['img', 'br', 'hr', 'source'], true)) {
-            continue;
-        }
-        $html .= bms_v087_node_html($child) . '</' . $child->name . '>';
-    }
-    return $html;
 }
 
 /*

@@ -37,24 +37,24 @@ function bms_scheduled_tasks_source_label(string $source): string
 
 function bms_scheduled_tasks_expected_interval_minutes(): int
 {
-    $minutes = (int)bms_setting_or_config('scheduled_tasks_expected_interval_minutes', '5');
+    $minutes = (int)bms_setting_or_config('scheduled_tasks_expected_interval_minutes');
     $allowed = [1, 5, 15, 30, 60];
     return in_array($minutes, $allowed, true) ? $minutes : 5;
 }
 
 function bms_scheduled_tasks_public_traffic_enabled(): bool
 {
-    return (string)bms_setting_or_config('scheduled_tasks_public_traffic_enabled', '1') !== '0';
+    return (string)bms_setting_or_config('scheduled_tasks_public_traffic_enabled') !== '0';
 }
 
 function bms_scheduled_tasks_heartbeat_enabled(): bool
 {
-    return (string)bms_setting_or_config('scheduled_tasks_heartbeat_enabled', '1') !== '0';
+    return (string)bms_setting_or_config('scheduled_tasks_heartbeat_enabled') !== '0';
 }
 
 function bms_scheduled_tasks_web_cron_enabled(): bool
 {
-    return (string)bms_setting_or_config('scheduled_tasks_web_cron_enabled', '0') === '1'
+    return (string)bms_setting_or_config('scheduled_tasks_web_cron_enabled') === '1'
         && trim((string)bms_setting('scheduled_tasks_web_cron_key_hash', '')) !== '';
 }
 
@@ -247,35 +247,6 @@ function bms_scheduled_tasks_disable_web_cron(): void
     bms_set_setting('scheduled_tasks_web_cron_key_hash', '');
 }
 
-function bms_scheduled_posts_due_count(): int
-{
-    if (!bms_is_installed() || !bms_database_content_columns_ready()) {
-        return 0;
-    }
-    try {
-        $stmt = bms_db()->query("SELECT COUNT(*) FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP()");
-        return (int)$stmt->fetchColumn();
-    } catch (Throwable $e) {
-        return 0;
-    }
-}
-
-function bms_upcoming_scheduled_posts(int $limit = 5): array
-{
-    if (!bms_is_installed() || !bms_database_content_columns_ready()) {
-        return [];
-    }
-    $limit = max(1, min(20, $limit));
-    try {
-        $stmt = bms_db()->prepare("SELECT * FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' ORDER BY scheduled_at ASC, id ASC LIMIT " . $limit);
-        $stmt->execute();
-        $rows = $stmt->fetchAll() ?: [];
-        return array_map('bms_database_row_to_content_page', $rows);
-    } catch (Throwable $e) {
-        return [];
-    }
-}
-
 function bms_scheduled_utc_to_site_date(string $utc): string
 {
     $utc = trim($utc);
@@ -375,7 +346,7 @@ function bms_publish_due_scheduled_posts(int $limit = 20): int
             }
         }
         bms_set_setting('scheduled_posts_last_due_check', (string)time());
-        if ($published > 0 && function_exists('bms_set_setting')) {
+        if ($published > 0) {
             bms_set_setting('public_output_stale', '1');
         }
         return $published;

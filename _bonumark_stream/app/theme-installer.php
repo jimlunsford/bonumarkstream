@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/themes.php';
 
 function bms_theme_installer_remove_directory(string $path): void
@@ -263,9 +264,7 @@ function bms_theme_installer_install_candidate(array $candidate, bool $replaceEx
         throw new RuntimeException('Protected themes cannot be replaced through the theme uploader. Use a different theme slug.');
     }
 
-    if (function_exists('bms_public_theme_cleanup_retired_bundled_leftovers')) {
-        bms_public_theme_cleanup_retired_bundled_leftovers();
-    }
+    bms_public_theme_cleanup_retired_bundled_leftovers();
 
     $privateRoot = rtrim((string)$candidate['private_root'], '/\\');
     $publicRoot = rtrim((string)$candidate['public_root'], '/\\');

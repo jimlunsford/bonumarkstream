@@ -9,9 +9,6 @@ $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
     try {
-        if (!function_exists('bms_import_markdown_content_to_database')) {
-            throw new RuntimeException('Markdown importer is unavailable.');
-        }
         $force = !empty($_POST['force_import']);
         // Imported posts reach followers only when the owner asks, and only
         // while ActivityPub is recording publications.
