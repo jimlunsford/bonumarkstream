@@ -409,6 +409,7 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
 
 function bms_render_comments_panel(string $slug, string $notice = ''): string
 {
+    require_once __DIR__ . '/themes.php';
     return bms_render_public_theme_template('comments', bms_comments_view_data($slug, $notice));
 }
 
@@ -436,6 +437,7 @@ function bms_comments_preview_view_data(array $page): array
 
 function bms_render_comments_preview_panel(array $page): string
 {
+    require_once __DIR__ . '/themes.php';
     return bms_render_public_theme_template('comments', bms_comments_preview_view_data($page));
 }
 
@@ -461,6 +463,7 @@ function bms_comments_mount_view_data(array $page): ?array
 
 function bms_render_comments_mount(array $page): string
 {
+    require_once __DIR__ . '/themes.php';
     if (function_exists('bms_public_preview_mode') && bms_public_preview_mode()) {
         return bms_render_comments_preview_panel($page);
     }

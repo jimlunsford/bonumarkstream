@@ -1,14 +1,13 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit('CLI only.'); }
+// _activitypub-ui.php loads functions.php, whose bms_admin_url(),
+// bms_site_url() and bms_format_stored_datetime() the view uses. With no
+// configuration the site has no base URL and runs on UTC; stored times show
+// as a UTC site shows them. scripts/admin-site-times-runtime-test.php checks
+// the conversion to another timezone.
 require_once dirname(__DIR__).'/admin/_activitypub-ui.php';
 function bms_csrf_token(): string { return 'fixture-csrf'; }
-function bms_admin_url(string $path): string { return '/admin/'.$path; }
-function bms_site_url(string $path): string { return 'https://local.test/'.$path; }
-// Stored times go through bms_format_stored_datetime() in functions.php,
-// which this test leaves out. The stand-in shows them as a UTC site would;
-// scripts/admin-site-times-runtime-test.php checks the real conversion.
-function bms_format_stored_datetime(string $value, ?DateTimeZone $storedIn = null): string { $value=trim($value); return $value==='' ? '' : (new DateTimeImmutable($value,$storedIn??new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('UTC'))->format('M j, Y g:i A').' UTC'; }
 function ap_check(bool $ok,string $message): void { if (!$ok) { throw new RuntimeException($message); } }
 define('BMS_ADMIN_ACTIVITYPUB_VIEW',true);
 set_error_handler(static function(int $severity,string $message): bool { if (error_reporting() & $severity) { throw new RuntimeException($message); } return false; });

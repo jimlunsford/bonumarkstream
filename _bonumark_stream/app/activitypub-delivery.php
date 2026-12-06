@@ -7,6 +7,8 @@
  * attempted. Only the scheduled worker performs network I/O.
  */
 
+require_once __DIR__ . '/database.php';
+
 function bms_activitypub_publication_payload_max_bytes(): int
 {
     return 5242880;

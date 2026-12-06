@@ -44,6 +44,7 @@
  * hold, such as one the owner typed by hand, makes the block unsure.
  */
 
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/editor-v087.php';
 require_once __DIR__ . '/link-recovery.php';
 

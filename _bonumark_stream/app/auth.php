@@ -1635,6 +1635,7 @@ function bms_profile_social_links_for_user(array $user): array
  */
 function bms_update_current_user_account(string $username, string $email = '', string $currentPassword = ''): array
 {
+    require_once __DIR__ . '/registration.php';
     $current = bms_current_user();
     $currentId = (int)($current['id'] ?? 0);
     if ($currentId < 1) {

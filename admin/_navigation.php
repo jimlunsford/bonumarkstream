@@ -4,6 +4,7 @@ if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
     http_response_code(403);
     exit;
 }
+require_once __DIR__ . '/../_bonumark_stream/app/functions.php';
 /* Presentation-only navigation. Route controllers retain their own capability checks. */
 
 function bms_admin_settings_groups(): array

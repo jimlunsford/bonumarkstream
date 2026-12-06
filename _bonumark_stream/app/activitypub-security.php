@@ -7,6 +7,7 @@
  * validation and pinned-address transport in this file.
  */
 
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/network-guard.php';
 
 final class BmsActivityPubSecurityException extends RuntimeException

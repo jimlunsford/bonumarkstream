@@ -29,6 +29,8 @@
  * since a post with media whose text read as nothing was marked noindex.
  */
 
+require_once __DIR__ . '/functions.php';
+
 /** v0.8.7's bms_stream_clean_text_for_seo(). */
 function bms_generated_text_old_clean(string $text): string
 {
@@ -279,6 +281,7 @@ function bms_generated_text_stream_inputs(array $frontMatter, string $body): arr
  */
 function bms_generated_text_changes(array $row): array
 {
+    require_once __DIR__ . '/renderer.php';
     $postType = (string)($row['post_type'] ?? '');
     $body = (string)($row['content_body'] ?? '');
     $frontMatter = json_decode((string)($row['content_front_matter'] ?? ''), true);

@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/database.php';
+
 function bms_activitypub_queue_summary(): array
 {
     $rows = bms_db()->query("SELECT delivery_type, status, COUNT(*) AS total, MIN(available_at) AS oldest_available_at, MAX(updated_at) AS latest_updated_at FROM " . bms_table('activitypub_deliveries') . ' GROUP BY delivery_type, status ORDER BY delivery_type, status');

@@ -1814,6 +1814,7 @@ function bms_page_slug_needs_generation(string $slug): bool
 
 function bms_page_prepare_metadata_fields(array $fields, string $body, string $currentSlug = ''): array
 {
+    require_once __DIR__ . '/renderer.php';
     $title = trim((string)($fields['title'] ?? ''));
     if ($title === '') {
         $title = bms_first_heading($body) ?: 'Untitled Page';

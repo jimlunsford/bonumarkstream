@@ -1,11 +1,13 @@
 <?php
 
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/activitypub-security.php';
 require_once __DIR__ . '/activitypub-serialization.php';
 require_once __DIR__ . '/activitypub-delivery.php';
 require_once __DIR__ . '/activitypub-interactions.php';
 require_once __DIR__ . '/activitypub-owner.php';
 require_once __DIR__ . '/activitypub-operations.php';
+require_once __DIR__ . '/activitypub-inbox.php';
 
 /**
  * ActivityPub foundation.

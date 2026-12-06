@@ -1,5 +1,8 @@
 <?php
 
+require_once dirname(__DIR__) . '/functions.php';
+require_once dirname(__DIR__) . '/markdown.php';
+
 /**
  * Markdown blocks from HTML, for the importers, written as the Markdown
  * renderer reads them back.

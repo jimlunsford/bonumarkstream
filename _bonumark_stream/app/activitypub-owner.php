@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/activitypub-security.php';
 require_once __DIR__ . '/activitypub-serialization.php';
 require_once __DIR__ . '/activitypub-interactions.php';

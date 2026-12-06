@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/importers.php';
+
 class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 {
     private const MAX_MARKDOWN_BYTES = 4194304;

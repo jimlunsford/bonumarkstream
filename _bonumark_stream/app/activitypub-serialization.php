@@ -7,6 +7,8 @@
  * documents. They do not write state, contact remote servers, or render themes.
  */
 
+require_once __DIR__ . '/database.php';
+
 function bms_activitypub_context(bool $includeSecurity = false): array|string
 {
     if (!$includeSecurity) {

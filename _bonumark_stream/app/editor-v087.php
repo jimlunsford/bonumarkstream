@@ -44,6 +44,8 @@
  * against the port as it runs that renderer.
  */
 
+require_once __DIR__ . '/database.php';
+
 /**
  * The renderers the port runs, by the last build that shipped each:
  * 'v0.8.7' for v0.8.6 and v0.8.7, 'v0.8.5' for v0.5.0 to v0.8.5.

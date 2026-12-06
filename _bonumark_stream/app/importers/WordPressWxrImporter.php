@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/importers.php';
+
 class BMS_WordPressWxrImporter implements BMS_ImporterInterface
 {
     public function label(): string

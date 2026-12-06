@@ -796,6 +796,7 @@ function bms_public_theme_setting(string $key, mixed $default = '', ?string $slu
 
 function bms_save_public_theme_settings(string $slug, array $rawSettings): void
 {
+    require_once __DIR__ . '/database.php';
     $slug = bms_theme_slug($slug);
     $schema = bms_public_theme_settings_schema($slug);
     $values = [];
@@ -1049,6 +1050,7 @@ function bms_public_theme_status_class(array $theme): string
 
 function bms_activate_public_theme(string $slug): array
 {
+    require_once __DIR__ . '/database.php';
     $slug = bms_theme_slug($slug);
     $packages = bms_public_theme_packages();
     if (!isset($packages[$slug])) {

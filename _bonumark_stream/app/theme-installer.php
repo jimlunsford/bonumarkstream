@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/themes.php';
 
 function bms_theme_installer_remove_directory(string $path): void

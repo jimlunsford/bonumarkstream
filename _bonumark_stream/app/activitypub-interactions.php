@@ -8,6 +8,8 @@
  * or anonymous Stream likes.
  */
 
+require_once __DIR__ . '/database.php';
+
 function bms_activitypub_stage5_activity_types(): array
 {
     return ['Create', 'Update', 'Delete', 'Like', 'Announce', 'Undo'];

@@ -2317,6 +2317,7 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
 
 function bms_profile_page_html(?array $user): string
 {
+    require_once __DIR__ . '/appearance.php';
     $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
     $titleRaw = $user ? (string)($user['display_name'] ?? $user['username']) : 'Profile not found';
     $canonicalPath = $user ? bms_public_profile_url_for_user($user) : bms_url_path('profile');

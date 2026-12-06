@@ -940,6 +940,7 @@ function bms_export_static_phase(string $phase, array &$cursor, BMS_ZipWriter $z
  */
 function bms_export_write_static_sitemap(string $path): void
 {
+    require_once __DIR__ . '/sitemap.php';
     $output = fopen($path, 'wb');
     if ($output === false) {
         throw new RuntimeException('Could not write the static sitemap.');

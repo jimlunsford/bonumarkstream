@@ -535,6 +535,7 @@ function bms_portability_media_text(string $value, int $limit): string
  */
 function bms_portability_restore_variants(array $item, string $token): array
 {
+    require_once __DIR__ . '/import-media.php';
     $variants = [];
     foreach ((array)($item['variants'] ?? []) as $variant) {
         if (!is_array($variant)) {
@@ -632,6 +633,7 @@ function bms_portability_insert_media_record(array $item, string $path, array $v
  */
 function bms_portability_restore_media_item(array $item, string $token): array
 {
+    require_once __DIR__ . '/import-media.php';
     $path = bms_portability_clean_media_path((string)($item['public_path'] ?? ''));
     if ($path === '' || bms_portability_media_category($path) !== 'library') {
         return ['status' => 'failed', 'path' => '', 'message' => 'Skipped a media file with an unsupported path.'];

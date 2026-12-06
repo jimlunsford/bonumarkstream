@@ -1,5 +1,7 @@
 <?php
 
+require_once dirname(__DIR__) . '/importers.php';
+
 class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
 {
     private const MAX_STAGED_MEDIA_BYTES = 64_000_000;

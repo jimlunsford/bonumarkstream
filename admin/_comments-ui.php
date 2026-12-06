@@ -4,6 +4,8 @@ if (realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
     http_response_code(403);
     exit;
 }
+require_once __DIR__ . '/../_bonumark_stream/app/comments.php';
+require_once __DIR__ . '/_layout.php';
 
 /** A comment's stored time, which the database keeps in UTC, on the site's clock. */
 function bms_comments_admin_date(string $value): string
