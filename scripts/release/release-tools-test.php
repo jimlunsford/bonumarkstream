@@ -194,5 +194,60 @@ rtt_check($code === 0
     && str_contains($output, 'v' . $newLine . '.x is the current development line'),
     'bump.php ' . $minor . ' supports the ' . $newLine . ' line in SECURITY.md and names it in README.md', $output);
 
+// ---------------------------------------------------------------------------
+// Item 3: scripts/release/build.sh
+// ---------------------------------------------------------------------------
+/** Run build.sh; returns its exit code and everything it printed. */
+function rtt_build(array $arguments): array
+{
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['bash', bmr_root() . '/scripts/release/build.sh'], $arguments));
+    return [$code, $stdout . $stderr];
+}
+
+$repository = rtt_fixture('build');
+$commit = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
+$out = bmr_temp_dir('test-build-out');
+$zipName = 'bonumark-stream-v' . $version . '.zip';
+[$code, $output] = rtt_build(['-C', $repository, $commit, $out]);
+$zipPath = $out . '/' . $zipName;
+$digest = is_file($zipPath) ? (string)hash_file('sha256', $zipPath) : '';
+rtt_check($code === 0 && $digest !== '' && str_contains($output, 'SHA-256: ' . $digest) && str_contains($output, 'Size:    ' . filesize($zipPath) . ' bytes')
+    && str_contains($output, 'Commit:  ' . $commit) && str_contains($output, 'the two ZIPs are identical'),
+    'build.sh builds ' . $zipName . ' twice from the commit and prints its commit, SHA-256 and size', $output);
+$entries = [];
+$zip = new ZipArchive();
+if ($digest !== '' && $zip->open($zipPath) === true) {
+    for ($index = 0; $index < $zip->numFiles; $index++) {
+        $name = (string)$zip->getNameIndex($index);
+        if (!str_ends_with($name, '/')) {
+            $entries[] = $name;
+        }
+    }
+    $comment = (string)$zip->getArchiveComment();
+    $zip->close();
+}
+$expected = array_map(static fn(string $path): string => 'bonumark-stream-v' . $version . '/' . $path,
+    array_merge(bmr_packaged_files($repository), [BMR_MANIFEST]));
+sort($entries);
+sort($expected);
+rtt_check($entries !== [] && $entries === $expected, 'The ZIP holds every packaged file in one folder and nothing export-ignored',
+    'Only in the ZIP: ' . implode(', ', array_slice(array_diff($entries, $expected), 0, 10)) . "\nMissing: " . implode(', ', array_slice(array_diff($expected, $entries), 0, 10)));
+rtt_check(($comment ?? '') === $commit, 'The ZIP names its commit');
+[$code, $output] = rtt_build(['-C', $repository, $commit, $out]);
+rtt_check($code === 0 && is_file($zipPath) && hash_file('sha256', $zipPath) === $digest, 'Building the same commit again gives the same bytes', $output);
+file_put_contents($tree . '/docs/build-note.md', "A change.\n");
+rtt_git($tree, ['add', '-A']);
+rtt_git($tree, ['commit', '-q', '-m', 'Another commit']);
+[$code, $output] = rtt_build(['-C', $tree, 'HEAD', $out]);
+rtt_check($code === 1 && str_contains($output, 'already exists with other bytes') && hash_file('sha256', $zipPath) === $digest,
+    'build.sh refuses to replace a ZIP that holds other bytes', $output);
+[$code, $output] = rtt_build(['-C', $repository, $commit, $repository . '/build-output']);
+rtt_check($code === 1 && str_contains($output, 'is inside the repository') && !file_exists($repository . '/build-output'),
+    'build.sh refuses an output folder inside the repository and leaves none behind', $output);
+[$code, $output] = rtt_build(['-C', $repository, 'no-such-commit', $out]);
+rtt_check($code === 1 && str_contains($output, 'No such commit'), 'build.sh refuses a commit that does not exist', $output);
+[$code, $output] = rtt_build([]);
+rtt_check($code === 2 && str_contains($output, 'Usage:'), 'build.sh with no commit prints its usage', $output);
+
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);
