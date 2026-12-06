@@ -279,13 +279,17 @@ $git = static fn(array $arguments): string => trim(rtt_git($repository, $argumen
 $mainCommit = $git(['rev-parse', 'HEAD']);
 [$code, $output] = rtt_ledger_check($repository);
 rtt_check($code === 0 && str_contains($output, 'PASS'), 'This tree\'s ' . BMR_LEDGER . ' is a ledger, written as ledger.php writes it', $output);
+// VERSION may be the ledger's last build, a bump past it whose build is not
+// delivered yet, or behind it when a build was delivered from a branch that
+// main never merged, as v0.8.6 was. The next build goes past both.
 $ledgerVersions = array_column(rtt_ledger_builds($repository), 'version');
-rtt_check(end($ledgerVersions) === $version, 'The ledger\'s last build is ' . $version . ', the version in VERSION', implode(', ', $ledgerVersions));
+$ledgerLast = (string)end($ledgerVersions);
+fwrite(STDOUT, '     The ledger\'s last build is ' . $ledgerLast . '; VERSION is ' . $version . ".\n");
 $packagedLedger = in_array(BMR_LEDGER, bmr_packaged_files($repository), true);
 rtt_check(!$packagedLedger, BMR_LEDGER . ' is repository-only: .gitattributes export-ignores it, so no package holds it');
 
 // Step 1: the bump commit.
-$next = rtt_next($version, 'patch');
+$next = rtt_next(bmr_version_compare($version, $ledgerLast) >= 0 ? $version : $ledgerLast, 'patch');
 [$code, $output] = rtt_tool('bump.php', ['--tree', $repository, $next]);
 rtt_check($code === 0, 'Release order, step 1: bump.php ' . $next . ' moves the markers and writes the manifest', $output);
 $git(['commit', '-q', '-am', 'Bump to ' . $next]);
@@ -382,7 +386,7 @@ rtt_check($code === 0 && end($builds)['delivered_to'] === ['dev.bonumark.org', '
     'ledger.php --add-place records another place the same ZIP went, and the check passes', $output);
 $reset();
 
-file_put_contents($repository . '/VERSION', $version . "\n");
+file_put_contents($repository . '/VERSION', $ledgerLast . "\n");
 $refusedCheck(['--base', $ledgerCommit], 'A version bump that reuses a number in the ledger fails', 'which the ledger already holds');
 file_put_contents($repository . '/VERSION', '0.1.0' . "\n");
 $refusedCheck(['--base', $ledgerCommit], 'A version bump to a number not greater than the ledger\'s last fails', 'is not greater than ' . $next);
