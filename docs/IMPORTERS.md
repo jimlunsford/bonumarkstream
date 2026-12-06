@@ -90,7 +90,7 @@ A JSON record's body is the first of `body`, `content`, `markdown`, `text`, `pos
 
 ## HTML in imports
 
-A Generic JSON body written in HTML becomes Markdown blocks that the public page shows the way the HTML showed them:
+A Generic JSON body written in HTML becomes Markdown blocks that the public page shows the way the HTML showed them. A WordPress post's lists, tables, and definition lists follow the same rules, reading a new line in their text as WordPress does: a line break, and a blank line between paragraphs. The rest of a WordPress post keeps its paragraphs, line breaks, headings, links, and images, as before.
 
 - **Paragraphs** and other blocks are separated by a blank line. A line break (`<br>`) is a new line in its paragraph; the public page shows it as a space, as it shows every new line inside a paragraph.
 - **Headings** keep their level.

@@ -44,6 +44,14 @@
  * others is skipped, and the preview says it is too large to read and names
  * it; the posts before and after it are prepared.
  *
+ * WordPress lists, tables, and definition lists (Work 59F, L51). A post
+ * with a list nested in a list item, a numbered list starting at 3, a table,
+ * and a definition list imports with that structure and all its text, and
+ * the public page shows it. A second post holds what a Markdown table cannot
+ * show as the HTML did: cells spanning columns and rows, a caption,
+ * paragraphs, a list, and a line break in cells, a "|" in a cell, and a
+ * definition list in a definition. Every word of it is stored and shown.
+ *
  * Generic JSON bodies (Work 59F, L50). A record's markdown field is Markdown
  * and its text field plain text: both are stored as written, so "Vec<T>"
  * and "I <3 this" stay, and the public page shows them as written. An HTML
@@ -186,7 +194,7 @@ function importers_wxr(array $posts): string
     $items = '';
     foreach ($posts as $post) {
         $items .= "<item>\n<title>{$post['title']}</title>\n<pubDate>{$post['pubDate']}</pubDate>\n<dc:creator><![CDATA[writer]]></dc:creator>\n"
-            . "<content:encoded><![CDATA[<p>{$post['body']}</p>]]></content:encoded>\n<excerpt:encoded><![CDATA[]]></excerpt:encoded>\n"
+            . "<content:encoded><![CDATA[" . ($post['html'] ?? "<p>{$post['body']}</p>") . "]]></content:encoded>\n<excerpt:encoded><![CDATA[]]></excerpt:encoded>\n"
             . "<wp:post_id>{$post['id']}</wp:post_id>\n<wp:post_date><![CDATA[{$post['post_date']}]]></wp:post_date>\n<wp:post_date_gmt><![CDATA[{$post['post_date_gmt']}]]></wp:post_date_gmt>\n"
             . "<wp:post_name><![CDATA[{$post['slug']}]]></wp:post_name>\n<wp:status><![CDATA[{$post['status']}]]></wp:status>\n<wp:post_type><![CDATA[post]]></wp:post_type>\n"
             . "<wp:post_password><![CDATA[" . ($post['password'] ?? '') . "]]></wp:post_password>\n</item>\n";
@@ -473,6 +481,58 @@ bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($sour
         ['json-html-body', '<ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>', 'the list, with its nested list'],
         ['json-html-body', '<ol start="3"><li>Third</li><li>Fourth</li></ol>', 'the numbered list, starting at 3'],
         ['json-html-body', '<p>Last paragraph</p>', 'the last paragraph on its own'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
+    bts_site_stop($site);
+});
+
+bts_section('WordPress lists, tables, and definition lists (Work 59F, L51)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $structured = '<p>Before the lists.</p>'
+        . '<ul><li>Fruit<ul><li>Apple</li><li>Pear<ol><li>Conference</li><li>Comice</li></ol></li></ul></li><li>Bread</li></ul>'
+        . '<ol start="3"><li>Third step</li><li>Fourth step</li></ol>'
+        . '<table><thead><tr><th>Name</th><th>Amount</th></tr></thead><tbody><tr><td>Flour</td><td>500 g</td></tr><tr><td>Water</td><td>350 g</td></tr></tbody></table>'
+        . '<dl><dt>Levain</dt><dd>A starter of flour and water.</dd><dt>Autolyse</dt><dd>Resting flour and water before salt.</dd></dl>'
+        . '<p>After the definitions.</p>';
+    $structuredMarkdown = "Before the lists.\n\n- Fruit\n  - Apple\n  - Pear\n    1. Conference\n    2. Comice\n- Bread\n\n3. Third step\n4. Fourth step\n\n"
+        . "| Name | Amount |\n| --- | --- |\n| Flour | 500 g |\n| Water | 350 g |\n\n"
+        . "**Levain**\n\nA starter of flour and water.\n\n**Autolyse**\n\nResting flour and water before salt.\n\nAfter the definitions.";
+    $unmapped = '<table><caption>Prices</caption><tr><th colspan="2">Item and size</th><th>Price</th></tr><tr><td rowspan="2">Coffee</td><td>Small</td><td>$2</td></tr><tr><td>Large</td><td>$3</td></tr></table>'
+        . '<table><tr><td><p>First paragraph in a cell</p><p>Second paragraph</p></td><td><ul><li>Cell item one</li><li>Cell item two</li></ul></td></tr><tr><td>Line one<br>line two</td><td>Plain cell</td></tr></table>'
+        . '<table><tr><th>Expression</th><th>Meaning</th></tr><tr><td>a | b</td><td>a or b</td></tr></table>'
+        . '<dl><dt>Outer term</dt><dd>Outer definition<dl><dt>Inner term</dt><dd>Inner definition</dd></dl></dd></dl>';
+    $unmappedMarkdown = "Prices\n\n| Item and size |  | Price |\n| --- | --- | --- |\n| Coffee | Small | $2 |\n|  | Large | $3 |\n\n"
+        . "| First paragraph in a cell Second paragraph | Cell item one Cell item two |\n| --- | --- |\n| Line one line two | Plain cell |\n\n"
+        . "Expression | Meaning\n\na | b | a or b\n\n"
+        . "**Outer term**\n\nOuter definition\n\n**Inner term**\n\nInner definition";
+    importers_import($site, $owner, 'structures.xml', 'text/xml', importers_wxr([
+        ['id' => 71, 'title' => 'Structured post', 'slug' => 'structured-post', 'html' => $structured, 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish'],
+        ['id' => 72, 'title' => 'Unmapped post', 'slug' => 'unmapped-post', 'html' => $unmapped, 'pubDate' => 'Tue, 02 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-02 10:00:00', 'post_date_gmt' => '2024-04-02 10:00:00', 'status' => 'publish'],
+    ]));
+    $bodies = importers_bodies($site, ['structured-post', 'unmapped-post']);
+    foreach ([['structured-post', $structuredMarkdown, 'A nested list, a list starting at 3, a table, and a definition list are stored as Markdown with that structure'], ['unmapped-post', $unmappedMarkdown, 'Spanning cells, blocks and a line break in cells, a "|" in a cell, and a nested definition list are stored with all their text']] as [$slug, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+
+    $visitor = [];
+    $pages = [];
+    foreach (['structured-post', 'unmapped-post'] as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['structured-post', '<ul><li>Fruit<ul><li>Apple</li><li>Pear<ol><li>Conference</li><li>Comice</li></ol></li></ul></li><li>Bread</li></ul>', 'the list nested in a list item, and the numbered list nested in that'],
+        ['structured-post', '<ol start="3"><li>Third step</li><li>Fourth step</li></ol>', 'the numbered list starting at 3'],
+        ['structured-post', '<table><thead><tr><th>Name</th><th>Amount</th></tr></thead><tbody><tr><td>Flour</td><td>500 g</td></tr><tr><td>Water</td><td>350 g</td></tr></tbody></table>', 'the table'],
+        ['structured-post', '<p><strong>Levain</strong></p>' . "\n" . '<p>A starter of flour and water.</p>' . "\n" . '<p><strong>Autolyse</strong></p>' . "\n" . '<p>Resting flour and water before salt.</p>', 'each term in bold, followed by its definition'],
+        ['unmapped-post', '<p>Prices</p>', 'the caption above the table'],
+        ['unmapped-post', '<thead><tr><th>Item and size</th><th></th><th>Price</th></tr></thead><tbody><tr><td>Coffee</td><td>Small</td><td>$2</td></tr><tr><td></td><td>Large</td><td>$3</td></tr></tbody>', 'spanning cells with their text in their first column and row'],
+        ['unmapped-post', '<thead><tr><th>First paragraph in a cell Second paragraph</th><th>Cell item one Cell item two</th></tr></thead><tbody><tr><td>Line one line two</td><td>Plain cell</td></tr></tbody>', 'the paragraphs, list, and line break in cells as one line each'],
+        ['unmapped-post', '<p>Expression | Meaning</p>' . "\n" . '<p>a | b | a or b</p>', 'the table with "|" in a cell as a paragraph a row'],
+        ['unmapped-post', '<p><strong>Outer term</strong></p>' . "\n" . '<p>Outer definition</p>' . "\n" . '<p><strong>Inner term</strong></p>' . "\n" . '<p>Inner definition</p>', 'the definition list in a definition after it'],
     ] as [$slug, $needle, $what]) {
         bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
     }

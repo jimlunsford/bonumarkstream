@@ -570,6 +570,21 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             }, $html) ?? $html;
         }
 
+        // Lists, tables, and definition lists keep their structure: each is
+        // written as Markdown here (BMS_HtmlMarkdown), held under a key, and
+        // put back once the rest of the post is text.
+        $structures = [];
+        $key = 'bmsstructure' . bin2hex(random_bytes(8));
+        $html = BMS_HtmlMarkdown::replaceStructures($html, static function (string $markdown) use (&$structures, $key): string {
+            if ($markdown === '') {
+                return "\n\n";
+            }
+            $held = $key . 'n' . count($structures) . 'x';
+            $structures[$held] = $markdown;
+            return "\n\n" . $held . "\n\n";
+        });
+
+        // A list item outside a list.
         $html = preg_replace_callback('#<li\b[^>]*>(.*?)</li>#is', function ($matches): string {
             $text = $this->htmlToPlainText((string)$matches[1]);
             return $text !== '' ? "\n- " . $text : '';
@@ -584,7 +599,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         $html = preg_replace('/\n[ \t]+/', "\n", $html) ?? $html;
         $html = preg_replace('/\n{3,}/', "\n\n", $html) ?? $html;
 
-        return trim($html);
+        return strtr(trim($html), $structures);
     }
 
     private function htmlToPlainText(string $html): string

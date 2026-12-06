@@ -24,7 +24,8 @@
  * - the title and description of a link preview;
  * - imports: a Generic JSON body, which keeps its blocks as Markdown blocks
  *   (Work 59F, L50), and a WordPress description and body, with its
- *   headings, table cells, list items, and link labels;
+ *   headings, table cells, which keep their table (Work 59F, L51), list
+ *   items, and link labels;
  * - Admin: the Dashboard's title for a scheduled Stream Post with no title,
  *   and the import preview's excerpts of a JSON file and of a Markdown file
  *   with HTML in it;
@@ -135,7 +136,8 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $wordpress = $results['wordpress'] ?? [];
     plain_text_expect($wordpress['description'] ?? null, 'Excerpt one Excerpt two', 'A WordPress import description, from its excerpt');
     $body = (string)($wordpress['body'] ?? '');
-    foreach (['## Head line' => 'a heading with a line break', 'Cell c Cell d' => 'table cells', '- Para one Para two' => 'a list item of two paragraphs', '[Link label](https://example.com/)' => 'a link label with a line break'] as $needle => $what) {
+    // A WordPress table is a Markdown table (Work 59F, L51).
+    foreach (['## Head line' => 'a heading with a line break', "| Cell c | Cell d |\n| --- | --- |" => 'table cells', '- Para one Para two' => 'a list item of two paragraphs', '[Link label](https://example.com/)' => 'a link label with a line break'] as $needle => $what) {
         bts_check(str_contains($body, $needle), 'A WordPress import body keeps ' . $what . ' apart: ' . plain_text_show($needle) . (str_contains($body, $needle) ? '' : ' (body ' . plain_text_show($body) . ')'));
     }
 

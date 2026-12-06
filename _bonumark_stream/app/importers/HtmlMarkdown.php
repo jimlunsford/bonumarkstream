@@ -25,6 +25,10 @@
  *
  * Quotes, code, and rules are not marked: a quote's or code block's text
  * becomes paragraphs, and a rule separates blocks.
+ *
+ * markdown() writes a whole body, for the Generic JSON importer.
+ * replaceStructures() writes only the lists, tables, and definition lists
+ * of a WordPress post, whose other HTML the WordPress importer converts.
  */
 final class BMS_HtmlMarkdown
 {
@@ -93,7 +97,12 @@ final class BMS_HtmlMarkdown
     private int $next = 1;
     private int $written = 0;
 
-    private function __construct(private readonly string $html)
+    /**
+     * With $newLines, a new line in the text is a line break, and a blank
+     * line ends a paragraph, as in WordPress post text; otherwise new lines
+     * are spaces, as in HTML.
+     */
+    private function __construct(private readonly string $html, private readonly bool $newLines = false)
     {
     }
 
@@ -115,6 +124,33 @@ final class BMS_HtmlMarkdown
         });
         array_push($blocks, ...$document->blocks($document->nodes[0][self::CHILDREN]));
         return implode("\n\n", $blocks);
+    }
+
+    /**
+     * $html with each list, table, and definition list that is not inside
+     * another replaced by what $replace gives for its Markdown; the rest is
+     * kept as written. Their text is read as WordPress shows a post's text:
+     * a new line is a line break, and a blank line ends a paragraph.
+     *
+     * @param callable(string):string $replace
+     */
+    public static function replaceStructures(string $html, callable $replace): string
+    {
+        if (preg_match('#<(?:ul|ol|table|dl)(?=[\s/>])#i', $html) !== 1) {
+            return $html;
+        }
+        $document = new self($html, true);
+        $document->parse();
+        $found = [];
+        $document->findStructures(0, $found);
+        $result = '';
+        $at = 0;
+        foreach ($found as $id) {
+            $node = $document->nodes[$id];
+            $result .= substr($html, $at, $node[self::START] - $at) . $replace(implode("\n\n", $document->block($id)));
+            $at = $node[self::END];
+        }
+        return $result . substr($html, $at);
     }
 
     // Reading the HTML.
@@ -352,6 +388,20 @@ final class BMS_HtmlMarkdown
         }
     }
 
+    /** @param list<int> $found */
+    private function findStructures(int $id, array &$found): void
+    {
+        foreach ($this->nodes[$id][self::CHILDREN] as $child) {
+            if (is_int($child)) {
+                if (in_array($this->nodes[$child][self::NAME], ['ul', 'ol', 'table', 'dl'], true)) {
+                    $found[] = $child;
+                } elseif ($this->nodes[$child][self::HOLDS_BLOCK]) {
+                    $this->findStructures($child, $found);
+                }
+            }
+        }
+    }
+
     // Writing Markdown.
 
     /**
@@ -467,7 +517,7 @@ final class BMS_HtmlMarkdown
         foreach ($children as $child) {
             if (is_string($child)) {
                 $child = html_entity_decode($child, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                $text .= $preformatted
+                $text .= $preformatted || $this->newLines
                     ? str_replace("\n", $break, preg_replace('/[ \t\f]+/', ' ', str_replace(["\r\n", "\r"], "\n", $child)) ?? $child)
                     : (preg_replace('/[ \t\n\r\f]+/', ' ', $child) ?? $child);
                 continue;
