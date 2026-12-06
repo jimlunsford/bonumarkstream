@@ -20,15 +20,23 @@
  *   its definitions after it as blocks.
  * - Text keeps every word: entities are decoded, and runs of spaces and new
  *   lines become one space, as a browser shows them. A "<" that begins no
- *   tag is text, as bms_html_strip_tags() reads it. Images, scripts, styles,
- *   and comments give no text, and other elements give the text in them.
+ *   tag is text, as bms_html_strip_tags() reads it. Scripts, styles, and
+ *   comments give no text, and other elements give the text in them.
+ * - In a whole body (markdown()), a link becomes a Markdown link and an
+ *   image a Markdown image, their addresses as the renderer reads them
+ *   (bms_clean_url()). A link Markdown cannot hold gives its text: one to an
+ *   address the public page does not link, or with a "]" in its text. An
+ *   image the public page cannot show, or with a "]" in its alt text, is
+ *   left out. Elsewhere images give no text and links their text.
  *
  * Quotes, code, and rules are not marked: a quote's or code block's text
  * becomes paragraphs, and a rule separates blocks.
  *
- * markdown() writes a whole body, for the Generic JSON importer.
- * replaceStructures() writes only the lists, tables, and definition lists
- * of a WordPress post, whose other HTML the WordPress importer converts.
+ * markdown() writes a whole body, for the Generic JSON importer, and
+ * linksAndImages() the links and images of one written as text with inline
+ * tags. replaceStructures() writes only the lists, tables, and definition
+ * lists of a WordPress post, whose other HTML the WordPress importer
+ * converts.
  */
 final class BMS_HtmlMarkdown
 {
@@ -97,12 +105,17 @@ final class BMS_HtmlMarkdown
     private int $next = 1;
     private int $written = 0;
 
+    /** Set while a link's text is read, so a link in it gives its text; and with $textOnly, an image in it gives none. */
+    private bool $inLink = false;
+    private bool $textOnly = false;
+
     /**
      * With $newLines, a new line in the text is a line break, and a blank
      * line ends a paragraph, as in WordPress post text; otherwise new lines
-     * are spaces, as in HTML.
+     * are spaces, as in HTML. With $marks, links and images are written as
+     * Markdown, as in a whole body.
      */
-    private function __construct(private readonly string $html, private readonly bool $newLines = false)
+    private function __construct(private readonly string $html, private readonly bool $newLines = false, private readonly bool $marks = false)
     {
     }
 
@@ -115,7 +128,7 @@ final class BMS_HtmlMarkdown
     /** The Markdown of an HTML body: its blocks, as the class comment describes. */
     public static function markdown(string $html): string
     {
-        $document = new self($html);
+        $document = new self($html, false, true);
         $blocks = [];
         // The blocks read so far are written, and their elements let go,
         // as the HTML is read, so memory does not grow with a long body.
@@ -151,6 +164,96 @@ final class BMS_HtmlMarkdown
             $at = $node[self::END];
         }
         return $result . substr($html, $at);
+    }
+
+    /**
+     * $html, text with inline tags, with each link and image in it written as
+     * Markdown, as markdown() writes them, in HTML text: "&", "<", and ">" in
+     * the Markdown as entities. Taking the other tags out and decoding the
+     * entities, as the Generic JSON importer does next, gives the Markdown
+     * back as written. A link Markdown cannot hold is left as it was, and an
+     * image the public page cannot show is taken out.
+     */
+    public static function linksAndImages(string $html): string
+    {
+        if (preg_match('#<(?:a|img)[\s/>]#i', $html) !== 1) {
+            return $html;
+        }
+        // Each image waits under a key that text cannot spell, so a link's
+        // text can be read with and without the images in it.
+        $key = 'bmsimage' . bin2hex(random_bytes(8));
+        $images = [];
+        $html = preg_replace_callback('#<img\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>#i', static function (array $match) use (&$images, $key): string {
+            $held = $key . 'n' . count($images) . 'x';
+            $images[$held] = self::markdownImage(self::attributeIn($match[1], 'src'), self::attributeIn($match[1], 'alt'), self::attributeIn($match[1], 'title'));
+            return $held;
+        }, $html) ?? $html;
+        $html = preg_replace_callback('#<a\b((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>(.*?)</a\s*>#is', static function (array $match) use ($images): string {
+            $text = self::oneLine(html_entity_decode(bms_html_strip_tags((string)$match[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $plain = strtr($text, array_fill_keys(array_keys($images), ''));
+            $markdown = self::markdownLink(strtr($text, $images), $plain, self::attributeIn($match[1], 'href'), self::attributeIn($match[1], 'title'));
+            return $markdown === null ? (string)$match[0] : self::asHtmlText($markdown);
+        }, $html) ?? $html;
+        return strtr($html, array_map(self::asHtmlText(...), $images));
+    }
+
+    /**
+     * A link as Markdown the renderer reads back, [text](address "title"),
+     * or null where it cannot be: a link with no text, one whose text
+     * without its images ($plain) has a "]", which would end the text, or
+     * one to an address the public page does not link.
+     */
+    private static function markdownLink(string $text, string $plain, string $href, string $title): ?string
+    {
+        $address = self::address($href);
+        if ($address === '' || self::blank($text) || str_contains($plain, ']')) {
+            return null;
+        }
+        return '[' . $text . '](' . $address . self::markdownTitle($title) . ')';
+    }
+
+    /** An image as Markdown the renderer reads back, ![alt](address "title"), or '' for one the public page cannot show or whose alt text has a "]". */
+    private static function markdownImage(string $src, string $alt, string $title): string
+    {
+        $address = self::address($src);
+        $alt = self::oneLine($alt);
+        if ($address === '' || str_contains($alt, ']')) {
+            return '';
+        }
+        return '![' . $alt . '](' . $address . self::markdownTitle($title) . ')';
+    }
+
+    /**
+     * An address as the public page reads it (bms_clean_url()), or '' when
+     * the page does not link it, such as javascript: or ../. Tabs and new
+     * lines are taken out, as a browser does, and a space, parenthesis, or
+     * "|", which would end the address or a table cell, is percent-encoded,
+     * as the editor's Link button writes them.
+     */
+    private static function address(string $url): string
+    {
+        $url = trim(str_replace(["\t", "\n", "\r"], '', $url), " \f");
+        $url = strtr($url, [' ' => '%20', '(' => '%28', ')' => '%29', '|' => '%7C', "\f" => '%0C', "\v" => '%0B']);
+        $clean = bms_clean_url($url);
+        return $clean === '#' ? '' : $clean;
+    }
+
+    /** A title as Markdown, ' "title"', or '' for none or one with a double quote, which would end it. */
+    private static function markdownTitle(string $title): string
+    {
+        $title = self::oneLine($title);
+        return $title === '' || str_contains($title, '"') ? '' : ' "' . $title . '"';
+    }
+
+    /** Markdown as HTML text: "&", "<", and ">" as entities. */
+    private static function asHtmlText(string $markdown): string
+    {
+        return strtr($markdown, ['&' => '&amp;', '<' => '&lt;', '>' => '&gt;']);
+    }
+
+    private static function oneLine(string $text): string
+    {
+        return trim(preg_replace('/[ \t\n\r\f]+/', ' ', $text) ?? $text);
     }
 
     // Reading the HTML.
@@ -525,12 +628,37 @@ final class BMS_HtmlMarkdown
             $name = $this->nodes[$child][self::NAME];
             if ($name === 'br') {
                 $text .= $break;
+            } elseif ($name === 'a' && $this->marks && !$preformatted && !$this->inLink) {
+                $text .= $this->link($child, $break);
+            } elseif ($name === 'img' && $this->marks && !$preformatted) {
+                if (!$this->textOnly) {
+                    $text .= $this->image($child);
+                }
             } elseif (!isset(self::HIDDEN[$name])) {
                 $inner = $this->text($this->nodes[$child][self::CHILDREN], $break, $preformatted || $name === 'pre');
                 $text .= isset(self::BLOCK[$name]) ? ' ' . $inner . ' ' : $inner;
             }
         }
         return $text;
+    }
+
+    /** A link as Markdown (markdownLink()), or the text and images in it where Markdown cannot hold it. */
+    private function link(int $id, string $break): string
+    {
+        $children = $this->nodes[$id][self::CHILDREN];
+        $this->inLink = true;
+        $text = self::oneLine($this->text($children, ' '));
+        $this->textOnly = true;
+        $plain = self::oneLine($this->text($children, ' '));
+        $this->textOnly = false;
+        $this->inLink = false;
+        return self::markdownLink($text, $plain, $this->attribute($id, 'href'), $this->attribute($id, 'title')) ?? $this->text($children, $break);
+    }
+
+    /** An image as Markdown (markdownImage()). */
+    private function image(int $id): string
+    {
+        return self::markdownImage($this->attribute($id, 'src'), $this->attribute($id, 'alt'), $this->attribute($id, 'title'));
     }
 
     /** The text of $children on one line, or '' when it has none. @param list<int|string> $children */
@@ -657,7 +785,13 @@ final class BMS_HtmlMarkdown
     /** An attribute's value, decoded, or '' when the element has none. */
     private function attribute(int $id, string $name): string
     {
-        preg_match_all('#([^\s"\'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'<>`=]+)))?#', $this->nodes[$id][self::ATTRIBUTES], $matches, PREG_SET_ORDER);
+        return self::attributeIn($this->nodes[$id][self::ATTRIBUTES], $name);
+    }
+
+    /** The value of attribute $name in a tag's $attributes, decoded, or ''. */
+    private static function attributeIn(string $attributes, string $name): string
+    {
+        preg_match_all('#([^\s"\'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'<>`=]+)))?#', $attributes, $matches, PREG_SET_ORDER);
         foreach ($matches as $match) {
             if (strtolower($match[1]) === $name) {
                 return html_entity_decode(($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');

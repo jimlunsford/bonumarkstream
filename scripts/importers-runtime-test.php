@@ -68,6 +68,15 @@
  * a new line, and its lists as lists, with a nested list and a numbered
  * list's start number; the public page shows those blocks.
  *
+ * Generic JSON links and images (Work 59F, L61). In an HTML body laid out
+ * in blocks, and in one with only inline tags, a link becomes a Markdown
+ * link with its title, and an image a Markdown image, a linked image
+ * included, in paragraphs, a list item, and a table cell. Addresses are
+ * kept as the renderer reads them: a parenthesis is percent-encoded, and a
+ * mailto: or relative address stays; a javascript: or ../ link keeps only
+ * its text, and a data: image is left out. The public page shows the links
+ * and images.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -610,6 +619,59 @@ bts_section('WordPress text after a "<" (Work 59F, L60)', static function () use
     ] as [$slug, $needle, $what]) {
         bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
     }
+    bts_site_stop($site);
+});
+
+bts_section('Generic JSON links and images (Work 59F, L61)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $blocks = '<p>See <a href="https://example.com/heart" title="A heart">I &lt;3 this</a> and <a href="https://en.wikipedia.org/wiki/Rust_(programming_language)">Rust</a>.</p>'
+        . '<p><img src="https://example.com/photo.jpg" alt="A photo"></p>'
+        . '<p><a href="https://example.com/gallery"><img src="https://example.com/thumb.jpg" alt="Thumbnail"></a></p>'
+        . '<p><a href="mailto:owner@example.com">Write to me</a>, or <a href="/about/">read about me</a>.</p>'
+        . '<p><a href="javascript:alert(1)">Not a link</a>, <a href="../up/">not one either</a>, and <img src="data:image/png;base64,AAAA" alt="Inline data">no image.</p>'
+        . '<ul><li><a href="https://example.com/item">Linked item</a></li></ul>'
+        . '<table><tr><th>Site</th><th>Address</th></tr><tr><td>Example</td><td><a href="https://example.com/">example.com</a></td></tr></table>';
+    $blocksMarkdown = "See [I <3 this](https://example.com/heart \"A heart\") and [Rust](https://en.wikipedia.org/wiki/Rust_%28programming_language%29).\n\n"
+        . "![A photo](https://example.com/photo.jpg)\n\n"
+        . "[![Thumbnail](https://example.com/thumb.jpg)](https://example.com/gallery)\n\n"
+        . "[Write to me](mailto:owner@example.com), or [read about me](/about/).\n\n"
+        . "Not a link, not one either, and no image.\n\n"
+        . "- [Linked item](https://example.com/item)\n\n"
+        . "| Site | Address |\n| --- | --- |\n| Example | [example.com](https://example.com/) |";
+    $inline = 'Read <a href="https://example.com/post">my post</a>, see <img src="https://example.com/inline.png" alt="Inline image">, and <a href="https://example.com/big"><img src="https://example.com/small.png" alt="Small"></a>.';
+    $inlineMarkdown = 'Read [my post](https://example.com/post), see ![Inline image](https://example.com/inline.png), and [![Small](https://example.com/small.png)](https://example.com/big).';
+    importers_import($site, $owner, 'links.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON links in blocks', 'slug' => 'json-links-blocks', 'body' => $blocks, 'date' => '2024-05-04T10:00:00Z', 'status' => 'published'],
+        ['title' => 'JSON links inline', 'slug' => 'json-links-inline', 'content' => $inline, 'date' => '2024-05-05T10:00:00Z', 'status' => 'published'],
+    ]]));
+    $bodies = importers_bodies($site, ['json-links-blocks', 'json-links-inline']);
+    foreach ([['json-links-blocks', $blocksMarkdown, 'An HTML body in blocks keeps its links and images as Markdown'], ['json-links-inline', $inlineMarkdown, 'An HTML body with inline tags keeps its links and images as Markdown']] as [$slug, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+
+    $visitor = [];
+    $pages = [];
+    foreach (['json-links-blocks', 'json-links-inline'] as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['json-links-blocks', '<a href="https://example.com/heart" title="A heart">I &lt;3 this</a>', 'the link with its title'],
+        ['json-links-blocks', '<a href="https://en.wikipedia.org/wiki/Rust_%28programming_language%29">Rust</a>', 'the link whose address has parentheses'],
+        ['json-links-blocks', '<img src="https://example.com/photo.jpg" alt="A photo"', 'the image'],
+        ['json-links-blocks', '<a href="https://example.com/gallery"><img src="https://example.com/thumb.jpg" alt="Thumbnail"', 'the linked image'],
+        ['json-links-blocks', '<a href="mailto:owner@example.com">Write to me</a>, or <a href="/about/">read about me</a>.', 'the mailto: and relative links'],
+        ['json-links-blocks', '<p>Not a link, not one either, and no image.</p>', 'the text of the links it does not link, without the data: image'],
+        ['json-links-blocks', '<li><a href="https://example.com/item">Linked item</a></li>', 'the link in a list item'],
+        ['json-links-blocks', '<td><a href="https://example.com/">example.com</a></td>', 'the link in a table cell'],
+        ['json-links-inline', 'Read <a href="https://example.com/post">my post</a>, see <img src="https://example.com/inline.png" alt="Inline image"', 'the link and image'],
+        ['json-links-inline', '<a href="https://example.com/big"><img src="https://example.com/small.png" alt="Small"', 'the linked image'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
+    bts_check(!str_contains($pages['json-links-blocks'], 'javascript:') && !str_contains($pages['json-links-blocks'], 'data:image'), 'The public page of json-links-blocks has no javascript: link or data: image');
     bts_site_stop($site);
 });
 

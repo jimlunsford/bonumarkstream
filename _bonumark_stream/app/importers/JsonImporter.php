@@ -249,8 +249,9 @@ class BMS_JsonImporter implements BMS_ImporterInterface
      * text field plain text: both are kept as written, since the public page
      * shows "<", ">", and "&" in them as written, so "Vec<T>" and "I <3
      * this" stay. Any other field may be HTML. HTML laid out in blocks
-     * becomes Markdown blocks (BMS_HtmlMarkdown); otherwise its tags are
-     * taken out and each line break is a new line.
+     * becomes Markdown blocks (BMS_HtmlMarkdown); otherwise its links and
+     * images become Markdown links and images, its other tags are taken
+     * out, and each line break is a new line.
      */
     private function bodyMarkdown(string $key, string $body): string
     {
@@ -261,6 +262,7 @@ class BMS_JsonImporter implements BMS_ImporterInterface
             return BMS_HtmlMarkdown::markdown($body);
         }
         $body = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', "\n", $body) ?? $body;
+        $body = BMS_HtmlMarkdown::linksAndImages($body);
         return trim(html_entity_decode(bms_html_strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 
