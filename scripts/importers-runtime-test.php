@@ -44,6 +44,13 @@
  * others is skipped, and the preview says it is too large to read and names
  * it; the posts before and after it are prepared.
  *
+ * Generic JSON bodies (Work 59F, L50). A record's markdown field is Markdown
+ * and its text field plain text: both are stored as written, so "Vec<T>"
+ * and "I <3 this" stay, and the public page shows them as written. An HTML
+ * body becomes Markdown blocks: its paragraphs apart, a line break kept as
+ * a new line, and its lists as lists, with a nested list and a numbered
+ * list's start number; the public page shows those blocks.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -415,6 +422,60 @@ bts_section('A WordPress post too large to read', static function () use ($sourc
     bts_check(count($skipped) === 1 && preg_match('#^Skipped WordPress post 2, "The very long post", because it is too large to read \(1\.\d MB\)\.$#', $skipped[0]) === 1, 'The preview says the post is too large to read, and names it');
     bts_check(!str_contains(implode(' ', $messages), 'no importable body'), 'The warning does not say the post had no body');
     bts_check(preg_match('#Review 2 prepared item\(s\)#', $preview['body']) === 1, 'The posts before and after it are prepared');
+    bts_site_stop($site);
+});
+
+/** The stored body of each post with these slugs, without the new line stored before and after it. @return array<string,string> */
+function importers_bodies(string $site, array $slugs): array
+{
+    $stmt = bts_pdo()->prepare('SELECT slug, content_body FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug IN (' . implode(', ', array_fill(0, count($slugs), '?')) . ')');
+    $stmt->execute($slugs);
+    return array_map(static fn(string $body): string => trim($body, "\n"), array_column($stmt->fetchAll(PDO::FETCH_ASSOC), 'content_body', 'slug'));
+}
+
+/** A value as a check's label shows it. */
+function importers_show(mixed $value): string
+{
+    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
+}
+
+bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $markdown = "Rust's `Vec<T>` holds a list. Vec<T> and Option<Box<T>> are generic, and I <3 this.\n\n- One\n- Two";
+    $text = 'Plain text: Vec<T> & Option<Box<T>>, a<b then, and I <3 this.';
+    $html = '<p>First paragraph</p><p>Line one<br>line two</p><ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul><ol start="3"><li>Third</li><li>Fourth</li></ol><p>Last paragraph</p>';
+    $blocks = "First paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n3. Third\n4. Fourth\n\nLast paragraph";
+    importers_import($site, $owner, 'bodies.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON markdown field', 'slug' => 'json-markdown-field', 'markdown' => $markdown, 'date' => '2024-05-01T10:00:00Z', 'status' => 'published'],
+        ['title' => 'JSON text field', 'slug' => 'json-text-field', 'text' => $text, 'date' => '2024-05-02T10:00:00Z', 'status' => 'published'],
+        ['title' => 'JSON HTML body', 'slug' => 'json-html-body', 'body' => $html, 'date' => '2024-05-03T10:00:00Z', 'status' => 'published'],
+    ]]));
+    $bodies = importers_bodies($site, ['json-markdown-field', 'json-text-field', 'json-html-body']);
+    foreach ([['json-markdown-field', $markdown, 'The markdown field is stored as written'], ['json-text-field', $text, 'The text field is stored as written'], ['json-html-body', $blocks, 'The HTML body is stored as Markdown blocks']] as [$slug, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+
+    $visitor = [];
+    $pages = [];
+    foreach (['json-markdown-field', 'json-text-field', 'json-html-body'] as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['json-markdown-field', '<code>Vec&lt;T&gt;</code>', 'the code span <code>Vec<T></code>'],
+        ['json-markdown-field', 'Vec&lt;T&gt; and Option&lt;Box&lt;T&gt;&gt; are generic, and I &lt;3 this.', 'Vec<T>, Option<Box<T>>, and "I <3 this" as written'],
+        ['json-markdown-field', '<ul><li>One</li><li>Two</li></ul>', 'its Markdown list'],
+        ['json-text-field', 'Plain text: Vec&lt;T&gt; &amp; Option&lt;Box&lt;T&gt;&gt;, a&lt;b then, and I &lt;3 this.', 'the text as written'],
+        ['json-html-body', '<p>First paragraph</p>', 'the first paragraph on its own'],
+        ['json-html-body', '<p>Line one line two</p>', 'the paragraph with a line break, apart from the others'],
+        ['json-html-body', '<ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>', 'the list, with its nested list'],
+        ['json-html-body', '<ol start="3"><li>Third</li><li>Fourth</li></ol>', 'the numbered list, starting at 3'],
+        ['json-html-body', '<p>Last paragraph</p>', 'the last paragraph on its own'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
     bts_site_stop($site);
 });
 

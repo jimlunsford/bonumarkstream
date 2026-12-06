@@ -80,6 +80,26 @@ With **Preserve imported dates when available**, Generic JSON, WordPress, Twitte
 
 A time that names its offset, as most of these formats do, is the same moment on every site. A time that names none, such as a Markdown `date`, is read on this site's clock. The post is dated on this site's clock. Without **Preserve imported dates when available**, an imported post is published at the time of the import.
 
+## Generic JSON bodies
+
+A JSON record's body is the first of `body`, `content`, `markdown`, `text`, `post_content`, and `description_html` that it has.
+
+- **`markdown`** is Markdown and **`text`** is plain text. Both are stored as written: nothing in them is taken out as a tag, so `Vec<T>` and `I <3 this` stay, and the public page shows `<`, `>`, and `&` in them as written. The public page reads `text` as Markdown too, so a `*`, `_`, or backtick in it can make emphasis or code, a line that begins with `#`, `-`, `1.`, or `>` can make a heading, list, or quote, and a single line break shows as a space.
+- **The other fields may be HTML.** One with a block element, such as `<p>`, `<div>`, `<ul>`, or `<table>`, becomes Markdown blocks, as [HTML in imports](#html-in-imports) describes. Otherwise its tags are taken out, each `<br>` is a new line, and its entities are decoded. In these fields anything that begins with `<` and a letter is read as a tag, so `Vec<T>` loses `<T>`: put such text in `markdown` or `text`.
+- **Links and images in an HTML body keep only their text**, as before: a link keeps its text without its address, and an image is left out.
+
+## HTML in imports
+
+A Generic JSON body written in HTML becomes Markdown blocks that the public page shows the way the HTML showed them:
+
+- **Paragraphs** and other blocks are separated by a blank line. A line break (`<br>`) is a new line in its paragraph; the public page shows it as a space, as it shows every new line inside a paragraph.
+- **Headings** keep their level.
+- **Lists** keep their nesting and kind: a nested list is indented under its item, and a numbered list starts at its `start` number. An item is one line, so a line break or paragraph inside it becomes a space, and a table or definition list inside it becomes its text on that line. Text after a nested list joins the item's text before the nested list. An item with no text of its own puts its nested list under the item before it. Letters, Roman numerals, and lists counting down show as numbers counting up.
+- **Tables** become Markdown tables, with the first row as the header row, so a table with no header row shows its first row as one. A cell is one line: a line break, paragraph, list, or table inside it becomes its text on that line. A cell that spans columns or rows keeps its text in its first column and row and leaves the others empty. A caption, and any text outside the cells, becomes a paragraph above the table. A table with a `|` in a cell, which a Markdown table reads as two cells, becomes one paragraph a row instead, with its cells between ` | `.
+- **Definition lists** become each term in bold, in a paragraph of its own, followed by its definitions as paragraphs, lists, or tables. Definitions nested in a definition follow it the same way, without indentation.
+- **Quotes, code blocks, and horizontal rules** are not marked as such: a quote's text becomes paragraphs, a code block's text becomes a paragraph that keeps its line breaks but not its indentation, and a rule only separates blocks.
+- **Every word of text is kept.** Entities are decoded, and spaces and new lines inside the HTML become one space, as a browser shows them. A `<` that begins no tag, as in `I <3 this`, is text. Scripts, styles, and comments are left out.
+
 ## Markdown Folders
 
 **Admin → System → Import → Markdown Folders** imports Markdown files placed in the site's private content folders, without a preview. It reads the `.md` files directly inside these folders:

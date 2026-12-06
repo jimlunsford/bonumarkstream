@@ -22,8 +22,9 @@
  *   while HTML with nothing taken out is kept as before; and the HTML made
  *   from it without the DOM extension;
  * - the title and description of a link preview;
- * - imports: a Generic JSON body, and a WordPress description and body,
- *   with its headings, table cells, list items, and link labels;
+ * - imports: a Generic JSON body, which keeps its blocks as Markdown blocks
+ *   (Work 59F, L50), and a WordPress description and body, with its
+ *   headings, table cells, list items, and link labels;
  * - Admin: the Dashboard's title for a scheduled Stream Post with no title,
  *   and the import preview's excerpts of a JSON file and of a Markdown file
  *   with HTML in it;
@@ -70,6 +71,8 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $html = '<h2>Heading</h2><p>First paragraph</p><p>Line one<br>line two</p><ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>'
         . '<table><tr><th>Name</th><th>Value</th></tr><tr><td>Cell c</td><td>Cell d</td></tr></table><blockquote><p>Quoted</p></blockquote><div>Last</div>';
     $text = 'Heading First paragraph Line one line two Item one Item two Nested item Name Value Cell c Cell d Quoted Last';
+    // A Generic JSON body keeps the same blocks as Markdown (Work 59F, L50).
+    $markdown = "## Heading\n\nFirst paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n| Name | Value |\n| --- | --- |\n| Cell c | Cell d |\n\nQuoted\n\nLast";
     $inline = 'Bold <strong>word</strong>s, <em>em</em>phasis, and a <a href="https://example.com/">link</a>ed word';
     $inlineText = 'Bold words, emphasis, and a linked word';
     $remote = '<p><span class="h-card"><a href="https://social.example/@alice" class="u-url mention">@<span>alice</span></a></span> Hello there</p><p>Second paragraph<br />next line</p><ul><li>one</li><li>two</li></ul>';
@@ -128,7 +131,7 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     plain_text_expect($results['seo title'] ?? null, 'Morning run & swim', 'bms_seo_clean_title() of a title with a line break');
     plain_text_expect($results['remote fallback'] ?? null, '<p>Title Subtitle Cell c Cell d</p>', 'The HTML made from a remote reply without the DOM extension');
     plain_text_expect($results['link preview'] ?? null, $text, "A link preview's title or description");
-    plain_text_expect($results['json body'] ?? null, $text, 'A Generic JSON import body');
+    plain_text_expect($results['json body'] ?? null, $markdown, 'A Generic JSON import body');
     $wordpress = $results['wordpress'] ?? [];
     plain_text_expect($wordpress['description'] ?? null, 'Excerpt one Excerpt two', 'A WordPress import description, from its excerpt');
     $body = (string)($wordpress['body'] ?? '');
@@ -180,9 +183,11 @@ bts_section('Plain text from HTML', static function () use ($source): void {
         bts_check(in_array($expected, $excerpts, true), 'The Account page\'s excerpt of a comment written ' . plain_text_show($body) . ' reads ' . plain_text_show($expected) . (in_array($expected, $excerpts, true) ? '' : ' (excerpts ' . plain_text_show($excerpts) . ')'));
     }
 
-    // Admin: the import preview's excerpts.
+    // Admin: the import preview's excerpts. A Generic JSON item's body is
+    // Markdown (Work 59F, L50), so its excerpt shows the Markdown, as a
+    // WordPress item's does.
     foreach ([
-        ['items.json', (string)json_encode(['posts' => [['title' => 'JSON item', 'slug' => 'json-item', 'body' => $html, 'status' => 'published']]]), $text, 'a Generic JSON item'],
+        ['items.json', (string)json_encode(['posts' => [['title' => 'JSON item', 'slug' => 'json-item', 'body' => $html, 'status' => 'published']]]), preg_replace('/\s+/', ' ', $markdown), 'a Generic JSON item'],
         ['raw.md', "---\ntitle: Raw HTML\nslug: raw-html\nstatus: published\n---\n<ul><li>Raw one</li><li>Raw two</li></ul><p>Raw three</p>\n", 'Raw one Raw two Raw three', 'a Markdown file with an HTML list'],
     ] as [$name, $bytes, $expected, $what]) {
         $page = bts_request($site, '/admin/import.php', $owner);

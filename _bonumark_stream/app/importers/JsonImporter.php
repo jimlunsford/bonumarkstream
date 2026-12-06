@@ -212,8 +212,8 @@ class BMS_JsonImporter implements BMS_ImporterInterface
     /** @param array<string,mixed> $record */
     private function recordToItem(array $record, string $sourceName, int $index): BMS_ImportItem
     {
-        $body = $this->firstString($record, ['body', 'content', 'markdown', 'text', 'post_content', 'description_html']);
-        $body = html_entity_decode(trim(strip_tags(bms_html_block_spaces($body))), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        [$bodyKey, $body] = $this->firstField($record, ['body', 'content', 'markdown', 'text', 'post_content', 'description_html']);
+        $body = $this->bodyMarkdown($bodyKey, $body);
         $title = $this->firstString($record, ['title', 'name', 'post_title', 'subject']);
         $slug = $this->firstString($record, ['slug', 'post_name', 'uri', 'id']);
         $dateRaw = $this->firstString($record, ['date', 'date_published', 'published_at', 'created_at', 'post_date', 'timestamp']);
@@ -244,8 +244,41 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         ]);
     }
 
+    /**
+     * A record's body as Markdown. The markdown field is Markdown and the
+     * text field plain text: both are kept as written, since the public page
+     * shows "<", ">", and "&" in them as written, so "Vec<T>" and "I <3
+     * this" stay. Any other field may be HTML. HTML laid out in blocks
+     * becomes Markdown blocks (BMS_HtmlMarkdown); otherwise its tags are
+     * taken out and each line break is a new line.
+     */
+    private function bodyMarkdown(string $key, string $body): string
+    {
+        if ($key === 'markdown' || $key === 'text') {
+            return $body;
+        }
+        if (BMS_HtmlMarkdown::hasBlocks($body)) {
+            return BMS_HtmlMarkdown::markdown($body);
+        }
+        $body = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', "\n", $body) ?? $body;
+        return trim(html_entity_decode(bms_html_strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    }
+
     /** @param array<string,mixed> $record @param list<string> $keys */
     private function firstString(array $record, array $keys): string
+    {
+        return $this->firstField($record, $keys)[1];
+    }
+
+    /**
+     * The first of $keys the record has, with its value: a scalar, or the
+     * url of an object; ['', ''] when it has none of them.
+     *
+     * @param array<string,mixed> $record
+     * @param list<string> $keys
+     * @return array{0:string,1:string}
+     */
+    private function firstField(array $record, array $keys): array
     {
         foreach ($keys as $key) {
             if (!array_key_exists($key, $record)) {
@@ -253,13 +286,13 @@ class BMS_JsonImporter implements BMS_ImporterInterface
             }
             $value = $record[$key];
             if (is_scalar($value)) {
-                return trim((string)$value);
+                return [$key, trim((string)$value)];
             }
             if (is_array($value) && isset($value['url']) && is_scalar($value['url'])) {
-                return trim((string)$value['url']);
+                return [$key, trim((string)$value['url'])];
             }
         }
-        return '';
+        return ['', ''];
     }
 
     /** @param array<string,mixed> $record @return list<string> */
