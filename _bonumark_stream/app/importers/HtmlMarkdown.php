@@ -28,9 +28,14 @@
  *   address the public page does not link, or with a "]" in its text. An
  *   image the public page cannot show, or with a "]" in its alt text, is
  *   left out. Elsewhere images give no text and links their text.
- *
- * Quotes, code, and rules are not marked: a quote's or code block's text
- * becomes paragraphs, and a rule separates blocks.
+ * - In a whole body, a quote becomes a Markdown quote of its blocks, a code
+ *   block (<pre>) a fenced code block that keeps every space and line, with
+ *   the language of a language-* class on it or its <code>, and a rule
+ *   "---". A line of "```" in the code ends the renderer's code block, so
+ *   the code after it goes in a new one. In a list item, table cell,
+ *   heading, or term, which are one line, their text joins the line.
+ *   Elsewhere a quote's or code block's text becomes paragraphs, and a rule
+ *   separates blocks.
  *
  * markdown() writes a whole body, for the Generic JSON importer, and
  * linksAndImages() the links and images of one written as text with inline
@@ -136,6 +141,11 @@ final class BMS_HtmlMarkdown
             array_push($blocks, ...$done);
         });
         array_push($blocks, ...$document->blocks($document->nodes[0][self::CHILDREN]));
+        // A rule before anything else separates nothing, and a body must not
+        // begin with a line a front-matter reader would take for its start.
+        while (($blocks[0] ?? null) === '---') {
+            array_shift($blocks);
+        }
         return implode("\n\n", $blocks);
     }
 
@@ -578,6 +588,17 @@ final class BMS_HtmlMarkdown
     {
         $node = $this->nodes[$id];
         $name = $node[self::NAME];
+        if ($this->marks) {
+            if ($name === 'hr') {
+                return ['---'];
+            }
+            if ($name === 'blockquote') {
+                return $this->quoteBlocks($id);
+            }
+            if ($name === 'pre') {
+                return $this->codeBlocks($id);
+            }
+        }
         if (isset(self::HIDDEN[$name]) || $name === 'hr') {
             return [];
         }
@@ -605,6 +626,95 @@ final class BMS_HtmlMarkdown
             return $blocks;
         }
         return $this->blocks($node[self::CHILDREN]);
+    }
+
+    /** A quote as Markdown: its blocks, each line marked with ">". @return list<string> */
+    private function quoteBlocks(int $id): array
+    {
+        $blocks = $this->blocks($this->nodes[$id][self::CHILDREN]);
+        if ($blocks === []) {
+            return [];
+        }
+        $lines = explode("\n", implode("\n\n", $blocks));
+        foreach ($lines as $index => $line) {
+            $lines[$index] = $line === '' ? '>' : '> ' . $line;
+        }
+        return [implode("\n", $lines)];
+    }
+
+    /**
+     * A code block as a fenced code block: its text with every space and
+     * line kept, but for blank lines at its start and end, and the language
+     * of a language-* class on its <code> or on it, when the renderer reads
+     * that name. The renderer ends a code block at a line of "```", which no
+     * Markdown it reads can hold inside one, so the code after such a line
+     * goes in a new code block; the line itself is kept, as that end.
+     *
+     * @return list<string>
+     */
+    private function codeBlocks(int $id): array
+    {
+        $code = str_replace(["\r\n", "\r"], "\n", $this->preformattedText($this->nodes[$id][self::CHILDREN]));
+        $code = preg_replace('/\A(?:[ \t\f\v]*\n)+|(?:\n[ \t\f\v]*)+\z/', '', $code) ?? $code;
+        if (self::blank($code)) {
+            return [];
+        }
+        $fence = '```' . $this->codeLanguage($id);
+        $lines = [$fence];
+        $open = true;
+        foreach (explode("\n", $code) as $line) {
+            if (!$open) {
+                $lines[] = $fence;
+                $open = true;
+            }
+            $lines[] = $line;
+            // As bms_markdown_to_html() reads the end of a code block.
+            if (preg_match('/^```\s*$/', trim(bms_markdown_normalize_public_spacing($line))) === 1) {
+                $open = false;
+            }
+        }
+        if ($open) {
+            $lines[] = '```';
+        }
+        return [implode("\n", $lines)];
+    }
+
+    /** The language of a language-* class on a code block's <code> or on the block, or '' when it has none the renderer reads as a name. */
+    private function codeLanguage(int $id): string
+    {
+        $elements = [];
+        foreach ($this->nodes[$id][self::CHILDREN] as $child) {
+            if (is_int($child) && $this->nodes[$child][self::NAME] === 'code') {
+                $elements[] = $child;
+                break;
+            }
+        }
+        $elements[] = $id;
+        foreach ($elements as $element) {
+            if (preg_match('/(?:^|\s)language-(\S+)/', $this->attribute($element, 'class'), $match) === 1) {
+                return preg_match('/^[A-Za-z0-9_-]+$/', $match[1]) === 1 ? $match[1] : '';
+            }
+        }
+        return '';
+    }
+
+    /** The text of $children as written: entities decoded, every space and new line kept, a line break a new line. @param list<int|string> $children */
+    private function preformattedText(array $children): string
+    {
+        $text = '';
+        foreach ($children as $child) {
+            if (is_string($child)) {
+                $text .= html_entity_decode($child, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                continue;
+            }
+            $name = $this->nodes[$child][self::NAME];
+            if ($name === 'br') {
+                $text .= "\n";
+            } elseif (!isset(self::HIDDEN[$name])) {
+                $text .= $this->preformattedText($this->nodes[$child][self::CHILDREN]);
+            }
+        }
+        return $text;
     }
 
     /**

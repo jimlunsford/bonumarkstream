@@ -77,6 +77,16 @@
  * its text, and a data: image is left out. The public page shows the links
  * and images.
  *
+ * Generic JSON quotes, code blocks, and rules (Work 59F, L62). In an HTML
+ * body, a quote with two paragraphs and a quote in it becomes a Markdown
+ * quote; a code block becomes a fenced code block that keeps its spaces,
+ * tab, and lines, with the language of its language-* class, or none when
+ * the renderer cannot read that name (c++); and a rule becomes "---". In a
+ * code block with a line of "```", where the renderer ends a code block,
+ * the code after it goes in a new code block, so the rest of the post is
+ * not read as code. In a list item, a quote and a code block stay one line.
+ * The public page shows the quotes, code blocks, and rule.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -672,6 +682,46 @@ bts_section('Generic JSON links and images (Work 59F, L61)', static function () 
         bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
     }
     bts_check(!str_contains($pages['json-links-blocks'], 'javascript:') && !str_contains($pages['json-links-blocks'], 'data:image'), 'The public page of json-links-blocks has no javascript: link or data: image');
+    bts_site_stop($site);
+});
+
+bts_section('Generic JSON quotes, code blocks, and rules (Work 59F, L62)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $html = '<p>Before the quote.</p>'
+        . '<blockquote><p>First quoted paragraph.</p><p>Second quoted paragraph.</p><blockquote><p>A quote in the quote.</p></blockquote></blockquote>'
+        . "<pre><code class=\"language-php\">function heart(): string\n{\n    if (\$a &lt; 3) {\n\treturn 'I &lt;3 this';\n    }\n}\n</code></pre>"
+        . '<hr>'
+        . "<pre>\n  Two  spaces\n\tand a tab\n</pre>"
+        . '<pre><code class="language-c++">int main() {}</code></pre>'
+        . "<pre>Fence\n```\ninside</pre>"
+        . '<ul><li>Item with <blockquote>a quote</blockquote> and <pre>code   here</pre></li></ul>'
+        . '<p>After.</p>';
+    $markdown = "Before the quote.\n\n> First quoted paragraph.\n>\n> Second quoted paragraph.\n>\n> > A quote in the quote.\n\n"
+        . "```php\nfunction heart(): string\n{\n    if (\$a < 3) {\n\treturn 'I <3 this';\n    }\n}\n```\n\n---\n\n"
+        . "```\n  Two  spaces\n\tand a tab\n```\n\n```\nint main() {}\n```\n\n```\nFence\n```\n```\ninside\n```\n\n"
+        . "- Item with a quote and code here\n\nAfter.";
+    importers_import($site, $owner, 'quotes.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON quotes and code', 'slug' => 'json-quotes-code', 'body' => $html, 'date' => '2024-05-06T10:00:00Z', 'status' => 'published'],
+    ]]));
+    $stored = importers_bodies($site, ['json-quotes-code'])['json-quotes-code'] ?? null;
+    bts_check($stored === $markdown, 'Quotes, code blocks, and a rule are stored as Markdown: ' . importers_show($markdown) . ($stored === $markdown ? '' : ' (stored ' . importers_show($stored) . ')'));
+
+    $visitor = [];
+    $response = bts_request($site, '/stream/json-quotes-code/', $visitor);
+    $page = $response['status'] === 200 ? (string)$response['body'] : '';
+    foreach ([
+        ['<blockquote><p>First quoted paragraph.</p>' . "\n" . '<p>Second quoted paragraph.</p>' . "\n" . '<blockquote><p>A quote in the quote.</p></blockquote></blockquote>', 'the quote, with its two paragraphs and the quote in it'],
+        ['<pre><code class="language-php">function heart(): string' . "\n{\n    if (\$a &lt; 3) {\n\treturn 'I &lt;3 this';\n    }\n}" . '</code></pre>', 'the PHP code block with its spaces, tab, and lines'],
+        ['<hr>', 'the rule'],
+        ['<pre><code>  Two  spaces' . "\n\t" . 'and a tab</code></pre>', 'the code block with no language, with its spaces and tab'],
+        ['<pre><code>int main() {}</code></pre>', 'the C++ code block, without a language the renderer cannot read'],
+        ['<pre><code>Fence</code></pre>' . "\n" . '<pre><code>inside</code></pre>', 'the code block with a line of ```, as two code blocks'],
+        ['<li>Item with a quote and code here</li>', 'the list item with its quote and code block on one line'],
+        ['<p>After.</p>', 'the paragraph after them'],
+    ] as [$needle, $what]) {
+        bts_check(str_contains($page, $needle), 'The public page shows ' . $what . ': ' . importers_show($needle));
+    }
     bts_site_stop($site);
 });
 

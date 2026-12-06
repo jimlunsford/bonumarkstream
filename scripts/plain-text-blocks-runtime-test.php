@@ -23,7 +23,7 @@
  *   from it without the DOM extension;
  * - the title and description of a link preview;
  * - imports: a Generic JSON body, which keeps its blocks as Markdown blocks
- *   (Work 59F, L50), and a WordPress description and body, with its
+ *   (Work 59F, L50), its quote as a quote (L62), and a WordPress description and body, with its
  *   headings, table cells, which keep their table (Work 59F, L51), list
  *   items, and link labels;
  * - Admin: the Dashboard's title for a scheduled Stream Post with no title,
@@ -78,8 +78,9 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $html = '<h2>Heading</h2><p>First paragraph</p><p>Line one<br>line two</p><ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>'
         . '<table><tr><th>Name</th><th>Value</th></tr><tr><td>Cell c</td><td>Cell d</td></tr></table><blockquote><p>Quoted</p></blockquote><div>Last</div>';
     $text = 'Heading First paragraph Line one line two Item one Item two Nested item Name Value Cell c Cell d Quoted Last';
-    // A Generic JSON body keeps the same blocks as Markdown (Work 59F, L50).
-    $markdown = "## Heading\n\nFirst paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n| Name | Value |\n| --- | --- |\n| Cell c | Cell d |\n\nQuoted\n\nLast";
+    // A Generic JSON body keeps the same blocks as Markdown (Work 59F, L50),
+    // and its quote as a quote (L62).
+    $markdown = "## Heading\n\nFirst paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n| Name | Value |\n| --- | --- |\n| Cell c | Cell d |\n\n> Quoted\n\nLast";
     $inline = 'Bold <strong>word</strong>s, <em>em</em>phasis, and a <a href="https://example.com/">link</a>ed word';
     $inlineText = 'Bold words, emphasis, and a linked word';
     $remote = '<p><span class="h-card"><a href="https://social.example/@alice" class="u-url mention">@<span>alice</span></a></span> Hello there</p><p>Second paragraph<br />next line</p><ul><li>one</li><li>two</li></ul>';
