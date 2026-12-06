@@ -413,5 +413,53 @@ $refusedCheck(['--base', $noLedger], 'Creating the ledger with an entry its buil
 $git(['reset', '-q', '--hard', $ledgerCommit]);
 $refusedCheck(['--base', 'no-such-base'], 'A base that names no commit fails', 'names no commit here');
 
+// ---------------------------------------------------------------------------
+// Item 5: scripts/release/strict-path.php, against fixture diffs.
+// ---------------------------------------------------------------------------
+/**
+ * Run strict-path.php on $repository; returns the exit code, what it
+ * printed, and what it wrote for the steps that follow.
+ */
+function rtt_strict_path(string $repository, array $arguments): array
+{
+    $environment = bmr_temp_dir('test-strict-env') . '/github_env';
+    [$code, $output] = rtt_tool('strict-path.php', array_merge(['--tree', $repository, '--github-env', $environment], $arguments));
+    return [$code, $output, (string)@file_get_contents($environment)];
+}
+
+$repository = rtt_fixture('strict');
+$git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
+$base = $git(['rev-parse', 'HEAD']);
+$decides = static function (array $arguments, bool $strict, string $reason, string $label) use ($repository, $base): void {
+    [$code, $output, $environment] = rtt_strict_path($repository, $arguments);
+    $expected = 'BMS_STRICT=' . ($strict ? '1' : '0') . "\n";
+    rtt_check($code === 0 && str_contains($output, $strict ? 'Decision: strict.' : 'Decision: not strict.') && str_contains($output, $reason)
+        && str_starts_with($environment, $expected) && str_contains($environment, 'BMS_BASE=' . (in_array('--base', $arguments, true) && preg_match('/^0*$/', (string)$arguments[array_search('--base', $arguments, true) + 1]) !== 1 ? $base : '') . "\n"),
+        $label, 'exit ' . $code . ': ' . $output . "\nwrote: " . $environment);
+};
+file_put_contents($repository . '/docs/INSTALL.md', "A documentation change.\n", FILE_APPEND);
+$git(['commit', '-q', '-am', 'Change neither']);
+$neither = $git(['rev-parse', 'HEAD']);
+$decides(['--base', $base, '--branch', 'work/61-release-tooling'], false, 'VERSION and _bonumark_stream/RELEASE-MANIFEST.json are as in the base',
+    'strict-path.php: a change to neither VERSION nor the manifest, on a work branch, is not strict');
+$decides(['--base', $base, '--branch', 'release/v' . $next . '-development-build'], true, 'is a release/ branch',
+    'strict-path.php: the same change on a release/ branch is strict');
+file_put_contents($repository . '/VERSION', $next . "\n");
+$git(['commit', '-q', '-am', 'Change VERSION']);
+$decides(['--base', $base, '--branch', 'work/62-next'], true, 'VERSION changed from the base',
+    'strict-path.php: a change to VERSION is strict on any branch');
+$git(['reset', '-q', '--hard', $neither]);
+[$code, $output] = rtt_tool('manifest.php', [$repository]);
+$git(['commit', '-q', '-am', 'Change the manifest']);
+$decides(['--base', $base, '--branch', 'work/62-next'], true, '_bonumark_stream/RELEASE-MANIFEST.json changed from the base',
+    'strict-path.php: a change to the release manifest is strict on any branch');
+$git(['reset', '-q', '--hard', $neither]);
+$decides(['--base', str_repeat('0', 40), '--branch', 'work/62-next'], true, 'names no commit here',
+    'strict-path.php: a base that names no commit, such as the zeros of a push that creates a branch, is strict');
+$decides(['--base', '', '--branch', 'work/62-next'], true, 'the base (none given) names no commit here',
+    'strict-path.php: no base at all is strict');
+[$code, $output] = rtt_tool('strict-path.php', ['--tree', $repository, '--base', $base]);
+rtt_check($code === 2 && str_contains($output, 'Usage:'), 'strict-path.php without --branch prints its usage', $output);
+
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);
