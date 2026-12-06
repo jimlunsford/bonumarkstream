@@ -8,6 +8,7 @@ require_once __DIR__ . '/importers/ImportItem.php';
 require_once __DIR__ . '/importers/ImportResult.php';
 require_once __DIR__ . '/importers/ImporterInterface.php';
 require_once __DIR__ . '/importers/MarkdownImporter.php';
+require_once __DIR__ . '/importers/HtmlMarkdown.php';
 require_once __DIR__ . '/importers/JsonStream.php';
 require_once __DIR__ . '/importers/JsonImporter.php';
 require_once __DIR__ . '/importers/WordPressWxrImporter.php';

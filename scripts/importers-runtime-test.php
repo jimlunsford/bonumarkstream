@@ -44,6 +44,49 @@
  * others is skipped, and the preview says it is too large to read and names
  * it; the posts before and after it are prepared.
  *
+ * WordPress lists, tables, and definition lists (Work 59F, L51). A post
+ * with a list nested in a list item, a numbered list starting at 3, a table,
+ * and a definition list imports with that structure and all its text, and
+ * the public page shows it. A second post holds what a Markdown table cannot
+ * show as the HTML did: cells spanning columns and rows, a caption,
+ * paragraphs, a list, and a line break in cells, a "|" in a cell, and a
+ * definition list in a definition. Every word of it is stored and shown.
+ *
+ * WordPress text after a "<" (Work 59F, L60). Classic-editor posts with a
+ * heading "I &lt;3 this", a link labeled "I &lt;3 this", an image whose alt
+ * text is "I &lt;3 this", a raw "I <3 this" and a typed "Vec&lt;T&gt;" in
+ * paragraphs, and a heading "Vec&lt;T&gt;", and a block-editor post with
+ * each of these, import with all their text, and the text after them too:
+ * the HTML in the export's CDATA is read as written, not decoded first. An
+ * excerpt with a raw "<3" is stored as the post's description in full. The
+ * public pages show the text.
+ *
+ * Generic JSON bodies (Work 59F, L50). A record's markdown field is Markdown
+ * and its text field plain text: both are stored as written, so "Vec<T>"
+ * and "I <3 this" stay, and the public page shows them as written. An HTML
+ * body becomes Markdown blocks: its paragraphs apart, a line break kept as
+ * a new line, and its lists as lists, with a nested list and a numbered
+ * list's start number; the public page shows those blocks.
+ *
+ * Generic JSON links and images (Work 59F, L61). In an HTML body laid out
+ * in blocks, and in one with only inline tags, a link becomes a Markdown
+ * link with its title, and an image a Markdown image, a linked image
+ * included, in paragraphs, a list item, and a table cell. Addresses are
+ * kept as the renderer reads them: a parenthesis is percent-encoded, and a
+ * mailto: or relative address stays; a javascript: or ../ link keeps only
+ * its text, and a data: image is left out. The public page shows the links
+ * and images.
+ *
+ * Generic JSON quotes, code blocks, and rules (Work 59F, L62). In an HTML
+ * body, a quote with two paragraphs and a quote in it becomes a Markdown
+ * quote; a code block becomes a fenced code block that keeps its spaces,
+ * tab, and lines, with the language of its language-* class, or none when
+ * the renderer cannot read that name (c++); and a rule becomes "---". In a
+ * code block with a line of "```", where the renderer ends a code block,
+ * the code after it goes in a new code block, so the rest of the post is
+ * not read as code. In a list item, a quote and a code block stay one line.
+ * The public page shows the quotes, code blocks, and rule.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -179,7 +222,7 @@ function importers_wxr(array $posts): string
     $items = '';
     foreach ($posts as $post) {
         $items .= "<item>\n<title>{$post['title']}</title>\n<pubDate>{$post['pubDate']}</pubDate>\n<dc:creator><![CDATA[writer]]></dc:creator>\n"
-            . "<content:encoded><![CDATA[<p>{$post['body']}</p>]]></content:encoded>\n<excerpt:encoded><![CDATA[]]></excerpt:encoded>\n"
+            . "<content:encoded><![CDATA[" . ($post['html'] ?? "<p>{$post['body']}</p>") . "]]></content:encoded>\n<excerpt:encoded><![CDATA[" . ($post['excerpt'] ?? '') . "]]></excerpt:encoded>\n"
             . "<wp:post_id>{$post['id']}</wp:post_id>\n<wp:post_date><![CDATA[{$post['post_date']}]]></wp:post_date>\n<wp:post_date_gmt><![CDATA[{$post['post_date_gmt']}]]></wp:post_date_gmt>\n"
             . "<wp:post_name><![CDATA[{$post['slug']}]]></wp:post_name>\n<wp:status><![CDATA[{$post['status']}]]></wp:status>\n<wp:post_type><![CDATA[post]]></wp:post_type>\n"
             . "<wp:post_password><![CDATA[" . ($post['password'] ?? '') . "]]></wp:post_password>\n</item>\n";
@@ -415,6 +458,270 @@ bts_section('A WordPress post too large to read', static function () use ($sourc
     bts_check(count($skipped) === 1 && preg_match('#^Skipped WordPress post 2, "The very long post", because it is too large to read \(1\.\d MB\)\.$#', $skipped[0]) === 1, 'The preview says the post is too large to read, and names it');
     bts_check(!str_contains(implode(' ', $messages), 'no importable body'), 'The warning does not say the post had no body');
     bts_check(preg_match('#Review 2 prepared item\(s\)#', $preview['body']) === 1, 'The posts before and after it are prepared');
+    bts_site_stop($site);
+});
+
+/** The stored body of each post with these slugs, without the new line stored before and after it. @return array<string,string> */
+function importers_bodies(string $site, array $slugs): array
+{
+    $stmt = bts_pdo()->prepare('SELECT slug, content_body FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug IN (' . implode(', ', array_fill(0, count($slugs), '?')) . ')');
+    $stmt->execute($slugs);
+    return array_map(static fn(string $body): string => trim($body, "\n"), array_column($stmt->fetchAll(PDO::FETCH_ASSOC), 'content_body', 'slug'));
+}
+
+/** A value as a check's label shows it. */
+function importers_show(mixed $value): string
+{
+    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
+}
+
+bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $markdown = "Rust's `Vec<T>` holds a list. Vec<T> and Option<Box<T>> are generic, and I <3 this.\n\n- One\n- Two";
+    $text = 'Plain text: Vec<T> & Option<Box<T>>, a<b then, and I <3 this.';
+    $html = '<p>First paragraph</p><p>Line one<br>line two</p><ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul><ol start="3"><li>Third</li><li>Fourth</li></ol><p>Last paragraph</p>';
+    $blocks = "First paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n3. Third\n4. Fourth\n\nLast paragraph";
+    importers_import($site, $owner, 'bodies.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON markdown field', 'slug' => 'json-markdown-field', 'markdown' => $markdown, 'date' => '2024-05-01T10:00:00Z', 'status' => 'published'],
+        ['title' => 'JSON text field', 'slug' => 'json-text-field', 'text' => $text, 'date' => '2024-05-02T10:00:00Z', 'status' => 'published'],
+        ['title' => 'JSON HTML body', 'slug' => 'json-html-body', 'body' => $html, 'date' => '2024-05-03T10:00:00Z', 'status' => 'published'],
+    ]]));
+    $bodies = importers_bodies($site, ['json-markdown-field', 'json-text-field', 'json-html-body']);
+    foreach ([['json-markdown-field', $markdown, 'The markdown field is stored as written'], ['json-text-field', $text, 'The text field is stored as written'], ['json-html-body', $blocks, 'The HTML body is stored as Markdown blocks']] as [$slug, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+
+    $visitor = [];
+    $pages = [];
+    foreach (['json-markdown-field', 'json-text-field', 'json-html-body'] as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['json-markdown-field', '<code>Vec&lt;T&gt;</code>', 'the code span <code>Vec<T></code>'],
+        ['json-markdown-field', 'Vec&lt;T&gt; and Option&lt;Box&lt;T&gt;&gt; are generic, and I &lt;3 this.', 'Vec<T>, Option<Box<T>>, and "I <3 this" as written'],
+        ['json-markdown-field', '<ul><li>One</li><li>Two</li></ul>', 'its Markdown list'],
+        ['json-text-field', 'Plain text: Vec&lt;T&gt; &amp; Option&lt;Box&lt;T&gt;&gt;, a&lt;b then, and I &lt;3 this.', 'the text as written'],
+        ['json-html-body', '<p>First paragraph</p>', 'the first paragraph on its own'],
+        ['json-html-body', '<p>Line one line two</p>', 'the paragraph with a line break, apart from the others'],
+        ['json-html-body', '<ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>', 'the list, with its nested list'],
+        ['json-html-body', '<ol start="3"><li>Third</li><li>Fourth</li></ol>', 'the numbered list, starting at 3'],
+        ['json-html-body', '<p>Last paragraph</p>', 'the last paragraph on its own'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
+    bts_site_stop($site);
+});
+
+bts_section('WordPress lists, tables, and definition lists (Work 59F, L51)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $structured = '<p>Before the lists.</p>'
+        . '<ul><li>Fruit<ul><li>Apple</li><li>Pear<ol><li>Conference</li><li>Comice</li></ol></li></ul></li><li>Bread</li></ul>'
+        . '<ol start="3"><li>Third step</li><li>Fourth step</li></ol>'
+        . '<table><thead><tr><th>Name</th><th>Amount</th></tr></thead><tbody><tr><td>Flour</td><td>500 g</td></tr><tr><td>Water</td><td>350 g</td></tr></tbody></table>'
+        . '<dl><dt>Levain</dt><dd>A starter of flour and water.</dd><dt>Autolyse</dt><dd>Resting flour and water before salt.</dd></dl>'
+        . '<p>After the definitions.</p>';
+    $structuredMarkdown = "Before the lists.\n\n- Fruit\n  - Apple\n  - Pear\n    1. Conference\n    2. Comice\n- Bread\n\n3. Third step\n4. Fourth step\n\n"
+        . "| Name | Amount |\n| --- | --- |\n| Flour | 500 g |\n| Water | 350 g |\n\n"
+        . "**Levain**\n\nA starter of flour and water.\n\n**Autolyse**\n\nResting flour and water before salt.\n\nAfter the definitions.";
+    $unmapped = '<table><caption>Prices</caption><tr><th colspan="2">Item and size</th><th>Price</th></tr><tr><td rowspan="2">Coffee</td><td>Small</td><td>$2</td></tr><tr><td>Large</td><td>$3</td></tr></table>'
+        . '<table><tr><td><p>First paragraph in a cell</p><p>Second paragraph</p></td><td><ul><li>Cell item one</li><li>Cell item two</li></ul></td></tr><tr><td>Line one<br>line two</td><td>Plain cell</td></tr></table>'
+        . '<table><tr><th>Expression</th><th>Meaning</th></tr><tr><td>a | b</td><td>a or b</td></tr></table>'
+        . '<dl><dt>Outer term</dt><dd>Outer definition<dl><dt>Inner term</dt><dd>Inner definition</dd></dl></dd></dl>';
+    $unmappedMarkdown = "Prices\n\n| Item and size |  | Price |\n| --- | --- | --- |\n| Coffee | Small | $2 |\n|  | Large | $3 |\n\n"
+        . "| First paragraph in a cell Second paragraph | Cell item one Cell item two |\n| --- | --- |\n| Line one line two | Plain cell |\n\n"
+        . "Expression | Meaning\n\na | b | a or b\n\n"
+        . "**Outer term**\n\nOuter definition\n\n**Inner term**\n\nInner definition";
+    importers_import($site, $owner, 'structures.xml', 'text/xml', importers_wxr([
+        ['id' => 71, 'title' => 'Structured post', 'slug' => 'structured-post', 'html' => $structured, 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish'],
+        ['id' => 72, 'title' => 'Unmapped post', 'slug' => 'unmapped-post', 'html' => $unmapped, 'pubDate' => 'Tue, 02 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-02 10:00:00', 'post_date_gmt' => '2024-04-02 10:00:00', 'status' => 'publish'],
+    ]));
+    $bodies = importers_bodies($site, ['structured-post', 'unmapped-post']);
+    foreach ([['structured-post', $structuredMarkdown, 'A nested list, a list starting at 3, a table, and a definition list are stored as Markdown with that structure'], ['unmapped-post', $unmappedMarkdown, 'Spanning cells, blocks and a line break in cells, a "|" in a cell, and a nested definition list are stored with all their text']] as [$slug, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+
+    $visitor = [];
+    $pages = [];
+    foreach (['structured-post', 'unmapped-post'] as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['structured-post', '<ul><li>Fruit<ul><li>Apple</li><li>Pear<ol><li>Conference</li><li>Comice</li></ol></li></ul></li><li>Bread</li></ul>', 'the list nested in a list item, and the numbered list nested in that'],
+        ['structured-post', '<ol start="3"><li>Third step</li><li>Fourth step</li></ol>', 'the numbered list starting at 3'],
+        ['structured-post', '<table><thead><tr><th>Name</th><th>Amount</th></tr></thead><tbody><tr><td>Flour</td><td>500 g</td></tr><tr><td>Water</td><td>350 g</td></tr></tbody></table>', 'the table'],
+        ['structured-post', '<p><strong>Levain</strong></p>' . "\n" . '<p>A starter of flour and water.</p>' . "\n" . '<p><strong>Autolyse</strong></p>' . "\n" . '<p>Resting flour and water before salt.</p>', 'each term in bold, followed by its definition'],
+        ['unmapped-post', '<p>Prices</p>', 'the caption above the table'],
+        ['unmapped-post', '<thead><tr><th>Item and size</th><th></th><th>Price</th></tr></thead><tbody><tr><td>Coffee</td><td>Small</td><td>$2</td></tr><tr><td></td><td>Large</td><td>$3</td></tr></tbody>', 'spanning cells with their text in their first column and row'],
+        ['unmapped-post', '<thead><tr><th>First paragraph in a cell Second paragraph</th><th>Cell item one Cell item two</th></tr></thead><tbody><tr><td>Line one line two</td><td>Plain cell</td></tr></tbody>', 'the paragraphs, list, and line break in cells as one line each'],
+        ['unmapped-post', '<p>Expression | Meaning</p>' . "\n" . '<p>a | b | a or b</p>', 'the table with "|" in a cell as a paragraph a row'],
+        ['unmapped-post', '<p><strong>Outer term</strong></p>' . "\n" . '<p>Outer definition</p>' . "\n" . '<p><strong>Inner term</strong></p>' . "\n" . '<p>Inner definition</p>', 'the definition list in a definition after it'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
+    bts_site_stop($site);
+});
+
+bts_section('WordPress text after a "<" (Work 59F, L60)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $blockEditor = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">I &lt;3 this</h2>\n<!-- /wp:heading -->\n\n"
+        . "<!-- wp:paragraph -->\n<p>Typed I &lt;3 this, raw I <3 this, and <a href=\"https://example.com/linked\">I &lt;3 links</a> too.</p>\n<!-- /wp:paragraph -->\n\n"
+        . "<!-- wp:heading {\"level\":3} -->\n<h3 class=\"wp-block-heading\">Vec&lt;T&gt; in Rust</h3>\n<!-- /wp:heading -->\n\n"
+        . "<!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"https://example.com/block-heart.jpg\" alt=\"I &lt;3 images\"/></figure>\n<!-- /wp:image -->\n\n"
+        . "<!-- wp:paragraph -->\n<p>Block after.</p>\n<!-- /wp:paragraph -->";
+    // slug => [WordPress HTML, the Markdown it should store, what it holds]
+    $cases = [
+        'heart-heading' => ['<h2>I &lt;3 this</h2><p>after</p>', "## I <3 this\n\nafter", 'A heading "I &lt;3 this" and the paragraph after it'],
+        // A classic-editor post as WordPress stores it: paragraphs a blank line apart, without <p>.
+        'heart-classic' => ["I <3 this, raw.\n\nTyped Vec&lt;T&gt; in text.\n\n<h3>Vec&lt;T&gt; and Option&lt;Box&lt;T&gt;&gt;</h3>\nClassic after.\n\nLast line.", "I <3 this, raw.\n\nTyped Vec<T> in text.\n\n### Vec<T> and Option<Box<T>>\n\nClassic after.\n\nLast line.", 'A raw "<3" and a typed "Vec&lt;T&gt;" in paragraphs, a heading "Vec&lt;T&gt;", and the paragraphs after them'],
+        'heart-link' => ['<p>See <a href="https://example.com/heart">I &lt;3 this</a> today.</p><p>after</p>', "See [I <3 this](https://example.com/heart) today.\n\nafter", 'A link labeled "I &lt;3 this" and the paragraph after it'],
+        'heart-image' => ['<p><img src="https://example.com/heart.jpg" alt="I &lt;3 this"></p><p>after</p>', "![I <3 this](https://example.com/heart.jpg)\n\nafter", 'An image with the alt text "I &lt;3 this" and the paragraph after it'],
+        'heart-block-editor' => [$blockEditor, "## I <3 this\n\nTyped I <3 this, raw I <3 this, and [I <3 links](https://example.com/linked) too.\n\n### Vec<T> in Rust\n\n![I <3 images](https://example.com/block-heart.jpg)\n\nBlock after.", 'A block-editor post with each of these'],
+    ];
+    $posts = [];
+    $id = 80;
+    foreach ($cases as $slug => [$html]) {
+        $id++;
+        $day = sprintf('%02d', $id - 79);
+        $posts[] = ['id' => $id, 'title' => 'Post ' . $slug, 'slug' => $slug, 'html' => $html, 'excerpt' => $slug === 'heart-classic' ? 'I <3 excerpts, raw.' : '', 'pubDate' => 'Mon, ' . $day . ' Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-' . $day . ' 10:00:00', 'post_date_gmt' => '2024-04-' . $day . ' 10:00:00', 'status' => 'publish'];
+    }
+    importers_import($site, $owner, 'hearts.xml', 'text/xml', importers_wxr($posts));
+    $bodies = importers_bodies($site, array_keys($cases));
+    foreach ($cases as $slug => [, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ' are stored in full: ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+    $stmt = bts_pdo()->prepare('SELECT description FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug = ?');
+    $stmt->execute(['heart-classic']);
+    $description = $stmt->fetchColumn();
+    bts_check($description === 'I <3 excerpts, raw.', 'An excerpt with a raw "<3" is stored as the description in full: "I <3 excerpts, raw."' . ($description === 'I <3 excerpts, raw.' ? '' : ' (stored ' . importers_show($description) . ')'));
+
+    $visitor = [];
+    $pages = [];
+    foreach (array_keys($cases) as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['heart-heading', 'I &lt;3 this</h2>', 'the heading'],
+        ['heart-heading', '<p>after</p>', 'the paragraph after the heading'],
+        ['heart-classic', '<p>I &lt;3 this, raw.</p>', 'the raw "<3" paragraph'],
+        ['heart-classic', '<p>Typed Vec&lt;T&gt; in text.</p>', 'the typed "Vec<T>" paragraph'],
+        ['heart-classic', 'Vec&lt;T&gt; and Option&lt;Box&lt;T&gt;&gt;</h3>', 'the heading "Vec<T>"'],
+        ['heart-classic', '<p>Classic after.</p>', 'the paragraph after the heading'],
+        ['heart-classic', '<p>Last line.</p>', 'the last paragraph'],
+        ['heart-link', '<a href="https://example.com/heart"', 'the link'],
+        ['heart-link', '>I &lt;3 this</a> today.</p>', 'the link\'s label and the text after it'],
+        ['heart-image', 'src="https://example.com/heart.jpg"', 'the image'],
+        ['heart-image', '<p>after</p>', 'the paragraph after the image'],
+        ['heart-block-editor', 'I &lt;3 this</h2>', 'the heading'],
+        ['heart-block-editor', 'Typed I &lt;3 this, raw I &lt;3 this, and <a href="https://example.com/linked"', 'the paragraph'],
+        ['heart-block-editor', '>I &lt;3 links</a> too.</p>', 'the link\'s label and the text after it'],
+        ['heart-block-editor', 'Vec&lt;T&gt; in Rust</h3>', 'the heading "Vec<T>"'],
+        ['heart-block-editor', 'src="https://example.com/block-heart.jpg"', 'the image'],
+        ['heart-block-editor', '<p>Block after.</p>', 'the last paragraph'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
+    bts_site_stop($site);
+});
+
+bts_section('Generic JSON links and images (Work 59F, L61)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $blocks = '<p>See <a href="https://example.com/heart" title="A heart">I &lt;3 this</a> and <a href="https://en.wikipedia.org/wiki/Rust_(programming_language)">Rust</a>.</p>'
+        . '<p><img src="https://example.com/photo.jpg" alt="A photo"></p>'
+        . '<p><a href="https://example.com/gallery"><img src="https://example.com/thumb.jpg" alt="Thumbnail"></a></p>'
+        . '<p><a href="mailto:owner@example.com">Write to me</a>, or <a href="/about/">read about me</a>.</p>'
+        . '<p><a href="javascript:alert(1)">Not a link</a>, <a href="../up/">not one either</a>, and <img src="data:image/png;base64,AAAA" alt="Inline data">no image.</p>'
+        . '<ul><li><a href="https://example.com/item">Linked item</a></li></ul>'
+        . '<table><tr><th>Site</th><th>Address</th></tr><tr><td>Example</td><td><a href="https://example.com/">example.com</a></td></tr></table>';
+    $blocksMarkdown = "See [I <3 this](https://example.com/heart \"A heart\") and [Rust](https://en.wikipedia.org/wiki/Rust_%28programming_language%29).\n\n"
+        . "![A photo](https://example.com/photo.jpg)\n\n"
+        . "[![Thumbnail](https://example.com/thumb.jpg)](https://example.com/gallery)\n\n"
+        . "[Write to me](mailto:owner@example.com), or [read about me](/about/).\n\n"
+        . "Not a link, not one either, and no image.\n\n"
+        . "- [Linked item](https://example.com/item)\n\n"
+        . "| Site | Address |\n| --- | --- |\n| Example | [example.com](https://example.com/) |";
+    $inline = 'Read <a href="https://example.com/post">my post</a>, see <img src="https://example.com/inline.png" alt="Inline image">, and <a href="https://example.com/big"><img src="https://example.com/small.png" alt="Small"></a>.';
+    $inlineMarkdown = 'Read [my post](https://example.com/post), see ![Inline image](https://example.com/inline.png), and [![Small](https://example.com/small.png)](https://example.com/big).';
+    importers_import($site, $owner, 'links.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON links in blocks', 'slug' => 'json-links-blocks', 'body' => $blocks, 'date' => '2024-05-04T10:00:00Z', 'status' => 'published'],
+        ['title' => 'JSON links inline', 'slug' => 'json-links-inline', 'content' => $inline, 'date' => '2024-05-05T10:00:00Z', 'status' => 'published'],
+    ]]));
+    $bodies = importers_bodies($site, ['json-links-blocks', 'json-links-inline']);
+    foreach ([['json-links-blocks', $blocksMarkdown, 'An HTML body in blocks keeps its links and images as Markdown'], ['json-links-inline', $inlineMarkdown, 'An HTML body with inline tags keeps its links and images as Markdown']] as [$slug, $expected, $what]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+    }
+
+    $visitor = [];
+    $pages = [];
+    foreach (['json-links-blocks', 'json-links-inline'] as $slug) {
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $pages[$slug] = $response['status'] === 200 ? (string)$response['body'] : '';
+    }
+    foreach ([
+        ['json-links-blocks', '<a href="https://example.com/heart" title="A heart">I &lt;3 this</a>', 'the link with its title'],
+        ['json-links-blocks', '<a href="https://en.wikipedia.org/wiki/Rust_%28programming_language%29">Rust</a>', 'the link whose address has parentheses'],
+        ['json-links-blocks', '<img src="https://example.com/photo.jpg" alt="A photo"', 'the image'],
+        ['json-links-blocks', '<a href="https://example.com/gallery"><img src="https://example.com/thumb.jpg" alt="Thumbnail"', 'the linked image'],
+        ['json-links-blocks', '<a href="mailto:owner@example.com">Write to me</a>, or <a href="/about/">read about me</a>.', 'the mailto: and relative links'],
+        ['json-links-blocks', '<p>Not a link, not one either, and no image.</p>', 'the text of the links it does not link, without the data: image'],
+        ['json-links-blocks', '<li><a href="https://example.com/item">Linked item</a></li>', 'the link in a list item'],
+        ['json-links-blocks', '<td><a href="https://example.com/">example.com</a></td>', 'the link in a table cell'],
+        ['json-links-inline', 'Read <a href="https://example.com/post">my post</a>, see <img src="https://example.com/inline.png" alt="Inline image"', 'the link and image'],
+        ['json-links-inline', '<a href="https://example.com/big"><img src="https://example.com/small.png" alt="Small"', 'the linked image'],
+    ] as [$slug, $needle, $what]) {
+        bts_check(str_contains($pages[$slug], $needle), 'The public page of ' . $slug . ' shows ' . $what . ': ' . $needle);
+    }
+    bts_check(!str_contains($pages['json-links-blocks'], 'javascript:') && !str_contains($pages['json-links-blocks'], 'data:image'), 'The public page of json-links-blocks has no javascript: link or data: image');
+    bts_site_stop($site);
+});
+
+bts_section('Generic JSON quotes, code blocks, and rules (Work 59F, L62)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    $html = '<p>Before the quote.</p>'
+        . '<blockquote><p>First quoted paragraph.</p><p>Second quoted paragraph.</p><blockquote><p>A quote in the quote.</p></blockquote></blockquote>'
+        . "<pre><code class=\"language-php\">function heart(): string\n{\n    if (\$a &lt; 3) {\n\treturn 'I &lt;3 this';\n    }\n}\n</code></pre>"
+        . '<hr>'
+        . "<pre>\n  Two  spaces\n\tand a tab\n</pre>"
+        . '<pre><code class="language-c++">int main() {}</code></pre>'
+        . "<pre>Fence\n```\ninside</pre>"
+        . '<ul><li>Item with <blockquote>a quote</blockquote> and <pre>code   here</pre></li></ul>'
+        . '<p>After.</p>';
+    $markdown = "Before the quote.\n\n> First quoted paragraph.\n>\n> Second quoted paragraph.\n>\n> > A quote in the quote.\n\n"
+        . "```php\nfunction heart(): string\n{\n    if (\$a < 3) {\n\treturn 'I <3 this';\n    }\n}\n```\n\n---\n\n"
+        . "```\n  Two  spaces\n\tand a tab\n```\n\n```\nint main() {}\n```\n\n```\nFence\n```\n```\ninside\n```\n\n"
+        . "- Item with a quote and code here\n\nAfter.";
+    importers_import($site, $owner, 'quotes.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'JSON quotes and code', 'slug' => 'json-quotes-code', 'body' => $html, 'date' => '2024-05-06T10:00:00Z', 'status' => 'published'],
+    ]]));
+    $stored = importers_bodies($site, ['json-quotes-code'])['json-quotes-code'] ?? null;
+    bts_check($stored === $markdown, 'Quotes, code blocks, and a rule are stored as Markdown: ' . importers_show($markdown) . ($stored === $markdown ? '' : ' (stored ' . importers_show($stored) . ')'));
+
+    $visitor = [];
+    $response = bts_request($site, '/stream/json-quotes-code/', $visitor);
+    $page = $response['status'] === 200 ? (string)$response['body'] : '';
+    foreach ([
+        ['<blockquote><p>First quoted paragraph.</p>' . "\n" . '<p>Second quoted paragraph.</p>' . "\n" . '<blockquote><p>A quote in the quote.</p></blockquote></blockquote>', 'the quote, with its two paragraphs and the quote in it'],
+        ['<pre><code class="language-php">function heart(): string' . "\n{\n    if (\$a &lt; 3) {\n\treturn 'I &lt;3 this';\n    }\n}" . '</code></pre>', 'the PHP code block with its spaces, tab, and lines'],
+        ['<hr>', 'the rule'],
+        ['<pre><code>  Two  spaces' . "\n\t" . 'and a tab</code></pre>', 'the code block with no language, with its spaces and tab'],
+        ['<pre><code>int main() {}</code></pre>', 'the C++ code block, without a language the renderer cannot read'],
+        ['<pre><code>Fence</code></pre>' . "\n" . '<pre><code>inside</code></pre>', 'the code block with a line of ```, as two code blocks'],
+        ['<li>Item with a quote and code here</li>', 'the list item with its quote and code block on one line'],
+        ['<p>After.</p>', 'the paragraph after them'],
+    ] as [$needle, $what]) {
+        bts_check(str_contains($page, $needle), 'The public page shows ' . $what . ': ' . importers_show($needle));
+    }
     bts_site_stop($site);
 });
 

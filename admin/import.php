@@ -633,7 +633,8 @@ bms_admin_header('Import', [
         <?php
         $item = $entry['item'];
         $body = (string)($item['body'] ?? '');
-        $excerpt = trim(preg_replace('/\s+/', ' ', strip_tags(bms_html_block_spaces($body))) ?? $body);
+        // A "<" that begins no tag, as in "I <3 this", stays.
+        $excerpt = trim(preg_replace('/\s+/', ' ', bms_html_strip_tags(bms_html_block_spaces($body))) ?? $body);
         $excerpt = bms_text_substr($excerpt, 0, 220);
         $itemWarnings = is_array($item['warnings'] ?? null) ? $item['warnings'] : [];
         $remoteImages = bms_import_extract_remote_image_urls($body);

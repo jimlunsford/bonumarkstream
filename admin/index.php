@@ -14,7 +14,9 @@ function bms_dashboard_scheduled_details(array $item): void
 {
     $title = trim((string)$item['title']);
     if ($title === '') {
-        $title = bms_plain_excerpt(trim(strip_tags(bms_html_block_spaces((string)$item['body']))), 72) ?: 'Untitled';
+        // bms_plain_excerpt() takes the tags out: a "<" that begins no tag,
+        // as in "I <3 this", stays, and code spans keep their text.
+        $title = bms_plain_excerpt((string)$item['body'], 72) ?: 'Untitled';
     }
     echo '<h3>' . bms_dashboard_escape($title) . '</h3>';
     if (isset($item['due'])) {

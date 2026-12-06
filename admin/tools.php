@@ -43,7 +43,7 @@ $groups = [
     ],
     'Maintain software' => [
         ['Upgrade', 'upgrade.php', 'Check a trusted release ZIP before explicitly authorizing software replacement.'],
-        ['Recovery', 'link-recovery.php', 'Find links an earlier editor wrote as # and blocks v0.8.7’s editor rewrote, such as flattened lists, and put back what an earlier revision had.'],
+        ['Recovery', 'link-recovery.php', 'Find links an earlier editor wrote as # and blocks the editor of v0.5.0 to v0.8.7 rewrote, such as flattened lists, and put back what an earlier revision had.'],
         ['Help', 'help.php', 'Product reference, maintenance and recovery guidance.'],
     ],
 ];

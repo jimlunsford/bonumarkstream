@@ -46,7 +46,7 @@ function bms_place_normalize_category(string $category): string
 
 function bms_place_clean_text(mixed $value, int $limit): string
 {
-    $value = trim(strip_tags((string)$value));
+    $value = trim(bms_html_strip_tags((string)$value));
     $value = preg_replace('/\s+/u', ' ', $value) ?? $value;
     if (function_exists('mb_substr')) {
         return bms_text_substr($value, 0, $limit);
