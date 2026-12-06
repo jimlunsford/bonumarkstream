@@ -49,7 +49,7 @@ function bm_smoke_relative(string $root, string $path): string
  */
 function bm_smoke_repository_only_paths(): array
 {
-    return ['.gitattributes', '.github/', 'CLAUDE.md', 'docs/development/', 'scripts/release/'];
+    return ['.gitattributes', '.github/', 'BUILDS.json', 'CLAUDE.md', 'docs/development/', 'scripts/release/'];
 }
 
 function bm_smoke_is_repository_only(string $relative): bool

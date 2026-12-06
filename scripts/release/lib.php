@@ -224,6 +224,115 @@ function bmr_git_archive_files(string $tree, string $treeish): array
     return $files;
 }
 
+/**
+ * The full id of the commit $revision names in the Git checkout $tree, or ''
+ * when it names none here. With $fetch, a commit that is not here is fetched
+ * from origin first, alone and without history, as CI fetches the commits it
+ * compares. An empty revision, or the all-zero one GitHub gives a push that
+ * creates a branch, names none.
+ */
+function bmr_resolve_commit(string $tree, string $revision, bool $fetch = false): string
+{
+    $revision = trim($revision);
+    if ($revision === '' || str_starts_with($revision, '-') || preg_match('/^0+$/D', $revision) === 1) {
+        return '';
+    }
+    [$code, $stdout] = bmr_run(['git', '-C', $tree, 'rev-parse', '--verify', '--quiet', $revision . '^{commit}']);
+    if ($code === 0) {
+        return trim($stdout);
+    }
+    if (!$fetch) {
+        return '';
+    }
+    [$code] = bmr_run(['git', '-C', $tree, 'fetch', '--no-tags', '--quiet', '--depth=1', 'origin', $revision]);
+    if ($code !== 0) {
+        return '';
+    }
+    [$code, $stdout] = bmr_run(['git', '-C', $tree, 'rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}']);
+    return $code === 0 ? trim($stdout) : '';
+}
+
+/** The text of $path in $commit, or null when the commit has no such file. */
+function bmr_file_at(string $tree, string $commit, string $path): ?string
+{
+    [$code] = bmr_run(['git', '-C', $tree, 'cat-file', '-e', $commit . ':' . $path]);
+    if ($code !== 0) {
+        return null;
+    }
+    return bmr_git($tree, ['cat-file', 'blob', $commit . ':' . $path]);
+}
+
+/**
+ * What a commit's release package holds, without building it: each file
+ * git archive packages from the commit, the manifest included, with its
+ * mode and blob id. Two commits whose packages hold the same files give the
+ * same array.
+ *
+ * @return array<string,string> path => "mode blob"
+ */
+function bmr_commit_package(string $tree, string $commit): array
+{
+    $packaged = array_flip(bmr_git_archive_files($tree, $commit));
+    $packaged[BMR_MANIFEST] = true;
+    $package = [];
+    foreach (explode("\0", bmr_git($tree, ['ls-tree', '-r', '-z', '--full-tree', $commit])) as $line) {
+        if ($line === '' || !str_contains($line, "\t")) {
+            continue;
+        }
+        [$meta, $path] = explode("\t", $line, 2);
+        $parts = explode(' ', $meta);
+        if (isset($packaged[$path])) {
+            $package[$path] = $parts[0] . ' ' . ($parts[2] ?? '');
+        }
+    }
+    ksort($package, SORT_STRING);
+    return $package;
+}
+
+/** The paths where two packages from bmr_commit_package() differ, sorted. */
+function bmr_package_differences(array $a, array $b): array
+{
+    $paths = [];
+    foreach (array_unique(array_merge(array_keys($a), array_keys($b))) as $path) {
+        if (($a[$path] ?? null) !== ($b[$path] ?? null)) {
+            $paths[] = (string)$path;
+        }
+    }
+    sort($paths, SORT_STRING);
+    return $paths;
+}
+
+/**
+ * Build $commit of the Git checkout $tree with scripts/release/build.sh
+ * into a temporary folder.
+ *
+ * @return array{ok:bool,error:string,zip:string,name:string,version:string,sha256:string,size:int}
+ */
+function bmr_build(string $tree, string $commit): array
+{
+    $result = ['ok' => false, 'error' => '', 'zip' => '', 'name' => '', 'version' => '', 'sha256' => '', 'size' => 0];
+    [$code, $stdout, $stderr] = bmr_run(['bash', bmr_root() . '/scripts/release/build.sh', '-C', $tree, $commit, bmr_temp_dir('build')]);
+    $fields = [];
+    foreach (explode("\n", $stdout) as $line) {
+        if (preg_match('/^(Commit|Version|ZIP|SHA-256|Size):\s+(.+)$/', $line, $match) === 1) {
+            $fields[$match[1]] = trim($match[2]);
+        }
+    }
+    if ($code !== 0 || !isset($fields['ZIP'], $fields['SHA-256'], $fields['Size'], $fields['Version'])) {
+        $result['error'] = trim($stderr . "\n" . $stdout);
+        return $result;
+    }
+    return [
+        'ok' => true,
+        'error' => '',
+        'zip' => $fields['ZIP'],
+        'name' => basename($fields['ZIP']),
+        'version' => $fields['Version'],
+        'sha256' => $fields['SHA-256'],
+        'size' => (int)$fields['Size'],
+    ];
+}
+
 /** The version in $tree's VERSION file. */
 function bmr_tree_version(string $tree): string
 {

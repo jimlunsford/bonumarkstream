@@ -187,6 +187,22 @@ jobs:
           git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean_root"
           echo "BMS_CLEAN_ROOT=$clean_root" >> "$GITHUB_ENV"
 
+      - name: Check the ledger of delivered builds
+        shell: bash
+        env:
+          # The commit this change is compared with: the pull request's base,
+          # the branch's previous head for a push, or the default branch for
+          # a push that creates a branch and for a manual run.
+          BMS_LEDGER_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.event.repository.default_branch }}
+          BMS_LEDGER_STRICT: ${{ (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.head_ref, 'release/')) && '--strict' || '' }}
+        run: |
+          set -euo pipefail
+          # BUILDS.json: an entry never changes or disappears, a new entry
+          # reproduces from its build commit, a version bump never reuses a
+          # number or goes below the last, and on the strict path a version
+          # in the ledger names a package with its delivered build's files.
+          php scripts/release/ledger.php --check --fetch --base "$BMS_LEDGER_BASE" $BMS_LEDGER_STRICT
+
       - name: Prepare the source before Work 59D for the migration 0036 upgrade test
         shell: bash
         run: |

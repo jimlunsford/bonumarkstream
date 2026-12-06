@@ -79,7 +79,7 @@ function bms_sec_file(string $relative): string
 /** Repository-only paths. A trailing slash marks a directory. */
 function bms_sec_repository_only_paths(): array
 {
-    return ['.gitattributes', '.github/', 'CLAUDE.md', 'docs/development/', 'scripts/release/'];
+    return ['.gitattributes', '.github/', 'BUILDS.json', 'CLAUDE.md', 'docs/development/', 'scripts/release/'];
 }
 
 /**
@@ -1096,8 +1096,8 @@ bms_sec_section('#54', static function (): void {
             }
             return $path;
         };
-        $attributes = "/.gitattributes export-ignore\n/.github/ export-ignore\n/CLAUDE.md export-ignore\n/docs/development/ export-ignore\n/scripts/release/ export-ignore\n";
-        $repositoryOnly = ['.github/workflows/compatibility.yml' => "name: CI\n", 'CLAUDE.md' => "# Notes\n", 'docs/development/notes.md' => "# Notes\n", 'scripts/release/manifest.php' => "<?php\n"];
+        $attributes = "/.gitattributes export-ignore\n/.github/ export-ignore\n/BUILDS.json export-ignore\n/CLAUDE.md export-ignore\n/docs/development/ export-ignore\n/scripts/release/ export-ignore\n";
+        $repositoryOnly = ['.github/workflows/compatibility.yml' => "name: CI\n", 'BUILDS.json' => "{}\n", 'CLAUDE.md' => "# Notes\n", 'docs/development/notes.md' => "# Notes\n", 'scripts/release/manifest.php' => "<?php\n"];
         $package = ['VERSION' => "0.0.0\n", 'README.md' => "# Bonumark Stream\n", 'docs/INSTALL.md' => "# Install\n"];
         $passes = static fn(array $checks): bool => $checks !== [] && !in_array(false, $checks, true);
 
