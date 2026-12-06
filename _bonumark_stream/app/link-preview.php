@@ -31,7 +31,7 @@ function bms_link_preview_clean_url(string $url): string
 
 function bms_link_preview_trim_text(string $value, int $limit = 180): string
 {
-    $value = html_entity_decode(strip_tags(bms_html_block_spaces($value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $value = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $value = preg_replace('/\s+/u', ' ', $value) ?? $value;
     $value = trim($value);
     if ($limit > 0) {

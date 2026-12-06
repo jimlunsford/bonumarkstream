@@ -40,7 +40,7 @@ function bms_ap_admin_reply_lines(array $reply): string {
     // A run of tags that begins or ends a block, or breaks a line, ends the line.
     $text=preg_replace_callback('#(?:<[^<>]*>)+#', static fn(array $match): string => preg_match('#<\s*/?\s*(?:'.BMS_HTML_BLOCK_TAGS.')\b#i',$match[0])===1 ? "\n" : $match[0], $html) ?? $html;
     $lines=[];
-    foreach (preg_split('/\R/u', html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?: [] as $line) {
+    foreach (preg_split('/\R/u', html_entity_decode(bms_html_strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?: [] as $line) {
         $line=trim(preg_replace('/[ \t]+/u',' ',$line) ?? $line);
         if ($line!=='') { $lines[]=$line; }
     }

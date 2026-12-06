@@ -15,7 +15,7 @@ function bms_activitypub_stage5_activity_types(): array
 
 function bms_activitypub_remote_plain_text(string $value, int $limit = 5000): string
 {
-    $value = html_entity_decode(strip_tags(bms_html_block_spaces($value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $value = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($value)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $value = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $value) ?? '';
     $value = preg_replace('/[ \t]+/u', ' ', $value) ?? $value;
     $value = preg_replace('/\R{3,}/u', "\n\n", $value) ?? $value;
@@ -99,7 +99,7 @@ function bms_activitypub_sanitize_remote_html_fallback(string $html, string $tex
         $safeLinks[$token] = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '" rel="nofollow noopener noreferrer">' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</a>';
         return $token;
     }, $html) ?? $html;
-    $plain = html_entity_decode(strip_tags(bms_html_block_spaces($html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $plain = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($html)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $plain = preg_replace('/\R{3,}/u', "\n\n", $plain) ?? $plain;
     $parts = preg_split('/(BMSREMOTELINK' . preg_quote($tokenSalt, '/') . '[0-9]+TOKEN)/', $plain, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$plain];
     $safe = '';

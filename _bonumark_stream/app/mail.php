@@ -783,7 +783,7 @@ function bms_mail_send_phpmailer(array $settings, array $message): array
     if (($message['body_format'] ?? 'plain_text') === 'html') {
         $mailer->isHTML(true);
         $mailer->Body = (string)($message['body'] ?? '');
-        $mailer->AltBody = strip_tags((string)($message['body'] ?? ''));
+        $mailer->AltBody = bms_html_strip_tags((string)($message['body'] ?? ''));
     } else {
         $mailer->isHTML(false);
         $mailer->Body = (string)($message['body'] ?? '');
