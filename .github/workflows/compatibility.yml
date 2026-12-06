@@ -196,6 +196,27 @@ jobs:
           git archive "$base_commit" | tar -xf - -C "$base_root"
           echo "BMS_GENERATED_TEXT_TEST_BASE=$base_root" >> "$GITHUB_ENV"
 
+      - name: Prepare the builds for the Editor Recovery differential test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The builds whose editor Editor Recovery's PHP port follows:
+          # v0.8.7 (2e25085), and v0.8.5 (52607fd), v0.5.42 (800ee4d) and
+          # v0.5.0 (237c12a), which hold every editor script of v0.5.0 to
+          # v0.8.5. The differential test runs each build's editor in Chrome
+          # against the port.
+          builds_root="$RUNNER_TEMP/bonumark-stream-builds"
+          rm -rf "$builds_root"
+          for build in v0.8.7:2e25085412ccd0e58c1f90eb0117fccd57a56cc9 v0.8.5:52607fd8d332af544250b936744bd09c4cd23f07 \
+            v0.5.42:800ee4d99a7738d5db49c29f702378af8ff2613a v0.5.0:237c12a2073513b0d3dd3e4970c7ba38fdf9694a; do
+            version="${build%%:*}"
+            commit="${build#*:}"
+            mkdir -p "$builds_root/$version"
+            git fetch --no-tags --depth=1 origin "$commit"
+            git archive "$commit" | tar -xf - -C "$builds_root/$version"
+          done
+          echo "BMS_EDITOR_RECOVERY_BUILDS=$builds_root" >> "$GITHUB_ENV"
+
       - name: Lint PHP
         shell: bash
         run: |
@@ -1202,6 +1223,36 @@ jobs:
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
           php scripts/link-recovery-runtime-test.php
+
+      - name: Run editor recovery HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          php scripts/editor-recovery-runtime-test.php
+
+      - name: Run editor recovery differential browser test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          node --check scripts/editor-recovery-differential-browser-test.cjs
+          php scripts/editor-recovery-differential-test.php
 
       - name: Run editor fidelity browser regression
         if: always()

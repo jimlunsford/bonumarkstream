@@ -47,7 +47,7 @@ function bms_admin_navigation_areas(): array
         'media' => ['label' => 'Media', 'path' => 'media.php', 'capability' => 'manage_media', 'files' => ['media.php', 'media-upload.php', 'media-edit.php', 'media-regenerate.php']],
         'comments' => ['label' => 'Comments', 'path' => 'comments.php', 'capability' => 'manage_comments', 'files' => ['comments.php', 'users.php', 'user-new.php', 'user-edit.php']],
         'settings' => ['label' => 'Settings', 'path' => 'settings-index.php', 'capability' => 'manage_settings', 'files' => $settingsFiles],
-        'system' => ['label' => 'System', 'path' => 'tools.php', 'capability' => 'view_system', 'files' => ['tools.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'import-markdown.php', 'upgrade.php', 'link-recovery.php', 'system-check.php', 'help.php', 'welcome.php']],
+        'system' => ['label' => 'System', 'path' => 'tools.php', 'capability' => 'view_system', 'files' => ['tools.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'import-markdown.php', 'upgrade.php', 'link-recovery.php', 'editor-recovery.php', 'system-check.php', 'help.php', 'welcome.php']],
     ];
 }
 
@@ -94,7 +94,7 @@ function bms_admin_context_links(string $area): array
             ['label' => 'Export', 'path' => 'export.php', 'capability' => 'view_system'],
             ['label' => 'Import', 'path' => 'import.php', 'capability' => 'view_system', 'files' => ['import.php', 'import-markdown.php']],
             ['label' => 'Upgrade', 'path' => 'upgrade.php', 'capability' => 'view_system'],
-            ['label' => 'Link recovery', 'path' => 'link-recovery.php', 'capability' => 'view_system'],
+            ['label' => 'Recovery', 'path' => 'link-recovery.php', 'capability' => 'view_system', 'files' => ['link-recovery.php', 'editor-recovery.php']],
             ['label' => 'Help', 'path' => 'help.php', 'capability' => 'view_admin'],
         ],
         default => [],
@@ -110,6 +110,20 @@ function bms_admin_navigation_link(array $link, string $currentFile, string $cla
     $class .= $active ? ' is-active' : '';
     $href = (string)($link['href'] ?? bms_admin_url($path));
     return '<a class="' . htmlspecialchars($class, ENT_QUOTES, 'UTF-8') . '" href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $current . '><span>' . htmlspecialchars($link['label'], ENT_QUOTES, 'UTF-8') . '</span></a>';
+}
+
+/**
+ * The two views of System → Recovery, Links and Editor, in the filter row
+ * the list screens use, with the one shown marked as current.
+ */
+function bms_admin_recovery_views(string $currentFile): string
+{
+    $html = '<nav class="content-filter recovery-views" aria-label="Recovery views">';
+    foreach (['link-recovery.php' => 'Links', 'editor-recovery.php' => 'Editor'] as $file => $label) {
+        $current = $file === $currentFile ? ' class="active" aria-current="page"' : '';
+        $html .= '<a' . $current . ' href="' . htmlspecialchars(bms_admin_url($file), ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</a>';
+    }
+    return $html . '</nav>';
 }
 
 function bms_admin_settings_has_local_navigation(string $file): bool

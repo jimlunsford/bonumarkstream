@@ -303,7 +303,7 @@ FIXTURE;
         }
     }
     bms_system_test_expect($countPosts()===$baselinePosts && hash_file('sha256',$temporary.'/VERSION')===$baselineVersion,'Rejected actions preserve content and software');
-    foreach (['tools','system-check','scheduled-tasks','export','import','import-markdown','upgrade','help'] as $route) {
+    foreach (['tools','system-check','scheduled-tasks','export','import','import-markdown','upgrade','link-recovery','editor-recovery','help'] as $route) {
         $response=$get($route);
         bms_system_test_expect($response['status']===200 && substr_count($response['body'],'<h1>')===1,$route.': one semantic page heading');
         bms_system_test_expect(str_contains($response['body'],'system-workspace') && str_contains($response['body'],'aria-label="System navigation"'),$route.': scoped System presentation and contextual navigation');

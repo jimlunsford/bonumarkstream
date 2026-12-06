@@ -1,0 +1,72 @@
+{
+    "commit": "52607fd8d332af544250b936744bd09c4cd23f07",
+    "note": "Written by scripts/editor-recovery-differential-test.php from what v0.8.5's own editor sent and its own save stored, which v0.5.0 and v0.5.42 store too. {base} stands for the address of the site.",
+    "items": {
+        "key-text": {
+            "markdown": "\nUse `x` and then `x` and %%IMAGE1%% again.\n",
+            "original": "\nUse `x` and then %%CODE0%% and %%IMAGE1%% again.\n",
+            "visual": "\nUse `x` and then `x` and %%IMAGE1%% again.\n",
+            "visual-twice": "\nUse `x` and then `x` and %%IMAGE1%% again.\n"
+        },
+        "url-code": {
+            "markdown": "\nSee [https://example.com/path`code`](https://example.com/path<code>code</code>) here.\n",
+            "original": "\nSee https://example.com/path`code` here.\n",
+            "visual": "\nSee [https://example.com/path`code`](https://example.com/path&lt;code&gt;code&lt;/code&gt;) here.\n",
+            "visual-twice": "\nSee [https://example.com/path`code`](https://example.com/path&amp;lt;code&amp;gt;code&amp;lt;/code&amp;gt;) here.\n"
+        },
+        "url-image": {
+            "markdown": "\nSee [\">https://example.com/!\\[Alt\\](/media/2025/01/photo.jpg)](https://example.com/<img src=) here.\n",
+            "original": "\nSee https://example.com/![Alt](/media/2025/01/photo.jpg) here.\n",
+            "visual": "\nSee [\">https://example.com/!\\\\[Alt\\](/media/2025/01/photo.jpg)](https://example.com/<img src=) here.\n",
+            "visual-twice": "\nSee [\">https://example.com/!\\\\ Alt\\](/media/2025/01/photo.jpg)]([https://example.com/<img](https://example.com/&lt;img) src=) here.\n"
+        },
+        "link-code-address": {
+            "markdown": "\n[label](https://example.com/<code>x</code>)\n",
+            "original": "\n[label](https://example.com/`x`)\n",
+            "visual": "\n[label](https://example.com/&lt;code&gt;x&lt;/code&gt;)\n",
+            "visual-twice": "\n[label](https://example.com/&amp;lt;code&amp;gt;x&amp;lt;/code&amp;gt;)\n"
+        },
+        "link-code-title": {
+            "markdown": "\n[label](https://example.com/)\n",
+            "original": "\n[label](https://example.com/ \"`t`\")\n",
+            "visual": "\n[label](https://example.com/)\n",
+            "visual-twice": "\n[label](https://example.com/)\n"
+        },
+        "image-code-alt": {
+            "markdown": "\n![%%CODE0%%](/media/2025/01/photo.jpg)\n",
+            "original": "\n![`x`](/media/2025/01/photo.jpg)\n",
+            "visual": "\n![%%CODE0%%](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![%%CODE0%%](/media/2025/01/photo.jpg)\n"
+        },
+        "raw-image-code": {
+            "markdown": "\n![%%CODE0%%](/media/2025/01/photo.jpg)\n",
+            "original": "\n<img src=\"/media/2025/01/photo.jpg\" alt=\"`x`\">\n",
+            "visual": "\n![%%CODE0%%](/media/2025/01/photo.jpg)\n",
+            "visual-twice": "\n![%%CODE0%%](/media/2025/01/photo.jpg)\n"
+        },
+        "image-in-link-address": {
+            "markdown": "\n[\">x](https://example.com/<img src=)\n",
+            "original": "\n[x](https://example.com/![i]({base}/media/2025/01/photo.jpg))\n",
+            "visual": "\n[\">x](https://example.com/<img src=)\n",
+            "visual-twice": "\n[\">x](#) src=)\n"
+        },
+        "control-character": {
+            "markdown": "\nA \u001a control character.\n",
+            "original": "\nA \u001a control character.\n",
+            "visual": "\nA \u001a control character.\n",
+            "visual-twice": "\nA \u001a control character.\n"
+        },
+        "nested-and-url-code": {
+            "markdown": "\n- One\n- One A\n\nSee [https://example.com/path`code`](https://example.com/path<code>code</code>) here.\n",
+            "original": "\n- One\n  - One A\n\nSee https://example.com/path`code` here.\n",
+            "visual": "\n- One\n- One A\n\nSee [https://example.com/path`code`](https://example.com/path&lt;code&gt;code&lt;/code&gt;) here.\n",
+            "visual-twice": "\n- One\n- One A\n\nSee [https://example.com/path`code`](https://example.com/path&amp;lt;code&amp;gt;code&amp;lt;/code&amp;gt;) here.\n"
+        },
+        "code-quotes": {
+            "markdown": "\nUse `a = \"b\"` and `it's`.\n",
+            "original": "\nUse `a = \"b\"` and `it's`.\n",
+            "visual": "\nUse `a = &quot;b&quot;` and `it&#039;s`.\n",
+            "visual-twice": "\nUse `a = &amp;quot;b&amp;quot;` and `it&amp;#039;s`.\n"
+        }
+    }
+}

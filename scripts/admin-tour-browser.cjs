@@ -732,6 +732,7 @@ function forcedTargets() {
           });
         }
         await screen('link-recovery', '/admin/link-recovery.php');
+        await screen('editor-recovery', '/admin/editor-recovery.php');
         await screen('upgrade', '/admin/upgrade.php');
         // The upgrade review of a newer package, and a refused older one.
         const upload = async (file) => {

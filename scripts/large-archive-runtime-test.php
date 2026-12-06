@@ -248,6 +248,7 @@ bts_section('Large archive', static function () use ($source, $largeCount, $memo
                 'Admin Markdown import' => '/admin/import-markdown.php',
                 'Admin Upgrade' => '/admin/upgrade.php',
                 'Admin Link recovery' => '/admin/link-recovery.php',
+                'Admin Editor recovery' => '/admin/editor-recovery.php',
                 'Admin Settings' => '/admin/settings-index.php',
                 'Admin General settings' => '/admin/settings.php',
                 'Admin Reading' => '/admin/settings-reading.php',

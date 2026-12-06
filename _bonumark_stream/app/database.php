@@ -1672,6 +1672,18 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
 
 
 /**
+ * The columns of a posts row its content is read from
+ * (bms_database_row_to_content_page()): a write conditioned on the row it
+ * was planned from compares each of them, byte for byte.
+ */
+const BMS_POST_CONTENT_COLUMNS = ['title', 'slug', 'status', 'post_type', 'description', 'category', 'date_published', 'published_at', 'created_at', 'scheduled_at', 'content_front_matter', 'content_body'];
+
+/** The post changed after the row a write was planned from was read, so nothing was written. */
+final class BmsStreamPostChanged extends RuntimeException
+{
+}
+
+/**
  * Update only the Markdown body of an existing database-first Stream Post.
  *
  * Front-end Quick edit deliberately leaves title, slug, status, publishing
@@ -1681,7 +1693,11 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
  * $options: 'source' names the change for publication handlers ('quick_edit'
  * by default), and 'exact' => true stores $body byte for byte, without the
  * line-ending and whitespace clean-up Quick edit's text gets, as Link
- * recovery does so a restore changes only an address.
+ * recovery does so a restore changes only an address. 'unchanged' is the
+ * posts row $body was planned from: the body is then written only while the
+ * post still holds exactly what that row held, in every column its content
+ * is read from, so an edit saved after the row was read is never written
+ * over; otherwise nothing is written and BmsStreamPostChanged is thrown.
  */
 function bms_update_stream_post_body(array $page, string $body, array $options = []): array
 {
@@ -1692,6 +1708,10 @@ function bms_update_stream_post_body(array $page, string $body, array $options =
     $postId = (int)($page['post_id'] ?? 0);
     if ($postId < 1 || (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') !== 'stream') {
         throw new RuntimeException('Stream post could not be updated.');
+    }
+    $unchanged = $options['unchanged'] ?? null;
+    if ($unchanged !== null && (!is_array($unchanged) || !array_key_exists('content_body', $unchanged) || (int)($unchanged['id'] ?? 0) !== $postId)) {
+        throw new InvalidArgumentException('unchanged must be the posts row of this post.');
     }
 
     $exact = !empty($options['exact']);
@@ -1710,15 +1730,28 @@ function bms_update_stream_post_body(array $page, string $body, array $options =
     $encodedFrontMatter = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $contentHash = hash('sha256', $body . "\n" . (is_string($encodedFrontMatter) ? $encodedFrontMatter : ''));
 
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . ' SET content_body = :content_body, content_hash = :content_hash, updated_at = NOW() WHERE id = :id AND post_type = :post_type');
-    $stmt->execute([
+    $sql = 'UPDATE ' . bms_table('posts') . ' SET content_body = :content_body, content_hash = :content_hash, updated_at = NOW() WHERE id = :id AND post_type = :post_type';
+    $parameters = [
         'content_body' => $body,
         'content_hash' => $contentHash,
         'id' => $postId,
         'post_type' => 'stream',
-    ]);
+    ];
+    if ($unchanged !== null) {
+        foreach (BMS_POST_CONTENT_COLUMNS as $index => $column) {
+            if (array_key_exists($column, $unchanged)) {
+                $sql .= ' AND CAST(' . $column . ' AS BINARY) <=> CAST(:unchanged_' . $index . ' AS BINARY)';
+                $parameters['unchanged_' . $index] = $unchanged[$column] === null ? null : (string)$unchanged[$column];
+            }
+        }
+    }
+    $stmt = bms_db()->prepare($sql);
+    $stmt->execute($parameters);
     $before = (string)($page['body'] ?? '');
     if ($stmt->rowCount() < 1 && ($exact ? $before : trim($before)) !== $body) {
+        if ($unchanged !== null) {
+            throw new BmsStreamPostChanged('The post changed after it was read, so nothing was written.');
+        }
         throw new RuntimeException('Stream post could not be updated.');
     }
     bms_stream_sort_key_refresh($postId);

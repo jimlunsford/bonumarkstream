@@ -1,0 +1,1343 @@
+<?php
+/**
+ * Editor recovery: blocks of a Stream Post that v0.8.7's editor rewrote.
+ *
+ * A save from v0.8.7's full Admin editor sent the post's whole Markdown
+ * through the editor's own conversion (see editor-v087.php) and stored what
+ * came out: nested lists flattened, ordered lists numbered from 1, link and
+ * image titles and code languages dropped, hard-wrapped lines joined, list
+ * items split at their links, and more, in blocks nobody touched. A save
+ * keeps the version before it as a revision, so a block as it was written is
+ * often still in an earlier revision of the same Stream Post. Pages keep no
+ * revisions and are not read.
+ *
+ * Reading changes nothing. bms_editor_recovery_restore() puts an earlier
+ * block back only when the owner asks, through the Stream Post body save that
+ * Quick edit and Link Recovery use, after the version before it is kept as a
+ * revision.
+ *
+ * How a block is found. The revisions of a post are read newest first, and
+ * each is compared with the text saved after it (for the newest, the current
+ * Markdown): the port of v0.8.7's conversion runs on the earlier text, and
+ * the later text is lined up with the earlier one's blocks. A run of lines
+ * of the later text is the same block when it is equal to an earlier block,
+ * and v0.8.7's rewrite of it when it is byte for byte what the conversion
+ * makes of that block. Every build from v0.5.0 on rewrote a post on a save
+ * the same way, from a renderer that changed once, in v0.8.6; the port runs
+ * both renderers, and a rewrite by either counts. A block of the current
+ * Markdown is followed back through the revisions this way. It is found
+ * when every step back was one of those two and at least one was a
+ * rewrite: its original is the block as it stood before the oldest rewrite.
+ * It is unsure when the owner also edited it (in the save that rewrote it,
+ * or after), when it lines up with more than one earlier block, or when it
+ * was moved. Restore is offered only for a found block.
+ *
+ * A post is read through its newest BMS_EDITOR_RECOVERY_MAX_REVISIONS
+ * revisions and at most BMS_EDITOR_RECOVERY_POST_BYTES of their text. A post
+ * that still had blocks to follow back when that ran out is listed with a
+ * note, with or without found blocks, so its older saves are not passed over
+ * in silence.
+ *
+ * A link whose address Link Recovery put back counts as unchanged, so the
+ * two screens agree: the block is still found, and restoring it keeps that
+ * address, which its original must hold. An address the original does not
+ * hold, such as one the owner typed by hand, makes the block unsure.
+ */
+
+require_once __DIR__ . '/editor-v087.php';
+require_once __DIR__ . '/link-recovery.php';
+
+/** Posts with results listed on one page of the screen. */
+const BMS_EDITOR_RECOVERY_PER_PAGE = 20;
+/** Revisions read for one post, newest first. */
+const BMS_EDITOR_RECOVERY_MAX_REVISIONS = 500;
+/** The largest alignment table built for one revision. */
+const BMS_EDITOR_RECOVERY_MAX_CELLS = 250000;
+/** Revision text converted for one page of the screen, in bytes; the post being read is always finished. */
+const BMS_EDITOR_RECOVERY_PAGE_BYTES = 1048576;
+/** Revision text converted for one post, in bytes. */
+const BMS_EDITOR_RECOVERY_POST_BYTES = 2097152;
+/** Posts read for one page of the screen. */
+const BMS_EDITOR_RECOVERY_PAGE_POSTS = 400;
+/** Post ids read from the database at once while a page is gathered. */
+const BMS_EDITOR_RECOVERY_BATCH = 200;
+/** Characters of a block shown on the screen; Compare Revision shows all of it. */
+const BMS_EDITOR_RECOVERY_PREVIEW_CHARS = 3000;
+
+/** A restore that was refused before anything was written; its message is for the owner. */
+final class BmsEditorRecoveryRefused extends RuntimeException
+{
+}
+
+/**
+ * The lines of $text, split at \n, \r\n or \r as the renderer splits them,
+ * with the byte where each starts and ends (before its line break).
+ *
+ * @return array{lines: list<string>, starts: list<int>, ends: list<int>}
+ */
+function bms_editor_recovery_lines(string $text): array
+{
+    $lines = [];
+    $starts = [];
+    $ends = [];
+    $offset = 0;
+    $length = strlen($text);
+    while (true) {
+        $span = strcspn($text, "\r\n", $offset);
+        $end = $offset + $span;
+        $lines[] = substr($text, $offset, $span);
+        $starts[] = $offset;
+        $ends[] = $end;
+        if ($end >= $length) {
+            break;
+        }
+        $offset = $end + (($text[$end] === "\r" && $end + 1 < $length && $text[$end + 1] === "\n") ? 2 : 1);
+    }
+    return ['lines' => $lines, 'starts' => $starts, 'ends' => $ends];
+}
+
+/** True when a line is blank to the renderer. */
+function bms_editor_recovery_blank(string $line): bool
+{
+    return trim($line) === '';
+}
+
+/**
+ * A block of text as the alignment reads it: its non-blank lines (as ids
+ * from $dictionary), the blank lines between each two of them, and the
+ * index in $lines of each non-blank line.
+ *
+ * @param list<string> $lines
+ * @param array<string, int> $dictionary
+ * @return array{ids: list<int>, gaps: list<string>, at: list<int>}
+ */
+function bms_editor_recovery_shape(array $lines, array &$dictionary): array
+{
+    $ids = [];
+    $gaps = [];
+    $at = [];
+    $gap = [];
+    foreach ($lines as $index => $line) {
+        if (bms_editor_recovery_blank($line)) {
+            $gap[] = $line;
+            continue;
+        }
+        if ($ids !== []) {
+            $gaps[] = count($gap) . "\n" . implode("\n", $gap);
+        }
+        $gap = [];
+        $ids[] = $dictionary[$line] ??= count($dictionary);
+        $at[] = $index;
+    }
+    return ['ids' => $ids, 'gaps' => $gaps, 'at' => $at];
+}
+
+/**
+ * The lines of a text whose links or images point at #, as line => list of
+ * [column, length] of each # address on it, read as Link Recovery reads them.
+ *
+ * @param list<string> $lines
+ * @return array<int, list<array{0: int, 1: int}>>
+ */
+function bms_editor_recovery_placeholder_lines(array $lines): array
+{
+    $text = implode("\n", $lines);
+    if (!str_contains($text, '#')) {
+        return [];
+    }
+    $lineStarts = [0];
+    foreach ($lines as $index => $line) {
+        $lineStarts[$index + 1] = $lineStarts[$index] + strlen($line) + 1;
+    }
+    $found = [];
+    foreach (bms_link_recovery_tokens($text) as $token) {
+        if (!bms_link_recovery_is_placeholder($token['target'])) {
+            continue;
+        }
+        $offset = (int)$token['target_start'];
+        $low = 0;
+        $high = count($lines) - 1;
+        $line = 0;
+        while ($low <= $high) {
+            $middle = intdiv($low + $high, 2);
+            if ($lineStarts[$middle] <= $offset) {
+                $line = $middle;
+                $low = $middle + 1;
+            } else {
+                $high = $middle - 1;
+            }
+        }
+        $found[$line][] = [$offset - $lineStarts[$line], (int)$token['target_length']];
+    }
+    return $found;
+}
+
+/**
+ * A pattern for a line whose # addresses Link Recovery may have put back:
+ * the line as it is, except that each # may be any address on one line.
+ *
+ * @param list<array{0: int, 1: int}> $spans
+ */
+function bms_editor_recovery_address_pattern(string $line, array $spans): string
+{
+    usort($spans, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+    $pattern = '';
+    $offset = 0;
+    foreach ($spans as [$column, $length]) {
+        $pattern .= preg_quote(substr($line, $offset, $column - $offset), '/') . '([^\r\n)]+?)';
+        $offset = $column + $length;
+    }
+    return '/^' . $pattern . preg_quote(substr($line, $offset), '/') . '$/D';
+}
+
+/**
+ * Line up a later text with the blocks of an earlier one.
+ *
+ * $newer holds the later text's lines; $older the earlier text's lines, and
+ * $outputs the port's answer for the earlier text. The later text is read as
+ * its non-blank lines. Each block (group) of the earlier text can match a
+ * run of them equal to the block as written ('same') or to one of the texts
+ * v0.8.7 made of it ('damage'), with the same blank lines inside. The
+ * alignment keeps the most matched lines in the order of both texts.
+ *
+ * Returns groups (first and last line of each in $older, its text, whether
+ * v0.8.7 changed it, and the variants that dropped it); matches, in order,
+ * each with its first and last line in $newer, the group, the kind, the
+ * variants that wrote it, whether every best alignment matches the same
+ * lines to the same earlier text (forced) and to the same block (strict),
+ * and the addresses Link Recovery put back; regions, what lies between two
+ * matches (lines of the later text, groups of the earlier one, or both); and
+ * evidence, whether this step was a v0.8.7 save: a block it rewrote, or the
+ * whole text exactly as v0.8.7 saved it.
+ */
+function bms_editor_recovery_step(array $newer, array $older, array $outputs): array
+{
+    $dictionary = [];
+    $later = bms_editor_recovery_shape($newer, $dictionary);
+    $ids = $later['ids'];
+    $lineAt = $later['at'];
+    // The blank lines before each non-blank line of the later text.
+    $gapsBefore = array_merge([''], $later['gaps']);
+    $n = count($ids);
+
+    $placeholders = bms_editor_recovery_placeholder_lines($older);
+    $groups = [];
+    $options = [];
+    foreach ($outputs['groups'] as $g => $group) {
+        $first = (int)$outputs['blocks'][$group['from']][0];
+        $last = (int)$outputs['blocks'][$group['to']][1];
+        while ($last > $first && bms_editor_recovery_blank((string)($older[$last] ?? ''))) {
+            $last--;
+        }
+        $lines = array_slice($older, $first, $last - $first + 1);
+        $original = implode("\n", $lines);
+        $drop = [];
+        $variants = [];
+        $changes = false;
+        foreach ($group['texts'] as $k => $text) {
+            if ($text === $original) {
+                continue;
+            }
+            $changes = true;
+            if ($text === '') {
+                $drop[] = $k;
+            } else {
+                $variants[$text][] = $k;
+            }
+        }
+        $groups[$g] = ['first' => $first, 'last' => $last, 'original' => $original, 'changes' => $changes, 'drop' => $drop];
+        $shape = bms_editor_recovery_shape($lines, $dictionary);
+        $tolerant = [];
+        foreach ($shape['at'] as $position => $index) {
+            if (isset($placeholders[$first + $index])) {
+                $tolerant[$position] = bms_editor_recovery_address_pattern($lines[$index], $placeholders[$first + $index]);
+            }
+        }
+        $options[$g] = [['kind' => 'same', 'shape' => $shape, 'variants' => [], 'tolerant' => $tolerant]];
+        foreach ($variants as $text => $ks) {
+            $options[$g][] = ['kind' => 'damage', 'shape' => bms_editor_recovery_shape(explode("\n", (string)$text), $dictionary), 'variants' => $ks, 'tolerant' => []];
+        }
+    }
+    $m = count($groups);
+    $large = ($n + 1) * ($m + 1) > BMS_EDITOR_RECOVERY_MAX_CELLS;
+
+    // Every place an option matches: [start, length, group, option, weight, addresses].
+    $positions = [];
+    foreach ($ids as $i => $id) {
+        $positions[$id][] = $i;
+    }
+    $matches = [];
+    foreach ($options as $g => $list) {
+        foreach ($list as $o => $option) {
+            $shape = $option['shape'];
+            $length = count($shape['ids']);
+            if ($length === 0 || $length > $n) {
+                continue;
+            }
+            $starts = isset($option['tolerant'][0]) ? range(0, $n - $length) : ($positions[$shape['ids'][0]] ?? []);
+            if ($large && count($starts) > 64) {
+                // A very long text: a line found this often cannot anchor it.
+                continue;
+            }
+            foreach ($starts as $start) {
+                if ($start + $length > $n) {
+                    continue;
+                }
+                $addresses = [];
+                for ($p = 0; $p < $length; $p++) {
+                    if ($p > 0 && $gapsBefore[$start + $p] !== $shape['gaps'][$p - 1]) {
+                        continue 2;
+                    }
+                    if ($ids[$start + $p] === $shape['ids'][$p]) {
+                        continue;
+                    }
+                    if (!isset($option['tolerant'][$p]) || preg_match($option['tolerant'][$p], $newer[$lineAt[$start + $p]], $found) !== 1) {
+                        continue 2;
+                    }
+                    foreach (array_slice($found, 1) as $address) {
+                        if ($address !== '#') {
+                            $addresses[] = $address;
+                        }
+                    }
+                }
+                $matches[] = [$start, $length, $g, $o, $length, $addresses];
+            }
+        }
+    }
+
+    $chosen = $large ? bms_editor_recovery_anchor($matches) : bms_editor_recovery_align($n, $m, $matches, $groups);
+
+    $result = [];
+    $evidence = false;
+    $evidenceVariants = [];
+    foreach ($chosen as $entry) {
+        [$start, $length, $g, $o, , $addresses] = $matches[$entry['match']];
+        $option = $options[$g][$o];
+        $result[] = [
+            'from' => $lineAt[$start],
+            'to' => $lineAt[$start + $length - 1],
+            'start' => $start,
+            'end' => $start + $length - 1,
+            'group' => $g,
+            'kind' => $option['kind'],
+            'variants' => $option['variants'],
+            'forced' => $entry['forced'],
+            'strict' => $entry['strict'],
+            'addresses' => array_values(array_unique($addresses)),
+        ];
+        if ($option['kind'] === 'damage') {
+            $evidence = true;
+            array_push($evidenceVariants, ...$option['variants']);
+        }
+    }
+    $whole = trim(implode("\n", $newer));
+    foreach ($outputs['texts'] as $k => $text) {
+        if ($text === $whole) {
+            $evidence = true;
+            $evidenceVariants[] = $k;
+        }
+    }
+
+    // What lies between two matches, and around the first and last.
+    $regions = [];
+    $previous = null;
+    foreach (array_merge($result, [null]) as $match) {
+        $lineFrom = $previous === null ? 0 : $previous['end'] + 1;
+        $lineTo = $match === null ? $n - 1 : $match['start'] - 1;
+        $groupFrom = $previous === null ? 0 : $previous['group'] + 1;
+        $groupTo = $match === null ? $m - 1 : $match['group'] - 1;
+        if ($lineFrom <= $lineTo || $groupFrom <= $groupTo) {
+            $regions[] = [
+                'from' => $lineFrom <= $lineTo ? $lineAt[$lineFrom] : null,
+                'to' => $lineFrom <= $lineTo ? $lineAt[$lineTo] : null,
+                'start' => $lineFrom,
+                'end' => $lineTo,
+                'groups' => $groupFrom <= $groupTo ? [$groupFrom, $groupTo] : null,
+                // The lines of the later text around it, for putting a dropped block back.
+                'after' => $previous === null ? null : $previous['to'],
+                'before' => $match === null ? null : $match['from'],
+                'certain' => ($previous === null || $previous['strict']) && ($match === null || $match['strict']),
+                'moved' => null,
+            ];
+        }
+        $previous = $match;
+    }
+
+    // Later lines that are exactly an earlier block no match took: moved.
+    $taken = [];
+    foreach ($result as $match) {
+        $taken[$match['group']] = true;
+    }
+    foreach ($regions as &$region) {
+        if ($region['from'] === null) {
+            continue;
+        }
+        $length = $region['end'] - $region['start'] + 1;
+        foreach ($matches as [$start, $matchLength, $g, $o]) {
+            if ($start === $region['start'] && $matchLength === $length && !isset($taken[$g])) {
+                $region['moved'] = ['group' => $g, 'kind' => $options[$g][$o]['kind']];
+                break;
+            }
+        }
+    }
+    unset($region);
+
+    return [
+        'groups' => $groups,
+        'matches' => $result,
+        'regions' => $regions,
+        'evidence' => $evidence,
+        'evidence_variants' => array_values(array_unique($evidenceVariants)),
+    ];
+}
+
+/**
+ * The best alignment of $n later lines with $m earlier blocks, given every
+ * place a block matches, as match indexes in order, each with forced (every
+ * best alignment matches the same lines to the same earlier text) and
+ * strict (and to the same block).
+ *
+ * @return list<array{match: int, forced: bool, strict: bool}>
+ */
+function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups): array
+{
+    $width = $m + 1;
+    $byEnd = [];
+    $byStart = [];
+    foreach ($matches as $index => [$start, $length, $g]) {
+        $byEnd[$start + $length][$g][] = $index;
+        $byStart[$start][$g][] = $index;
+    }
+    $forward = array_fill(0, ($n + 1) * $width, 0);
+    for ($i = 0; $i <= $n; $i++) {
+        $row = $i * $width;
+        for ($j = 0; $j <= $m; $j++) {
+            $best = $i > 0 ? $forward[$row - $width + $j] : 0;
+            if ($j > 0) {
+                if ($forward[$row + $j - 1] > $best) {
+                    $best = $forward[$row + $j - 1];
+                }
+                foreach ($byEnd[$i][$j - 1] ?? [] as $index) {
+                    $value = $forward[$matches[$index][0] * $width + $j - 1] + $matches[$index][4];
+                    if ($value > $best) {
+                        $best = $value;
+                    }
+                }
+            }
+            $forward[$row + $j] = $best;
+        }
+    }
+    $backward = array_fill(0, ($n + 1) * $width, 0);
+    for ($i = $n; $i >= 0; $i--) {
+        $row = $i * $width;
+        for ($j = $m; $j >= 0; $j--) {
+            $best = $i < $n ? $backward[$row + $width + $j] : 0;
+            if ($j < $m) {
+                if ($backward[$row + $j + 1] > $best) {
+                    $best = $backward[$row + $j + 1];
+                }
+                foreach ($byStart[$i][$j] ?? [] as $index) {
+                    $value = $matches[$index][4] + $backward[($i + $matches[$index][1]) * $width + $j + 1];
+                    if ($value > $best) {
+                        $best = $value;
+                    }
+                }
+            }
+            $backward[$row + $j] = $best;
+        }
+    }
+    $best = $forward[$n * $width + $m];
+
+    // One best alignment: a match wherever one is best, the same block before a rewrite.
+    $path = [];
+    $i = 0;
+    $j = 0;
+    while ($i < $n || $j < $m) {
+        $here = $backward[$i * $width + $j];
+        $taken = null;
+        if ($j < $m && isset($byStart[$i][$j])) {
+            $candidates = $byStart[$i][$j];
+            usort($candidates, static fn(int $a, int $b): int => [$matches[$a][3] === 0 ? 0 : 1, -$matches[$a][1]] <=> [$matches[$b][3] === 0 ? 0 : 1, -$matches[$b][1]]);
+            foreach ($candidates as $index) {
+                if ($matches[$index][4] + $backward[($i + $matches[$index][1]) * $width + $j + 1] === $here) {
+                    $taken = $index;
+                    break;
+                }
+            }
+        }
+        if ($taken !== null) {
+            $path[] = $taken;
+            $i += $matches[$taken][1];
+            $j++;
+        } elseif ($i < $n && $backward[($i + 1) * $width + $j] === $here) {
+            $i++;
+        } else {
+            $j++;
+        }
+    }
+
+    // Is each chosen match in every best alignment?
+    $covering = [];
+    foreach ($matches as $index => [$start, $length]) {
+        for ($p = $start; $p < $start + $length; $p++) {
+            $covering[$p][] = $index;
+        }
+    }
+    $chosen = [];
+    foreach ($path as $index) {
+        [$start, $length, $g] = $matches[$index];
+        // The best alignment that leaves this line unmatched.
+        $skip = 0;
+        for ($k = 0; $k <= $m; $k++) {
+            $value = $forward[$start * $width + $k] + $backward[($start + 1) * $width + $k];
+            if ($value > $skip) {
+                $skip = $value;
+            }
+        }
+        $forced = $skip < $best;
+        $strict = $forced;
+        foreach ($covering[$start] ?? [] as $other) {
+            if ($other === $index) {
+                continue;
+            }
+            [$otherStart, $otherLength, $otherGroup] = $matches[$other];
+            if ($forward[$otherStart * $width + $otherGroup] + $matches[$other][4] + $backward[($otherStart + $otherLength) * $width + $otherGroup + 1] !== $best) {
+                continue;
+            }
+            $strict = false;
+            if ($otherStart !== $start || $otherLength !== $length || $groups[$otherGroup]['original'] !== $groups[$g]['original']) {
+                $forced = false;
+            }
+        }
+        $chosen[] = ['match' => $index, 'forced' => $forced, 'strict' => $strict];
+    }
+    return $chosen;
+}
+
+/**
+ * For a text too long to align line by line: the matches that are unique on
+ * both sides (one place in the later text, one block of the earlier one),
+ * kept in the order of both. Everything between them is left as a region.
+ *
+ * @return list<array{match: int, forced: bool, strict: bool}>
+ */
+function bms_editor_recovery_anchor(array $matches): array
+{
+    $byPlace = [];
+    $byGroup = [];
+    foreach ($matches as $index => [$start, $length, $g]) {
+        $byPlace[$start][] = $index;
+        $byGroup[$g][] = $index;
+    }
+    $unique = [];
+    foreach ($matches as $index => [$start, $length, $g]) {
+        if (count($byPlace[$start]) === 1 && count($byGroup[$g]) === 1) {
+            $unique[] = $index;
+        }
+    }
+    usort($unique, static fn(int $a, int $b): int => $matches[$a][0] <=> $matches[$b][0]);
+    // The longest run whose blocks are in order (patience sorting).
+    $tails = [];
+    $previous = [];
+    foreach ($unique as $position => $index) {
+        $low = 0;
+        $high = count($tails);
+        while ($low < $high) {
+            $middle = intdiv($low + $high, 2);
+            if ($matches[$unique[$tails[$middle]]][2] < $matches[$index][2]) {
+                $low = $middle + 1;
+            } else {
+                $high = $middle;
+            }
+        }
+        $previous[$position] = $low > 0 ? $tails[$low - 1] : -1;
+        $tails[$low] = $position;
+    }
+    $run = [];
+    for ($position = $tails === [] ? -1 : $tails[count($tails) - 1]; $position >= 0; $position = $previous[$position]) {
+        $run[] = $unique[$position];
+    }
+    $chosen = [];
+    $end = -1;
+    foreach (array_reverse($run) as $index) {
+        if ($matches[$index][0] > $end) {
+            $chosen[] = ['match' => $index, 'forced' => true, 'strict' => true];
+            $end = $matches[$index][0] + $matches[$index][1] - 1;
+        }
+    }
+    return $chosen;
+}
+
+/**
+ * What one Stream Post's revisions say about its blocks. $row is its posts
+ * row.
+ *
+ * Returns blocks in the order of the current Markdown, each with ordinal
+ * (from 0), state ('found' or 'unsure'), reason (for unsure: 'edited' when
+ * the owner edited the block after v0.8.7 rewrote it, 'edited_in_save' when
+ * the owner edited it in the save that rewrote it, 'ambiguous' when it lines
+ * up with more than one earlier block, 'moved', 'removed' when v0.8.7 would
+ * have removed it but it may have been deleted on purpose, 'address' when
+ * a link v0.8.7 saved as # was given an address the original does not hold,
+ * by Link Recovery or by hand), from and
+ * to (its current lines) or insert (for a block v0.8.7 removed: the current
+ * line to put it after, -1 for the start, false when unknown), current and
+ * original text, the revision the original is in, and changes (what
+ * changed, in words). Also the revisions read, whether a limit stopped the
+ * reading while blocks were still being followed back (older revisions were
+ * left unread), whether a revision could not be read by the port, and the
+ * bytes converted.
+ *
+ * @return array{blocks: list<array<string, mixed>>, revisions_read: int, revisions_capped: bool, unreadable: bool, bytes: int}
+ */
+function bms_editor_recovery_analyze(array $row): array
+{
+    $result = ['blocks' => [], 'revisions_read' => 0, 'revisions_capped' => false, 'unreadable' => false, 'bytes' => 0];
+    $body = (string)($row['content_body'] ?? '');
+    if (trim($body) === '' || (string)($row['post_type'] ?? '') !== 'stream') {
+        return $result;
+    }
+    $currentLines = bms_editor_recovery_lines($body)['lines'];
+
+    // Items: blocks of the current Markdown followed back, each with its
+    // current lines (c), its lines in the text compared now (n), and what was
+    // learned about it. They start at the first revision that differs.
+    $items = null;
+    $findings = [];
+    $newer = $currentLines;
+    $newerText = trim(implode("\n", $currentLines));
+    // One more than is read, to know whether older revisions are left.
+    $revisions = bms_link_recovery_revision_list($row, BMS_EDITOR_RECOVERY_MAX_REVISIONS + 1);
+    $unread = count($revisions) > BMS_EDITOR_RECOVERY_MAX_REVISIONS;
+    $revisions = array_slice($revisions, 0, BMS_EDITOR_RECOVERY_MAX_REVISIONS);
+    foreach ($revisions as $revision) {
+        if ($items === []) {
+            break;
+        }
+        if ($result['bytes'] >= BMS_EDITOR_RECOVERY_POST_BYTES) {
+            $result['revisions_capped'] = true;
+            break;
+        }
+        $olderBody = bms_link_recovery_revision_body($revision['id']);
+        $result['revisions_read']++;
+        if ($olderBody === null || trim($olderBody) === '') {
+            continue;
+        }
+        $olderLines = bms_editor_recovery_lines($olderBody)['lines'];
+        $olderText = trim(implode("\n", $olderLines));
+        if ($olderText === $newerText) {
+            // That save changed nothing but blank lines around the text.
+            continue;
+        }
+        $result['bytes'] += strlen($olderBody);
+        // What the editor of v0.8.6 and v0.8.7, or of v0.5.0 to v0.8.5, saved for it.
+        $outputs = bms_v087_editor_outputs($olderBody, 3, BMS_V087_RENDERERS);
+        unset($olderBody);
+        if ($outputs === null) {
+            // The port cannot say what the editor made of this revision: stop here.
+            $result['unreadable'] = true;
+            break;
+        }
+        $step = bms_editor_recovery_step($newer, $olderLines, $outputs);
+        unset($outputs);
+        if ($items === null) {
+            $items = [];
+            foreach (array_merge($step['matches'], $step['regions']) as $piece) {
+                if ($piece['from'] !== null) {
+                    $items[] = ['c' => [$piece['from'], $piece['to']], 'n' => [$piece['from'], $piece['to']], 'tainted' => false, 'ambiguous' => false, 'moved' => false, 'addresses' => [], 'findings' => []];
+                }
+            }
+        }
+        $items = bms_editor_recovery_advance($items, $step, $revision, $currentLines, $newer, $olderLines, $findings);
+        $newer = $olderLines;
+        $newerText = $olderText;
+        unset($step);
+    }
+    if ($unread && $items !== [] && !$result['unreadable']) {
+        // Blocks were still being followed back when the revisions read ran out.
+        $result['revisions_capped'] = true;
+    }
+    foreach ($items ?? [] as $item) {
+        array_push($findings, ...$item['findings']);
+    }
+
+    // Keep what still differs from its original, and check any address put back since.
+    $currentText = implode("\n", $currentLines);
+    $blocks = [];
+    foreach ($findings as $finding) {
+        if ($finding['insert'] === null) {
+            $now = implode("\n", array_slice($currentLines, $finding['from'], $finding['to'] - $finding['from'] + 1));
+            if ($now === $finding['original']) {
+                continue;
+            }
+        } else {
+            $now = '';
+            if (str_contains($currentText, $finding['original'])) {
+                continue;
+            }
+        }
+        if ($finding['state'] === 'found' && $finding['addresses'] !== []) {
+            $targets = [];
+            foreach (bms_link_recovery_tokens($finding['original']) as $token) {
+                $targets[$token['target']] = true;
+            }
+            foreach ($finding['addresses'] as $address) {
+                if (!isset($targets[$address])) {
+                    $finding['state'] = 'unsure';
+                    $finding['reason'] = 'address';
+                }
+            }
+        }
+        $finding['current'] = $now;
+        $finding['changes'] = bms_editor_recovery_changes($finding['original'], $now);
+        $blocks[] = $finding;
+    }
+    $place = static fn(array $block): float => $block['insert'] === null ? (float)$block['from'] : ($block['insert'] === false ? INF : $block['insert'] + 0.5);
+    usort($blocks, static fn(array $a, array $b): int => $place($a) <=> $place($b));
+    foreach ($blocks as $ordinal => &$block) {
+        $block['ordinal'] = $ordinal;
+    }
+    unset($block);
+    $result['blocks'] = $blocks;
+    return $result;
+}
+
+/**
+ * One step back. Each item, in the lines of the newer text, is joined with
+ * the matches and regions it shares lines with; each joined item moves to
+ * the lines of the earlier text with what this step says about it, or ends
+ * and leaves its findings in $findings. Returns the items that go on.
+ */
+function bms_editor_recovery_advance(array $items, array $step, array $revision, array $currentLines, array $newerLines, array $olderLines, array &$findings): array
+{
+    $source = ['id' => (int)$revision['id'], 'created_at' => (string)$revision['created_at'], 'status' => (string)$revision['status']];
+
+    // The pieces of this step that hold later lines.
+    $pieces = [];
+    foreach ($step['matches'] as $match) {
+        $pieces[] = ['kind' => $match['kind'], 'from' => $match['from'], 'to' => $match['to'], 'groups' => [$match['group'], $match['group']], 'match' => $match];
+    }
+    foreach ($step['regions'] as $region) {
+        if ($region['from'] === null) {
+            continue;
+        }
+        if ($region['moved'] !== null) {
+            $g = $region['moved']['group'];
+            $pieces[] = ['kind' => 'moved_' . $region['moved']['kind'], 'from' => $region['from'], 'to' => $region['to'], 'groups' => [$g, $g]];
+        } else {
+            $pieces[] = ['kind' => $region['groups'] === null ? 'new' : 'edited', 'from' => $region['from'], 'to' => $region['to'], 'groups' => $region['groups']];
+        }
+    }
+
+    // Join items and pieces that share lines.
+    $owner = [];
+    foreach ($items as $index => $item) {
+        for ($line = $item['n'][0]; $line <= $item['n'][1]; $line++) {
+            $owner[$line] = $index;
+        }
+    }
+    $parent = range(0, count($items) + count($pieces) - 1);
+    $find = static function (int $x) use (&$parent): int {
+        while ($parent[$x] !== $x) {
+            $parent[$x] = $parent[$parent[$x]];
+            $x = $parent[$x];
+        }
+        return $x;
+    };
+    $absorbed = [];
+    foreach ($pieces as $p => $piece) {
+        for ($line = $piece['from']; $line <= $piece['to']; $line++) {
+            if (isset($owner[$line])) {
+                $parent[$find(count($items) + $p)] = $find($owner[$line]);
+            } elseif (!bms_editor_recovery_blank((string)$newerLines[$line])) {
+                // A line no item holds: it is not in the current Markdown.
+                $absorbed[$p] = true;
+            }
+        }
+    }
+    $components = [];
+    foreach ($items as $index => $item) {
+        $components[$find($index)]['items'][] = $index;
+    }
+    foreach ($pieces as $p => $piece) {
+        $root = $find(count($items) + $p);
+        if (isset($components[$root])) {
+            $components[$root]['pieces'][] = $p;
+        }
+    }
+
+    $next = [];
+    foreach ($components as $component) {
+        $item = bms_editor_recovery_join(array_map(static fn(int $index): array => $items[$index], $component['items']), $currentLines);
+        $kinds = [];
+        $groupFrom = PHP_INT_MAX;
+        $groupTo = -1;
+        $forced = true;
+        $strict = true;
+        $variants = [];
+        $inside = [];
+        foreach ($component['pieces'] ?? [] as $p) {
+            $piece = $pieces[$p];
+            $kinds[isset($absorbed[$p]) ? 'edited' : $piece['kind']] = true;
+            if (isset($piece['match'])) {
+                $forced = $forced && $piece['match']['forced'];
+                $strict = $strict && $piece['match']['strict'];
+                array_push($variants, ...$piece['match']['variants']);
+                $item['addresses'] = array_values(array_unique(array_merge($item['addresses'], $piece['match']['addresses'])));
+            }
+            if ($piece['groups'] !== null) {
+                $groupFrom = min($groupFrom, $piece['groups'][0]);
+                $groupTo = max($groupTo, $piece['groups'][1]);
+                for ($g = $piece['groups'][0]; $g <= $piece['groups'][1]; $g++) {
+                    $inside[$g] = true;
+                }
+            }
+        }
+        if (!empty($item['foreign'])) {
+            $kinds['edited'] = true;
+        }
+        // Earlier blocks inside the span that no piece holds: dropped by v0.8.7, or deleted.
+        for ($g = $groupFrom; $g <= $groupTo; $g++) {
+            if (!isset($inside[$g])) {
+                $dropped = array_intersect($step['groups'][$g]['drop'], $step['evidence_variants']) !== [];
+                $kinds[$step['evidence'] && $dropped ? 'dropped' : 'edited'] = true;
+            }
+        }
+        if ($groupTo < $groupFrom) {
+            // Written in this save: there is nothing earlier to follow.
+            array_push($findings, ...$item['findings']);
+            continue;
+        }
+        $span = [$step['groups'][$groupFrom]['first'], $step['groups'][$groupTo]['last']];
+        $original = implode("\n", array_slice($olderLines, $span[0], $span[1] - $span[0] + 1));
+        $finding = static fn(string $state, string $reason): array => [
+            'state' => $state, 'reason' => $reason, 'from' => $item['c'][0], 'to' => $item['c'][1], 'insert' => null,
+            'original' => $original, 'revision' => $source, 'variants' => array_values(array_unique($variants)), 'addresses' => $item['addresses'],
+        ];
+        $rewritten = isset($kinds['damage']) || isset($kinds['dropped']) || isset($kinds['moved_damage']);
+        if (isset($kinds['moved_same']) || isset($kinds['moved_damage'])) {
+            $item['moved'] = true;
+        }
+
+        if (isset($kinds['edited']) || isset($kinds['new'])) {
+            if ($item['findings'] !== []) {
+                // Rewritten in a later save; this edit came before that.
+                array_push($findings, ...$item['findings']);
+                continue;
+            }
+            $changed = false;
+            for ($g = $groupFrom; $g <= $groupTo; $g++) {
+                $changed = $changed || $step['groups'][$g]['changes'];
+            }
+            if ($step['evidence'] && $changed) {
+                $findings[] = $finding('unsure', 'edited_in_save');
+                continue;
+            }
+            $item['tainted'] = true;
+            $item['n'] = $span;
+            $next[] = $item;
+            continue;
+        }
+        if ($rewritten) {
+            // Followed further back while it lines up, so that its original
+            // is the block before the oldest rewrite: a block the owner
+            // edited, or restored, after a rewrite is compared with that.
+            $reason = $item['tainted'] ? 'edited' : ($item['moved'] ? 'moved' : (($item['ambiguous'] || !$forced) ? 'ambiguous' : ''));
+            $item['findings'] = [$finding($reason === '' ? 'found' : 'unsure', $reason)];
+            if (!$strict || $item['moved']) {
+                array_push($findings, ...$item['findings']);
+                continue;
+            }
+            $item['n'] = $span;
+            $next[] = $item;
+            continue;
+        }
+        // The same block as before: follow it further back.
+        $item['ambiguous'] = $item['ambiguous'] || !$strict;
+        $item['n'] = $span;
+        $next[] = $item;
+    }
+
+    // Blocks v0.8.7 removed between two items: a block of their own, put back between them.
+    foreach ($step['regions'] as $region) {
+        if ($region['from'] !== null || $region['groups'] === null) {
+            continue;
+        }
+        $before = $region['after'] !== null && isset($owner[$region['after']]) ? $owner[$region['after']] : null;
+        $after = $region['before'] !== null && isset($owner[$region['before']]) ? $owner[$region['before']] : null;
+        if ($before !== null && $after !== null && $find($before) === $find($after)) {
+            // Inside one item: read with it above.
+            continue;
+        }
+        [$groupFrom, $groupTo] = $region['groups'];
+        $all = true;
+        $any = false;
+        for ($g = $groupFrom; $g <= $groupTo; $g++) {
+            $removed = array_intersect($step['groups'][$g]['drop'], $step['evidence_variants']) !== [];
+            $all = $all && $step['evidence'] && $removed;
+            $any = $any || $step['groups'][$g]['drop'] !== [];
+        }
+        if (!$any) {
+            continue;
+        }
+        $insert = bms_editor_recovery_place($items, $region, $currentLines);
+        $sure = $all && $insert !== false && $region['certain'];
+        $first = $step['groups'][$groupFrom]['first'];
+        $last = $step['groups'][$groupTo]['last'];
+        $findings[] = [
+            'state' => $sure ? 'found' : 'unsure', 'reason' => $sure ? '' : 'removed', 'from' => null, 'to' => null, 'insert' => $insert,
+            'original' => implode("\n", array_slice($olderLines, $first, $last - $first + 1)), 'revision' => $source, 'variants' => [], 'addresses' => [],
+        ];
+    }
+    return $next;
+}
+
+/**
+ * Items joined into one: their current lines from the first to the last,
+ * and 'foreign' when a non-blank current line between them is in none.
+ */
+function bms_editor_recovery_join(array $members, array $currentLines): array
+{
+    if (count($members) === 1) {
+        return $members[0];
+    }
+    usort($members, static fn(array $a, array $b): int => $a['c'][0] <=> $b['c'][0]);
+    $joined = $members[0];
+    $joined['findings'] = [];
+    $covered = [];
+    foreach ($members as $member) {
+        for ($line = $member['c'][0]; $line <= $member['c'][1]; $line++) {
+            $covered[$line] = true;
+        }
+        $joined['c'] = [min($joined['c'][0], $member['c'][0]), max($joined['c'][1], $member['c'][1])];
+        $joined['n'] = [min($joined['n'][0], $member['n'][0]), max($joined['n'][1], $member['n'][1])];
+        foreach (['tainted', 'ambiguous', 'moved'] as $flag) {
+            $joined[$flag] = $joined[$flag] || $member[$flag];
+        }
+        $joined['addresses'] = array_values(array_unique(array_merge($joined['addresses'], $member['addresses'])));
+        array_push($joined['findings'], ...$member['findings']);
+    }
+    for ($line = $joined['c'][0]; $line <= $joined['c'][1]; $line++) {
+        if (!isset($covered[$line]) && !bms_editor_recovery_blank((string)$currentLines[$line])) {
+            $joined['foreign'] = true;
+        }
+    }
+    return $joined;
+}
+
+/**
+ * Where a block v0.8.7 removed goes back in the current Markdown: the
+ * current line to put it after (-1 for the start), or false when the place
+ * is not certain.
+ */
+function bms_editor_recovery_place(array $items, array $region, array $currentLines): int|false
+{
+    $holder = static function (?int $line) use ($items): ?array {
+        if ($line === null) {
+            return null;
+        }
+        foreach ($items as $item) {
+            if ($line >= $item['n'][0] && $line <= $item['n'][1]) {
+                return $item;
+            }
+        }
+        return null;
+    };
+    $before = $holder($region['after']);
+    $after = $holder($region['before']);
+    if (($region['after'] !== null && $before === null) || ($region['before'] !== null && $after === null) || ($before === null && $after === null)) {
+        return false;
+    }
+    $from = $before !== null ? $before['c'][1] + 1 : 0;
+    $to = $after !== null ? $after['c'][0] - 1 : count($currentLines) - 1;
+    for ($line = $from; $line <= $to; $line++) {
+        if (!bms_editor_recovery_blank((string)$currentLines[$line])) {
+            return false;
+        }
+    }
+    return $before !== null ? $before['c'][1] : -1;
+}
+
+/**
+ * What v0.8.7 changed in a block, in words for the owner: compared from the
+ * original and current text. These words explain; they decide nothing.
+ *
+ * @return list<string>
+ */
+function bms_editor_recovery_changes(string $original, string $current): array
+{
+    if ($current === '') {
+        return [preg_match('/<img\b|!\[/i', $original) === 1 ? 'Image removed' : 'Block removed'];
+    }
+    $count = static fn(string $pattern, string $text): int => (int)preg_match_all($pattern, $text);
+    $all = static function (string $pattern, string $text, int $group = 1): array {
+        preg_match_all($pattern, $text, $found);
+        return $found[$group] ?? [];
+    };
+    $links = static fn(string $text): array => $all('/(?<!!)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)/', $text, 0);
+    $parts = static function (string $text, int $group) use ($all): array {
+        return $all('/(?<!!)\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)/', $text, $group);
+    };
+    $images = static fn(string $text, int $group): array => $all('/!\[([^\]]*)\]\(([^)\s]*)(?:\s+"[^"]*")?\)/', $text, $group);
+    $listItems = '/^[ \t]*(?:[-*+]|\d+\.)[ \t]+\S/m';
+    $nonBlank = static fn(string $text): int => count(array_filter(explode("\n", $text), static fn(string $line): bool => trim($line) !== ''));
+    $codeLines = static function (string $text): array {
+        $lines = [];
+        $inside = false;
+        foreach (explode("\n", $text) as $line) {
+            if (preg_match('/^[ \t]*```/', $line) === 1) {
+                $inside = !$inside;
+                continue;
+            }
+            if ($inside) {
+                $lines[] = $line;
+            }
+        }
+        return $lines;
+    };
+    $marks = static fn(string $text): string => preg_replace(['/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/m', '/^[ \t]*(?:[-*_][ \t]*){3,}$/m', '/`[^`\n]*`/', '/\]\([^)\n]*\)/'], ['', '', '', ']'], $text) ?? $text;
+
+    $labels = [];
+    if ($count('/^[ \t]+(?:[-*+]|\d+\.)[ \t]+\S/m', $original) > $count('/^[ \t]+(?:[-*+]|\d+\.)[ \t]+\S/m', $current)) {
+        $labels[] = 'Nesting';
+    }
+    $numbers = $all('/^[ \t]*(\d+)\.[ \t]+\S/m', $original);
+    if ($numbers !== [] && $numbers !== array_slice($all('/^[ \t]*(\d+)\.[ \t]+\S/m', $current), 0, count($numbers))) {
+        $labels[] = 'Numbering';
+    }
+    if ($count('/\]\([^)\n]*\s"[^"\n]*"\s*\)/', $original) > $count('/\]\([^)\n]*\s"[^"\n]*"\s*\)/', $current)) {
+        $labels[] = 'Titles';
+    }
+    if ($count('/^[ \t]*```[ \t]*[A-Za-z0-9_-]+/m', $original) > $count('/^[ \t]*```[ \t]*[A-Za-z0-9_-]+/m', $current)) {
+        $labels[] = 'Code language';
+    }
+    $originalCode = $codeLines($original);
+    if (count(preg_grep('/^[ \t]+\S/', $originalCode) ?: []) > count(preg_grep('/^[ \t]+\S/', $codeLines($current)) ?: [])) {
+        $labels[] = 'Code indentation';
+    }
+    if (str_contains($original, '[![') && substr_count($original, '[![') > substr_count($current, '[![')) {
+        $labels[] = 'Linked image';
+    }
+    $originalAlts = $images($original, 1);
+    $currentAlts = $images($current, 1);
+    if ($originalAlts !== [] && count($originalAlts) === count($currentAlts) && $originalAlts !== $currentAlts) {
+        $labels[] = 'Alt text';
+    }
+    $originalSources = $images($original, 2);
+    $currentSources = $images($current, 2);
+    if ($originalSources !== [] && count($originalSources) === count($currentSources) && $originalSources !== $currentSources) {
+        $labels[] = 'Image addresses';
+    }
+    if ($count('/<(?:img|figure|picture)\b/i', $original) > $count('/<(?:img|figure|picture)\b/i', $current)) {
+        $labels[] = 'HTML image';
+    }
+    if (count($images($original, 0)) + $count('/<img\b/i', $original) > count($images($current, 0)) + $count('/<img\b/i', $current)) {
+        $labels[] = 'Image removed';
+    }
+    $originalTargets = $parts($original, 2);
+    $currentTargets = $parts($current, 2);
+    if (count($links($original)) === count($links($current)) && $originalTargets !== $currentTargets) {
+        $labels[] = 'Link addresses';
+    } elseif (substr_count($current, '](#)') > substr_count($original, '](#)')) {
+        $labels[] = 'Link addresses';
+    }
+    $originalTexts = $parts($original, 1);
+    $currentTexts = $parts($current, 1);
+    if ($originalTexts !== [] && count($originalTexts) === count($currentTexts) && $originalTexts !== $currentTexts && !in_array('Linked image', $labels, true)) {
+        $labels[] = 'Link text';
+    }
+    if ($count('/\[https?:\/\//', $current) > $count('/\[https?:\/\//', $original)) {
+        $labels[] = 'Web addresses linked';
+    }
+    $plainOriginal = $marks($original);
+    $plainCurrent = $marks($current);
+    if (substr_count($plainOriginal, '_') > substr_count($plainCurrent, '_') || substr_count($plainOriginal, '*') !== substr_count($plainCurrent, '*')) {
+        $labels[] = 'Emphasis';
+    }
+    $originalLines = $nonBlank($original);
+    $currentLines = $nonBlank($current);
+    if ($currentLines > $originalLines && $count($listItems, $original) > 0 && count($codeLines($current)) <= count($originalCode) + 1) {
+        $labels[] = 'List items split';
+    } elseif ($currentLines < $originalLines) {
+        $labels[] = 'Line breaks';
+    }
+    if ($count('/^[ \t]*[*+][ \t]+\S/m', $original) > $count('/^[ \t]*[*+][ \t]+\S/m', $current) || $count('/^[ \t]*(?:[*_][ \t]*){3,}$/m', $original) > $count('/^[ \t]*(?:[*_][ \t]*){3,}$/m', $current)) {
+        $labels[] = 'Bullets and rules';
+    }
+    if ($count('/\|[ \t]*:-+|-+:[ \t]*\|/', $original) > $count('/\|[ \t]*:-+|-+:[ \t]*\|/', $current)) {
+        $labels[] = 'Table alignment';
+    }
+    $originalSpans = $all('/`([^`\n]+)`/', $original);
+    $currentSpans = $all('/`([^`\n]+)`/', $current);
+    if ($originalSpans !== [] && count($originalSpans) === count($currentSpans) && $originalSpans !== $currentSpans) {
+        $labels[] = 'Code';
+    }
+    if ($count('/&[A-Za-z0-9#]+;?/', $original) !== $count('/&[A-Za-z0-9#]+;?/', $current) || substr_count($original, "\xC2\xA0") > substr_count($current, "\xC2\xA0") || substr_count($original, '\\') !== substr_count($current, '\\') || $count('/\S {2,}\S/', $original) > $count('/\S {2,}\S/', $current)) {
+        if (!in_array('Linked image', $labels, true)) {
+            $labels[] = 'Spaces and characters';
+        }
+    }
+    return $labels === [] ? ['Other changes'] : $labels;
+}
+
+/** The SQL condition for the posts the screen reads: Stream Posts outside Trash that have a revision. */
+function bms_editor_recovery_candidate_sql(): string
+{
+    $revisions = bms_table('revisions');
+    return "p.post_type = 'stream' AND p.status IN ('published', 'draft', 'scheduled')"
+        . " AND (EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id = p.id)"
+        . " OR EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id IS NULL AND r.slug = p.slug AND r.created_at >= p.created_at))";
+}
+
+/**
+ * Ids of the posts the screen reads, newest first, older than $before (all
+ * when $before is 0), at most $limit.
+ *
+ * @return list<int>
+ */
+function bms_editor_recovery_candidates(int $before, int $limit): array
+{
+    $sql = 'SELECT p.id FROM ' . bms_table('posts') . ' p WHERE ' . bms_editor_recovery_candidate_sql() . ($before > 0 ? ' AND p.id < ?' : '') . ' ORDER BY p.id DESC LIMIT ' . max(1, $limit);
+    $statement = bms_db()->prepare($sql);
+    $statement->execute($before > 0 ? [$before] : []);
+    $ids = array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN) ?: []);
+    $statement->closeCursor();
+    return $ids;
+}
+
+/** How many posts the screen reads in all, and how many of them are newer than $before. */
+function bms_editor_recovery_counts(int $before): array
+{
+    $total = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . ' p WHERE ' . bms_editor_recovery_candidate_sql())->fetchColumn();
+    $newer = 0;
+    if ($before > 0) {
+        $statement = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('posts') . ' p WHERE ' . bms_editor_recovery_candidate_sql() . ' AND p.id >= ?');
+        $statement->execute([$before]);
+        $newer = (int)$statement->fetchColumn();
+        $statement->closeCursor();
+    }
+    return ['total' => $total, 'newer' => $newer];
+}
+
+/** The posts row of a Stream Post the screen reads, or null. */
+function bms_editor_recovery_row(int $postId): ?array
+{
+    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE id = ? AND post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') LIMIT 1");
+    $statement->execute([$postId]);
+    $row = $statement->fetch(PDO::FETCH_ASSOC);
+    $statement->closeCursor();
+    return is_array($row) ? $row : null;
+}
+
+/** $text cut to what the screen shows, and whether it was cut. */
+function bms_editor_recovery_preview(string $text): array
+{
+    if (bms_text_length($text) <= BMS_EDITOR_RECOVERY_PREVIEW_CHARS) {
+        return [$text, false];
+    }
+    return [bms_text_substr($text, 0, BMS_EDITOR_RECOVERY_PREVIEW_CHARS), true];
+}
+
+/**
+ * One page of the screen. Posts are read newest first from just older than
+ * $before (from the newest when 0), until BMS_EDITOR_RECOVERY_PER_PAGE posts
+ * have results or the page's share of work is done; the post being read is
+ * always finished. A post has results when it has blocks to show, or when
+ * some of its older revisions could not be read. Returns the posts with
+ * results, how many posts were read, the oldest one read (where the next
+ * page starts), whether older posts are left, and the counts the screen
+ * shows.
+ */
+function bms_editor_recovery_page(int $before = 0): array
+{
+    $items = [];
+    $examined = 0;
+    $bytes = 0;
+    $oldest = 0;
+    $more = false;
+    $cursor = max(0, $before);
+    $found = 0;
+    $unsure = 0;
+    while (true) {
+        $ids = bms_editor_recovery_candidates($cursor, BMS_EDITOR_RECOVERY_BATCH);
+        foreach ($ids as $id) {
+            if (count($items) >= BMS_EDITOR_RECOVERY_PER_PAGE || $bytes >= BMS_EDITOR_RECOVERY_PAGE_BYTES || $examined >= BMS_EDITOR_RECOVERY_PAGE_POSTS) {
+                $more = true;
+                break 2;
+            }
+            $cursor = $id;
+            $row = bms_editor_recovery_row($id);
+            if ($row === null) {
+                continue;
+            }
+            $analysis = bms_editor_recovery_analyze($row);
+            $examined++;
+            $bytes += $analysis['bytes'];
+            $oldest = $id;
+            if ($analysis['blocks'] !== [] || $analysis['unreadable'] || $analysis['revisions_capped']) {
+                $content = bms_database_row_to_content_page($row);
+                $blocks = [];
+                foreach ($analysis['blocks'] as $block) {
+                    [$original, $originalCut] = bms_editor_recovery_preview((string)$block['original']);
+                    [$current, $currentCut] = bms_editor_recovery_preview((string)$block['current']);
+                    $blocks[] = [
+                        'ordinal' => $block['ordinal'], 'state' => $block['state'], 'reason' => $block['reason'],
+                        'from' => $block['from'], 'to' => $block['to'], 'insert' => $block['insert'],
+                        'original' => $original, 'original_cut' => $originalCut, 'current' => $current, 'current_cut' => $currentCut,
+                        'original_hash' => hash('sha256', (string)$block['original']),
+                        'revision' => $block['revision'], 'changes' => $block['changes'],
+                    ];
+                    $found += $block['state'] === 'found' ? 1 : 0;
+                    $unsure += $block['state'] === 'unsure' ? 1 : 0;
+                }
+                $items[] = [
+                    'post_id' => (int)$row['id'],
+                    'status' => (string)$content['status'],
+                    'title' => (string)$content['title'],
+                    'slug' => (string)$content['slug'],
+                    'filename' => (string)$content['filename'],
+                    'content_hash' => bms_link_recovery_content_hash($content),
+                    'blocks' => $blocks,
+                    'revisions_capped' => $analysis['revisions_capped'],
+                    'unreadable' => $analysis['unreadable'],
+                ];
+                unset($content, $blocks);
+            }
+            unset($row, $analysis);
+        }
+        if (count($ids) < BMS_EDITOR_RECOVERY_BATCH) {
+            break;
+        }
+    }
+    $counts = bms_editor_recovery_counts($before);
+    return [
+        'items' => $items,
+        'examined' => $examined,
+        'before' => $before,
+        'next' => $more ? $oldest : 0,
+        'more' => $more,
+        'total_posts' => $counts['total'],
+        'newer_posts' => $counts['newer'],
+        'found' => $found,
+        'unsure' => $unsure,
+    ];
+}
+
+/**
+ * The blocks a restore of $ordinals would write, as ordinal => where it goes
+ * and a hash of what is written: found blocks only.
+ */
+function bms_editor_recovery_plan(array $blocks, array $ordinals): array
+{
+    $plan = [];
+    foreach ($blocks as $block) {
+        if (in_array((int)$block['ordinal'], $ordinals, true) && ($block['state'] ?? '') === 'found') {
+            $plan[(int)$block['ordinal']] = [
+                'from' => $block['from'],
+                'to' => $block['to'],
+                'insert' => $block['insert'],
+                'original' => (string)($block['original_hash'] ?? hash('sha256', (string)$block['original'])),
+            ];
+        }
+    }
+    ksort($plan);
+    return $plan;
+}
+
+/** A fingerprint of a plan, so a restore writes exactly what the owner saw. */
+function bms_editor_recovery_plan_fingerprint(int $postId, array $plan): string
+{
+    return hash('sha256', 'editor-recovery' . "\n" . $postId . "\n" . json_encode($plan, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+}
+
+/**
+ * $body with the planned blocks put back: each found block's lines replaced
+ * by its original, each removed block put back after the line before it
+ * with a blank line on each side. Every other byte is kept.
+ */
+function bms_editor_recovery_apply(string $body, array $blocks): string
+{
+    $split = bms_editor_recovery_lines($body);
+    $edits = [];
+    foreach ($blocks as $block) {
+        $original = (string)$block['original'];
+        if ($block['insert'] === null) {
+            $edits[] = [$split['starts'][$block['from']], $split['ends'][$block['to']], $original];
+            continue;
+        }
+        $after = (int)$block['insert'];
+        if ($after < 0) {
+            $first = 0;
+            while ($first < count($split['lines']) - 1 && bms_editor_recovery_blank($split['lines'][$first])) {
+                $first++;
+            }
+            $edits[] = [$split['starts'][$first], $split['starts'][$first], $original . "\n\n"];
+            continue;
+        }
+        $nextBlank = !isset($split['lines'][$after + 1]) || bms_editor_recovery_blank($split['lines'][$after + 1]);
+        $edits[] = [$split['ends'][$after], $split['ends'][$after], "\n\n" . $original . ($nextBlank ? '' : "\n")];
+    }
+    usort($edits, static fn(array $a, array $b): int => $b[0] <=> $a[0]);
+    $end = PHP_INT_MAX;
+    foreach ($edits as [$start, $stop, $text]) {
+        if ($stop > $end) {
+            throw new BmsEditorRecoveryRefused('Two blocks overlap. Nothing was restored.');
+        }
+        $body = substr_replace($body, $text, $start, $stop - $start);
+        $end = $start;
+    }
+    return $body;
+}
+
+/**
+ * Put earlier blocks back into one Stream Post: the blocks numbered
+ * $ordinals, as the screen showed them. $contentHash and $fingerprint are
+ * the hash and plan fingerprint the screen showed; when either no longer
+ * matches, nothing is written. The write itself succeeds only while the
+ * post is still exactly as it was read here, so an edit saved in the
+ * meantime is never written over: then nothing is written either. The body
+ * keeps every other byte. The version before is kept as a revision, as a
+ * save keeps it, and followers get an Update as for any edit.
+ *
+ * @param list<int> $ordinals
+ * @return array{title: string, restored: int}
+ */
+function bms_editor_recovery_restore(int $postId, array $ordinals, string $contentHash, string $fingerprint): array
+{
+    $row = bms_editor_recovery_row($postId);
+    if ($row === null) {
+        throw new BmsEditorRecoveryRefused('That post was not found. Nothing was restored.');
+    }
+    $page = bms_database_row_to_content_page($row);
+    $title = (string)$page['title'];
+    if (!hash_equals(bms_link_recovery_content_hash($page), $contentHash)) {
+        throw new BmsEditorRecoveryRefused('“' . $title . '” changed after this page loaded, so nothing was restored. Review its blocks again.');
+    }
+    $ordinals = array_values(array_unique(array_map('intval', $ordinals)));
+    $analysis = bms_editor_recovery_analyze($row);
+    $plan = bms_editor_recovery_plan($analysis['blocks'], $ordinals);
+    if ($plan === [] || count($plan) !== count($ordinals) || !hash_equals(bms_editor_recovery_plan_fingerprint($postId, $plan), $fingerprint)) {
+        throw new BmsEditorRecoveryRefused('The blocks of “' . $title . '” no longer match what this page showed, so nothing was restored. Review them again.');
+    }
+    $chosen = array_values(array_filter($analysis['blocks'], static fn(array $block): bool => isset($plan[(int)$block['ordinal']])));
+    $body = bms_editor_recovery_apply((string)$page['body'], $chosen);
+    if (strlen($body) > 1024 * 1024 * 2) {
+        // The body save takes at most 2 MB; refuse before a revision is kept.
+        throw new BmsEditorRecoveryRefused('“' . $title . '” would be over 2 MB, more than a restore can save, so nothing was restored. Put the blocks back in the editor.');
+    }
+
+    $section = (string)$page['section'];
+    $filename = (string)$page['filename'];
+    $authorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file($section, $filename) : null;
+    if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
+        $authorId = (int)$page['author_id'];
+    }
+    try {
+        bms_update_stream_post_body($page, $body, ['source' => 'editor_recovery', 'exact' => true, 'unchanged' => $row]);
+    } catch (BmsStreamPostChanged $e) {
+        throw new BmsEditorRecoveryRefused('“' . $title . '” changed after this page loaded, so nothing was restored. Review its blocks again.');
+    }
+    // Kept once the restore is written, so a refused one leaves no revision.
+    bms_record_revision_from_page($page, $page['status'] === 'published' ? 'published' : 'draft', $filename, $authorId);
+    return ['title' => $title, 'restored' => count($plan)];
+}
