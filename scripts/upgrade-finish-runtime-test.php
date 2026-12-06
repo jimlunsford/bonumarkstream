@@ -25,6 +25,7 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
+require_once __DIR__ . '/fixtures/export-ignore.php';
 if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
     fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
     exit(1);
@@ -133,15 +134,13 @@ function bms_finish_remove_tree(string $path): void
     @rmdir($path);
 }
 
-/** Repository-only paths, which git archive leaves out of release packages. */
+/** Git's folder and the repository-only paths this tree's .gitattributes export-ignores, which git archive leaves out of release packages. */
 function bms_finish_repository_only(string $relative): bool
 {
-    foreach (['.git', '.gitattributes', '.github', 'CLAUDE.md', 'docs/development'] as $path) {
-        if ($relative === $path || str_starts_with($relative, $path . '/')) {
-            return true;
-        }
-    }
-    return false;
+    static $paths = null;
+    $paths ??= bm_export_ignored_paths(dirname(__DIR__)) ?? [];
+    // A folder is named without its slash while the tree is walked.
+    return $relative === '.git' || str_starts_with($relative, '.git/') || bm_export_ignored($relative, $paths) || bm_export_ignored($relative . '/', $paths);
 }
 
 /** Install state and generated output that never belong to a package or a fresh copy. */

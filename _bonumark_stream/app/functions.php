@@ -675,7 +675,20 @@ function bms_package_managed_software_path(string $relative): bool
         }
     }
 
-    $managedExact = [
+    return isset(bms_package_managed_files()[$relative]);
+}
+
+/**
+ * The package-managed files outside the folders above: each file at the
+ * root and directly in _bonumark_stream/ that a release package holds, and
+ * media/.htaccess. scripts/smoke-test.php checks this list against the files
+ * a package holds, both ways.
+ *
+ * @return array<string,true>
+ */
+function bms_package_managed_files(): array
+{
+    return [
         '.htaccess' => true,
         '.gitignore' => true,
         'CHANGELOG.md' => true,
@@ -708,8 +721,6 @@ function bms_package_managed_software_path(string $relative): bool
         '_bonumark_stream/migrations/README.md' => true,
         '_bonumark_stream/themes/README.md' => true,
     ];
-
-    return isset($managedExact[$relative]);
 }
 
 /**

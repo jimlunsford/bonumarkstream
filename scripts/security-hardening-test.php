@@ -43,6 +43,7 @@ require_once $root . '/_bonumark_stream/app/activitypub-inbox.php';
 require_once $root . '/_bonumark_stream/app/mail.php';
 require_once $root . '/_bonumark_stream/app/api.php';
 require_once $root . '/_bonumark_stream/app/upgrader.php';
+require_once __DIR__ . '/fixtures/export-ignore.php';
 
 $results = ['pass' => 0, 'fail' => 0, 'failed' => []];
 
@@ -76,35 +77,50 @@ function bms_sec_file(string $relative): string
     return is_file($path) ? (string)file_get_contents($path) : '';
 }
 
-/** Repository-only paths. A trailing slash marks a directory. */
-function bms_sec_repository_only_paths(): array
-{
-    return ['.gitattributes', '.github/', 'BUILDS.json', 'CLAUDE.md', 'docs/development/', 'scripts/release/'];
-}
-
 /**
  * Check one tree's repository-only boundary, as label => passed.
  *
- * A repository tree carries .gitattributes, which must export-ignore every
- * repository-only path. A release package built with git archive leaves out
- * .gitattributes itself, so there every repository-only path must be absent.
- * A repository tree that lost .gitattributes still has the other paths, so it
- * fails the package checks.
+ * .gitattributes is the one list of repository-only paths, read by
+ * scripts/fixtures/export-ignore.php. In a repository tree it must be in the
+ * form that reader accepts, export-ignore itself, and name only paths the
+ * tree has, since a misspelled line would leave the real path in every
+ * package. A release package built with git archive has no .gitattributes,
+ * and every file it holds must be one its release manifest lists: the
+ * manifest is made without the repository-only paths, so a package that
+ * still holds one, or any other file, fails. A repository tree that lost
+ * .gitattributes is checked as a package and fails the same way.
  */
 function bms_sec_repository_only_boundary(string $tree): array
 {
-    $checks = [];
     if (is_file($tree . '/.gitattributes')) {
-        $attributes = (string)file_get_contents($tree . '/.gitattributes');
-        foreach (bms_sec_repository_only_paths() as $path) {
-            $checks['/' . $path . ' is export-ignored from release ZIPs'] = preg_match('#^' . preg_quote('/' . $path, '#') . '\s+export-ignore\s*$#m', $attributes) === 1;
+        try {
+            $paths = bm_export_ignored_paths($tree) ?? [];
+        } catch (RuntimeException $e) {
+            return ['.gitattributes is in the form the release tools read: ' . $e->getMessage() => false];
+        }
+        $checks = ['.gitattributes is in the form the release tools read' => true, '.gitattributes export-ignores itself' => in_array('.gitattributes', $paths, true)];
+        foreach ($paths as $path) {
+            $checks['/' . $path . ', which .gitattributes export-ignores, is in this repository tree'] = file_exists($tree . '/' . rtrim($path, '/'));
         }
         return $checks;
     }
-    foreach (bms_sec_repository_only_paths() as $path) {
-        $checks['Release package leaves out /' . $path] = !file_exists($tree . '/' . rtrim($path, '/')) && !is_link($tree . '/' . rtrim($path, '/'));
+    $manifest = json_decode((string)@file_get_contents($tree . '/_bonumark_stream/RELEASE-MANIFEST.json'), true);
+    $listed = [];
+    foreach (is_array($manifest['files'] ?? null) ? $manifest['files'] : [] as $entry) {
+        $listed[(string)($entry['path'] ?? '')] = true;
     }
-    return $checks;
+    $unlisted = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tree, FilesystemIterator::SKIP_DOTS)) as $item) {
+        $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($tree) + 1));
+        if ($relative !== '_bonumark_stream/RELEASE-MANIFEST.json' && !isset($listed[$relative])) {
+            $unlisted[] = $relative;
+        }
+    }
+    sort($unlisted);
+    return [
+        'Release package has a release manifest that lists its files' => $listed !== [],
+        'Release package holds only files its release manifest lists' . ($unlisted === [] ? '' : '; it also holds ' . implode(', ', array_slice($unlisted, 0, 5))) => $unlisted === [],
+    ];
 }
 
 function bms_sec_temp_dir(string $label): string
@@ -1077,7 +1093,7 @@ bms_sec_section('#54', static function (): void {
     // This tree: a repository tree or an extracted release package.
     global $root;
     $boundary = bms_sec_repository_only_boundary($root);
-    bms_sec_check('#54', 'This tree is checked as a ' . (is_file($root . '/.gitattributes') ? 'repository tree' : 'release package'), count($boundary) === count(bms_sec_repository_only_paths()));
+    bms_sec_check('#54', 'This tree is checked as a ' . (is_file($root . '/.gitattributes') ? 'repository tree' : 'release package'), $boundary !== []);
     foreach ($boundary as $label => $passed) {
         bms_sec_check('#54', $label, $passed);
     }
@@ -1099,12 +1115,17 @@ bms_sec_section('#54', static function (): void {
         $attributes = "/.gitattributes export-ignore\n/.github/ export-ignore\n/BUILDS.json export-ignore\n/CLAUDE.md export-ignore\n/docs/development/ export-ignore\n/scripts/release/ export-ignore\n";
         $repositoryOnly = ['.github/workflows/compatibility.yml' => "name: CI\n", 'BUILDS.json' => "{}\n", 'CLAUDE.md' => "# Notes\n", 'docs/development/notes.md' => "# Notes\n", 'scripts/release/manifest.php' => "<?php\n"];
         $package = ['VERSION' => "0.0.0\n", 'README.md' => "# Bonumark Stream\n", 'docs/INSTALL.md' => "# Install\n"];
+        $package['_bonumark_stream/RELEASE-MANIFEST.json'] = (string)json_encode(['files' => array_map(static fn(string $path): array => ['path' => $path, 'sha256' => hash('sha256', $package[$path])], array_keys($package))]);
         $passes = static fn(array $checks): bool => $checks !== [] && !in_array(false, $checks, true);
+        $repository = static fn(string $name, string $attributes): array => bms_sec_repository_only_boundary($tree($name, $package + $repositoryOnly + ['.gitattributes' => $attributes]));
 
-        bms_sec_check('#54', 'A repository tree with every export-ignore line passes', $passes(bms_sec_repository_only_boundary($tree('repository', $package + $repositoryOnly + ['.gitattributes' => $attributes]))));
-        bms_sec_check('#54', 'An extracted release package without the repository-only paths passes', $passes(bms_sec_repository_only_boundary($tree('package', $package))));
+        bms_sec_check('#54', 'A repository tree whose .gitattributes export-ignores itself and only paths the tree has passes', $passes($repository('repository', $attributes)));
+        bms_sec_check('#54', 'An extracted release package that holds only the files its manifest lists passes', $passes(bms_sec_repository_only_boundary($tree('package', $package))));
         bms_sec_check('#54', 'A repository tree that lost .gitattributes fails', !$passes(bms_sec_repository_only_boundary($tree('repository-without-attributes', $package + $repositoryOnly))));
-        bms_sec_check('#54', 'A repository tree missing one export-ignore line fails', !$passes(bms_sec_repository_only_boundary($tree('repository-missing-line', $package + $repositoryOnly + ['.gitattributes' => str_replace("/CLAUDE.md export-ignore\n", '', $attributes)]))));
+        bms_sec_check('#54', 'A .gitattributes that does not export-ignore itself fails', !$passes($repository('repository-not-itself', str_replace("/.gitattributes export-ignore\n", '', $attributes))));
+        bms_sec_check('#54', 'A misspelled .gitattributes line, naming a path the tree does not have, fails', !$passes($repository('repository-misspelled', str_replace('/CLAUDE.md ', '/CLAUDE.MD ', $attributes))));
+        bms_sec_check('#54', 'An export-ignore line the release tools do not read fails', !$passes($repository('repository-pattern', $attributes . "*.md export-ignore\n")));
+        bms_sec_check('#54', 'A release package without a manifest fails', !$passes(bms_sec_repository_only_boundary($tree('package-without-manifest', array_diff_key($package, ['_bonumark_stream/RELEASE-MANIFEST.json' => true])))));
         foreach ($repositoryOnly as $relative => $bytes) {
             bms_sec_check('#54', 'A release package that still contains ' . $relative . ' fails', !$passes(bms_sec_repository_only_boundary($tree('package-with-' . md5($relative), $package + [$relative => $bytes]))));
         }
