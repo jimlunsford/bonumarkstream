@@ -5,3 +5,4 @@
 /.github/ export-ignore
 /CLAUDE.md export-ignore
 /docs/development/ export-ignore
+/scripts/release/ export-ignore
