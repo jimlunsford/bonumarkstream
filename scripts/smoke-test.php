@@ -201,7 +201,6 @@ $runtimeDirectoryTokens = [
     'function bms_runtime_directory_status(): array',
     'function bms_ensure_runtime_directories(): array',
     "'_bonumark_stream/tmp'",
-    "'_bonumark_stream/content/versions'",
     "'_bonumark_stream/import-staging'",
     "'media'",
 ];

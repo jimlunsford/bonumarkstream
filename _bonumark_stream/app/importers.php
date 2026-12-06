@@ -993,15 +993,16 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
 
     $duplicateExists = bms_find_database_content_by_slug_status($slug, 'published', $contentType) || bms_find_database_content_by_slug_status($slug, 'draft', $contentType) || bms_find_database_content_by_slug_status($slug, 'scheduled', $contentType);
     if (!$duplicateExists) {
+        // A file waiting in a Markdown Folders folder holds the slug too:
+        // its import replaces a post with the same slug and status.
         if ($contentType === 'page') {
             $publishedPath = bms_content_path('pages/published/' . $slug . '.md');
             $draftPath = bms_content_path('pages/drafts/' . $slug . '.md');
         } else {
             $publishedPath = bms_content_path('published/' . $slug . '.md');
             $draftPath = bms_content_path('drafts/' . $slug . '.md');
-            $scheduledPath = bms_content_path('scheduled/' . $slug . '.md');
         }
-        $duplicateExists = is_file($publishedPath) || is_file($draftPath) || (!empty($scheduledPath) && is_file($scheduledPath));
+        $duplicateExists = is_file($publishedPath) || is_file($draftPath);
     }
     if ($duplicateExists) {
         if ($duplicatePolicy === 'skip') {

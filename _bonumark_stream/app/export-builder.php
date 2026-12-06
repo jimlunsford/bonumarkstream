@@ -519,6 +519,8 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'markdown_files':
             return bms_export_markdown_files_phase($cursor, $zip, $directory);
         case 'versions':
+            // Files an earlier version left in content/versions/, kept as
+            // owner data. Nothing writes there now.
             return bms_export_directory_phase($cursor, $zip, $directory, 'versions', bms_content_path('versions'), 'content/versions', false, $timeUp);
         case 'static_posts':
         case 'static_archive':

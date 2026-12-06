@@ -559,6 +559,13 @@ function bms_content_path(string $path = ''): string
  * Installer provisioning and System Check diagnostics intentionally share
  * this definition so hosting requirements cannot silently drift apart.
  *
+ * Earlier versions also created _bonumark_stream/content/versions/, which
+ * no published release since v0.3.2 writes to, and tmp/static-site-exports/,
+ * which exports no longer use. Neither is created now. A Markdown or Full
+ * export still carries any files left in content/versions/, and the cleanup
+ * of stale temporary files still clears old exports from
+ * tmp/static-site-exports/.
+ *
  * @return array<string,array{label:string,relative_path:string,path:string,purpose:string}>
  */
 function bms_runtime_directory_definitions(): array
@@ -582,12 +589,6 @@ function bms_runtime_directory_definitions(): array
             'path' => bms_root_path('tmp/exports'),
             'purpose' => 'Temporary package export files.',
         ],
-        'static_site_exports' => [
-            'label' => 'Static site export temp writable',
-            'relative_path' => '_bonumark_stream/tmp/static-site-exports',
-            'path' => bms_root_path('tmp/static-site-exports'),
-            'purpose' => 'Optional static-site export staging.',
-        ],
         'upgrade_temp' => [
             'label' => 'Upgrade temp writable',
             'relative_path' => '_bonumark_stream/tmp/upgrades',
@@ -599,12 +600,6 @@ function bms_runtime_directory_definitions(): array
             'relative_path' => '_bonumark_stream/backups/upgrades',
             'path' => bms_root_path('backups/upgrades'),
             'purpose' => 'Pre-upgrade software backups.',
-        ],
-        'content_versions' => [
-            'label' => 'Content versions writable',
-            'relative_path' => '_bonumark_stream/content/versions',
-            'path' => bms_content_path('versions'),
-            'purpose' => 'Private content version files used by portability and editing workflows.',
         ],
         'import_staging' => [
             'label' => 'Import staging writable',
@@ -1715,6 +1710,8 @@ function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): str
     $slug = $baseSlug;
     $counter = 2;
     while (true) {
+        // A file waiting in a Markdown Folders folder holds its slug too:
+        // its import replaces a post with the same slug and status.
         $published = bms_content_path('published/' . $slug . '.md');
         $draft = bms_content_path('drafts/' . $slug . '.md');
         $databaseConflict = function_exists('bms_database_slug_exists') && bms_database_slug_exists($slug, $currentSlug, 'stream');
@@ -1760,6 +1757,7 @@ function bms_page_unique_slug(string $baseSlug, string $currentSlug = ''): strin
     $slug = $baseSlug;
     $counter = 2;
     while (true) {
+        // Files waiting in the Markdown Folders folders hold their slugs too.
         $published = bms_content_path('pages/published/' . $slug . '.md');
         $draft = bms_content_path('pages/drafts/' . $slug . '.md');
         $streamPublished = bms_content_path('published/' . $slug . '.md');
