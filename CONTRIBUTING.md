@@ -51,9 +51,48 @@ git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean"
 
 Stage new files with `git add` first so they are copied.
 
-Without `--source-tree`, the test also checks every file against `_bonumark_stream/RELEASE-MANIFEST.json`. The manifest is regenerated only when a release package is built, so in a development checkout that check fails by design.
+Without `--source-tree`, the test also checks every file against `_bonumark_stream/RELEASE-MANIFEST.json`. The manifest is written only for a build, by `scripts/release/bump.php` and `scripts/release/manifest.php` (see [Building a release](#building-a-release)), so in a development checkout that check fails by design. `php scripts/release/manifest.php --check` says whether the manifest still matches the tracked files.
 
 In an extracted release package, run `php scripts/smoke-test.php` from the package root. Release packages must pass that strict check.
+
+## Building a release
+
+A build is the release ZIP of one exact commit. This is the one checklist for making one. The scripts in `scripts/release/` do the mechanical steps; the steps marked **Manual** are the write-ups, the owner's approvals, and the delivery.
+
+`BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and where it went. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
+
+Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, from `main`:
+
+1. **Manual:** the owner's go to prepare the build.
+2. `php scripts/release/bump.php --dry-run <version>` prints every version marker it would change and writes nothing. It refuses a version that is not greater than the last one in `BUILDS.json`.
+3. `php scripts/release/bump.php <version>` moves every marker together and writes `_bonumark_stream/RELEASE-MANIFEST.json`. It lists the write-ups still to do.
+4. **Manual:** the write-ups, each marked as an unreleased development build until the owner approves a public release:
+   - the entry in the root `CHANGELOG.md`;
+   - the entry in `_bonumark_stream/CHANGELOG.md`;
+   - `docs/releases/v<version>.md`, staged with `git add`;
+   - the "Current development build" paragraph of `README.md`, and `release_name` and `description` in `_bonumark_stream/PACKAGE.json`;
+   - the text under the new heading in `docs/UPGRADING.md`, with the "Changes after" section moved into it.
+5. `php scripts/release/manifest.php` writes the manifest again, since the write-ups changed packaged files. Then `php scripts/release/manifest.php --check` passes.
+6. Commit: this is the build commit. Push the branch and open a draft pull request. In CI, `scripts/release/strict-path.php` decides that the strict release steps run, since `VERSION` changed, and `scripts/release/ledger.php --check --strict` passes, since no delivered build has the version.
+7. Run the full `scripts/` suite locally, with the commands in `.github/workflows/compatibility.yml`, and the browser tests one at a time.
+
+Build and check the ZIP, in a folder outside the repository. No ZIP is ever committed:
+
+8. `scripts/release/build.sh <build commit> <folder>` builds the ZIP from the commit with `git archive`, twice, fails if the two differ, and prints its SHA-256 and size.
+9. `scripts/release/build.sh <commit> <folder>`, with the build commit of the ledger's last entry, rebuilds the last delivered build. Its SHA-256 must be the ledger's.
+10. `php scripts/release/upgrade-from.php <last build ZIP> <new ZIP>` installs the last build in a disposable site, upgrades it to the new ZIP with the last build's own upgrader, checks that no migration is pending, and crawls every entry point. It needs the `BMS_DB_*` settings the database tests use, and a previous build of v0.8.7 or later, whose installer its site fixture drives.
+11. In the new ZIP, extracted, `php scripts/smoke-test.php` passes from the package root, and so does `php scripts/release/manifest.php --check <package root>`.
+
+Deliver and record it:
+
+12. **Manual:** the report: what passed, what failed, and what was not verified, with the build commit, the ZIP's SHA-256, and its size.
+13. **Manual:** the owner's go to deliver, for each place.
+14. **Manual:** the delivery. The owner installs the ZIP on dev.bonumark.org through Admin → Upgrade. Before jimlunsford.net is upgraded, `jimlunsford/microblog-stream-theme` is checked against the build.
+15. `php scripts/release/ledger.php --add <build commit> --zip <delivered ZIP> --to <place>` checks that the commit rebuilds the delivered bytes and adds the entry. Commit `BUILDS.json` to the packaging branch. When the same ZIP goes somewhere else later, `php scripts/release/ledger.php --add-place <version> <place>` adds the place.
+16. **Manual:** the owner's go to merge the pull request, then a check that CI passes on `main`. Merge it before any other change to packaged files reaches `main`: the merge brings the new `VERSION` to `main`, so the strict steps run there, and the ledger check fails if `main` would package other files than the delivered build.
+17. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP, recorded with `--add-place`.
+
+The ledger check runs in every CI database job. It fails when an entry changes or disappears, when a new entry does not rebuild exactly from its build commit, when `VERSION` changes to a version the ledger holds or to one not greater than its last, and, when the strict steps run, when `VERSION` names a delivered build that the commit would package differently.
 
 ## Pull request notes
 

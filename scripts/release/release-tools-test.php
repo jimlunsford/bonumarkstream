@@ -323,6 +323,25 @@ rtt_check($code === 1 && str_contains($output, 'is already in the ledger') && rt
 [$code, $output] = rtt_tool('ledger.php', ['--add', $mainCommit, '--tree', $repository, '--zip', $builtZip]);
 rtt_check($code === 1 && str_contains($output, 'is not the ZIP build.sh makes') && rtt_changed($repository) === [], 'ledger.php --add refuses a delivered ZIP that is not the build of the commit', $output);
 
+// Step 4: the merge into main, which brings the new VERSION to main, so CI
+// takes the strict path there. A pull request is checked as the commit that
+// would merge it into main's head, and a push to main against main's previous
+// head.
+$git(['checkout', '-q', '--detach', $mainCommit]);
+$git(['merge', '-q', '--no-ff', '-m', 'Merge the packaging branch', $ledgerCommit]);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $mainCommit, '--strict']);
+rtt_check($code === 0 && str_contains($output, 'holds the same files as bonumark-stream-v' . $next . '.zip'),
+    'Release order, step 4: merged into a main that has not moved since the branch, the strict ledger check passes: main packages the delivered build', $output);
+$git(['checkout', '-q', '--detach', $mainCommit]);
+file_put_contents($repository . '/docs/THEMING.md', "A change merged into main after the branch.\n", FILE_APPEND);
+$git(['commit', '-q', '-am', 'Another change to a packaged file on main']);
+$movedMain = $git(['rev-parse', 'HEAD']);
+$git(['merge', '-q', '--no-ff', '-m', 'Merge the packaging branch', $ledgerCommit]);
+[$code, $output] = rtt_ledger_check($repository, ['--base', $movedMain, '--strict']);
+rtt_check($code === 1 && str_contains($output, 'differs from it in 1 files, such as docs/THEMING.md'),
+    'Step 4: merged after another change to a packaged file reached main, the strict ledger check fails: main would package other files than the delivered build', 'exit ' . $code . ': ' . $output);
+$git(['checkout', '-q', 'main']);
+
 // What the check refuses. Each case starts from the ledger commit.
 $refusedCheck = static function (array $arguments, string $label, string $expect) use ($repository): void {
     [$code, $output] = rtt_ledger_check($repository, $arguments);
