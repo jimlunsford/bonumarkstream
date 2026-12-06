@@ -36,6 +36,13 @@
  * for another function the same file defines, is guarded: it runs only when
  * that file has loaded. psa_guard_regions() lists the shapes of check it
  * understands.
+ *
+ * What is certainly loaded at a point (PsaApplication::certainContext()) is
+ * the same, counting only the require lines and loader calls that always run
+ * before that point: each stands on its own at the top level of a block that
+ * holds the point, not in a branch the point is outside, and not in a switch.
+ * For a function, a file's require lines count when they stand at the top
+ * level of the file with no return above them.
  */
 declare(strict_types=1);
 
@@ -483,6 +490,111 @@ function psa_guard_regions(array $tokens, array $guard): array
     return ['regions' => $regions, 'shape' => $shape];
 }
 
+/**
+ * Whether the statement that starts at token $position, in scope $scope of
+ * $file, always runs before token $target: it stands on its own at the top
+ * level of a block that holds $target (the scope's own body, or a block in
+ * it), not in a switch, whose cases can jump past it. With $target null, it
+ * stands at the top level of the scope's body. With $noReturnBefore, no
+ * return statement of the scope's own code comes before it either.
+ */
+function psa_runs_before(array $file, int $position, int $scope, ?int $target, bool $noReturnBefore = false): bool
+{
+    $tokens = $file['tokens'];
+    $previous = psa_significant($tokens, $position, -1);
+    if ($previous !== null && $tokens[$previous]->text === ':') {
+        // only the colon that opens a block of the alternative syntax
+        $before = psa_significant($tokens, $previous, -1);
+        $keyword = $before !== null && $tokens[$before]->text === ')' ? psa_significant($tokens, (int)psa_opening($tokens, $before), -1) : $before;
+        if ($keyword === null || !in_array($tokens[$keyword]->id, [T_IF, T_ELSEIF, T_ELSE, T_FOREACH, T_FOR, T_WHILE, T_DECLARE], true)) {
+            return false;
+        }
+    } elseif ($previous !== null && !in_array($tokens[$previous]->text, [';', '{', '}'], true)
+        && !in_array($tokens[$previous]->id, [T_OPEN_TAG, T_CLOSE_TAG, T_INLINE_HTML], true)) {
+        return false; // inside an expression, or the body of a control structure written without braces
+    }
+    $nested = [];
+    foreach ($file['scopes'] as $id => $nestedScope) {
+        if ($id !== 0 && $nestedScope['parent'] === $scope && $nestedScope['open'] !== null && $nestedScope['close'] !== null) {
+            $nested[$nestedScope['open']] = $nestedScope['close'];
+        }
+    }
+    $open = $file['scopes'][$scope]['open'];
+    $end = $target ?? $position;
+    $blocks = [];    // the blocks open at each point: [kind, where it opened]
+    $atPosition = null;
+    for ($i = $open === null ? 0 : $open + 1; $i <= $end && $i < count($tokens); $i++) {
+        if ($i === $position) {
+            $atPosition = $blocks;
+            if ($target === null) {
+                break;
+            }
+        }
+        if ($i === $target) {
+            break;
+        }
+        if (isset($nested[$i])) {
+            $i = $nested[$i];
+            continue;
+        }
+        $token = $tokens[$i];
+        if ($token->text === '{' || $token->id === T_CURLY_OPEN || $token->id === T_DOLLAR_OPEN_CURLY_BRACES) {
+            $before = psa_significant($tokens, $i, -1);
+            $isSwitch = false;
+            if ($before !== null && $tokens[$before]->text === ')') {
+                $keyword = psa_significant($tokens, (int)psa_opening($tokens, $before), -1);
+                $isSwitch = $keyword !== null && $tokens[$keyword]->id === T_SWITCH;
+            }
+            $blocks[] = [$isSwitch ? 'switch' : 'block', $i];
+        } elseif ($token->text === '}') {
+            array_pop($blocks);
+        } elseif (in_array($token->id, [T_IF, T_ELSEIF, T_FOREACH, T_FOR, T_WHILE, T_SWITCH, T_DECLARE, T_ELSE], true)) {
+            // the alternative syntax: if (...): ... else: ... endif;
+            $after = $token->id === T_ELSE ? $i : psa_matching($tokens, (int)psa_significant($tokens, $i));
+            $colon = $after !== null ? psa_significant($tokens, $after) : null;
+            if ($colon !== null && $tokens[$colon]->text === ':') {
+                if ($token->id === T_ELSE || $token->id === T_ELSEIF) {
+                    array_pop($blocks);
+                }
+                $blocks[] = [$token->id === T_SWITCH ? 'switch' : 'block', $i];
+            }
+        } elseif (in_array($token->id, [T_ENDIF, T_ENDFOREACH, T_ENDFOR, T_ENDWHILE, T_ENDSWITCH, T_ENDDECLARE], true)) {
+            array_pop($blocks);
+        } elseif ($noReturnBefore && $token->id === T_RETURN && $atPosition === null) {
+            return false;
+        }
+    }
+    if ($atPosition === null) {
+        return false;
+    }
+    if ($target === null) {
+        return $atPosition === [];
+    }
+    foreach ($atPosition as [$kind]) {
+        if ($kind === 'switch') {
+            return false;
+        }
+    }
+    return array_slice($blocks, 0, count($atPosition)) === $atPosition;
+}
+
+/** The index of the bracket that opens the one that closes at $close. */
+function psa_opening(array $tokens, int $close): ?int
+{
+    $depth = 0;
+    for ($i = $close; $i >= 0; $i--) {
+        if (psa_closes($tokens[$i])) {
+            $depth++;
+        } elseif (psa_opens($tokens[$i])) {
+            $depth--;
+            if ($depth === 0) {
+                return $i;
+            }
+        }
+    }
+    return null;
+}
+
 /** True when the statement or block from $start to $end always leaves: its last statement returns, throws, exits, continues or breaks. */
 function psa_body_leaves(array $tokens, int $start, int $end): bool
 {
@@ -533,6 +645,9 @@ final class PsaApplication
     /** @var array<string, list<string>> each loader function (lower case) to the files it requires */
     private array $loaders = [];
     private array $contextCache = [];
+    /** @var array<string, array<string, true>> each file to the files it certainly loads, itself included */
+    private array $certainClosures = [];
+    private array $certainContextCache = [];
 
     public function __construct(public string $root)
     {
@@ -693,6 +808,84 @@ final class PsaApplication
             $loaded += $inherited ?? [];
         }
         return $this->contextCache[$key] = $loaded;
+    }
+
+    /**
+     * The files a file certainly loads, itself included: those its require
+     * lines at the top level of the file, with no return above them, load,
+     * and theirs, transitively. What the file's own functions can rely on.
+     *
+     * @return array<string, true>
+     */
+    public function certainClosure(string $path): array
+    {
+        if (isset($this->certainClosures[$path])) {
+            return $this->certainClosures[$path];
+        }
+        $seen = [];
+        $queue = [$path];
+        while ($queue !== []) {
+            $next = array_pop($queue);
+            if (isset($seen[$next]) || !isset($this->files[$next])) {
+                continue;
+            }
+            $seen[$next] = true;
+            foreach ($this->files[$next]['requires'] as $require) {
+                if ($require['scope'] === 0 && $require['target'] !== null && !isset($seen[$require['target']])
+                    && psa_runs_before($this->files[$next], $require['pos'], 0, null, true)) {
+                    $queue[] = $require['target'];
+                }
+            }
+        }
+        return $this->certainClosures[$path] = $seen;
+    }
+
+    /**
+     * The files certainly loaded at token $position of $path, in scope
+     * $scope: those context() finds, counting only the require lines and
+     * loader calls that always run before that point.
+     *
+     * @return array<string, true>
+     */
+    public function certainContext(string $path, int $position, int $scope, int $depth = 0): array
+    {
+        $key = $path . '#' . $scope . '#' . $position;
+        if (isset($this->certainContextCache[$key])) {
+            return $this->certainContextCache[$key];
+        }
+        $file = $this->files[$path];
+        $kind = $file['scopes'][$scope]['kind'];
+        if ($kind === 'file') {
+            $loaded = [$path => true];
+        } elseif ($kind === 'closure') {
+            $parent = $file['scopes'][$scope]['parent'];
+            $loaded = $this->certainClosure($path) + $this->certainContext($path, $file['scopes'][$scope]['declared'], $parent, $depth + 1);
+        } else {
+            $loaded = $this->certainClosure($path);
+        }
+        foreach ($file['requires'] as $require) {
+            if ($require['scope'] === $scope && $require['pos'] < $position && $require['target'] !== null
+                && psa_runs_before($file, $require['pos'], $scope, $position)) {
+                $loaded += $this->certainClosure($require['target']);
+            }
+        }
+        foreach ($file['calls'] as $call) {
+            if ($call['scope'] === $scope && $call['pos'] < $position && isset($this->loaders[$call['name']])
+                && psa_runs_before($file, $call['pos'], $scope, $position)) {
+                foreach ($this->loaders[$call['name']] as $target) {
+                    $loaded += $this->certainClosure($target);
+                }
+            }
+        }
+        if (isset($this->includedAt[$path]) && $depth < 8) {
+            $inherited = null;
+            foreach ($this->includedAt[$path] as [$includer, $sitePosition, $siteScope]) {
+                $site = $this->certainContext($includer, $sitePosition, $siteScope, $depth + 1);
+                $inherited = $inherited === null ? $site : array_intersect_key($inherited, $site);
+            }
+            $loaded += $inherited ?? [];
+        }
+        return $this->certainContextCache[$key] = $loaded;
     }
 
     /** Whether $name (lower case) is defined, at a point with context $loaded, by a file loaded there. */

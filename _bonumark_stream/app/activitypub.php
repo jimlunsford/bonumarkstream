@@ -213,7 +213,7 @@ function bms_activitypub_system_check_items(): array
     $keyHealth = bms_activitypub_signing_key_health();
     $operationalState = bms_activitypub_operational_state();
     $deliverySuspended = bms_activitypub_delivery_suspended();
-    $queueIssues = function_exists('bms_activitypub_queue_issues') ? bms_activitypub_queue_issues(500) : [];
+    $queueIssues = bms_activitypub_queue_issues(500);
 
     return [
         ['label' => 'ActivityPub canonical URL', 'status' => !empty($url['ok']) ? 'pass' : 'fail', 'message' => (string)$url['message']],

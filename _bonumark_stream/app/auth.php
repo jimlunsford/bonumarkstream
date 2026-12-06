@@ -225,7 +225,7 @@ function bms_remember_cookie_name(): string
 
 function bms_remember_cookie_path(): string
 {
-    $base = function_exists('bms_base_path') ? bms_base_path() : '';
+    $base = bms_base_path();
     return $base !== '' ? rtrim($base, '/') . '/' : '/';
 }
 
@@ -990,7 +990,7 @@ function bms_filter_content_items_for_current_user(array $items): array
 
 function bms_require_trash_item_access(int $id): array
 {
-    $item = function_exists('bms_get_trash_item') ? bms_get_trash_item($id) : null;
+    $item = bms_get_trash_item($id);
     if (!$item) {
         bms_abort_request('Trash item not found.', 404);
     }
@@ -1001,13 +1001,13 @@ function bms_require_trash_item_access(int $id): array
 
 function bms_require_revision_access(array $revision): void
 {
-    $authorId = function_exists('bms_revision_original_author_id') ? bms_revision_original_author_id($revision) : (int)($revision['author_id'] ?? 0);
+    $authorId = bms_revision_original_author_id($revision);
     bms_require_capability('restore_revisions', ['author_id' => (int)$authorId]);
 }
 
 function bms_require_content_file_access(string $section, string $filename, string $capability = 'edit_content', array $page = []): void
 {
-    $subject = function_exists('bms_content_subject_for_file') ? bms_content_subject_for_file($section, $filename, $page) : $page;
+    $subject = bms_content_subject_for_file($section, $filename, $page);
     bms_require_capability($capability, $subject);
 }
 
@@ -1564,7 +1564,7 @@ function bms_update_current_user_account(string $username, string $email = '', s
             throw new RuntimeException(bms_email_in_use_message());
         }
         if ($email !== '') {
-            if (!function_exists('bms_account_email_change_ready') || !bms_account_email_change_ready()) {
+            if (!bms_account_email_change_ready()) {
                 throw new RuntimeException(bms_current_user_can('manage_users')
                     ? 'This site cannot send email yet, so a new address cannot be confirmed. Configure Mail in Settings, or change the address in Admin under Accounts.'
                     : 'This site cannot send email yet, so a new address cannot be confirmed. Ask the site admin to change your address.');

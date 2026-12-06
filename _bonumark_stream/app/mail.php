@@ -121,7 +121,7 @@ function bms_mail_decrypt_secret(string $stored): string
 /** The SMTP password exactly as stored in settings, or '' when none is saved there. */
 function bms_mail_stored_smtp_password(): string
 {
-    if (!function_exists('bms_setting') || !bms_is_installed() || !bms_has_database_config()) {
+    if (!bms_is_installed() || !bms_has_database_config()) {
         return '';
     }
     try {

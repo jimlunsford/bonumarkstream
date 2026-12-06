@@ -29,15 +29,15 @@ function bms_editor_autosave_saved_at(?string $path = null): string
 
 function bms_editor_media_payload(array $media): array
 {
-    $url = function_exists('bms_media_public_url_for_item') ? bms_media_public_url_for_item($media) : '';
+    $url = bms_media_public_url_for_item($media);
     $alt = trim((string)($media['alt_text'] ?? ''));
     $label = trim((string)($media['original_filename'] ?? $media['filename'] ?? 'Media'));
     if ($alt === '') {
         $alt = $label;
     }
-    $mime = function_exists('bms_media_mime_type') ? bms_media_mime_type($media) : strtolower((string)($media['mime_type'] ?? ''));
-    $kind = function_exists('bms_media_kind_label') ? bms_media_kind_label($media) : 'Media';
-    $markdown = function_exists('bms_media_markdown') ? bms_media_markdown($media) : '[' . $label . '](' . $url . ')';
+    $mime = bms_media_mime_type($media);
+    $kind = bms_media_kind_label($media);
+    $markdown = bms_media_markdown($media);
 
     return [
         'id' => (int)($media['id'] ?? 0),
@@ -50,7 +50,7 @@ function bms_editor_media_payload(array $media): array
         'mime' => $mime,
         'kind' => $kind,
         'markdown' => $markdown,
-        'size' => function_exists('bms_media_human_size') ? bms_media_human_size((int)($media['file_size'] ?? 0)) : '',
+        'size' => bms_media_human_size((int)($media['file_size'] ?? 0)),
         'width' => (int)($media['width'] ?? 0),
         'height' => (int)($media['height'] ?? 0),
         'search' => strtolower(trim($label . ' ' . $alt . ' ' . (string)($media['caption'] ?? '') . ' ' . (string)($media['filename'] ?? '') . ' ' . $kind . ' ' . $mime)),
@@ -91,9 +91,9 @@ function bms_editor_media_item_button(array $media): void
 
 function bms_editor_media_picker_markup(): void
 {
-    $items = function_exists('bms_media_list') ? bms_media_list(120) : [];
-    $accept = function_exists('bms_allowed_media_accept_attribute') ? bms_allowed_media_accept_attribute() : 'image/*,audio/*,video/*,.pdf,.doc,.docx,.txt';
-    $allowed = function_exists('bms_allowed_media_extensions_label') ? bms_allowed_media_extensions_label() : 'JPG, PNG, GIF, WebP, MP3, M4A, WAV, OGG, MP4, WebM, MOV, PDF, DOC, DOCX, and TXT';
+    $items = bms_media_list(120);
+    $accept = bms_allowed_media_accept_attribute();
+    $allowed = bms_allowed_media_extensions_label();
     $endpoint = bms_admin_url('media-picker.php');
     ?>
     <div class="media-picker" data-media-picker data-media-endpoint="<?= htmlspecialchars($endpoint, ENT_QUOTES, 'UTF-8') ?>" data-media-csrf="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>" hidden aria-hidden="true">
@@ -121,7 +121,7 @@ function bms_editor_media_picker_markup(): void
               <div class="media-upload-dropzone" data-media-dropzone>
                 <input id="media_quick_file" type="file" name="media_file" accept="<?= htmlspecialchars($accept, ENT_QUOTES, 'UTF-8') ?>">
                 <strong>Drop a file here or choose one from your computer.</strong>
-                <span>Supported formats: <?= htmlspecialchars($allowed, ENT_QUOTES, 'UTF-8') ?>. Maximum size: <?= function_exists('bms_current_media_upload_limit_mb') ? (int)bms_current_media_upload_limit_mb() : 8 ?> MB.</span>
+                <span>Supported formats: <?= htmlspecialchars($allowed, ENT_QUOTES, 'UTF-8') ?>. Maximum size: <?= (int)bms_current_media_upload_limit_mb() ?> MB.</span>
               </div>
 
               <div class="media-upload-meta-grid">
@@ -292,7 +292,7 @@ function bms_stream_revision_fields(array $page): void
 {
     $slug = (string)($page['slug'] ?? '');
     $count = 0;
-    if ($slug !== '' && function_exists('bms_revision_count_for_slug')) {
+    if ($slug !== '') {
         try {
             $count = bms_revision_count_for_slug($slug);
         } catch (Throwable $e) {
@@ -314,14 +314,14 @@ function bms_stream_editor_gallery_items(array $page): array
 {
     $featured = (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? '');
     $raw = $page['media_gallery'] ?? $page['front_matter']['media_gallery'] ?? [];
-    $paths = function_exists('bms_normalize_media_gallery') ? bms_normalize_media_gallery($raw, $featured) : array_values(array_filter([$featured]));
+    $paths = bms_normalize_media_gallery($raw, $featured);
     $items = [];
     foreach ($paths as $path) {
         $path = trim((string)$path);
         if ($path === '') {
             continue;
         }
-        $media = function_exists('bms_media_find_by_public_path') ? bms_media_find_by_public_path($path) : null;
+        $media = bms_media_find_by_public_path($path);
         $mime = is_array($media) ? strtolower((string)($media['mime_type'] ?? '')) : '';
         if ($mime === '') {
             $extension = strtolower((string)pathinfo((string)(parse_url($path, PHP_URL_PATH) ?: $path), PATHINFO_EXTENSION));
@@ -330,7 +330,7 @@ function bms_stream_editor_gallery_items(array $page): array
         if (!str_starts_with($mime, 'image/')) {
             continue;
         }
-        $url = is_array($media) && function_exists('bms_media_public_url_for_item')
+        $url = is_array($media)
             ? bms_media_public_url_for_item($media)
             : (str_starts_with($path, 'http://') || str_starts_with($path, 'https://') ? $path : bms_url_path(ltrim($path, '/')));
         $items[] = [
@@ -456,14 +456,14 @@ function bms_editor_screen_controls(string $contentType = 'stream'): void
 function bms_stream_schedule_fields(array $page = [], array $options = []): void
 {
     $scheduledAt = (string)($page['scheduled_at'] ?? ($page['front_matter']['scheduled_at'] ?? ''));
-    $inputValue = function_exists('bms_utc_to_scheduled_input') ? bms_utc_to_scheduled_input($scheduledAt) : '';
-    $timezone = function_exists('bms_site_timezone_name') ? bms_site_timezone_name() : (date_default_timezone_get() ?: 'UTC');
+    $inputValue = bms_utc_to_scheduled_input($scheduledAt);
+    $timezone = bms_site_timezone_name();
     $isScheduled = !empty($options['is_scheduled']);
     $open = !empty($options['open']);
     $summaryLabel = (string)($options['summary_label'] ?? ($isScheduled ? 'Reschedule' : 'Schedule for later'));
     $submitLabel = (string)($options['submit_label'] ?? ($isScheduled ? 'Reschedule' : 'Schedule'));
     $scheduledLabel = '';
-    if ($isScheduled && $scheduledAt !== '' && function_exists('bms_format_scheduled_datetime')) {
+    if ($isScheduled && $scheduledAt !== '') {
         $scheduledLabel = bms_format_scheduled_datetime($scheduledAt);
     }
     $classes = 'schedule-fields schedule-fields-polished' . ($isScheduled ? ' is-scheduled' : '');
@@ -500,16 +500,14 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
     $page = is_array($context['page'] ?? null) ? $context['page'] : [];
     $isNew = $mode === 'new';
     $newDefaultStatus = (string)($context['default_status'] ?? ($isPublished ? 'published' : 'draft'));
-    $canPublishThis = function_exists('bms_current_user_can')
-        ? bms_current_user_can($isPageContent ? 'manage_pages' : 'publish_content')
-        : false;
-    if (!$isPageContent && !$isNew && $file !== '' && function_exists('bms_content_subject_for_file') && function_exists('bms_current_user_can')) {
+    $canPublishThis = bms_current_user_can($isPageContent ? 'manage_pages' : 'publish_content');
+    if (!$isPageContent && !$isNew && $file !== '') {
         $canPublishThis = bms_current_user_can('publish_content', bms_content_subject_for_file($section, $file, $page));
     }
     $previewType = $isPageContent ? ($isPublished ? 'page-published' : 'page-draft') : ($isPublished ? 'published' : ($isScheduled ? 'scheduled' : 'draft'));
     $showScheduleControls = !$isPageContent && $canPublishThis && !$isPublished;
     // Followers never received this Stream Post, so changes to it send them nothing.
-    $federationWithheld = !$isPageContent && !$isNew && $page !== [] && function_exists('bms_activitypub_post_federation_status')
+    $federationWithheld = !$isPageContent && !$isNew && $page !== []
         && bms_activitypub_post_federation_status($page) === 'withheld';
     ?>
     <section class="side-card publish-card editor-publish-card" data-editor-card="publish" aria-label="Publish settings">
@@ -549,7 +547,7 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
             <a class="button-link secondary compact-button" href="<?= htmlspecialchars(bms_admin_url('preview.php?type=' . urlencode($previewType) . '&file=' . urlencode($file) . '&frame=1'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">Preview</a>
           <?php endif; ?>
           <?php if ($isPublished && $page): ?>
-            <a class="button-link secondary compact-button" href="<?= htmlspecialchars($isPageContent && function_exists('bms_page_url_for_page') ? bms_page_url_for_page($page) : bms_stream_url_for_post($page), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener"><?= $isPageContent ? 'View Page' : 'View Live' ?></a>
+            <a class="button-link secondary compact-button" href="<?= htmlspecialchars($isPageContent ? bms_page_url_for_page($page) : bms_stream_url_for_post($page), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener"><?= $isPageContent ? 'View Page' : 'View Live' ?></a>
           <?php endif; ?>
         </div>
 
@@ -582,7 +580,7 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
         <details class="publish-more-actions">
           <summary>More actions</summary>
           <div class="publish-more-actions-body">
-            <?php if ($isPublished && !$isPageContent && $file !== '' && $canPublishThis && function_exists('bms_is_pinned_stream_post')): ?>
+            <?php if ($isPublished && !$isPageContent && $file !== '' && $canPublishThis): ?>
               <button type="submit" class="secondary-button full-width-button" form="pin-post-action-form"><?= bms_is_pinned_stream_post($page) ? 'Unpin from Stream' : 'Pin to Stream' ?></button>
             <?php endif; ?>
             <?php if ($isPublished && $federationWithheld && $file !== '' && $canPublishThis): ?>
@@ -609,17 +607,15 @@ function bms_editor_mobile_action_bar(string $section, string $buttonLabel, arra
     $isNew = (string)($context['mode'] ?? 'edit') === 'new';
     $file = (string)($context['file'] ?? '');
     $page = is_array($context['page'] ?? null) ? $context['page'] : [];
-    $canPublishThis = function_exists('bms_current_user_can')
-        ? bms_current_user_can($isPageContent ? 'manage_pages' : 'publish_content')
-        : false;
-    if (!$isPageContent && !$isNew && $file !== '' && function_exists('bms_content_subject_for_file') && function_exists('bms_current_user_can')) {
+    $canPublishThis = bms_current_user_can($isPageContent ? 'manage_pages' : 'publish_content');
+    if (!$isPageContent && !$isNew && $file !== '') {
         $canPublishThis = bms_current_user_can('publish_content', bms_content_subject_for_file($section, $file, $page));
     }
     $publishLabel = $isPageContent ? 'Publish Page' : 'Post Now';
     $viewLabel = $isPageContent ? 'View Page' : 'View';
     $viewUrl = '';
     if ($isPublished && $page) {
-        $viewUrl = $isPageContent && function_exists('bms_page_url_for_page')
+        $viewUrl = $isPageContent
             ? bms_page_url_for_page($page)
             : bms_stream_url_for_post($page);
     }
@@ -638,7 +634,7 @@ function bms_editor_mobile_action_bar(string $section, string $buttonLabel, arra
 
 function bms_dual_editor(string $bodyMarkdown): void
 {
-    $defaultMode = function_exists('bms_default_editor_mode') ? bms_default_editor_mode() : 'visual';
+    $defaultMode = bms_default_editor_mode();
     $initialHtml = function_exists('bms_markdown_to_html')
         ? bms_markdown_to_html($bodyMarkdown, false)
         : '<p>' . htmlspecialchars($bodyMarkdown, ENT_QUOTES, 'UTF-8') . '</p>';
@@ -860,9 +856,6 @@ function bms_page_settings_fields(array $page): void
 
 function bms_stream_location_fields(array $page = []): void
 {
-    if (!function_exists('bms_place_picker_markup')) {
-        return;
-    }
     echo '<section class="side-card editor-secondary-card editor-location-card" data-editor-card="location" data-editor-default-collapsed="1" aria-label="Location">';
     echo '<h3>Location</h3>';
     echo bms_place_picker_markup($page, 'editor');

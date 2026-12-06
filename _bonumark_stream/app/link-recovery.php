@@ -632,7 +632,7 @@ function bms_link_recovery_restore(int $postId, array $ordinals, string $content
 
     $section = (string)$page['section'];
     $filename = (string)$page['filename'];
-    $authorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file($section, $filename) : null;
+    $authorId = bms_content_author_id_for_file($section, $filename);
     if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $authorId = (int)$page['author_id'];
     }

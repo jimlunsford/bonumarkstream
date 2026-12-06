@@ -10,7 +10,7 @@ function bms_autosave_require_existing_file_access(string $section, string $file
     if ($filename === '') {
         return;
     }
-    $page = function_exists('bms_find_database_content_by_markdown_path') ? bms_find_database_content_by_markdown_path($section, $filename) : null;
+    $page = bms_find_database_content_by_markdown_path($section, $filename);
     $path = bms_content_path($section . '/' . $filename);
     if (!$page) {
         return;
@@ -21,7 +21,7 @@ function bms_autosave_require_existing_file_access(string $section, string $file
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $key = (string)($_GET['key'] ?? '');
-        $autosave = function_exists('bms_get_autosave') ? bms_get_autosave($key) : null;
+        $autosave = bms_get_autosave($key);
         if (!$autosave) {
             echo json_encode(['ok' => true, 'autosave' => null]);
             exit;
@@ -48,9 +48,7 @@ try {
     $action = (string)($_POST['action'] ?? 'save');
     $key = (string)($_POST['key'] ?? '');
     if ($action === 'delete') {
-        if (function_exists('bms_delete_autosave')) {
-            bms_delete_autosave($key);
-        }
+        bms_delete_autosave($key);
         echo json_encode(['ok' => true]);
         exit;
     }
@@ -71,9 +69,7 @@ try {
         'tags' => '',
     ];
     bms_autosave_require_existing_file_access((string)$fields['section'], (string)$fields['filename']);
-    if (function_exists('bms_save_autosave')) {
-        bms_save_autosave($key, $fields, $markdown);
-    }
+    bms_save_autosave($key, $fields, $markdown);
     echo json_encode(['ok' => true, 'saved_at' => date('c')]);
 } catch (Throwable $e) {
     bms_log_admin_exception('autosave', $e);

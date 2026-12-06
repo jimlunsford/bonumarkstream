@@ -346,7 +346,7 @@ function bms_publish_due_scheduled_posts(int $limit = 20): int
             }
         }
         bms_set_setting('scheduled_posts_last_due_check', (string)time());
-        if ($published > 0 && function_exists('bms_set_setting')) {
+        if ($published > 0) {
             bms_set_setting('public_output_stale', '1');
         }
         return $published;

@@ -481,15 +481,12 @@ function bms_public_theme_cleanup_retired_bundled_leftovers(): array
             continue;
         }
 
-        if (function_exists('bms_setting_or_config')
-            && function_exists('bms_set_setting')
+        if (function_exists('bms_set_setting')
             && (string)bms_setting_or_config('active_public_theme', 'default') === $slug) {
             try {
                 bms_set_setting('active_public_theme', 'default');
             } catch (Throwable $e) {
-                if (function_exists('bms_log_admin_exception')) {
-                    bms_log_admin_exception('retired-bundled-theme-active-reset', $e);
-                }
+                bms_log_admin_exception('retired-bundled-theme-active-reset', $e);
             }
         }
 
@@ -504,15 +501,11 @@ function bms_public_theme_cleanup_retired_bundled_leftovers(): array
                 bms_public_theme_delete_directory_tree($target, $root, $label);
                 $removed[] = $target;
             } catch (Throwable $e) {
-                if (function_exists('bms_log_admin_exception')) {
-                    bms_log_admin_exception('retired-bundled-theme-cleanup', $e);
-                }
+                bms_log_admin_exception('retired-bundled-theme-cleanup', $e);
             }
         }
 
-        if (function_exists('bms_delete_setting_record')) {
-            bms_delete_setting_record(bms_public_theme_settings_storage_key($slug));
-        }
+        bms_delete_setting_record(bms_public_theme_settings_storage_key($slug));
     }
 
     return $removed;
@@ -1127,7 +1120,7 @@ function bms_inject_public_seo_head(string $html, array $data): string
 
     $documentTitle = trim((string)($data['seo_document_title'] ?? ''));
     $socialTitle = trim((string)($data['seo_social_title'] ?? ''));
-    if ($documentTitle === '' && function_exists('bms_seo_document_title')) {
+    if ($documentTitle === '') {
         $documentTitle = bms_seo_document_title((string)($data['title'] ?? $data['page_title'] ?? ''));
     }
     if ($socialTitle === '') {
@@ -1285,14 +1278,14 @@ function bms_render_public_theme_template(string $template, array $data = []): ?
     $data['theme_settings'] = $data['theme_settings'] ?? bms_public_theme_settings($activeSlug);
     $data['theme_core_view'] = $data['theme_core_view'] ?? $coreView;
     $data['favicon_tags'] = $data['favicon_tags'] ?? (function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '');
-    $data['pwa_tags'] = $data['pwa_tags'] ?? (function_exists('bms_pwa_meta_tags') ? bms_pwa_meta_tags() : '');
+    $data['pwa_tags'] = $data['pwa_tags'] ?? bms_pwa_meta_tags();
     // assets/stream.js uses what assets/shared.js defines: a document that
     // loads it loads assets/shared.js first.
     if ((string)($data['script_url'] ?? '') !== '' && !isset($data['shared_script_url'])) {
         $data['shared_script_url'] = bms_asset_url('assets/shared.js');
     }
     $privateSurface = !empty($data['private_surface']);
-    if (!$privateSurface && function_exists('bms_public_seo_view_data')) {
+    if (!$privateSurface) {
         $data = bms_public_seo_view_data($template, $data);
     }
 
@@ -1307,6 +1300,6 @@ function bms_render_public_theme_template(string $template, array $data = []): ?
         $html = bms_inject_profile_identity_metadata_head($html, $data);
     }
     $html = bms_inject_public_favicon_tags($html);
-    $html = function_exists('bms_inject_public_pwa_tags') ? bms_inject_public_pwa_tags($html) : $html;
+    $html = bms_inject_public_pwa_tags($html);
     return !$privateSurface && function_exists('bms_inject_public_analytics_script') ? bms_inject_public_analytics_script($html) : $html;
 }

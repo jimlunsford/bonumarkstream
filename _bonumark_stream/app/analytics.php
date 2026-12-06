@@ -356,13 +356,13 @@ function bms_analytics_content_label(array $row): string
     $slug = bms_slugify((string)($row['content_slug'] ?? ''));
     $type = (string)($row['content_type'] ?? '');
     try {
-        if ($slug !== '' && $type === 'stream' && function_exists('bms_find_database_content_by_slug_status')) {
+        if ($slug !== '' && $type === 'stream') {
             $post = bms_find_database_content_by_slug_status($slug, 'published', 'stream');
             if (is_array($post) && trim((string)($post['title'] ?? '')) !== '') {
                 return trim((string)$post['title']);
             }
         }
-        if ($slug !== '' && $type === 'page' && function_exists('bms_find_database_content_by_slug_status')) {
+        if ($slug !== '' && $type === 'page') {
             $page = bms_find_database_content_by_slug_status($slug, 'published', 'page');
             if (is_array($page) && trim((string)($page['title'] ?? '')) !== '') {
                 return trim((string)$page['title']);

@@ -5,20 +5,20 @@ require_once __DIR__ . '/../_bonumark_stream/app/appearance.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 
-$packages = function_exists('bms_public_theme_packages') ? bms_public_theme_packages() : ['default' => ['slug' => 'default', 'name' => 'Midnight Ledger', 'description' => 'The default Bonumark Stream public theme.', 'settings' => []]];
-$activePackage = function_exists('bms_active_public_theme_slug') ? bms_active_public_theme_slug() : 'default';
+$packages = bms_public_theme_packages();
+$activePackage = bms_active_public_theme_slug();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
 
-    $postedPackage = function_exists('bms_theme_slug') ? bms_theme_slug((string)($_POST['active_public_theme'] ?? $activePackage)) : 'default';
+    $postedPackage = bms_theme_slug((string)($_POST['active_public_theme'] ?? $activePackage));
     if (!isset($packages[$postedPackage])) {
         $postedPackage = 'default';
     }
 
-    $selectedHealth = is_array($packages[$postedPackage]['health'] ?? null) ? $packages[$postedPackage]['health'] : (function_exists('bms_public_theme_package_health') ? bms_public_theme_package_health($packages[$postedPackage]) : ['valid' => true]);
+    $selectedHealth = is_array($packages[$postedPackage]['health'] ?? null) ? $packages[$postedPackage]['health'] : bms_public_theme_package_health($packages[$postedPackage]);
     if (empty($selectedHealth['valid'])) {
-        $message = function_exists('bms_public_theme_activation_error') ? bms_public_theme_activation_error($packages[$postedPackage]) : 'The selected theme is not safe to activate.';
+        $message = bms_public_theme_activation_error($packages[$postedPackage]);
         bms_flash($message, 'error');
         bms_redirect(bms_admin_url('theme-settings.php'));
     }
@@ -27,9 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         bms_set_setting('active_public_theme', $postedPackage);
-        if (function_exists('bms_save_public_theme_settings')) {
-            bms_save_public_theme_settings($postedPackage, $rawThemeSettings);
-        }
+        bms_save_public_theme_settings($postedPackage, $rawThemeSettings);
         bms_flash('Theme settings saved. Dynamic public routes use the updated theme values immediately.', 'success');
         bms_redirect(bms_admin_url('theme-settings.php'));
     } catch (Throwable $e) {
@@ -42,10 +40,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $activeTheme = $packages[$activePackage] ?? $packages['default'];
-$activeSettings = function_exists('bms_public_theme_settings') ? bms_public_theme_settings($activePackage) : [];
-$settingsSchema = function_exists('bms_public_theme_settings_schema') ? bms_public_theme_settings_schema($activePackage) : [];
-$screenshotUrl = function_exists('bms_public_theme_screenshot_url') ? bms_public_theme_screenshot_url($activeTheme) : '';
-$activeHealth = is_array($activeTheme['health'] ?? null) ? $activeTheme['health'] : (function_exists('bms_public_theme_package_health') ? bms_public_theme_package_health($activeTheme) : ['valid' => true, 'label' => 'Safe to activate', 'errors' => [], 'warnings' => []]);
+$activeSettings = bms_public_theme_settings($activePackage);
+$settingsSchema = bms_public_theme_settings_schema($activePackage);
+$screenshotUrl = bms_public_theme_screenshot_url($activeTheme);
+$activeHealth = is_array($activeTheme['health'] ?? null) ? $activeTheme['health'] : bms_public_theme_package_health($activeTheme);
 
 bms_admin_header('Theme Settings', [
     ['label' => 'Themes', 'href' => bms_admin_url('theme.php'), 'style' => 'secondary'],

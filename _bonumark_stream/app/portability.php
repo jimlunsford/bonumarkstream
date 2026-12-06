@@ -763,7 +763,7 @@ function bms_portability_reserve_place_id(?int $id = null): int
  */
 function bms_portability_prepare_place_references(array $references): array
 {
-    if ($references === [] || !function_exists('bms_places_table_ready') || !bms_places_table_ready()) {
+    if ($references === [] || !bms_places_table_ready()) {
         return [];
     }
     $map = [];

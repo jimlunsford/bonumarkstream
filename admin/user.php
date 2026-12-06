@@ -51,9 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $pendingEmail = bms_account_pending_email($user);
 
-$profileUrl = function_exists('bms_public_profile_url_for_user')
-    ? bms_public_profile_url_for_user($user)
-    : bms_url_path('profile/' . rawurlencode((string)($user['username'] ?? '')));
+$profileUrl = bms_public_profile_url_for_user($user);
 $profileEditUrl = bms_url_path('account.php?section=profile');
 
 bms_admin_header('Account', [

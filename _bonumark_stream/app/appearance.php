@@ -5,11 +5,11 @@ require_once __DIR__ . '/themes.php';
 
 function bms_public_theme_class(string $context = ''): string
 {
-    $themeSlug = function_exists('bms_active_public_theme_slug') ? bms_active_public_theme_slug() : 'default';
+    $themeSlug = bms_active_public_theme_slug();
     $themeSlug = preg_replace('/[^a-z0-9_-]+/i', '-', $themeSlug) ?: 'default';
     $context = preg_replace('/[^a-z0-9_-]+/i', '-', $context) ?: 'site';
     $classes = 'bonumark-public public-theme-' . strtolower($themeSlug) . ' context-' . strtolower($context);
-    if (function_exists('bms_public_preview_mode') && bms_public_preview_mode()) {
+    if (bms_public_preview_mode()) {
         $classes .= ' bonumark-preview-mode is-preview-mode';
     }
     return trim($classes);
@@ -53,7 +53,7 @@ function bms_site_favicon_path(): string
 
 function bms_site_favicon_is_image(array $media): bool
 {
-    if (function_exists('bms_media_is_trashed') && bms_media_is_trashed($media)) {
+    if (bms_media_is_trashed($media)) {
         return false;
     }
     $publicPath = trim((string)($media['public_path'] ?? ''));
@@ -71,7 +71,7 @@ function bms_site_favicon_is_image(array $media): bool
 function bms_site_favicon_media(): ?array
 {
     $id = bms_site_favicon_media_id();
-    if ($id > 0 && function_exists('bms_media_find')) {
+    if ($id > 0) {
         $media = bms_media_find($id);
         if (is_array($media) && bms_site_favicon_is_image($media)) {
             return $media;
@@ -79,7 +79,7 @@ function bms_site_favicon_media(): ?array
     }
 
     $path = bms_site_favicon_path();
-    if ($path !== '' && function_exists('bms_media_find_by_public_path')) {
+    if ($path !== '') {
         $media = bms_media_find_by_public_path($path);
         if (is_array($media) && bms_site_favicon_is_image($media)) {
             return $media;
@@ -95,7 +95,7 @@ function bms_site_favicon_view_data(): array
     if (!$media) {
         $path = bms_site_favicon_path();
         if ($path !== '') {
-            $file = function_exists('bms_public_path') ? bms_public_path($path) : '';
+            $file = bms_public_path($path);
             if ($file !== '' && is_file($file)) {
                 $info = @getimagesize($file);
                 $width = is_array($info) ? (int)($info[0] ?? 0) : 0;
@@ -105,7 +105,7 @@ function bms_site_favicon_view_data(): array
                 return [
                     'media' => null,
                     'id' => 0,
-                    'url' => function_exists('bms_url_path') ? bms_url_path($path) : '',
+                    'url' => bms_url_path($path),
                     'path' => $path,
                     'mime' => $mime,
                     'width' => $width,
@@ -134,7 +134,7 @@ function bms_site_favicon_view_data(): array
     return [
         'media' => $media,
         'id' => (int)($media['id'] ?? 0),
-        'url' => function_exists('bms_media_public_url_for_item') ? bms_media_public_url_for_item($media) : '',
+        'url' => bms_media_public_url_for_item($media),
         'path' => (string)($media['public_path'] ?? ''),
         'mime' => (string)($media['mime_type'] ?? ''),
         'width' => $width,
@@ -224,7 +224,7 @@ function bms_normalize_navigation_item(array $item, int $position = 0): ?array
  */
 function bms_navigation_site_relative_url(string $url): string
 {
-    $base = function_exists('bms_base_path') ? bms_base_path() : '';
+    $base = bms_base_path();
     if ($base === '' || !str_starts_with($url, '/')) {
         return $url;
     }
@@ -401,7 +401,7 @@ function bms_public_navigation_items(bool $includeAccountItems = true): array
     }
 
     $followingVisible = $includeAccountItems
-        && function_exists('bms_activitypub_enabled') && bms_activitypub_enabled()
+        && bms_activitypub_enabled()
         && function_exists('bms_current_user_can') && bms_current_user_can('view_admin')
         && !(function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering());
     if ($followingVisible && !bms_navigation_has_url($items, bms_url_path('following/'))) {
@@ -614,8 +614,7 @@ function bms_stream_published_count(?int $knownCount = null): int
         return max(0, $knownCount);
     }
 
-    if (function_exists('bms_database_content_enabled') && function_exists('bms_database_content_columns_ready')
-        && bms_database_content_enabled() && bms_database_content_columns_ready()) {
+    if (bms_database_content_enabled() && bms_database_content_columns_ready()) {
         try {
             $stmt = bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " WHERE status = 'published' AND post_type = 'stream'");
             return max(0, (int)$stmt->fetchColumn());
@@ -636,9 +635,9 @@ function bms_render_public_header(string $context = 'page', ?int $streamPostCoun
 {
     $siteNameRaw = (string)bms_setting_or_config('site_name', 'Bonumark Stream');
     $taglineRaw = (string)bms_setting_or_config('site_tagline', '');
-    $taglineHtml = function_exists('bms_sanitize_site_identity_html') ? bms_sanitize_site_identity_html($taglineRaw) : htmlspecialchars($taglineRaw, ENT_QUOTES, 'UTF-8');
+    $taglineHtml = bms_sanitize_site_identity_html($taglineRaw);
     $homeUrlRaw = bms_url_path();
-    $previewMode = function_exists('bms_public_preview_mode') && bms_public_preview_mode();
+    $previewMode = bms_public_preview_mode();
     $count = $previewMode ? 0 : bms_stream_published_count($streamPostCount);
     $countLabelRaw = $previewMode ? '' : bms_stream_count_label($count);
     $staticExport = function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering();
@@ -674,8 +673,8 @@ function bms_public_footer_items(): array
     $items = [];
 
     $footerText = trim(bms_site_footer_text());
-    $footerPlainText = function_exists('bms_site_identity_plain_text') ? trim(bms_site_identity_plain_text($footerText)) : trim(strip_tags($footerText));
-    $footerHtml = function_exists('bms_sanitize_site_identity_html') ? bms_sanitize_site_identity_html($footerText) : htmlspecialchars($footerText, ENT_QUOTES, 'UTF-8');
+    $footerPlainText = trim(bms_site_identity_plain_text($footerText));
+    $footerHtml = bms_sanitize_site_identity_html($footerText);
     if ($footerPlainText !== '' && trim(strip_tags($footerHtml, '<a>')) !== '') {
         $items[] = [
             'key' => 'custom',

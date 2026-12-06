@@ -145,7 +145,7 @@ function bms_activitypub_profile_media_url(string $value, ?string $baseUrl = nul
     // An import's media is held until its post is saved, and counts as there.
     $exists = function_exists('bms_media_file_exists')
         ? bms_media_file_exists($value)
-        : !function_exists('bms_public_path') || is_file(bms_public_path($value));
+        : is_file(bms_public_path($value));
     if (!$exists) {
         return '';
     }
@@ -277,7 +277,7 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
         if ($basePath !== '' && str_starts_with($relative, $basePath . '/')) {
             $relative = substr($relative, strlen($basePath) + 1);
         }
-        if (str_starts_with($relative, 'media/') && function_exists('bms_is_installed') && bms_is_installed()) {
+        if (str_starts_with($relative, 'media/') && bms_is_installed()) {
             try {
                 $mediaStmt = bms_db()->prepare('SELECT mime_type, width, height, alt_text, original_filename FROM ' . bms_table('media') . ' WHERE public_path = :public_path LIMIT 1');
                 $mediaStmt->execute(['public_path' => $relative]);
@@ -348,11 +348,9 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     if ($updated !== '' && $updated !== $published) {
         $object['updated'] = $updated;
     }
-    if (function_exists('bms_activitypub_reply_target_for_post')) {
-        $replyTarget = bms_activitypub_reply_target_for_post($postId);
-        if (is_array($replyTarget) && trim((string)($replyTarget['in_reply_to_uri'] ?? '')) !== '') {
-            $object['inReplyTo'] = (string)$replyTarget['in_reply_to_uri'];
-        }
+    $replyTarget = bms_activitypub_reply_target_for_post($postId);
+    if (is_array($replyTarget) && trim((string)($replyTarget['in_reply_to_uri'] ?? '')) !== '') {
+        $object['inReplyTo'] = (string)$replyTarget['in_reply_to_uri'];
     }
     $attachments = bms_activitypub_post_attachments($page, $baseUrl);
     if ($attachments !== []) {

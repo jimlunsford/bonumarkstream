@@ -131,7 +131,7 @@ function bms_render_page(array $page): string
     return bms_render_public_theme_template('page', [
         'site_name' => $siteNameRaw,
         'title' => $seoTitleRaw,
-        'seo_title_primary' => function_exists('bms_seo_strip_site_title') ? bms_seo_strip_site_title($seoTitleRaw, $siteNameRaw) : $seoTitleRaw,
+        'seo_title_primary' => bms_seo_strip_site_title($seoTitleRaw, $siteNameRaw),
         'page_title' => $titleRaw,
         'description' => $descriptionRaw,
         'canonical' => bms_site_url(bms_page_relative_directory_for_page($page) . '/'),
@@ -139,14 +139,14 @@ function bms_render_page(array $page): string
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
-        'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
+        'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),
         'body_class' => bms_public_theme_class('page'),
         'header_html' => bms_render_public_header('page', null, bms_page_relative_directory_for_page($page) . '/'),
         'footer_html' => bms_render_public_footer(bms_page_relative_directory_for_page($page) . '/'),
         'page' => $page,
         'body_html' => $bodyHtml,
-        'edit_url' => !bms_static_site_export_rendering() && function_exists('bms_current_user_can') && bms_current_user_can('manage_pages') ? bms_admin_url('page-edit.php?type=published&file=' . rawurlencode((string)($page['filename'] ?? ''))) : '',
+        'edit_url' => !bms_static_site_export_rendering() && bms_current_user_can('manage_pages') ? bms_admin_url('page-edit.php?type=published&file=' . rawurlencode((string)($page['filename'] ?? ''))) : '',
     ]);
 }
 
@@ -156,11 +156,9 @@ function bms_find_published_page_by_slug(string $slug): ?array
     if ($slug === '') {
         return null;
     }
-    if (function_exists('bms_find_database_content_by_slug_status')) {
-        $databasePage = bms_find_database_content_by_slug_status($slug, 'published', 'page');
-        if ($databasePage && bms_is_page($databasePage)) {
-            return $databasePage;
-        }
+    $databasePage = bms_find_database_content_by_slug_status($slug, 'published', 'page');
+    if ($databasePage && bms_is_page($databasePage)) {
+        return $databasePage;
     }
     return null;
 }
@@ -175,9 +173,7 @@ function bms_handle_page_route(): void
     if (!bms_is_installed()) {
         bms_redirect(bms_url_path('install.php'));
     }
-    if (function_exists('bms_maybe_publish_due_scheduled_posts_for_public_request')) {
-        bms_maybe_publish_due_scheduled_posts_for_public_request('page');
-    }
+    bms_maybe_publish_due_scheduled_posts_for_public_request('page');
     $slug = bms_slugify((string)($_GET['slug'] ?? ''));
     $page = bms_find_published_page_by_slug($slug);
     if (!$page) {
@@ -215,11 +211,11 @@ function bms_record_trashed_page(array $page, string $originalStatus, string $or
     }
     $normalizedStatus = $originalStatus === 'published' ? 'published' : 'draft';
     $originalSection = $normalizedStatus === 'published' ? 'pages/published' : 'pages/drafts';
-    $originalAuthorId = function_exists('bms_content_author_id_for_file') ? bms_content_author_id_for_file($originalSection, $originalFilename) : null;
+    $originalAuthorId = bms_content_author_id_for_file($originalSection, $originalFilename);
     if ($originalAuthorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $originalAuthorId = (int)$page['author_id'];
     }
-    $frontMatter = function_exists('bms_content_front_matter_for_database') ? bms_content_front_matter_for_database($page) : (is_array($page['front_matter'] ?? null) ? $page['front_matter'] : []);
+    $frontMatter = bms_content_front_matter_for_database($page);
     $frontMatterJson = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $body = (string)($page['body'] ?? '');
     $hash = hash('sha256', $body . "\n" . ($frontMatterJson ?: '{}'));
@@ -241,7 +237,7 @@ function bms_record_trashed_page(array $page, string $originalStatus, string $or
             'content_source' => 'database',
             'content_hash' => $hash,
             'original_author_id' => $originalAuthorId,
-            'deleted_by' => function_exists('bms_current_user_id') ? bms_current_user_id() : null,
+            'deleted_by' => bms_current_user_id(),
         ]);
     } catch (Throwable $e) {
         $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (title, slug, original_status, original_filename, trash_filename, markdown_path, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :content_hash, :original_author_id, :deleted_by, NOW())');
@@ -254,7 +250,7 @@ function bms_record_trashed_page(array $page, string $originalStatus, string $or
             'markdown_path' => $virtualPath,
             'content_hash' => $hash,
             'original_author_id' => $originalAuthorId,
-            'deleted_by' => function_exists('bms_current_user_id') ? bms_current_user_id() : null,
+            'deleted_by' => bms_current_user_id(),
         ]);
     }
 }
@@ -272,7 +268,7 @@ function bms_list_page_trash_items(): array
     }
     $items = [];
     foreach ($rows as $row) {
-        $parsed = function_exists('bms_trash_row_to_content_page') ? bms_trash_row_to_content_page($row, 'page') : [];
+        $parsed = bms_trash_row_to_content_page($row, 'page');
         $items[] = array_replace($parsed, [
             'trash_id' => (int)$row['id'],
             'title' => (string)($parsed['title'] ?? $row['title'] ?? 'Untitled Page'),

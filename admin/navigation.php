@@ -42,9 +42,7 @@ function bms_admin_navigation_posted_items(): array
 function bms_admin_navigation_save_state(bool $enabled, bool $accountLinksEnabled, array $items): void
 {
     bms_save_public_navigation_enabled($enabled);
-    if (function_exists('bms_save_public_navigation_account_links_enabled')) {
-        bms_save_public_navigation_account_links_enabled($accountLinksEnabled);
-    }
+    bms_save_public_navigation_account_links_enabled($accountLinksEnabled);
     bms_save_navigation_items($items);
 }
 
@@ -70,7 +68,7 @@ function bms_admin_navigation_item_exists(array $items, string $url): bool
     return false;
 }
 
-$publishedPages = function_exists('bms_list_page_records') ? bms_list_page_records('published') : [];
+$publishedPages = bms_list_page_records('published');
 usort($publishedPages, function (array $a, array $b): int {
     return strcmp(strtolower((string)($a['title'] ?? '')), strtolower((string)($b['title'] ?? '')));
 });
@@ -150,7 +148,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $items = bms_navigation_items();
 $navigationEnabled = bms_public_navigation_enabled();
-$accountLinksEnabled = function_exists('bms_public_navigation_account_links_enabled') ? bms_public_navigation_account_links_enabled() : true;
+$accountLinksEnabled = bms_public_navigation_account_links_enabled();
 $menuUrls = [];
 foreach ($items as $item) {
     $menuUrls[] = bms_sanitize_navigation_url((string)($item['url'] ?? ''));

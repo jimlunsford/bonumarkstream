@@ -9,19 +9,15 @@ $type = $type === 'published' ? 'published' : 'draft';
 $file = basename((string)($_POST['file'] ?? ''));
 $section = $type === 'published' ? 'pages/published' : 'pages/drafts';
 try {
-    $page = function_exists('bms_find_database_content_by_markdown_path') ? bms_find_database_content_by_markdown_path($section, $file) : null;
+    $page = bms_find_database_content_by_markdown_path($section, $file);
     if ($file === '' || !$page) {
         throw new RuntimeException('Page not found.');
     }
     bms_require_content_file_access($section, $file, 'edit_content', $page);
     $originalStatus = $section === 'pages/published' ? 'published' : 'draft';
     $trashFile = date('Ymd-His') . '-page-' . $originalStatus . '-' . $file;
-    if (function_exists('bms_record_trashed_page')) {
-        bms_record_trashed_page($page, $originalStatus, $file, $trashFile, '');
-    }
-    if (function_exists('bms_delete_post_metadata_by_filename')) {
-        bms_delete_post_metadata_by_filename($section, $file);
-    }
+    bms_record_trashed_page($page, $originalStatus, $file, $trashFile, '');
+    bms_delete_post_metadata_by_filename($section, $file);
     if ($section === 'pages/published') {
     }
     bms_flash('Moved page “' . ($page['title'] ?? 'Untitled Page') . '” to trash.', 'success');

@@ -94,13 +94,11 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             $item = $this->postToItem($xmlItem, $attachments, $name, $index + 1);
             if ($item->featuredMedia !== '') {
                 $featuredImageCount++;
-                if (function_exists('bms_import_is_remote_http_url') && bms_import_is_remote_http_url($item->featuredMedia)) {
+                if (bms_import_is_remote_http_url($item->featuredMedia)) {
                     $remoteImageReferenceCount++;
                 }
             }
-            if (function_exists('bms_import_extract_remote_image_urls')) {
-                $remoteImageReferenceCount += count(bms_import_extract_remote_image_urls($item->body));
-            }
+            $remoteImageReferenceCount += count(bms_import_extract_remote_image_urls($item->body));
 
             if (trim($item->body) === '' && trim($item->featuredMedia) === '') {
                 $result->addWarning($this->textTooLarge($xmlItem)
@@ -410,7 +408,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             $item->warnings[] = 'This post has a password in WordPress. It imports as a draft, whatever status you choose.';
         }
 
-        $remoteImages = function_exists('bms_import_extract_remote_image_urls') ? bms_import_extract_remote_image_urls($body) : [];
+        $remoteImages = bms_import_extract_remote_image_urls($body);
         if ($remoteImages) {
             $item->warnings[] = count($remoteImages) . ' inline remote image reference(s) detected. Choose Import media into Media during confirmation to copy supported images into Bonumark Stream.';
         }

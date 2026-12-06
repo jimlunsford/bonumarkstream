@@ -975,7 +975,7 @@ function bms_v087_media_filename_lookup_key(string $filename): string
 
     $extension = strtolower((string)pathinfo($filename, PATHINFO_EXTENSION));
     $name = (string)pathinfo($filename, PATHINFO_FILENAME);
-    $slug = function_exists('bms_slugify') ? bms_slugify($name) : strtolower((string)preg_replace('/[^A-Za-z0-9]+/', '-', $name));
+    $slug = bms_slugify($name);
     $slug = trim($slug, '-');
     if ($slug === '') {
         return '';

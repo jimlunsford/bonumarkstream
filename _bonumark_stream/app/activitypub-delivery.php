@@ -170,7 +170,7 @@ function bms_activitypub_publication_targets(int $postId = 0): array
 {
     $stmt = bms_db()->query("SELECT a.id, a.actor_uri, a.inbox_url, a.shared_inbox_url, a.document_json FROM " . bms_table('activitypub_followers') . ' f INNER JOIN ' . bms_table('activitypub_remote_actors') . " a ON a.id = f.remote_actor_id WHERE f.state = 'accepted' ORDER BY a.id ASC");
     $actors = $stmt ? ($stmt->fetchAll() ?: []) : [];
-    if ($postId > 0 && function_exists('bms_activitypub_reply_target_for_post')) {
+    if ($postId > 0) {
         $replyTarget = bms_activitypub_reply_target_for_post($postId);
         if (is_array($replyTarget) && !bms_activitypub_actor_is_blocked((string)$replyTarget['actor_uri'])) {
             $actors[] = [

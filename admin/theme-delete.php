@@ -6,10 +6,10 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('view_system');
 
-$slug = function_exists('bms_theme_slug') ? bms_theme_slug((string)($_GET['slug'] ?? $_POST['slug'] ?? '')) : '';
-$packages = function_exists('bms_public_theme_packages') ? bms_public_theme_packages() : [];
+$slug = bms_theme_slug((string)($_GET['slug'] ?? $_POST['slug'] ?? ''));
+$packages = bms_public_theme_packages();
 $theme = $packages[$slug] ?? null;
-$status = function_exists('bms_public_theme_delete_status') ? bms_public_theme_delete_status($slug) : ['can_delete' => false, 'errors' => ['Theme deletion is not available.']];
+$status = bms_public_theme_delete_status($slug);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $name = is_array($theme) ? (string)($theme['name'] ?? $slug) : $slug;
 $errors = is_array($status['errors'] ?? null) ? $status['errors'] : [];
-$screenshotUrl = is_array($theme) && function_exists('bms_public_theme_screenshot_url') ? bms_public_theme_screenshot_url($theme) : '';
+$screenshotUrl = is_array($theme) ? bms_public_theme_screenshot_url($theme) : '';
 
 bms_admin_header('Delete Theme', [
     ['label' => 'Themes', 'href' => bms_admin_url('theme.php'), 'style' => 'secondary'],

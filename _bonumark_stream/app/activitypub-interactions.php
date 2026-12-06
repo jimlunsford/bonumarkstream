@@ -503,9 +503,7 @@ function bms_activitypub_cancel_blocked_owner_deliveries(string $actorUri, strin
         $activityUris[(string)$row['activity_uri']] = true;
     }
     foreach (array_keys($activityUris) as $activityUri) {
-        if (function_exists('bms_activitypub_mark_owner_delivery_result')) {
-            bms_activitypub_mark_owner_delivery_result(['activity_uri' => $activityUri], 'failed', $message);
-        }
+        bms_activitypub_mark_owner_delivery_result(['activity_uri' => $activityUri], 'failed', $message);
     }
 }
 

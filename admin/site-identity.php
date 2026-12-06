@@ -9,9 +9,9 @@ bms_require_capability('manage_appearance');
 
 function bms_site_identity_favicon_media_options(): array
 {
-    $items = function_exists('bms_media_list') ? bms_media_list(200, '', 'active') : [];
+    $items = bms_media_list(200, '', 'active');
     return array_values(array_filter($items, static function (array $media): bool {
-        return function_exists('bms_site_favicon_is_image') && bms_site_favicon_is_image($media);
+        return bms_site_favicon_is_image($media);
     }));
 }
 
@@ -31,7 +31,7 @@ function bms_site_identity_validate_favicon_upload_name(array $file): void
 
 function bms_site_identity_store_favicon_media(array $media): void
 {
-    if (!function_exists('bms_site_favicon_is_image') || !bms_site_favicon_is_image($media)) {
+    if (!bms_site_favicon_is_image($media)) {
         throw new RuntimeException('Choose an active image from the Media Library.');
     }
     bms_set_setting('site_favicon_media_id', (string)(int)($media['id'] ?? 0));
@@ -77,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $faviconMessage = ' Favicon selected.';
         }
-        if ($faviconMedia !== null && (!function_exists('bms_site_favicon_is_image') || !bms_site_favicon_is_image($faviconMedia))) {
+        if ($faviconMedia !== null && !bms_site_favicon_is_image($faviconMedia)) {
             throw new RuntimeException('Choose an active image from the Media Library.');
         }
 
@@ -106,7 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$currentFavicon = function_exists('bms_site_favicon_view_data') ? bms_site_favicon_view_data() : [];
+$currentFavicon = bms_site_favicon_view_data();
 $currentFaviconMedia = is_array($currentFavicon['media'] ?? null) ? $currentFavicon['media'] : null;
 $faviconOptions = bms_site_identity_favicon_media_options();
 $currentFaviconId = (int)($currentFavicon['id'] ?? 0);

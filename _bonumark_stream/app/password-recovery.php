@@ -233,9 +233,7 @@ function bms_password_recovery_reset_password(string $token, string $newPassword
         $stmt->execute(['user_id' => (int)$row['user_id']]);
         // Every session signed in with the old password is signed out.
         $version = bms_bump_user_session_version((int)$row['user_id']);
-        if (function_exists('bms_revoke_user_remember_tokens')) {
-            bms_revoke_user_remember_tokens((int)$row['user_id']);
-        }
+        bms_revoke_user_remember_tokens((int)$row['user_id']);
 
         if ($startedTransaction && $pdo->inTransaction()) {
             $pdo->commit();

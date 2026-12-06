@@ -14,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string)($_POST['tool_action'] ?? '');
     if ($action === 'run_due_scheduled_posts') {
         bms_require_capability('publish_content');
-        $result = function_exists('bms_run_due_tasks') ? bms_run_due_tasks('manual', true, 50) : ['ok' => false, 'message' => 'Scheduled-task runner is unavailable.'];
+        $result = bms_run_due_tasks('manual', true, 50);
         bms_flash((string)($result['message'] ?? 'Scheduled tasks finished.'), !empty($result['ok']) ? 'success' : 'error');
         bms_redirect(bms_admin_url('tools.php'));
     }
@@ -24,7 +24,7 @@ require_once __DIR__ . '/_system-ui.php';
 $diagnostics = bms_system_check_summary(bms_system_read_checks());
 $taskStatus = [];
 try {
-    $taskStatus = function_exists('bms_scheduled_tasks_status') ? bms_scheduled_tasks_status() : [];
+    $taskStatus = bms_scheduled_tasks_status();
 } catch (Throwable $e) {
     $taskStatus = [];
 }

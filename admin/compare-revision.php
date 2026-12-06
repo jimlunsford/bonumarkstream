@@ -43,7 +43,7 @@ $currentSource = '';
 $currentLabel = '';
 $slug = bms_slugify((string)$revision['slug']);
 foreach (['published', 'draft'] as $status) {
-    $currentPost = function_exists('bms_find_database_content_by_slug_status') ? bms_find_database_content_by_slug_status($slug, $status, 'stream') : null;
+    $currentPost = bms_find_database_content_by_slug_status($slug, $status, 'stream');
     if ($currentPost) {
         $section = $status === 'published' ? 'published' : 'drafts';
         $filename = basename((string)($currentPost['filename'] ?? ($slug . '.md')));

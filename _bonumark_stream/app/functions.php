@@ -1384,10 +1384,7 @@ function bms_seo_site_title(): string
 
 function bms_seo_site_tagline(): string
 {
-    if (function_exists('bms_site_identity_plain_text')) {
-        return bms_seo_clean_title(bms_site_identity_plain_text((string)bms_setting_or_config('site_tagline', '')));
-    }
-    return bms_seo_clean_title((string)bms_setting_or_config('site_tagline', ''));
+    return bms_seo_clean_title(bms_site_identity_plain_text((string)bms_setting_or_config('site_tagline', '')));
 }
 
 function bms_seo_title_lower(string $title): string

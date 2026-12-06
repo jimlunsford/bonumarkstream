@@ -23,7 +23,7 @@ $activeTokens = count(array_filter($tokens, static function (array $token): bool
     $expiresTimestamp = $expiresAt !== '' ? strtotime($expiresAt) : false;
     return $expiresTimestamp === false || $expiresTimestamp >= time();
 }));
-$rememberLoginEnabled = function_exists('bms_remember_login_enabled') ? bms_remember_login_enabled() : true;
+$rememberLoginEnabled = bms_remember_login_enabled();
 $mailRecoveryReady = bms_password_recovery_mail_ready();
 
 bms_admin_header('Security', [

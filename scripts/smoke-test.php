@@ -1389,7 +1389,7 @@ if (!str_contains($pageEditAdmin, "bms_editor_screen_controls_action('page')")
     || !str_contains($pageNewAdmin, 'bms_editor_mobile_action_bar')
     || !str_contains($editorApp, 'data-editor-card="page-url"')
     || !str_contains($editorApp, 'data-editor-card="page-settings"')
-    || !str_contains($editorApp, "? bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
+    || !str_contains($editorApp, "\$canPublishThis = bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
     bm_smoke_fail($failures, 'Page editor workflow is missing page-aware screen controls, metadata cards, permissions, or mobile actions.');
 }
 if (!str_contains($pageEditAdmin, "\$submitAction === 'publish'")

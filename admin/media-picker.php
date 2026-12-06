@@ -15,7 +15,7 @@ function bms_media_picker_json(array $data, int $status = 200): void
 
 function bms_media_picker_items(string $search = ''): array
 {
-    $items = function_exists('bms_media_list') ? bms_media_list(160, $search) : [];
+    $items = bms_media_list(160, $search);
     return array_map('bms_editor_media_payload', $items);
 }
 

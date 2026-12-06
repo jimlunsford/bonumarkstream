@@ -8,9 +8,7 @@ bms_require_capability('manage_pages');
 function bms_pages_admin_status_label(string $status, array $item = []): string
 {
     if ($status === 'trash') {
-        return function_exists('bms_page_trash_label')
-            ? bms_page_trash_label((string)($item['original_status'] ?? 'page_draft'))
-            : 'Trash';
+        return bms_page_trash_label((string)($item['original_status'] ?? 'page_draft'));
     }
     return $status === 'published' ? 'Published' : 'Draft';
 }
@@ -47,7 +45,7 @@ $q = trim((string)($_GET['q'] ?? ''));
 
 $drafts = bms_list_page_records('draft');
 $published = bms_list_page_records('published');
-$trash = function_exists('bms_list_page_trash_items') ? bms_list_page_trash_items() : [];
+$trash = bms_list_page_trash_items();
 foreach ($drafts as &$item) {
     $item['content_status'] = 'draft';
     $item['section'] = 'pages/drafts';

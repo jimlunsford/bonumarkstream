@@ -292,7 +292,7 @@ function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?c
     ], $transport, $resolver);
 
     if (in_array((int)($response['status'] ?? 0), [401, 403], true)) {
-        if ($signingKey === null && function_exists('bms_activitypub_active_signing_key')) {
+        if ($signingKey === null) {
             try {
                 $activeKey = bms_activitypub_active_signing_key(true);
                 $signingKey = is_array($activeKey) ? $activeKey : null;

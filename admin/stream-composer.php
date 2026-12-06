@@ -14,7 +14,7 @@ if (!bms_is_installed() || !bms_is_logged_in()) {
     exit;
 }
 
-$canEdit = function_exists('bms_current_user_can') && bms_current_user_can('edit_content');
+$canEdit = bms_current_user_can('edit_content');
 if (!$canEdit) {
     http_response_code(204);
     exit;

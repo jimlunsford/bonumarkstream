@@ -62,7 +62,7 @@ $holdFirstComment = (string)bms_setting_or_config('comments_hold_first_comment',
 $mailReady = bms_registration_mail_ready();
 $accountUrl = bms_url_path('account.php');
 $invites = bms_registration_list_invites();
-$pendingCounts = function_exists('bms_user_pending_counts') ? bms_user_pending_counts() : ['pending_verification' => 0, 'pending_approval' => 0];
+$pendingCounts = bms_user_pending_counts();
 $modeLabel = bms_registration_modes()[$mode] ?? $mode;
 $registrationEnabled = $mode !== 'disabled';
 $verificationSummaryLabel = $verify

@@ -64,7 +64,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
             return $result;
         }
 
-        $stagingToken = function_exists('bms_import_staging_token') ? bms_import_staging_token() : bin2hex(random_bytes(12));
+        $stagingToken = bms_import_staging_token();
         $mediaEntries = [];
         $tweetDataEntries = [];
 

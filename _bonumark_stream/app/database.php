@@ -1386,9 +1386,6 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     if (!$force && (string)bms_setting('database_first_import_complete', '0') === '1') {
         return 0;
     }
-    if (!function_exists('bms_list_import_markdown_files')) {
-        return 0;
-    }
     require_once __DIR__ . '/importers.php';
     $files = [];
     foreach (array_keys(bms_markdown_folder_sections()) as $section) {
@@ -1594,7 +1591,7 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
         return;
     }
 
-    if (function_exists('bms_upsert_database_content') && bms_database_content_columns_ready()) {
+    if (bms_database_content_columns_ready()) {
         bms_upsert_database_content($page, $section, $filename, $authorId);
         return;
     }
@@ -1761,7 +1758,7 @@ function bms_sync_page_metadata(array $page, string $section, string $filename, 
         return;
     }
 
-    if (function_exists('bms_upsert_database_content') && bms_database_content_columns_ready()) {
+    if (bms_database_content_columns_ready()) {
         bms_upsert_database_content($page, $section, $filename, $authorId);
         return;
     }
@@ -2223,9 +2220,7 @@ function bms_delete_trash_item_permanently(int $id): ?array
     $postId = (int)($item['post_id'] ?? 0);
     if ($postId > 0) {
         $pdo = bms_db();
-        if (function_exists('bms_activitypub_ensure_tombstone_before_permanent_delete')) {
-            bms_activitypub_ensure_tombstone_before_permanent_delete($postId);
-        }
+        bms_activitypub_ensure_tombstone_before_permanent_delete($postId);
         $pdo->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
         $pdo->prepare("DELETE FROM " . bms_table('posts') . " WHERE id = :id AND status = 'trash'")->execute(['id' => $postId]);
     }
@@ -2400,9 +2395,7 @@ function bms_restore_revision_over_current(int $id): array
         if (function_exists('bms_require_content_file_access')) {
             bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
         }
-        if (function_exists('bms_record_revision_from_page')) {
-            bms_record_revision_from_page($currentPage, $targetStatus, $filename, $targetAuthorId);
-        }
+        bms_record_revision_from_page($currentPage, $targetStatus, $filename, $targetAuthorId);
     }
     $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => $slug]), $targetStatus, 'stream');
     if ($currentPage) {
@@ -2418,10 +2411,8 @@ function bms_restore_revision_over_current(int $id): array
 
 // Config is only a bootstrap fallback after installation. The persisted General
 // Settings timezone is the runtime source of truth for every normal request.
-if (function_exists('bms_apply_site_timezone')) {
-    try {
-        bms_apply_site_timezone();
-    } catch (Throwable $e) {
-        // Keep config.php's timezone fallback if settings are unavailable during setup or repair.
-    }
+try {
+    bms_apply_site_timezone();
+} catch (Throwable $e) {
+    // Keep config.php's timezone fallback if settings are unavailable during setup or repair.
 }

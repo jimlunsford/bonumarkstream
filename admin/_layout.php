@@ -65,7 +65,7 @@ function bms_admin_error_page(string $title, string $message, int $status = 404,
 function bms_admin_header(string $title, array $actions = []): void
 {
     bms_send_security_headers();
-    if (function_exists('bms_maybe_publish_due_scheduled_posts') && function_exists('bms_current_user_can') && bms_current_user_can('publish_content')) {
+    if (bms_current_user_can('publish_content')) {
         bms_maybe_publish_due_scheduled_posts();
     }
 
@@ -87,11 +87,11 @@ function bms_admin_header(string $title, array $actions = []): void
     $sharedScriptUrl = htmlspecialchars(bms_asset_url('assets/shared.js'), ENT_QUOTES, 'UTF-8');
     $adminScriptUrl = htmlspecialchars(bms_asset_url('assets/admin.js'), ENT_QUOTES, 'UTF-8');
     $signOutScriptUrl = htmlspecialchars(bms_asset_url('assets/sign-out.js'), ENT_QUOTES, 'UTF-8');
-    $csrf = function_exists('bms_csrf_token') ? htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') : '';
+    $csrf = htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8');
     $currentAdminFile = basename((string)($_SERVER['SCRIPT_NAME'] ?? 'index.php'));
     $screenSlug = preg_replace('/[^a-z0-9_-]+/i', '-', pathinfo($currentAdminFile, PATHINFO_FILENAME)) ?: 'admin';
     $can = static function (string $capability): bool {
-        return function_exists('bms_current_user_can') && bms_current_user_can($capability);
+        return bms_current_user_can($capability);
     };
 
     $siteUrl = bms_url_path();
@@ -103,15 +103,11 @@ function bms_admin_header(string $title, array $actions = []): void
     $username = 'admin';
     $adminProfileUrl = bms_admin_url('user.php');
     $publicProfileUrl = bms_url_path('profile');
-    if (function_exists('bms_is_logged_in') && bms_is_logged_in()) {
+    if (bms_is_logged_in()) {
         $user = bms_current_user();
         $displayName = (string)($user['display_name'] ?? 'Admin');
         $username = (string)($user['username'] ?? 'admin');
-        if (function_exists('bms_public_profile_url_for_user')) {
-            $publicProfileUrl = bms_public_profile_url_for_user($user);
-        } elseif (trim($username) !== '') {
-            $publicProfileUrl = bms_url_path('profile/' . rawurlencode($username));
-        }
+        $publicProfileUrl = bms_public_profile_url_for_user($user);
     }
 
     $safeDisplayName = htmlspecialchars($displayName, ENT_QUOTES, 'UTF-8');
@@ -121,10 +117,10 @@ function bms_admin_header(string $title, array $actions = []): void
     $safePublicProfileUrl = htmlspecialchars($publicProfileUrl, ENT_QUOTES, 'UTF-8');
     $profileOwnerLabel = trim($displayName) !== '' ? $displayName : (trim($username) !== '' ? $username : 'current user');
     $safeProfileOwnerLabel = htmlspecialchars($profileOwnerLabel, ENT_QUOTES, 'UTF-8');
-    $adminFaviconTags = function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '';
-    $adminPwaTags = function_exists('bms_pwa_meta_tags') ? bms_pwa_meta_tags() : '';
+    $adminFaviconTags = bms_site_favicon_tags();
+    $adminPwaTags = bms_pwa_meta_tags();
     $adminAvatarMarkup = '';
-    if (function_exists('bms_is_logged_in') && bms_is_logged_in() && function_exists('bms_user_avatar_markup')) {
+    if (bms_is_logged_in()) {
         $adminAvatarMarkup = '<span class="admin-user-avatar">' . bms_user_avatar_markup(bms_current_user(), 'admin-user-avatar-image', 96, 96, false) . '</span>';
     }
 
@@ -192,7 +188,7 @@ function bms_admin_header(string $title, array $actions = []): void
     }
 
     // Dashboard owns this queue through its independent, failure-aware review row.
-    if ($currentAdminFile !== 'index.php' && $can('manage_users') && function_exists('bms_user_pending_counts')) {
+    if ($currentAdminFile !== 'index.php' && $can('manage_users')) {
         $pendingCounts = bms_user_pending_counts();
         $pendingApproval = (int)($pendingCounts['pending_approval'] ?? 0);
         if ($pendingApproval > 0) {

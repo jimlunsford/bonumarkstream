@@ -469,7 +469,7 @@ function bms_import_local_url_to_media_path(string $url): string
     }
     $path = (string)(parse_url($url, PHP_URL_PATH) ?: $url);
     $path = rawurldecode(str_replace('\\', '/', $path));
-    $basePath = function_exists('bms_base_path') ? bms_base_path() : '';
+    $basePath = bms_base_path();
     if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
         $path = substr($path, strlen($basePath));
     }

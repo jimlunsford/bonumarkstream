@@ -550,12 +550,8 @@ function bms_media_discard_new_upload(array $media): void
         if (is_file($file)) {
             @unlink($file);
         }
-        if (function_exists('bms_media_delete_recorded_variants')) {
-            bms_media_delete_recorded_variants($media);
-        }
-        if (function_exists('bms_media_delete_generated_variants')) {
-            bms_media_delete_generated_variants($publicPath);
-        }
+        bms_media_delete_recorded_variants($media);
+        bms_media_delete_generated_variants($publicPath);
     }
     if ($id > 0) {
         try {
@@ -918,7 +914,7 @@ function bms_media_find_by_public_path(string $publicPath): ?array
     if (preg_match('#(^|/)\.\.(/|$)#', $relative) === 1 || preg_match('/[\r\n]/', $relative) === 1) {
         return null;
     }
-    if (function_exists('bms_is_installed') && !bms_is_installed()) {
+    if (!bms_is_installed()) {
         return null;
     }
 
@@ -977,7 +973,7 @@ function bms_media_trash(int $id): void
 
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('media') . ' SET trashed_at = NOW(), trashed_by = :trashed_by, updated_at = NOW() WHERE id = :id');
     $stmt->execute([
-        'trashed_by' => function_exists('bms_current_user_id') ? bms_current_user_id() : null,
+        'trashed_by' => bms_current_user_id(),
         'id' => $id,
     ]);
 }
@@ -1083,7 +1079,7 @@ function bms_media_filename_lookup_key(string $filename): string
 
     $extension = strtolower((string)pathinfo($filename, PATHINFO_EXTENSION));
     $name = (string)pathinfo($filename, PATHINFO_FILENAME);
-    $slug = function_exists('bms_slugify') ? bms_slugify($name) : strtolower((string)preg_replace('/[^A-Za-z0-9]+/', '-', $name));
+    $slug = bms_slugify($name);
     $slug = trim($slug, '-');
     if ($slug === '') {
         return '';
@@ -1118,7 +1114,7 @@ function bms_media_candidate_public_paths_from_url(string $url): array
     $path = (string)(parse_url($url, PHP_URL_PATH) ?: $url);
     $path = rawurldecode(str_replace('\\', '/', $path));
     $path = ltrim($path, '/');
-    $basePath = function_exists('bms_base_path') ? trim(bms_base_path(), '/') : '';
+    $basePath = trim(bms_base_path(), '/');
     if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
         $path = substr($path, strlen($basePath) + 1);
     }
@@ -1175,7 +1171,7 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
     $extension = strtolower((string)pathinfo($normalized !== '' ? $normalized : $filename, PATHINFO_EXTENSION));
     $directNames = array_values(array_unique(array_filter([$filename, $normalized])));
 
-    if (function_exists('bms_is_installed') && bms_is_installed()) {
+    if (bms_is_installed()) {
         try {
             $conditions = [];
             $params = [];
@@ -1271,7 +1267,7 @@ function bms_media_public_relative_from_url(string $url): string
     $path = $url;
     $externalHost = false;
     if (preg_match('#^https?://#i', $url) === 1) {
-        $site = function_exists('bms_site_url') ? rtrim(bms_site_url(''), '/') : '';
+        $site = rtrim(bms_site_url(''), '/');
         if ($site !== '' && str_starts_with($url, $site . '/')) {
             $path = substr($url, strlen($site) + 1);
         } else {
@@ -1283,7 +1279,7 @@ function bms_media_public_relative_from_url(string $url): string
 
     $pathOnly = parse_url($path, PHP_URL_PATH);
     $path = is_string($pathOnly) ? $pathOnly : $path;
-    $basePath = function_exists('bms_base_path') ? trim(bms_base_path(), '/') : '';
+    $basePath = trim(bms_base_path(), '/');
     $path = ltrim(rawurldecode($path), '/');
     if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
         $path = substr($path, strlen($basePath) + 1);
@@ -1902,11 +1898,9 @@ function bms_media_delete_recorded_variants(array $media): void
 function bms_media_responsive_image_data(string $url, string $alt = '', array $options = []): array
 {
     $url = trim($url);
-    if (function_exists('bms_media_resolve_existing_public_relative_from_url')) {
-        $resolved = bms_media_resolve_existing_public_relative_from_url($url);
-        if ($resolved !== '') {
-            $url = bms_url_path($resolved);
-        }
+    $resolved = bms_media_resolve_existing_public_relative_from_url($url);
+    if ($resolved !== '') {
+        $url = bms_url_path($resolved);
     }
 
     $loading = (string)($options['loading'] ?? 'lazy');
@@ -2005,15 +1999,13 @@ function bms_media_image_attributes(string $url, string $alt = '', array $option
     $src = '';
     $resolvedRelative = '';
 
-    if (function_exists('bms_media_resolve_existing_public_relative_from_url') && function_exists('bms_url_path')) {
-        $resolved = bms_media_resolve_existing_public_relative_from_url($rawUrl);
-        if ($resolved !== '') {
-            $resolvedRelative = $resolved;
-            $src = bms_url_path($resolved);
-        }
+    $resolved = bms_media_resolve_existing_public_relative_from_url($rawUrl);
+    if ($resolved !== '') {
+        $resolvedRelative = $resolved;
+        $src = bms_url_path($resolved);
     }
 
-    if ($src === '' && function_exists('bms_media_public_relative_from_url') && function_exists('bms_url_path')) {
+    if ($src === '') {
         $relative = bms_media_public_relative_from_url($rawUrl);
         if ($relative !== '') {
             $resolvedRelative = $relative;
@@ -2047,7 +2039,7 @@ function bms_media_image_attributes(string $url, string $alt = '', array $option
     if ($explicitWidth > 0 && $explicitHeight > 0) {
         $attributes['width'] = (string)$explicitWidth;
         $attributes['height'] = (string)$explicitHeight;
-    } elseif ($resolvedRelative !== '' && function_exists('bms_media_image_dimensions_for_public_path')) {
+    } elseif ($resolvedRelative !== '') {
         $dimensions = bms_media_image_dimensions_for_public_path($resolvedRelative);
         if (!empty($dimensions['width']) && !empty($dimensions['height'])) {
             $attributes['width'] = (string)(int)$dimensions['width'];
@@ -2062,7 +2054,7 @@ function bms_media_image_attributes(string $url, string $alt = '', array $option
         && $explicitHeight <= 0
         && $resolvedRelative !== ''
         && !str_starts_with($resolvedRelative, 'media/_generated/');
-    if ($responsiveAllowed && function_exists('bms_media_responsive_image_data')) {
+    if ($responsiveAllowed) {
         $responsive = bms_media_responsive_image_data($src, $alt, $options);
         $srcset = trim((string)($responsive['srcset'] ?? ''));
         if ($srcset !== '') {
@@ -2210,64 +2202,59 @@ function bms_media_usage_references(array $media, int $limit = 20): array
     $needles = array_values(array_unique(array_filter([
         $publicPath,
         '/' . ltrim($publicPath, '/'),
-        function_exists('bms_url_path') ? bms_url_path($publicPath) : '',
-        function_exists('bms_media_public_url_for_item') ? bms_media_public_url_for_item($media) : '',
+        bms_url_path($publicPath),
+        bms_media_public_url_for_item($media),
         basename($publicPath),
     ])));
 
     $references = [];
 
-    if (function_exists('bms_db') && function_exists('bms_table')) {
-        try {
-            $where = [];
-            $params = [];
-            foreach ($needles as $index => $needle) {
-                if ($needle === '') {
-                    continue;
-                }
-                foreach (['content_body', 'content_front_matter', 'description'] as $column) {
-                    $param = ':needle_' . $index . '_' . $column;
-                    $where[] = $column . ' LIKE ' . $param;
-                    $params[$param] = '%' . addcslashes($needle, "\\%_") . '%';
-                }
+    try {
+        $where = [];
+        $params = [];
+        foreach ($needles as $index => $needle) {
+            if ($needle === '') {
+                continue;
             }
-            if ($where) {
-                $sql = 'SELECT id, title, slug, status, post_type FROM ' . bms_table('posts') . ' WHERE ' . implode(' OR ', $where) . ' ORDER BY updated_at DESC LIMIT ' . max(1, $limit);
-                $stmt = bms_db()->prepare($sql);
-                $stmt->execute($params);
-                foreach ($stmt->fetchAll() ?: [] as $row) {
-                    $postType = (string)($row['post_type'] ?? 'stream') === 'page' ? 'Page' : 'Stream Post';
-                    $status = match ((string)($row['status'] ?? 'draft')) {
-                        'published' => 'Published', 'scheduled' => 'Scheduled', 'trash' => 'Trashed', default => 'Draft',
-                    };
-                    $slug = (string)($row['slug'] ?? '');
-                    $path = $slug !== ''
-                        ? (($postType === 'Page') ? bms_url_path('pages/' . $slug . '/') : bms_url_path('stream/' . $slug . '/'))
-                        : 'database record #' . (int)($row['id'] ?? 0);
-                    $references[] = [
-                        'label' => $status . ' ' . $postType,
-                        'file' => (string)($row['title'] ?? $slug ?: 'Untitled'),
-                        'path' => $path,
-                    ];
-                    if (count($references) >= $limit) {
-                        return $references;
-                    }
-                }
+            foreach (['content_body', 'content_front_matter', 'description'] as $column) {
+                $param = ':needle_' . $index . '_' . $column;
+                $where[] = $column . ' LIKE ' . $param;
+                $params[$param] = '%' . addcslashes($needle, "\\%_") . '%';
             }
-        } catch (Throwable $e) {
-            throw new RuntimeException('Current post and page usage could not be checked.', 0, $e);
         }
+        if ($where) {
+            $sql = 'SELECT id, title, slug, status, post_type FROM ' . bms_table('posts') . ' WHERE ' . implode(' OR ', $where) . ' ORDER BY updated_at DESC LIMIT ' . max(1, $limit);
+            $stmt = bms_db()->prepare($sql);
+            $stmt->execute($params);
+            foreach ($stmt->fetchAll() ?: [] as $row) {
+                $postType = (string)($row['post_type'] ?? 'stream') === 'page' ? 'Page' : 'Stream Post';
+                $status = match ((string)($row['status'] ?? 'draft')) {
+                    'published' => 'Published', 'scheduled' => 'Scheduled', 'trash' => 'Trashed', default => 'Draft',
+                };
+                $slug = (string)($row['slug'] ?? '');
+                $path = $slug !== ''
+                    ? (($postType === 'Page') ? bms_url_path('pages/' . $slug . '/') : bms_url_path('stream/' . $slug . '/'))
+                    : 'database record #' . (int)($row['id'] ?? 0);
+                $references[] = [
+                    'label' => $status . ' ' . $postType,
+                    'file' => (string)($row['title'] ?? $slug ?: 'Untitled'),
+                    'path' => $path,
+                ];
+                if (count($references) >= $limit) {
+                    return $references;
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        throw new RuntimeException('Current post and page usage could not be checked.', 0, $e);
     }
 
-    $roots = [];
-    if (function_exists('bms_content_path')) {
-        $roots = [
-            'Draft Markdown import' => bms_content_path('drafts'),
-            'Published Markdown import' => bms_content_path('published'),
-            'Page draft Markdown import' => bms_content_path('pages/drafts'),
-            'Published page Markdown import' => bms_content_path('pages/published'),
-        ];
-    }
+    $roots = [
+        'Draft Markdown import' => bms_content_path('drafts'),
+        'Published Markdown import' => bms_content_path('published'),
+        'Page draft Markdown import' => bms_content_path('pages/drafts'),
+        'Published page Markdown import' => bms_content_path('pages/published'),
+    ];
 
     foreach ($roots as $label => $root) {
         if (!is_dir($root)) {

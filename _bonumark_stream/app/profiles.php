@@ -30,7 +30,7 @@ function bms_profile_user_is_viewable(array $user): bool
         return true;
     }
 
-    $current = function_exists('bms_current_user') ? bms_current_user() : [];
+    $current = bms_current_user();
     return (int)($current['id'] ?? 0) === (int)($user['id'] ?? 0) || bms_current_user_can('manage_users');
 }
 
@@ -108,10 +108,6 @@ function bms_user_avatar_normalize_path(string $path): string
 
 function bms_user_avatar_generate_variants(string $avatarPath): void
 {
-    if (!function_exists('bms_media_image_dimensions_for_public_path') || !function_exists('bms_media_generate_responsive_variant')) {
-        return;
-    }
-
     $relative = bms_user_avatar_normalize_path($avatarPath);
     if ($relative === '' || preg_match('#^https?://#i', $relative) || !str_starts_with($relative, 'media/avatars/')) {
         return;
@@ -129,10 +125,6 @@ function bms_user_avatar_generate_variants(string $avatarPath): void
 
 function bms_user_avatar_ensure_variant(string $avatarPath, int $targetWidth): string
 {
-    if (!function_exists('bms_media_generated_relative_path') || !function_exists('bms_media_image_dimensions_for_public_path') || !function_exists('bms_media_generate_responsive_variant') || !function_exists('bms_public_path')) {
-        return '';
-    }
-
     $targetWidth = (int)$targetWidth;
     if ($targetWidth < 1 || !in_array($targetWidth, bms_user_avatar_variant_widths(), true)) {
         return '';
@@ -163,10 +155,6 @@ function bms_user_avatar_ensure_variant(string $avatarPath, int $targetWidth): s
 
 function bms_user_avatar_variant_url(string $avatarPath, int $targetWidth = 192, bool $allowLargerFallback = true): string
 {
-    if (!function_exists('bms_media_generated_relative_path') || !function_exists('bms_public_path') || !function_exists('bms_url_path')) {
-        return '';
-    }
-
     $relative = bms_user_avatar_normalize_path($avatarPath);
     if ($relative === '' || preg_match('#^https?://#i', $relative) || !str_starts_with($relative, 'media/avatars/')) {
         return '';
@@ -240,17 +228,14 @@ function bms_user_avatar_markup(array $user, string $class = '', int $targetWidt
     if ($url !== '') {
         $name = trim((string)($user['display_name'] ?? $user['username'] ?? ''));
         $alt = $name !== '' ? $name : 'Profile picture';
-        if (function_exists('bms_media_image_attributes')) {
-            $attributes = bms_media_image_attributes($url, $alt, [
-                'class' => 'stream-author-avatar stream-author-image' . $extraClass,
-                'loading' => 'lazy',
-                'decoding' => 'async',
-                'width' => $displaySize,
-                'height' => $displaySize,
-            ]);
-            return '<img ' . $attributes . '>';
-        }
-        return '<img class="stream-author-avatar stream-author-image' . $extraClass . '" src="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" alt="' . htmlspecialchars($alt, ENT_QUOTES, 'UTF-8') . '" width="' . $displaySize . '" height="' . $displaySize . '" loading="lazy" decoding="async">';
+        $attributes = bms_media_image_attributes($url, $alt, [
+            'class' => 'stream-author-avatar stream-author-image' . $extraClass,
+            'loading' => 'lazy',
+            'decoding' => 'async',
+            'width' => $displaySize,
+            'height' => $displaySize,
+        ]);
+        return '<img ' . $attributes . '>';
     }
 
     return '<span class="stream-author-avatar stream-author-initials' . $extraClass . '">' . htmlspecialchars(bms_user_initials($user), ENT_QUOTES, 'UTF-8') . '</span>';
@@ -330,9 +315,7 @@ function bms_user_avatar_delete_file(string $avatarPath): void
     if (is_file($file)) {
         @unlink($file);
     }
-    if (function_exists('bms_media_delete_generated_variants')) {
-        bms_media_delete_generated_variants($avatarPath);
-    }
+    bms_media_delete_generated_variants($avatarPath);
 }
 
 function bms_remove_current_user_avatar(): array
@@ -526,7 +509,7 @@ function bms_profile_identity_for_user(int $userId, ?array $user = null): array
         // rendering the legacy profile instead of failing the public request.
     }
 
-    if (!$identity['links'] && is_array($user) && function_exists('bms_profile_social_links_for_user')) {
+    if (!$identity['links'] && is_array($user)) {
         $identity['links'] = bms_profile_social_links_for_user($user);
     }
 
@@ -667,7 +650,7 @@ function bms_profile_featured_internal_content(string $type, string $target): ?a
     if ($slug === '') {
         return null;
     }
-    if (in_array($type, ['stream', 'page'], true) && function_exists('bms_find_database_content_by_slug_status')) {
+    if (in_array($type, ['stream', 'page'], true)) {
         return bms_find_database_content_by_slug_status($slug, 'published', $type);
     }
     return null;
@@ -804,9 +787,9 @@ function bms_profile_resolved_featured_items(array $items): array
             if ($title === '') {
                 $title = $type === 'page' ? 'Page' : 'Stream Post';
             }
-            $url = $type === 'page' && function_exists('bms_page_url_for_page')
+            $url = $type === 'page'
                 ? bms_page_url_for_page($content)
-                : (function_exists('bms_stream_url_for_post') ? bms_stream_url_for_post($content) : '');
+                : bms_stream_url_for_post($content);
             if ($url === '') {
                 continue;
             }
@@ -2123,24 +2106,14 @@ function bms_profile_metadata_plain_text(string $text, int $limit = 160): string
         return '';
     }
 
-    if (function_exists('bms_markdown_to_html')) {
-        $text = bms_html_strip_tags(bms_html_block_spaces((string)bms_markdown_to_html($text, false)));
-    } else {
-        $text = bms_html_strip_tags(bms_html_block_spaces($text));
-    }
+    $text = bms_html_strip_tags(bms_html_block_spaces((string)bms_markdown_to_html($text, false)));
     $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '');
     if ($text === '') {
         return '';
     }
 
-    if (function_exists('bms_stream_limit_text')) {
-        return bms_stream_limit_text($text, $limit, '…');
-    }
-    if (function_exists('mb_strlen') && function_exists('mb_substr')) {
-        return bms_text_length($text) > $limit ? rtrim(bms_text_substr($text, 0, max(0, $limit - 1))) . '…' : $text;
-    }
-    return strlen($text) > $limit ? rtrim(substr($text, 0, max(0, $limit - 1))) . '…' : $text;
+    return bms_stream_limit_text($text, $limit, '…');
 }
 
 function bms_profile_metadata_description(array $user, array $identity): string
@@ -2174,11 +2147,11 @@ function bms_profile_absolute_public_url(string $pathOrUrl): string
         return $pathOrUrl;
     }
 
-    $basePath = function_exists('bms_base_path') ? bms_base_path() : '';
+    $basePath = bms_base_path();
     if ($basePath !== '' && ($pathOrUrl === $basePath || str_starts_with($pathOrUrl, $basePath . '/'))) {
         $pathOrUrl = substr($pathOrUrl, strlen($basePath));
     }
-    return function_exists('bms_site_url') ? bms_site_url(ltrim($pathOrUrl, '/')) : $pathOrUrl;
+    return bms_site_url(ltrim($pathOrUrl, '/'));
 }
 
 function bms_profile_metadata_same_as(array $user, array $links): array
@@ -2261,7 +2234,7 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
     $username = trim((string)($user['username'] ?? ''));
     $description = bms_profile_metadata_description($user, $identity);
     $visibility = (string)($user['profile_visibility'] ?? 'public') === 'private' ? 'private' : 'public';
-    $avatarUrl = bms_profile_absolute_public_url(function_exists('bms_user_avatar_url') ? bms_user_avatar_url($user, 192, true) : '');
+    $avatarUrl = bms_profile_absolute_public_url(bms_user_avatar_url($user, 192, true));
     $coverAbsolute = bms_profile_absolute_public_url($coverUrl);
     $imageUrl = $coverAbsolute !== '' ? $coverAbsolute : $avatarUrl;
     $imageAlt = $imageUrl !== '' ? ($coverAbsolute !== '' ? $name . ' profile cover' : $name . ' profile picture') : '';
@@ -2310,14 +2283,14 @@ function bms_profile_page_html(?array $user): string
     $showPostCount = $user && !empty($identity['show_post_count']);
     $showCommentCount = $user && !empty($identity['show_comment_count']);
     $showMemberSince = $user && !empty($identity['show_member_since']);
-    $current = function_exists('bms_current_user') ? bms_current_user() : [];
+    $current = bms_current_user();
     $isOwner = $user && (int)($current['id'] ?? 0) > 0 && (int)($current['id'] ?? 0) === (int)($user['id'] ?? 0);
     $coverUrl = $user ? bms_profile_cover_url($identity) : '';
     $canonicalAbsolute = bms_profile_absolute_public_url($canonicalPath);
     $metadataDescription = $user ? bms_profile_metadata_description($user, $identity) : '';
     $socialTitle = $titleRaw;
     $headlineForMetadata = trim((string)($identity['headline'] ?? ''));
-    if ($user && $headlineForMetadata !== '' && function_exists('bms_seo_join_title_parts')) {
+    if ($user && $headlineForMetadata !== '') {
         $socialTitle = bms_seo_join_title_parts([$titleRaw, $headlineForMetadata], 100);
     }
     $profileMetadata = bms_profile_metadata_payload($user, $identity, $links, $interests, $canonicalAbsolute, $coverUrl);
@@ -2340,7 +2313,7 @@ function bms_profile_page_html(?array $user): string
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
-        'favicon_tags' => function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '',
+        'favicon_tags' => bms_site_favicon_tags(),
         'head_preload_html' => $coverPreloadMarkup,
         'theme_script_tags' => bms_public_theme_script_tags(),
         'body_class' => bms_public_theme_class('profile-page'),

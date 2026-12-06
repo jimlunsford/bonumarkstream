@@ -337,8 +337,8 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         $comments[] = [
             'author_name' => (string)($comment['display_name'] ?? 'Commenter'),
             'username' => (string)($comment['username'] ?? ''),
-            'profile_url' => function_exists('bms_public_profile_url_for_user') ? bms_public_profile_url_for_user($comment) : bms_url_path('profile/' . rawurlencode((string)($comment['username'] ?? ''))),
-            'avatar_html' => function_exists('bms_user_avatar_markup') ? bms_user_avatar_markup($comment, 'comment-avatar-image', 96, 96, false) : '<span class="stream-author-avatar stream-author-initials">' . htmlspecialchars(bms_user_initials($comment), ENT_QUOTES, 'UTF-8') . '</span>',
+            'profile_url' => bms_public_profile_url_for_user($comment),
+            'avatar_html' => bms_user_avatar_markup($comment, 'comment-avatar-image', 96, 96, false),
             'body' => (string)($comment['body'] ?? ''),
             'created_at' => (string)($comment['created_at'] ?? ''),
             'source' => 'local',
@@ -402,7 +402,7 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         'can_create_comment_account' => $canCreateCommentAccount,
         'login_url' => bms_url_path('account.php?return_to=' . rawurlencode($commentReturnTo)),
         'register_url' => bms_url_path('account.php?action=register&return_to=' . rawurlencode($commentReturnTo) . '#create-account'),
-        'csrf' => function_exists('bms_csrf_token') ? bms_csrf_token() : '',
+        'csrf' => bms_csrf_token(),
         'comments_url' => bms_url_path('comments.php'),
     ];
 }
@@ -464,7 +464,7 @@ function bms_comments_mount_view_data(array $page): ?array
 function bms_render_comments_mount(array $page): string
 {
     require_once __DIR__ . '/themes.php';
-    if (function_exists('bms_public_preview_mode') && bms_public_preview_mode()) {
+    if (bms_public_preview_mode()) {
         return bms_render_comments_preview_panel($page);
     }
     $view = bms_comments_mount_view_data($page);
