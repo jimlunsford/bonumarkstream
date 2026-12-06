@@ -31,6 +31,12 @@
  *   with HTML in it;
  * - the Account page's excerpts of the owner's comments: one written as
  *   HTML paragraphs, and one with "<3" in it (Work 59D, L55);
+ * - "I <3 this" in full (Work 59F, L57): the site name as plain text (the
+ *   web app manifest's name and short name); the tagline Admin saves, and
+ *   the tagline as the public header, the home page's description and
+ *   title, the feed, and the manifest show it; the Dashboard's title for a
+ *   scheduled Stream Post with no title, where a code span keeps its text
+ *   too; and the import preview's excerpt of a Markdown file;
  * - the editor, in Chrome (scripts/plain-text-blocks-browser-test.cjs): the
  *   word count of a Visual pane with a list, a nested item, and a table, and
  *   after Enter and Shift+Enter are typed there; and the Markdown that HTML
@@ -252,6 +258,67 @@ bts_section('Plain text from HTML', static function () use ($source): void {
         bts_check(str_contains($stored, $needle), 'Update Post saves the same: ' . plain_text_show($needle) . (str_contains($stored, $needle) ? '' : ' (saved ' . plain_text_show($stored) . ')'));
     }
     bts_remove_tree($report);
+    bts_site_stop($site);
+});
+
+bts_section('"<3" in the site name, tagline, Dashboard, and import preview (Work 59F, L57)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $visitor = [];
+    $heart = 'I <3 this';
+    $find = static function (string $html, string $pattern): ?string {
+        return preg_match($pattern, $html, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
+    };
+    $save = static function (string $name, string $tagline) use ($site, &$owner): void {
+        $page = bts_request($site, '/admin/settings.php', $owner);
+        $saved = bts_request($site, '/admin/settings.php', $owner, ['csrf_token' => bts_token((string)$page['body']), 'site_name' => $name, 'site_tagline' => $tagline, 'timezone' => 'UTC', 'site_admin_email' => '']);
+        bts_check($saved['status'] === 302, 'Admin → General settings saves the site name ' . plain_text_show($name) . ' and the tagline ' . plain_text_show($tagline));
+    };
+
+    // The site name as plain text.
+    $save($heart, 'Plain tagline');
+    $manifest = json_decode((string)bts_request($site, '/manifest.php', $visitor)['body'], true) ?: [];
+    plain_text_expect($manifest['name'] ?? null, $heart, 'The web app manifest\'s name, from the site name ' . plain_text_show($heart) . ',');
+    plain_text_expect($manifest['short_name'] ?? null, $heart, 'The web app manifest\'s short name');
+
+    // The tagline: saved in full, and in full as plain text.
+    $save('Heart site', $heart);
+    $read = bts_pdo()->prepare('SELECT setting_value FROM `' . bts_site($site)['prefix'] . "settings` WHERE setting_key = 'site_tagline'");
+    $read->execute();
+    $stored = $read->fetchColumn();
+    plain_text_expect(is_string($stored) ? html_entity_decode($stored, ENT_QUOTES | ENT_HTML5, 'UTF-8') : null, $heart, 'The tagline Admin saves, as text,');
+    $home = (string)bts_request($site, '/', $visitor)['body'];
+    plain_text_expect($find($home, '#<p class="site-tagline">([^<]*)</p>#'), $heart, 'The tagline in the public header');
+    plain_text_expect($find($home, '#<meta name="description" content="([^"]*)"#'), $heart, 'The home page\'s description, from the tagline,');
+    plain_text_expect($find($home, '#<title>([^<]*)</title>#'), 'Heart site | ' . $heart, 'The home page\'s title, with the tagline,');
+    $feed = (string)bts_request($site, '/feed.xml', $visitor)['body'];
+    plain_text_expect($find($feed, '#<channel>.*?<description>([^<]*)</description>#s'), $heart, 'The feed\'s description, from the tagline,');
+    $manifest = json_decode((string)bts_request($site, '/manifest.php', $visitor)['body'], true) ?: [];
+    plain_text_expect($manifest['description'] ?? null, $heart, 'The web app manifest\'s description, from the tagline,');
+
+    // Admin: a scheduled Stream Post with no title, on the Dashboard.
+    foreach ([$heart => $heart, 'Use `<div>` here' => 'Use <div> here'] as $body => $expected) {
+        bts_run($site, <<<'PHP'
+            $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+            $pdo->exec('DELETE FROM `' . $prefix . "posts` WHERE slug = 'untitled-heart'");
+            $body = "\n" . $arguments['body'] . "\n";
+            $when = gmdate('Y-m-d H:i:s', time() + 30 * 86400);
+            $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, '', 'untitled-heart', 'scheduled', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/scheduled/untitled-heart.md', NULL, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), NULL)")
+                ->execute([$owner, $body, substr($when, 0, 10), $when, hash('sha256', $body)]);
+            bts_out(true);
+            PHP, ['body' => $body]);
+        preg_match_all('#<h3>([^<]*)</h3>#', (string)bts_request($site, '/admin/', $owner)['body'], $matches);
+        $titles = array_map(static fn(string $title): string => html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches[1] ?? []);
+        bts_check(in_array($expected, $titles, true), 'The Dashboard\'s title for a scheduled Stream Post with no title and the body ' . plain_text_show($body) . ' reads ' . plain_text_show($expected) . (in_array($expected, $titles, true) ? '' : ' (titles ' . plain_text_show($titles) . ')'));
+    }
+
+    // Admin: the import preview's excerpt of a Markdown file.
+    $page = bts_request($site, '/admin/import.php', $owner);
+    $preview = bts_request($site, '/admin/import.php', $owner, ['csrf_token' => bts_token((string)$page['body']), 'import_action' => 'preview', 'import_source' => 'upload'], ['files' => ['import_file' => ['heart.md', 'application/octet-stream', "---\ntitle: Heart\nslug: heart\nstatus: published\n---\n{$heart}\n"]]]);
+    if ($preview['status'] === 302) {
+        $preview = bts_request($site, '/admin/import.php', $owner);
+    }
+    plain_text_expect($find((string)$preview['body'], '#<div class="import-preview-list">.*?<p>([^<]*)</p>#s'), $heart, 'The import preview\'s excerpt of a Markdown file with the text ' . plain_text_show($heart) . ',');
     bts_site_stop($site);
 });
 

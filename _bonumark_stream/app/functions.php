@@ -388,17 +388,26 @@ function bms_text_keep_code_spans(string $text, callable $clean): string
     return strtr($clean($text), $spans);
 }
 
+/**
+ * $text as one line of plain text: tags out, entities decoded, white space
+ * collapsed. A "<" that begins no tag stays, with the text after it, so a
+ * site name or tagline such as "I <3 this" reads in full.
+ */
 function bms_plain_text(string $text): string
 {
-    $text = html_entity_decode(strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
     return trim($text);
 }
 
 
+/**
+ * The text between the links of a tagline or footer, as bms_plain_text()
+ * reads it, with the white space at its ends kept.
+ */
 function bms_site_identity_text_segment(string $text): string
 {
-    $text = html_entity_decode(strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
     return $text;
 }
