@@ -593,6 +593,11 @@ body.bonumark-admin .system-workspace h3 { font-size: 1rem; line-height: 1.5; }
 body.bonumark-admin .system-intro { color: var(--admin-muted); margin-bottom: 24px; }
 body.bonumark-admin .system-section { margin: 0 0 28px; min-width: 0; }
 body.bonumark-admin .system-section > h2 { margin-bottom: 12px; }
+/* Recovery's two views, Links and Editor: the filter row of Pages, at every width. */
+body.bonumark-admin .recovery-views { border: 0; display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 16px; overflow: visible; padding: 0; }
+body.bonumark-admin .recovery-views a { align-items: center; background: transparent; border: 0; border-radius: var(--admin-radius-sm); color: var(--admin-muted); display: inline-flex; flex: 0 1 auto; font-size: .875rem; font-weight: 500; min-height: 44px; overflow-wrap: anywhere; padding: 8px 12px; }
+body.bonumark-admin .recovery-views a.active { background: var(--admin-selected); box-shadow: inset 0 -2px var(--admin-accent); color: var(--admin-accent); font-weight: 700; }
+body.bonumark-admin .recovery-views a:hover { background: var(--admin-surface); color: var(--admin-text); }
 body.bonumark-admin .system-summary {
   background: transparent;
   border: 0;

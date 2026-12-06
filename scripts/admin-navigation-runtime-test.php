@@ -304,8 +304,23 @@ try {
     }
     bms_navigation_test_expect((bool)array_filter($contentLinks, static fn(array $link): bool => str_contains($link['href'], '?compose=1#stream-composer')), 'Frontend composer remains a secondary Content destination');
     bms_navigation_test_expect(!(bool)array_filter(bms_navigation_test_links($pages['content.php'], 'primary-button'), static fn(array $link): bool => str_contains($link['href'], '?compose=1')), 'Content does not promote the frontend composer to a primary Admin action');
-    foreach (['system-check.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'upgrade.php', 'link-recovery.php', 'editor-recovery.php', 'help.php'] as $route) {
+    foreach (['system-check.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'upgrade.php', 'link-recovery.php', 'help.php'] as $route) {
         bms_navigation_test_expect(str_contains($pages['tools.php'], '/admin/' . $route), 'System landing preserves ' . $route);
+    }
+    // One System tab, Recovery, holds both recovery screens as its Links and Editor views.
+    $systemTabs = bms_navigation_test_links(bms_navigation_test_landmark($pages['tools.php'], 'admin-context-nav'));
+    bms_navigation_test_expect(array_column($systemTabs, 'label') === ['Overview', 'System Check', 'Scheduled tasks', 'Export', 'Import', 'Upgrade', 'Recovery', 'Help'],
+        'System has one Recovery tab (' . implode(', ', array_column($systemTabs, 'label')) . ')');
+    foreach (['link-recovery.php' => ['page', 'Links'], 'editor-recovery.php' => ['location', 'Editor']] as $route => [$current, $view]) {
+        $tabs = bms_navigation_test_links(bms_navigation_test_landmark($pages[$route], 'admin-context-nav'));
+        $active = array_values(array_filter($tabs, static fn(array $link): bool => isset($link['aria-current'])));
+        bms_navigation_test_expect(count($active) === 1 && $active[0]['label'] === 'Recovery' && $active[0]['aria-current'] === $current && str_ends_with($active[0]['href'], '/admin/link-recovery.php'),
+            $route . ': the Recovery tab is the current one (' . $current . ')');
+        $views = array_map(static fn(array $link): string => $link['label'] . ' ' . (string)parse_url($link['href'], PHP_URL_PATH) . ' ' . ($link['aria-current'] ?? '-'),
+            bms_navigation_test_links(bms_navigation_test_landmark($pages[$route], 'recovery-views')));
+        bms_navigation_test_expect($views === ['Links /admin/link-recovery.php ' . ($view === 'Links' ? 'page' : '-'), 'Editor /admin/editor-recovery.php ' . ($view === 'Editor' ? 'page' : '-')],
+            $route . ': Recovery shows its Links and Editor views, ' . $view . ' current (' . implode('; ', $views) . ')');
+        bms_navigation_test_expect(str_contains($pages[$route], '<h1>Recovery</h1>'), $route . ': the screen is titled Recovery');
     }
     bms_navigation_test_expect(str_contains($pages['help.php'], '/admin/welcome.php'), 'Help preserves discoverable onboarding access');
     $primary = bms_navigation_test_landmark($index, 'admin-sidebar-nav');

@@ -293,7 +293,7 @@ bts_section('Link recovery screen', static function () use ($source): void {
     $items = link_recovery_fixture();
     $owner = bts_login($site);
     $response = bts_request($site, '/admin/link-recovery.php', $owner);
-    bts_check($response['status'] === 200, 'Admin → System → Link Recovery answers 200 (HTTP ' . $response['status'] . ')');
+    bts_check($response['status'] === 200, 'Admin → System → Recovery → Links answers 200 (HTTP ' . $response['status'] . ')');
     $screen = link_recovery_read_screen($response['body']);
 
     foreach ($items as $slug => $item) {
@@ -321,7 +321,7 @@ bts_section('Link recovery screen', static function () use ($source): void {
     bts_check(str_contains($response['body'], 'Pages keep no revisions'), 'The Page says why Restore is not offered for it');
     bts_check(($screen['forms']['Mail and archive'] ?? [])[0] === 'Restore all 4 links in “Mail and archive”', 'A post with several found links offers Restore all (' . json_encode($screen['forms']['Mail and archive'] ?? []) . ')');
     $tools = bts_request($site, '/admin/tools.php', $owner);
-    bts_check(str_contains($tools['body'], '/admin/link-recovery.php'), 'Admin → System lists Link Recovery');
+    bts_check(str_contains($tools['body'], '/admin/link-recovery.php'), 'Admin → System lists Recovery, which opens on Links');
 
     // Restore one link.
     $id = (int)$ids['v087-post'];

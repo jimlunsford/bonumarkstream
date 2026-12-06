@@ -25,7 +25,7 @@ if ($mode==='snapshot') {
     echo json_encode(['posts'=>$q->fetchAll(PDO::FETCH_ASSOC),'settings'=>$setting->fetchAll(PDO::FETCH_KEY_PAIR)]);
 }
 `;
-const routes=['tools','system-check','scheduled-tasks','export','import','import-markdown','upgrade','help'];
+const routes=['tools','system-check','scheduled-tasks','export','import','import-markdown','upgrade','link-recovery','editor-recovery','help'];
 if(!root||!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)||!path.basename(root).startsWith('bms-system-test-')||process.env.BMS_DB_DANGER_RESET!=='1'||!fs.readFileSync(root+'/_bonumark_stream/app/upgrader.php','utf8').includes('Synthetic install barrier: no replacement performed.'))throw Error('Refusing browser checks outside the guarded disposable fixture');
 const result={version:'',checks:[],assertions:[],captures:[],errors:[],downloads:[],submissions:[]};
 fs.mkdirSync(out+'/screenshots',{recursive:true});
@@ -49,6 +49,8 @@ const exportsDir=root+'/_bonumark_stream/tmp/exports';const cleaned=()=>!fs.exis
 (async()=>{const browser=await chromium.launch({executablePath:process.env.BMS_CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run']});result.version=await browser.version();try{
  const {ctx,page}=await setup(browser);
  for(const width of [1440,390,320]){await page.setViewportSize({width,height:1000});for(const route of routes){await visit(page,route);await inspect(page,route,width);if(route==='export'){expect(await page.locator('.system-export-row button:enabled').count()===5,'All five export controls enabled at '+width);expect(!await page.getByText('Static output unavailable',{exact:true}).count(),'No false renderer-unavailable notice at '+width);}await shot(page,route+'-'+width+'-dark');}}
+ // On a phone (390 x 844) the System tabs take at most three rows, on every System screen.
+ await page.setViewportSize({width:390,height:844});for(const route of [...routes,'welcome']){await visit(page,route);const rows=await page.evaluate(()=>new Set([...document.querySelectorAll('.admin-context-nav .admin-context-link')].map(e=>Math.round(e.getBoundingClientRect().top))).size);result.checks.push({label:route+' System tabs at 390 x 844',rows});expect(rows>0&&rows<=3,route+': the System tabs take at most three rows at 390 x 844 ('+rows+')');}
  for(const mode of ['precheck','blocked','recovery']){await session(ctx,'clear');await session(ctx,mode);for(const width of [1440,390,320]){await page.setViewportSize({width,height:1000});await visit(page,'upgrade');await inspect(page,'upgrade-'+mode,width);if(mode==='blocked')expect(await page.locator('button[name=confirm_upgrade]').isDisabled(),'Blocked upgrade remains disabled at '+width);if(mode==='recovery')expect(await page.locator('.upgrade-recovery-panel').isVisible(),'Recovery barrier is visible at '+width);await shot(page,'upgrade-'+mode+'-'+width);}}
  await submit(page,page.locator('button[name=cancel_upgrade]'));expect(await page.locator('button[name=confirm_upgrade]').count()===0,'Native Cancel Package clears pending upgrade');await session(ctx,'clear');
  const input=root+'/synthetic-import-with-a-long-filename-for-responsive-review.json';fs.writeFileSync(input,JSON.stringify([{title:'Browser import draft',slug:'browser-import',body:'Synthetic imported browser body.',date:'2026-01-02',status:'draft'}]));

@@ -469,7 +469,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     $all = editor_recovery_all_pages($site, $owner);
     $first = $all['pages'][0];
     bts_check($first['status'] === 200 && array_filter($all['pages'], static fn(array $page): bool => $page['status'] !== 200) === [],
-        'Admin → System → Editor Recovery answers 200 on each of its ' . count($all['pages']) . ' pages (HTTP ' . $first['status'] . ')');
+        'Admin → System → Recovery → Editor answers 200 on each of its ' . count($all['pages']) . ' pages (HTTP ' . $first['status'] . ')');
     $candidates = count(array_filter($posts, static fn(array $post): bool => $post['type'] === 'stream' && $post['status'] !== 'trash' && $post['title'] !== 'No revisions'));
     bts_check(($first['screen']['summary']['Stream Posts with revisions'] ?? '') === (string)$candidates,
         'The summary counts the ' . $candidates . ' Stream Posts with revisions (' . ($first['screen']['summary']['Stream Posts with revisions'] ?? '?') . ')');
@@ -568,9 +568,9 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         bts_check(!isset($all['items'][$title]), $label . ' is not listed');
     }
     $tools = bts_request($site, '/admin/tools.php', $owner);
-    bts_check(str_contains($tools['body'], '/admin/editor-recovery.php'), 'Admin → System lists Editor Recovery');
+    bts_check(str_contains($tools['body'], '/admin/link-recovery.php'), 'Admin → System lists Recovery, which opens on Links');
     $links = bts_request($site, '/admin/link-recovery.php', $owner);
-    bts_check(str_contains($links['body'], 'href="/admin/editor-recovery.php"'), 'Link Recovery links to Editor Recovery');
+    bts_check(str_contains($links['body'], 'href="/admin/editor-recovery.php"'), 'Recovery → Links links to the Editor view');
 
     // Restore one block of a post with two.
     $id = (int)$ids['visual-nested-and-title'];
