@@ -81,7 +81,7 @@ bms_admin_header('Recovery');
 echo bms_admin_recovery_views('editor-recovery.php');
 ?>
 <div class="system-workspace">
-  <p class="system-intro">Blocks of your Stream Posts that v0.8.7’s editor rewrote when a post was saved from the full editor, such as nested lists made flat, lists numbered again from 1, link and image titles, code languages and alternative text changed, and hard-wrapped lines joined, with the block as an earlier revision of the same post had it. Reading this page changes nothing. A block changes only when you choose Restore.</p>
+  <p class="system-intro">Blocks of your Stream Posts that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor, such as nested lists made flat, lists numbered again from 1, link and image titles, code languages and alternative text changed, and hard-wrapped lines joined, with the block as an earlier revision of the same post had it. Reading this page changes nothing. A block changes only when you choose Restore.</p>
   <p class="system-note">Pages are not covered: they keep no revisions. Saves made by v0.5.0 to v0.8.5, whose editor also rewrote a post when it was saved, are listed too; saves made by earlier versions are listed only where they rewrote a block exactly as one of those versions did. Links written as <code>#</code> are also listed under <a href="<?= $escape(bms_admin_url('link-recovery.php')) ?>">Links</a>; restoring a block here puts back its links’ addresses too.</p>
   <?php if ($screen === null): ?>
     <div class="notice-stack"><div class="flash notice error" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Posts could not be read</strong><p><?= $escape($loadError) ?></p></div></div></div>
@@ -98,7 +98,7 @@ echo bms_admin_recovery_views('editor-recovery.php');
     </section>
     <?php else: ?>
     <section class="system-section" id="rewritten-blocks" aria-labelledby="rewritten-blocks-heading">
-      <div class="settings-record-heading"><div><h2 id="rewritten-blocks-heading">Rewritten blocks</h2><p class="meta">Each block is shown as it is now and as the earlier revision had it. A block is found when the post holds exactly what v0.8.7’s editor made of the earlier block; Restore puts the earlier block back and changes nothing else. The version before the restore is kept as a revision. A block marked unsure is not restored: compare the revision with the post and choose.</p></div><span class="operation-risk-label is-sensitive">Restore writes the post</span></div>
+      <div class="settings-record-heading"><div><h2 id="rewritten-blocks-heading">Rewritten blocks</h2><p class="meta">Each block is shown as it is now and as the earlier revision had it. A block is found when the post holds exactly what the editor of v0.5.0 to v0.8.7 made of the earlier block; Restore puts the earlier block back and changes nothing else. The version before the restore is kept as a revision. A block marked unsure is not restored: compare the revision with the post and choose.</p></div><span class="operation-risk-label is-sensitive">Restore writes the post</span></div>
       <?php if ($screen['items'] === []): ?>
         <div class="settings-empty-state"><h3>None in these posts.</h3><p class="meta">No post checked on this page holds a block that v0.8.7’s editor rewrote.<?= $screen['more'] ? ' Older posts are checked on the next page.' : '' ?></p></div>
       <?php else: ?>

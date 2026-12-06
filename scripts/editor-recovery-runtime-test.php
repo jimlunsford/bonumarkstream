@@ -58,6 +58,9 @@
  *   its rewritten block found, and Restore puts back exactly that block;
  * - a site without rewritten blocks says so, with no Restore label, as Link
  *   Recovery does when no link points at #;
+ * - the screen's opening sentence, its explanation of Rewritten blocks, and
+ *   the Recovery entry of Admin → System name the editor of v0.5.0 to v0.8.7
+ *   (Work 59F, L59);
  * - with about 15,000 posts at memory_limit=128M, the first, next and last
  *   pages, and a page of 400 posts without results, answer 200 and stay well
  *   below the limit.
@@ -497,6 +500,13 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check(str_contains($first['body'], 'Pages are not covered: they keep no revisions.'), 'The screen says Pages are not covered');
     bts_check(str_contains($first['body'], 'Saves made by v0.5.0 to v0.8.5, whose editor also rewrote a post when it was saved, are listed too; saves made by earlier versions are listed only where they rewrote a block exactly as one of those versions did.'),
         'The screen says which earlier saves it covers');
+    // The editor of every version whose saves are listed (Work 59F, L59).
+    foreach ([
+        'Blocks of your Stream Posts that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor,' => 'The screen\'s opening sentence',
+        'A block is found when the post holds exactly what the editor of v0.5.0 to v0.8.7 made of the earlier block;' => 'The explanation of Rewritten blocks',
+    ] as $needle => $what) {
+        bts_check(str_contains($first['body'], $needle), $what . ' names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($needle));
+    }
     bts_check(count($all['pages']) > 1 && str_contains($all['pages'][1]['screen']['summary']['Checked on this page'] ?? '', 'newest first'), 'Posts are listed newest first, a page at a time');
     $listedOnce = [];
     foreach ($all['pages'] as $page) {
@@ -591,6 +601,8 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     }
     $tools = bts_request($site, '/admin/tools.php', $owner);
     bts_check(str_contains($tools['body'], '/admin/link-recovery.php'), 'Admin → System lists Recovery, which opens on Links');
+    $entry = 'Find links an earlier editor wrote as # and blocks the editor of v0.5.0 to v0.8.7 rewrote, such as flattened lists, and put back what an earlier revision had.';
+    bts_check(str_contains($tools['body'], $entry), 'Admin → System\'s Recovery entry names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($entry));
     $links = bts_request($site, '/admin/link-recovery.php', $owner);
     bts_check(str_contains($links['body'], 'href="/admin/editor-recovery.php"'), 'Recovery → Links links to the Editor view');
 
