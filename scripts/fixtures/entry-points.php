@@ -12,6 +12,11 @@
  * runs the owner's CLI tools; ep_activitypub_on() turns ActivityPub on, as a
  * site behind an HTTPS proxy has it. Every check is a bts_check().
  *
+ * Every HTML answer of a crawl is also held to the page rules (Work 62C):
+ * it carries the Content Security Policy, and its markup holds no inline
+ * script, no event handler attribute and no javascript: address. See
+ * ep_page_rules().
+ *
  * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
  * BMS_DB_DANGER_RESET=1. CLI only.
  */
@@ -31,6 +36,8 @@ const EP_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4
 
 $GLOBALS['ep_requests'] = 0;
 $GLOBALS['ep_statuses'] = [];
+// The site whose HTML answers are held to the page rules, and what they broke.
+$GLOBALS['ep_pages'] = null;
 
 /**
  * The PHP settings every request and CLI tool runs with: every error is
@@ -94,7 +101,11 @@ function ep_site(string $tree, string $label, string $includes): array
     return ['id' => $id, 'error_log' => $errorLog, 'label' => $label];
 }
 
-/** One request; any answer of 500 or more is a failure. */
+/**
+ * One request; any answer of 500 or more is a failure. While the site's
+ * answers are checked (ep_pages_begin()), an HTML answer is held to the page
+ * rules.
+ */
 function ep_request(array $site, string $path, array &$cookies, ?array $form = null, array $options = []): array
 {
     $GLOBALS['ep_requests']++;
@@ -104,7 +115,110 @@ function ep_request(array $site, string $path, array &$cookies, ?array $form = n
     if ($response['status'] >= 500 || $response['status'] === 0) {
         bts_check(false, $site['label'] . ': ' . $method . ' ' . $path . ' answers below 500 (HTTP ' . $response['status'] . ')');
     }
+    if (($GLOBALS['ep_pages']['id'] ?? '') === $site['id']) {
+        ep_page_rules($method . ' ' . $path, $response);
+    }
     return $response;
+}
+
+/**
+ * Hold every HTML answer to $site's requests to the page rules, until
+ * ep_pages_report(). ep_crawl_site() checks its crawl; a caller may start
+ * earlier, as before the installer runs.
+ */
+function ep_pages_begin(array $site): void
+{
+    if (($GLOBALS['ep_pages']['id'] ?? '') !== $site['id']) {
+        $GLOBALS['ep_pages'] = ['id' => $site['id'], 'answers' => 0, 'policy' => [], 'markup' => []];
+    }
+}
+
+/**
+ * The page rules, for one answer with an HTML body. The answer carries a
+ * Content Security Policy that lets scripts load only from the site itself
+ * (script-src 'self', or 'none'; no inline script, eval, nonce, hash or other
+ * host), and has object-src 'none', base-uri 'self' and frame-ancestors
+ * 'none'. Its markup holds no event handler attribute (on...), no
+ * javascript: address, and no script element without src, except one that
+ * only holds data: application/ld+json or application/json.
+ */
+function ep_page_rules(string $request, array $response): void
+{
+    if ($response['body'] === '' || !str_contains(strtolower(bts_header($response, 'Content-Type')), 'text/html')) {
+        return;
+    }
+    $pages =& $GLOBALS['ep_pages'];
+    $pages['answers']++;
+
+    $directives = [];
+    foreach (explode(';', bts_header($response, 'Content-Security-Policy')) as $directive) {
+        $tokens = preg_split('/\s+/', trim($directive)) ?: [];
+        $name = strtolower((string)array_shift($tokens));
+        if ($name !== '' && !isset($directives[$name])) {
+            $directives[$name] = $tokens;
+        }
+    }
+    $effective = static fn(string $name): array => $directives[$name] ?? $directives['default-src'] ?? [];
+    $wrong = [];
+    if ($directives === []) {
+        $wrong[] = 'no Content-Security-Policy';
+    } else {
+        if (!in_array($effective('script-src'), [["'self'"], ["'none'"]], true)) {
+            $wrong[] = 'script-src ' . (implode(' ', $effective('script-src')) ?: '(none)');
+        }
+        if ($effective('object-src') !== ["'none'"]) {
+            $wrong[] = 'object-src ' . (implode(' ', $effective('object-src')) ?: '(none)');
+        }
+        if (!in_array($directives['base-uri'] ?? [], [["'self'"], ["'none'"]], true)) {
+            $wrong[] = 'base-uri ' . (implode(' ', $directives['base-uri'] ?? []) ?: '(none)');
+        }
+        if (($directives['frame-ancestors'] ?? []) !== ["'none'"]) {
+            $wrong[] = 'frame-ancestors ' . (implode(' ', $directives['frame-ancestors'] ?? []) ?: '(none)');
+        }
+    }
+    if ($wrong !== []) {
+        $pages['policy'][] = $request . ' (HTTP ' . $response['status'] . '): ' . implode(', ', $wrong);
+    }
+
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $response['body']);
+    libxml_clear_errors();
+    $found = [];
+    foreach ((new DOMXPath($document))->query('//*') ?: [] as $element) {
+        if (!$element instanceof DOMElement) {
+            continue;
+        }
+        foreach ($element->attributes ?? [] as $attribute) {
+            $name = strtolower($attribute->nodeName);
+            if (str_starts_with($name, 'on')) {
+                $found[] = '<' . $element->tagName . ' ' . $name . '>';
+            } elseif (in_array($name, ['href', 'src', 'action', 'formaction', 'xlink:href'], true)
+                && str_starts_with(strtolower(preg_replace('/[\x00-\x20]+/', '', $attribute->nodeValue) ?? ''), 'javascript:')) {
+                $found[] = '<' . $element->tagName . ' ' . $name . '="javascript:…">';
+            }
+        }
+        if (strtolower($element->tagName) === 'script' && !$element->hasAttribute('src')
+            && !in_array(strtolower(trim($element->getAttribute('type'))), ['application/ld+json', 'application/json'], true)) {
+            $found[] = '<script' . ($element->hasAttribute('type') ? ' type="' . $element->getAttribute('type') . '"' : '') . '> without src';
+        }
+    }
+    if ($found !== []) {
+        $pages['markup'][] = $request . ': ' . implode(', ', array_unique($found));
+    }
+}
+
+/** Report the page rules for the answers since ep_pages_begin(), and stop checking them. */
+function ep_pages_report(array $site, string $label): void
+{
+    $pages = $GLOBALS['ep_pages'] ?? null;
+    $GLOBALS['ep_pages'] = null;
+    if (($pages['id'] ?? '') !== $site['id']) {
+        return;
+    }
+    $list = static fn(array $items): string => $items === [] ? '' : ' (' . count($items) . "):\n    " . implode("\n    ", array_slice($items, 0, 20));
+    bts_check($pages['answers'] > 0 && $pages['policy'] === [], $label . ': every HTML answer (' . $pages['answers'] . ') carries the Content Security Policy' . $list($pages['policy']));
+    bts_check($pages['answers'] > 0 && $pages['markup'] === [], $label . ': no HTML answer holds an inline script, an event handler attribute or a javascript: address' . $list($pages['markup']));
 }
 
 /**
@@ -225,6 +339,8 @@ function ep_add_records(array $site, array &$owner): void
         'entry-point-first' => "The first post, with a [link](https://example.com/) and **bold** text.\n\n- one\n- two",
         'entry-point-second' => "A second post.\n\n" . ($media !== [] ? '![A dot](/' . ltrim((string)$media['public_path'], '/') . ')' : ''),
         'entry-point-third' => 'A third post, so the Stream has more than one page of nothing.',
+        // Markup in a post is shown as text or cleaned: the page rules hold for it too.
+        'entry-point-markup' => 'Markup in a post: <span onclick="void 0">a span</span>, <img src="/media/entry-point-none.png" onerror="void 0" alt="None">, and [a link](javascript:void).',
     ];
     foreach ($posts as $slug => $body) {
         $composer = ep_request($site, '/admin/stream-composer.php', $owner);
@@ -363,7 +479,7 @@ function ep_crawl_site(array $site, string $tree, bool $activityPub): void
     $postId = (int)($first['id'] ?? 0);
     $host = (string)parse_url($info['origin'], PHP_URL_HOST) . ':' . (string)parse_url($info['origin'], PHP_URL_PORT);
 
-    $public = ['/', '/stream/', '/stream/page/2/', '/stream/?stream_page=2', '/stream/entry-point-first/', '/stream/entry-point-second/', '/stream/entry-point-missing/',
+    $public = ['/', '/stream/', '/stream/page/2/', '/stream/?stream_page=2', '/stream/entry-point-first/', '/stream/entry-point-second/', '/stream/entry-point-markup/', '/stream/entry-point-missing/',
         '/pages/entry-point-page/', '/page.php?slug=entry-point-page', '/profile/', '/profile/owner/', '/profile/commenter/', '/profile.php', '/account/', '/account.php',
         '/account.php?section=profile', '/comments.php', '/search/?q=post', '/search.php?q=first', '/feed.xml', '/stream/feed.xml', '/sitemap.xml', '/sitemap.xsl', '/robots.txt',
         '/manifest.php', '/pwa-icon.php?size=192', '/following/', '/following/conversation/', '/profile-export.php', '/install.php', '/no-such-page/', '/sw.js'];
@@ -373,6 +489,7 @@ function ep_crawl_site(array $site, string $tree, bool $activityPub): void
         '/api/v1/status', '/api/v1/status.php', '/api/v1/stream/posts', '/api/v1/stream/posts.php', '/api/v1/media', '/api/v1/media.php', '/api/v1/media/import', '/api/v1/media/import.php',
         '/api/v1/cron', '/api/v1/cron.php'];
     $label = $site['label'] . ($activityPub ? ' with ActivityPub on' : ' with ActivityPub off');
+    ep_pages_begin($site);
 
     $requests = 0;
     foreach ([[&$visitor, 'a visitor'], [&$commenter, 'the commenter'], [&$owner, 'the owner']] as [&$cookies, $who]) {
@@ -422,6 +539,7 @@ function ep_crawl_site(array $site, string $tree, bool $activityPub): void
         $requests++;
     }
     ep_check_no_errors($site, $label . ': ' . $requests . ' requests');
+    ep_pages_report($site, $label);
 
     // The CLI tools an owner runs.
     foreach ([['scripts/run-scheduled-tasks.php'], ['scripts/run-migrations.php', '--check'], ['scripts/deployment-check.php']] as $arguments) {
