@@ -11,7 +11,7 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - Shared-hosting compatibility matters.
 - The Admin account is the sole publisher.
 - Commenter accounts are for participation, not publishing.
-- Do not add upgrade support for pre-v0.4 development builds.
+- Do not add upgrade support for versions before v0.5.0: a v0.4.x site upgrades with the manual deployment, and pre-v0.4 development builds need a fresh install.
 - Use the `bms_` internal function prefix.
 - Keep API, admin, public, and theme behavior separated.
 - Treat `docs/ADMIN-UI-GUIDELINES.md` as the contract for new or changed Admin interfaces.

@@ -8,15 +8,15 @@
  *
  * The sources. VERSION names a build in BUILDS.json, such as 0.8.3;
  * --supported adds every public release in the supported upgrade range,
- * v0.4.0 and newer (docs/UPGRADING.md), that is each version of the ledger
+ * v0.5.0 and newer (docs/UPGRADING.md), that is each version of the ledger
  * that a GitHub release carries and that is older than NEW; and --last adds
  * the ledger's newest build older than NEW. A source is the delivered ZIP: rebuilt from the entry's
  * build commit with scripts/release/build.sh, or, for a build no commit
  * reproduces, read from the folder BMS_RELEASE_ZIPS names or downloaded
  * from its GitHub release. Its SHA-256 and size must be the ledger's, or
- * nothing runs. PREVIOUS.zip is a ZIP at hand, used as it is. A public
- * release with no release ZIP, v0.4.5, has no entry in the ledger and no
- * bytes to check, so --supported leaves it out, and says so.
+ * nothing runs. PREVIOUS.zip is a ZIP at hand, used as it is. An older site
+ * upgrades with the manual deployment (docs/server/MANUAL-DEPLOYMENT.md),
+ * which this script does not run.
  *
  * The target. NEW is --to, a release package such as the candidate of the
  * strict release steps, or else a test package of REVISION, HEAD unless
@@ -90,9 +90,7 @@ const BMU_USAGE = "Usage:\n"
     . "  php scripts/release/upgrade-from.php [--path=own|admin|both] [--to=NEW.zip | --build=REVISION] [--supported] [--last] [VERSION...]\n"
     . "  php scripts/release/upgrade-from.php [--path=own|admin|both] PREVIOUS.zip NEW.zip";
 /** The first version the supported upgrade range holds (docs/UPGRADING.md). */
-const BMU_SUPPORTED_FROM = '0.4.0';
-/** The public releases in that range whose GitHub release carries no ZIP, so BUILDS.json records none. */
-const BMU_RELEASES_WITHOUT_ZIP = ['0.4.5'];
+const BMU_SUPPORTED_FROM = '0.5.0';
 const BMU_DOWNLOADS = 'https://github.com/jimlunsford/bonumarkstream/releases/download/';
 /** How an upgrader that stopped after its migrations began asks for the same package again. */
 const BMU_RETRY = '/\\bretry (?:this exact|the same)\\b(?:[^.]|\\.\\d)*\\bpackage\\b/i';
@@ -681,12 +679,6 @@ foreach ($notes as $note) {
     fwrite(STDOUT, 'NOTE ' . $note . ".\n");
 }
 $skipped = [];
-if ($supported) {
-    foreach (BMU_RELEASES_WITHOUT_ZIP as $version) {
-        $skipped[] = 'v' . $version . ': a public release in the supported range whose GitHub release has no ZIP, so BUILDS.json has no bytes to check it against';
-        fwrite(STDOUT, 'SKIP ' . end($skipped) . ".\n");
-    }
-}
 
 $timings = [];
 foreach ($sources as $source) {

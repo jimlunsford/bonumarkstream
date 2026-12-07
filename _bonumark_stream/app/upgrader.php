@@ -866,8 +866,8 @@ function bms_upgrade_pending_migrations_from_package(string $packageRoot): array
 
 function bms_upgrade_assert_supported_current_version(string $currentVersion): void
 {
-    if ($currentVersion !== 'unknown' && version_compare($currentVersion, '0.4.0', '<')) {
-        throw new RuntimeException('Bonumark Stream supports software upgrades from v0.4.0 and newer only.');
+    if ($currentVersion !== 'unknown' && version_compare($currentVersion, '0.5.0', '<')) {
+        throw new RuntimeException('Bonumark Stream supports software upgrades from v0.5.0 and newer only. Upgrade an older site with the manual deployment, which installs every file: docs/server/MANUAL-DEPLOYMENT.md.');
     }
 }
 
@@ -1204,7 +1204,7 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
             "From: {$historyFromVersion}\n" .
             "To: {$packageVersion}\n" .
             "Date: " . gmdate('c') . "\n" .
-            "Preserved: _bonumark_stream/config.php, _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and future code-free theme assets. Upgrade support starts at v0.4.0.\n" .
+            "Preserved: _bonumark_stream/config.php, _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and future code-free theme assets. Upgrade support starts at v0.5.0.\n" .
             "Obsolete package-managed files removed: " . count($removed) . "\n" .
             "PHP runtime cache reset requested: " . ($runtimeCacheReset ? "yes" : "no or unavailable") . "\n";
         bms_write_file($backupRoot . '/UPGRADE.txt', $log);

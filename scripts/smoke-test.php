@@ -395,9 +395,15 @@ if (!str_contains($deploymentCheckSource, 'Pending database migrations:')
     || !str_contains($deploymentCheckSource, "if (\$relative !== 'media/.htaccess' && !bms_package_managed_software_path(\$relative))")) {
     bm_smoke_fail($failures, 'Installed-site deployment check does not cover pending migrations, obsolete package files, and the repository-only manifest boundary.');
 }
-if (!str_contains($manualDeployDocs, "--exclude='.github/'")
+if (!str_contains($manualDeployDocs, "--exclude='/.github/'")
     || !str_contains($manualDeployDocs, 'repository-only `.github/` directory')) {
     bm_smoke_fail($failures, 'Manual deployment documentation does not preserve the repository-only .github boundary.');
+}
+// rsync matches an exclusion without a leading / at any depth: media/ would
+// also leave out api/v1/media/, which is package code.
+if (substr_count($manualDeployDocs, "--exclude='/media/'") !== 2
+    || preg_match("~--exclude='(?!/)~", $manualDeployDocs) === 1) {
+    bm_smoke_fail($failures, 'Manual deployment documentation must anchor every rsync exclusion at the release root, so it leaves out only the site\'s own media/ folder.');
 }
 if (!str_contains($functionsSource, "'label' => 'Database migration state'")
     || !str_contains($functionsSource, 'bms_pending_migration_names(bms_db())')) {

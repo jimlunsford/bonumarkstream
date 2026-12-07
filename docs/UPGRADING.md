@@ -1,6 +1,6 @@
 # Upgrading Bonumark Stream
 
-The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained v0.4.0+ upgrade line and supports both managed application trees and intentionally locked-down deployments.
+The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained upgrade line, which supports upgrades from v0.5.0 and newer, and supports both managed application trees and intentionally locked-down deployments.
 
 ## v0.8.7 development build
 
@@ -56,6 +56,7 @@ A fresh install, rather than an upgrade, asks for a one-time setup key from `_bo
 These changes are in the source after v0.8.7 and will ship in the next development build. They add database migrations `0030_imported_posts_federation_withheld`, `0031_posts_published_before_activitypub`, `0032_posts_markdown_path_index`, `0033_posts_stream_order` with its PHP step `0033_posts_stream_order_fill`, `0034_import_previews`, `0035_pwa_default_colors`, and the PHP steps `0036_posts_generated_text` and `0037_trash_generated_text`; an installation whose ledger is complete through 0029 has exactly those nine pending. 0030 adds one column to the posts table and changes no existing value. 0031 sets that column on Stream Posts that have been published and never reached ActivityPub followers, and changes nothing else. 0032 adds two keys to the posts table and changes no row. 0033 adds four columns and two keys to the posts table, and its PHP step fills the new columns for every post, changing no existing value; on a test site with 15,000 posts it took 1.3 to 2.4 seconds through the owner-run helper. 0034 creates three new tables for import previews and changes no existing table or value; it took about a tenth of a second. 0035 sets the two installed-app colors to black only where they still hold their old defaults, and changes nothing else. 0036 makes again the titles and descriptions v0.8.7 made from a post's text where it read the text short, and stores again whether the sitemap lists each post, changing no other value; on the 15,000-post test site it took about 2 seconds. 0037 does the same for the copies of posts kept in Trash, which restoring a post writes back, and changes no other value; on a test site with 1,217 posts in Trash it took a quarter of a second. None of them sends anything to followers. Back up the database first, as for any migration.
 
 - **The upgrade finishes with the new version's code.** Three of these migrations are PHP steps: the one that fills 0033's columns, 0036, and 0037. They need the new version's code, which the version you upgrade from cannot run, so they run once the upgrade has put that code in place: Admin → Upgrade runs them on the page it opens after the upgrade, and the owner-run helper in its closing deployment check. If they are still pending, for example because the upgrade signed you out, they run when you next open an Admin page, and System Check lists them until they finish; `php scripts/run-migrations.php --finish` runs them from the command line. Until they run, the Stream is in order, and posts keep the titles and descriptions they had before the upgrade. The closing deployment check of an earlier version's owner-run helper now finishes the site files too, so after an upgrade with the helper of v0.8.5 or earlier, `media/.htaccess` is installed without running `php scripts/run-migrations.php --run`.
+- **Upgrades start at v0.5.0.** Admin → Upgrade and the owner-run helper support upgrades from v0.5.0 and newer. A site on v0.4.x upgrades with the manual deployment in [`server/MANUAL-DEPLOYMENT.md`](server/MANUAL-DEPLOYMENT.md), which installs every file. That guide's `rsync` commands left out `api/v1/media/` along with the site's own `media/` folder; each exclusion now names only the folder at the top of the release.
 - **Imports never federate by default.** With ActivityPub enabled, an import no longer sends its posts to followers. Admin → Import and Markdown Folders offer **Send imported posts to your fediverse followers**, off by default and shown only while ActivityPub is enabled and not paused. It covers the Stream Posts the import publishes. Without it, those posts never federate: not when imported, and not when they are later edited, unpublished, republished, restored, or trashed. With it, each of them reaches followers as a new post. Imported drafts and scheduled posts federate like native posts when they are published, by you or by the scheduler. Posts imported by earlier versions are not withheld. See [ActivityPub](ACTIVITYPUB.md#imported-content).
 - **Scheduled posts federate from cron.** With ActivityPub enabled, a scheduled Stream Post published by server cron, web cron, or the public-traffic fallback was published without being sent to followers, and the PHP error log recorded `Call to undefined function bms_markdown_to_html()`. Such posts are now sent like posts published from Admin. Posts already published that way are not sent afterwards.
 - **Folder installs link to the right addresses.** In a site installed in a folder, such as `https://example.com/blog/`, absolute links named the folder twice, as in `https://example.com/blog/blog/feed.xml`. The feeds, the sitemap and `robots.txt`, canonical and Profile links, Remote API responses, and the email verification, email change, and password reset links now name it once. A link emailed before the upgrade still names the folder twice and does not open; request a new one. Sites installed at the domain root are unchanged.
@@ -303,7 +304,7 @@ Use the same Admin ZIP or owner-run CLI upgrade path described above. Back up th
 
 ## v0.6.0 - Profiles & Theme Architecture 2.0
 
-v0.6.0 is the next public release after v0.5.77. The built-in upgrader supports v0.4.0 and newer, including a direct upgrade from v0.5.77.
+v0.6.0 is the next public release after v0.5.77. The built-in upgrader supports v0.5.0 and newer, including a direct upgrade from v0.5.77.
 
 ### Before upgrading
 
@@ -743,13 +744,13 @@ v0.5.25 repairs the legacy timestamp-cutover fallback used by direct upgrades, c
 
 ## Supported upgrade path
 
-The built-in upgrade tool supports upgrades from v0.4.0 and newer only.
+Admin → Upgrade and the owner-run helper support upgrades from v0.5.0 and newer only. A site on v0.4.x uses the manual deployment in [`server/MANUAL-DEPLOYMENT.md`](server/MANUAL-DEPLOYMENT.md), which installs every file and then runs the migrations with the new release's own helper.
 
 Pre-v0.4 development builds are not supported by the current upgrader. Install the current public release fresh instead of trying to upgrade an older development build.
 
 ## What the upgrader preserves
 
-The upgrader preserves current v0.4.0+ user-owned data and generated files:
+The upgrader preserves user-owned data and generated files:
 
 - `_bonumark_stream/config.php`
 - `_bonumark_stream/installed.lock`
@@ -784,6 +785,6 @@ Static Site Export is optional tooling. It is not the normal publishing mode.
 
 ## Scheduled posts migration
 
-Scheduled publishing was introduced in v0.5.5. Current fresh installs include the `scheduled_at` field, and upgrades from older v0.4.0+ builds receive it through the scheduled-post migration. Existing drafts and published posts are preserved.
+Scheduled publishing was introduced in v0.5.5. Current fresh installs include the `scheduled_at` field, and upgrades from builds before v0.5.5 receive it through the scheduled-post migration. Existing drafts and published posts are preserved.
 
 As of v0.5.13, safe public dynamic traffic is the primary shared-hosting trigger for due scheduled posts. Admin and front-end composer heartbeats remain as backup helpers. Exact-to-the-minute scheduling still requires server cron or an external ping service hitting a public dynamic URL every minute.

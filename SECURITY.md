@@ -10,7 +10,7 @@ Bonumark Stream is a self-hosted PHP/MySQL microblog CMS designed to run across 
 | 0.7.x | Upgrade source only |
 | 0.6.x | Upgrade source only |
 | 0.5.x | Upgrade source only |
-| 0.4.x | Upgrade source only |
+| 0.4.x | No: upgrade with the manual deployment |
 | 0.3.x and earlier development builds | No |
 
 ## Reporting a vulnerability
