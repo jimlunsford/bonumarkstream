@@ -68,7 +68,6 @@ $prefix = 'bms_t' . bin2hex(random_bytes(4)) . '_';
 bts_track('tables', $prefix);
 $dbHost = (string)getenv('BMS_DB_HOST');
 $dbPort = (string)(getenv('BMS_DB_PORT') ?: '3306');
-$processes = [];
 $sites = [];
 
 function bms_installer_flash(string $html): string
@@ -94,16 +93,8 @@ function bms_installer_lines(string $path): int
 function bms_installer_cli(string $appDir, string $code): string
 {
     $script = 'require ' . var_export($appDir . '/_bonumark_stream/app/database.php', true) . '; ' . $code;
-    $process = proc_open([PHP_BINARY, '-d', 'display_errors=stderr', '-r', $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not run the runtime database check.');
-    }
-    fclose($pipes[0]);
-    $output = (string)stream_get_contents($pipes[1]) . (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    proc_close($process);
-    return trim($output);
+    $run = bts_capture([PHP_BINARY, '-d', 'display_errors=stderr', '-r', $script]);
+    return trim($run['stdout'] . $run['stderr']);
 }
 
 try {
@@ -123,17 +114,18 @@ try {
     // A listener that records each connection, then closes it at once.
     $listenerScript = $temporary . '/listener.php';
     file_put_contents($listenerScript, "<?php\n[\$self, \$address, \$log] = \$argv;\n\$server = stream_socket_server(\$address, \$errorCode, \$errorMessage);\nif (\$server === false) {\n    fwrite(STDERR, \$errorMessage);\n    exit(1);\n}\nif (str_starts_with(\$address, 'unix://')) {\n    chmod(substr(\$address, 7), 0777);\n}\nfwrite(STDOUT, (string)stream_socket_get_name(\$server, false) . \"\\n\");\nwhile (true) {\n    \$connection = @stream_socket_accept(\$server, 3600);\n    if (\$connection === false) {\n        continue;\n    }\n    file_put_contents(\$log, gmdate('c') . \"\\n\", FILE_APPEND | LOCK_EX);\n    fclose(\$connection);\n}\n");
-    $start = static function (string $address, string $log) use ($listenerScript, $temporary, &$processes): string {
-        $process = proc_open([PHP_BINARY, '-n', $listenerScript, $address, $log], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $temporary . '/listener-errors.log', 'a']], $pipes);
-        if (!is_resource($process)) {
-            throw new RuntimeException('Could not start a local listener.');
-        }
+    $start = static function (string $address, string $log) use ($listenerScript, $temporary): string {
         // Stopped when the test ends.
-        bts_track('process', (string)proc_get_status($process)['pid'], $listenerScript);
-        fclose($pipes[0]);
-        $name = trim((string)fgets($pipes[1]));
-        fclose($pipes[1]);
-        $processes[] = $process;
+        $output = $temporary . '/listener-' . bin2hex(random_bytes(4)) . '.out';
+        $process = bts_start([PHP_BINARY, '-n', $listenerScript, $address, $log], $output, null, null, $listenerScript, $temporary . '/listener-errors.log');
+        $until = microtime(true) + 10;
+        while (!str_contains((string)@file_get_contents($output), "\n") && proc_get_status($process)['running'] && microtime(true) < $until) {
+            usleep(10000);
+        }
+        $name = trim((string)@file_get_contents($output));
+        if ($name === '') {
+            throw new RuntimeException('A local listener did not start: ' . trim((string)@file_get_contents($temporary . '/listener-errors.log')));
+        }
         return $name;
     };
     // The injection socket must be reachable by the server's PHP user.

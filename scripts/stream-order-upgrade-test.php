@@ -365,15 +365,13 @@ try {
     // no fill is writing when the steps after it change the posts.
     $lock = bms_stream_sort_keys_lock($pdo, $prefix);
     bts_check((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn() === 1, 'The test holds the fill lock, as a list that is filling does');
-    $waiting = proc_open([PHP_BINARY, $temporary . '/scripts/run-migrations.php', '--finish'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $temporary);
-    fclose($pipes[0]);
+    $finishLog = $temporary . '/run-migrations-finish.log';
+    $waiting = bts_start([PHP_BINARY, $temporary . '/scripts/run-migrations.php', '--finish'], $finishLog, $temporary, null, 'run-migrations.php');
     usleep(2500000);
     $held = proc_get_status($waiting)['running'] && bms_pending_migration_names($pdo) === [BMS_UP33_STEP];
     $pdo->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
-    $output = (string)stream_get_contents($pipes[1]) . (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $code = proc_close($waiting);
+    $code = bts_wait($waiting, 120);
+    $output = (string)file_get_contents($finishLog);
     bts_check($held, 'While the lock is held, the PHP step waits and is not recorded');
     bts_check($code === 0 && str_contains($output, BMS_UP33_STEP) && bms_pending_migration_names($pdo) === [] && bms_up33_wrong_keys() === [] && bms_up33_rows() === $rowsBefore,
         'Once it is released, run-migrations.php --finish runs the PHP step, which finds nothing left to fill' . ($code === 0 ? '' : ': ' . $output));

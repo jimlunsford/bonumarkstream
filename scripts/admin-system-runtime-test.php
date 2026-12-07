@@ -35,9 +35,8 @@ function bms_system_test_session(array $cookies, string $code): void
 {
     $key = array_key_first($cookies);
     $script = 'ini_set("session.use_cookies", "0"); session_cache_limiter(""); session_name($argv[1]); session_id($argv[2]); session_start(); ' . $code . ' session_write_close();';
-    $process = proc_open([PHP_BINARY, '-d', 'opcache.enable=0', '-d', 'session.save_path=' . $GLOBALS['root'] . '/sessions', '-r', $script, $key, $cookies[$key]], [0 => ['pipe','r'], 1 => ['pipe','w'], 2 => ['pipe','w']], $pipes);
-    fclose($pipes[0]); $out = stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
-    if (proc_close($process) !== 0 || $out !== '') { throw new RuntimeException('Fixture session setup failed.'); }
+    $run = bts_capture([PHP_BINARY, '-d', 'opcache.enable=0', '-d', 'session.save_path=' . $GLOBALS['root'] . '/sessions', '-r', $script, $key, $cookies[$key]]);
+    if ($run['status'] !== 0 || $run['stdout'] !== '') { throw new RuntimeException('Fixture session setup failed.'); }
 }
 function bms_system_test_cbor(mixed $value): string
 {

@@ -263,16 +263,8 @@ function ep_cli(array $site, array $arguments): array
     foreach ($arguments as $argument) {
         $command[] = $argument;
     }
-    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start ' . implode(' ', $arguments));
-    }
-    fclose($pipes[0]);
-    $stdout = (string)stream_get_contents($pipes[1]);
-    $stderr = (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    return [proc_close($process), $stdout, $stderr];
+    $run = bts_capture($command, null, 600, null, $root);
+    return [$run['status'], $run['stdout'], $run['stderr']];
 }
 
 /** The PHP diagnostics in a CLI tool's output: lines PHP writes for an error, warning, notice or deprecation. */

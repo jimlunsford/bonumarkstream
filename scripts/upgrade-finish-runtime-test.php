@@ -173,15 +173,8 @@ function bms_finish_backup_folders(string $site): array
 /** Run a PHP CLI script and return its exit code and output. */
 function bms_finish_cli(array $arguments, string $cwd): array
 {
-    $process = proc_open(array_merge([PHP_BINARY, '-d', 'opcache.enable_cli=0'], $arguments), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not run ' . implode(' ', $arguments));
-    }
-    fclose($pipes[0]);
-    $output = (string)stream_get_contents($pipes[1]) . (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    return ['code' => proc_close($process), 'output' => $output];
+    $run = bts_capture(array_merge([PHP_BINARY, '-d', 'opcache.enable_cli=0'], $arguments), null, 600, null, $cwd);
+    return ['code' => $run['status'], 'output' => $run['stdout'] . $run['stderr']];
 }
 
 try {

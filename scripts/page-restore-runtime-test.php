@@ -35,12 +35,10 @@ $database = str_replace('$pdo = new PDO($dsn, $user, $pass, [', '$pdo = new BmsP
 file_put_contents($databasePath, $database);
 require $root . '/_bonumark_stream/app/database.php';
 $pdo = bms_db();
-$workers = [];
-// However the test ends, release its own transaction and its workers first:
-// they would keep the harness from dropping the tables.
-bts_on_cleanup(static function () use ($pdo, &$workers): void {
+// However the test ends, release its own transaction first: it would keep
+// the harness from dropping the tables. The harness then stops the workers.
+bts_on_cleanup(static function () use ($pdo): void {
     if ($pdo->inTransaction()) { $pdo->rollBack(); }
-    foreach ($workers as $worker) { if (is_resource($worker)) { proc_terminate($worker); proc_close($worker); } }
 });
 $migrationCount = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn();
 bts_server_launch($site);
@@ -189,27 +187,15 @@ foreach (['guest', 'commenter', 'missing-csrf', 'invalid-csrf', 'get'] as $actor
     bts_expect($snapshot() === $before, $actor . ': all Page, Trash and Stream state unchanged');
 }
 
-$startWorker = static function (string $action, string $value, string $isolation) use ($root, &$workers): array {
+$startWorker = static function (string $action, string $value, string $isolation) use ($root): array {
     $marker = $root . '/worker-' . bin2hex(random_bytes(4));
     $log = $marker . '.log';
     $env = array_merge(getenv(), ['BMS_RESTORE_WORKER_MARKER' => $marker]);
-    $worker = proc_open([PHP_BINARY, $root . '/_bonumark_stream/app/page-restore-test-support.php', '--worker', $root, $action, $value, $isolation], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log . '.err', 'w']], $pipes, $root, $env);
-    if (!is_resource($worker)) { throw new RuntimeException('Cannot start independent restoration worker.'); }
-    fclose($pipes[0]); $workers[] = $worker;
-    $pid = (string)proc_get_status($worker)['pid'];
-    bts_track('process', $pid, '--worker');
-    return ['process' => $worker, 'marker' => $marker, 'log' => $log, 'pid' => $pid];
+    $worker = bts_start([PHP_BINARY, $root . '/_bonumark_stream/app/page-restore-test-support.php', '--worker', $root, $action, $value, $isolation], $log, $root, $env, '--worker', $log . '.err');
+    return ['process' => $worker, 'marker' => $marker, 'log' => $log];
 };
 $finishWorker = static function (array $worker): array {
-    $deadline = microtime(true) + 8;
-    do {
-        $state = proc_get_status($worker['process']);
-        if (!$state['running']) { break; }
-        if (microtime(true) > $deadline) { proc_terminate($worker['process']); throw new RuntimeException('Worker did not complete.'); }
-        usleep(10000);
-    } while (true);
-    proc_close($worker['process']);
-    bts_untrack('process', $worker['pid']);
+    if (bts_wait($worker['process'], 8) === null) { throw new RuntimeException('Worker did not complete.'); }
     $text = trim((string)file_get_contents($worker['log']));
     $result = json_decode($text, true);
     if (!is_array($result)) { throw new RuntimeException('Worker returned no result: ' . $text . file_get_contents($worker['log'] . '.err')); }

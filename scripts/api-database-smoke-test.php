@@ -66,23 +66,10 @@ $scenarios = [
 foreach ($scenarios as $name) {
     $env = array_merge($_ENV, getenv());
     $env['BMS_API_SMOKE_SCENARIO'] = $name;
-    $command = [PHP_BINARY, __FILE__];
-    $descriptors = [
-        0 => ['pipe', 'r'],
-        1 => ['pipe', 'w'],
-        2 => ['pipe', 'w'],
-    ];
-    $process = proc_open($command, $descriptors, $pipes, dirname(__DIR__), $env);
-    if (!is_resource($process)) {
-        fwrite(STDERR, "Could not start API smoke scenario: {$name}\n");
-        exit(1);
-    }
-    fclose($pipes[0]);
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $status = proc_close($process);
+    $run = bts_capture([PHP_BINARY, __FILE__], null, 600, $env, dirname(__DIR__));
+    $stdout = $run['stdout'];
+    $stderr = $run['stderr'];
+    $status = $run['status'];
     if ($status !== 0) {
         fwrite(STDERR, "Remote API database smoke scenario failed: {$name}\n");
         if ($stdout !== '') {
@@ -600,26 +587,10 @@ function bms_api_smoke_verify_deployment_check(string $tempRoot): void
         throw new RuntimeException('The installed-site deployment-check fixture is missing.');
     }
 
-    $process = proc_open(
-        [PHP_BINARY, $script],
-        [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ],
-        $pipes,
-        $tempRoot,
-        array_merge($_ENV, getenv())
-    );
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start the installed-site deployment check.');
-    }
-    fclose($pipes[0]);
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $status = proc_close($process);
+    $run = bts_capture([PHP_BINARY, $script], null, 300, array_merge($_ENV, getenv()), $tempRoot);
+    $stdout = $run['stdout'];
+    $stderr = $run['stderr'];
+    $status = $run['status'];
 
     if ($status !== 0
         || !str_contains((string)$stdout, 'Deployment check passed.')

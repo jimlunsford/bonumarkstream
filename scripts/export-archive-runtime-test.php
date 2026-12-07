@@ -224,9 +224,7 @@ $seedNotice = static function () use ($root, &$owner): void {
     if (!preg_match('/^[A-Za-z0-9,-]+$/', $sessionId)) { throw new RuntimeException('Missing synthetic session.'); }
     $script = $root . '/seed-notice.php';
     file_put_contents($script, '<?php session_save_path(' . var_export($root . '/sessions', true) . '); session_id(' . var_export($sessionId, true) . '); session_start(); $_SESSION["flash"][] = ["type"=>"error","message"=>"PRIVATE SESSION NOTICE"]; session_write_close();');
-    $child = proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['file', $root . '/seed.log', 'a'], 2 => ['file', $root . '/seed.log', 'a']], $pipes);
-    fclose($pipes[0]);
-    if (proc_close($child) !== 0) { throw new RuntimeException('Could not seed private flash.'); }
+    if (bts_command([PHP_BINARY, $script], $root . '/seed.log', 60)['status'] !== 0) { throw new RuntimeException('Could not seed private flash.'); }
     unlink($script);
 };
 foreach (['markdown', 'media', 'database', 'static', 'full'] as $kind) {

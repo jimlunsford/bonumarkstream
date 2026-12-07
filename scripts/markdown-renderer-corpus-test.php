@@ -64,6 +64,7 @@ if (PHP_SAPI !== 'cli') {
     exit('CLI only.');
 }
 
+require __DIR__ . '/fixtures/disposable-site.php';
 $source = (string)getenv('BMS_MARKDOWN_TEST_SOURCE') ?: dirname(__DIR__);
 require $source . '/_bonumark_stream/app/markdown.php';
 require __DIR__ . '/fixtures/markdown-corpus.php';
@@ -249,17 +250,14 @@ function renderer_editor_clean_urls(string $editor, array $urls): array
         vm.runInNewContext(trim[0] + source.slice(from, to) + '\nthis.clean = mdCleanUrl;', context);
         process.stdout.write(JSON.stringify(input.urls.map((url) => context.clean(url))));
         JS;
-    $process = proc_open(['node', '-e', $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    if (!is_resource($process)) {
+    try {
+        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'urls' => $urls], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 120);
+    } catch (RuntimeException $e) {
         return ['error' => 'Node.js did not start'];
     }
-    fwrite($pipes[0], json_encode(['editor' => $editor, 'urls' => $urls], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
-    fclose($pipes[0]);
-    $output = (string)stream_get_contents($pipes[1]);
-    $errors = (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $status = proc_close($process);
+    $output = $run['stdout'];
+    $errors = $run['stderr'];
+    $status = $run['status'];
     $results = json_decode($output, true);
     if ($status !== 0 || !is_array($results) || count($results) !== count($urls)) {
         return ['error' => 'Node.js exited with ' . $status . ': ' . trim($errors)];

@@ -18,7 +18,9 @@
  *   bts_site_stop() stops the server and removes the directory and every
  *   table with that prefix. bts_run() runs code inside the install.
  *   bts_serve() serves files a test made itself, and bts_command() runs a
- *   command, such as a browser test, with a time limit.
+ *   command, such as a browser test, with a time limit; bts_capture() runs
+ *   a short one and returns its output. bts_start() starts a process that
+ *   runs beside the test, such as a worker, and bts_wait() waits for it.
  * - HTTP. bts_request() and bts_http() send one request and keep the cookies
  *   the response sets; bts_token(), bts_form_fields() and bts_login() read
  *   and submit forms as a browser does.
@@ -624,18 +626,36 @@ function bts_remove_tree(string $path): void
  * $log, which starts empty, for at most $timeout seconds; a command still
  * running then is stopped. It is tracked while it runs, so a test that is
  * stopped stops it too. Returns its exit code, or -1 when it was stopped.
+ * $input is what the command reads on its standard input, which is empty
+ * otherwise. With $errors, its standard error goes to that file, which also
+ * starts empty, instead of $log.
  *
  * @return array{status:int,timed_out:bool,seconds:float}
  */
-function bts_command(array $command, string $log, int $timeout = 900, ?array $environment = null, ?string $directory = null): array
+function bts_command(array $command, string $log, int $timeout = 900, ?array $environment = null, ?string $directory = null, ?string $input = null, ?string $errors = null): array
 {
     $started = microtime(true);
     file_put_contents($log, '');
-    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $directory, $environment);
+    if ($errors !== null) {
+        file_put_contents($errors, '');
+    }
+    // Standard input is read from a file, so input of any length cannot
+    // block on a full pipe.
+    $inputFile = null;
+    if ($input !== null) {
+        $inputFile = (string)tempnam(sys_get_temp_dir(), 'bms-input-');
+        file_put_contents($inputFile, $input);
+    }
+    $process = proc_open($command, [0 => $inputFile !== null ? ['file', $inputFile, 'r'] : ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $errors ?? $log, 'a']], $pipes, $directory, $environment);
+    if ($inputFile !== null) {
+        @unlink($inputFile);
+    }
     if (!is_resource($process)) {
         throw new RuntimeException('Could not start ' . basename((string)($command[1] ?? $command[0])) . '.');
     }
-    fclose($pipes[0]);
+    if (isset($pipes[0])) {
+        fclose($pipes[0]);
+    }
     $pid = (int)proc_get_status($process)['pid'];
     bts_track('process', (string)$pid);
     $status = -1;
@@ -666,16 +686,38 @@ function bts_command(array $command, string $log, int $timeout = 900, ?array $en
 }
 
 /**
- * Start a long-running process, such as a web server, with its output in
- * $log. It is tracked, so it is stopped when the test ends however it ends;
- * $match is text its command line holds, such as its address. Returns the
- * process handle for bts_stop().
+ * Run a short command, such as one of the site's CLI tools or a child
+ * check, through bts_command(), and return its exit code with what it wrote
+ * on standard output and on standard error. $input is what it reads on
+ * standard input.
+ *
+ * @return array{status:int,timed_out:bool,seconds:float,stdout:string,stderr:string}
+ */
+function bts_capture(array $command, ?string $input = null, int $timeout = 300, ?array $environment = null, ?string $directory = null): array
+{
+    $stdout = (string)tempnam(sys_get_temp_dir(), 'bms-stdout-');
+    $stderr = (string)tempnam(sys_get_temp_dir(), 'bms-stderr-');
+    try {
+        $run = bts_command($command, $stdout, $timeout, $environment, $directory, $input, $stderr);
+        return $run + ['stdout' => (string)file_get_contents($stdout), 'stderr' => (string)file_get_contents($stderr)];
+    } finally {
+        @unlink($stdout);
+        @unlink($stderr);
+    }
+}
+
+/**
+ * Start a long-running process, such as a web server or a worker that runs
+ * beside the test, with its output in $log, or its standard error in
+ * $errors when that is given. It is tracked, so it is stopped when the test
+ * ends however it ends; $match is text its command line holds, such as its
+ * address. Returns the process handle for bts_wait() and bts_stop().
  *
  * @return resource
  */
-function bts_start(array $command, string $log, ?string $directory = null, ?array $environment = null, string $match = '')
+function bts_start(array $command, string $log, ?string $directory = null, ?array $environment = null, string $match = '', ?string $errors = null)
 {
-    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $directory, $environment);
+    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $errors ?? $log, 'a']], $pipes, $directory, $environment);
     if (!is_resource($process)) {
         throw new RuntimeException('Could not start ' . basename((string)$command[0]) . '.');
     }
@@ -705,6 +747,30 @@ function bts_stop($process): void
     proc_close($process);
     unset($GLOBALS['bts_processes'][$pid]);
     bts_untrack('process', (string)$pid);
+}
+
+/**
+ * Wait, at most $timeout seconds, for a process bts_start() started to end,
+ * and return its exit code. One still running then is stopped, and null is
+ * returned.
+ */
+function bts_wait($process, float $timeout): ?int
+{
+    $until = microtime(true) + $timeout;
+    $status = null;
+    while (is_resource($process)) {
+        $state = proc_get_status($process);
+        if (!$state['running']) {
+            $status = (int)$state['exitcode'];
+            break;
+        }
+        if (microtime(true) > $until) {
+            break;
+        }
+        usleep(10000);
+    }
+    bts_stop($process);
+    return $status;
 }
 
 /** Whether something accepts connections at $address (host:port) within $seconds. */
