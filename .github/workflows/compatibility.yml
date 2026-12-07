@@ -216,6 +216,15 @@ jobs:
           fi
           php scripts/release/ledger.php --check --fetch --base "$BMS_BASE" $strict
 
+      - name: Check the migrations of the newest delivered build
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Every migration of the newest build in BUILDS.json with a build
+          # commit is here with its delivered bytes: a delivered migration
+          # never changes, and a change goes in a new migration.
+          php scripts/release/delivered-migrations.php --fetch
+
       - name: Prepare the source before Work 59D for the migration 0036 upgrade test
         shell: bash
         run: |

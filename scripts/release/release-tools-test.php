@@ -519,5 +519,55 @@ $decides(['--base', '', '--branch', 'work/62-next'], true, 'the base (none given
 [$code, $output] = rtt_tool('strict-path.php', ['--tree', $repository, '--base', $base]);
 rtt_check($code === 2 && str_contains($output, 'Usage:'), 'strict-path.php without --branch prints its usage', $output);
 
+// ---------------------------------------------------------------------------
+// Item 6: scripts/release/delivered-migrations.php. The migrations of the
+// newest build in the ledger with a build commit keep their bytes.
+// ---------------------------------------------------------------------------
+$repository = rtt_fixture('migrations');
+$git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
+$delivered = static fn(): array => rtt_tool('delivered-migrations.php', ['--tree', $repository]);
+// The fixture holds one commit, not the build commits this tree's ledger names.
+[$code, $output] = $delivered();
+rtt_check($code === 1 && str_contains($output, 'is not in this repository; --fetch fetches it from origin'),
+    'delivered-migrations.php fails when the newest build commit in the ledger is not here', 'exit ' . $code . ': ' . $output);
+$buildCommit = $git(['rev-parse', 'HEAD']);
+$builds = rtt_ledger_builds($repository);
+$builds[] = ['version' => rtt_next(bmr_ledger_last_version($builds), 'patch'), 'zip' => 'bonumark-stream-v' . rtt_next(bmr_ledger_last_version($builds), 'patch') . '.zip',
+    'sha256' => str_repeat('d', 64), 'size' => 1, 'build_commit' => $buildCommit, 'date' => '2026-12-07', 'delivered_to' => [], 'proof' => 'A fixture build.'];
+rtt_ledger_write($repository, $builds);
+$git(['commit', '-q', '-am', 'Record a build of the fixture']);
+$recorded = $git(['rev-parse', 'HEAD']);
+$migrationCount = count(glob($repository . '/_bonumark_stream/migrations/[0-9][0-9][0-9][0-9]_*.php') ?: []) + count(glob($repository . '/_bonumark_stream/migrations/php/[0-9][0-9][0-9][0-9]_*.php') ?: []);
+[$code, $output] = $delivered();
+rtt_check($code === 0 && $migrationCount > 0 && str_contains($output, 'each of the ' . $migrationCount . ' migrations of bonumark-stream-v') && str_contains($output, '(' . substr($buildCommit, 0, 12) . ')'),
+    'delivered-migrations.php passes when every migration of the newest build is unchanged (' . $migrationCount . ' SQL migrations and PHP steps)', 'exit ' . $code . ': ' . $output);
+file_put_contents($repository . '/_bonumark_stream/migrations/0005_pwa_mobile_share.php', "// A change after the build.\n", FILE_APPEND);
+[$code, $output] = $delivered();
+rtt_check($code === 1 && str_contains($output, '_bonumark_stream/migrations/0005_pwa_mobile_share.php differs') && str_contains($output, 'make the change in a new migration'),
+    'delivered-migrations.php fails on a delivered SQL migration that changed, uncommitted or not', 'exit ' . $code . ': ' . $output);
+$git(['reset', '-q', '--hard', $recorded]);
+$steps = glob($repository . '/_bonumark_stream/migrations/php/[0-9][0-9][0-9][0-9]_*.php') ?: [];
+$step = $steps !== [] ? substr($steps[0], strlen($repository) + 1) : '_bonumark_stream/migrations/php/(none)';
+if ($steps !== []) {
+    file_put_contents($steps[0], "// A change after the build.\n", FILE_APPEND);
+    $git(['commit', '-q', '-am', 'Change a delivered PHP step']);
+}
+[$code, $output] = $delivered();
+rtt_check($steps !== [] && $code === 1 && str_contains($output, $step . ' differs'), 'delivered-migrations.php fails on a delivered PHP step that changed', 'exit ' . $code . ': ' . $output);
+$git(['reset', '-q', '--hard', $recorded]);
+$git(['rm', '-q', '_bonumark_stream/migrations/0029_accounts_sessions_and_limits.php']);
+$git(['commit', '-q', '-m', 'Remove a delivered migration']);
+[$code, $output] = $delivered();
+rtt_check($code === 1 && str_contains($output, '_bonumark_stream/migrations/0029_accounts_sessions_and_limits.php is gone'), 'delivered-migrations.php fails on a delivered migration that was removed', 'exit ' . $code . ': ' . $output);
+$git(['reset', '-q', '--hard', $recorded]);
+file_put_contents($repository . '/_bonumark_stream/migrations/9999_added_after_the_build.php', "<?php\nreturn ['DO 0'];\n");
+file_put_contents($repository . '/_bonumark_stream/migrations/README.md', "A change after the build.\n", FILE_APPEND);
+$git(['add', '-A']);
+$git(['commit', '-q', '-m', 'Add a migration and change the README']);
+[$code, $output] = $delivered();
+rtt_check($code === 0 && str_contains($output, 'each of the ' . $migrationCount . ' migrations'), 'delivered-migrations.php passes with a migration added after the build and a changed README', 'exit ' . $code . ': ' . $output);
+[$code, $output] = rtt_tool('delivered-migrations.php', ['--tree', $repository, '--bogus']);
+rtt_check($code === 2 && str_contains($output, 'Usage:'), 'delivered-migrations.php with an unknown argument prints its usage', $output);
+
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);
