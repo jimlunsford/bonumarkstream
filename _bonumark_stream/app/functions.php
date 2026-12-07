@@ -3621,6 +3621,7 @@ function bms_security_status(): array
         'message' => $probe['message'],
     ];
     $items[] = bms_media_rules_check_item((string)($webServer['family'] ?? 'unknown'));
+    $items[] = bms_server_rules_check_item((string)($webServer['family'] ?? 'unknown'));
 
     foreach (bms_runtime_directory_status() as $directory) {
         $writable = !empty($directory['writable']);
@@ -3746,6 +3747,31 @@ function bms_media_rules_check_item(string $webServerFamily): array
         return ['label' => $label, 'status' => 'warn', 'message' => $problem . ' Nginx does not read it and applies the same rules through the /media/ location in the shipped server block, but the file is part of the release.' . $repair];
     }
     return ['label' => $label, 'status' => 'fail', 'message' => $problem . ' On Apache and LiteSpeed it stops PHP from running in media/ and sends restrictive headers for uploaded files.' . $repair];
+}
+
+/**
+ * System Check row for the release's server rules files: the .htaccess file
+ * of each folder the site has, outside media/, which Media folder rules
+ * checks. Reports only. Opening an Admin page installs a missing one
+ * (bms_install_missing_server_rules_for_owner()), so one this row finds
+ * missing could not be installed.
+ */
+function bms_server_rules_check_item(string $webServerFamily): array
+{
+    require_once __DIR__ . '/server-rules.php';
+    $label = 'Server rules files';
+    $missing = array_values(array_diff(bms_server_rules_missing(), ['media/.htaccess']));
+    if ($missing === []) {
+        return ['label' => $label, 'status' => 'pass', 'message' => $webServerFamily === 'nginx'
+            ? 'Every .htaccess file of this release outside media/ is in place. Nginx does not read them; the shipped server block applies the same rules.'
+            : 'Every .htaccess file of this release outside media/ is in place.'];
+    }
+    $one = count($missing) === 1;
+    $message = bms_server_rules_list($missing) . ($one ? ' is' : ' are') . ' missing. Opening an Admin page installs a missing one from this release, but '
+        . ($one ? 'this one' : 'these') . ' could not be installed: the PHP process cannot write to ' . ($one ? 'its folder' : 'their folders')
+        . ', or this release\'s copy in _bonumark_stream/app/server-rules/ is missing or does not match the release manifest. Copy '
+        . ($one ? 'it' : 'them') . ' from the release ZIP.';
+    return ['label' => $label, 'status' => $webServerFamily === 'nginx' ? 'warn' : 'fail', 'message' => $message];
 }
 
 /**

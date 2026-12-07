@@ -26,6 +26,7 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - Update public documentation only when the source actually supports the documented behavior.
 - Run PHP lint across changed PHP files, JavaScript syntax checks across changed JavaScript files, and JSON validation for changed JSON files.
 - Run the package smoke test, `php scripts/smoke-test.php --source-tree`, from the checkout root, as described in [Package smoke test](#package-smoke-test).
+- A packaged `.htaccess` file has a byte-identical copy in `_bonumark_stream/app/server-rules/`, which Admin installs where the site is missing the file. Change both together, and give a new `.htaccess` file a copy and an entry in `bms_server_rules_files()`; the package smoke test fails until they match.
 - When changing Nginx support, run `nginx -t` against the shipped example in a disposable test configuration and keep its route/security contract aligned with the bundled Apache/LiteSpeed rules.
 - For database, installer, or upgrade changes, test against disposable supported targets (MySQL 8.0+ and/or MariaDB 10.6+) before proposing the change, and record the exact server version used.
 - Keep `.github/workflows/compatibility.yml` and `docs/COMPATIBILITY.md` aligned with the documented PHP/database floors and reference targets.

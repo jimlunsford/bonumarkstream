@@ -171,7 +171,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml
+          extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
 
       - name: Prepare clean tracked source tree
@@ -562,6 +562,21 @@ jobs:
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
           php scripts/upgrade-backup-retention-test.php
+
+      - name: Run after-upgrade HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          # Runs PHP's built-in server with the opcode cache.
+          php scripts/after-upgrade-runtime-test.php
 
       - name: Run installer setup key HTTP regression test
         if: always()
@@ -1891,6 +1906,7 @@ jobs:
           php scripts/account-upgrade-test.php
           php scripts/upgrade-finish-runtime-test.php
           php scripts/upgrade-backup-retention-test.php
+          php scripts/after-upgrade-runtime-test.php
           php scripts/installer-setup-key-runtime-test.php
           php scripts/installer-existing-tables-runtime-test.php
           php scripts/activitypub-inbox-limits-test.php

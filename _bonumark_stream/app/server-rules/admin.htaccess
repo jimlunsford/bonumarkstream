@@ -1,0 +1,13 @@
+# Admin partials, the _*.php files in this folder, are included by Admin pages
+# and are never requested directly. Each partial also refuses a direct request
+# itself. This file applies to the admin folder only, so a file whose name
+# starts with an underscore elsewhere on the site is not affected.
+<FilesMatch "^_[^/]*\.php$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order Allow,Deny
+    Deny from all
+  </IfModule>
+</FilesMatch>

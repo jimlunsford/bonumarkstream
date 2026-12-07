@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/server-rules.php';
 
 if (!defined('BMS_STATELESS_PROTOCOL_REQUEST') || BMS_STATELESS_PROTOCOL_REQUEST !== true) {
     bms_resume_session();
@@ -1636,7 +1637,30 @@ function bms_require_login(): void
         bms_redirect(bms_login_url_for_request());
     }
     bms_enforce_admin_route_capability();
+    bms_install_missing_server_rules_for_owner();
     bms_finish_migration_steps_for_owner();
+}
+
+/**
+ * When the owner opens an Admin page, install any of the release's server
+ * rules files that is missing from the site (bms_server_rules_install_missing()).
+ * It costs one file check each while none is missing. Only a GET request by an
+ * account that can open System Check installs them; System Check reports one
+ * that could not be installed. The request that finishes an upgrade leaves
+ * them to admin/upgrade.php, which installs them and reports them with the
+ * rest of the upgrade.
+ */
+function bms_install_missing_server_rules_for_owner(): void
+{
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $finishingUpgrade = !empty($_GET['post_upgrade']) && !empty($_SESSION['completed_upgrade']);
+    if ($method !== 'GET' || $finishingUpgrade || !bms_current_user_can('view_system') || bms_server_rules_missing() === []) {
+        return;
+    }
+    $installed = bms_server_rules_install_missing()['installed'];
+    if ($installed !== []) {
+        bms_flash('Installed ' . bms_server_rules_list($installed) . ' from this release. ' . (count($installed) === 1 ? 'It was' : 'They were') . ' missing from the site.', 'success');
+    }
 }
 
 /**

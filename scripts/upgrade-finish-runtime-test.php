@@ -372,6 +372,9 @@ try {
     $upgradePage = bms_finish_request($base, '/admin/upgrade.php', $owner);
     $precheck = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($upgradePage['body'])], ['field' => 'upgrade_zip', 'name' => 'bonumark-stream-v99.0.0.zip', 'bytes' => (string)file_get_contents($package['zip'])]);
     bms_finish_expect($precheck['status'] === 200 && str_contains($precheck['body'], 'v99.0.0') && str_contains($precheck['body'], 'name="confirm_upgrade"'), 'Admin > Upgrade accepts the package');
+    // Opening an Admin page installs a missing media/.htaccess, so the
+    // upgrade page did; the upgrade starts from a site without one again.
+    @unlink($site . '/media/.htaccess');
     $run = bms_finish_request($base, '/admin/upgrade.php', $owner, ['csrf_token' => bms_finish_token($precheck['body']), 'confirm_upgrade' => '1']);
     bms_finish_expect($run['status'] === 302 && str_contains($run['location'], 'post_upgrade=1'), 'The upgrade redirects to the upgraded code');
     clearstatcache();
@@ -439,11 +442,19 @@ PHP);
         && str_contains($older['output'], 'Package-managed file is missing: media/.htaccess. Run php scripts/run-migrations.php --run') && !file_exists($site . '/media/.htaccess'),
         'Where PHP cannot start a process, the check runs in the older helper\'s process and still reports a missing media/.htaccess');
 
-    // scripts/run-migrations.php --run finishes the files with no pending migration.
+    // scripts/run-migrations.php --run finishes the files with no pending
+    // migration, and installs any other .htaccess file of the release that
+    // is missing.
     bms_finish_seed_repository_files($site);
+    unlink($site . '/admin/.htaccess');
+    unlink($site . '/api/v1/media/.htaccess');
     $manual = bms_finish_cli([$site . '/scripts/run-migrations.php', '--run'], $site);
     clearstatcache();
     bms_finish_expect($manual['code'] === 0 && str_contains($manual['output'], 'media/.htaccess: installed') && (string)@file_get_contents($site . '/media/.htaccess') === $rules, 'run-migrations.php --run installs media/.htaccess');
+    bms_finish_expect(str_contains($manual['output'], 'Installed admin/.htaccess and api/v1/media/.htaccess from this release. They were missing from the site.')
+        && (string)@file_get_contents($site . '/admin/.htaccess') === (string)file_get_contents($package['root'] . '/admin/.htaccess')
+        && (string)@file_get_contents($site . '/api/v1/media/.htaccess') === (string)file_get_contents($package['root'] . '/api/v1/media/.htaccess'),
+        'run-migrations.php --run installs the missing admin/.htaccess and api/v1/media/.htaccess, byte for byte');
     bms_finish_expect(!file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes') && str_contains($manual['output'], 'Removed CLAUDE.md and .gitattributes'), 'run-migrations.php --run removes the root repository files');
     file_put_contents($site . '/media/.htaccess', $rules . "# Owner change\n");
     $manual = bms_finish_cli([$site . '/scripts/run-migrations.php', '--run'], $site);

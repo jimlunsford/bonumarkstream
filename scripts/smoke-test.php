@@ -3981,6 +3981,32 @@ foreach (array_keys(bms_package_managed_files()) as $managedRelative) {
     }
 }
 
+// A server rules file missing from a site is installed from the release's
+// copy in _bonumark_stream/app/server-rules/, so bms_server_rules_files()
+// names every .htaccess file a package holds, and each copy is byte-identical.
+require_once $root . '/_bonumark_stream/app/server-rules.php';
+$serverRules = bms_server_rules_files();
+$packagedRules = array_values(array_filter(array_map('strval', array_keys($packagedFiles)), static fn(string $relative): bool => basename($relative) === '.htaccess'));
+sort($packagedRules);
+$listedRules = array_keys($serverRules);
+sort($listedRules);
+if ($packagedRules !== $listedRules) {
+    bm_smoke_fail($failures, 'bms_server_rules_files() must name exactly the .htaccess files a release package holds. Package: ' . implode(', ', $packagedRules) . '. Listed: ' . implode(', ', $listedRules) . '.');
+}
+foreach ($serverRules as $rulesRelative => $rulesCopy) {
+    $copyPath = $root . '/_bonumark_stream/app/server-rules/' . $rulesCopy;
+    if (!is_file($root . '/' . $rulesRelative) || !is_file($copyPath) || !hash_equals((string)hash_file('sha256', $root . '/' . $rulesRelative), (string)hash_file('sha256', $copyPath))) {
+        bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/' . $rulesCopy . ' must be a byte-identical copy of ' . $rulesRelative . '.');
+    }
+}
+$rulesCopies = array_map('basename', glob($root . '/_bonumark_stream/app/server-rules/*') ?: []);
+sort($rulesCopies);
+$namedCopies = array_values($serverRules);
+sort($namedCopies);
+if ($rulesCopies !== $namedCopies) {
+    bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/ must hold only the copies bms_server_rules_files() names.');
+}
+
 if ($failures !== []) {
     fwrite(STDERR, "Bonumark smoke test failed:\n");
     foreach ($failures as $failure) {
