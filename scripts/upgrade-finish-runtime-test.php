@@ -8,6 +8,9 @@
  * The site, the release packages, sessions, and the loopback HTTP server
  * are temporary.
  *
+ * A package of the installed version is refused at upload: Admin > Upgrade
+ * tells the owner it is not newer, names both versions, and stages nothing.
+ *
  * No upgrader writes inside media/ while it copies package files: the
  * upgraders of v0.8.5 and earlier skip media/, and so does this one. A
  * release package of this tree, numbered 99.0.0, goes through Admin > Upgrade
@@ -230,6 +233,19 @@ try {
         @mkdir($root . '/_bonumark_stream/backups/upgrades/' . $name, 0755, true);
         file_put_contents($root . '/_bonumark_stream/backups/upgrades/' . $name . '/UPGRADE.txt', "Bonumark Stream upgrade\n");
     }
+
+    // A package of the installed version is refused at upload: the owner is
+    // told why, and nothing is staged.
+    $installed = trim((string)file_get_contents($root . '/_bonumark_stream/VERSION'));
+    $same = bms_finish_package($source, $work, $installed);
+    $upgradePage = bts_request($site, '/admin/upgrade.php', $owner);
+    $refused = bts_request($site, '/admin/upgrade.php', $owner, ['csrf_token' => bts_token($upgradePage['body'])], ['files' => ['upgrade_zip' => ['bonumark-stream-v' . $installed . '.zip', 'application/zip', (string)file_get_contents($same['zip'])]]]);
+    $shown = bts_request($site, '/admin/upgrade.php', $owner);
+    clearstatcache();
+    bts_check($refused['status'] === 302 && str_contains($shown['body'], 'This package is not newer than the installed version. Installed: ' . $installed . '. Package: ' . $installed . '.'), 'Admin > Upgrade tells the owner a package of the installed version is not newer, and names both versions');
+    bts_check(!str_contains($shown['body'], 'name="confirm_upgrade"') && str_contains($shown['body'], '<dt>Package</dt><dd>Not uploaded</dd>')
+        && (glob($root . '/_bonumark_stream/tmp/upgrades/pending/*') ?: []) === [] && (glob($root . '/_bonumark_stream/tmp/upgrades/precheck-*') ?: []) === []
+        && trim((string)file_get_contents($root . '/_bonumark_stream/VERSION')) === $installed, 'The refused package is not staged, leaves no file behind, and changes nothing');
 
     // Admin > Upgrade: upload, precheck, and run.
     $upgradePage = bts_request($site, '/admin/upgrade.php', $owner);
