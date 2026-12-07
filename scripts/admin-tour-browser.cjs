@@ -201,17 +201,25 @@ function sentinelScan() {
       await page.evaluate(() => window.scrollTo(0, 0));
       if (options.prepare) await options.prepare(size);
       await page.evaluate(() => document.fonts && document.fonts.ready);
-      // Load every image, lazy ones too, so a full-page capture never catches
-      // one still loading.
+      // Load and decode every image, lazy ones too, so a full-page capture
+      // never catches one still loading or not yet painted: the application
+      // marks its images decoding="async".
       await page.evaluate(() => Promise.race([
-        Promise.all(Array.from(document.images).map((image) => {
+        Promise.all(Array.from(document.images).map(async (image) => {
           if (image.loading === 'lazy') image.loading = 'eager';
-          return image.complete ? null : new Promise((resolve) => {
-            image.addEventListener('load', resolve, {once: true});
-            image.addEventListener('error', resolve, {once: true});
-          });
+          if (!image.complete) {
+            await new Promise((resolve) => {
+              image.addEventListener('load', resolve, {once: true});
+              image.addEventListener('error', resolve, {once: true});
+            });
+          }
+          if (image.naturalWidth > 0) await image.decode().catch(() => null);
         })),
         new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]));
+      await page.evaluate(() => Promise.race([
+        new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
       ]));
       // Let audio and video finish reading their source, or fail to.
       await page.waitForFunction(() => Array.from(document.querySelectorAll('audio, video')).every((media) => media.error || media.readyState >= 1 || media.networkState === 3), null, {timeout: 5000}).catch(() => null);
