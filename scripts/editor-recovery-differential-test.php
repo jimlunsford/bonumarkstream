@@ -114,12 +114,6 @@ $seed = (int)(getenv('BMS_EDITOR_RECOVERY_SEED') ?: 5917);
 $writeFixture = getenv('BMS_EDITOR_RECOVERY_WRITE_FIXTURE') === '1';
 $source = (string)getenv('BMS_EDITOR_RECOVERY_TEST_SOURCE') ?: dirname(__DIR__);
 
-/** A value as a check's label shows it. */
-function edr_show(mixed $value): string
-{
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
-}
-
 /** Where two texts first differ, for a failure's label. */
 function edr_difference(string $build, string $expected, string $actual): string
 {
@@ -129,7 +123,7 @@ function edr_difference(string $build, string $expected, string $actual): string
         $at++;
     }
     $from = max(0, $at - 30);
-    return 'at byte ' . $at . ': ' . $build . ' ' . edr_show(mb_strcut($expected, $from, 80)) . ', port ' . edr_show(mb_strcut($actual, $from, 80));
+    return 'at byte ' . $at . ': ' . $build . ' ' . bts_show(mb_strcut($expected, $from, 80)) . ', port ' . bts_show(mb_strcut($actual, $from, 80));
 }
 
 /**
@@ -206,9 +200,7 @@ function edr_browser(string $site, array $arguments, string $report): array
 {
     $file = $report . '/arguments.json';
     file_put_contents($file, json_encode($arguments, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-    $browser = proc_open(['node', __DIR__ . '/editor-recovery-differential-browser-test.cjs', bts_site($site)['base'], $file, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($browser);
+    $status = bts_command(['node', __DIR__ . '/editor-recovery-differential-browser-test.cjs', bts_site($site)['base'], $file, $report], $report . '/browser.log', 2400)['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $result['status'] = $status;
     return $result;
@@ -385,7 +377,7 @@ function edr_run_build(string $version, string $tree, string $source, int $gener
             $expected = (string)$text;
             $actual = (string)$texts[min($k, count($texts) - 1)];
             if ($expected !== $actual) {
-                $mismatches[] = $name . ' text ' . $k . ' ' . edr_difference($version, $expected, $actual) . ' in ' . edr_show($body);
+                $mismatches[] = $name . ' text ' . $k . ' ' . edr_difference($version, $expected, $actual) . ' in ' . bts_show($body);
                 break;
             }
         }
@@ -401,14 +393,14 @@ function edr_run_build(string $version, string $tree, string $source, int $gener
             foreach ($group['texts'] as $k => $text) {
                 $alone = $own === null ? null : (string)$own[min($k, count($own) - 1)];
                 if ($alone !== $text) {
-                    $groupFaults[] = $name . ': group ' . $g . ' alone gives ' . edr_show($alone) . ' for text ' . $k . ', not ' . edr_show($text);
+                    $groupFaults[] = $name . ': group ' . $g . ' alone gives ' . bts_show($alone) . ' for text ' . $k . ', not ' . bts_show($text);
                     break;
                 }
             }
         }
     }
     $total = count($documents);
-    fwrite(STDOUT, $version . ': texts per document (Markdown, Visual, further rounds): ' . edr_show($variantCounts) . "\n");
+    fwrite(STDOUT, $version . ': texts per document (Markdown, Visual, further rounds): ' . bts_show($variantCounts) . "\n");
     bts_check($declined === [], 'The port with ' . $renderer . '\'s renderer answers for every document (' . count($declined) . ' of ' . $total . ' declined' . ($declined === [] ? '' : ': ' . implode(', ', array_slice($declined, 0, 10))) . ')');
     bts_check($mismatches === [], 'The port with ' . $renderer . '\'s renderer gives ' . $version . '\'s texts for all ' . $total . ' documents, ' . count($saved) . ' of the corpus and ' . $generatedCount . ' generated from seed ' . $seed . ' (' . count($mismatches) . ' differ)');
     foreach (array_slice($mismatches, 0, 15) as $mismatch) {
@@ -435,7 +427,7 @@ function edr_run_build(string $version, string $tree, string $source, int $gener
             }
             foreach ($entry['all'] as $each) {
                 if (edr_renderer_texts($merged, $each) !== ($entry['singles'][$each] ?? null)) {
-                    $faults[] = $name . ': with every renderer, ' . $each . '\'s texts are ' . edr_show(edr_renderer_texts($merged, $each)) . ', not ' . edr_show($entry['singles'][$each] ?? null);
+                    $faults[] = $name . ': with every renderer, ' . $each . '\'s texts are ' . bts_show(edr_renderer_texts($merged, $each)) . ', not ' . bts_show($entry['singles'][$each] ?? null);
                 }
             }
             foreach ($merged['texts'] as $k => $text) {
@@ -451,7 +443,7 @@ function edr_run_build(string $version, string $tree, string $source, int $gener
                     $alone = $own === null ? [] : edr_renderer_texts($own, $each);
                     foreach ($expected as $k => $text) {
                         if ($alone === [] || (string)$alone[min($k, count($alone) - 1)] !== $text) {
-                            $faults[] = $name . ': with every renderer, group ' . $g . ' alone gives ' . edr_show($alone) . ' for ' . $each . ', not ' . edr_show($expected);
+                            $faults[] = $name . ': with every renderer, group ' . $g . ' alone gives ' . bts_show($alone) . ' for ' . $each . ', not ' . bts_show($expected);
                             break 2;
                         }
                     }
@@ -483,7 +475,7 @@ function edr_run_build(string $version, string $tree, string $source, int $gener
             $expected = is_array($second) && $second !== [] ? (string)$second[min(1, count($second) - 1)] : null;
         }
         if ($expected === null || $kept !== "\n" . $expected . "\n") {
-            $saveFaults[] = $save['name'] . ' (' . $save['mode'] . '): ' . $version . ' stored ' . edr_show($kept) . ', the port says ' . edr_show($expected === null ? null : "\n" . $expected . "\n");
+            $saveFaults[] = $save['name'] . ' (' . $save['mode'] . '): ' . $version . ' stored ' . bts_show($kept) . ', the port says ' . bts_show($expected === null ? null : "\n" . $expected . "\n");
         }
         if (isset($fixtureCorpus[$save['name']])) {
             $items[$save['name']][$save['mode']] = str_replace($base, '{base}', $kept);
@@ -525,13 +517,7 @@ bts_section('Editor Recovery differential test', static function () use ($builds
             }
         }
     }
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         return;
     }
     foreach ($versions as $index => $version) {

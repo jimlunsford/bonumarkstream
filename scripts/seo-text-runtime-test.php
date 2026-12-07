@@ -55,18 +55,6 @@ bts_require_database();
 
 $source = (string)getenv('BMS_SEO_TEXT_TEST_SOURCE') ?: dirname(__DIR__);
 
-/** A value as the check's label shows it. */
-function seo_text_show(mixed $value): string
-{
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
-}
-
-/** Checks that $actual is $expected, and shows what it is. */
-function seo_text_expect(mixed $actual, string $expected, string $what): void
-{
-    bts_check($actual === $expected, $what . ' reads ' . seo_text_show($expected) . ($actual === $expected ? '' : ' (got ' . seo_text_show($actual) . ')'));
-}
-
 /** The decoded content of the first tag in $html that $pattern finds, or null. */
 function seo_text_match(string $html, string $pattern): ?string
 {
@@ -142,9 +130,9 @@ bts_section('Stream Posts saved by the composer', static function () use ($site,
         }
         if ($description === '') {
             $frontMatter = json_decode((string)($row['content_front_matter'] ?? '{}'), true) ?: [];
-            seo_text_expect((string)($row['title'] ?? ''), $expected, 'The title the save generates from ' . $what);
-            seo_text_expect((string)($row['seo_title'] ?? $frontMatter['seo_title'] ?? ''), $expected, 'The search title the save generates from ' . $what);
-            seo_text_expect((string)($row['description'] ?? ''), $expected, 'The meta description the save generates from ' . $what);
+            bts_check_same((string)($row['title'] ?? ''), $expected, 'The title the save generates from ' . $what);
+            bts_check_same((string)($row['seo_title'] ?? $frontMatter['seo_title'] ?? ''), $expected, 'The search title the save generates from ' . $what);
+            bts_check_same((string)($row['description'] ?? ''), $expected, 'The meta description the save generates from ' . $what);
         }
     }
     // Read the composer's own message, so it does not linger for a later page.
@@ -164,22 +152,22 @@ bts_section('The public posts, the feeds, and Admin → Content', static functio
         $page = bts_request($site, '/stream/' . $slug . '/', $visitor);
         $head = seo_text_head((string)$page['body']);
         if ($description === '') {
-            bts_check(str_contains((string)$head['title'], $expected), 'The post\'s <title> holds ' . seo_text_show($expected) . ' (' . $what . '; got ' . seo_text_show($head['title']) . ')');
-            seo_text_expect($head['og:title'], $expected, 'The post\'s og:title, from ' . $what);
+            bts_check(str_contains((string)$head['title'], $expected), 'The post\'s <title> holds ' . bts_show($expected) . ' (' . $what . '; got ' . bts_show($head['title']) . ')');
+            bts_check_same($head['og:title'], $expected, 'The post\'s og:title, from ' . $what);
         }
-        seo_text_expect($head['description'], $expected, 'The post\'s meta description, from ' . $what);
-        seo_text_expect($head['og:description'], $expected, 'The post\'s og:description, from ' . $what);
+        bts_check_same($head['description'], $expected, 'The post\'s meta description, from ' . $what);
+        bts_check_same($head['og:description'], $expected, 'The post\'s og:description, from ' . $what);
         foreach ($feeds as $path => $xml) {
             $item = seo_text_feed_item($xml, '/stream/' . $slug . '/');
             if ($description === '') {
-                seo_text_expect($item['title'] ?? null, $expected, 'The title of its item in ' . $path . ', from ' . $what);
+                bts_check_same($item['title'] ?? null, $expected, 'The title of its item in ' . $path . ', from ' . $what);
             }
-            seo_text_expect($item['description'] ?? null, $expected, 'The description of its item in ' . $path . ', from ' . $what);
+            bts_check_same($item['description'] ?? null, $expected, 'The description of its item in ' . $path . ', from ' . $what);
         }
         $record = seo_text_record($content, 'file=' . $slug . '.md');
         if ($description === '') {
-            seo_text_expect($record['title'] ?? null, $expected, 'Its title in Admin → Content, from ' . $what);
-            seo_text_expect($record['preview'] ?? null, $expected, 'Its preview text in Admin → Content, from ' . $what);
+            bts_check_same($record['title'] ?? null, $expected, 'Its title in Admin → Content, from ' . $what);
+            bts_check_same($record['preview'] ?? null, $expected, 'Its preview text in Admin → Content, from ' . $what);
         }
     }
 });
@@ -194,8 +182,8 @@ bts_section('A Stream Post with media whose text starts with HTML', static funct
         PHP);
     $visitor = [];
     $head = seo_text_head((string)bts_request($site, '/stream/seo-media/', $visitor)['body']);
-    seo_text_expect($head['description'], 'Caption of the photo', 'The meta description of a post with media and the text "<p>Caption</p> of the photo"');
-    bts_check($head['robots'] === null, 'The post has text, so the index policy adds no noindex robots tag' . ($head['robots'] === null ? '' : ' (got ' . seo_text_show($head['robots']) . ')'));
+    bts_check_same($head['description'], 'Caption of the photo', 'The meta description of a post with media and the text "<p>Caption</p> of the photo"');
+    bts_check($head['robots'] === null, 'The post has text, so the index policy adds no noindex robots tag' . ($head['robots'] === null ? '' : ' (got ' . bts_show($head['robots']) . ')'));
     $sitemap = (string)bts_request($site, '/sitemap.xml', $visitor)['body'];
     bts_check(str_contains($sitemap, '/stream/seo-media/</loc>'), 'The sitemap lists the post');
 });
@@ -216,7 +204,7 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
         $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'page']);
         bts_check($response['status'] === 302 && (string)($row['status'] ?? '') === 'published', 'Admin → New Page publishes the Page with ' . $what);
         if ($description === '') {
-            seo_text_expect((string)($row['description'] ?? ''), $expected, 'The meta description the save stores for a Page with ' . $what);
+            bts_check_same((string)($row['description'] ?? ''), $expected, 'The meta description the save stores for a Page with ' . $what);
         }
     }
     // A Page with no stored description reads its body.
@@ -226,11 +214,11 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
     $list = (string)bts_request($site, '/admin/pages.php', $owner)['body'];
     foreach ($pages as $slug => [$title, , , $expected, $what]) {
         $head = seo_text_head((string)bts_request($site, '/pages/' . $slug . '/', $visitor)['body']);
-        seo_text_expect($head['description'], $expected, 'The Page\'s meta description, from ' . $what);
-        seo_text_expect($head['og:description'], $expected, 'The Page\'s og:description, from ' . $what);
-        seo_text_expect($head['og:title'], $title, 'The Page\'s og:title, from ' . $what);
+        bts_check_same($head['description'], $expected, 'The Page\'s meta description, from ' . $what);
+        bts_check_same($head['og:description'], $expected, 'The Page\'s og:description, from ' . $what);
+        bts_check_same($head['og:title'], $title, 'The Page\'s og:title, from ' . $what);
         $record = seo_text_record($list, '/pages/' . $slug . '/</code>');
-        seo_text_expect($record['preview'] ?? null, $expected, 'Its preview text in Admin → Pages, from ' . $what);
+        bts_check_same($record['preview'] ?? null, $expected, 'Its preview text in Admin → Pages, from ' . $what);
     }
 });
 

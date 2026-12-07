@@ -34,17 +34,6 @@ $composer = bts_request($site, '/admin/stream-composer.php', $owner);
 $requestKey = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
 bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $requestKey, 'stream_body' => 'A post to like.', 'stream_submit_action' => 'publish', 'stream_slug' => $slug, 'stream_scheduled_at' => '']);
 
-/** The like cookie a response sets, or '' when it sets none. */
-function lc_like_cookie(array $response): string
-{
-    foreach ($response['headers'] as $line) {
-        if (preg_match('/^Set-Cookie:\s*bms_stream_like_key=([^;]*)(.*)$/i', $line, $match) === 1) {
-            return $match[1] . $match[2];
-        }
-    }
-    return '';
-}
-
 /** Whether the post's like button on $html shows it as liked: true, false, or null without a button. */
 function lc_button_liked(string $html, string $slug): ?bool
 {
@@ -60,7 +49,7 @@ bts_section('Viewing pages sets no like cookie', static function () use ($site, 
         $visitor = [];
         $response = bts_request($site, $path, $visitor);
         bts_check($response['status'] === 200, 'The ' . $label . ' opens');
-        bts_check(lc_like_cookie($response) === '', 'Viewing the ' . $label . ' sets no like cookie');
+        bts_check(bts_set_cookie($response, 'bms_stream_like_key') === '', 'Viewing the ' . $label . ' sets no like cookie');
     }
     $visitor = [];
     $post = bts_request($site, '/stream/' . $slug . '/', $visitor);
@@ -69,7 +58,7 @@ bts_section('Viewing pages sets no like cookie', static function () use ($site, 
     $status = bts_request($site, '/stream-like.php?slugs=' . $slug, $fresh);
     $data = json_decode($status['body'], true);
     bts_check($status['status'] === 200 && ($data['data'][$slug]['liked'] ?? null) === false, 'Asking which posts are liked answers that none are');
-    bts_check(lc_like_cookie($status) === '', 'Asking which posts are liked sets no like cookie');
+    bts_check(bts_set_cookie($status, 'bms_stream_like_key') === '', 'Asking which posts are liked sets no like cookie');
 });
 
 bts_section('Liking a post sets the like cookie', static function () use ($site, $slug): void {
@@ -77,27 +66,26 @@ bts_section('Liking a post sets the like cookie', static function () use ($site,
     $like = bts_request($site, '/stream-like.php', $visitor, ['slug' => $slug]);
     $data = json_decode($like['body'], true);
     bts_check($like['status'] === 200 && ($data['data']['liked'] ?? null) === true && (int)($data['data']['count'] ?? 0) === 1, 'Liking the post counts the like');
-    $cookie = lc_like_cookie($like);
+    $cookie = bts_set_cookie($like, 'bms_stream_like_key');
     bts_check(preg_match('/^[a-f0-9]{64};/', $cookie) === 1 && stripos($cookie, 'HttpOnly') !== false && stripos($cookie, 'SameSite=Lax') !== false, 'Liking sets the like cookie, HttpOnly and SameSite=Lax');
     bts_check(isset($visitor['bms_stream_like_key']), 'The browser keeps the like cookie');
 
     $post = bts_request($site, '/stream/' . $slug . '/', $visitor);
     bts_check(lc_button_liked($post['body'], $slug) === true, 'The browser that liked the post sees it as liked');
-    bts_check(lc_like_cookie($post) === '', 'Viewing the post afterwards does not set the cookie again');
+    bts_check(bts_set_cookie($post, 'bms_stream_like_key') === '', 'Viewing the post afterwards does not set the cookie again');
     $status = json_decode(bts_request($site, '/stream-like.php?slugs=' . $slug, $visitor)['body'], true);
     bts_check(($status['data'][$slug]['liked'] ?? null) === true, 'Asking which posts are liked answers that this one is');
 
     $other = [];
     $elsewhere = bts_request($site, '/stream/' . $slug . '/', $other);
-    bts_check(lc_button_liked($elsewhere['body'], $slug) === false && lc_like_cookie($elsewhere) === '', 'Another browser sees the post as not liked, and gets no like cookie');
+    bts_check(lc_button_liked($elsewhere['body'], $slug) === false && bts_set_cookie($elsewhere, 'bms_stream_like_key') === '', 'Another browser sees the post as not liked, and gets no like cookie');
 });
 
 bts_section('The like cookie is Secure only over HTTPS', static function () use ($source): void {
     // A request hook stands in for a web server that took the connection
     // over TLS: it sets PHP's HTTPS variable when the test asks.
-    $hook = sys_get_temp_dir() . '/bms-like-cookie-https-hook-' . bin2hex(random_bytes(4)) . '.php';
+    $hook = bts_temp_file('like-cookie-https-hook', '.php');
     file_put_contents($hook, "<?php\nif ((\$_SERVER['HTTP_X_TEST_SERVER_HTTPS'] ?? '') === 'on') {\n    \$_SERVER['HTTPS'] = 'on';\n}\n");
-    register_shutdown_function(static fn() => @unlink($hook));
     $slug = 'like-cookie-https-post';
     $sites = [];
     foreach (['unlisted' => [], 'listed' => ['127.0.0.1']] as $key => $proxies) {
@@ -117,7 +105,7 @@ bts_section('The like cookie is Secure only over HTTPS', static function () use 
     foreach ($cases as [$key, $headers, $secure, $label]) {
         $visitor = [];
         $like = bts_request($sites[$key], '/stream-like.php', $visitor, ['slug' => $slug], ['headers' => $headers]);
-        $cookie = lc_like_cookie($like);
+        $cookie = bts_set_cookie($like, 'bms_stream_like_key');
         $isSecure = preg_match('/;\s*secure(?:;|$)/i', $cookie) === 1;
         bts_check($like['status'] === 200 && $cookie !== '' && $isSecure === $secure, $label . ' (HTTP ' . $like['status'] . ($cookie === '' ? ', no like cookie' : ', ' . trim((string)preg_replace('/^[a-f0-9]{64}/', '', $cookie), '; ')) . ')');
     }

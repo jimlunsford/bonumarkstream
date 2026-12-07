@@ -9,7 +9,9 @@
  * folder as docs/server/NGINX.md describes) through a private PHP-FPM pool
  * when those programs are installed. No system service or configuration is
  * touched: every server runs from files in a temporary directory on a free
- * loopback port and is stopped afterwards.
+ * loopback port and is stopped afterwards. The installs and servers come from
+ * scripts/fixtures/disposable-site.php, which removes them when the test
+ * ends, however it ends.
  *
  * For each install it checks the absolute URLs Bonumark builds with the site
  * URL: canonical links of Home, the Stream archive, a Stream Post, a Page,
@@ -44,8 +46,8 @@
  * output of two trees can be compared byte for byte.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
- * BMS_DB_DANGER_RESET=1. Only random bms_websrv_ci_* tables are created and
- * removed.
+ * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
+ * BMS_TEST_SITE_KEEP=1 keeps the files for a look afterwards.
  */
 declare(strict_types=1);
 
@@ -53,55 +55,14 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
-    exit(1);
-}
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, $required . " is required.\n");
-        exit(1);
-    }
-}
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $source = (string)getenv('BMS_WEB_SERVER_TEST_SOURCE') ?: dirname(__DIR__);
-$work = sys_get_temp_dir() . '/bms-web-server-' . bin2hex(random_bytes(5));
-$run = bin2hex(random_bytes(3));
 $report = (string)getenv('BMS_WEB_SERVER_TEST_REPORT');
-$checks = 0;
-$failures = [];
-$processes = [];
-$pdo = null;
-$prefixes = [];
 $isRoot = function_exists('posix_geteuid') && posix_geteuid() === 0;
-const WS_PASSWORD = 'Web-Server-Owner-Pass-49!';
-const WS_READER_PASSWORD = 'Web-Server-Reader-Pass-49!';
-
-function ws_expect(bool $condition, string $label): void
-{
-    global $checks, $failures;
-    $checks++;
-    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
-    if (!$condition) {
-        $failures[] = $label;
-    }
-}
-
-function ws_skip(string $label): void
-{
-    fwrite(STDOUT, 'SKIP ' . $label . "\n");
-}
-
-function ws_remove_tree(string $path): void
-{
-    if (!is_dir($path) || is_link($path)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
-    }
-    @rmdir($path);
-}
+// Every request: this test's user agent, over HTTP/1.1.
+const WS_HTTP = ['user_agent' => 'Bonumark Web Server Regression', 'protocol_version' => 1.1];
 
 /** An executable from PATH or the usual sbin folders, or ''. */
 function ws_binary(array $names): string
@@ -116,125 +77,6 @@ function ws_binary(array $names): string
         }
     }
     return '';
-}
-
-function ws_free_port(): int
-{
-    $listener = stream_socket_server('tcp://127.0.0.1:0', $error, $message);
-    if ($listener === false) {
-        throw new RuntimeException('Cannot reserve a loopback port: ' . $message);
-    }
-    $name = (string)stream_socket_get_name($listener, false);
-    fclose($listener);
-    return (int)substr($name, strrpos($name, ':') + 1);
-}
-
-function ws_wait_for_port(int $port, string $label): void
-{
-    for ($attempt = 0; $attempt < 100; $attempt++) {
-        $socket = @stream_socket_client('tcp://127.0.0.1:' . $port, $error, $message, 0.1);
-        if ($socket !== false) {
-            fclose($socket);
-            return;
-        }
-        usleep(100000);
-    }
-    throw new RuntimeException($label . ' did not start on port ' . $port . '.');
-}
-
-/** Start a foreground process whose output goes to a log file. */
-function ws_start(array $command, string $log, string $cwd, array $environment = []): void
-{
-    global $processes;
-    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $cwd, $environment !== [] ? $environment : null);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start ' . basename((string)$command[0]) . '.');
-    }
-    fclose($pipes[0]);
-    $processes[] = $process;
-}
-
-function ws_stop_all(): void
-{
-    global $processes;
-    foreach (array_reverse($processes) as $process) {
-        if (is_resource($process)) {
-            $status = proc_get_status($process);
-            if (!empty($status['running']) && function_exists('posix_kill')) {
-                posix_kill((int)$status['pid'], 15);
-            } else {
-                proc_terminate($process);
-            }
-            for ($i = 0; $i < 50 && proc_get_status($process)['running']; $i++) {
-                usleep(100000);
-            }
-            if (proc_get_status($process)['running']) {
-                proc_terminate($process, 9);
-            }
-            proc_close($process);
-        }
-    }
-    $processes = [];
-}
-
-/**
- * One HTTP request. $body is a form array, a raw string, or null for GET.
- *
- * @return array{status:int,body:string,location:string,headers:list<string>}
- */
-function ws_request(string $url, array &$cookies, array|string|null $body = null, array $headers = [], string $method = ''): array
-{
-    $headers[] = 'User-Agent: Bonumark Web Server Regression';
-    $headers[] = 'Connection: close';
-    if ($cookies !== []) {
-        $headers[] = 'Cookie: ' . implode('; ', array_map(static fn(string $key, string $value): string => $key . '=' . $value, array_keys($cookies), $cookies));
-    }
-    $options = ['method' => $method !== '' ? $method : ($body === null ? 'GET' : 'POST'), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 60, 'protocol_version' => 1.1];
-    if (is_array($body)) {
-        $headers[] = 'Content-Type: application/x-www-form-urlencoded';
-        $options['content'] = http_build_query($body);
-    } elseif (is_string($body)) {
-        $options['content'] = $body;
-    }
-    $options['header'] = implode("\r\n", $headers);
-    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
-    $stream = @fopen($url, 'rb', false, stream_context_create(['http' => $options]));
-    $result = $stream === false ? false : stream_get_contents($stream);
-    $responseHeaders = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
-    if ($stream !== false) {
-        fclose($stream);
-    }
-    if ($result === false || !isset($responseHeaders[0])) {
-        throw new RuntimeException('HTTP request failed: ' . $url);
-    }
-    // Nginx sends no reason phrase for some codes, such as "HTTP/1.1 422".
-    preg_match('#^HTTP/\S+\s+(\d{3})#', $responseHeaders[0], $status);
-    $location = '';
-    foreach ($responseHeaders as $header) {
-        if (preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)/i', $header, $match)) {
-            if ($match[2] === '' || $match[2] === 'deleted') {
-                unset($cookies[$match[1]]);
-            } else {
-                $cookies[$match[1]] = $match[2];
-            }
-        }
-        if (stripos($header, 'Location:') === 0) {
-            $location = trim(substr($header, 9));
-        }
-    }
-    // PHP's http wrapper already decodes a chunked body.
-    $body = $result;
-    return ['status' => (int)($status[1] ?? 0), 'body' => $body, 'location' => $location, 'headers' => $responseHeaders];
-}
-
-/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
-function ws_token(string $html, string $action = ''): string
-{
-    $pattern = $action === '' ? '/name="csrf_token"\s+value="([^"]+)"/' : '/name="csrf_token"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
-    if (!preg_match($pattern, $html, $match)) {
-        throw new RuntimeException('Missing CSRF token in rendered form.');
-    }
-    return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
 }
 
 /** An attribute of the first tag matching $tagPattern, HTML-decoded. */
@@ -332,102 +174,43 @@ function ws_record(array $site, string $name, string $body): void
     file_put_contents($directory . '/' . preg_replace('/[^a-z0-9.-]+/i', '-', $name), $normalized);
 }
 
-const WS_FIXTURE = <<<'PHP'
-<?php
-// Disposable web server fixture. Runs only inside a temporary install.
-declare(strict_types=1);
-if (PHP_SAPI !== 'cli') { exit; }
-require __DIR__ . '/_bonumark_stream/app/database.php';
-require_once __DIR__ . '/_bonumark_stream/app/api.php';
-$arguments = json_decode((string)($argv[1] ?? '[]'), true) ?: [];
-$pdo = bms_db();
-$prefix = bms_table_prefix();
-bms_database_require_supported($pdo);
-bms_install_schema($pdo, $prefix);
-$setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
-foreach (bms_config() as $key => $value) {
-    if (is_string($value) && $key !== 'mail_sendmail_path') {
-        $setting->execute([$key, $value]);
-    }
-}
-foreach ((array)$arguments['settings'] as $key => $value) {
-    $setting->execute([(string)$key, (string)$value]);
-}
-$user = $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_normalized, email_verified_at, password_hash, role, status, profile_visibility, created_at, updated_at) VALUES (?, ?, ?, ?, '2026-01-01 00:00:00', ?, ?, 'active', 'public', '2026-01-01 00:00:00', '2026-01-01 00:00:00')");
-$user->execute(['owner', 'Owner', 'owner@example.test', 'owner@example.test', password_hash((string)$arguments['owner_password'], PASSWORD_DEFAULT), 'admin']);
-$ownerId = (int)$pdo->lastInsertId();
-$user->execute(['reader', 'Reader', 'reader@example.test', 'reader@example.test', password_hash((string)$arguments['reader_password'], PASSWORD_DEFAULT), 'commenter']);
-$post = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, ?, ?, '{}', ?, ?, ?, ?, '2026-03-01', ?, '2026-03-01 09:00:00', '2026-03-01 09:00:00', '2026-03-01 09:00:00')");
-$post->execute([$ownerId, 'URL fixture', 'url-fixture', 'stream', 'A post for URL checks.', 'A post whose links must name the right folder.', 'Stream', 'stream', 'content/published/url-fixture.md', 'stream/url-fixture/index.html', hash('sha256', 'url-fixture')]);
-$post->execute([$ownerId, 'About fixture', 'about-fixture', 'page', 'A page for URL checks.', 'A page whose links must name the right folder.', 'Page', 'page', 'content/pages/published/about-fixture.md', 'pages/about-fixture/index.html', hash('sha256', 'about-fixture')]);
-$token = bms_api_create_token('Web server fixture', ['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload'], null, $ownerId);
-echo json_encode(['token' => $token['plain_token'], 'database' => (string)$pdo->getAttribute(PDO::ATTR_SERVER_VERSION)]);
-PHP;
-
-/** Copy the application tree into $appRoot. */
-function ws_copy_application(string $from, string $appRoot): void
+/**
+ * Install one disposable site and return how to reach it. The built-in
+ * server serves it at once; ws_serve() starts Apache or Nginx for it.
+ */
+function ws_install(string $server, string $layout): array
 {
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($from, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($from): bool {
-        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($from) + 1));
-        return !$file->isLink()
-            && !in_array($relative, [
-                '.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock',
-                '_bonumark_stream/data', '_bonumark_stream/tmp', '_bonumark_stream/backups', '_bonumark_stream/import-staging',
-                'media', 'index.html', 'stream', 'feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt',
-            ], true)
-            && preg_match('/\.(?:log|sql|sqlite|zip|tar|tar\.gz|tgz)$/i', $relative) !== 1;
-    }), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($iterator as $file) {
-        $target = $appRoot . substr($file->getPathname(), strlen($from));
-        $file->isDir() ? @mkdir($target, 0755, true) : copy($file->getPathname(), $target);
-    }
-    // The package's media folder holds only its server rules.
-    @mkdir($appRoot . '/media', 0777, true);
-    foreach (['media/.htaccess', 'media/.gitkeep'] as $packaged) {
-        if (is_file($from . '/' . $packaged)) {
-            copy($from . '/' . $packaged, $appRoot . '/' . $packaged);
-        }
-    }
-}
-
-/** Install one disposable site and return how to reach it. */
-function ws_install(string $server, string $layout, int $port): array
-{
-    global $source, $work, $run, $prefixes;
+    global $source;
     $id = $server . ($layout === '' ? '-root' : '-folder');
-    $directory = $work . '/' . $id;
-    $docroot = $directory . '/www';
-    $appRoot = $docroot . $layout;
-    mkdir($appRoot, 0755, true);
-    ws_copy_application($source, $appRoot);
-    foreach (['sessions', 'mail'] as $folder) {
-        mkdir($directory . '/' . $folder, 0777, true);
-    }
-    foreach (['_bonumark_stream/tmp', '_bonumark_stream/data', '_bonumark_stream/backups'] as $folder) {
-        @mkdir($appRoot . '/' . $folder, 0777, true);
-    }
+    // The web server's own files: its configuration, logs and captured mail.
+    $directory = bts_temp_dir('web-server-' . $id);
+    mkdir($directory . '/mail', 0777, true);
     $sendmail = $directory . '/capture-sendmail';
     file_put_contents($sendmail, "#!/bin/sh\nn=\$(date +%s%N)\ncat > " . escapeshellarg($directory . '/mail') . "/message-\$n.eml\nexit 0\n");
     chmod($sendmail, 0755);
-    $origin = 'http://127.0.0.1:' . $port;
-    $prefix = 'bms_websrv_ci_' . $run . '_' . substr(md5($id), 0, 6) . '_';
-    $prefixes[] = $prefix;
+    $address = bts_free_address();
     // base_url and base_path exactly as the installer writes them.
-    $config = [
-        'site_name' => 'Web Server Fixture', 'site_tagline' => 'Disposable', 'site_admin_email' => 'owner@example.test',
-        'timezone' => 'UTC', 'base_url' => $origin . $layout, 'base_path' => $layout, 'public_path' => '', 'security_salt' => bin2hex(random_bytes(24)),
-        'scheduled_tasks_public_traffic_enabled' => '0', 'scheduled_tasks_heartbeat_enabled' => '0',
-        'activitypub_enabled' => '0', 'pwa_enabled' => '0', 'mail_sendmail_path' => $sendmail,
-        // The folder install sits behind the loopback address as a listed
-        // proxy, and the root install lists none, so X-Forwarded-Proto is
-        // honored on one and ignored on the other.
-        'trusted_proxies' => $layout === '' ? [] : ['127.0.0.1'],
-        'database' => ['host' => (string)getenv('BMS_DB_HOST'), 'name' => (string)getenv('BMS_DB_NAME'),
-            'user' => (string)getenv('BMS_DB_USER'), 'password' => (string)getenv('BMS_DB_PASS'), 'charset' => 'utf8mb4', 'prefix' => $prefix],
-    ];
-    file_put_contents($appRoot . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export($config, true) . ";\n");
-    touch($appRoot . '/_bonumark_stream/installed.lock');
-    file_put_contents($appRoot . '/ws-fixture.php', WS_FIXTURE);
+    $site = bts_site_start([
+        'source' => $source,
+        'path' => $layout,
+        'address' => $address,
+        'serve' => $server === 'builtin',
+        'accounts' => ['reader' => 'commenter'],
+        'config' => [
+            'site_name' => 'Web Server Fixture', 'public_path' => '', 'mail_transport' => 'sendmail', 'mail_sendmail_path' => $sendmail,
+            // The folder install sits behind the loopback address as a listed
+            // proxy, and the root install lists none, so X-Forwarded-Proto is
+            // honored on one and ignored on the other.
+            'trusted_proxies' => $layout === '' ? [] : ['127.0.0.1'],
+        ],
+    ]);
+    $installed = bts_site($site);
+    // The package's media folder holds only its server rules.
+    foreach (['media/.htaccess', 'media/.gitkeep'] as $packaged) {
+        if (is_file($source . '/' . $packaged)) {
+            copy($source . '/' . $packaged, $installed['root'] . '/' . $packaged);
+        }
+    }
     $settings = [
         'mail_transport' => 'sendmail', 'mail_from_email' => 'sender@example.test', 'mail_from_name' => 'Web Server Fixture',
         'registration_mode' => 'open', 'registration_require_email_verification' => '1', 'registration_require_admin_approval' => '0',
@@ -445,18 +228,26 @@ function ws_install(string $server, string $layout, int $port): array
             ['label' => 'Owner', 'url' => '/profile/owner', 'target' => '_self', 'order' => 40, 'source' => 'custom'],
         ], JSON_UNESCAPED_SLASHES),
     ];
-    $output = [];
-    $code = 0;
-    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($appRoot . '/ws-fixture.php') . ' ' . escapeshellarg((string)json_encode(['settings' => $settings, 'owner_password' => WS_PASSWORD, 'reader_password' => WS_READER_PASSWORD])) . ' 2>&1', $output, $code);
-    $installed = json_decode(implode("\n", $output), true);
-    unlink($appRoot . '/ws-fixture.php');
-    if ($code !== 0 || !is_array($installed)) {
-        throw new RuntimeException('The ' . $id . ' fixture install failed: ' . implode("\n", $output));
-    }
+    $fixture = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        $setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+        foreach ((array)$arguments['settings'] as $key => $value) {
+            $setting->execute([(string)$key, (string)$value]);
+        }
+        // Both accounts verified, with public profiles, on fixed dates.
+        $pdo->exec('UPDATE `' . $prefix . "users` SET email_normalized = email, email_verified_at = '2026-01-01 00:00:00', profile_visibility = 'public', created_at = '2026-01-01 00:00:00', updated_at = '2026-01-01 00:00:00'");
+        $ownerId = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $post = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, ?, ?, '{}', ?, ?, ?, ?, '2026-03-01', ?, '2026-03-01 09:00:00', '2026-03-01 09:00:00', '2026-03-01 09:00:00')");
+        $post->execute([$ownerId, 'URL fixture', 'url-fixture', 'stream', 'A post for URL checks.', 'A post whose links must name the right folder.', 'Stream', 'stream', 'content/published/url-fixture.md', 'stream/url-fixture/index.html', hash('sha256', 'url-fixture')]);
+        $post->execute([$ownerId, 'About fixture', 'about-fixture', 'page', 'A page for URL checks.', 'A page whose links must name the right folder.', 'Page', 'page', 'content/pages/published/about-fixture.md', 'pages/about-fixture/index.html', hash('sha256', 'about-fixture')]);
+        $token = bms_api_create_token('Web server fixture', ['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload'], null, $ownerId);
+        bts_out(['token' => $token['plain_token'], 'database' => (string)$pdo->getAttribute(PDO::ATTR_SERVER_VERSION)]);
+        PHP, ['settings' => $settings]);
     return [
-        'id' => $id, 'server' => $server, 'layout' => $layout, 'directory' => $directory, 'docroot' => $docroot, 'app' => $appRoot,
-        'port' => $port, 'origin' => $origin, 'url' => $origin . $layout, 'token' => (string)$installed['token'], 'prefix' => $prefix,
-        'database' => (string)$installed['database'], 'rules' => ws_rewrite_rules($appRoot),
+        'id' => $id, 'site' => $site, 'server' => $server, 'layout' => $layout, 'directory' => $directory, 'docroot' => $installed['docroot'],
+        'app' => $installed['root'], 'sessions' => $installed['root'] . '/sessions', 'port' => (int)substr($address, strrpos($address, ':') + 1),
+        'origin' => $installed['origin'], 'url' => $installed['base'], 'token' => (string)$fixture['token'], 'prefix' => $installed['prefix'],
+        'database' => (string)$fixture['database'], 'rules' => ws_rewrite_rules($installed['root']),
     ];
 }
 
@@ -487,16 +278,17 @@ function ws_php_fpm(): string
 /** Start one private PHP-FPM pool for the Apache and Nginx sites. */
 function ws_start_fpm(string $binary): string
 {
-    global $work, $isRoot;
-    $directory = $work . '/php-fpm';
-    mkdir($directory, 0755, true);
+    global $isRoot;
+    $directory = bts_temp_dir('web-server-php-fpm');
+    // The web servers' accounts reach the socket in it.
+    chmod($directory, 0755);
     $socket = $directory . '/php-fpm.sock';
     $pool = "[global]\npid = {$directory}/php-fpm.pid\nerror_log = {$directory}/php-fpm.log\ndaemonize = no\n\n[bms]\n"
         . ($isRoot ? "user = root\ngroup = root\n" : '')
         . "listen = {$socket}\nlisten.mode = 0666\npm = static\npm.max_children = 6\ncatch_workers_output = yes\nclear_env = no\n"
         . "php_admin_value[upload_max_filesize] = 64M\nphp_admin_value[post_max_size] = 64M\nphp_admin_value[error_log] = {$directory}/php-error.log\nphp_admin_flag[log_errors] = on\n";
     file_put_contents($directory . '/php-fpm.conf', $pool);
-    ws_start(array_merge([$binary, '-y', $directory . '/php-fpm.conf', '-F'], $isRoot ? ['-R'] : []), $directory . '/php-fpm.out', $directory);
+    bts_start(array_merge([$binary, '-y', $directory . '/php-fpm.conf', '-F'], $isRoot ? ['-R'] : []), $directory . '/php-fpm.out', $directory, null, $directory . '/php-fpm.conf');
     for ($attempt = 0; $attempt < 100 && !file_exists($socket); $attempt++) {
         usleep(100000);
     }
@@ -590,22 +382,24 @@ function ws_nginx_config(array $site, string $socket): string
 function ws_serve(array $site, string $fpm, string $socket): void
 {
     global $isRoot;
-    $directory = $site['directory'];
     if ($site['server'] === 'builtin') {
-        ws_start([PHP_BINARY, '-d', 'session.save_path=' . $directory . '/sessions', '-d', 'upload_max_filesize=64M', '-d', 'post_max_size=64M', '-S', '127.0.0.1:' . $site['port'], '-t', $site['docroot']],
-            $directory . '/http.log', $site['docroot'], array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4']));
-    } elseif ($site['server'] === 'apache') {
-        file_put_contents($site['app'] . '/.user.ini', "session.save_path = \"{$directory}/sessions\"\n");
+        // bts_site_start() serves it with PHP's built-in server.
+        return;
+    }
+    $directory = $site['directory'];
+    file_put_contents($site['app'] . '/.user.ini', "session.save_path = \"{$site['sessions']}\"\n");
+    if ($site['server'] === 'apache') {
         file_put_contents($directory . '/apache.conf', ws_apache_config((string)$GLOBALS['servers']['apache'], $site, $socket));
         if ($isRoot) {
-            ws_open_tree($site['directory']);
+            ws_open_tree($directory);
+            ws_open_tree($site['docroot']);
         }
-        ws_start([(string)$GLOBALS['servers']['apache'], '-f', $directory . '/apache.conf', '-DFOREGROUND'], $directory . '/apache.out', $directory);
+        bts_start([(string)$GLOBALS['servers']['apache'], '-f', $directory . '/apache.conf', '-DFOREGROUND'], $directory . '/apache.out', $directory, null, $directory . '/apache.conf');
     } else {
-        file_put_contents($site['app'] . '/.user.ini', "session.save_path = \"{$directory}/sessions\"\n");
         file_put_contents($directory . '/nginx.conf', ws_nginx_config($site, $socket));
         if ($isRoot) {
-            ws_open_tree($site['directory']);
+            ws_open_tree($directory);
+            ws_open_tree($site['docroot']);
         }
         $test = [];
         $code = 0;
@@ -613,9 +407,11 @@ function ws_serve(array $site, string $fpm, string $socket): void
         if ($code !== 0) {
             throw new RuntimeException('nginx -t rejected the generated configuration: ' . implode(' ', $test));
         }
-        ws_start([(string)$GLOBALS['servers']['nginx'], '-e', $directory . '/nginx-startup.log', '-c', $directory . '/nginx.conf', '-p', $directory], $directory . '/nginx.out', $directory);
+        bts_start([(string)$GLOBALS['servers']['nginx'], '-e', $directory . '/nginx-startup.log', '-c', $directory . '/nginx.conf', '-p', $directory], $directory . '/nginx.out', $directory, null, $directory . '/nginx.conf');
     }
-    ws_wait_for_port($site['port'], $site['id']);
+    if (!bts_wait_for_address('127.0.0.1:' . $site['port'], 10.0)) {
+        throw new RuntimeException($site['id'] . ' did not start on port ' . $site['port'] . '.');
+    }
 }
 
 /** A small real photograph-like PNG for upload checks. */
@@ -628,17 +424,6 @@ function ws_png(): string
     imagepng($image);
     unset($image);
     return (string)ob_get_clean();
-}
-
-function ws_multipart(string $field, string $filename, string $bytes, array $fields = []): array
-{
-    $boundary = 'bms-ws-' . bin2hex(random_bytes(10));
-    $body = '';
-    foreach ($fields as $key => $value) {
-        $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"{$key}\"\r\n\r\n{$value}\r\n";
-    }
-    $body .= "--{$boundary}\r\nContent-Disposition: form-data; name=\"{$field}\"; filename=\"{$filename}\"\r\nContent-Type: image/png\r\n\r\n{$bytes}\r\n--{$boundary}--\r\n";
-    return [$body, 'Content-Type: multipart/form-data; boundary=' . $boundary];
 }
 
 /**
@@ -674,31 +459,31 @@ function ws_check_navigation(array $site, string $label): void
     ];
     $menus = [];
     foreach ($documents as $item => $relative) {
-        $response = ws_request(ws_path($site, $relative), $visitor);
+        $response = bts_http(ws_path($site, $relative), $visitor, null, WS_HTTP);
         $menus[$item] = ws_navigation($response['body']);
     }
     $labels = array_column($menus['Home'], 'label');
     // Registration is open, so the menu offers Create account.
     $expectedLabels = ['Home', 'Stream', 'About', 'Owner', 'Sign in', 'Create account'];
     $expected = ['Home' => $folder . '/', 'Stream' => $folder . '/stream/', 'About' => $folder . '/pages/about-fixture/', 'Owner' => $folder . '/profile/owner', 'Sign in' => $folder . '/account.php', 'Create account' => $folder . '/account.php#create-account'];
-    ws_expect($labels === $expectedLabels, "{$label}: Signed out, the menu lists each destination once: " . implode(', ', $labels));
+    bts_check($labels === $expectedLabels, "{$label}: Signed out, the menu lists each destination once: " . implode(', ', $labels));
     $differing = [];
     foreach ($menus as $page => $menu) {
         if (array_column($menu, 'label') !== $expectedLabels) {
             $differing[] = $page . ': ' . implode(', ', array_column($menu, 'label'));
         }
     }
-    ws_expect($differing === [], "{$label}: Every page, the home page included, shows the same menu" . ($differing === [] ? '' : ' (' . implode('; ', $differing) . ')'));
+    bts_check($differing === [], "{$label}: Every page, the home page included, shows the same menu" . ($differing === [] ? '' : ' (' . implode('; ', $differing) . ')'));
     $hrefs = array_column($menus['Home'], 'href', 'label');
-    ws_expect($hrefs === $expected, "{$label}: Every menu link names the folder once (" . implode(' ', $hrefs) . ')');
+    bts_check($hrefs === $expected, "{$label}: Every menu link names the folder once (" . implode(' ', $hrefs) . ')');
     $broken = [];
     foreach (array_unique(array_map(static fn(string $href): string => (string)strtok($href, '#'), $hrefs)) as $path) {
-        $opened = ws_request($site['origin'] . $path, $visitor);
+        $opened = bts_http($site['origin'] . $path, $visitor, null, WS_HTTP);
         if ($opened['status'] !== 200) {
             $broken[] = $path . ' (HTTP ' . $opened['status'] . ')';
         }
     }
-    ws_expect($broken === [], "{$label}: Every menu link opens with HTTP 200" . ($broken === [] ? '' : ': ' . implode(', ', $broken)));
+    bts_check($broken === [], "{$label}: Every menu link opens with HTTP 200" . ($broken === [] ? '' : ': ' . implode(', ', $broken)));
     $marking = [];
     foreach ($menus as $page => $menu) {
         // Create account is Sign in's page with a fragment, so it is left out.
@@ -712,18 +497,18 @@ function ws_check_navigation(array $site, string $label): void
             $marking[] = $page . ': ' . ($active === [] ? 'none' : implode(', ', $active));
         }
     }
-    ws_expect($marking === [], "{$label}: Each page marks its own menu item as current, and only that one" . ($marking === [] ? '' : ' (' . implode('; ', $marking) . ')'));
+    bts_check($marking === [], "{$label}: Each page marks its own menu item as current, and only that one" . ($marking === [] ? '' : ' (' . implode('; ', $marking) . ')'));
 
     // Signed in as the owner, Dashboard and My Profile join the menu, and My
     // Profile is the Owner item already there.
     $owner = [];
-    $login = ws_request($url . '/admin/login.php', $owner);
-    ws_request($url . '/admin/login.php', $owner, ['csrf_token' => ws_token($login['body']), 'username' => 'owner', 'password' => WS_PASSWORD]);
-    $menu = ws_navigation(ws_request(ws_path($site, ''), $owner)['body']);
+    $login = bts_http($url . '/admin/login.php', $owner, null, WS_HTTP);
+    bts_http($url . '/admin/login.php', $owner, ['csrf_token' => bts_token($login['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD], WS_HTTP);
+    $menu = ws_navigation(bts_http(ws_path($site, ''), $owner, null, WS_HTTP)['body']);
     $hrefs = array_column($menu, 'href', 'label');
-    ws_expect(array_keys($hrefs) === ['Home', 'Stream', 'About', 'Owner', 'Dashboard'] && ($hrefs['Dashboard'] ?? '') === $folder . '/admin/', "{$label}: Signed in, the menu adds Dashboard at {$folder}/admin/ and leaves out My Profile, which Owner already links (" . implode(' ', $hrefs) . ')');
-    $dashboard = ws_request($site['origin'] . (string)($hrefs['Dashboard'] ?? '/'), $owner);
-    ws_expect($dashboard['status'] === 200, "{$label}: The Dashboard menu link opens (HTTP {$dashboard['status']})");
+    bts_check(array_keys($hrefs) === ['Home', 'Stream', 'About', 'Owner', 'Dashboard'] && ($hrefs['Dashboard'] ?? '') === $folder . '/admin/', "{$label}: Signed in, the menu adds Dashboard at {$folder}/admin/ and leaves out My Profile, which Owner already links (" . implode(' ', $hrefs) . ')');
+    $dashboard = bts_http($site['origin'] . (string)($hrefs['Dashboard'] ?? '/'), $owner, null, WS_HTTP);
+    bts_check($dashboard['status'] === 200, "{$label}: The Dashboard menu link opens (HTTP {$dashboard['status']})");
 }
 
 /**
@@ -735,31 +520,31 @@ function ws_check_navigation(array $site, string $label): void
 function ws_check_sessions(array $site, string $label): void
 {
     $url = $site['url'];
-    $sessions = static fn(): int => count(glob($site['directory'] . '/sessions/sess_*') ?: []);
+    $sessions = static fn(): int => count(glob($site['sessions'] . '/sess_*') ?: []);
     $before = $sessions();
     $setting = [];
     foreach (['', 'stream/', 'stream/url-fixture/', 'pages/about-fixture/', 'search.php?q=fixture', 'profile/owner', 'following/', 'comments.php?slug=url-fixture', 'account.php', 'admin/login.php', 'admin/'] as $relative) {
         $visitor = [];
-        $response = ws_request(ws_path($site, $relative), $visitor);
+        $response = bts_http(ws_path($site, $relative), $visitor, null, WS_HTTP);
         $cookies = array_values(array_filter($response['headers'], static fn(string $line): bool => stripos($line, 'Set-Cookie:') === 0));
         if ($cookies !== [] || !in_array($response['status'], [200, 302, 404], true)) {
             $setting[] = '/' . $relative . ' (HTTP ' . $response['status'] . ($cookies === [] ? '' : ', ' . implode(' | ', $cookies)) . ')';
         }
     }
     clearstatcache();
-    ws_expect($setting === [], "{$label}: Anonymous page views send no Set-Cookie" . ($setting === [] ? '' : ': ' . implode('; ', $setting)));
-    ws_expect($sessions() === $before, "{$label}: Anonymous page views write no session file");
+    bts_check($setting === [], "{$label}: Anonymous page views send no Set-Cookie" . ($setting === [] ? '' : ': ' . implode('; ', $setting)));
+    bts_check($sessions() === $before, "{$label}: Anonymous page views write no session file");
 
     $reader = [];
-    $accountPage = ws_request($url . '/account.php', $reader);
-    $signIn = ws_request($url . '/account.php', $reader, ['csrf_token' => ws_token($accountPage['body'], 'login'), 'action' => 'login', 'username' => 'reader', 'password' => WS_READER_PASSWORD]);
-    $account = ws_request($url . '/account.php', $reader);
-    ws_expect($signIn['status'] === 302 && $reader !== [] && str_contains($account['body'], 'Your account'), "{$label}: Signing in on Account with the form's signed token starts a session");
+    $accountPage = bts_http($url . '/account.php', $reader, null, WS_HTTP);
+    $signIn = bts_http($url . '/account.php', $reader, ['csrf_token' => bts_token($accountPage['body'], 'login'), 'action' => 'login', 'username' => 'reader', 'password' => BTS_OWNER_PASSWORD], WS_HTTP);
+    $account = bts_http($url . '/account.php', $reader, null, WS_HTTP);
+    bts_check($signIn['status'] === 302 && $reader !== [] && str_contains($account['body'], 'Your account'), "{$label}: Signing in on Account with the form's signed token starts a session");
 
     $owner = [];
     $proxied = ['X-Forwarded-Proto: https', 'Origin: https://127.0.0.1:' . $site['port']];
-    $login = ws_request($url . '/admin/login.php', $owner, null, $proxied);
-    $signIn = ws_request($url . '/admin/login.php', $owner, ['csrf_token' => ws_token($login['body']), 'username' => 'owner', 'password' => WS_PASSWORD], $proxied);
+    $login = bts_http($url . '/admin/login.php', $owner, null, WS_HTTP + ['headers' => $proxied]);
+    $signIn = bts_http($url . '/admin/login.php', $owner, ['csrf_token' => bts_token($login['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD], WS_HTTP + ['headers' => $proxied]);
     $cookie = '';
     foreach ($signIn['headers'] as $line) {
         if (preg_match('/^Set-Cookie:\s*bms_session_[^=]+=[^;]+(.*)$/i', $line, $match) === 1) {
@@ -768,7 +553,7 @@ function ws_check_sessions(array $site, string $label): void
     }
     $listed = $site['layout'] !== '';
     $secure = preg_match('/;\s*secure(?:;|$)/', $cookie) === 1;
-    ws_expect($signIn['status'] === 302 && $cookie !== '' && $secure === $listed, "{$label}: X-Forwarded-Proto: https from " . ($listed ? 'a listed proxy is honored: the session cookie is Secure' : 'an address that is not listed is ignored: the session cookie is not Secure') . ' (' . trim($cookie, '; ') . ')');
+    bts_check($signIn['status'] === 302 && $cookie !== '' && $secure === $listed, "{$label}: X-Forwarded-Proto: https from " . ($listed ? 'a listed proxy is honored: the session cookie is Secure' : 'an address that is not listed is ignored: the session cookie is not Secure') . ' (' . trim($cookie, '; ') . ')');
 }
 
 /** Every check for one installed and running site. */
@@ -779,7 +564,7 @@ function ws_check_site(array $site): void
     $jar = [];
     $all = [];
     $fetch = static function (string $name, string $relative) use ($site, &$jar, &$all): array {
-        $response = ws_request(ws_path($site, $relative), $jar);
+        $response = bts_http(ws_path($site, $relative), $jar, null, WS_HTTP);
         $all[$name] = $response['body'];
         ws_record($site, $name, $response['body']);
         return $response;
@@ -787,28 +572,28 @@ function ws_check_site(array $site): void
 
     // Documents and their absolute links.
     $home = $fetch('home.html', '');
-    ws_expect($home['status'] === 200 && ws_canonical($home['body']) === $url . '/', "{$label}: Home canonical is {$url}/");
-    ws_expect(ws_attribute($home['body'], 'link\s[^>]*type="application\/rss\+xml"', 'href') === $url . '/feed.xml', "{$label}: Home feed link is {$url}/feed.xml");
+    bts_check($home['status'] === 200 && ws_canonical($home['body']) === $url . '/', "{$label}: Home canonical is {$url}/");
+    bts_check(ws_attribute($home['body'], 'link\s[^>]*type="application\/rss\+xml"', 'href') === $url . '/feed.xml', "{$label}: Home feed link is {$url}/feed.xml");
     $archive = $fetch('stream.html', 'stream/');
-    ws_expect($archive['status'] === 200 && ws_canonical($archive['body']) === $url . '/stream/', "{$label}: Stream archive canonical is {$url}/stream/");
+    bts_check($archive['status'] === 200 && ws_canonical($archive['body']) === $url . '/stream/', "{$label}: Stream archive canonical is {$url}/stream/");
     $post = $fetch('post.html', 'stream/url-fixture/');
-    ws_expect($post['status'] === 200 && ws_canonical($post['body']) === $url . '/stream/url-fixture/', "{$label}: Stream Post canonical is {$url}/stream/url-fixture/");
-    ws_expect(ws_attribute($post['body'], 'meta\s[^>]*property="article:author"', 'content') === $url . '/profile/owner', "{$label}: Stream Post author link is {$url}/profile/owner");
+    bts_check($post['status'] === 200 && ws_canonical($post['body']) === $url . '/stream/url-fixture/', "{$label}: Stream Post canonical is {$url}/stream/url-fixture/");
+    bts_check(ws_attribute($post['body'], 'meta\s[^>]*property="article:author"', 'content') === $url . '/profile/owner', "{$label}: Stream Post author link is {$url}/profile/owner");
     $page = $fetch('page.html', 'pages/about-fixture/');
-    ws_expect($page['status'] === 200 && ws_canonical($page['body']) === $url . '/pages/about-fixture/', "{$label}: Page canonical is {$url}/pages/about-fixture/");
+    bts_check($page['status'] === 200 && ws_canonical($page['body']) === $url . '/pages/about-fixture/', "{$label}: Page canonical is {$url}/pages/about-fixture/");
     $search = $fetch('search.html', 'search.php?q=fixture');
-    ws_expect($search['status'] === 200 && ws_canonical($search['body']) === $url . '/search.php?q=fixture', "{$label}: Search canonical is {$url}/search.php?q=fixture");
+    bts_check($search['status'] === 200 && ws_canonical($search['body']) === $url . '/search.php?q=fixture', "{$label}: Search canonical is {$url}/search.php?q=fixture");
     $profile = $fetch('profile.html', 'profile/owner');
-    ws_expect($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
+    bts_check($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
 
     ws_check_sessions($site, $label);
 
     // Admin partials are included by Admin pages; a direct request is refused.
     $partials = array_map('basename', glob($site['app'] . '/admin/_*.php') ?: []);
-    ws_expect($partials !== [], "{$label}: The Admin partials are found");
+    bts_check($partials !== [], "{$label}: The Admin partials are found");
     foreach ($partials as $partial) {
-        $direct = ws_request(ws_path($site, 'admin/' . $partial), $jar);
-        ws_expect($direct['status'] === 403, "{$label}: A direct request for admin/{$partial} is refused with 403 ({$direct['status']})");
+        $direct = bts_http(ws_path($site, 'admin/' . $partial), $jar, null, WS_HTTP);
+        bts_check($direct['status'] === 403, "{$label}: A direct request for admin/{$partial} is refused with 403 ({$direct['status']})");
     }
     // The server rules cover admin/_*.php only. A file there without the
     // partials' own check is still refused on Apache and Nginx; the built-in
@@ -817,9 +602,9 @@ function ws_check_site(array $site): void
     @mkdir($site['app'] . '/owner-folder', 0755);
     foreach ($underscoreFiles as $relative => $expected) {
         file_put_contents($site['app'] . '/' . $relative, "<?php\necho 'underscore fixture served';\n");
-        $response = ws_request(ws_path($site, $relative), $jar);
+        $response = bts_http(ws_path($site, $relative), $jar, null, WS_HTTP);
         $served = $response['status'] === 200 && trim($response['body']) === 'underscore fixture served';
-        ws_expect($expected === 200 ? $served : $response['status'] === 403, "{$label}: A direct request for {$relative} " . ($expected === 200 ? 'is served' : 'is refused with 403') . " ({$response['status']})");
+        bts_check($expected === 200 ? $served : $response['status'] === 403, "{$label}: A direct request for {$relative} " . ($expected === 200 ? 'is served' : 'is refused with 403') . " ({$response['status']})");
         unlink($site['app'] . '/' . $relative);
     }
     @rmdir($site['app'] . '/owner-folder');
@@ -827,11 +612,11 @@ function ws_check_site(array $site): void
     $feed = $fetch('feed.xml', 'feed.xml');
     $xml = @simplexml_load_string($feed['body']);
     $self = $xml ? (string)($xml->channel->children('http://www.w3.org/2005/Atom')->link->attributes()['href'] ?? '') : '';
-    ws_expect($xml !== false && (string)$xml->channel->link === $url . '/' && $self === $url . '/feed.xml' && (string)($xml->channel->item[0]->link ?? '') === $url . '/stream/url-fixture/', "{$label}: Feed channel, self, and item links name {$url}");
+    bts_check($xml !== false && (string)$xml->channel->link === $url . '/' && $self === $url . '/feed.xml' && (string)($xml->channel->item[0]->link ?? '') === $url . '/stream/url-fixture/', "{$label}: Feed channel, self, and item links name {$url}");
     $streamFeed = $fetch('stream-feed.xml', 'stream/feed.xml');
     $xml = @simplexml_load_string($streamFeed['body']);
     $self = $xml ? (string)($xml->channel->children('http://www.w3.org/2005/Atom')->link->attributes()['href'] ?? '') : '';
-    ws_expect($xml !== false && (string)$xml->channel->link === $url . '/stream/' && $self === $url . '/stream/feed.xml', "{$label}: Stream feed links name {$url}/stream/");
+    bts_check($xml !== false && (string)$xml->channel->link === $url . '/stream/' && $self === $url . '/stream/feed.xml', "{$label}: Stream feed links name {$url}/stream/");
 
     $sitemap = $fetch('sitemap.xml', 'sitemap.xml');
     preg_match_all('#<loc>([^<]+)</loc>#', $sitemap['body'], $locations);
@@ -839,9 +624,9 @@ function ws_check_site(array $site): void
     sort($locations);
     $expected = [$url . '/', $url . '/pages/about-fixture/', $url . '/profile/owner', $url . '/profile/reader', $url . '/stream/', $url . '/stream/url-fixture/'];
     sort($expected);
-    ws_expect($sitemap['status'] === 200 && $locations === $expected, "{$label}: Sitemap lists Home, Stream, the post, the Page, and both public Profiles under {$url}");
+    bts_check($sitemap['status'] === 200 && $locations === $expected, "{$label}: Sitemap lists Home, Stream, the post, the Page, and both public Profiles under {$url}");
     $robots = $fetch('robots.txt', 'robots.txt');
-    ws_expect($robots['status'] === 200 && str_contains($robots['body'], "Sitemap: {$url}/sitemap.xml\n"), "{$label}: robots.txt names {$url}/sitemap.xml");
+    bts_check($robots['status'] === 200 && str_contains($robots['body'], "Sitemap: {$url}/sitemap.xml\n"), "{$label}: robots.txt names {$url}/sitemap.xml");
 
     // The feeds, the sitemap, and robots.txt start no session, so they set no
     // cookie and caches may keep them. The web server must not add a second
@@ -849,7 +634,7 @@ function ws_check_site(array $site): void
     $uncacheable = [];
     foreach (['feed.xml', 'stream/feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt'] as $relative) {
         $fresh = [];
-        $response = ws_request(ws_path($site, $relative), $fresh);
+        $response = bts_http(ws_path($site, $relative), $fresh, null, WS_HTTP);
         $lines = static fn(string $name): array => array_values(array_map(static fn(string $line): string => trim(substr($line, strlen($name) + 1)), array_filter($response['headers'], static fn(string $line): bool => stripos($line, $name . ':') === 0)));
         $cookies = $lines('Set-Cookie');
         $control = $lines('Cache-Control');
@@ -858,80 +643,77 @@ function ws_check_site(array $site): void
             $uncacheable[] = $relative . ' (HTTP ' . $response['status'] . ($cookies === [] ? '' : ', sets a cookie') . ', Cache-Control: ' . implode(' | ', $control) . ', Expires: ' . implode(' | ', $expires) . ')';
         }
     }
-    ws_expect($uncacheable === [], "{$label}: The feeds, the sitemap, and robots.txt set no cookie and may be cached for five minutes" . ($uncacheable === [] ? '' : ': ' . implode('; ', $uncacheable)));
+    bts_check($uncacheable === [], "{$label}: The feeds, the sitemap, and robots.txt set no cookie and may be cached for five minutes" . ($uncacheable === [] ? '' : ': ' . implode('; ', $uncacheable)));
 
     ws_check_navigation($site, $label);
 
     // Emailed links: verification, password reset, and email change.
     $mailDir = $site['directory'] . '/mail';
     $visitor = [];
-    $accountPage = ws_request($url . '/account.php', $visitor);
+    $accountPage = bts_http($url . '/account.php', $visitor, null, WS_HTTP);
     $before = ws_mail_files($mailDir);
-    ws_request($url . '/account.php', $visitor, ['csrf_token' => ws_token($accountPage['body'], 'register'), 'action' => 'register', 'company_url' => '', 'username' => 'newreader', 'display_name' => 'New Reader', 'email' => 'newreader@example.test', 'password' => 'New-Reader-Pass-49!', 'confirm_password' => 'New-Reader-Pass-49!']);
+    bts_http($url . '/account.php', $visitor, ['csrf_token' => bts_token($accountPage['body'], 'register'), 'action' => 'register', 'company_url' => '', 'username' => 'newreader', 'display_name' => 'New Reader', 'email' => 'newreader@example.test', 'password' => 'New-Reader-Pass-49!', 'confirm_password' => 'New-Reader-Pass-49!'], WS_HTTP);
     $link = ws_mail_link(array_diff(ws_mail_files($mailDir), $before), 'verify');
-    ws_expect($link !== '' && str_starts_with($link, $url . '/account.php?action=verify&token='), "{$label}: Email verification link is {$url}/account.php?action=verify&token=…");
-    $opened = $link !== '' ? ws_request($site['origin'] . ws_url_target($link), $visitor) : ['status' => 0, 'body' => ''];
-    ws_expect(in_array($opened['status'], [200, 302, 303], true) && stripos($opened['body'], 'not found') === false, "{$label}: The verification link opens (HTTP {$opened['status']})");
+    bts_check($link !== '' && str_starts_with($link, $url . '/account.php?action=verify&token='), "{$label}: Email verification link is {$url}/account.php?action=verify&token=…");
+    $opened = $link !== '' ? bts_http($site['origin'] . ws_url_target($link), $visitor, null, WS_HTTP) : ['status' => 0, 'body' => ''];
+    bts_check(in_array($opened['status'], [200, 302, 303], true) && stripos($opened['body'], 'not found') === false, "{$label}: The verification link opens (HTTP {$opened['status']})");
 
     $visitor = [];
-    $accountPage = ws_request($url . '/account.php?action=forgot', $visitor);
+    $accountPage = bts_http($url . '/account.php?action=forgot', $visitor, null, WS_HTTP);
     $before = ws_mail_files($mailDir);
-    ws_request($url . '/account.php', $visitor, ['csrf_token' => ws_token($accountPage['body'], 'forgot_password'), 'action' => 'forgot_password', 'username_or_email' => 'reader']);
+    bts_http($url . '/account.php', $visitor, ['csrf_token' => bts_token($accountPage['body'], 'forgot_password'), 'action' => 'forgot_password', 'username_or_email' => 'reader'], WS_HTTP);
     $link = ws_mail_link(array_diff(ws_mail_files($mailDir), $before), 'reset');
-    ws_expect($link !== '' && str_starts_with($link, $url . '/account.php?action=reset&token='), "{$label}: Password reset link is {$url}/account.php?action=reset&token=…");
-    $opened = $link !== '' ? ws_request($site['origin'] . ws_url_target($link), $visitor) : ['status' => 0, 'body' => ''];
-    ws_expect($opened['status'] === 200 && str_contains($opened['body'], 'name="password"'), "{$label}: The password reset link opens the reset form");
+    bts_check($link !== '' && str_starts_with($link, $url . '/account.php?action=reset&token='), "{$label}: Password reset link is {$url}/account.php?action=reset&token=…");
+    $opened = $link !== '' ? bts_http($site['origin'] . ws_url_target($link), $visitor, null, WS_HTTP) : ['status' => 0, 'body' => ''];
+    bts_check($opened['status'] === 200 && str_contains($opened['body'], 'name="password"'), "{$label}: The password reset link opens the reset form");
 
     $reader = [];
-    $accountPage = ws_request($url . '/account.php', $reader);
-    ws_request($url . '/account.php', $reader, ['csrf_token' => ws_token($accountPage['body']), 'action' => 'login', 'username' => 'reader', 'password' => WS_READER_PASSWORD]);
-    $accountPage = ws_request($url . '/account.php', $reader);
+    $accountPage = bts_http($url . '/account.php', $reader, null, WS_HTTP);
+    bts_http($url . '/account.php', $reader, ['csrf_token' => bts_token($accountPage['body']), 'action' => 'login', 'username' => 'reader', 'password' => BTS_OWNER_PASSWORD], WS_HTTP);
+    $accountPage = bts_http($url . '/account.php', $reader, null, WS_HTTP);
     $before = ws_mail_files($mailDir);
-    ws_request($url . '/account.php', $reader, ['csrf_token' => ws_token($accountPage['body']), 'action' => 'account_details', 'username' => 'reader', 'display_name' => 'Reader', 'email' => 'reader-new@example.test', 'current_password' => WS_READER_PASSWORD]);
+    bts_http($url . '/account.php', $reader, ['csrf_token' => bts_token($accountPage['body']), 'action' => 'account_details', 'username' => 'reader', 'display_name' => 'Reader', 'email' => 'reader-new@example.test', 'current_password' => BTS_OWNER_PASSWORD], WS_HTTP);
     $link = ws_mail_link(array_diff(ws_mail_files($mailDir), $before), 'confirm_email');
-    ws_expect($link !== '' && str_starts_with($link, $url . '/account.php?action=confirm_email&token='), "{$label}: Email change link is {$url}/account.php?action=confirm_email&token=…");
-    $opened = $link !== '' ? ws_request($site['origin'] . ws_url_target($link), $reader) : ['status' => 0, 'body' => ''];
-    ws_expect(in_array($opened['status'], [200, 302, 303], true), "{$label}: The email change link opens (HTTP {$opened['status']})");
+    bts_check($link !== '' && str_starts_with($link, $url . '/account.php?action=confirm_email&token='), "{$label}: Email change link is {$url}/account.php?action=confirm_email&token=…");
+    $opened = $link !== '' ? bts_http($site['origin'] . ws_url_target($link), $reader, null, WS_HTTP) : ['status' => 0, 'body' => ''];
+    bts_check(in_array($opened['status'], [200, 302, 303], true), "{$label}: The email change link opens (HTTP {$opened['status']})");
 
     // The Remote API: discovered endpoints, created post links, and media.
     $none = [];
     $auth = ['Authorization: Bearer ' . $site['token']];
-    $status = ws_request(ws_path($site, 'api/v1/status'), $none, null, $auth);
+    $status = bts_http(ws_path($site, 'api/v1/status'), $none, null, WS_HTTP + ['headers' => $auth]);
     $payload = json_decode($status['body'], true);
-    ws_expect(($payload['endpoints'] ?? null) === ['status' => $url . '/api/v1/status', 'stream_posts' => $url . '/api/v1/stream/posts', 'media' => $url . '/api/v1/media', 'media_import' => $url . '/api/v1/media/import'], "{$label}: API status lists its endpoints under {$url}/api/v1/");
-    $created = ws_request(ws_path($site, 'api/v1/stream/posts'), $none, (string)json_encode(['content' => 'Posted through the Remote API.', 'slug' => 'api-fixture', 'status' => 'published', 'confirm_publish' => true]), array_merge($auth, ['Content-Type: application/json']));
+    bts_check(($payload['endpoints'] ?? null) === ['status' => $url . '/api/v1/status', 'stream_posts' => $url . '/api/v1/stream/posts', 'media' => $url . '/api/v1/media', 'media_import' => $url . '/api/v1/media/import'], "{$label}: API status lists its endpoints under {$url}/api/v1/");
+    $created = bts_http(ws_path($site, 'api/v1/stream/posts'), $none, null, WS_HTTP + ['body' => (string)json_encode(['content' => 'Posted through the Remote API.', 'slug' => 'api-fixture', 'status' => 'published', 'confirm_publish' => true]), 'headers' => array_merge($auth, ['Content-Type: application/json'])]);
     $createdJson = (string)$created['body'];
-    ws_expect($created['status'] === 201 && str_contains($createdJson, json_encode($url . '/stream/api-fixture/', JSON_UNESCAPED_SLASHES)) && str_contains($createdJson, json_encode($url . '/admin/edit.php?type=published&file=api-fixture.md', JSON_UNESCAPED_SLASHES)), "{$label}: A post created through the API returns its public and edit URLs under {$url}");
+    bts_check($created['status'] === 201 && str_contains($createdJson, json_encode($url . '/stream/api-fixture/', JSON_UNESCAPED_SLASHES)) && str_contains($createdJson, json_encode($url . '/admin/edit.php?type=published&file=api-fixture.md', JSON_UNESCAPED_SLASHES)), "{$label}: A post created through the API returns its public and edit URLs under {$url}");
 
     $png = ws_png();
-    [$body, $type] = ws_multipart('file', 'harbor-photo.png', $png, ['alt_text' => 'A harbor at dusk']);
     // The clean route. The built-in server has no rewrite rules, so it is
     // reached there through the route the shipped rules map it to.
-    $upload = ws_request(ws_path($site, 'api/v1/media'), $none, $body, array_merge($auth, [$type]));
+    $upload = bts_http(ws_path($site, 'api/v1/media'), $none, ['alt_text' => 'A harbor at dusk'], WS_HTTP + ['headers' => $auth, 'files' => ['file' => ['harbor-photo.png', 'image/png', $png]]]);
     $media = json_decode($upload['body'], true);
     $mediaUrl = (string)($media['media']['url'] ?? '');
-    ws_expect($upload['status'] === 201 && str_starts_with($mediaUrl, $url . '/media/') && str_starts_with((string)($media['media']['edit_url'] ?? ''), $url . '/admin/media-edit.php?id='), "{$label}: POST {$url}/api/v1/media with a valid token uploads (HTTP {$upload['status']}" . ($upload['location'] !== '' ? ' to ' . $upload['location'] : '') . ')');
-    $image = $mediaUrl !== '' ? ws_request($site['origin'] . ws_url_target($mediaUrl), $none) : ['status' => 0, 'body' => ''];
-    ws_expect($image['status'] === 200 && $image['body'] !== '' && str_starts_with($image['body'], "\x89PNG"), "{$label}: The uploaded file is served from its returned URL");
-    [$body, $type] = ws_multipart('file', 'harbor-photo-two.png', $png, ['alt_text' => 'A second harbor photo']);
-    $direct = ws_request($url . '/api/v1/media.php', $none, $body, array_merge($auth, [$type]));
-    ws_expect($direct['status'] === 201, "{$label}: POST {$url}/api/v1/media.php still uploads (HTTP {$direct['status']})");
-    $import = ws_request(ws_path($site, 'api/v1/media/import'), $none, '{}', array_merge($auth, ['Content-Type: application/json']));
+    bts_check($upload['status'] === 201 && str_starts_with($mediaUrl, $url . '/media/') && str_starts_with((string)($media['media']['edit_url'] ?? ''), $url . '/admin/media-edit.php?id='), "{$label}: POST {$url}/api/v1/media with a valid token uploads (HTTP {$upload['status']}" . ($upload['location'] !== '' ? ' to ' . $upload['location'] : '') . ')');
+    $image = $mediaUrl !== '' ? bts_http($site['origin'] . ws_url_target($mediaUrl), $none, null, WS_HTTP) : ['status' => 0, 'body' => ''];
+    bts_check($image['status'] === 200 && $image['body'] !== '' && str_starts_with($image['body'], "\x89PNG"), "{$label}: The uploaded file is served from its returned URL");
+    $direct = bts_http($url . '/api/v1/media.php', $none, ['alt_text' => 'A second harbor photo'], WS_HTTP + ['headers' => $auth, 'files' => ['file' => ['harbor-photo-two.png', 'image/png', $png]]]);
+    bts_check($direct['status'] === 201, "{$label}: POST {$url}/api/v1/media.php still uploads (HTTP {$direct['status']})");
+    $import = bts_http(ws_path($site, 'api/v1/media/import'), $none, null, WS_HTTP + ['body' => '{}', 'headers' => array_merge($auth, ['Content-Type: application/json'])]);
     $importJson = json_decode($import['body'], true);
-    ws_expect($import['status'] === 422 && is_array($importJson) && (string)($importJson['error']['code'] ?? $importJson['code'] ?? '') === 'media_import_url_required', "{$label}: POST {$url}/api/v1/media/import still reaches the API (HTTP {$import['status']})");
-    $get = ws_request(ws_path($site, 'api/v1/media'), $none, null, $auth);
-    ws_expect($get['status'] === 405, "{$label}: GET {$url}/api/v1/media answers 405 from the API, not a redirect (HTTP {$get['status']})");
+    bts_check($import['status'] === 422 && is_array($importJson) && (string)($importJson['error']['code'] ?? $importJson['code'] ?? '') === 'media_import_url_required', "{$label}: POST {$url}/api/v1/media/import still reaches the API (HTTP {$import['status']})");
+    $get = bts_http(ws_path($site, 'api/v1/media'), $none, null, WS_HTTP + ['headers' => $auth]);
+    bts_check($get['status'] === 405, "{$label}: GET {$url}/api/v1/media answers 405 from the API, not a redirect (HTTP {$get['status']})");
 
     // An Import upload over Nginx's request limit comes back as Admin →
     // Import with an explanation, through the shipped example's error_page.
     if ($site['server'] === 'nginx') {
         $owner = [];
-        $login = ws_request($url . '/admin/login.php', $owner);
-        ws_request($url . '/admin/login.php', $owner, ['csrf_token' => ws_token($login['body']), 'username' => 'owner', 'password' => WS_PASSWORD]);
-        $importPage = ws_request($url . '/admin/import.php', $owner);
-        [$body, $type] = ws_multipart('import_file', 'too-large.zip', random_bytes(3 * 1048576), ['csrf_token' => ws_token($importPage['body']), 'import_action' => 'preview', 'import_source' => 'upload']);
-        $refused = ws_request($url . '/admin/import.php', $owner, $body, [$type]);
-        ws_expect($refused['status'] === 413 && str_contains($refused['body'], 'The file was too large to upload') && str_contains($refused['body'], '_bonumark_stream/imports/'),
+        $login = bts_http($url . '/admin/login.php', $owner, null, WS_HTTP);
+        bts_http($url . '/admin/login.php', $owner, ['csrf_token' => bts_token($login['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD], WS_HTTP);
+        $importPage = bts_http($url . '/admin/import.php', $owner, null, WS_HTTP);
+        $refused = bts_http($url . '/admin/import.php', $owner, ['csrf_token' => bts_token($importPage['body']), 'import_action' => 'preview', 'import_source' => 'upload'], WS_HTTP + ['files' => ['import_file' => ['too-large.zip', 'image/png', random_bytes(3 * 1048576)]]]);
+        bts_check($refused['status'] === 413 && str_contains($refused['body'], 'The file was too large to upload') && str_contains($refused['body'], '_bonumark_stream/imports/'),
             "{$label}: An Import upload over client_max_body_size shows Admin → Import with an explanation (HTTP {$refused['status']})");
     }
 
@@ -959,7 +741,7 @@ function ws_check_site(array $site): void
         $statuses = [$response['status']];
         for ($page = 2, $link = $older($response['body']); $link !== '' && $page < 10; $page++, $link = $older($response['body'])) {
             $links[] = $link;
-            $response = ws_request($site['origin'] . $link, $jar);
+            $response = bts_http($site['origin'] . $link, $jar, null, WS_HTTP);
             ws_record($site, $name . '-' . $page . '.html', $response['body']);
             $statuses[] = $response['status'];
             $seen = array_merge($seen, $cards($response['body']));
@@ -974,10 +756,10 @@ function ws_check_site(array $site): void
     sort($everyPost);
     $home = $walk('', 'paginated-home');
     $badLinks = array_filter($home['links'], static fn(string $link): bool => !str_starts_with($link, $folder . '/index.php?__bonumark_route=stream&stream_page='));
-    ws_expect(count($home['links']) === 3 && $badLinks === [] && array_unique($home['statuses']) === [200], "{$label}: Load More from Home opens three more pages, each under {$folder}/index.php (" . implode(' ', $home['links']) . ')');
+    bts_check(count($home['links']) === 3 && $badLinks === [] && array_unique($home['statuses']) === [200], "{$label}: Load More from Home opens three more pages, each under {$folder}/index.php (" . implode(' ', $home['links']) . ')');
     $listed = $home['cards'];
     sort($listed);
-    ws_expect($listed === $everyPost, "{$label}: Home and its Load More pages list every post once");
+    bts_check($listed === $everyPost, "{$label}: Home and its Load More pages list every post once");
     $byAddress = [];
     $addressStatuses = [];
     for ($page = 1; $page <= 5; $page++) {
@@ -985,16 +767,16 @@ function ws_check_site(array $site): void
         $addressStatuses[] = $response['status'];
         $byAddress[] = $cards($response['body']);
     }
-    ws_expect(array_unique($addressStatuses) === [200] && array_merge(...array_slice($byAddress, 0, 4)) === $home['cards'] && $byAddress[4] === $byAddress[3], "{$label}: {$url}/stream/page/N/ lists the same pages in the same order, and a page past the last shows the last");
+    bts_check(array_unique($addressStatuses) === [200] && array_merge(...array_slice($byAddress, 0, 4)) === $home['cards'] && $byAddress[4] === $byAddress[3], "{$label}: {$url}/stream/page/N/ lists the same pages in the same order, and a page past the last shows the last");
     $search = $walk('search.php?q=paginated', 'paginated-search');
     $badLinks = array_filter($search['links'], static fn(string $link): bool => !str_starts_with($link, $folder . '/search.php?q=paginated&page='));
     $found = $search['cards'];
     sort($found);
     $paginated = array_values(array_filter($everyPost, static fn(string $path): bool => str_contains($path, '/paginated-')));
-    ws_expect(count($search['links']) === 2 && $badLinks === [] && array_unique($search['statuses']) === [200] && $found === $paginated && count($search['cards']) === 5, "{$label}: Search results page two at a time, and Load More opens {$folder}/search.php?q=paginated&page=N (" . implode(' ', $search['links']) . ')');
-    $first = ws_request(ws_path($site, 'sitemap.xml?page=1'), $jar);
-    $second = ws_request(ws_path($site, 'sitemap.xml?page=2'), $jar);
-    ws_expect($first['status'] === 200 && str_contains($first['body'], '<urlset') && $second['status'] === 404, "{$label}: sitemap.xml?page=N reaches Bonumark: page 1 of a one-file sitemap is the sitemap, page 2 answers 404 ({$first['status']}, {$second['status']})");
+    bts_check(count($search['links']) === 2 && $badLinks === [] && array_unique($search['statuses']) === [200] && $found === $paginated && count($search['cards']) === 5, "{$label}: Search results page two at a time, and Load More opens {$folder}/search.php?q=paginated&page=N (" . implode(' ', $search['links']) . ')');
+    $first = bts_http(ws_path($site, 'sitemap.xml?page=1'), $jar, null, WS_HTTP);
+    $second = bts_http(ws_path($site, 'sitemap.xml?page=2'), $jar, null, WS_HTTP);
+    bts_check($first['status'] === 200 && str_contains($first['body'], '<urlset') && $second['status'] === 404, "{$label}: sitemap.xml?page=N reaches Bonumark: page 1 of a one-file sitemap is the sitemap, page 2 answers 404 ({$first['status']}, {$second['status']})");
 
     if ($site['layout'] !== '') {
         $doubled = [];
@@ -1003,14 +785,13 @@ function ws_check_site(array $site): void
                 $doubled[] = $name;
             }
         }
-        ws_expect($doubled === [], "{$label}: No fetched document repeats the folder (" . ($doubled === [] ? 'none' : implode(', ', $doubled)) . ')');
+        bts_check($doubled === [], "{$label}: No fetched document repeats the folder (" . ($doubled === [] ? 'none' : implode(', ', $doubled)) . ')');
     }
 }
 
 $servers = [];
 try {
-    mkdir($work, 0755, true);
-    $pdo = new PDO('mysql:host=' . getenv('BMS_DB_HOST') . ';dbname=' . getenv('BMS_DB_NAME') . ';charset=utf8mb4', (string)getenv('BMS_DB_USER'), (string)getenv('BMS_DB_PASS'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo = bts_pdo();
     $wanted = array_values(array_filter(array_map('trim', explode(',', (string)(getenv('BMS_WEB_SERVER_TEST_SERVERS') ?: 'builtin,apache,nginx')))));
     $required = array_values(array_filter(array_map('trim', explode(',', (string)getenv('BMS_WEB_SERVER_TEST_REQUIRE')))));
     $fpm = '';
@@ -1028,7 +809,7 @@ try {
         $available = $binary !== '' && ($server === 'builtin' || $fpm !== '');
         if (!$available) {
             $reason = $binary === '' ? 'not installed' : 'no PHP-FPM with pdo_mysql';
-            in_array($server, $required, true) ? ws_expect(false, $server . ' is available (' . $reason . ')') : ws_skip($server . ': ' . $reason);
+            in_array($server, $required, true) ? bts_check(false, $server . ' is available (' . $reason . ')') : bts_skip($server, $reason);
             continue;
         }
         $servers[$server] = $binary;
@@ -1042,34 +823,16 @@ try {
             $label = $server . ($layout === '' ? ' root' : ' ' . $layout);
             fwrite(STDOUT, "\n== {$label}\n");
             try {
-                $site = ws_install($server, $layout, ws_free_port());
+                $site = ws_install($server, $layout);
                 ws_serve($site, $fpm, $socket);
                 ws_check_site($site);
             } catch (Throwable $e) {
-                ws_expect(false, $label . ' ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
+                bts_check(false, $label . ' ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
             }
         }
     }
 } catch (Throwable $e) {
-    ws_expect(false, 'The web server test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
-} finally {
-    ws_stop_all();
-    if ($pdo instanceof PDO) {
-        foreach ($prefixes as $prefix) {
-            $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote($prefix . '%'));
-            foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
-                if (is_string($table) && str_starts_with($table, $prefix)) {
-                    $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-                }
-            }
-        }
-    }
-    if (getenv('BMS_WEB_SERVER_TEST_KEEP') === '1') {
-        fwrite(STDOUT, 'Kept ' . $work . "\n");
-    } else {
-        ws_remove_tree($work);
-    }
+    bts_check(false, 'The web server test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
 }
 
-fwrite(STDOUT, "\nWeb server test: " . ($checks - count($failures)) . ' passed, ' . count($failures) . " failed.\n");
-exit($failures === [] ? 0 : 1);
+bts_finish('Web server test');

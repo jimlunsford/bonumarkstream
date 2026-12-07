@@ -469,12 +469,6 @@ function importers_bodies(string $site, array $slugs): array
     return array_map(static fn(string $body): string => trim($body, "\n"), array_column($stmt->fetchAll(PDO::FETCH_ASSOC), 'content_body', 'slug'));
 }
 
-/** A value as a check's label shows it. */
-function importers_show(mixed $value): string
-{
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
-}
-
 bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($source): void {
     $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
     $owner = bts_login($site);
@@ -490,7 +484,7 @@ bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($sour
     $bodies = importers_bodies($site, ['json-markdown-field', 'json-text-field', 'json-html-body']);
     foreach ([['json-markdown-field', $markdown, 'The markdown field is stored as written'], ['json-text-field', $text, 'The text field is stored as written'], ['json-html-body', $blocks, 'The HTML body is stored as Markdown blocks']] as [$slug, $expected, $what]) {
         $stored = $bodies[$slug] ?? null;
-        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+        bts_check($stored === $expected, $what . ': ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
     }
 
     $visitor = [];
@@ -542,7 +536,7 @@ bts_section('WordPress lists, tables, and definition lists (Work 59F, L51)', sta
     $bodies = importers_bodies($site, ['structured-post', 'unmapped-post']);
     foreach ([['structured-post', $structuredMarkdown, 'A nested list, a list starting at 3, a table, and a definition list are stored as Markdown with that structure'], ['unmapped-post', $unmappedMarkdown, 'Spanning cells, blocks and a line break in cells, a "|" in a cell, and a nested definition list are stored with all their text']] as [$slug, $expected, $what]) {
         $stored = $bodies[$slug] ?? null;
-        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+        bts_check($stored === $expected, $what . ': ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
     }
 
     $visitor = [];
@@ -595,12 +589,12 @@ bts_section('WordPress text after a "<" (Work 59F, L60)', static function () use
     $bodies = importers_bodies($site, array_keys($cases));
     foreach ($cases as $slug => [, $expected, $what]) {
         $stored = $bodies[$slug] ?? null;
-        bts_check($stored === $expected, $what . ' are stored in full: ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+        bts_check($stored === $expected, $what . ' are stored in full: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
     }
     $stmt = bts_pdo()->prepare('SELECT description FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug = ?');
     $stmt->execute(['heart-classic']);
     $description = $stmt->fetchColumn();
-    bts_check($description === 'I <3 excerpts, raw.', 'An excerpt with a raw "<3" is stored as the description in full: "I <3 excerpts, raw."' . ($description === 'I <3 excerpts, raw.' ? '' : ' (stored ' . importers_show($description) . ')'));
+    bts_check($description === 'I <3 excerpts, raw.', 'An excerpt with a raw "<3" is stored as the description in full: "I <3 excerpts, raw."' . ($description === 'I <3 excerpts, raw.' ? '' : ' (stored ' . bts_show($description) . ')'));
 
     $visitor = [];
     $pages = [];
@@ -658,7 +652,7 @@ bts_section('Generic JSON links and images (Work 59F, L61)', static function () 
     $bodies = importers_bodies($site, ['json-links-blocks', 'json-links-inline']);
     foreach ([['json-links-blocks', $blocksMarkdown, 'An HTML body in blocks keeps its links and images as Markdown'], ['json-links-inline', $inlineMarkdown, 'An HTML body with inline tags keeps its links and images as Markdown']] as [$slug, $expected, $what]) {
         $stored = $bodies[$slug] ?? null;
-        bts_check($stored === $expected, $what . ': ' . importers_show($expected) . ($stored === $expected ? '' : ' (stored ' . importers_show($stored) . ')'));
+        bts_check($stored === $expected, $what . ': ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
     }
 
     $visitor = [];
@@ -705,7 +699,7 @@ bts_section('Generic JSON quotes, code blocks, and rules (Work 59F, L62)', stati
         ['title' => 'JSON quotes and code', 'slug' => 'json-quotes-code', 'body' => $html, 'date' => '2024-05-06T10:00:00Z', 'status' => 'published'],
     ]]));
     $stored = importers_bodies($site, ['json-quotes-code'])['json-quotes-code'] ?? null;
-    bts_check($stored === $markdown, 'Quotes, code blocks, and a rule are stored as Markdown: ' . importers_show($markdown) . ($stored === $markdown ? '' : ' (stored ' . importers_show($stored) . ')'));
+    bts_check($stored === $markdown, 'Quotes, code blocks, and a rule are stored as Markdown: ' . bts_show($markdown) . ($stored === $markdown ? '' : ' (stored ' . bts_show($stored) . ')'));
 
     $visitor = [];
     $response = bts_request($site, '/stream/json-quotes-code/', $visitor);
@@ -720,7 +714,7 @@ bts_section('Generic JSON quotes, code blocks, and rules (Work 59F, L62)', stati
         ['<li>Item with a quote and code here</li>', 'the list item with its quote and code block on one line'],
         ['<p>After.</p>', 'the paragraph after them'],
     ] as [$needle, $what]) {
-        bts_check(str_contains($page, $needle), 'The public page shows ' . $what . ': ' . importers_show($needle));
+        bts_check(str_contains($page, $needle), 'The public page shows ' . $what . ': ' . bts_show($needle));
     }
     bts_site_stop($site);
 });

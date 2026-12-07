@@ -40,13 +40,7 @@ $keepReport = (string)getenv('BMS_EDITOR_SERVER_AUTOSAVE_REPORT') !== '';
 $report = $keepReport ? (string)getenv('BMS_EDITOR_SERVER_AUTOSAVE_REPORT') : sys_get_temp_dir() . '/bms-editor-server-autosave-' . bin2hex(random_bytes(4));
 
 bts_section('Editor server autosave', static function () use ($source, $report): void {
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         return;
     }
 

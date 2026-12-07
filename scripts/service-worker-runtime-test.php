@@ -38,13 +38,7 @@ $report = rtrim($keepReport ? (string)getenv('BMS_SERVICE_WORKER_REPORT') : sys_
 // The Chrome profile both phases share; never kept.
 $profile = sys_get_temp_dir() . '/bms-service-worker-profile-' . bin2hex(random_bytes(4));
 
-$resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-fclose($pipes[0]);
-stream_get_contents($pipes[1]);
-stream_get_contents($pipes[2]);
-fclose($pipes[1]);
-fclose($pipes[2]);
-if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
     bts_finish('Service worker runtime test');
 }
 
@@ -52,9 +46,7 @@ if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (se
 function bsw_browser(string $phase, string $site, string $report, string $profile): array
 {
     $log = $report . '/browser-' . $phase . '.log';
-    $process = proc_open(['node', __DIR__ . '/service-worker-browser.cjs', $phase, bts_site($site)['base'], $report, $profile], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($process);
+    $status = bts_command(['node', __DIR__ . '/service-worker-browser.cjs', $phase, bts_site($site)['base'], $report, $profile], $log)['status'];
     $results = json_decode((string)@file_get_contents($report . '/results-' . $phase . '.json'), true);
     if ($status !== 0 || !is_array($results) || ($results['errors'] ?? []) !== []) {
         fwrite(STDOUT, (string)@file_get_contents($log) . implode("\n", (array)($results['errors'] ?? [])) . "\n");

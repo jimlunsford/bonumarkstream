@@ -124,13 +124,7 @@ $keepReport = (string)getenv('BMS_EDITOR_CORPUS_REPORT') !== '';
 $report = $keepReport ? (string)getenv('BMS_EDITOR_CORPUS_REPORT') : sys_get_temp_dir() . '/bms-editor-corpus-' . bin2hex(random_bytes(4));
 
 bts_section('Editor Markdown corpus', static function () use ($source, $report): void {
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         return;
     }
 
@@ -212,9 +206,7 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
     @mkdir($report, 0700, true);
     file_put_contents($report . '/cases.json', json_encode(['runs' => $runs, 'forms' => $forms, 'links' => array_map(static fn(array $link): array => [$link[0], $link[1]], $links)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     $log = $report . '/browser.log';
-    $browser = proc_open(['node', __DIR__ . '/editor-markdown-corpus-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($browser);
+    $status = bts_command(['node', __DIR__ . '/editor-markdown-corpus-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], $log)['status'];
     $results = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $editors = $results['editors'] ?? [];
     $saved = $results['saved'] ?? [];

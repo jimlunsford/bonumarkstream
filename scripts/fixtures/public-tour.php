@@ -221,19 +221,7 @@ function bpt_tour(string $configuration, string $site, string $report, array $ar
     @mkdir($report, 0700, true);
     $log = $report . '/browser-' . $configuration . '.log';
     @unlink($report . '/results-' . $configuration . '.json');
-    $process = proc_open(['node', dirname(__DIR__) . '/public-tour-browser.cjs', $configuration, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)],
-        [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    $deadline = time() + $limit;
-    while (($state = proc_get_status($process))['running'] && time() < $deadline) {
-        usleep(200000);
-    }
-    if ($state['running']) {
-        proc_terminate($process, 9);
-        file_put_contents($log, "\nStopped after {$limit} seconds.\n", FILE_APPEND);
-    }
-    $status = $state['running'] ? 1 : (int)$state['exitcode'];
-    proc_close($process);
+    $status = bts_command(['node', dirname(__DIR__) . '/public-tour-browser.cjs', $configuration, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)], $log, $limit)['status'];
     $results = json_decode((string)@file_get_contents($report . '/results-' . $configuration . '.json'), true);
     if ($status !== 0 || !is_array($results)) {
         fwrite(STDOUT, substr((string)@file_get_contents($log), -4000));

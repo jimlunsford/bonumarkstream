@@ -67,9 +67,7 @@ $report = $keepReport ? (string)getenv('BMS_PALETTE_REPORT') : sys_get_temp_dir(
 function palette_browser(string $scenario, string $site, string $report, array $arguments = []): array
 {
     $log = $report . '/browser-' . $scenario . '.log';
-    $process = proc_open(['node', __DIR__ . '/palette-browser-test.cjs', $scenario, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($process);
+    $status = bts_command(['node', __DIR__ . '/palette-browser-test.cjs', $scenario, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)], $log)['status'];
     $results = json_decode((string)@file_get_contents($report . '/results-' . $scenario . '.json'), true);
     if ($status !== 0 || !is_array($results)) {
         fwrite(STDOUT, (string)@file_get_contents($log));
@@ -99,13 +97,7 @@ function palette_expect_tokens(array $results, string $state, string $label): vo
 
 function palette_node_ready(): bool
 {
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    return bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)');
+    return bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)');
 }
 
 if (!palette_node_ready()) {

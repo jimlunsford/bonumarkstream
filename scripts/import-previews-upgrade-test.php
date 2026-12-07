@@ -22,7 +22,8 @@
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_upgrade34_ci_* tables are created
- * and removed.
+ * and removed. The checks and the cleanup of the tables and the temporary
+ * folder come from scripts/fixtures/disposable-site.php.
  */
 declare(strict_types=1);
 
@@ -30,35 +31,17 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
-    exit(1);
-}
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, $required . " is required.\n");
-        exit(1);
-    }
-}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $source = dirname(__DIR__);
-$temporary = sys_get_temp_dir() . '/bms-upgrade34-' . bin2hex(random_bytes(6));
+$temporary = bts_temp_dir('upgrade34');
 $prefix = 'bms_upgrade34_ci_' . bin2hex(random_bytes(4)) . '_';
+bts_track('tables', $prefix);
 $pdo = null;
-$checks = 0;
-$failures = [];
 const BMS_UP34_MIGRATION = '0034_import_previews';
 const BMS_UP34_TABLES = ['import_previews', 'import_preview_items', 'import_preview_media'];
-
-function bms_up34_expect(bool $condition, string $label): void
-{
-    global $checks, $failures;
-    $checks++;
-    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
-    if (!$condition) {
-        $failures[] = $label;
-    }
-}
 
 /** The tables with the fixture's prefix, without it. @return list<string> */
 function bms_up34_tables(): array
@@ -130,33 +113,8 @@ function bms_up34_helper(string $root): array
     return ['code' => $code, 'output' => implode("\n", $output), 'seconds' => microtime(true) - $started];
 }
 
-function bms_up34_remove_tree(string $path): void
-{
-    if (!is_dir($path)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
-    }
-    @rmdir($path);
-}
-
 try {
-    mkdir($temporary, 0700);
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source): bool {
-        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1));
-        return !$file->isLink()
-            && !in_array($relative, [
-                '.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock',
-                '_bonumark_stream/data', '_bonumark_stream/tmp', '_bonumark_stream/backups', '_bonumark_stream/import-staging',
-                'media', 'index.html', 'stream', 'feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'node_modules',
-            ], true)
-            && preg_match('/\.(?:log|sql|sqlite|zip|tar|tar\.gz|tgz)$/i', $relative) !== 1;
-    }), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($iterator as $file) {
-        $target = $temporary . substr($file->getPathname(), strlen($source));
-        $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
-    }
+    bts_copy_tree($source, $temporary);
     // The package under test ends at 0034.
     foreach (array_merge(glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [], glob($temporary . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
         if (strcmp(substr(basename($later), 0, 4), substr(BMS_UP34_MIGRATION, 0, 4)) > 0) {
@@ -203,7 +161,7 @@ try {
     foreach (bms_migration_step_files() as $name => $file) {
         bms_run_migration_step($pdo, $prefix, $name, $file);
     }
-    bms_up34_expect(array_intersect(BMS_UP34_TABLES, bms_up34_tables()) === [] && bms_pending_migration_names($pdo) === [BMS_UP34_MIGRATION], 'The fixture starts complete through 0033 with only 0034 pending');
+    bts_check(array_intersect(BMS_UP34_TABLES, bms_up34_tables()) === [] && bms_pending_migration_names($pdo) === [BMS_UP34_MIGRATION], 'The fixture starts complete through 0033 with only 0034 pending');
 
     // The site's content: settings, the owner, posts with tags, a Page, media.
     $setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
@@ -239,14 +197,14 @@ try {
     } catch (RuntimeException $e) {
         $refused = $e->getMessage();
     }
-    bms_up34_expect(!bms_import_previews_ready() && str_contains($refused, 'Finish the upgrade') && array_intersect(BMS_UP34_TABLES, bms_up34_tables()) === [] && bms_up34_snapshot() === $before, 'Before 0034 runs, Import refuses to create a preview, says to finish the upgrade, and writes nothing');
+    bts_check(!bms_import_previews_ready() && str_contains($refused, 'Finish the upgrade') && array_intersect(BMS_UP34_TABLES, bms_up34_tables()) === [] && bms_up34_snapshot() === $before, 'Before 0034 runs, Import refuses to create a preview, says to finish the upgrade, and writes nothing');
 
     $run = bms_up34_helper($temporary);
-    bms_up34_expect($run['code'] === 0 && str_contains($run['output'], BMS_UP34_MIGRATION), 'The owner-run migration helper applies 0034 in ' . number_format($run['seconds'], 2) . ' s');
+    bts_check($run['code'] === 0 && str_contains($run['output'], BMS_UP34_MIGRATION), 'The owner-run migration helper applies 0034 in ' . number_format($run['seconds'], 2) . ' s');
     if ($run['code'] !== 0) {
         fwrite(STDOUT, $run['output'] . "\n");
     }
-    bms_up34_expect(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
+    bts_check(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
     $expected = [
         'import_previews' => [
             'columns' => ['id' => 'bigint unsigned', 'token' => 'char(32) ascii', 'user_id' => 'bigint unsigned null', 'format_version' => 'smallint unsigned', 'state' => 'varchar(20) ascii',
@@ -268,12 +226,12 @@ try {
         $found = bms_up34_describe($table);
         // MySQL 8.0 no longer prints integer display widths; MariaDB does.
         $found['columns'] = array_map(static fn(string $type): string => preg_replace('/^(bigint|int|smallint)\(\d+\)/', '$1', $type) ?? $type, $found['columns']);
-        bms_up34_expect($found['columns'] === $shape['columns'] && $found['keys'] === $shape['keys'] && $found['engine'] === 'InnoDB' && $found['collation'] === 'utf8mb4_unicode_ci',
+        bts_check($found['columns'] === $shape['columns'] && $found['keys'] === $shape['keys'] && $found['engine'] === 'InnoDB' && $found['collation'] === 'utf8mb4_unicode_ci',
             '0034 creates ' . $table . ' with its ' . count($shape['columns']) . ' columns and ' . count($shape['keys']) . ' keys, InnoDB in utf8mb4' . ($found['columns'] === $shape['columns'] && $found['keys'] === $shape['keys'] ? '' : ' (found ' . json_encode(['columns' => $found['columns'], 'keys' => $found['keys']]) . ')'));
     }
     $after = bms_up34_snapshot();
     $changed = array_keys(array_filter($before, static fn(array $table, string $name): bool => ($after[$name] ?? null) !== $table, ARRAY_FILTER_USE_BOTH));
-    bms_up34_expect($after === $before, 'Every other table keeps its definition and every row (' . count($before) . ' tables, ' . array_sum(array_column($before, 'rows')) . ' rows)' . ($changed === [] ? '' : ' — changed: ' . implode(', ', $changed)));
+    bts_check($after === $before, 'Every other table keeps its definition and every row (' . count($before) . ' tables, ' . array_sum(array_column($before, 'rows')) . ' rows)' . ($changed === [] ? '' : ' — changed: ' . implode(', ', $changed)));
 
     // A preview after the update: written, found, read page by page, swept.
     $writer = BMS_ImportPreviewWriter::begin('after.json', 'Generic JSON');
@@ -288,14 +246,14 @@ try {
         $pages[] = array_column(bms_import_preview_items_page($preview, $page)['items'], 'position');
     }
     $positions = array_merge(...$pages);
-    bms_up34_expect(bms_import_previews_ready() && $preview !== null && (int)$preview['item_count'] === 120 && $positions === range(1, count($positions)) && count($positions) === min(120, 3 * bms_import_preview_page_size()), 'After the update a preview of 120 items is written, found by its token, and read page by page');
+    bts_check(bms_import_previews_ready() && $preview !== null && (int)$preview['item_count'] === 120 && $positions === range(1, count($positions)) && count($positions) === min(120, 3 * bms_import_preview_page_size()), 'After the update a preview of 120 items is written, found by its token, and read page by page');
     $pdo->prepare('UPDATE `' . $prefix . "import_previews` SET updated_at = '2000-01-01 00:00:00' WHERE token = ?")->execute([$writer->token()]);
     $swept = bms_import_preview_sweep(time() - 3600);
     $left = (int)$pdo->query('SELECT (SELECT COUNT(*) FROM `' . $prefix . 'import_previews`) + (SELECT COUNT(*) FROM `' . $prefix . 'import_preview_items`)')->fetchColumn();
-    bms_up34_expect($swept['removed'] === 1 && $left === 0, 'The sweep removes the preview and its items once it is old');
+    bts_check($swept['removed'] === 1 && $left === 0, 'The sweep removes the preview and its items once it is old');
 
     $again = bms_up34_helper($temporary);
-    bms_up34_expect($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0'), 'Running the helper again finds nothing to do');
+    bts_check($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0'), 'Running the helper again finds nothing to do');
 
     // An attempt that stopped after the first table: the next run completes.
     $pdo->exec('DROP TABLE `' . $prefix . 'import_preview_media`');
@@ -307,20 +265,9 @@ try {
         $found = bms_up34_describe($table);
         $complete = $complete && array_keys($found['columns']) === array_keys($shape['columns']) && $found['keys'] === $shape['keys'];
     }
-    bms_up34_expect($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && $complete && bms_up34_snapshot() === $before, 'After an attempt that stopped with one table created, the helper completes 0034 and changes nothing else');
+    bts_check($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && $complete && bms_up34_snapshot() === $before, 'After an attempt that stopped with one table created, the helper completes 0034 and changes nothing else');
 } catch (Throwable $e) {
-    bms_up34_expect(false, 'The 0034 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine() . ')');
-} finally {
-    if ($pdo instanceof PDO) {
-        $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $prefix) . '%'));
-        foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
-            if (is_string($table) && str_starts_with($table, $prefix)) {
-                $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-            }
-        }
-    }
-    bms_up34_remove_tree($temporary);
+    bts_check(false, 'The 0034 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 }
 
-fwrite(STDOUT, "\nMigration 0034 upgrade test: " . ($checks - count($failures)) . ' passed, ' . count($failures) . " failed.\n");
-exit($failures === [] ? 0 : 1);
+bts_finish('Migration 0034 upgrade test');

@@ -306,17 +306,15 @@ function bat_configurations(): array
 
 /**
  * Run the Chrome tour (scripts/admin-tour-browser.cjs) of one configuration
- * against a running site and return what it recorded, or null.
+ * against a running site and return what it recorded, or null. A tour that
+ * runs longer than 30 minutes is stopped and counts as failed.
  */
 function bat_tour(string $configuration, string $site, string $report, array $arguments): ?array
 {
     @mkdir($report, 0700, true);
     $log = $report . '/browser-' . $configuration . '.log';
     @unlink($report . '/results-' . $configuration . '.json');
-    $process = proc_open(['node', dirname(__DIR__) . '/admin-tour-browser.cjs', $configuration, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)],
-        [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($process);
+    $status = bts_command(['node', dirname(__DIR__) . '/admin-tour-browser.cjs', $configuration, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)], $log, 1800)['status'];
     $results = json_decode((string)@file_get_contents($report . '/results-' . $configuration . '.json'), true);
     if ($status !== 0 || !is_array($results)) {
         fwrite(STDOUT, substr((string)@file_get_contents($log), -4000));

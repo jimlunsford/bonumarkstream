@@ -49,13 +49,7 @@ $keepReport = (string)getenv('BMS_ADMIN_CSS_REPORT') !== '';
 $report = rtrim($keepReport ? (string)getenv('BMS_ADMIN_CSS_REPORT') : sys_get_temp_dir() . '/bms-admin-css-' . bin2hex(random_bytes(4)), '/');
 @mkdir($report, 0700, true);
 
-$resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-fclose($pipes[0]);
-stream_get_contents($pipes[1]);
-stream_get_contents($pipes[2]);
-fclose($pipes[1]);
-fclose($pipes[2]);
-if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
     bts_finish('Dead Admin CSS runtime test');
 }
 

@@ -48,12 +48,6 @@ bts_require_database();
 
 $source = (string)getenv('BMS_EDITOR_FIDELITY_TEST_SOURCE') ?: dirname(__DIR__);
 
-/** A value as the check's label shows it. */
-function editor_fidelity_show(mixed $value): string
-{
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
-}
-
 /** The links of a public page: link text => href, for the texts in $texts. */
 function editor_fidelity_public_links(string $html, array $texts): array
 {
@@ -88,13 +82,7 @@ function editor_fidelity_posts(string $site, array $posts): void
 }
 
 bts_section('Editor fidelity', static function () use ($source): void {
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         return;
     }
     $site = bts_site_start(['source' => $source]);
@@ -174,9 +162,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
         'counts' => array_map(static fn(string $slug): string => $slug . '.md', array_keys($countPosts)),
         'pastes' => array_map(static fn(string $slug, array $paste): array => ['file' => $slug . '.md', 'after' => $paste[1], 'html' => $paste[2], 'typed' => $paste[3], 'enter' => (bool)($paste[5] ?? false)], array_keys($pastes), $pastes),
     ]);
-    $browser = proc_open(['node', __DIR__ . '/editor-fidelity-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($browser);
+    $status = bts_command(['node', __DIR__ . '/editor-fidelity-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log')['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     if (!bts_check($status === 0 && $result !== [] && ($result['errors'] ?? []) === [], 'Chrome ran the editor checks' . (($result['errors'] ?? []) === [] ? '' : ' (' . implode('; ', (array)$result['errors']) . ')'))) {
         fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
@@ -188,16 +174,16 @@ bts_section('Editor fidelity', static function () use ($source): void {
         $stored = (string)(bts_row($site, 'posts', 'slug = ?', [$slug])['content_body'] ?? '');
         foreach ($links as $word => [$typed, $saved]) {
             $markdown = '[' . $word . '](' . $saved . ')';
-            bts_check(str_contains($shown, $markdown) && str_contains($stored, $markdown), 'The Link button in ' . $where . ' saves ' . editor_fidelity_show($typed) . ' as ' . editor_fidelity_show($markdown)
-                . (str_contains($stored, $markdown) ? '' : ' (Markdown mode ' . editor_fidelity_show($shown) . ', saved ' . editor_fidelity_show($stored) . ')'));
+            bts_check(str_contains($shown, $markdown) && str_contains($stored, $markdown), 'The Link button in ' . $where . ' saves ' . bts_show($typed) . ' as ' . bts_show($markdown)
+                . (str_contains($stored, $markdown) ? '' : ' (Markdown mode ' . bts_show($shown) . ', saved ' . bts_show($stored) . ')'));
         }
-        bts_check(str_contains($stored, 'end.' . $soloMarkdown), 'With nothing selected, the Link button in ' . $where . ' saves ' . editor_fidelity_show($soloMarkdown) . (str_contains($stored, 'end.' . $soloMarkdown) ? '' : ' (saved ' . editor_fidelity_show($stored) . ')'));
+        bts_check(str_contains($stored, 'end.' . $soloMarkdown), 'With nothing selected, the Link button in ' . $where . ' saves ' . bts_show($soloMarkdown) . (str_contains($stored, 'end.' . $soloMarkdown) ? '' : ' (saved ' . bts_show($stored) . ')'));
 
         // The panes link where the public page links.
         $public = bts_request($site, '/stream/' . $slug . '/', $owner);
         $texts = array_merge(array_keys($links), [$mode === 'visual' ? $solo : 'link text']);
         $publicLinks = editor_fidelity_public_links((string)$public['body'], $texts);
-        bts_check($public['status'] === 200 && count($publicLinks) === count($texts), 'The public page of the post made in ' . $where . ' shows its ' . count($texts) . ' links (HTTP ' . $public['status'] . ', ' . editor_fidelity_show($publicLinks) . ')');
+        bts_check($public['status'] === 200 && count($publicLinks) === count($texts), 'The public page of the post made in ' . $where . ' shows its ' . count($texts) . ' links (HTTP ' . $public['status'] . ', ' . bts_show($publicLinks) . ')');
         $panes = $mode === 'visual'
             ? ['the Visual pane, once the words are linked' => (array)($result['visual']['pane'] ?? []), 'the Visual pane, when the saved post is opened again' => (array)($result['visual']['reopened'] ?? [])]
             : ['the Visual pane, after Markdown mode' => (array)($result['markdown']['pane'] ?? [])];
@@ -206,7 +192,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
             ksort($paneLinks);
             $expected = $publicLinks;
             ksort($expected);
-            bts_check($paneLinks === $expected, ucfirst($pane) . ' links where the public page links: ' . editor_fidelity_show($expected) . ($paneLinks === $expected ? '' : ' (pane ' . editor_fidelity_show($paneLinks) . ')'));
+            bts_check($paneLinks === $expected, ucfirst($pane) . ' links where the public page links: ' . bts_show($expected) . ($paneLinks === $expected ? '' : ' (pane ' . bts_show($paneLinks) . ')'));
         }
     }
 
@@ -216,8 +202,8 @@ bts_section('Editor fidelity', static function () use ($source): void {
     $public = bts_request($site, '/stream/phone-links/', $owner);
     $publicLinks = editor_fidelity_public_links((string)$public['body'], $texts);
     ksort($publicLinks);
-    bts_check($public['status'] === 200 && $publicLinks === $phoneExpected, 'The public page links ' . editor_fidelity_show($phoneExpected)
-        . ($publicLinks === $phoneExpected ? '' : ' (HTTP ' . $public['status'] . ', ' . editor_fidelity_show($publicLinks) . ')'));
+    bts_check($public['status'] === 200 && $publicLinks === $phoneExpected, 'The public page links ' . bts_show($phoneExpected)
+        . ($publicLinks === $phoneExpected ? '' : ' (HTTP ' . $public['status'] . ', ' . bts_show($publicLinks) . ')'));
     foreach (['/feed.xml', '/stream/feed.xml'] as $feedPath) {
         $feed = (string)bts_request($site, $feedPath, $owner)['body'];
         $feedLinks = [];
@@ -227,7 +213,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
             }
         }
         ksort($feedLinks);
-        bts_check($feedLinks === $phoneExpected, 'The feed item in ' . $feedPath . ' links the same' . ($feedLinks === $phoneExpected ? '' : ' (found ' . editor_fidelity_show($feedLinks) . ')'));
+        bts_check($feedLinks === $phoneExpected, 'The feed item in ' . $feedPath . ' links the same' . ($feedLinks === $phoneExpected ? '' : ' (found ' . bts_show($feedLinks) . ')'));
     }
     $federated = (string)bts_run($site, <<<'PHP'
         $row = $pdo->query('SELECT * FROM `' . $prefix . "posts` WHERE slug = 'phone-links'")->fetch(PDO::FETCH_ASSOC);
@@ -235,11 +221,11 @@ bts_section('Editor fidelity', static function () use ($source): void {
         PHP);
     $federatedLinks = editor_fidelity_public_links($federated, $texts);
     ksort($federatedLinks);
-    bts_check($federatedLinks === $phoneExpected, 'The copy sent to ActivityPub followers links the same' . ($federatedLinks === $phoneExpected ? '' : ' (' . editor_fidelity_show($federatedLinks) . ')'));
+    bts_check($federatedLinks === $phoneExpected, 'The copy sent to ActivityPub followers links the same' . ($federatedLinks === $phoneExpected ? '' : ' (' . bts_show($federatedLinks) . ')'));
     foreach (['visual' => 'The Visual pane', 'preview' => 'The Preview pane'] as $pane => $label) {
         $paneLinks = array_intersect_key((array)($result['phone'][$pane] ?? []), $phoneExpected);
         ksort($paneLinks);
-        bts_check($paneLinks === $phoneExpected, $label . ' links the same' . ($paneLinks === $phoneExpected ? '' : ' (' . editor_fidelity_show($paneLinks) . ')'));
+        bts_check($paneLinks === $phoneExpected, $label . ' links the same' . ($paneLinks === $phoneExpected ? '' : ' (' . bts_show($paneLinks) . ')'));
     }
 
     foreach ($countPosts as $slug => [$body, $expected, $shownText]) {
@@ -247,7 +233,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
         $words = static fn(string $mode): string => (string)($counts[$mode]['words'] ?? 'no count');
         $characters = static fn(string $mode): string => (string)($counts[$mode]['characters'] ?? 'no count');
         $label = $expected . ' word' . ($expected === 1 ? '' : 's');
-        $shownBody = strlen($body) > 300 ? 'a post of ' . number_format(strlen($body)) . ' characters' : editor_fidelity_show($body);
+        $shownBody = strlen($body) > 300 ? 'a post of ' . number_format(strlen($body)) . ' characters' : bts_show($body);
         bts_check($words('visual') === $label, 'The Visual pane counts ' . $label . ' in ' . $shownBody . ' (' . $words('visual') . ')');
         bts_check($words('markdown') === $label, 'Markdown mode counts the same ' . $label . ' (' . $words('markdown') . ')');
         $more = ($expected + 1) . ' words';
@@ -255,7 +241,7 @@ bts_section('Editor fidelity', static function () use ($source): void {
         // L48: characters are counted in the same text, in both modes.
         $length = strlen($shownText);
         $chars = $length . ' character' . ($length === 1 ? '' : 's');
-        $shownLabel = $length > 120 ? 'its ' . $label . ', one space apart' : editor_fidelity_show($shownText);
+        $shownLabel = $length > 120 ? 'its ' . $label . ', one space apart' : bts_show($shownText);
         bts_check($characters('visual') === $chars, 'The Visual pane counts ' . $chars . ', those of ' . $shownLabel . ' (' . $characters('visual') . ')');
         bts_check($characters('markdown') === $chars, 'Markdown mode counts the same ' . $chars . ' (' . $characters('markdown') . ')');
         $moreChars = ($length + 2) . ' characters';
@@ -268,9 +254,9 @@ bts_section('Editor fidelity', static function () use ($source): void {
         $stored = (string)(bts_row($site, 'posts', 'slug = ?', [$slug])['content_body'] ?? '');
         $savedBlocks = preg_split('/\n[ \t]*\n/', trim(str_replace("\r\n", "\n", $stored))) ?: [];
         $shownBlocks = preg_split('/\n[ \t]*\n/', trim($shown)) ?: [];
-        bts_check($savedBlocks === $blocks && $shownBlocks === $blocks, editor_fidelity_show($html) . ' pasted ' . ($after === '' ? 'at the start of' : ($enter ? 'into the paragraph Enter makes after ' : 'after ') . editor_fidelity_show($after) . ' in') . ' ' . editor_fidelity_show($body)
-            . ($typed === '' ? '' : ', then ' . editor_fidelity_show($typed) . ' typed,') . ' is saved as the blocks ' . editor_fidelity_show($blocks)
-            . ($savedBlocks === $blocks && $shownBlocks === $blocks ? '' : ' (Markdown mode ' . editor_fidelity_show($shown) . ', saved ' . editor_fidelity_show($stored) . ')'));
+        bts_check($savedBlocks === $blocks && $shownBlocks === $blocks, bts_show($html) . ' pasted ' . ($after === '' ? 'at the start of' : ($enter ? 'into the paragraph Enter makes after ' : 'after ') . bts_show($after) . ' in') . ' ' . bts_show($body)
+            . ($typed === '' ? '' : ', then ' . bts_show($typed) . ' typed,') . ' is saved as the blocks ' . bts_show($blocks)
+            . ($savedBlocks === $blocks && $shownBlocks === $blocks ? '' : ' (Markdown mode ' . bts_show($shown) . ', saved ' . bts_show($stored) . ')'));
     }
     bts_remove_tree($report);
     bts_site_stop($site);

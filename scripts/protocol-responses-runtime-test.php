@@ -35,12 +35,6 @@ bts_require_database();
 $source = (string)getenv('BMS_PROTOCOL_RESPONSES_TEST_SOURCE') ?: dirname(__DIR__);
 const PROTOCOL_READER_PASSWORD = 'Reader-Protocol-Pass-51!';
 
-/** The Set-Cookie lines of a response. */
-function protocol_set_cookies(array $response): array
-{
-    return array_values(array_filter($response['headers'], static fn(string $line): bool => stripos($line, 'Set-Cookie:') === 0));
-}
-
 /** The session files the site's PHP server has written. */
 function protocol_session_files(string $site): array
 {
@@ -80,21 +74,8 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
         PHP, ['password' => PROTOCOL_READER_PASSWORD]);
 
     // The Commenter signs in twice: once for a session, once remembered.
-    $signIn = static function (bool $remember) use ($site): array {
-        $jar = [];
-        $page = bts_request($site, '/account.php', $jar);
-        $form = ['csrf_token' => bts_token($page['body']), 'action' => 'login', 'username' => 'reader', 'password' => PROTOCOL_READER_PASSWORD];
-        if ($remember) {
-            $form['remember_me'] = '1';
-        }
-        $response = bts_request($site, '/account.php', $jar, $form);
-        if ($response['status'] !== 302) {
-            throw new RuntimeException('The Commenter could not sign in (HTTP ' . $response['status'] . ').');
-        }
-        return $jar;
-    };
-    $signedIn = $signIn(false);
-    $remembered = $signIn(true);
+    $signedIn = bts_login($site, 'reader', PROTOCOL_READER_PASSWORD, ['path' => '/account.php']);
+    $remembered = bts_login($site, 'reader', PROTOCOL_READER_PASSWORD, ['path' => '/account.php', 'remember' => true]);
     $remembered = ['bms_remember' => (string)($remembered['bms_remember'] ?? '')];
     $tokensBefore = bts_pdo()->query('SELECT selector, token_hash, last_used_at FROM `' . bts_site($site)['prefix'] . 'remember_tokens` ORDER BY selector')->fetchAll(PDO::FETCH_ASSOC);
     bts_check($remembered['bms_remember'] !== '' && count($tokensBefore) === 1, 'The remembered sign-in stored one token');
@@ -111,8 +92,8 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
             $before = protocol_session_files($site);
             $response = bts_request($site, $path, $jar);
             $responses[$visitor] = $response;
-            if (protocol_set_cookies($response) !== []) {
-                $cookies[] = $visitor . ': ' . implode(' | ', array_map(static fn(string $line): string => (string)strtok($line, ';'), protocol_set_cookies($response)));
+            if (bts_set_cookies($response) !== []) {
+                $cookies[] = $visitor . ': ' . implode(' | ', array_map(static fn(string $line): string => (string)strtok($line, ';'), bts_set_cookies($response)));
             }
             clearstatcache();
             $added = array_diff(protocol_session_files($site), $before);
@@ -146,10 +127,8 @@ bts_section('Feeds, sitemap, and robots.txt', static function () use ($source): 
     bts_check(str_contains($account['body'], 'Your account') && !str_contains($account['body'], '<h1>Sign in</h1>'), 'The signed-in visitor is still signed in');
 
     // Signing in starts a session, so it still sets the session cookie.
-    $visitor = [];
-    $form = bts_request($site, '/admin/login.php', $visitor);
-    $signIn = bts_request($site, '/admin/login.php', $visitor, ['csrf_token' => bts_token($form['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD]);
-    bts_check($signIn['status'] === 302 && protocol_set_cookies($signIn) !== [], 'Signing in still sets a session cookie');
+    $signIn = bts_sign_in($site)['response'];
+    bts_check($signIn['status'] === 302 && bts_set_cookies($signIn) !== [], 'Signing in still sets a session cookie');
     bts_site_stop($site);
 });
 

@@ -14,6 +14,9 @@
  *   BMS_DB_USER
  *   BMS_DB_PASS, may be empty
  *   BMS_DB_DANGER_RESET=1
+ *
+ * Each scenario's tables and temporary copy are removed through
+ * scripts/fixtures/disposable-site.php, also when the scenario is stopped.
  */
 
 declare(strict_types=1);
@@ -27,6 +30,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require_once __DIR__ . '/api-test-server.php';
+require __DIR__ . '/fixtures/disposable-site.php';
 
 $scenario = (string)(getenv('BMS_API_SMOKE_SCENARIO') ?: '');
 if ($scenario !== '') {
@@ -34,17 +38,7 @@ if ($scenario !== '') {
     exit(0);
 }
 
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run. Set BMS_DB_DANGER_RESET=1 to confirm this test may create and drop temporary bms_api_ci_* tables.\n");
-    exit(1);
-}
-
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, "{$required} is required.\n");
-        exit(1);
-    }
-}
+bts_require_database();
 
 $scenarios = [
     'disabled_api',
@@ -105,13 +99,12 @@ fwrite(STDOUT, "Remote API database smoke test passed. Scenarios: " . implode(',
 
 function bms_api_smoke_run_child(string $scenario): void
 {
-    if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-        throw new RuntimeException('BMS_DB_DANGER_RESET=1 is required.');
-    }
+    bts_require_database();
 
     $sourceRoot = dirname(__DIR__);
-    $tempRoot = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'bms-api-smoke-' . strtolower(bin2hex(random_bytes(5)));
+    $tempRoot = bts_temp_dir('api-smoke') . '/site';
     $prefix = 'bms_api_ci_' . strtolower(bin2hex(random_bytes(4))) . '_';
+    bts_track('tables', $prefix);
 
     bms_api_smoke_copy_tree($sourceRoot, $tempRoot);
     if ($scenario === 'deployment_check') {
@@ -162,82 +155,77 @@ function bms_api_smoke_run_child(string $scenario): void
     require_once $tempRoot . '/_bonumark_stream/app/importers.php';
     require_once $tempRoot . '/_bonumark_stream/app/following.php';
 
-    try {
-        bms_install_schema(bms_db(), $prefix);
-        bms_db_insert_initial_data([
-            'site_name' => 'Bonumark API Smoke',
-            'site_tagline' => 'Temporary API smoke test install.',
-            'timezone' => 'UTC',
-            'base_url' => 'https://example.test',
-            'base_path' => '',
-            'public_path' => '',
-        ], [
-            'username' => 'admin',
-            'display_name' => 'Admin',
-            'email' => 'admin@example.test',
-            'password' => bin2hex(random_bytes(12)),
-        ]);
+    bms_install_schema(bms_db(), $prefix);
+    bms_db_insert_initial_data([
+        'site_name' => 'Bonumark API Smoke',
+        'site_tagline' => 'Temporary API smoke test install.',
+        'timezone' => 'UTC',
+        'base_url' => 'https://example.test',
+        'base_path' => '',
+        'public_path' => '',
+    ], [
+        'username' => 'admin',
+        'display_name' => 'Admin',
+        'email' => 'admin@example.test',
+        'password' => bin2hex(random_bytes(12)),
+    ]);
 
-        bms_api_smoke_set_setting('remote_posting_enabled', $scenario === 'disabled_api' ? '0' : '1');
-        bms_api_smoke_set_setting('remote_posting_direct_publish_enabled', '1');
-        bms_api_smoke_set_setting('remote_posting_publish_confirmation_required', '1');
-        bms_api_smoke_set_setting('remote_media_upload_enabled', '1');
-        bms_api_smoke_set_setting('activitypub_enabled', in_array($scenario, ['activitypub_observer', 'activitypub_publication', 'activitypub_inbox', 'activitypub_stage5', 'activitypub_stage6'], true) ? '1' : '0');
-        bms_api_smoke_set_setting('activitypub_follow_policy', 'manual');
+    bms_api_smoke_set_setting('remote_posting_enabled', $scenario === 'disabled_api' ? '0' : '1');
+    bms_api_smoke_set_setting('remote_posting_direct_publish_enabled', '1');
+    bms_api_smoke_set_setting('remote_posting_publish_confirmation_required', '1');
+    bms_api_smoke_set_setting('remote_media_upload_enabled', '1');
+    bms_api_smoke_set_setting('activitypub_enabled', in_array($scenario, ['activitypub_observer', 'activitypub_publication', 'activitypub_inbox', 'activitypub_stage5', 'activitypub_stage6'], true) ? '1' : '0');
+    bms_api_smoke_set_setting('activitypub_follow_policy', 'manual');
 
-        $GLOBALS['bms_api_smoke_temp_root'] = $tempRoot;
-        bms_api_smoke_run_scenario($scenario);
-        if (in_array($scenario, ['activitypub_inbox', 'activitypub_stage5', 'activitypub_stage6', 'activitypub_publication'], true)) {
-            $readers = [
-                static fn(int $n, int $o): array => bms_activitypub_follower_rows('', $n, $o),
-                static fn(int $n, int $o): array => bms_activitypub_remote_reply_rows('', $n, $o),
-                static fn(int $n, int $o): array => bms_activitypub_following_rows($n, $o),
-                static fn(int $n, int $o): array => bms_activitypub_publication_delivery_rows($n, $o),
-                static fn(int $n, int $o): array => bms_activitypub_operational_delivery_rows($n, $o),
-            ];
-            foreach ($readers as $reader) {
-                $all = $reader(50, 0);
-                foreach ([0, 1, 10] as $offset) {
-                    if (array_column($reader(3, $offset), 'id') !== array_column(array_slice($all, $offset, 3), 'id')) {
-                        throw new RuntimeException('ActivityPub Admin pagination skipped, duplicated, or misordered records.');
-                    }
+    $GLOBALS['bms_api_smoke_temp_root'] = $tempRoot;
+    bms_api_smoke_run_scenario($scenario);
+    if (in_array($scenario, ['activitypub_inbox', 'activitypub_stage5', 'activitypub_stage6', 'activitypub_publication'], true)) {
+        $readers = [
+            static fn(int $n, int $o): array => bms_activitypub_follower_rows('', $n, $o),
+            static fn(int $n, int $o): array => bms_activitypub_remote_reply_rows('', $n, $o),
+            static fn(int $n, int $o): array => bms_activitypub_following_rows($n, $o),
+            static fn(int $n, int $o): array => bms_activitypub_publication_delivery_rows($n, $o),
+            static fn(int $n, int $o): array => bms_activitypub_operational_delivery_rows($n, $o),
+        ];
+        foreach ($readers as $reader) {
+            $all = $reader(50, 0);
+            foreach ([0, 1, 10] as $offset) {
+                if (array_column($reader(3, $offset), 'id') !== array_column(array_slice($all, $offset, 3), 'id')) {
+                    throw new RuntimeException('ActivityPub Admin pagination skipped, duplicated, or misordered records.');
                 }
             }
         }
+    }
 
-        $activityPubEvents = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn();
-        $activityPubDeliveries = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_deliveries'))->fetchColumn();
-        if ($scenario === 'activitypub_observer') {
-            $completedEvents = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_publication_events') . " WHERE status = 'completed' AND processed_at IS NOT NULL AND activity_uri IS NOT NULL AND payload_json IS NOT NULL")->fetchColumn();
-            $localObjects = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_local_objects'))->fetchColumn();
-            if ($activityPubEvents !== 2 || $completedEvents !== 2 || $localObjects !== 1 || $activityPubDeliveries !== 0) {
-                throw new RuntimeException('Stage 4 did not record exactly one Create and one changed Update without fan-out when there are no followers.');
-            }
-        } elseif ($scenario === 'activitypub_inbox') {
-            $responseDeliveries = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'follower_response' AND event_id IS NULL AND status = 'delivered'")->fetchColumn();
-            $publicationDeliveries = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' OR event_id IS NOT NULL")->fetchColumn();
-            $observedEvents = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_publication_events') . " WHERE status = 'observed' AND processed_at IS NOT NULL")->fetchColumn();
-            if ($activityPubEvents !== 1 || $observedEvents !== 1 || $activityPubDeliveries !== 1 || $responseDeliveries !== 1 || $publicationDeliveries !== 0) {
-                throw new RuntimeException('The Stage 3 response queue was not isolated from historical observed publication events.');
-            }
-        } elseif ($scenario === 'activitypub_stage5') {
-            $completedEvents = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_publication_events') . " WHERE status = 'completed' AND processed_at IS NOT NULL")->fetchColumn();
-            if ($activityPubEvents !== 3 || $completedEvents !== 3 || $activityPubDeliveries !== 0) {
-                throw new RuntimeException('Stage 5 did not preserve its normal Create, Delete, Create fixture without delivery fan-out.');
-            }
-        } elseif ($scenario === 'activitypub_stage6') {
-            $unfinished = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE status IN ('pending', 'retry', 'processing')")->fetchColumn();
-            $ownerActions = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_owner_action_log'))->fetchColumn();
-            $followActions = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_follow_log'))->fetchColumn();
-            if ($activityPubEvents < 1 || $activityPubDeliveries < 1 || $unfinished !== 0 || $ownerActions < 4 || $followActions < 4) {
-                throw new RuntimeException('Stage 6 did not leave a completed durable publication and owner-action checkpoint.');
-            }
-        } elseif ($scenario !== 'activitypub_publication' && ($activityPubEvents !== 0 || $activityPubDeliveries !== 0)) {
-            throw new RuntimeException('Default-off Remote API behavior created ActivityPub events or deliveries.');
+    $activityPubEvents = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn();
+    $activityPubDeliveries = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_deliveries'))->fetchColumn();
+    if ($scenario === 'activitypub_observer') {
+        $completedEvents = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_publication_events') . " WHERE status = 'completed' AND processed_at IS NOT NULL AND activity_uri IS NOT NULL AND payload_json IS NOT NULL")->fetchColumn();
+        $localObjects = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_local_objects'))->fetchColumn();
+        if ($activityPubEvents !== 2 || $completedEvents !== 2 || $localObjects !== 1 || $activityPubDeliveries !== 0) {
+            throw new RuntimeException('Stage 4 did not record exactly one Create and one changed Update without fan-out when there are no followers.');
         }
-    } finally {
-        bms_api_smoke_drop_temp_tables($prefix);
-        bms_api_smoke_remove_tree($tempRoot);
+    } elseif ($scenario === 'activitypub_inbox') {
+        $responseDeliveries = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'follower_response' AND event_id IS NULL AND status = 'delivered'")->fetchColumn();
+        $publicationDeliveries = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'publication' OR event_id IS NOT NULL")->fetchColumn();
+        $observedEvents = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_publication_events') . " WHERE status = 'observed' AND processed_at IS NOT NULL")->fetchColumn();
+        if ($activityPubEvents !== 1 || $observedEvents !== 1 || $activityPubDeliveries !== 1 || $responseDeliveries !== 1 || $publicationDeliveries !== 0) {
+            throw new RuntimeException('The Stage 3 response queue was not isolated from historical observed publication events.');
+        }
+    } elseif ($scenario === 'activitypub_stage5') {
+        $completedEvents = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_publication_events') . " WHERE status = 'completed' AND processed_at IS NOT NULL")->fetchColumn();
+        if ($activityPubEvents !== 3 || $completedEvents !== 3 || $activityPubDeliveries !== 0) {
+            throw new RuntimeException('Stage 5 did not preserve its normal Create, Delete, Create fixture without delivery fan-out.');
+        }
+    } elseif ($scenario === 'activitypub_stage6') {
+        $unfinished = (int)bms_db()->query("SELECT COUNT(*) FROM " . bms_table('activitypub_deliveries') . " WHERE status IN ('pending', 'retry', 'processing')")->fetchColumn();
+        $ownerActions = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_owner_action_log'))->fetchColumn();
+        $followActions = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_follow_log'))->fetchColumn();
+        if ($activityPubEvents < 1 || $activityPubDeliveries < 1 || $unfinished !== 0 || $ownerActions < 4 || $followActions < 4) {
+            throw new RuntimeException('Stage 6 did not leave a completed durable publication and owner-action checkpoint.');
+        }
+    } elseif ($scenario !== 'activitypub_publication' && ($activityPubEvents !== 0 || $activityPubDeliveries !== 0)) {
+        throw new RuntimeException('Default-off Remote API behavior created ActivityPub events or deliveries.');
     }
 }
 
@@ -2336,38 +2324,4 @@ function bms_api_smoke_copy_tree(string $source, string $destination): void
             }
         }
     }
-}
-
-function bms_api_smoke_drop_temp_tables(string $prefix): void
-{
-    try {
-        $stmt = bms_db()->query('SHOW TABLES LIKE ' . bms_db()->quote($prefix . '%'));
-        $tables = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
-        foreach ($tables as $table) {
-            if (is_string($table) && str_starts_with($table, $prefix)) {
-                bms_db()->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-            }
-        }
-    } catch (Throwable $e) {
-        fwrite(STDERR, "Could not drop temporary API smoke tables: " . $e->getMessage() . "\n");
-    }
-}
-
-function bms_api_smoke_remove_tree(string $path): void
-{
-    if ($path === '' || !is_dir($path)) {
-        return;
-    }
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
-        RecursiveIteratorIterator::CHILD_FIRST
-    );
-    foreach ($iterator as $item) {
-        if ($item->isDir()) {
-            @rmdir($item->getPathname());
-        } else {
-            @unlink($item->getPathname());
-        }
-    }
-    @rmdir($path);
 }

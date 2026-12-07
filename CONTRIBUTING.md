@@ -57,6 +57,12 @@ Without `--source-tree`, the test also checks every file against `_bonumark_stre
 
 In an extracted release package, run `php scripts/smoke-test.php` from the package root. Release packages must pass that strict check.
 
+## Runtime tests
+
+A test that runs Bonumark itself, over HTTP, on the command line, or against a database, uses the shared harness in `scripts/fixtures/disposable-site.php`. The harness installs a disposable copy of the checkout with a random table prefix and serves it on a loopback port. It sends requests with cookies and form tokens as a browser does, runs browser scripts with a time limit, and records each check. Everything a test starts or creates is removed when it ends: when it passes, when it fails, and when it is stopped. Temporary files go in a folder of the run's own: `sys_get_temp_dir()` names it in the test, and `TMPDIR` in every process the test starts. Use the harness for a new runtime test instead of another installer, HTTP client, or cleanup.
+
+The database tests need `BMS_DB_HOST`, `BMS_DB_NAME`, `BMS_DB_USER`, `BMS_DB_PASS`, and `BMS_DB_DANGER_RESET=1`, with a disposable database only. The browser tests need Chrome and the `playwright-core` module (`NODE_PATH`).
+
 ## Building a release
 
 A build is the release ZIP of one exact commit. This is the one checklist for making one. The scripts in `scripts/release/` do the mechanical steps; the steps marked **Manual** are the write-ups, the owner's approvals, and the delivery.

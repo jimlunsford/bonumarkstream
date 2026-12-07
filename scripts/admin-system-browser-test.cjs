@@ -1,7 +1,8 @@
 // Disposable Chrome acceptance runner. Never installed in the application.
+// Arguments: site folder, loopback base URL, report folder, owner password.
 const {chromium}=require('playwright-core');
 const fs=require('fs'),path=require('path'),cp=require('child_process');
-const [root,base,out]=process.argv.slice(2);
+const [root,base,out,password]=process.argv.slice(2);
 const sessionHelper=String.raw`// CLI-only session helper for this disposable fixture.
 if (PHP_SAPI !== 'cli') { exit(1); }
 [$script,$root,$name,$id,$mode]=$argv;
@@ -26,7 +27,8 @@ if ($mode==='snapshot') {
 }
 `;
 const routes=['tools','system-check','scheduled-tasks','export','import','import-markdown','upgrade','link-recovery','editor-recovery','help'];
-if(!root||!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)||!path.basename(root).startsWith('bms-system-test-')||process.env.BMS_DB_DANGER_RESET!=='1'||!fs.readFileSync(root+'/_bonumark_stream/app/upgrader.php','utf8').includes('Synthetic install barrier: no replacement performed.'))throw Error('Refusing browser checks outside the guarded disposable fixture');
+if(!root||!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)||!path.basename(root).startsWith('bms-test-site-')||process.env.BMS_DB_DANGER_RESET!=='1'||!fs.readFileSync(root+'/_bonumark_stream/app/upgrader.php','utf8').includes('Synthetic install barrier: no replacement performed.'))throw Error('Refusing browser checks outside the guarded disposable fixture');
+if(!password)throw Error('Refusing browser checks without the fixture password as the last argument');
 const result={version:'',checks:[],assertions:[],captures:[],errors:[],downloads:[],submissions:[]};
 fs.mkdirSync(out+'/screenshots',{recursive:true});
 fs.mkdirSync(out+'/evidence',{recursive:true});
@@ -35,7 +37,7 @@ async function inspect(page,label,width){const d=await page.evaluate(()=>({width
 async function shot(page,label){const name=label+'.png';await page.screenshot({path:out+'/screenshots/'+name,fullPage:true});result.captures.push(name);}
 async function visit(page,route){const r=await page.goto(base+'/admin/'+route+'.php');expect(r.status()===200,route+' responds HTTP 200');}
 async function submit(page,locator){await Promise.all([page.waitForNavigation(),locator.click()]);}
-async function login(page){await page.goto(base+'/admin/login.php');await page.locator('#username').fill('owner');await page.locator('#password').fill('disposable-password');await submit(page,page.locator('button[type=submit]'));expect(!page.url().includes('login.php'),'Real owner login succeeds');}
+async function login(page){await page.goto(base+'/admin/login.php');await page.locator('#username').fill('owner');await page.locator('#password').fill(password);await submit(page,page.locator('button[type=submit]'));expect(!page.url().includes('login.php'),'Real owner login succeeds');}
 async function setup(browser,js=true){const ctx=await browser.newContext({javaScriptEnabled:js,viewport:{width:1440,height:1000},acceptDownloads:true});await ctx.route('**/*',r=>r.request().url().startsWith(base+'/')||r.request().url().startsWith('data:')?r.continue():r.abort());const page=await ctx.newPage();page.on('pageerror',e=>result.errors.push(e.message));page.on('request',r=>{if(r.method()==='POST')result.submissions.push({javascript:js,path:new URL(r.url()).pathname});});await login(page);return {ctx,page};}
 async function session(ctx,mode){const cookies=await ctx.cookies();const cookie=cookies.find(c=>/session|PHP|bms/i.test(c.name))||cookies[0];try{return cp.execFileSync(process.env.BMS_TEST_PHP||'php',['-r',sessionHelper,root,cookie.name,cookie.value,mode],{encoding:'utf8',stdio:['ignore','pipe','pipe']});}catch{throw Error('Disposable session helper failed: '+mode);}}
 async function snapshot(ctx){return JSON.parse(await session(ctx,'snapshot'));}

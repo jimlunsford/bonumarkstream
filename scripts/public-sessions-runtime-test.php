@@ -42,10 +42,9 @@ const PS_READER_PASSWORD = 'Session-Reader-Pass-55!';
 const PS_ATTACKER = 'https://attacker.example';
 
 // Mail goes to a program that keeps nothing, so password recovery is offered.
-$sendmail = sys_get_temp_dir() . '/bms-public-sessions-sendmail-' . bin2hex(random_bytes(4));
+$sendmail = bts_temp_file('public-sessions-sendmail');
 file_put_contents($sendmail, "#!/bin/sh\ncat > /dev/null\nexit 0\n");
 chmod($sendmail, 0700);
-register_shutdown_function(static fn() => @unlink($sendmail));
 $site = bts_site_start(['source' => $source, 'config' => [
     'activitypub_enabled' => '1', 'comments_enabled' => '1', 'registration_mode' => 'open',
     'registration_require_email_verification' => '0', 'registration_require_admin_approval' => '0',
@@ -59,16 +58,10 @@ bts_run($site, <<<'PHP'
     $post->execute([$owner, 'Session page', $arguments['page'], 'page', 'A page for session checks.', 'Page', 'page', 'content/pages/published/' . $arguments['page'] . '.md', 'pages/' . $arguments['page'] . '/index.html', hash('sha256', 'page')]);
     PHP, ['post' => PS_POST, 'page' => PS_PAGE]);
 
-/** The Set-Cookie lines of a response. */
-function ps_set_cookies(array $response): array
-{
-    return array_values(array_filter($response['headers'], static fn(string $line): bool => stripos($line, 'Set-Cookie:') === 0));
-}
-
 /** The names of the cookies a response sets. */
 function ps_cookie_names(array $response): array
 {
-    return array_map(static fn(string $line): string => trim((string)strtok(substr($line, 11), '=')), ps_set_cookies($response));
+    return array_map(static fn(string $line): string => trim((string)strtok(substr($line, 11), '=')), bts_set_cookies($response));
 }
 
 /** The session files the site's PHP server has written. */
@@ -76,13 +69,6 @@ function ps_session_files(string $site): array
 {
     clearstatcache();
     return glob(bts_site($site)['root'] . '/sessions/sess_*') ?: [];
-}
-
-/** The token of the form whose hidden action is $action. */
-function ps_form_token(string $html, string $action): string
-{
-    $fields = bts_form_fields($html, 'name="action" value="' . $action . '"');
-    return (string)($fields['csrf_token'] ?? '');
 }
 
 function ps_comment_count(string $site): int
@@ -117,7 +103,7 @@ bts_section('Anonymous page views start no session', static function () use ($si
     foreach ($pages as $label => [$path, $status]) {
         $visitor = [];
         $response = bts_request($site, $path, $visitor);
-        $cookies = ps_set_cookies($response);
+        $cookies = bts_set_cookies($response);
         bts_check($response['status'] === $status, "An anonymous GET of {$label} answers HTTP {$status} (HTTP {$response['status']})");
         bts_check($cookies === [], "An anonymous GET of {$label} sends no Set-Cookie" . ($cookies === [] ? '' : ': ' . implode(' | ', $cookies)));
     }
@@ -131,11 +117,11 @@ bts_section('Forms shown without a session carry a signed token', static functio
     $visitor = [];
     $account = bts_request($site, '/account.php', $visitor);
     foreach (['login', 'register'] as $action) {
-        $token = ps_form_token($account['body'], $action);
+        $token = bts_token($account['body'], $action);
         bts_check(preg_match('/^[1-9][0-9]*\.[a-f0-9]{64}$/D', $token) === 1, "The {$action} form carries a signed token, not a session's");
     }
     $forgot = bts_request($site, '/account.php?action=forgot', $visitor);
-    bts_check(preg_match('/^[1-9][0-9]*\.[a-f0-9]{64}$/D', ps_form_token($forgot['body'], 'forgot_password')) === 1, 'The password recovery form carries a signed token');
+    bts_check(preg_match('/^[1-9][0-9]*\.[a-f0-9]{64}$/D', bts_token($forgot['body'], 'forgot_password')) === 1, 'The password recovery form carries a signed token');
     $admin = bts_request($site, '/admin/login.php', $visitor);
     bts_check(preg_match('/^[1-9][0-9]*\.[a-f0-9]{64}$/D', bts_token($admin['body'])) === 1, 'The Admin sign-in form carries a signed token');
 
@@ -148,7 +134,7 @@ bts_section('Visitors still register, comment, like, and sign in', static functi
     // Registering signs the new commenter in, which starts a session.
     $reader = [];
     $account = bts_request($site, '/account.php', $reader);
-    $register = bts_request($site, '/account.php', $reader, ['csrf_token' => ps_form_token($account['body'], 'register'), 'action' => 'register', 'company_url' => '',
+    $register = bts_request($site, '/account.php', $reader, ['csrf_token' => bts_token($account['body'], 'register'), 'action' => 'register', 'company_url' => '',
         'username' => 'sessionreader', 'display_name' => 'Session Reader', 'email' => 'sessionreader@example.test', 'password' => PS_READER_PASSWORD, 'confirm_password' => PS_READER_PASSWORD]);
     bts_check($register['status'] === 302 && in_array('bms_session_root', ps_cookie_names($register), true), 'Registering signs the new account in and starts its session (HTTP ' . $register['status'] . ')');
     bts_check(ps_signed_in($site, $reader), 'The new commenter is signed in');
@@ -169,20 +155,18 @@ bts_section('Visitors still register, comment, like, and sign in', static functi
     // Signing in on Account and in Admin.
     $visitor = [];
     $account = bts_request($site, '/account.php', $visitor);
-    $failed = bts_request($site, '/account.php', $visitor, ['csrf_token' => ps_form_token($account['body'], 'login'), 'action' => 'login', 'username' => 'owner', 'password' => 'Not-The-Password-55!']);
-    bts_check($failed['status'] === 200 && ps_set_cookies($failed) === [], 'A failed sign-in is refused and starts no session');
-    $signIn = bts_request($site, '/account.php', $visitor, ['csrf_token' => ps_form_token($account['body'], 'login'), 'action' => 'login', 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD]);
+    $failed = bts_request($site, '/account.php', $visitor, ['csrf_token' => bts_token($account['body'], 'login'), 'action' => 'login', 'username' => 'owner', 'password' => 'Not-The-Password-55!']);
+    bts_check($failed['status'] === 200 && bts_set_cookies($failed) === [], 'A failed sign-in is refused and starts no session');
+    $signIn = bts_request($site, '/account.php', $visitor, ['csrf_token' => bts_token($account['body'], 'login'), 'action' => 'login', 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD]);
     bts_check($signIn['status'] === 302 && ps_signed_in($site, $visitor), 'Signing in on Account works (HTTP ' . $signIn['status'] . ')');
-    $admin = [];
-    $form = bts_request($site, '/admin/login.php', $admin);
-    $adminSignIn = bts_request($site, '/admin/login.php', $admin, ['csrf_token' => bts_token($form['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD]);
+    ['cookies' => $admin, 'response' => $adminSignIn] = bts_sign_in($site);
     $dashboard = bts_request($site, '/admin/', $admin);
     bts_check($adminSignIn['status'] === 302 && $dashboard['status'] === 200, 'Signing in to Admin works');
 
     // A remembered device signs back in without a session cookie.
     $remembered = [];
     $form = bts_request($site, '/account.php', $remembered);
-    bts_request($site, '/account.php', $remembered, ['csrf_token' => ps_form_token($form['body'], 'login'), 'action' => 'login', 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD, 'remember_me' => '1']);
+    bts_request($site, '/account.php', $remembered, ['csrf_token' => bts_token($form['body'], 'login'), 'action' => 'login', 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD, 'remember_me' => '1']);
     $returning = array_intersect_key($remembered, ['bms_remember' => true]);
     bts_check(count($returning) === 1 && ps_signed_in($site, $returning), 'A remembered device signs back in with only its remembered-device cookie');
 
@@ -198,12 +182,12 @@ bts_section('Visitors still register, comment, like, and sign in', static functi
 bts_section('Forged posts are refused for signed-in visitors', static function () use ($site): void {
     $reader = [];
     $account = bts_request($site, '/account.php', $reader);
-    bts_request($site, '/account.php', $reader, ['csrf_token' => ps_form_token($account['body'], 'login'), 'action' => 'login', 'username' => 'sessionreader', 'password' => PS_READER_PASSWORD]);
+    bts_request($site, '/account.php', $reader, ['csrf_token' => bts_token($account['body'], 'login'), 'action' => 'login', 'username' => 'sessionreader', 'password' => PS_READER_PASSWORD]);
     bts_check(ps_signed_in($site, $reader), 'The commenter is signed in');
     // A token anyone can get: the signed token of the public sign-in form.
     $stranger = [];
     $public = bts_request($site, '/account.php', $stranger);
-    $publicToken = ps_form_token($public['body'], 'login');
+    $publicToken = bts_token($public['body'], 'login');
     $crossSite = ['headers' => ['Origin: ' . PS_ATTACKER, 'Sec-Fetch-Site: cross-site']];
 
     $before = ps_comment_count($site);
@@ -231,8 +215,8 @@ bts_section('Forged posts are refused for signed-in visitors', static function (
 bts_section('Signed form tokens are bound to the form, the site, and a time window', static function () use ($site): void {
     $visitor = [];
     $account = bts_request($site, '/account.php', $visitor);
-    $login = ps_form_token($account['body'], 'login');
-    $register = ps_form_token($account['body'], 'register');
+    $login = bts_token($account['body'], 'login');
+    $register = bts_token($account['body'], 'register');
     $adminPage = bts_request($site, '/admin/login.php', $visitor);
     $adminToken = bts_token($adminPage['body']);
     $origin = bts_site($site)['origin'];
@@ -273,9 +257,9 @@ bts_section('Signed form tokens are bound to the form, the site, and a time wind
 
     // Password recovery takes its own form's token, and not from another site.
     $forgot = bts_request($site, '/account.php?action=forgot', $jar);
-    $recovery = ['csrf_token' => ps_form_token($forgot['body'], 'forgot_password'), 'action' => 'forgot_password', 'username_or_email' => 'owner'];
+    $recovery = ['csrf_token' => bts_token($forgot['body'], 'forgot_password'), 'action' => 'forgot_password', 'username_or_email' => 'owner'];
     $sent = bts_request($site, '/account.php', $jar, $recovery);
-    bts_check($sent['status'] === 200 && str_contains($sent['body'], 'account-notice-success') && ps_set_cookies($sent) === [], 'A password recovery request with its form\'s token is accepted and starts no session');
+    bts_check($sent['status'] === 200 && str_contains($sent['body'], 'account-notice-success') && bts_set_cookies($sent) === [], 'A password recovery request with its form\'s token is accepted and starts no session');
     $forged = bts_request($site, '/account.php', $jar, $recovery, ['headers' => ['Origin: ' . PS_ATTACKER]]);
     bts_check($forged['status'] === 403, 'A password recovery request posted from another site is refused (HTTP ' . $forged['status'] . ')');
     $wrongForm = bts_request($site, '/account.php', $jar, ['csrf_token' => $login] + $recovery);

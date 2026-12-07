@@ -49,7 +49,7 @@ function ep_ini(string $errorLog): array
  */
 function ep_include_hook(string $log, string $configuration): string
 {
-    $hook = sys_get_temp_dir() . '/bms-entry-points-hook-' . bin2hex(random_bytes(4)) . '.php';
+    $hook = bts_temp_file('entry-points-hook', '.php');
     $code = <<<'PHP'
         <?php
         // Written by scripts/entry-points-runtime-test.php.
@@ -82,7 +82,7 @@ function ep_include_hook(string $log, string $configuration): string
 function ep_site(string $tree, string $label, string $includes): array
 {
     $id = 's' . bin2hex(random_bytes(4));
-    $errorLog = sys_get_temp_dir() . '/bms-entry-points-' . $id . '-php-errors.log';
+    $errorLog = bts_temp_file('entry-points-' . $id . '-php-errors', '.log');
     $ini = ep_ini($errorLog);
     $options = ['source' => $tree, 'id' => $id, 'install' => false, 'php_ini' => $ini];
     if ($includes !== '') {
