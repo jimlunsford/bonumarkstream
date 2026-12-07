@@ -3,6 +3,18 @@
  * Admin content HTTP contract regression test against a disposable install
  * (scripts/fixtures/disposable-site.php).
  *
+ * Revisions (Work 62C): restoring a revision overwrites live content, so the
+ * last part drives the Revisions screens as a browser does. Saving a
+ * published post in the full editor keeps the text it replaced; Compare
+ * marks the lines the revision and the current post share and the lines each
+ * side alone has; requests that may not restore (no valid token, a
+ * commenter, a visitor, a revision that does not exist) change nothing;
+ * Restore Over Current puts the revision's text back on the same post, still
+ * published at the same address, keeps the text it replaced as a new
+ * revision first, and the public page shows the restored text; Restore as
+ * Draft makes a new draft and leaves the published post alone; Restore Over
+ * Current on a draft's revision restores that draft and leaves it a draft.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
@@ -36,6 +48,86 @@ function bms_content_test_status(PDO $pdo, string $prefix, string $slug): string
     $statement = $pdo->prepare("SELECT status FROM `{$prefix}posts` WHERE slug=?");
     $statement->execute([$slug]);
     return (string)$statement->fetchColumn();
+}
+
+const RR_ORIGINAL = "Harbor line stays.\n\nOriginal tide line.";
+const RR_EDITED = "Harbor line stays.\n\nEdited tide line.\n\nAdded lantern line.";
+const RR_REWRITE = 'Draft rewrite line.';
+
+/** The Stream posts with $slug, or a slug that starts with "$slug-revision-": id, status, slug, title, body, and file. */
+function rr_posts(string $site, string $slug): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $stmt = $pdo->prepare('SELECT id, status, slug, title, content_body, markdown_path FROM `' . $prefix . "posts` WHERE post_type = 'stream' AND (slug = ? OR slug LIKE ?) ORDER BY id");
+        $stmt->execute([$arguments['slug'], $arguments['slug'] . '-revision-%']);
+        bts_out($stmt->fetchAll(PDO::FETCH_ASSOC));
+        PHP, ['slug' => $slug]);
+}
+
+/** The revisions kept for $slug, oldest first. */
+function rr_revisions(string $site, string $slug): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $stmt = $pdo->prepare('SELECT id, post_id, status, slug, content_body FROM `' . $prefix . 'revisions` WHERE slug = ? ORDER BY id');
+        $stmt->execute([$arguments['slug']]);
+        bts_out($stmt->fetchAll(PDO::FETCH_ASSOC));
+        PHP, ['slug' => $slug]);
+}
+
+/** A body as the checks compare it: without the line breaks a save adds around it. */
+function rr_text(mixed $body): string
+{
+    return trim(str_replace("\r\n", "\n", (string)$body));
+}
+
+/** The lines of a Compare screen, as [kind, text] pairs, without blank lines. */
+function rr_diff(string $html): array
+{
+    preg_match_all('#<span class="diff-line (same|added|removed)">(.*?)</span>#s', $html, $matches, PREG_SET_ORDER);
+    $lines = [];
+    foreach ($matches as [, $kind, $text]) {
+        $text = trim(html_entity_decode(substr($text, 2), ENT_QUOTES, 'UTF-8'));
+        if ($text !== '') {
+            $lines[] = [$kind, $text];
+        }
+    }
+    return $lines;
+}
+
+/** Save a post through the full editor with a new body, as the editor form submits it. */
+function rr_editor_save(string $site, array &$cookies, string $type, string $file, string $body): array
+{
+    $path = '/admin/edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    $editor = bts_request($site, $path, $cookies);
+    if ($editor['status'] !== 200) {
+        throw new RuntimeException('The editor did not open ' . $file . ' (HTTP ' . $editor['status'] . ').');
+    }
+    $fields = bts_form_fields($editor['body'], 'name="body_markdown"');
+    $fields['body_markdown'] = $body;
+    $fields['stream_submit_action'] = 'save';
+    return bts_request($site, $path, $cookies, $fields);
+}
+
+/**
+ * Submit a restore form of Revisions -> View Content for $revisionId, with the
+ * token that screen carries: 'current' is Restore Over Current, 'draft' is
+ * Restore as Draft. $postedId posts another id with that token.
+ */
+function rr_restore(string $site, array &$cookies, int $revisionId, string $mode, ?string $postedId = null): array
+{
+    $screen = bts_request($site, '/admin/revisions.php?view=' . $revisionId, $cookies);
+    $form = ['csrf_token' => bts_token($screen['body']), 'revision_id' => $postedId ?? (string)$revisionId];
+    if ($mode === 'current') {
+        $form['restore_mode'] = 'current';
+    }
+    return bts_request($site, '/admin/restore-revision.php', $cookies, $form);
+}
+
+/** The flash messages a screen shows. */
+function rr_flash(string $html): string
+{
+    preg_match_all('#<div class="flash notice[^"]*"[^>]*>.*?</div></div>#s', $html, $matches);
+    return trim(preg_replace('/\s+/', ' ', strip_tags(implode(' ', $matches[0]))) ?? '');
 }
 
 $site = bts_site_start([
@@ -252,5 +344,134 @@ foreach (['0' => $firstSlugs, '99999' => $secondSlugs] as $page => $slugs) {
     bts_expect(bms_content_test_record_slugs($response['body']) === $slugs, 'Out-of-range page ' . $page . ' clamps to an existing result page');
 }
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Content workflows introduce no migrations');
+
+
+// Revisions: restore and compare overwrite live content (Work 62C).
+$state = null;
+
+// A published post, then one save in the full editor.
+bts_section('Saving keeps a revision', static function () use ($site, &$owner, &$state): void {
+    $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+    $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+    bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key,
+        'stream_body' => RR_ORIGINAL, 'stream_title' => 'Harbor Fixture', 'stream_slug' => 'harbor-fixture', 'stream_submit_action' => 'publish']);
+    $posts = rr_posts($site, 'harbor-fixture');
+    bts_expect(count($posts) === 1 && $posts[0]['status'] === 'published' && rr_text($posts[0]['content_body']) === RR_ORIGINAL, 'The composer publishes the post');
+    $state = ['post' => (int)$posts[0]['id'], 'file' => basename((string)$posts[0]['markdown_path']), 'title' => (string)$posts[0]['title']];
+
+    $saved = rr_editor_save($site, $owner, 'published', $state['file'], RR_EDITED);
+    bts_check($saved['status'] === 302, 'The editor saves the published post');
+    $posts = rr_posts($site, 'harbor-fixture');
+    bts_expect(count($posts) === 1 && (int)$posts[0]['id'] === $state['post'] && rr_text($posts[0]['content_body']) === RR_EDITED, 'The published post holds the edited text');
+    $revisions = rr_revisions($site, 'harbor-fixture');
+    bts_expect(count($revisions) === 1, 'The save kept one revision (' . count($revisions) . ' kept)');
+    bts_check(rr_text($revisions[0]['content_body']) === RR_ORIGINAL && (int)$revisions[0]['post_id'] === $state['post'] && $revisions[0]['status'] === 'published',
+        'The revision holds the text the save replaced, for the same published post');
+    $state['first'] = (int)$revisions[0]['id'];
+
+    $view = bts_request($site, '/admin/revisions.php?view=' . $state['first'], $owner);
+    bts_check($view['status'] === 200 && preg_match('#<textarea class="revision-source-view" readonly>([^<]*)</textarea>#', $view['body'], $textarea) === 1
+        && rr_text(html_entity_decode($textarea[1], ENT_QUOTES, 'UTF-8')) === RR_ORIGINAL, 'View Content shows the revision text');
+    $list = bts_request($site, '/admin/revisions.php?slug=harbor-fixture', $owner);
+    bts_check($list['status'] === 200 && str_contains($list['body'], 'compare-revision.php?id=' . $state['first']), 'Revisions lists the revision with a Compare link');
+});
+
+bts_expect(isset($state['first']), 'The post and its revision are ready');
+
+bts_section('Compare', static function () use ($site, &$owner, $state): void {
+    $compare = bts_request($site, '/admin/compare-revision.php?id=' . $state['first'], $owner);
+    bts_expect($compare['status'] === 200, 'Compare opens the revision');
+    bts_check_same(rr_diff($compare['body']), [['same', 'Harbor line stays.'], ['removed', 'Original tide line.'], ['added', 'Edited tide line.'], ['added', 'Added lantern line.']],
+        'Compare of the revision with the current post');
+    bts_check(str_contains($compare['body'], 'compared to database published record') && !str_contains($compare['body'], 'One side of the comparison is missing.'),
+        'Compare reads the current published record');
+    $missing = bts_request($site, '/admin/compare-revision.php?id=999999', $owner);
+    bts_check($missing['status'] === 404 && str_contains($missing['body'], 'Revision not found'), 'Compare answers 404 for a revision that does not exist');
+});
+
+bts_section('Requests that may not restore change nothing', static function () use ($site, &$owner, &$guest, &$sessions, $state): void {
+    $before = [rr_posts($site, 'harbor-fixture'), rr_revisions($site, 'harbor-fixture')];
+    $refused = bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => 'not-the-token', 'revision_id' => (string)$state['first'], 'restore_mode' => 'current']);
+    bts_check($refused['status'] === 403, 'A restore without a valid token is refused (HTTP ' . $refused['status'] . ')');
+
+    $reader = $sessions['commenter'];
+    $readerToken = bts_token(bts_request($site, '/account.php', $reader)['body']);
+    $refused = bts_request($site, '/admin/restore-revision.php', $reader, ['csrf_token' => $readerToken, 'revision_id' => (string)$state['first'], 'restore_mode' => 'current']);
+    bts_check($refused['status'] === 403, 'A commenter cannot restore a revision, even with a token of their own (HTTP ' . $refused['status'] . ')');
+    $refused = bts_request($site, '/admin/compare-revision.php?id=' . $state['first'], $reader);
+    bts_check($refused['status'] === 403 && !str_contains($refused['body'], 'Original tide line.'), 'A commenter cannot open Compare (HTTP ' . $refused['status'] . ')');
+
+    $refused = bts_request($site, '/admin/restore-revision.php', $guest, ['revision_id' => (string)$state['first'], 'restore_mode' => 'current']);
+    bts_check($refused['status'] === 302 && str_contains($refused['location'], '/admin/login.php'), 'A visitor is sent to sign in');
+
+    $missing = rr_restore($site, $owner, $state['first'], 'current', '999999');
+    $revisions = bts_request($site, '/admin/revisions.php', $owner);
+    bts_check($missing['status'] === 302 && str_contains($missing['location'], '/admin/revisions.php') && str_contains(rr_flash($revisions['body']), 'Revision not found.'),
+        'Restoring a revision that does not exist returns to Revisions and says so');
+
+    bts_check([rr_posts($site, 'harbor-fixture'), rr_revisions($site, 'harbor-fixture')] === $before, 'None of these requests changed the post or its revisions');
+});
+
+bts_section('Restore Over Current', static function () use ($site, &$owner, &$guest, &$state): void {
+    $restored = rr_restore($site, $owner, $state['first'], 'current');
+    bts_expect($restored['status'] === 302, 'Restore Over Current answers with a redirect (HTTP ' . $restored['status'] . ')');
+    bts_check(str_contains($restored['location'], '/admin/edit.php?type=published&file=' . rawurlencode($state['file'])), 'It opens the published post in the editor');
+
+    $posts = rr_posts($site, 'harbor-fixture');
+    bts_check(count($posts) === 1 && (int)$posts[0]['id'] === $state['post'] && $posts[0]['status'] === 'published' && basename((string)$posts[0]['markdown_path']) === $state['file'],
+        'The same post stays published at the same address, with no second copy');
+    bts_check(rr_text($posts[0]['content_body'] ?? '') === RR_ORIGINAL, 'The post holds the revision text again');
+    $revisions = rr_revisions($site, 'harbor-fixture');
+    $kept = end($revisions) ?: [];
+    bts_check(count($revisions) === 2 && rr_text($kept['content_body'] ?? '') === RR_EDITED && (int)($kept['post_id'] ?? 0) === $state['post'] && ($kept['status'] ?? '') === 'published',
+        'The text it replaced is kept as a new revision of the same post');
+    $state['second'] = (int)($kept['id'] ?? 0);
+
+    $editor = bts_request($site, $restored['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored over the current published stream post: “' . $state['title'] . '”.'), 'The owner is told what was restored');
+    $public = bts_request($site, '/stream/harbor-fixture/', $guest);
+    bts_check($public['status'] === 200 && str_contains($public['body'], 'Original tide line.') && !str_contains($public['body'], 'Edited tide line.'),
+        'The public page shows the restored text');
+
+    $compare = bts_request($site, '/admin/compare-revision.php?id=' . $state['second'], $owner);
+    bts_check_same(rr_diff($compare['body']), [['same', 'Harbor line stays.'], ['removed', 'Edited tide line.'], ['removed', 'Added lantern line.'], ['added', 'Original tide line.']],
+        'Compare of the kept text with the restored post');
+});
+
+bts_section('Restore as Draft, and over a draft', static function () use ($site, &$owner, &$guest, $state): void {
+    bts_expect(($state['second'] ?? 0) > 0, 'The text Restore Over Current replaced is kept');
+    $restored = rr_restore($site, $owner, $state['second'], 'draft');
+    bts_expect($restored['status'] === 302, 'Restore as Draft answers with a redirect (HTTP ' . $restored['status'] . ')');
+    $posts = rr_posts($site, 'harbor-fixture');
+    $draft = array_values(array_filter($posts, static fn(array $post): bool => $post['status'] === 'draft'))[0] ?? [];
+    bts_expect(count($posts) === 2 && $draft !== [], 'Restore as Draft adds one draft');
+    bts_check(str_starts_with((string)$draft['slug'], 'harbor-fixture-revision-') && rr_text($draft['content_body']) === RR_EDITED,
+        'The draft holds the revision text under a slug of its own');
+    $draftFile = basename((string)$draft['markdown_path']);
+    bts_check(str_contains($restored['location'], '/admin/edit.php?type=draft&file=' . rawurlencode($draftFile)), 'It opens the new draft in the editor');
+    $editor = bts_request($site, $restored['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored as a new draft: “' . $state['title'] . '”. Review it before publishing.'), 'The owner is told a draft was made');
+    $published = array_values(array_filter($posts, static fn(array $post): bool => $post['status'] === 'published'))[0] ?? [];
+    bts_check((int)($published['id'] ?? 0) === $state['post'] && rr_text($published['content_body'] ?? '') === RR_ORIGINAL, 'The published post is left alone');
+    $public = bts_request($site, '/stream/harbor-fixture/', $guest);
+    bts_check(str_contains($public['body'], 'Original tide line.') && !str_contains($public['body'], 'Edited tide line.'), 'The public page still shows the published text');
+
+    // Rewrite the draft, then restore its revision over it.
+    rr_editor_save($site, $owner, 'draft', $draftFile, RR_REWRITE);
+    $draftRevisions = rr_revisions($site, (string)$draft['slug']);
+    $draftRevision = end($draftRevisions) ?: [];
+    bts_expect(($draftRevision['status'] ?? '') === 'draft' && rr_text($draftRevision['content_body'] ?? '') === RR_EDITED, 'Saving the draft keeps its text as a draft revision');
+    $over = rr_restore($site, $owner, (int)$draftRevision['id'], 'current');
+    bts_check($over['status'] === 302 && str_contains($over['location'], '/admin/edit.php?type=draft&file=' . rawurlencode($draftFile)), 'Restore Over Current opens the draft in the editor');
+    $editor = bts_request($site, $over['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored over the current draft: “' . $state['title'] . '”.'), 'The owner is told the draft was restored');
+    $posts = rr_posts($site, 'harbor-fixture');
+    $after = array_values(array_filter($posts, static fn(array $post): bool => (int)$post['id'] === (int)$draft['id']))[0] ?? [];
+    bts_check(count($posts) === 2 && ($after['status'] ?? '') === 'draft' && rr_text($after['content_body'] ?? '') === RR_EDITED, 'The same draft holds the revision text and stays a draft');
+    $published = array_values(array_filter($posts, static fn(array $post): bool => $post['status'] === 'published'))[0] ?? [];
+    bts_check(rr_text($published['content_body'] ?? '') === RR_ORIGINAL, 'The published post is still left alone');
+    $kept = rr_revisions($site, (string)$draft['slug']);
+    bts_check(rr_text((end($kept) ?: [])['content_body'] ?? '') === RR_REWRITE, 'The draft text it replaced is kept as a revision');
+});
 
 bts_finish('Admin Content runtime regression');
