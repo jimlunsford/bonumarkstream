@@ -118,8 +118,7 @@ DOM/automated evidence includes named landmarks, authored/empty alt, stable poli
 
 ### Live federation evidence
 
-One controlled reply was published through Following's Reply workflow to the existing Mastodon parent:
-https://mastodon.social/@disciplinedoperator/117258951567705354
+One controlled reply was published through Following's Reply workflow to the existing Mastodon parent.
 
 Bonumark post 51 is published, targets remote object 13/actor 1 and the original Mastodon status as in-reply-to. Event 28 produced deliveries 70, 71 and 72 to the three existing follower endpoints. The supported Run Tasks Now action delivered all three with HTTP 202, one attempt each and no error. The remote parent thread visibly contains the reply:
 
