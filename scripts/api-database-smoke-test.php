@@ -788,7 +788,7 @@ function bms_api_smoke_verify_durable_post_lifecycle(): void
         'date' => '2026-08-28',
         'created_at' => '2026-08-28 02:00:00',
     ]);
-    $importResult = bms_import_commit_items([$importItem->toArray()], 'published', true, 'skip');
+    $importResult = bms_api_smoke_import([$importItem], 'published', true, 'skip');
     if ((int)($importResult['imported'] ?? 0) !== 1 || (int)($importResult['published'] ?? 0) !== 1) {
         throw new RuntimeException('Import behavior regressed during the durable identity correction.');
     }
@@ -1116,7 +1116,7 @@ function bms_api_smoke_verify_activitypub_publication(): void
         'date' => '2026-08-28',
         'created_at' => '2026-08-28 04:00:00',
     ]);
-    $importResult = bms_import_commit_items([$importItem->toArray()], 'published', true, 'skip');
+    $importResult = bms_api_smoke_import([$importItem], 'published', true, 'skip');
     $withheld = $pdo->query('SELECT federation_withheld FROM ' . bms_table('posts') . " WHERE slug = 'stage4-imported-publication' LIMIT 1")->fetchColumn();
     if ((int)($importResult['published'] ?? 0) !== 1
         || (int)$pdo->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn() !== $eventsBeforeImport
@@ -1132,7 +1132,7 @@ function bms_api_smoke_verify_activitypub_publication(): void
         'date' => '2026-08-28',
         'created_at' => '2026-08-28 04:05:00',
     ]);
-    $optedInResult = bms_import_commit_items([$optedInItem->toArray()], 'published', true, 'skip', 'remote', [], true);
+    $optedInResult = bms_api_smoke_import([$optedInItem], 'published', true, 'skip', true);
     if ((int)($optedInResult['published'] ?? 0) !== 1
         || (int)$pdo->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn() !== $eventsBeforeImport + 1) {
         throw new RuntimeException('An imported publication the owner opted in to did not create exactly one durable Create.');
@@ -1262,6 +1262,47 @@ function bms_api_smoke_verify_activitypub_publication(): void
     }
 }
 
+/**
+ * Import $items as Admin → Import does: stored as a preview, then committed
+ * by one step of the import's own loop. Returns the step's summary.
+ *
+ * @param list<BMS_ImportItem> $items
+ */
+function bms_api_smoke_import(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, bool $federate = false): array
+{
+    $writer = BMS_ImportPreviewWriter::begin('api-smoke-import.json', 'Generic JSON');
+    $result = new BMS_ImportResult('Generic JSON', $writer);
+    foreach ($items as $item) {
+        $result->addItem($item);
+    }
+    $writer->finish($result);
+    $preview = bms_import_preview_find($writer->token());
+    if ($preview === null) {
+        throw new RuntimeException('The import preview was not stored.');
+    }
+    $context = bms_import_commit_context($targetStatus, $preserveDates, $duplicatePolicy, 'remote', [], $federate, [(string)($preview['details']['earliest_published_at'] ?? '')], (int)$preview['id']);
+    $step = bms_import_commit_step($preview, $context, 1, 0, microtime(true) + 60);
+    bms_import_preview_delete($preview);
+    return $step['summary'];
+}
+
+/**
+ * Save a reply draft to $targetUri as Admin's composer does
+ * (admin/quick-post.php): a Stream Post, saved with its reply target.
+ *
+ * @return array{post_id:int,slug:string,filename:string}
+ */
+function bms_api_smoke_reply_draft(string $targetUri, string $slug, string $title, string $body): array
+{
+    $page = bms_parse_markdown_string(bms_build_markdown_document([
+        'title' => $title, 'slug' => $slug, 'status' => 'draft', 'content_type' => 'stream',
+        'date' => gmdate('Y-m-d'), 'description' => '', 'category' => 'Stream', 'tags' => [],
+        'stream_created_at' => gmdate('Y-m-d H:i:s'),
+    ], $body));
+    $postId = bms_activitypub_save_owner_reply_post($page, 'drafts', $slug . '.md', bms_current_user_id(), $targetUri);
+    return ['post_id' => $postId, 'slug' => $slug, 'filename' => $slug . '.md'];
+}
+
 function bms_api_smoke_verify_activitypub_stage5(): void
 {
     $pdo = bms_db();
@@ -1333,7 +1374,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     $commentInsert->execute(['post_id' => $postId, 'ip_hash' => hash('sha256', 'stage5-ip'), 'ua_hash' => hash('sha256', 'stage5-ua')]);
     $commentInsert->execute(['post_id' => $postId, 'ip_hash' => hash('sha256', 'stage5-second'), 'ua_hash' => hash('sha256', 'stage5-second-ua')]);
     bms_stream_register_like('stage-5-target');
-    $localCommentCount = bms_comment_count_for_slug('stage-5-target');
+    $localCommentCount = bms_public_interaction_counts_for_slug('stage-5-target')['comments'];
     $localLikeCount = bms_stream_like_count_for_slug('stage-5-target');
 
     $actors = [];
@@ -1382,7 +1423,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
         $card = bms_stream_card_view_data($page, true);
         $status = bms_stream_like_status_for_slugs(['stage-5-target']);
         if ($view['count'] !== $expected || count($view['comments']) !== $expected
-            || bms_comment_count_for_slug('stage-5-target') !== $expected
+            || bms_public_interaction_counts_for_slug('stage-5-target')['comments'] !== $expected
             || $card['comments']['count'] !== $expected || $status['stage-5-target']['comments'] !== $expected) {
             throw new RuntimeException('Stream, permalink, Conversation and asynchronous public counts disagree.');
         }
@@ -1511,6 +1552,8 @@ function bms_api_smoke_verify_activitypub_stage5(): void
         throw new RuntimeException('A deleted remote reply lost its tombstone state.');
     }
 
+    // Active reactions of one type, as the owner's view of the post reads them.
+    $reactions = static fn(string $type): int => count(array_filter(bms_activitypub_post_reaction_rows($postId, 2), static fn(array $row): bool => $row['interaction_type'] === $type));
     $assertOwnerReactions(0, 0);
     $like1 = ['id' => $alphaUri . '/activities/like-1', 'type' => 'Like', 'actor' => $alphaUri, 'object' => $currentUri];
     if (($send($like1)['result_code'] ?? '') !== 'like_recorded') {
@@ -1518,7 +1561,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     }
     $likeDuplicate = $like1;
     $likeDuplicate['id'] = $alphaUri . '/activities/like-duplicate';
-    if (($send($likeDuplicate)['result_code'] ?? '') !== 'like_duplicate' || bms_activitypub_federated_interaction_count($postId, 2, 'Like') !== 1) {
+    if (($send($likeDuplicate)['result_code'] ?? '') !== 'like_duplicate' || $reactions('Like') !== 1) {
         throw new RuntimeException('A duplicate semantic Like created duplicate visible state.');
     }
     if (!(count(bms_activitypub_post_reaction_rows($postId, 2)) === 1 && bms_activitypub_post_reaction_rows($postId, 1) === [])) {
@@ -1528,7 +1571,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     $wrongUndoLike = ['id' => $betaUri . '/activities/undo-like-wrong', 'type' => 'Undo', 'actor' => $betaUri, 'object' => ['id' => $like1['id'], 'type' => 'Like', 'actor' => $betaUri, 'object' => $currentUri]];
     bms_api_smoke_expect_security_exception(403, static fn() => $send($wrongUndoLike, 'beta'));
     $undoLike = ['id' => $alphaUri . '/activities/undo-like-1', 'type' => 'Undo', 'actor' => $alphaUri, 'object' => $like1];
-    if (($send($undoLike)['result_code'] ?? '') !== 'like_undone' || bms_activitypub_federated_interaction_count($postId, 2, 'Like') !== 0) {
+    if (($send($undoLike)['result_code'] ?? '') !== 'like_undone' || $reactions('Like') !== 0) {
         throw new RuntimeException('Undo Like did not remove only the exact owning interaction.');
     }
     if (!(bms_activitypub_post_reaction_rows($postId, 2) === [])) {
@@ -1537,11 +1580,11 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     $assertOwnerReactions(0, 0);
     $likeAgain = $like1;
     $likeAgain['id'] = $alphaUri . '/activities/like-again';
-    if (($send($likeAgain)['result_code'] ?? '') !== 'like_recorded' || bms_activitypub_federated_interaction_count($postId, 2, 'Like') !== 1) {
+    if (($send($likeAgain)['result_code'] ?? '') !== 'like_recorded' || $reactions('Like') !== 1) {
         throw new RuntimeException('A new Like after Undo did not create one current interaction.');
     }
     $undoDuplicate = ['id' => $alphaUri . '/activities/undo-like-duplicate', 'type' => 'Undo', 'actor' => $alphaUri, 'object' => $likeDuplicate];
-    if (($send($undoDuplicate)['result_code'] ?? '') !== 'like_undo_inactive' || bms_activitypub_federated_interaction_count($postId, 2, 'Like') !== 1) {
+    if (($send($undoDuplicate)['result_code'] ?? '') !== 'like_undo_inactive' || $reactions('Like') !== 1) {
         throw new RuntimeException('Undo of a duplicate activity removed a different current Like.');
     }
 
@@ -1564,7 +1607,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     }
     $assertOwnerReactions(0, 1);
     $undoAnnounce = ['id' => $alphaUri . '/activities/undo-announce-1', 'type' => 'Undo', 'actor' => $alphaUri, 'object' => $announce];
-    if (($send($undoAnnounce)['result_code'] ?? '') !== 'announce_undone' || bms_activitypub_federated_interaction_count($postId, 2, 'Announce') !== 0) {
+    if (($send($undoAnnounce)['result_code'] ?? '') !== 'announce_undone' || $reactions('Announce') !== 0) {
         throw new RuntimeException('Undo Announce did not remove the exact owning interaction.');
     }
 
@@ -1621,7 +1664,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     bms_activitypub_receive_inbox($replayRequest, $fetcher, $resolver, $clock);
     bms_api_smoke_expect_security_exception(409, static fn() => bms_activitypub_receive_inbox($replayRequest, $fetcher, $resolver, $clock));
 
-    if (bms_comment_count_for_slug('stage-5-target') !== $localCommentCount || bms_stream_like_count_for_slug('stage-5-target') !== $localLikeCount + 1) {
+    if (bms_public_interaction_counts_for_slug('stage-5-target')['comments'] !== $localCommentCount || bms_stream_like_count_for_slug('stage-5-target') !== $localLikeCount + 1) {
         throw new RuntimeException('Stage 5 changed local comments or anonymous local likes.');
     }
     $savedSession = $_SESSION ?? [];
@@ -1637,12 +1680,11 @@ function bms_api_smoke_verify_activitypub_stage5(): void
             throw new RuntimeException('Static export exposes owner reactions.');
         }
         bms_set_static_site_export_rendering(false);
-        bms_set_public_preview_mode(true);
-        if (bms_activitypub_post_reactions_view_data($reactionPage) !== []
-            || str_contains(bms_render_stream_single($reactionPage), 'remote-reactions-title')) {
+        $previewShows = bms_with_public_preview_mode(static fn(): bool => bms_activitypub_post_reactions_view_data($reactionPage) !== []
+            || str_contains(bms_render_stream_single($reactionPage), 'remote-reactions-title'));
+        if ($previewShows) {
             throw new RuntimeException('Preview exposes owner reactions.');
         }
-        bms_set_public_preview_mode(false);
         $_SESSION = [];
         if (bms_activitypub_post_reactions_view_data($reactionPage) !== []
             || str_contains(bms_render_stream_single($reactionPage), 'remote-reactions-title')) {
@@ -1659,7 +1701,6 @@ function bms_api_smoke_verify_activitypub_stage5(): void
         $pdo->exec("UPDATE " . bms_table('users') . " SET role = 'admin' WHERE id = 1");
         $_SESSION = $savedSession;
         bms_set_static_site_export_rendering(false);
-        bms_set_public_preview_mode(false);
     }
     $pdo->prepare('INSERT INTO ' . bms_table('activitypub_blocks') . " (block_type, block_value, reason, created_at, updated_at) VALUES ('domain', :domain, '', UTC_TIMESTAMP(), UTC_TIMESTAMP())")->execute(['domain' => bms_activitypub_actor_domain($alphaUri)]);
     if (bms_activitypub_post_reaction_rows($postId, 2) !== [] || bms_stream_like_count_for_slug('stage-5-target') !== $localLikeCount) {
@@ -1843,7 +1884,7 @@ function bms_api_smoke_verify_activitypub_stage6(): void
     $commentInsert->execute(['post_id' => $localPostId, 'ip' => hash('sha256', 'stage6-ip'), 'ua' => hash('sha256', 'stage6-ua')]);
     $likeInsert = $pdo->prepare("INSERT INTO " . bms_table('stream_likes') . " (post_id, post_slug, visitor_hash, created_at) VALUES (:post_id, 'stage-6-local-guard', :visitor, UTC_TIMESTAMP())");
     $likeInsert->execute(['post_id' => $localPostId, 'visitor' => hash('sha256', 'stage6-like')]);
-    $localComments = bms_comment_count_for_slug('stage-6-local-guard');
+    $localComments = bms_public_interaction_counts_for_slug('stage-6-local-guard')['comments'];
     $localLikes = bms_stream_like_count_for_slug('stage-6-local-guard');
 
     $actorFetchesBefore = (int)($fetchCounts[$actors['owner-target']['uri']] ?? 0);
@@ -1887,7 +1928,7 @@ function bms_api_smoke_verify_activitypub_stage6(): void
         throw new RuntimeException('A new Announce after Undo resurrected the old activity identity.');
     }
 
-    $reply = bms_activitypub_create_owner_reply_draft($noteUri, 'Owner reply body.', 'Stage 6 owner reply');
+    $reply = bms_api_smoke_reply_draft($noteUri, 'stage-6-owner-reply', 'Stage 6 owner reply', 'Owner reply body.');
     $replyPost = bms_activitypub_find_stream_post((int)$reply['post_id']);
     if (!is_array($replyPost) || (string)$replyPost['status'] !== 'draft' || (string)bms_activitypub_reply_target_for_post((int)$reply['post_id'])['in_reply_to_uri'] !== $noteUri) {
         throw new RuntimeException('Owner reply did not create a normal Bonumark draft with federation metadata.');
@@ -2040,7 +2081,7 @@ function bms_api_smoke_verify_activitypub_stage6(): void
         throw new RuntimeException('A blocked domain remained eligible in Stage 6 owner workflows.');
     }
     bms_api_smoke_expect_security_exception(403, static fn() => bms_activitypub_follow_remote_actor((string)$actors['wrong-actor']['uri'], $fetcher, $resolver));
-    if (bms_comment_count_for_slug('stage-6-local-guard') !== $localComments || bms_stream_like_count_for_slug('stage-6-local-guard') !== $localLikes) {
+    if (bms_public_interaction_counts_for_slug('stage-6-local-guard')['comments'] !== $localComments || bms_stream_like_count_for_slug('stage-6-local-guard') !== $localLikes) {
         throw new RuntimeException('Stage 6 changed local comments or anonymous likes.');
     }
     if (str_contains((string)file_get_contents(__DIR__ . '/../_bonumark_stream/app/renderer.php'), 'activitypub_remote_objects')) {
@@ -2053,7 +2094,7 @@ function bms_api_smoke_verify_activitypub_stage6_disabled(): void
     foreach ([
         static fn() => bms_activitypub_follow_remote_actor('https://93.184.216.34/actors/disabled'),
         static fn() => bms_activitypub_owner_interact('Like', 'https://93.184.216.34/notes/disabled'),
-        static fn() => bms_activitypub_create_owner_reply_draft('https://93.184.216.34/notes/disabled', 'Disabled reply.'),
+        static fn() => bms_api_smoke_reply_draft('https://93.184.216.34/notes/disabled', 'disabled-reply', 'Disabled reply', 'Disabled reply.'),
     ] as $operation) {
         try {
             $operation();

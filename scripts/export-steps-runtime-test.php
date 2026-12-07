@@ -218,8 +218,8 @@ function export_steps_reference(string $site): array
             }
         }
         $entries['markdown/manifest.json'] = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $media = bms_portability_media_manifest();
-        $media['generated_at'] = 'T';
+        // Media library details: the records bms_portability_media_manifest_items() reads.
+        $media = ['format' => 'bonumark-media-library', 'version' => 1, 'generated_at' => 'T', 'items' => iterator_to_array(bms_portability_media_manifest_items(), false)];
         $entries['markdown/media.json'] = json_encode($media, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         // The static site, from every published record loaded and sorted.
         bms_set_static_site_export_rendering(true);

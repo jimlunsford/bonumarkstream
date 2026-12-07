@@ -871,26 +871,6 @@ function bms_clear_upgrade_recovery_state(): void
 }
 
 /**
- * Whether a package is the exact one an interrupted upgrade recorded: the
- * same target version and the same ZIP SHA-256. A record without a package
- * digest, from an earlier version or the manual migration workflow, matches
- * no package.
- */
-function bms_upgrade_recovery_matches_package(string $version, string $packageSha256 = ''): bool
-{
-    $state = bms_upgrade_recovery_state();
-    $recorded = (string)($state['package_sha256'] ?? '');
-    $packageSha256 = bms_upgrade_recovery_clean_sha256($packageSha256);
-    return (string)($state['status'] ?? '') === 'recovery_required'
-        && $version !== ''
-        && hash_equals((string)($state['to_version'] ?? ''), $version)
-        && $recorded !== ''
-        && $packageSha256 !== ''
-        && hash_equals($recorded, $packageSha256);
-}
-
-
-/**
  * The settings a new site starts with: bms_default_settings(), with the
  * values the owner entered in the installer ($site and $admin), and the
  * settings config.php has no default for. install.php stores exactly these,

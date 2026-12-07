@@ -124,11 +124,6 @@ function bms_find_published_post_for_comment(string $slug): ?array
     }
 }
 
-function bms_comment_count_for_slug(string $slug): int
-{
-    return bms_public_interaction_counts_for_slug($slug)['comments'];
-}
-
 function bms_comment_label(int $count): string
 {
     return $count === 1 ? '1 Comment' : $count . ' Comments';

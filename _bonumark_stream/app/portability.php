@@ -307,17 +307,6 @@ function bms_portability_media_category(string $publicPath): string
     return isset(bms_allowed_media_extensions()[$extension]) ? 'library' : 'other';
 }
 
-/** The media library records an export lists, with their derivatives. */
-function bms_portability_media_manifest(): array
-{
-    return [
-        'format' => 'bonumark-media-library',
-        'version' => 1,
-        'generated_at' => gmdate('c'),
-        'items' => iterator_to_array(bms_portability_media_manifest_items(), false),
-    ];
-}
-
 /**
  * Each media library record an export lists, with its derivatives, read
  * from the database 500 at a time, so a library of any size takes little

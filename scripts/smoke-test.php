@@ -2111,8 +2111,7 @@ foreach ([
 }
 
 if (!str_contains($databaseSource, 'function bms_upgrade_recovery_marker_path')
-    || !str_contains($databaseSource, 'function bms_write_upgrade_recovery_state')
-    || !str_contains($databaseSource, 'function bms_upgrade_recovery_matches_package')) {
+    || !str_contains($databaseSource, 'function bms_write_upgrade_recovery_state')) {
     bm_smoke_fail($failures, 'Forward-only upgrade recovery state helpers are missing.');
 }
 
@@ -2251,7 +2250,7 @@ foreach (['activitypub_follow_log', 'activitypub_remote_objects', 'activitypub_o
         bm_smoke_fail($failures, 'ActivityPub Stage 6 migration is missing table: ' . $activityPubTable);
     }
 }
-foreach (['bms_activitypub_follow_remote_actor', 'bms_activitypub_unfollow_remote_actor', 'bms_activitypub_fetch_remote_object', 'bms_activitypub_create_owner_reply_draft', 'bms_activitypub_owner_interact', 'bms_activitypub_owner_undo_interaction', 'bms_activitypub_run_owner_deliveries'] as $ownerFunction) {
+foreach (['bms_activitypub_follow_remote_actor', 'bms_activitypub_unfollow_remote_actor', 'bms_activitypub_fetch_remote_object', 'bms_activitypub_owner_interact', 'bms_activitypub_owner_undo_interaction', 'bms_activitypub_run_owner_deliveries'] as $ownerFunction) {
     if (!str_contains($activityPubOwner, 'function ' . $ownerFunction)) {
         bm_smoke_fail($failures, 'ActivityPub Stage 6 owner participation is missing: ' . $ownerFunction);
     }

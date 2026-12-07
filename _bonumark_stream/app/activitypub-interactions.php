@@ -564,13 +564,3 @@ function bms_activitypub_current_local_generation_for_post(int $postId): ?array
     $row = $stmt->fetch();
     return is_array($row) ? $row : null;
 }
-
-function bms_activitypub_federated_interaction_count(int $postId, int $generation, string $type): int
-{
-    if (!in_array($type, ['Like', 'Announce'], true)) {
-        return 0;
-    }
-    $stmt = bms_db()->prepare("SELECT COUNT(*) FROM " . bms_table('activitypub_remote_interactions') . " WHERE target_post_id = :post_id AND target_publication_generation = :generation AND interaction_type = :interaction_type AND state = 'active'");
-    $stmt->execute(['post_id' => $postId, 'generation' => $generation, 'interaction_type' => $type]);
-    return (int)$stmt->fetchColumn();
-}

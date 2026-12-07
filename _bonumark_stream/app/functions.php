@@ -1,10 +1,5 @@
 <?php
 
-function bms_set_public_preview_mode(bool $enabled): void
-{
-    $GLOBALS['bms_public_preview_mode'] = $enabled;
-}
-
 function bms_public_preview_mode(): bool
 {
     return !empty($GLOBALS['bms_public_preview_mode']);
@@ -1212,19 +1207,6 @@ function bms_page_url(string $slug): string
 function bms_page_url_for_page(array $page): string
 {
     return bms_page_url((string)($page['slug'] ?? ''));
-}
-
-
-
-
-function bms_static_site_export_root(string $name = ''): string
-{
-    $root = bms_root_path('tmp/static-site-exports');
-    if ($name !== '') {
-        $name = preg_replace('/[^A-Za-z0-9_.-]+/', '-', $name) ?? 'export';
-        $root .= '/' . trim($name, '-');
-    }
-    return $root;
 }
 
 /**

@@ -148,7 +148,7 @@ $outboxPage = bms_activitypub_outbox_document([$post], 41, 1, 20, $baseUrl);
 bms_activitypub_read_only_assert(($outboxPage['type'] ?? '') === 'OrderedCollectionPage' && count($outboxPage['orderedItems'] ?? []) === 1, 'An outbox page must embed ordered Create activities.');
 bms_activitypub_read_only_assert(($outboxPage['next'] ?? '') === 'https://stream.example/activitypub/outbox?page=2', 'An outbox page must link the next page when available.');
 
-$followers = bms_activitypub_empty_collection_document(bms_activitypub_followers_url($baseUrl));
+$followers = bms_activitypub_relationship_collection_document(bms_activitypub_followers_url($baseUrl), []);
 bms_activitypub_read_only_assert(($followers['type'] ?? '') === 'OrderedCollection' && ($followers['orderedItems'] ?? null) === [], 'Stage 2 follower and following collections must be explicitly empty.');
 
 $routeNames = bms_activitypub_route_names();

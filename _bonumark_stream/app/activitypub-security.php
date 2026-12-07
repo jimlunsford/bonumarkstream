@@ -514,23 +514,6 @@ function bms_activitypub_parse_rfc9421_signature(string $header, string $expecte
     return $signature;
 }
 
-function bms_activitypub_signature_metadata(array $request): array
-{
-    $headers = bms_activitypub_normalize_request_headers(is_array($request['headers'] ?? null) ? $request['headers'] : []);
-    if (trim((string)($headers['signature-input'] ?? '')) !== '') {
-        return bms_activitypub_parse_rfc9421_signature_input((string)$headers['signature-input']);
-    }
-    $signatureHeader = (string)($headers['signature'] ?? '');
-    if ($signatureHeader === '') {
-        $authorization = (string)($headers['authorization'] ?? '');
-        if (stripos($authorization, 'Signature ') === 0) {
-            $signatureHeader = $authorization;
-        }
-    }
-    $params = bms_activitypub_parse_signature_header($signatureHeader);
-    return ['format' => 'legacy', 'key_id' => trim((string)$params['keyid']), 'params' => $params];
-}
-
 function bms_activitypub_verify_body_digest(string $body, array $headers): string
 {
     $headers = bms_activitypub_normalize_request_headers($headers);
@@ -833,11 +816,6 @@ function bms_activitypub_verify_prepared_http_signature(array $prepared, string 
         'fingerprint' => (string)$prepared['fingerprint'],
         'signed_headers' => $prepared['signed_headers'],
     ];
-}
-
-function bms_activitypub_verify_http_signature(array $request, string $publicKeyPem, int $now = 0): array
-{
-    return bms_activitypub_verify_prepared_http_signature(bms_activitypub_prepare_http_signature($request, $now), $publicKeyPem, $request['resolver'] ?? null);
 }
 
 function bms_activitypub_sign_outbound_request(string $method, string $url, string $body, array $key, string $format = 'legacy'): array

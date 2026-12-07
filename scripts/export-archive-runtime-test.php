@@ -96,8 +96,6 @@ $mediaInsert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_f
 $mediaInsert->execute([strlen($media), $ownerId]);
 bms_export_check((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}media`")->fetchColumn() === 1, 'Synthetic attachment has a database Media record');
 bms_write_file(bms_content_path('versions/public-post/synthetic.md'), "Synthetic stored version.\n");
-// A pre-existing unrelated output must survive this export's cleanup.
-bms_write_file(bms_static_site_export_root('retained') . '/sentinel.txt', 'retained fixture');
 
 $exportPath = $root . '/admin/export.php';
 $originalExport = (string)file_get_contents($exportPath);
@@ -110,8 +108,6 @@ $post = static function (string $kind) use ($site, &$owner, $token): array {
 };
 $clean = static function (string $label) use ($root): void {
     bms_export_check((glob($root . '/_bonumark_stream/tmp/exports/*') ?: []) === [], $label . ': temporary ZIP output removed');
-    $dirs = array_map('basename', glob($root . '/_bonumark_stream/tmp/static-site-exports/*') ?: []);
-    bms_export_check($dirs === ['retained'], $label . ': generated directory removed, unrelated output retained');
 };
 $inspect = static function (array $response, string $kind, string $label) use ($root, $token, &$owner, $media, $clean): array {
     $headers = implode("\n", $response['headers']);

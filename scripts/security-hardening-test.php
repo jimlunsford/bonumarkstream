@@ -356,7 +356,7 @@ function bms_sec_child(string $tree, string $check): void
             $report['match'] = $status('9.9.9', $digest);
             $report['different'] = $status('9.9.9', $other);
             $report['other_version'] = $status('9.9.10', $digest);
-            $report['matches_helper'] = [bms_upgrade_recovery_matches_package('9.9.9', $digest), bms_upgrade_recovery_matches_package('9.9.9', $other), bms_upgrade_recovery_matches_package('9.9.9')];
+            $report['package_match'] = [$status('9.9.9', $digest), $status('9.9.9', $other), $status('9.9.9', ''), $status('9.9.10', $digest)];
             try {
                 bms_upgrade_assert_recovery_allows_package('9.9.9', $other);
                 $report['different_refused'] = false;
@@ -1077,7 +1077,7 @@ bms_sec_section('#50', static function () use ($tree): void {
     bms_sec_check('#50', 'The exact recorded package matches', ($report['match'] ?? '') === 'match' && !empty($report['match_allowed']));
     bms_sec_check('#50', 'Another package with the same version needs acknowledgement', ($report['different'] ?? '') === 'different' && !empty($report['different_refused']) && !empty($report['different_acknowledged']));
     bms_sec_check('#50', 'Another version is still refused', ($report['other_version'] ?? '') === 'refused');
-    bms_sec_check('#50', 'The match helper needs the same version and digest', ($report['matches_helper'] ?? []) === [true, false, false]);
+    bms_sec_check('#50', 'Only the same version and digest match', ($report['package_match'] ?? []) === ['match', 'different', 'different', 'refused']);
     bms_sec_check('#50', 'A record without a digest needs acknowledgement', ($report['legacy'] ?? '') === 'different');
     bms_sec_check('#50', 'A migration still in progress is refused', ($report['in_progress'] ?? '') === 'refused');
     bms_sec_check('#50', 'The recovery marker writer keeps the digest', !empty($report['written']));

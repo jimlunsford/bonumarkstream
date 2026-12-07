@@ -866,7 +866,7 @@ function bms_import_commit_context(string $targetStatus, bool $preserveDates, st
     ];
 }
 
-/** An empty import summary, as bms_import_commit_items() and each import step return it. */
+/** An empty import summary, as each import step returns it. */
 function bms_import_empty_summary(): array
 {
     return ['imported' => 0, 'skipped' => 0, 'failed' => 0, 'published' => 0, 'drafted' => 0, 'media_imported' => 0, 'media_removed' => 0, 'media_failed' => 0, 'pinned' => 0, 'scheduled_as_draft' => [], 'protected_as_draft' => [], 'not_public_as_draft' => [], 'times_approximate' => 0, 'details' => [], 'failures' => []];
@@ -1273,65 +1273,6 @@ function bms_import_forget_item_media(array &$context, array $before): void
             }
         }
     }
-}
-
-/**
- * Write prepared items as one batch, each in its own transaction: an item
- * that fails is rolled back, named with the reason in 'failures', and the
- * rest continue.
- *
- * @param list<array<string,mixed>> $items
- * @param array<string,mixed> $restore the result of bms_import_prepare_restore()
- * @return array{imported:int,skipped:int,failed:int,published:int,drafted:int,media_imported:int,media_removed:int,media_failed:int,pinned:int,scheduled_as_draft:list<string>,protected_as_draft:list<string>,not_public_as_draft:list<string>,times_approximate:int,details:list<string>,failures:list<array{position:int,label:string,reason:string}>}
- */
-function bms_import_commit_items(array $items, string $targetStatus, bool $preserveDates, string $duplicatePolicy, string $mediaPolicy = 'remote', array $restore = [], bool $federate = false): array
-{
-    $instants = [];
-    foreach ($items as $rawItem) {
-        $meta = is_array($rawItem) ? BMS_ImportItem::cleanMeta($rawItem['meta'] ?? []) : [];
-        if (($meta['published_at'] ?? '') !== '') {
-            $instants[] = (string)$meta['published_at'];
-        }
-    }
-    $context = bms_import_commit_context($targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate, $instants);
-    $summary = bms_import_empty_summary();
-    $pdo = bms_db();
-    foreach (array_values($items) as $index => $rawItem) {
-        $item = BMS_ImportItem::fromArray(is_array($rawItem) ? $rawItem : []);
-        $label = bms_import_item_label($item->title, $item->slug, $index + 1);
-        $problems = bms_import_item_problems($item);
-        if ($problems !== []) {
-            $summary['failed']++;
-            $summary['failures'][] = ['position' => $index + 1, 'label' => $label, 'reason' => implode(' ', $problems)];
-            continue;
-        }
-        $itemSummary = bms_import_empty_summary();
-        $cacheBefore = array_keys($context['media_cache']);
-        // Inside a caller's transaction, a savepoint undoes just this item,
-        // and the media it copies are written in place: the caller decides
-        // when they are saved. Otherwise they are held until the item is.
-        $owns = !$pdo->inTransaction();
-        $write = static function () use ($pdo, $owns, $item, &$context, &$itemSummary): void {
-            $owns ? $pdo->beginTransaction() : $pdo->exec('SAVEPOINT bms_import_item');
-            bms_import_commit_item($item, $context, $itemSummary);
-            $owns ? $pdo->commit() : $pdo->exec('RELEASE SAVEPOINT bms_import_item');
-        };
-        try {
-            $owns ? bms_media_hold($write) : $write();
-            $summary = bms_import_merge_summary($summary, $itemSummary);
-        } catch (Throwable $e) {
-            if ($owns && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            } elseif (!$owns && $pdo->inTransaction()) {
-                $pdo->exec('ROLLBACK TO SAVEPOINT bms_import_item');
-            }
-            bms_import_forget_item_media($context, $cacheBefore);
-            bms_log_admin_exception('import-item', $e);
-            $summary['failed']++;
-            $summary['failures'][] = ['position' => $index + 1, 'label' => $label, 'reason' => bms_import_failure_reason($e)];
-        }
-    }
-    return $summary;
 }
 
 /**
