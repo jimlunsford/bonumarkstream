@@ -22,6 +22,10 @@
  *   accepted inbox; its drafts federate when published.
  * - With ActivityPub off, the opt-in is not offered and a forged one is
  *   refused, so turning ActivityPub on later does not federate those posts.
+ * - An import in batches keeps the owner's choices for the next batch. An
+ *   opt-in in a request made while ActivityPub is off is not kept: once
+ *   ActivityPub is on, the next batch offers the opt-in unchecked, and
+ *   continuing as shown sends nothing.
  * - A native post created after the imports federates exactly as before, and
  *   editing it records Update.
  *
@@ -356,6 +360,36 @@ try {
         impfed_nothing_recorded($mark, 'Turning ActivityPub on later and editing that post records nothing');
     });
 
+    // Admin Import keeps the owner's choices for the next batch. An opt-in in
+    // a request made while ActivityPub is off is not one of them: turning
+    // ActivityPub on before the next batch offers the opt-in unchecked.
+    bts_section('A batch started while ActivityPub is off', static function () use ($site, &$owner): void {
+        impfed_set_setting('activitypub_enabled', '0');
+        $json = json_encode(['posts' => [
+            ['title' => 'Batched one', 'slug' => 'batched-one', 'body' => 'First of three, imported while ActivityPub was off.', 'status' => 'published', 'date' => '2024-03-01'],
+            ['title' => 'Batched two', 'slug' => 'batched-two', 'body' => 'Second of three, imported after ActivityPub was turned on.', 'status' => 'published', 'date' => '2024-03-02'],
+            ['title' => 'Batched three', 'slug' => 'batched-three', 'body' => 'Third of three.', 'status' => 'published', 'date' => '2024-03-03'],
+        ]], JSON_UNESCAPED_SLASHES);
+        $mark = impfed_mark();
+        $preview = impfed_preview($owner, 'batched.json', 'application/json', (string)$json);
+        bts_check(impfed_federate_checkbox($preview['body']) === null, 'With ActivityPub off, a JSON import does not offer the opt-in');
+        $first = impfed_confirm($owner, $preview, ['target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'remote', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '1', 'federate' => '1']);
+        bts_check($first['status'] === 302 && (impfed_post('batched-one')['status'] ?? '') === 'published' && impfed_post('batched-two') === [], 'A first batch of one item, requested with the opt-in, imports item 1 and stops');
+
+        impfed_set_setting('activitypub_enabled', '1');
+        $page = bts_request($site, '/admin/import.php', $owner);
+        $checkbox = impfed_federate_checkbox($page['body']);
+        bts_check(str_contains($page['body'], 'Import Next Batch') && $checkbox !== null && !str_contains($checkbox, 'checked'), 'With ActivityPub on again, the next batch offers the opt-in unchecked');
+        $fields = bts_form_fields($page['body'], 'name="preview_token"');
+        bts_check(!isset($fields['federate']) && ($fields['range_start'] ?? '') === '2' && ($fields['batch_size'] ?? '') === '1', 'Continuing as shown goes on from item 2 in a batch of one, without the opt-in');
+        $next = bts_request($site, '/admin/import.php', $owner, $fields, ['timeout' => 120]);
+        $after = bts_request($site, '/admin/import.php', $owner);
+        bts_check($next['status'] === 302 && (impfed_post('batched-two')['status'] ?? '') === 'published' && impfed_post('batched-three') === [], 'The next batch imports item 2');
+        bts_check(str_contains($after['body'], 'Nothing from this step was sent to your fediverse followers.'), 'The owner is told nothing from that batch was sent to followers');
+        impfed_nothing_recorded($mark, 'Neither batch records publication activity or queues a delivery');
+        bts_check(impfed_withheld('batched-one') && impfed_withheld('batched-two'), 'Both imported posts are stored withheld from federation');
+    });
+
     bts_section('Native posts after the imports', static function () use ($site, &$owner, $accepted): void {
         $composer = bts_request($site, '/admin/stream-composer.php', $owner);
         $mark = impfed_mark();
@@ -404,7 +438,7 @@ try {
     $events = impfed_events();
     $imported = array_filter($events, static function (array $event): bool {
         $post = $GLOBALS['pdo']->query('SELECT slug FROM `' . $GLOBALS['prefix'] . 'posts` WHERE id = ' . (int)$event['post_id'])->fetchColumn();
-        return is_string($post) && preg_match('/^(export-published-|markdown-import|folder-import|quiet-import)/', $post) === 1;
+        return is_string($post) && preg_match('/^(export-published-|markdown-import|folder-import|quiet-import|batched-)/', $post) === 1;
     });
     bts_check($imported === [], 'No publication activity exists for any Stream Post an import published without the opt-in (' . count($imported) . ' found)');
     // "Nothing recorded" must come from the decision, not from a handler that
