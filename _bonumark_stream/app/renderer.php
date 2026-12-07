@@ -622,12 +622,6 @@ function bms_render_stream_link_preview(array $page): string
     return bms_render_public_theme_template('link-preview', $view);
 }
 
-function bms_stream_media_alt(array $page): string
-{
-    // Retained for compatibility. A post title or excerpt cannot describe its image.
-    return '';
-}
-
 function bms_stream_edit_url(array $page): string
 {
     $filename = basename((string)($page['filename'] ?? ''));

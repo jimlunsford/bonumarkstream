@@ -937,32 +937,6 @@ function bms_activitypub_save_owner_reply_post(array $page, string $section, str
     }
 }
 
-function bms_activitypub_create_owner_reply_draft(string $targetUri, string $body, string $title = ''): array
-{
-    $object = bms_activitypub_owner_reply_remote_object($targetUri);
-    $body = trim(str_replace(["\r\n", "\r"], "\n", $body));
-    if ($body === '' || strlen($body) > 2 * 1024 * 1024) {
-        throw new InvalidArgumentException('The reply body is empty or too large.');
-    }
-    $title = bms_activitypub_remote_plain_text($title, 255);
-    if ($title === '') {
-        $title = 'Reply to ' . (trim((string)$object['content_text']) !== '' ? bms_text_substr((string)$object['content_text'], 0, 80) : 'remote note');
-    }
-    $baseSlug = bms_slugify($title) ?: 'remote-reply';
-    $slug = $baseSlug;
-    for ($suffix = 2; bms_find_post_by_slug_status($slug, 'draft', 'stream') || bms_find_post_by_slug_status($slug, 'published', 'stream') || bms_find_post_by_slug_status($slug, 'scheduled', 'stream'); $suffix++) {
-        $slug = bms_text_substr($baseSlug, 0, 175) . '-' . $suffix;
-    }
-    $raw = bms_build_markdown_document([
-        'title' => $title, 'slug' => $slug, 'status' => 'draft', 'content_type' => 'stream',
-        'date' => gmdate('Y-m-d'), 'description' => '', 'category' => 'Stream', 'tags' => [],
-        'stream_created_at' => gmdate('Y-m-d H:i:s'),
-    ], $body);
-    $page = bms_parse_markdown_string($raw);
-    $postId = bms_activitypub_save_owner_reply_post($page, 'drafts', $slug . '.md', bms_current_user_id(), (string)$object['object_uri']);
-    return ['post_id' => $postId, 'slug' => $slug, 'filename' => $slug . '.md', 'in_reply_to_uri' => (string)$object['object_uri']];
-}
-
 function bms_activitypub_reply_target_for_post(int $postId): ?array
 {
     if ($postId < 1 || !bms_is_installed()) {

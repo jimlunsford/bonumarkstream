@@ -150,12 +150,7 @@ function tp_seed_failures(string $site, string $address): void
 function tp_sign_in(string $site, ?string $forwarded): bool
 {
     $options = $forwarded === null ? [] : ['headers' => ['X-Forwarded-For: ' . $forwarded]];
-    $jar = [];
-    $page = bts_request($site, '/admin/login.php', $jar, null, $options);
-    $fields = bts_form_fields($page['body'], 'name="password"');
-    $fields['username'] = 'owner';
-    $fields['password'] = BTS_OWNER_PASSWORD;
-    $response = bts_request($site, '/admin/login.php', $jar, $fields, $options);
+    $response = bts_sign_in($site, 'owner', BTS_OWNER_PASSWORD, ['request' => $options])['response'];
     return $response['status'] === 302 && !str_contains($response['location'], 'login.php');
 }
 

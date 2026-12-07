@@ -29,27 +29,11 @@ bts_require_database();
 $source = (string)getenv('BMS_ACCOUNT_STATUS_TEST_SOURCE') ?: dirname(__DIR__);
 const STATUS_READER_PASSWORD = 'Reader-Status-Pass-51!';
 
-/** Sign the Commenter in at /account.php and return the cookies. */
-function status_reader_login(string $site, bool $remember): array
-{
-    $jar = [];
-    $page = bts_request($site, '/account.php', $jar);
-    $form = ['csrf_token' => bts_token($page['body']), 'action' => 'login', 'username' => 'reader', 'password' => STATUS_READER_PASSWORD];
-    if ($remember) {
-        $form['remember_me'] = '1';
-    }
-    $response = bts_request($site, '/account.php', $jar, $form);
-    if ($response['status'] !== 302) {
-        throw new RuntimeException('The Commenter could not sign in (HTTP ' . $response['status'] . ').');
-    }
-    return $jar;
-}
-
 /** Two devices: a plain session, and a remembered device that returns without its session. */
 function status_reader_devices(string $site): array
 {
-    $session = status_reader_login($site, false);
-    $remembered = status_reader_login($site, true);
+    $session = bts_login($site, 'reader', STATUS_READER_PASSWORD, ['path' => '/account.php']);
+    $remembered = bts_login($site, 'reader', STATUS_READER_PASSWORD, ['path' => '/account.php', 'remember' => true]);
     return ['session' => $session, 'remembered' => ['bms_remember' => (string)($remembered['bms_remember'] ?? '')]];
 }
 
@@ -135,7 +119,7 @@ bts_section('Account status changes end sessions and remembered devices', static
         bts_check((string)$active['status'] === 'active' && (int)$active['session_version'] > (int)$away['session_version'], $label . ': reactivation starts another credential generation');
         bts_check(!status_signed_in($site, $devices['session']), $label . ': the earlier session is not signed in after reactivation');
         bts_check(!status_remembered_signs_in($site, $devices['remembered']), $label . ': the remembered device is not signed in after reactivation');
-        $again = status_reader_login($site, false);
+        $again = bts_login($site, 'reader', STATUS_READER_PASSWORD, ['path' => '/account.php']);
         bts_check(status_signed_in($site, $again), $label . ': the Commenter signs in again with the password');
     }
 

@@ -18,7 +18,8 @@
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_upgrade35_ci_* tables are created
- * and removed.
+ * and removed. The checks and the cleanup of the tables and the temporary
+ * folder come from scripts/fixtures/disposable-site.php.
  */
 declare(strict_types=1);
 
@@ -26,35 +27,17 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
-    exit(1);
-}
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, $required . " is required.\n");
-        exit(1);
-    }
-}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $source = (string)getenv('BMS_PWA_COLORS_TEST_SOURCE') ?: dirname(__DIR__);
-$temporary = sys_get_temp_dir() . '/bms-upgrade35-' . bin2hex(random_bytes(6));
+$temporary = bts_temp_dir('upgrade35');
 $prefix = 'bms_upgrade35_ci_' . bin2hex(random_bytes(4)) . '_';
+bts_track('tables', $prefix);
 $pdo = null;
-$checks = 0;
-$failures = [];
 const BMS_UP35_MIGRATION = '0035_pwa_default_colors';
 const BMS_UP35_KEYS = ['pwa_theme_color', 'pwa_background_color'];
-
-function bms_up35_expect(bool $condition, string $label): void
-{
-    global $checks, $failures;
-    $checks++;
-    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
-    if (!$condition) {
-        $failures[] = $label;
-    }
-}
 
 /**
  * Every table but the upgrade's own records (the migrations ledger and the
@@ -121,33 +104,8 @@ function bms_up35_helper(string $root): array
     return ['code' => $code, 'output' => implode("\n", $output)];
 }
 
-function bms_up35_remove_tree(string $path): void
-{
-    if (!is_dir($path)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
-    }
-    @rmdir($path);
-}
-
 try {
-    mkdir($temporary, 0700);
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source): bool {
-        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1));
-        return !$file->isLink()
-            && !in_array($relative, [
-                '.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock',
-                '_bonumark_stream/data', '_bonumark_stream/tmp', '_bonumark_stream/backups', '_bonumark_stream/import-staging',
-                'media', 'index.html', 'stream', 'feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'node_modules',
-            ], true)
-            && preg_match('/\.(?:log|sql|sqlite|zip|tar|tar\.gz|tgz)$/i', $relative) !== 1;
-    }), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($iterator as $file) {
-        $target = $temporary . substr($file->getPathname(), strlen($source));
-        $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
-    }
+    bts_copy_tree($source, $temporary);
     // The package under test ends at 0035.
     foreach (array_merge(glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [], glob($temporary . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
         if (strcmp(substr(basename($later), 0, 4), substr(BMS_UP35_MIGRATION, 0, 4)) > 0) {
@@ -196,7 +154,7 @@ try {
     foreach (bms_migration_step_files() as $name => $file) {
         bms_run_migration_step($pdo, $prefix, $name, $file);
     }
-    bms_up35_expect($found && bms_pending_migration_names($pdo) === [BMS_UP35_MIGRATION], 'The fixture starts complete through 0034 with only 0035 pending');
+    bts_check($found && bms_pending_migration_names($pdo) === [BMS_UP35_MIGRATION], 'The fixture starts complete through 0034 with only 0035 pending');
 
     // The site's content: settings, the owner, and a few posts.
     $setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
@@ -232,32 +190,21 @@ try {
         $run = bms_up35_helper($temporary);
         $colors = bms_up35_colors();
         $expected = ['pwa_theme_color' => $expectedTheme, 'pwa_background_color' => $expectedBackground];
-        bms_up35_expect($run['code'] === 0 && str_contains($run['output'], BMS_UP35_MIGRATION) && bms_pending_migration_names($pdo) === [] && $colors === $expected,
+        bts_check($run['code'] === 0 && str_contains($run['output'], BMS_UP35_MIGRATION) && bms_pending_migration_names($pdo) === [] && $colors === $expected,
             $label . ' (' . json_encode($theme) . ', ' . json_encode($background) . ') become ' . json_encode($expectedTheme) . ', ' . json_encode($expectedBackground)
             . ($colors === $expected ? '' : ' — found ' . json_encode($colors)) . ($run['code'] === 0 ? '' : ' — helper: ' . $run['output']));
     }
 
     $after = bms_up35_snapshot();
     $changed = array_keys(array_filter($before ?? [], static fn(array $table, string $name): bool => ($after[$name] ?? null) !== $table, ARRAY_FILTER_USE_BOTH));
-    bms_up35_expect($before !== null && $after === $before, 'Every other setting, table, and row is unchanged (' . count($after) . ' tables, ' . array_sum(array_column($after, 'rows')) . ' rows)' . ($changed === [] ? '' : ' — changed: ' . implode(', ', $changed)));
+    bts_check($before !== null && $after === $before, 'Every other setting, table, and row is unchanged (' . count($after) . ' tables, ' . array_sum(array_column($after, 'rows')) . ' rows)' . ($changed === [] ? '' : ' — changed: ' . implode(', ', $changed)));
 
     bms_up35_store('#111827', '#0f172a');
     bms_up35_helper($temporary);
     $again = bms_up35_helper($temporary);
-    bms_up35_expect($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0') && bms_up35_colors() === ['pwa_theme_color' => '#000000', 'pwa_background_color' => '#000000'], 'Running the helper again finds nothing to do');
+    bts_check($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0') && bms_up35_colors() === ['pwa_theme_color' => '#000000', 'pwa_background_color' => '#000000'], 'Running the helper again finds nothing to do');
 } catch (Throwable $e) {
-    bms_up35_expect(false, 'The 0035 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine() . ')');
-} finally {
-    if ($pdo instanceof PDO) {
-        $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $prefix) . '%'));
-        foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
-            if (is_string($table) && str_starts_with($table, $prefix)) {
-                $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-            }
-        }
-    }
-    bms_up35_remove_tree($temporary);
+    bts_check(false, 'The 0035 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 }
 
-fwrite(STDOUT, "\nMigration 0035 upgrade test: " . ($checks - count($failures)) . ' passed, ' . count($failures) . " failed.\n");
-exit($failures === [] ? 0 : 1);
+bts_finish('Migration 0035 upgrade test');

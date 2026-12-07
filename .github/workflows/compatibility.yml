@@ -105,7 +105,7 @@ jobs:
           run_test scripts/activitypub-interactions-test.php
           run_test scripts/activitypub-owner-test.php
           run_test scripts/activitypub-following-test.php
-          run_test scripts/admin-comments-runtime-test.php
+          run_test scripts/admin-comments-helpers-test.php
           run_test scripts/stream-order-test.php
           run_test scripts/palette-consistency-test.php
           run_test scripts/admin-css-test.php
@@ -410,13 +410,13 @@ jobs:
           php scripts/activitypub-cache-cleanup-test.php --retention-negative-control
           php scripts/activitypub-cache-cleanup-test.php
 
-      - name: Run Admin comments runtime test
+      - name: Run Admin comments helper test
         if: always()
         shell: bash
         run: |
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-comments-runtime-test.php
+          php scripts/admin-comments-helpers-test.php
 
       - name: Run security hardening HTTP regression test
         if: always()
@@ -649,8 +649,8 @@ jobs:
           BMS_DB_HOST: 127.0.0.1
           BMS_DB_NAME: bonumark_ci
           BMS_DB_USER: bonumark
-          BMS_DB_PASSWORD: bonumark_ci_password
-          BMS_DB_TEST_ALLOW_DESTRUCTIVE: '1'
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -776,7 +776,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run Admin navigation HTTP regression test
+      - name: Run Admin navigation HTTP and browser regression test
         if: always()
         env:
           BMS_DB_HOST: 127.0.0.1
@@ -784,10 +784,12 @@ jobs:
           BMS_DB_USER: bonumark
           BMS_DB_PASS: bonumark_ci_password
           BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
         shell: bash
         run: |
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
+          node --check scripts/admin-navigation-browser-test.cjs
           php scripts/admin-navigation-runtime-test.php
 
       - name: Run Content management HTTP regression test
@@ -1168,6 +1170,9 @@ jobs:
           BMS_DB_USER: bonumark
           BMS_DB_PASS: bonumark_ci_password
           BMS_DB_DANGER_RESET: '1'
+          # GitHub's Ubuntu runners have Apache, Nginx and PHP-FPM: a server
+          # that is missing fails the test instead of being skipped.
+          BMS_WEB_SERVER_TEST_REQUIRE: builtin,apache,nginx
         shell: bash
         run: |
           set -euo pipefail
@@ -1883,7 +1888,7 @@ jobs:
           php scripts/activitypub-interactions-test.php
           php scripts/activitypub-owner-test.php
           php scripts/activitypub-following-test.php
-          php scripts/admin-comments-runtime-test.php
+          php scripts/admin-comments-helpers-test.php
           php scripts/stream-order-test.php
           php scripts/palette-consistency-test.php
 
@@ -1894,9 +1899,8 @@ jobs:
           BMS_DB_NAME: bonumark_ci
           BMS_DB_USER: bonumark
           BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_PASSWORD: bonumark_ci_password
           BMS_DB_DANGER_RESET: '1'
-          BMS_DB_TEST_ALLOW_DESTRUCTIVE: '1'
+          BMS_WEB_SERVER_TEST_REQUIRE: builtin,apache,nginx
         shell: bash
         run: |
           set -euo pipefail

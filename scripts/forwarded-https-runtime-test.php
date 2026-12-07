@@ -91,23 +91,10 @@ bts_section('X-Forwarded-Proto counts only from a listed proxy', static function
     bts_check($result['default'] === false, 'No proxies are listed by default, so a request with X-Forwarded-Proto is not HTTPS');
 });
 
-/** The attributes of the cookie $name a response sets, lowercased, or '' when it sets none. */
+/** The attributes of the cookie $name a response sets, lowercased and without its value, or '' when it sets none. */
 function fh_cookie(array $response, string $name): string
 {
-    foreach ($response['headers'] as $line) {
-        if (preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=[^;]+(.*)$/i', $line, $match) === 1) {
-            return strtolower($match[1]);
-        }
-    }
-    return '';
-}
-
-/** Sign in as the owner through Admin with $headers on every request; the sign-in response. */
-function fh_sign_in(string $site, array $headers): array
-{
-    $jar = [];
-    $form = bts_request($site, '/admin/login.php', $jar, null, ['headers' => $headers]);
-    return bts_request($site, '/admin/login.php', $jar, ['csrf_token' => bts_token($form['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD, 'remember_me' => '1'], ['headers' => $headers]);
+    return strtolower((string)strstr(bts_set_cookie($response, $name), ';'));
 }
 
 function fh_secure(string $attributes): bool
@@ -127,14 +114,14 @@ bts_section('Over HTTP, X-Forwarded-Proto marks cookies Secure only from a liste
         // A browser on the https:// page sends that page's origin. Signing
         // in works whether or not the proxy's word for HTTPS is taken.
         $origin = 'Origin: https://' . bts_site($site)['address'];
-        $signIn = fh_sign_in($site, array_merge($https, [$origin]));
+        $signIn = bts_sign_in($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true, 'request' => ['headers' => array_merge($https, [$origin])]])['response'];
         $session = fh_cookie($signIn, 'bms_session_root');
         $remember = fh_cookie($signIn, 'bms_remember');
         bts_check($signIn['status'] === 302 && $session !== '' && $remember !== '', "On {$label}, signing in from the https:// page works (HTTP {$signIn['status']})");
         $state = $honored ? 'Secure' : 'not Secure';
         bts_check(fh_secure($session) === $honored, "On {$label}, the session cookie is {$state}" . ' (' . trim($session, '; ') . ')');
         bts_check(fh_secure($remember) === $honored, "On {$label}, the remembered-device cookie is {$state}");
-        $plain = fh_sign_in($site, []);
+        $plain = bts_sign_in($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true])['response'];
         bts_check(!fh_secure(fh_cookie($plain, 'bms_session_root')), "On {$label}, signing in without X-Forwarded-Proto gives a cookie that is not Secure");
 
         // A Like posted from the page at https:// matches the site's origin

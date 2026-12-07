@@ -11,7 +11,6 @@ function bms_autosave_require_existing_file_access(string $section, string $file
         return;
     }
     $page = bms_find_database_content_by_markdown_path($section, $filename);
-    $path = bms_content_path($section . '/' . $filename);
     if (!$page) {
         return;
     }

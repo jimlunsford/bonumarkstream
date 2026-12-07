@@ -1,7 +1,7 @@
 // Drives the editors of a disposable install in Chrome with every autosave
 // request refused, and records the browser's storage at each step. Started
 // by scripts/editor-autosave-copies-runtime-test.php, which seeds the records
-// and checks the results.
+// and checks the results. Every wait has a time limit.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
@@ -29,6 +29,8 @@ result.preserved = preserved;
   result.version = browser.version();
   try {
     const context = await browser.newContext({viewport: {width: 1440, height: 900}});
+    context.setDefaultTimeout(15000);
+    context.setDefaultNavigationTimeout(15000);
     await context.route('**/*', (route) => {
       const request = route.request();
       if (new URL(request.url()).origin !== base) { return route.abort(); }

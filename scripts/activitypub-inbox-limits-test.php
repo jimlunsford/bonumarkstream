@@ -24,7 +24,8 @@
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_aplimits_ci_* tables are created
- * and removed.
+ * and removed. The checks and the cleanup of the tables and the temporary
+ * folder come from scripts/fixtures/disposable-site.php.
  */
 declare(strict_types=1);
 
@@ -32,46 +33,14 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
-    exit(1);
-}
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, $required . " is required.\n");
-        exit(1);
-    }
-}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $source = dirname(__DIR__);
-$temporary = sys_get_temp_dir() . '/bms-aplimits-' . bin2hex(random_bytes(6));
+$temporary = bts_temp_dir('aplimits');
 $prefix = 'bms_aplimits_ci_' . bin2hex(random_bytes(4)) . '_';
-$checks = 0;
-$failures = [];
-$installed = false;
-
-function lim_expect(bool $condition, string $label): void
-{
-    global $checks, $failures;
-    $checks++;
-    if ($condition) {
-        fwrite(STDOUT, 'PASS ' . $label . "\n");
-        return;
-    }
-    $failures[] = $label;
-    fwrite(STDOUT, 'FAIL ' . $label . "\n");
-}
-
-function lim_remove_tree(string $path): void
-{
-    if (!is_dir($path)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
-    }
-    @rmdir($path);
-}
+bts_track('tables', $prefix);
 
 /** @return array{private:string,public:string} */
 function lim_key_pair(): array
@@ -161,17 +130,10 @@ function lim_like(string $actorUri, string $suffix): array
 
 try {
     // A disposable install with ActivityPub enabled.
-    mkdir($temporary, 0700);
     $root = $temporary . '/site';
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source): bool {
-        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1));
-        return !$file->isLink() && !in_array($relative, ['.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock', '_bonumark_stream/setup-key.php', '_bonumark_stream/tmp', '_bonumark_stream/backups', 'media'], true);
-    }), RecursiveIteratorIterator::SELF_FIRST);
     mkdir($root, 0700);
-    foreach ($iterator as $file) {
-        $target = $root . substr($file->getPathname(), strlen($source));
-        $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
-    }
+    bts_copy_tree($source, $root);
+    mkdir($root . '/_bonumark_stream/data', 0700, true);
     $config = [
         'site_name' => 'Inbox Limits Fixture', 'base_url' => 'https://example.test', 'base_path' => '', 'public_path' => '',
         'security_salt' => bin2hex(random_bytes(24)), 'timezone' => 'UTC',
@@ -184,7 +146,6 @@ try {
     require_once $root . '/_bonumark_stream/app/activitypub-inbox.php';
     $pdo = bms_db();
     bms_install_schema($pdo, $prefix);
-    $installed = true;
     bms_db_insert_initial_data(
         ['site_name' => 'Inbox Limits Fixture', 'site_tagline' => '', 'timezone' => 'UTC', 'base_url' => 'https://example.test', 'base_path' => '', 'public_path' => ''],
         ['username' => 'owner', 'display_name' => 'Owner', 'email' => 'owner@example.test', 'password' => bin2hex(random_bytes(12))]
@@ -230,7 +191,7 @@ try {
     // Cache two known actors through ordinary authenticated requests.
     $first = $receive(lim_legacy_request(lim_like($known, 'cache-1'), $known . '#main-key', $keys['private'], $now, '203.0.113.1'));
     $second = $receive(lim_legacy_request(lim_like($steady, 'cache-1'), $steady . '#main-key', $keys['private'], $now, '203.0.113.1'));
-    lim_expect($first['status'] === 202 && $second['status'] === 202 && count($fetches) === 2 && is_array(bms_activitypub_cached_remote_actor($known)), 'A new actor is fetched once and cached after its request authenticates');
+    bts_check($first['status'] === 202 && $second['status'] === 202 && count($fetches) === 2 && is_array(bms_activitypub_cached_remote_actor($known)), 'A new actor is fetched once and cached after its request authenticates');
 
     // 1. Checks that need no network run before any fetch.
     $newActor = 'https://cheap.example/users/new';
@@ -249,7 +210,7 @@ try {
     foreach ($cheap as $label => [$request, $status]) {
         $before = count($fetches);
         $response = $receive($request);
-        lim_expect($response['status'] === $status && count($fetches) === $before, 'A request with ' . $label . ' is rejected with HTTP ' . $status . ' before any fetch');
+        bts_check($response['status'] === $status && count($fetches) === $before, 'A request with ' . $label . ' is rejected with HTTP ' . $status . ' before any fetch');
     }
 
     // 2. A burst from one network naming distinct new actors.
@@ -259,14 +220,14 @@ try {
         $actor = 'https://burst-' . $index . '.example/users/x';
         $burst[] = $receive(lim_legacy_request(lim_like($actor, 'b'), $actor . '#main-key', null, $now, '198.51.100.20'));
     }
-    lim_expect($fetchesOf('://burst-') === $policy['network_failures'], 'A burst of 25 unauthenticated requests from one network fetches only ' . $policy['network_failures'] . ' actors (fetched ' . $fetchesOf('://burst-') . ')');
-    lim_expect($statuses($burst) === [404 => 10, 429 => 15], 'The rest of the burst is refused with HTTP 429');
+    bts_check($fetchesOf('://burst-') === $policy['network_failures'], 'A burst of 25 unauthenticated requests from one network fetches only ' . $policy['network_failures'] . ' actors (fetched ' . $fetchesOf('://burst-') . ')');
+    bts_check($statuses($burst) === [404 => 10, 429 => 15], 'The rest of the burst is refused with HTTP 429');
     if (function_exists('bms_activitypub_inbox_discovery_hash')) {
         $rows = $pdo->prepare('SELECT COUNT(*) FROM ' . bms_table('api_rate_limit_attempts') . ' WHERE identifier_hash = :identifier_hash AND route = :route');
         $rows->execute(['identifier_hash' => bms_activitypub_inbox_discovery_hash('network', '198.51.100.20'), 'route' => 'activitypub_discovery_network']);
-        lim_expect((int)$rows->fetchColumn() === 10, 'Refused lookups leave no records behind');
+        bts_check((int)$rows->fetchColumn() === 10, 'Refused lookups leave no records behind');
     } else {
-        lim_expect(false, 'Refused lookups leave no records behind');
+        bts_check(false, 'Refused lookups leave no records behind');
     }
 
     $sameNetwork = [];
@@ -274,7 +235,7 @@ try {
         $actor = 'https://v6-' . $index . '.example/users/x';
         $sameNetwork[] = $receive(lim_legacy_request(lim_like($actor, 'b'), $actor . '#main-key', null, $now, '2001:db8:45:1::' . dechex($index)));
     }
-    lim_expect($fetchesOf('://v6-') === $policy['network_failures'], 'Addresses in one IPv6 /64 count as one network (fetched ' . $fetchesOf('://v6-') . ')');
+    bts_check($fetchesOf('://v6-') === $policy['network_failures'], 'Addresses in one IPv6 /64 count as one network (fetched ' . $fetchesOf('://v6-') . ')');
 
     // 3. A burst from many networks naming new actors on one host.
     $hostBurst = [];
@@ -283,8 +244,8 @@ try {
         $documents[$actor] = lim_actor_document($actor, $keys['public']);
         $hostBurst[] = $receive(lim_legacy_request(lim_like($actor, 'h'), $actor . '#main-key', null, $now, '192.0.2.' . $index));
     }
-    lim_expect($fetchesOf('popular.example/users/new-') === $policy['host_failures'], 'Unauthenticated requests from 40 networks fetch only ' . $policy['host_failures'] . ' actors from one host (fetched ' . $fetchesOf('popular.example/users/new-') . ')');
-    lim_expect($statuses($hostBurst) === [401 => 30, 429 => 10], 'Requests past the host limit are refused with HTTP 429');
+    bts_check($fetchesOf('popular.example/users/new-') === $policy['host_failures'], 'Unauthenticated requests from 40 networks fetch only ' . $policy['host_failures'] . ' actors from one host (fetched ' . $fetchesOf('popular.example/users/new-') . ')');
+    bts_check($statuses($hostBurst) === [401 => 30, 429 => 10], 'Requests past the host limit are refused with HTTP 429');
 
     // 4. A failed actor is not fetched again within the failure window.
     $gone = 'https://gone.example/users/x';
@@ -292,29 +253,29 @@ try {
     foreach (['203.0.113.50', '203.0.113.50', '203.0.113.50', '203.0.113.51'] as $index => $network) {
         $repeat[] = $receive(lim_legacy_request(lim_like($gone, 'g' . $index), $gone . '#main-key', null, $now, $network));
     }
-    lim_expect($fetchesOf('gone.example') === 1, 'An actor whose fetch failed is fetched once, not on every repeat (fetched ' . $fetchesOf('gone.example') . ')');
-    lim_expect(array_map(static fn(array $response): int => $response['status'], $repeat) === [404, 429, 429, 429], 'Repeats of the failed actor are refused from any network');
+    bts_check($fetchesOf('gone.example') === 1, 'An actor whose fetch failed is fetched once, not on every repeat (fetched ' . $fetchesOf('gone.example') . ')');
+    bts_check(array_map(static fn(array $response): int => $response['status'], $repeat) === [404, 429, 429, 429], 'Repeats of the failed actor are refused from any network');
 
     // 5. Refreshes of a cached actor caused by bad signatures are limited.
     $refreshes = [];
     for ($index = 1; $index <= 15; $index++) {
         $refreshes[] = $receive(lim_legacy_request(lim_like($steady, 'r' . $index), $steady . '#main-key', null, $now, '203.0.113.60'));
     }
-    lim_expect($fetchesOf('steady.example') - 1 === $policy['network_failures'], 'Bad signatures for a cached actor refresh it at most ' . $policy['network_failures'] . ' times (refreshed ' . ($fetchesOf('steady.example') - 1) . ')');
+    bts_check($fetchesOf('steady.example') - 1 === $policy['network_failures'], 'Bad signatures for a cached actor refresh it at most ' . $policy['network_failures'] . ' times (refreshed ' . ($fetchesOf('steady.example') - 1) . ')');
     $rotated = [];
     for ($index = 1; $index <= 12; $index++) {
         $rotated[] = $receive(lim_legacy_request(lim_like($steady, 'k' . $index), $steady . '#other-key', null, $now, '203.0.113.61'));
     }
-    lim_expect($fetchesOf('steady.example') - 1 === 2 * $policy['network_failures'], 'Unknown key IDs for a cached actor refresh it at most ' . $policy['network_failures'] . ' times');
+    bts_check($fetchesOf('steady.example') - 1 === 2 * $policy['network_failures'], 'Unknown key IDs for a cached actor refresh it at most ' . $policy['network_failures'] . ' times');
 
     // 6. Correctly signed requests from cached actors are never limited.
     $fetchCount = count($fetches);
     $legacy = $receive(lim_legacy_request(lim_like($known, 'ok-1'), $known . '#main-key', $keys['private'], $now, '198.51.100.20'));
     $rfc = $receive(lim_rfc9421_request(lim_like($known, 'ok-2'), $known . '#main-key', $keys['private'], $now, '198.51.100.20'));
     $refreshed = $receive(lim_legacy_request(lim_like($steady, 'ok-3'), $steady . '#main-key', $keys['private'], $now, '203.0.113.60'));
-    lim_expect($legacy['status'] === 202 && $legacy['result'] === 'like_unknown_target', 'A correctly signed request from a cached actor succeeds from an exhausted network and for an exhausted host');
-    lim_expect($rfc['status'] === 202 && $refreshed['status'] === 202, 'RFC 9421 requests and requests from an actor with limited refreshes also succeed');
-    lim_expect(count($fetches) === $fetchCount, 'Requests from cached actors cause no fetch');
+    bts_check($legacy['status'] === 202 && $legacy['result'] === 'like_unknown_target', 'A correctly signed request from a cached actor succeeds from an exhausted network and for an exhausted host');
+    bts_check($rfc['status'] === 202 && $refreshed['status'] === 202, 'RFC 9421 requests and requests from an actor with limited refreshes also succeed');
+    bts_check(count($fetches) === $fetchCount, 'Requests from cached actors cause no fetch');
 
     // 7. Lookups whose request authenticates do not count.
     $fresh = [];
@@ -324,28 +285,10 @@ try {
         $fresh[] = $receive(lim_legacy_request(lim_like($actor, 'f'), $actor . '#main-key', $keys['private'], $now, '203.0.113.70'));
     }
     $unknownAfter = $receive(lim_legacy_request(lim_like('https://fresh.example/users/missing', 'f'), 'https://fresh.example/users/missing#main-key', null, $now, '203.0.113.70'));
-    lim_expect($statuses($fresh) === [202 => 12] && $fetchesOf('fresh.example/users/ok-') === 12, 'Twelve new actors whose requests authenticate are all accepted from one network');
-    lim_expect($unknownAfter['status'] === 404 && $fetchesOf('fresh.example/users/missing') === 1, 'Authenticated lookups leave the network limit unused');
-
-    fwrite(STDOUT, "\nActivityPub inbox limits test: " . ($checks - count($failures)) . ' passed, ' . count($failures) . " failed.\n");
+    bts_check($statuses($fresh) === [202 => 12] && $fetchesOf('fresh.example/users/ok-') === 12, 'Twelve new actors whose requests authenticate are all accepted from one network');
+    bts_check($unknownAfter['status'] === 404 && $fetchesOf('fresh.example/users/missing') === 1, 'Authenticated lookups leave the network limit unused');
 } catch (Throwable $e) {
-    lim_expect(false, 'The inbox limits test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
-} finally {
-    if ($installed) {
-        try {
-            foreach (bms_db()->query("SHOW TABLES LIKE '" . str_replace('_', '\\_', $prefix) . "%'")->fetchAll(PDO::FETCH_COLUMN) as $table) {
-                bms_db()->exec('DROP TABLE IF EXISTS `' . str_replace('`', '', (string)$table) . '`');
-            }
-        } catch (Throwable $e) {
-            fwrite(STDERR, 'Could not remove test tables: ' . $e->getMessage() . "\n");
-        }
-    }
-    lim_remove_tree($temporary);
+    bts_check(false, 'The inbox limits test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
 }
 
-if ($failures !== []) {
-    foreach ($failures as $failure) {
-        fwrite(STDERR, 'FAILED ' . $failure . "\n");
-    }
-    exit(1);
-}
+bts_finish('ActivityPub inbox limits test');

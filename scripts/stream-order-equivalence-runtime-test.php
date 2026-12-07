@@ -517,6 +517,8 @@ bts_section('Stream order equivalence', static function () use ($source, $report
         $visitor = [];
         bts_check(equivalence_xml_list(bts_request($site, '/sitemap.xml?page=1', $visitor)['body'], 'sitemap') === $expected['sitemap.xml'], 'Without an index, sitemap.xml?page=1 is the whole sitemap');
         bts_check(bts_request($site, '/sitemap.xml?page=2', $visitor)['status'] === 404 && bts_request($site, '/sitemap.xml?page=x', $visitor)['status'] === 404, 'Without an index, sitemap.xml?page=2 and ?page=x answer 404');
+    } else {
+        bts_skip('sitemap index', 'the tested source has no sitemap index.');
     }
 
     if ($reportDirectory !== '') {

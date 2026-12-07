@@ -1,8 +1,10 @@
 // Real user submission against the disposable Page creation fixture only.
+// Arguments: site folder, loopback base URL, report folder, owner password.
 const {chromium} = require('playwright-core');
 const fs = require('fs'), path = require('path');
-const [root,base,out] = process.argv.slice(2);
-if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || !path.basename(root).startsWith('bms-creation-test-') || process.env.BMS_DB_DANGER_RESET !== '1') throw Error('Disposable fixture required');
+const [root,base,out,password] = process.argv.slice(2);
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || !path.basename(root).startsWith('bms-test-site-') || process.env.BMS_DB_DANGER_RESET !== '1') throw Error('Disposable fixture required');
+if (!password) throw Error('The fixture password is required as the last argument');
 fs.mkdirSync(out,{recursive:true});
 const result = {version:'',assertions:[],screenshots:[]};
 const expect = (ok,label) => { if(!ok) throw Error(label); result.assertions.push(label); console.log('PASS '+label); };
@@ -15,7 +17,7 @@ const expect = (ok,label) => { if(!ok) throw Error(label); result.assertions.pus
   const page = await context.newPage();
   await page.goto(base+'/admin/login.php');
   await page.locator('[name=username]').fill('owner');
-  await page.locator('[name=password]').fill('disposable-password');
+  await page.locator('[name=password]').fill(password);
   await Promise.all([page.waitForNavigation(),page.locator('button[type=submit]').click()]);
   for(const status of ['draft','published']) {
    const slug = 'browser-'+status;

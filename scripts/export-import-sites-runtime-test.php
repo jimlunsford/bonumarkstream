@@ -360,6 +360,8 @@ if ($previous !== '') {
         bts_site_stop($old);
         bts_site_stop($target);
     });
+} else {
+    bts_skip('A Full export written by an earlier version', 'BMS_SITES_TEST_PREVIOUS_SOURCE is unset.');
 }
 
 bts_finish('Export and import between sites test');

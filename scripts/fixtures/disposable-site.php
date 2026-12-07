@@ -1,20 +1,47 @@
 <?php
 /**
- * Shared harness for HTTP regression tests that need a disposable install.
+ * The shared harness for the runtime tests.
  *
- * bts_site_start() copies an application tree into a new temporary
- * directory, writes a configuration with a random table prefix, installs the
- * schema and an owner account through the install's own code, and serves the
- * copy with PHP's built-in server on a free loopback port. bts_site_stop()
- * stops the server and removes the directory and every table with that
- * prefix. Nothing else is touched: no installed site, no system service.
+ * A runtime test runs Bonumark itself: over HTTP, on the command line, or
+ * against the test database. This file gives every such test the same parts:
+ *
+ * - Checks. bts_check() records a check and goes on; bts_expect() records it
+ *   and stops the test, or the section, at the first failure; bts_check_same()
+ *   checks a value and shows it; bts_skip() says what was not checked and
+ *   why. bts_section() runs one part of a test and bts_finish() prints the
+ *   summary and exits with the result.
+ * - Disposable installs. bts_site_start() copies an application tree into a
+ *   new temporary directory, writes a configuration with a random table
+ *   prefix, installs the schema and the accounts through the install's own
+ *   code, and serves the copy with PHP's built-in server on a free loopback
+ *   port, through a router that applies the shipped Apache rules.
+ *   bts_site_stop() stops the server and removes the directory and every
+ *   table with that prefix. bts_run() runs code inside the install.
+ *   bts_serve() serves files a test made itself, and bts_command() runs a
+ *   command, such as a browser test, with a time limit.
+ * - HTTP. bts_request() and bts_http() send one request and keep the cookies
+ *   the response sets; bts_token(), bts_form_fields() and bts_login() read
+ *   and submit forms as a browser does.
+ * - Cleanup. Every server, table prefix, temporary file and helper process
+ *   the harness or a test creates is tracked, and removed when the test
+ *   ends: on success, on a failure, on an uncaught error, and when the run
+ *   is stopped by a signal. A small cleanup process started with the first
+ *   tracked resource does the same if the test process itself is killed.
+ *   Temporary files go in one folder of the run: sys_get_temp_dir() names
+ *   it in the test, and TMPDIR in every process the test starts. A site at
+ *   a fixed place is the exception: see bts_site_start().
+ *   bts_on_cleanup() adds a step of the test's own, which runs first.
+ *
+ * Nothing else is touched: no installed site, no system service.
  *
  * The application tree is the checkout the test runs from unless the test
  * passes another one, for example a checkout of an earlier commit, so a test
  * can show what that tree does. Never point it at an installed site.
  *
- * Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
- * BMS_DB_DANGER_RESET=1. CLI only.
+ * A site with a database requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER,
+ * BMS_DB_PASS and BMS_DB_DANGER_RESET=1. BMS_TEST_SITE_KEEP=1 keeps the
+ * temporary files for a look afterwards; servers and tables are removed
+ * still. CLI only.
  */
 declare(strict_types=1);
 
@@ -23,11 +50,64 @@ if (PHP_SAPI !== 'cli') {
     exit('CLI only.');
 }
 
+// The cleanup process: php disposable-site.php --cleanup <test process id>.
+if (($argv[1] ?? '') === '--cleanup' && realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
+    bts_cleanup_process((int)($argv[2] ?? 0));
+    exit(0);
+}
+
 const BTS_OWNER_PASSWORD = 'Disposable-Owner-Pass-51!';
+
+/** Thrown by bts_expect() when its check fails: the test or the section stops there. */
+final class BtsStop extends RuntimeException
+{
+}
 
 $GLOBALS['bts_checks'] = 0;
 $GLOBALS['bts_failures'] = [];
+$GLOBALS['bts_skips'] = [];
 $GLOBALS['bts_sites'] = [];
+$GLOBALS['bts_servers'] = [];
+$GLOBALS['bts_processes'] = [];
+$GLOBALS['bts_tracked'] = ['process' => [], 'tables' => [], 'path' => []];
+$GLOBALS['bts_cleanup_pipe'] = null;
+$GLOBALS['bts_cleanup_handle'] = null;
+$GLOBALS['bts_cleanup_steps'] = [];
+
+register_shutdown_function('bts_cleanup');
+set_exception_handler('bts_uncaught');
+if (function_exists('pcntl_async_signals') && function_exists('pcntl_signal')) {
+    pcntl_async_signals(true);
+    foreach ([SIGINT, SIGTERM, SIGHUP] as $signal) {
+        pcntl_signal($signal, static function (int $signal): void {
+            fwrite(STDERR, "\nStopped by signal {$signal}; removing the test's servers, tables and files.\n");
+            // exit() runs the shutdown functions, bts_cleanup() among them.
+            exit(128 + $signal);
+        });
+    }
+}
+
+// One temporary folder for the run. From here on sys_get_temp_dir() and
+// tempnam() name it, and the sites, browsers and commands the test starts
+// find it in TMPDIR, so every temporary file of the run lands in it and
+// goes with the rest when the test ends, also when the test is killed. A
+// test that another test starts shares that test's folder. Other accounts,
+// such as the web server test's Apache and Nginx workers, can pass through
+// it to a folder the test opens to them, but cannot list it.
+$GLOBALS['bts_system_temp'] = rtrim((string)(getenv('BTS_SYSTEM_TEMP') ?: ini_get('sys_temp_dir') ?: getenv('TMPDIR') ?: '/tmp'), '/');
+if ((string)getenv('BTS_RUN_TEMP') === '' || !is_dir((string)getenv('BTS_RUN_TEMP'))) {
+    $btsRunTemp = $GLOBALS['bts_system_temp'] . '/bms-run-' . bin2hex(random_bytes(6));
+    if (@mkdir($btsRunTemp, 0711)) {
+        @chmod($btsRunTemp, 0711);
+        putenv('BTS_SYSTEM_TEMP=' . $GLOBALS['bts_system_temp']);
+        putenv('BTS_RUN_TEMP=' . $btsRunTemp);
+        putenv('TMPDIR=' . $btsRunTemp);
+        bts_track('path', $btsRunTemp);
+    }
+    unset($btsRunTemp);
+}
+
+// ---------------------------------------------------------------- Checks
 
 function bts_require_database(): void
 {
@@ -43,6 +123,7 @@ function bts_require_database(): void
     }
 }
 
+/** Record one check and go on, whatever its result. */
 function bts_check(bool $condition, string $label): bool
 {
     $GLOBALS['bts_checks']++;
@@ -53,38 +134,640 @@ function bts_check(bool $condition, string $label): bool
     return $condition;
 }
 
+/**
+ * Record one check; when it fails, stop: the section it is in, or the test.
+ * For checks that later steps depend on.
+ */
+function bts_expect(bool $condition, string $label): void
+{
+    if (!bts_check($condition, $label)) {
+        throw new BtsStop($label);
+    }
+}
+
+/**
+ * Record that $actual is $expected: "<what> reads <expected>", and what it
+ * read instead when it is not.
+ */
+function bts_check_same(mixed $actual, mixed $expected, string $what): bool
+{
+    return bts_check($actual === $expected, $what . ' reads ' . bts_show($expected) . ($actual === $expected ? '' : ' (got ' . bts_show($actual) . ')'));
+}
+
+/** A value as a check's label shows it. */
+function bts_show(mixed $value): string
+{
+    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
+}
+
+/** Say that something was not checked, and why. A skip is never a pass. */
+function bts_skip(string $label, string $reason): void
+{
+    $GLOBALS['bts_skips'][] = $label;
+    fwrite(STDOUT, 'SKIP ' . $label . ': ' . $reason . "\n");
+}
+
 /** Run one section; an unexpected exception is reported as one failure. */
 function bts_section(string $label, callable $callback): void
 {
     fwrite(STDOUT, "\n== {$label}\n");
     try {
         $callback();
+    } catch (BtsStop $stop) {
+        fwrite(STDOUT, "The section stopped at its first failure.\n");
     } catch (Throwable $e) {
-        bts_check(false, $label . ' ran without error (' . get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine() . ')');
+        bts_check(false, $label . ' ran without error (' . bts_describe($e) . ')');
     }
 }
 
-/** Stop every site, print the summary, and exit with the test result. */
+function bts_describe(Throwable $e): string
+{
+    return get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine();
+}
+
+/** How many checks the test has recorded so far. */
+function bts_count(): int
+{
+    return (int)$GLOBALS['bts_checks'];
+}
+
+/** Whether a check has failed so far. */
+function bts_failed(): bool
+{
+    return $GLOBALS['bts_failures'] !== [];
+}
+
+/** Remove what the test made, print the summary, and exit with the test result. */
 function bts_finish(string $name): never
 {
-    foreach (array_keys($GLOBALS['bts_sites']) as $id) {
-        bts_site_stop((string)$id);
-    }
+    bts_cleanup();
     $failed = count($GLOBALS['bts_failures']);
-    fwrite(STDOUT, "\n{$name}: " . ($GLOBALS['bts_checks'] - $failed) . " passed, {$failed} failed.\n");
+    $skipped = count($GLOBALS['bts_skips']);
+    fwrite(STDOUT, "\n{$name}: " . ($GLOBALS['bts_checks'] - $failed) . " passed, {$failed} failed"
+        . ($skipped > 0 ? ", {$skipped} skipped" : '') . ".\n");
     exit($failed === 0 && $GLOBALS['bts_checks'] > 0 ? 0 : 1);
 }
 
+/** An exception no section caught ends the test as a failure. */
+function bts_uncaught(Throwable $e): void
+{
+    if (!$e instanceof BtsStop) {
+        bts_check(false, 'The test ran without error (' . bts_describe($e) . ')');
+        fwrite(STDERR, $e->getTraceAsString() . "\n");
+    }
+    bts_finish(basename((string)($_SERVER['SCRIPT_FILENAME'] ?? 'Test'), '.php'));
+}
+
+// ---------------------------------------------------------------- Cleanup
+
+/**
+ * Track a resource until bts_untrack(): a process (its id, and text its
+ * command line holds, to be sure of it), a table prefix, or a path.
+ */
+function bts_track(string $kind, string $value, string $match = ''): void
+{
+    $GLOBALS['bts_tracked'][$kind][$value] = $match;
+    bts_cleanup_send(['op' => 'track', 'kind' => $kind, 'value' => $value, 'match' => $match]);
+}
+
+function bts_untrack(string $kind, string $value): void
+{
+    if (!isset($GLOBALS['bts_tracked'][$kind][$value])) {
+        return;
+    }
+    unset($GLOBALS['bts_tracked'][$kind][$value]);
+    bts_cleanup_send(['op' => 'untrack', 'kind' => $kind, 'value' => $value]);
+}
+
+/** A new temporary directory, removed when the test ends. */
+function bts_temp_dir(string $label = 'files'): string
+{
+    $path = sys_get_temp_dir() . '/bms-test-' . preg_replace('/[^a-z0-9-]+/i', '-', $label) . '-' . bin2hex(random_bytes(6));
+    if (!mkdir($path, 0700, true)) {
+        throw new RuntimeException('Could not create a temporary directory.');
+    }
+    bts_track('path', $path);
+    return $path;
+}
+
+/**
+ * The system's temporary folder, outside the run's own: for a report a
+ * person reads after the test, which the test names and does not remove.
+ */
+function bts_system_temp_dir(): string
+{
+    return $GLOBALS['bts_system_temp'];
+}
+
+/** A path for a new temporary file, removed when the test ends. */
+function bts_temp_file(string $label = 'file', string $suffix = ''): string
+{
+    $path = sys_get_temp_dir() . '/bms-test-' . preg_replace('/[^a-z0-9-]+/i', '-', $label) . '-' . bin2hex(random_bytes(6)) . $suffix;
+    bts_track('path', $path);
+    return $path;
+}
+
+/**
+ * Remove every site, process, table prefix and path still tracked. Runs from
+ * bts_finish(), at shutdown after an error or exit(), and after a signal.
+ */
+function bts_cleanup(): void
+{
+    static $running = false;
+    if ($running) {
+        return;
+    }
+    $running = true;
+    // A test's own steps come first, such as rolling back a transaction its
+    // connection holds, which would keep the tables from being dropped.
+    foreach (array_reverse($GLOBALS['bts_cleanup_steps']) as $step) {
+        try {
+            $step();
+        } catch (Throwable $e) {
+            fwrite(STDERR, 'A cleanup step failed: ' . bts_describe($e) . "\n");
+        }
+    }
+    $GLOBALS['bts_cleanup_steps'] = [];
+    // Processes stop before the sites: a worker or a browser still inside a
+    // transaction would keep a site's tables from being dropped. Those
+    // bts_start() started go the last first: a web server before its PHP
+    // pool. A site's own server stops with the site.
+    foreach (array_reverse($GLOBALS['bts_processes'], true) as $process) {
+        bts_stop($process);
+    }
+    foreach (array_keys($GLOBALS['bts_servers']) as $address) {
+        bts_end_processes(bts_server_processes((string)$address));
+    }
+    $GLOBALS['bts_servers'] = [];
+    $siteServers = array_map(static fn(array $site): string => (string)($site['pid'] ?? ''), $GLOBALS['bts_sites']);
+    foreach ($GLOBALS['bts_tracked']['process'] as $pid => $match) {
+        if (!in_array((string)$pid, $siteServers, true)) {
+            bts_stop_process((int)$pid, (string)$match);
+            bts_untrack('process', (string)$pid);
+        }
+    }
+    foreach (array_keys($GLOBALS['bts_sites']) as $id) {
+        try {
+            bts_site_stop((string)$id);
+        } catch (Throwable $e) {
+            fwrite(STDERR, 'Could not stop test site ' . $id . ': ' . $e->getMessage() . "\n");
+        }
+    }
+    // Anything left, such as the server of a site that could not be stopped.
+    foreach ($GLOBALS['bts_tracked']['process'] as $pid => $match) {
+        bts_stop_process((int)$pid, (string)$match);
+        bts_untrack('process', (string)$pid);
+    }
+    foreach (array_keys($GLOBALS['bts_tracked']['tables']) as $prefix) {
+        bts_release_tables((string)$prefix);
+    }
+    // The last tracked first: the run's temporary folder, which holds the
+    // rest, goes last.
+    foreach (array_reverse(array_keys($GLOBALS['bts_tracked']['path'])) as $path) {
+        if (getenv('BMS_TEST_SITE_KEEP') === '1') {
+            if (file_exists((string)$path)) {
+                fwrite(STDOUT, 'Kept ' . $path . "\n");
+            }
+        } else {
+            bts_remove_tree((string)$path);
+        }
+        bts_untrack('path', (string)$path);
+    }
+    if (is_resource($GLOBALS['bts_cleanup_pipe'])) {
+        fclose($GLOBALS['bts_cleanup_pipe']);
+    }
+    $GLOBALS['bts_cleanup_pipe'] = null;
+    $running = false;
+}
+
+/**
+ * Run $step when the test ends, before anything is removed: on success, on
+ * a failure, on an uncaught error, and after a signal. Steps run the last
+ * registered first.
+ */
+function bts_on_cleanup(callable $step): void
+{
+    $GLOBALS['bts_cleanup_steps'][] = $step;
+}
+
+/**
+ * Tell the cleanup process about a resource, starting it first if needed.
+ * It runs on after the test process and removes what is still tracked when
+ * that process ends, however it ends. Without it a test still cleans up
+ * after itself in every case but a kill it cannot catch.
+ */
+function bts_cleanup_send(array $message): void
+{
+    if ($message['op'] === 'track' && !is_resource($GLOBALS['bts_cleanup_pipe'])) {
+        // proc_open() moves a file that STDERR shares with STDOUT, as in
+        // "> log 2>&1", back to where STDERR last wrote, and STDOUT would then
+        // write over the start of the log. Move STDERR to the end first.
+        @fseek(STDERR, 0, SEEK_END);
+        $process = @proc_open([PHP_BINARY, '-d', 'display_errors=stderr', __FILE__, '--cleanup', (string)getmypid()], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => STDERR], $pipes);
+        if (is_resource($process)) {
+            // Freeing the process handle would close the pipe: keep it.
+            $GLOBALS['bts_cleanup_handle'] = $process;
+            $GLOBALS['bts_cleanup_pipe'] = $pipes[0];
+            // Replay what is already tracked.
+            foreach ($GLOBALS['bts_tracked'] as $kind => $values) {
+                foreach ($values as $value => $match) {
+                    fwrite($pipes[0], json_encode(['op' => 'track', 'kind' => $kind, 'value' => (string)$value, 'match' => $match]) . "\n");
+                }
+            }
+            return;
+        }
+    }
+    if (is_resource($GLOBALS['bts_cleanup_pipe'])) {
+        @fwrite($GLOBALS['bts_cleanup_pipe'], json_encode($message) . "\n");
+    }
+}
+
+/**
+ * The cleanup process. It leaves the test's process group, so a Ctrl-C or a
+ * signal to the group reaches the test, which cleans up itself, and not
+ * this process. When the test process is gone, it stops the processes,
+ * drops the table prefixes and removes the paths still tracked.
+ */
+function bts_cleanup_process(int $parent): void
+{
+    if (function_exists('pcntl_signal')) {
+        foreach ([SIGINT, SIGTERM, SIGHUP, SIGQUIT] as $signal) {
+            pcntl_signal($signal, SIG_IGN);
+        }
+    }
+    if (function_exists('posix_setsid')) {
+        @posix_setsid();
+    }
+    $tracked = ['process' => [], 'tables' => [], 'path' => []];
+    $buffer = '';
+    $apply = static function (string $line) use (&$tracked): void {
+        $message = json_decode($line, true);
+        if (!is_array($message) || !isset($tracked[$message['kind'] ?? ''])) {
+            return;
+        }
+        if (($message['op'] ?? '') === 'track') {
+            $tracked[$message['kind']][(string)$message['value']] = (string)($message['match'] ?? '');
+        } else {
+            unset($tracked[$message['kind']][(string)$message['value']]);
+        }
+    };
+    stream_set_blocking(STDIN, false);
+    $open = true;
+    while ($open) {
+        $read = [STDIN];
+        $write = $except = null;
+        if (@stream_select($read, $write, $except, 1) > 0) {
+            $chunk = fread(STDIN, 65536);
+            if ($chunk === false || ($chunk === '' && feof(STDIN))) {
+                $open = false;
+            } else {
+                $buffer .= $chunk;
+            }
+        }
+        if ($parent > 0 && !bts_process_alive($parent)) {
+            // Read what the test sent before it ended.
+            while (($chunk = fread(STDIN, 65536)) !== false && $chunk !== '') {
+                $buffer .= $chunk;
+            }
+            $open = false;
+        }
+        while (($end = strpos($buffer, "\n")) !== false) {
+            $apply(substr($buffer, 0, $end));
+            $buffer = substr($buffer, $end + 1);
+        }
+    }
+    if ($tracked['process'] === [] && $tracked['tables'] === [] && $tracked['path'] === []) {
+        return;
+    }
+    // The test closed the pipe with something left, such as tables its own
+    // open transaction kept: wait until it has ended.
+    while ($parent > 0 && bts_process_alive($parent)) {
+        usleep(200000);
+    }
+    fwrite(STDERR, 'The test process ended without removing everything; removing '
+        . count($tracked['process']) . ' processes, ' . count($tracked['tables']) . ' table prefixes and ' . count($tracked['path']) . " paths.\n");
+    foreach ($tracked['process'] as $pid => $match) {
+        bts_stop_process((int)$pid, $match);
+    }
+    // A statement or a child process still running when the test ended can
+    // create a table after the first pass: drop them again a moment later.
+    foreach ([0, 2] as $pause) {
+        sleep($pause);
+        foreach (array_keys($tracked['tables']) as $prefix) {
+            bts_drop_tables((string)$prefix);
+        }
+    }
+    if (getenv('BMS_TEST_SITE_KEEP') !== '1') {
+        foreach (array_reverse(array_keys($tracked['path'])) as $path) {
+            bts_remove_tree((string)$path);
+        }
+    }
+}
+
+function bts_process_alive(int $pid): bool
+{
+    // A process that ended but was not yet collected by its parent is not alive.
+    $stat = is_file('/proc/' . $pid . '/stat') ? (string)@file_get_contents('/proc/' . $pid . '/stat') : '';
+    if ($stat !== '' && preg_match('/\)\s+([A-Za-z])\s/', $stat, $state) === 1 && in_array($state[1], ['Z', 'X'], true)) {
+        return false;
+    }
+    if (function_exists('posix_kill')) {
+        return @posix_kill($pid, 0) || (function_exists('posix_get_last_error') && posix_get_last_error() === 1);
+    }
+    return is_dir('/proc') ? is_dir('/proc/' . $pid) : true;
+}
+
+function bts_signal(int $pid, int $number): void
+{
+    if (function_exists('posix_kill')) {
+        @posix_kill($pid, $number);
+    } else {
+        @exec('kill -' . $number . ' ' . $pid . ' 2>/dev/null');
+    }
+}
+
+/**
+ * Stop processes that are not the test's own children: SIGTERM, then
+ * SIGKILL to any still running after five seconds.
+ */
+function bts_end_processes(array $pids): void
+{
+    $running = static fn(array $pids): array => array_values(array_filter($pids, static fn(int $pid): bool => $pid > 0 && bts_process_alive($pid)));
+    $pids = $running($pids);
+    foreach ($pids as $pid) {
+        bts_signal($pid, 15);
+    }
+    for ($attempt = 0; $attempt < 500 && ($pids = $running($pids)) !== []; $attempt++) {
+        usleep(10000);
+    }
+    foreach ($pids as $pid) {
+        bts_signal($pid, 9);
+    }
+}
+
+/**
+ * The processes of PHP's built-in server at $address (host:port): its first
+ * process and its workers. Depending on the PHP version and the system, the
+ * workers outlive the first process and go on serving, so a server stops
+ * only when all of them do.
+ */
+function bts_server_processes(string $address): array
+{
+    $found = [];
+    if (is_dir('/proc/self')) {
+        foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $file) {
+            $arguments = explode("\0", (string)@file_get_contents($file));
+            $at = array_search('-S', $arguments, true);
+            if ($at !== false && ($arguments[$at + 1] ?? '') === $address) {
+                $found[] = (int)basename(dirname($file));
+            }
+        }
+        return $found;
+    }
+    $lines = [];
+    @exec('ps -A -o pid= -o args= 2>/dev/null', $lines);
+    foreach ($lines as $line) {
+        if (preg_match('/^\s*(\d+)\s.*\s-S\s+' . preg_quote($address, '/') . '(?:\s|$)/', $line, $match) === 1) {
+            $found[] = (int)$match[1];
+        }
+    }
+    return $found;
+}
+
+/**
+ * Stop a process the test started: SIGTERM, then SIGKILL after a moment.
+ * $match, when given, must appear in its command line, so a process id that
+ * was reused is left alone. When $match is the address of PHP's built-in
+ * server, as it is for the servers the harness starts, every process of
+ * that server stops too: its workers can outlive the first one.
+ */
+function bts_stop_process(int $pid, string $match = ''): void
+{
+    if ($pid > 0 && bts_process_alive($pid)) {
+        $command = is_file('/proc/' . $pid . '/cmdline') ? str_replace("\0", ' ', (string)@file_get_contents('/proc/' . $pid . '/cmdline')) : null;
+        if ($match === '' || $command === null || str_contains($command, $match)) {
+            bts_end_processes([$pid]);
+        }
+    }
+    if ($match !== '') {
+        bts_end_processes(bts_server_processes($match));
+    }
+}
+
+/**
+ * Drop every table of the test database whose name starts with $prefix.
+ * Returns false when a table could not be dropped, such as one a test's
+ * own open transaction holds: the wait for it ends after 20 seconds.
+ */
+function bts_drop_tables(string $prefix): bool
+{
+    if ($prefix === '' || (string)getenv('BMS_DB_HOST') === '') {
+        return true;
+    }
+    try {
+        $pdo = bts_pdo();
+        $pdo->exec('SET SESSION lock_wait_timeout = 20');
+        $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $prefix) . '%'));
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+        foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
+            if (is_string($table) && str_starts_with($table, $prefix)) {
+                $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
+            }
+        }
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+        return true;
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'Could not remove the test tables: ' . $e->getMessage() . "\n");
+        return false;
+    }
+}
+
+/**
+ * Drop a table prefix's tables now. When that fails, they are left to the
+ * cleanup process, which still tracks them, and drops them once the test
+ * process has ended and its connections with it.
+ */
+function bts_release_tables(string $prefix): void
+{
+    if (bts_drop_tables($prefix)) {
+        bts_untrack('tables', $prefix);
+    } else {
+        unset($GLOBALS['bts_tracked']['tables'][$prefix]);
+    }
+}
+
+/** Remove a file or a directory tree; what is already gone is skipped. */
 function bts_remove_tree(string $path): void
 {
+    // Files, links, and the sockets and pipes a test may make.
+    if (is_link($path) || (file_exists($path) && !is_dir($path))) {
+        @unlink($path);
+        return;
+    }
     if (!is_dir($path)) {
         return;
     }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
+    // A test may leave a folder read-only to check a refusal.
+    @chmod($path, 0700);
+    foreach (@scandir($path) ?: [] as $entry) {
+        if ($entry !== '.' && $entry !== '..') {
+            bts_remove_tree($path . '/' . $entry);
+        }
     }
     @rmdir($path);
 }
+
+// ---------------------------------------------------------------- Processes
+
+/**
+ * Run a command, such as a browser test in Node.js, with its output in
+ * $log, which starts empty, for at most $timeout seconds; a command still
+ * running then is stopped. It is tracked while it runs, so a test that is
+ * stopped stops it too. Returns its exit code, or -1 when it was stopped.
+ *
+ * @return array{status:int,timed_out:bool,seconds:float}
+ */
+function bts_command(array $command, string $log, int $timeout = 900, ?array $environment = null, ?string $directory = null): array
+{
+    $started = microtime(true);
+    file_put_contents($log, '');
+    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $directory, $environment);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start ' . basename((string)($command[1] ?? $command[0])) . '.');
+    }
+    fclose($pipes[0]);
+    $pid = (int)proc_get_status($process)['pid'];
+    bts_track('process', (string)$pid);
+    $status = -1;
+    $timedOut = false;
+    while (true) {
+        $state = proc_get_status($process);
+        if (!$state['running']) {
+            $status = (int)$state['exitcode'];
+            break;
+        }
+        if (microtime(true) - $started > $timeout) {
+            $timedOut = true;
+            proc_terminate($process, 15);
+            for ($attempt = 0; $attempt < 50 && proc_get_status($process)['running']; $attempt++) {
+                usleep(100000);
+            }
+            if (proc_get_status($process)['running']) {
+                proc_terminate($process, 9);
+            }
+            file_put_contents($log, "\nStopped after {$timeout} seconds.\n", FILE_APPEND);
+            break;
+        }
+        usleep(50000);
+    }
+    proc_close($process);
+    bts_untrack('process', (string)$pid);
+    return ['status' => $timedOut ? -1 : $status, 'timed_out' => $timedOut, 'seconds' => microtime(true) - $started];
+}
+
+/**
+ * Start a long-running process, such as a web server, with its output in
+ * $log. It is tracked, so it is stopped when the test ends however it ends;
+ * $match is text its command line holds, such as its address. Returns the
+ * process handle for bts_stop().
+ *
+ * @return resource
+ */
+function bts_start(array $command, string $log, ?string $directory = null, ?array $environment = null, string $match = '')
+{
+    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $directory, $environment);
+    if (!is_resource($process)) {
+        throw new RuntimeException('Could not start ' . basename((string)$command[0]) . '.');
+    }
+    fclose($pipes[0]);
+    $pid = (int)proc_get_status($process)['pid'];
+    $GLOBALS['bts_processes'][$pid] = $process;
+    bts_track('process', (string)$pid, $match);
+    return $process;
+}
+
+/** Stop a process bts_start() started: SIGTERM, then SIGKILL after five seconds. */
+function bts_stop($process): void
+{
+    if (!is_resource($process)) {
+        return;
+    }
+    $pid = (int)proc_get_status($process)['pid'];
+    if (proc_get_status($process)['running']) {
+        proc_terminate($process, 15);
+        for ($attempt = 0; $attempt < 50 && proc_get_status($process)['running']; $attempt++) {
+            usleep(100000);
+        }
+        if (proc_get_status($process)['running']) {
+            proc_terminate($process, 9);
+        }
+    }
+    proc_close($process);
+    unset($GLOBALS['bts_processes'][$pid]);
+    bts_untrack('process', (string)$pid);
+}
+
+/** Whether something accepts connections at $address (host:port) within $seconds. */
+function bts_wait_for_address(string $address, float $seconds = 5.0): bool
+{
+    $until = microtime(true) + $seconds;
+    do {
+        $socket = @stream_socket_client('tcp://' . $address, $error, $message, 0.1);
+        if ($socket !== false) {
+            fclose($socket);
+            return true;
+        }
+        usleep(100000);
+    } while (microtime(true) < $until);
+    return false;
+}
+
+/**
+ * Start PHP's built-in server for files a test serves itself rather than an
+ * install: $arguments follow the address, such as ['-t', $folder] or a
+ * router script; $ini are extra -d settings. The server is stopped when the
+ * test ends, or earlier with bts_serve_stop(). Returns its address.
+ */
+function bts_serve(array $arguments, string $log, array $ini = [], ?string $directory = null): string
+{
+    $address = bts_free_address();
+    $command = [PHP_BINARY];
+    foreach ($ini as $setting) {
+        array_push($command, '-d', (string)$setting);
+    }
+    array_push($command, '-S', $address, ...$arguments);
+    $GLOBALS['bts_servers'][$address] = bts_start($command, $log, $directory, null, $address);
+    if (!bts_wait_for_address($address)) {
+        throw new RuntimeException('A loopback server did not start.');
+    }
+    return $address;
+}
+
+/** Stop a server bts_serve() started, with its workers if it has any. */
+function bts_serve_stop(string $address): void
+{
+    $process = $GLOBALS['bts_servers'][$address] ?? null;
+    unset($GLOBALS['bts_servers'][$address]);
+    bts_stop($process);
+    bts_end_processes(bts_server_processes($address));
+}
+
+/** Whether Node.js can load $module, such as playwright-core (set NODE_PATH). */
+function bts_node_module(string $module): bool
+{
+    $process = proc_open(['node', '-e', 'require.resolve(' . json_encode($module) . ')'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) {
+        return false;
+    }
+    fclose($pipes[0]);
+    stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    return proc_close($process) === 0;
+}
+
+// ---------------------------------------------------------------- Sites
 
 function bts_pdo(): PDO
 {
@@ -99,8 +782,11 @@ function bts_pdo(): PDO
 /** Copy an application tree, leaving out anything an installed checkout may hold. */
 function bts_copy_tree(string $source, string $target): void
 {
-    $skip = ['.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock', '_bonumark_stream/data', '_bonumark_stream/tmp',
-        '_bonumark_stream/backups', '_bonumark_stream/import-staging', '_bonumark_stream/content', 'media', 'index.html', 'stream',
+    if (!is_dir($target)) {
+        mkdir($target, 0700, true);
+    }
+    $skip = ['.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock', '_bonumark_stream/setup-key.php', '_bonumark_stream/data', '_bonumark_stream/tmp',
+        '_bonumark_stream/backups', '_bonumark_stream/imports', '_bonumark_stream/import-staging', '_bonumark_stream/content', 'media', 'index.html', 'stream',
         'feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'node_modules'];
     $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source, $skip): bool {
         $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1));
@@ -128,16 +814,20 @@ function bts_free_address(): string
  * Start a disposable install and return its id.
  *
  * Options: source (application tree), timezone (site timezone), config
- * (extra configuration values), install (false to leave the database empty
- * for installer tests), php_ini (extra -d settings for the server),
- * request_hook (a PHP file the router includes at the start of every
- * request). PHP's built-in server applies auto_prepend_file only to the
- * files a router passes through, and the router's own shutdown functions
- * run before such a file, so a hook that inspects a page uses request_hook
- * for clean routes and php_ini auto_prepend_file for files such as
- * admin/*.php. id (s and 8 hex digits) and address (127.0.0.1:port) fix the
- * table prefix, folder and port, so two trees can be served at the same
- * address one after the other.
+ * (extra configuration values), accounts (more accounts, username => role,
+ * each with the owner's password), install (false to leave the database
+ * empty for installer tests), php_ini (extra -d settings for the server),
+ * environment (extra environment variables for the server), request_hook (a
+ * PHP file the router includes at the start of every request). PHP's
+ * built-in server applies auto_prepend_file only to the files a router
+ * passes through, and the router's own shutdown functions run before such a
+ * file, so a hook that inspects a page uses request_hook for clean routes
+ * and php_ini auto_prepend_file for files such as admin/*.php. id (s and 8
+ * hex digits) and address (127.0.0.1:port) fix the table prefix, folder and
+ * port, so two trees can be served at the same address one after the other.
+ * With both, the folder is in the system's temporary folder, not the run's,
+ * so it is the same in every run.
+ * serve (false) installs the site without starting its server.
  */
 function bts_site_start(array $options = []): string
 {
@@ -152,9 +842,17 @@ function bts_site_start(array $options = []): string
     if ($path !== '' && preg_match('#^/[a-z0-9-]+$#D', $path) !== 1) {
         throw new InvalidArgumentException('A site folder is one name after a slash, such as /blog.');
     }
-    $docroot = sys_get_temp_dir() . '/bms-test-site-' . $id;
+    // A site at a fixed place, with the id and the address a tour gives it,
+    // gets a fixed folder too: in the system's temporary folder, not the
+    // run's, so the paths its screens show read the same in every run (a
+    // screenshot comparison can use a baseline tour from an earlier run). It
+    // is tracked and removed like any other.
+    $fixedPlace = isset($options['id'], $options['address']);
+    $docroot = ($fixedPlace ? $GLOBALS['bts_system_temp'] : sys_get_temp_dir()) . '/bms-test-site-' . $id;
     $root = $docroot . $path;
     $prefix = 'bms_t' . substr($id, 1) . '_';
+    bts_track('path', $docroot);
+    bts_track('tables', $prefix);
     mkdir($root, 0700, true);
     bts_copy_tree($source, $root);
     foreach (['sessions', 'media', '_bonumark_stream/tmp', '_bonumark_stream/data', '_bonumark_stream/backups', '_bonumark_stream/content/published'] as $directory) {
@@ -178,6 +876,10 @@ function bts_site_start(array $options = []): string
             'user' => (string)getenv('BMS_DB_USER'), 'password' => (string)getenv('BMS_DB_PASS'), 'charset' => 'utf8mb4', 'prefix' => $prefix];
         file_put_contents($root . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export($config, true) . ";\n");
         touch($root . '/_bonumark_stream/installed.lock');
+        $accounts = ['owner' => 'admin'];
+        foreach ((array)($options['accounts'] ?? []) as $username => $role) {
+            $accounts[(string)$username] = (string)$role;
+        }
         bts_run($id, <<<'PHP'
             bms_database_require_supported($pdo);
             bms_install_schema($pdo, $prefix);
@@ -187,10 +889,14 @@ function bts_site_start(array $options = []): string
                     $insert->execute([$key, $value]);
                 }
             }
-            $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES ('owner', 'Owner', 'owner@example.test', UTC_TIMESTAMP(), ?, 'admin', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
-                ->execute([password_hash((string)$arguments['password'], PASSWORD_DEFAULT)]);
-            bts_out(['owner_id' => (int)$pdo->lastInsertId()]);
-            PHP, ['password' => BTS_OWNER_PASSWORD]);
+            $user = $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (?, ?, ?, UTC_TIMESTAMP(), ?, ?, 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+            $ids = [];
+            foreach ($arguments['accounts'] as $username => $role) {
+                $user->execute([$username, ucfirst($username), $username . '@example.test', password_hash((string)$arguments['password'], PASSWORD_DEFAULT), $role]);
+                $ids[$username] = (int)$pdo->lastInsertId();
+            }
+            bts_out(['owner_id' => $ids['owner'], 'ids' => $ids]);
+            PHP, ['password' => BTS_OWNER_PASSWORD, 'accounts' => $accounts]);
     }
 
     $ini = ['session.save_path=' . $root . '/sessions', 'upload_max_filesize=64M', 'post_max_size=64M'];
@@ -203,11 +909,15 @@ function bts_site_start(array $options = []): string
         $command[] = $setting;
     }
     $router = $docroot . '-router.php';
+    bts_track('path', $router);
     file_put_contents($router, bts_router_source($root, (string)($options['request_hook'] ?? ''), $path));
     $GLOBALS['bts_sites'][$id]['router'] = $router;
     array_push($command, '-S', $address, '-t', $docroot, $router);
     $GLOBALS['bts_sites'][$id]['command'] = $command;
-    bts_server_launch($id);
+    $GLOBALS['bts_sites'][$id]['environment'] = (array)($options['environment'] ?? []);
+    if (($options['serve'] ?? true) !== false) {
+        bts_server_launch($id);
+    }
     return $id;
 }
 
@@ -215,13 +925,15 @@ function bts_site_start(array $options = []): string
 function bts_server_launch(string $id): void
 {
     $site = bts_site($id);
-    $environment = array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4']);
+    $environment = array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4'], $site['environment'] ?? []);
     $process = proc_open($site['command'], [0 => ['pipe', 'r'], 1 => ['file', $site['root'] . '/http.log', 'a'], 2 => ['file', $site['root'] . '/http.log', 'a']], $pipes, $site['root'], $environment);
     if (!is_resource($process)) {
         throw new RuntimeException('Could not start the loopback PHP server.');
     }
     fclose($pipes[0]);
     $GLOBALS['bts_sites'][$id]['process'] = $process;
+    $GLOBALS['bts_sites'][$id]['pid'] = (int)proc_get_status($process)['pid'];
+    bts_track('process', (string)$GLOBALS['bts_sites'][$id]['pid'], $site['address']);
     for ($attempt = 0; $attempt < 50; $attempt++) {
         $socket = @stream_socket_client('tcp://' . $site['address'], $error, $message, 0.1);
         if ($socket !== false) {
@@ -233,20 +945,32 @@ function bts_server_launch(string $id): void
     throw new RuntimeException('The loopback PHP server did not start.');
 }
 
-/**
- * Stop the site's loopback server and start it again with all its workers,
- * as a host restarts PHP. PHP's built-in server also answers requests from
- * its first process, and its workers end with that process, so a test that
- * stops the process of a request restarts the server afterwards.
- */
-function bts_site_restart(string $id): void
+/** Whether the site's loopback server accepts a connection. */
+function bts_site_answers(string $id): bool
+{
+    $socket = @stream_socket_client('tcp://' . bts_site($id)['address'], $error, $message, 1.0);
+    if ($socket === false) {
+        return false;
+    }
+    fclose($socket);
+    return true;
+}
+
+/** Stop the site's loopback server, its workers too, and wait until nothing answers. */
+function bts_server_stop(string $id): void
 {
     $site = bts_site($id);
     if (is_resource($site['process'])) {
         proc_terminate($site['process']);
         proc_close($site['process']);
     }
-    // The workers end with the first process; wait until none answers.
+    $GLOBALS['bts_sites'][$id]['process'] = null;
+    if (isset($site['pid'])) {
+        bts_untrack('process', (string)$site['pid']);
+    }
+    // On PHP 8.3 on Linux the workers end with the first process; on PHP 8.1
+    // they go on serving, also after a test stopped the first process.
+    bts_end_processes(bts_server_processes($site['address']));
     for ($attempt = 0; $attempt < 100; $attempt++) {
         $socket = @stream_socket_client('tcp://' . $site['address'], $error, $message, 0.1);
         if ($socket === false) {
@@ -255,6 +979,18 @@ function bts_site_restart(string $id): void
         fclose($socket);
         usleep(50000);
     }
+}
+
+/**
+ * Stop the site's loopback server and start it again with all its workers,
+ * as a host restarts PHP. A test that stops the process of a request
+ * restarts the server afterwards: PHP's built-in server also answers
+ * requests from its first process, and its workers either end with that
+ * process or go on without it, depending on the PHP version.
+ */
+function bts_site_restart(string $id): void
+{
+    bts_server_stop($id);
     bts_server_launch($id);
 }
 
@@ -330,30 +1066,19 @@ function bts_site_stop(string $id): void
     if ($site === null) {
         return;
     }
+    bts_server_stop($id);
     unset($GLOBALS['bts_sites'][$id]);
-    if (is_resource($site['process'])) {
-        proc_terminate($site['process']);
-        proc_close($site['process']);
-    }
-    try {
-        $pdo = bts_pdo();
-        $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $site['prefix']) . '%'));
-        foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
-            if (is_string($table) && str_starts_with($table, $site['prefix'])) {
-                $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-            }
-        }
-    } catch (Throwable $e) {
-        fwrite(STDERR, 'Could not remove the test tables: ' . $e->getMessage() . "\n");
-    }
+    bts_release_tables($site['prefix']);
     if (isset($site['router'])) {
         @unlink($site['router']);
+        bts_untrack('path', $site['router']);
     }
     if (getenv('BMS_TEST_SITE_KEEP') === '1') {
         fwrite(STDOUT, 'Kept ' . $site['root'] . "\n");
-        return;
+    } else {
+        bts_remove_tree($site['docroot'] ?? $site['root']);
     }
-    bts_remove_tree($site['docroot'] ?? $site['root']);
+    bts_untrack('path', $site['docroot'] ?? $site['root']);
 }
 
 /**
@@ -392,16 +1117,42 @@ function bts_run(string $id, string $code, array $arguments = []): mixed
     return $output === '' ? null : json_decode($output, true);
 }
 
+/** One row of a site's table, the first in $order, or [] when none matches. */
+function bts_row(string $id, string $table, string $where, array $parameters = [], string $order = 'id ASC'): array
+{
+    $statement = bts_pdo()->prepare('SELECT * FROM `' . bts_site($id)['prefix'] . $table . '` WHERE ' . $where . ' ORDER BY ' . $order . ' LIMIT 1');
+    $statement->execute($parameters);
+    $row = $statement->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : [];
+}
+
+// ---------------------------------------------------------------- HTTP
+
 /**
- * One HTTP request to a site. $form posts urlencoded fields; $options['files']
- * (name => [filename, content type, bytes]) posts multipart instead, and
- * $options['user_agent'] replaces the default User-Agent.
+ * One HTTP request to a site; see bts_http() for the options.
  *
  * @return array{status:int,headers:list<string>,body:string,location:string}
  */
 function bts_request(string $id, string $path, array &$cookies, ?array $form = null, array $options = []): array
 {
-    $site = bts_site($id);
+    return bts_http(bts_site($id)['base'] . $path, $cookies, $form, $options);
+}
+
+/**
+ * One HTTP request, without following a redirect. $cookies is the cookie
+ * jar: it is sent, and the response's cookies are kept in it, or removed
+ * when the response deletes them. $form posts urlencoded fields. Options:
+ * method, headers (extra request lines), user_agent, timeout (seconds),
+ * files (name => [filename, content type, bytes]) to post multipart, body
+ * (a raw body; send its Content-Type in headers), bind (the local
+ * address to send from, such as 127.0.0.2), protocol_version (1.1 to
+ * send HTTP/1.1; 1.0 by default) and sink (a file to write the body to, for
+ * a large download; the body returned is then empty).
+ *
+ * @return array{status:int,headers:list<string>,body:string,location:string,bytes:int}
+ */
+function bts_http(string $url, array &$cookies, ?array $form = null, array $options = []): array
+{
     $headers = ['User-Agent: ' . (string)($options['user_agent'] ?? 'Bonumark Disposable Site Regression'), 'Connection: close'];
     foreach ((array)($options['headers'] ?? []) as $header) {
         $headers[] = (string)$header;
@@ -409,7 +1160,10 @@ function bts_request(string $id, string $path, array &$cookies, ?array $form = n
     if ($cookies !== []) {
         $headers[] = 'Cookie: ' . implode('; ', array_map(static fn(string $key, string $value): string => $key . '=' . $value, array_keys($cookies), $cookies));
     }
-    $http = ['method' => (string)($options['method'] ?? ($form === null && empty($options['files']) ? 'GET' : 'POST')), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => (int)($options['timeout'] ?? 60)];
+    $http = ['method' => (string)($options['method'] ?? ($form === null && empty($options['files']) && !isset($options['body']) ? 'GET' : 'POST')), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => (float)($options['timeout'] ?? 60)];
+    if (isset($options['protocol_version'])) {
+        $http['protocol_version'] = (float)$options['protocol_version'];
+    }
     if (!empty($options['files'])) {
         $boundary = 'bts-' . bin2hex(random_bytes(12));
         $body = '';
@@ -430,11 +1184,31 @@ function bts_request(string $id, string $path, array &$cookies, ?array $form = n
         $http['content'] = (string)$options['body'];
     }
     $http['header'] = implode("\r\n", $headers);
-    $stream = @fopen($site['base'] . $path, 'r', false, stream_context_create(['http' => $http]));
-    if ($stream === false) {
-        throw new RuntimeException('HTTP request failed: ' . $path);
+    $context = ['http' => $http];
+    if (isset($options['bind'])) {
+        $context['socket'] = ['bindto' => (string)$options['bind'] . ':0'];
     }
-    $body = (string)stream_get_contents($stream);
+    // Headers come from the stream; PHP 8.5 deprecates the variable file_get_contents() fills.
+    $stream = @fopen($url, 'r', false, stream_context_create($context));
+    if ($stream === false) {
+        $query = (string)parse_url($url, PHP_URL_QUERY);
+        throw new RuntimeException('HTTP request failed: ' . (string)parse_url($url, PHP_URL_PATH) . ($query !== '' ? '?' . $query : '') . (isset($options['bind']) ? ' from ' . $options['bind'] : ''));
+    }
+    if (isset($options['sink'])) {
+        $output = fopen((string)$options['sink'], 'wb');
+        $bytes = $output === false ? false : stream_copy_to_stream($stream, $output);
+        if ($output !== false) {
+            fclose($output);
+        }
+        if ($bytes === false) {
+            fclose($stream);
+            throw new RuntimeException('Could not write the response to ' . $options['sink'] . '.');
+        }
+        $body = '';
+    } else {
+        $body = (string)stream_get_contents($stream);
+        $bytes = strlen($body);
+    }
     $meta = stream_get_meta_data($stream);
     fclose($stream);
     $lines = array_values(array_map('strval', (array)($meta['wrapper_data'] ?? [])));
@@ -453,7 +1227,7 @@ function bts_request(string $id, string $path, array &$cookies, ?array $form = n
             $location = trim(substr($line, 9));
         }
     }
-    return ['status' => (int)($status[1] ?? 0), 'headers' => $lines, 'body' => $body, 'location' => $location];
+    return ['status' => (int)($status[1] ?? 0), 'headers' => $lines, 'body' => $body, 'location' => $location, 'bytes' => (int)$bytes];
 }
 
 /** The value of one response header, or '' when it was not sent. */
@@ -467,26 +1241,72 @@ function bts_header(array $response, string $name): string
     return '';
 }
 
-/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
-function bts_token(string $html, string $action = ''): string
+/** Every Set-Cookie line of a response, as sent. */
+function bts_set_cookies(array $response): array
 {
-    $pattern = $action === '' ? '/name="csrf_token"\s+value="([^"]+)"/' : '/name="csrf_token"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
+    return array_values(array_filter($response['headers'], static fn(string $line): bool => stripos($line, 'Set-Cookie:') === 0));
+}
+
+/** What a response's Set-Cookie line for $name sets, "value; attributes", or '' when it sets none. */
+function bts_set_cookie(array $response, string $name): string
+{
+    foreach ($response['headers'] as $line) {
+        if (preg_match('/^Set-Cookie:\s*' . preg_quote($name, '/') . '=(.*)$/i', $line, $match) === 1) {
+            return trim($match[1]);
+        }
+    }
+    return '';
+}
+
+/** The first form's token, or with $action, the token of the form whose hidden action is $action. */
+function bts_token(string $html, string $action = '', string $field = 'csrf_token'): string
+{
+    $name = preg_quote($field, '/');
+    $pattern = $action === '' ? '/name="' . $name . '"\s+value="([^"]+)"/' : '/name="' . $name . '"\s+value="([^"]+)">\s*<input type="hidden" name="action" value="' . preg_quote($action, '/') . '"/';
     if (!preg_match($pattern, $html, $match)) {
-        throw new RuntimeException('Missing CSRF token in rendered form.');
+        throw new RuntimeException($field === 'csrf_token' ? 'Missing CSRF token in rendered form.' : 'Missing ' . $field . ' in rendered form.');
     }
     return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
 }
 
-/** Sign in through the Admin login form and return the session cookies. */
-function bts_login(string $id, string $username = 'owner', string $password = BTS_OWNER_PASSWORD): array
+/**
+ * Submit a sign-in form as a browser does: the Admin form, or with path
+ * /account.php the account page's. Options: path, remember (true to tick
+ * Remember me), request (bts_http() options for both requests). Returns
+ * the cookie jar, the sign-in response, and the token the form carried.
+ *
+ * @return array{cookies:array,response:array,token:string}
+ */
+function bts_sign_in(string $id, string $username = 'owner', string $password = BTS_OWNER_PASSWORD, array $options = []): array
 {
+    $path = (string)($options['path'] ?? '/admin/login.php');
+    $request = (array)($options['request'] ?? []);
     $cookies = [];
-    $form = bts_request($id, '/admin/login.php', $cookies);
-    $result = bts_request($id, '/admin/login.php', $cookies, ['csrf_token' => bts_token($form['body']), 'username' => $username, 'password' => $password]);
-    if ($result['status'] !== 302) {
-        throw new RuntimeException('Could not sign in as ' . $username . ' (HTTP ' . $result['status'] . ').');
+    $page = bts_request($id, $path, $cookies, null, $request);
+    $form = ['csrf_token' => bts_token($page['body'])];
+    if (str_starts_with($path, '/account.php')) {
+        $form['action'] = 'login';
     }
-    return $cookies;
+    $form['username'] = $username;
+    $form['password'] = $password;
+    if (!empty($options['remember'])) {
+        $form['remember_me'] = '1';
+    }
+    $response = bts_request($id, $path, $cookies, $form, $request);
+    return ['cookies' => $cookies, 'response' => $response, 'token' => $form['csrf_token']];
+}
+
+/** Sign in through the Admin login form, or another sign-in form, and return the session cookies. */
+function bts_login(string $id, string $username = 'owner', string $password = BTS_OWNER_PASSWORD, array $options = []): array
+{
+    $signIn = bts_sign_in($id, $username, $password, $options);
+    if ($signIn['response']['status'] !== 302) {
+        throw new RuntimeException('Could not sign in as ' . $username . ' (HTTP ' . $signIn['response']['status'] . ').');
+    }
+    if (!empty($options['remember']) && (string)($signIn['cookies']['bms_remember'] ?? '') === '') {
+        throw new RuntimeException('Signing in did not remember ' . $username . '.');
+    }
+    return $signIn['cookies'];
 }
 
 /** Every named field of the first form that contains $marker, as a browser submits it. */
@@ -531,14 +1351,48 @@ function bts_form_fields(string $html, string $marker): array
     throw new RuntimeException('No form contains ' . $marker . '.');
 }
 
-/** One row of a site's table, or [] when none matches. */
-function bts_row(string $id, string $table, string $where, array $parameters = []): array
+// ---------------------------------------------------------------- Markup
+
+/** The attributes of one tag's markup, such as ' class="a" href="/x"', decoded. */
+function bts_attributes(string $markup): array
 {
-    $statement = bts_pdo()->prepare('SELECT * FROM `' . bts_site($id)['prefix'] . $table . '` WHERE ' . $where . ' ORDER BY id ASC LIMIT 1');
-    $statement->execute($parameters);
-    $row = $statement->fetch(PDO::FETCH_ASSOC);
-    return is_array($row) ? $row : [];
+    preg_match_all('/([a-zA-Z-]+)="([^"]*)"/', $markup, $matches, PREG_SET_ORDER);
+    $attributes = [];
+    foreach ($matches as $match) {
+        $attributes[$match[1]] = html_entity_decode($match[2], ENT_QUOTES, 'UTF-8');
+    }
+    return $attributes;
 }
+
+/** Every link of $html, or only those with $class: its attributes, and its text as label. */
+function bts_links(string $html, string $class = ''): array
+{
+    preg_match_all('/<a\b([^>]*)>(.*?)<\/a>/s', $html, $matches, PREG_SET_ORDER);
+    $links = [];
+    foreach ($matches as $match) {
+        $attributes = bts_attributes($match[1]);
+        if ($class !== '' && !in_array($class, explode(' ', $attributes['class'] ?? ''), true)) {
+            continue;
+        }
+        $attributes['label'] = trim(html_entity_decode(strip_tags($match[2]), ENT_QUOTES, 'UTF-8'));
+        $links[] = $attributes;
+    }
+    return $links;
+}
+
+/** The content of the navigation landmark with $class, never similarly named page content. */
+function bts_landmark(string $html, string $class): string
+{
+    preg_match_all('/<nav\b([^>]*)>(.*?)<\/nav>/s', $html, $matches, PREG_SET_ORDER);
+    foreach ($matches as $match) {
+        if (in_array($class, explode(' ', bts_attributes($match[1])['class'] ?? ''), true)) {
+            return $match[2];
+        }
+    }
+    throw new RuntimeException('Missing navigation landmark: ' . $class);
+}
+
+// ---------------------------------------------------------------- Fixtures
 
 /**
  * A file for php_ini auto_prepend_file that saves an edit of a post in the
@@ -551,7 +1405,7 @@ function bts_row(string $id, string $table, string $where, array $parameters = [
  */
 function bts_edit_before_write_hook(string $marker): string
 {
-    $hook = sys_get_temp_dir() . '/bms-edit-before-write-' . bin2hex(random_bytes(4)) . '.php';
+    $hook = bts_temp_file('edit-before-write', '.php');
     $code = <<<'PHP'
         <?php
         // Written by bts_edit_before_write_hook() in scripts/fixtures/disposable-site.php.

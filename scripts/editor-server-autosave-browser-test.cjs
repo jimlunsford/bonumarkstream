@@ -2,6 +2,8 @@
 // each post on the server, then saves it, refused and accepted, and reopens
 // it. Started by scripts/editor-server-autosave-runtime-test.php, which seeds
 // the records, reads the database at each point, and checks the results.
+// Every wait has a time limit, and a wait that runs out says what it was
+// waiting for.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
@@ -11,11 +13,31 @@ if (!/^http:\/\/127\.0\.0\.1:\d+(\/.*)?$/.test(base) || process.env.BMS_DB_DANGE
   throw Error('A disposable loopback install is required.');
 }
 fs.mkdirSync(out, {recursive: true});
+const LIMIT = 15000;
+
+// Waits for promise for at most LIMIT milliseconds. When it fails or runs
+// late, the error says what the test was waiting for.
+const within = async (what, promise) => {
+  promise.catch(() => {});
+  let timer;
+  const late = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(Error('nothing happened for ' + LIMIT / 1000 + ' seconds')), LIMIT);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } catch (error) {
+    throw Error('Waiting for ' + what + ': ' + String(error.message).split('\n')[0]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
   try {
     const context = await browser.newContext({viewport: {width: 1440, height: 900}});
+    context.setDefaultTimeout(LIMIT);
+    context.setDefaultNavigationTimeout(LIMIT);
     const origin = new URL(base).origin;
     await context.route('**/*', (route) => (new URL(route.request().url()).origin === origin ? route.continue() : route.abort()));
     const page = await context.newPage();
@@ -38,11 +60,13 @@ fs.mkdirSync(out, {recursive: true});
     // returns whether it offers to restore one.
     const open = async (url) => {
       const asked = page.waitForResponse(isAutosave('GET'));
-      await page.goto(base + url);
-      await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
-      await (await asked).finished();
+      asked.catch(() => {});
+      await within('the editor at ' + url + ' to load', page.goto(base + url));
+      await within('the editor at ' + url + ' to start', page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'}));
+      const response = await within('the editor at ' + url + ' to ask the server for an autosave', asked);
+      await within('the server\'s autosave answer for ' + url + ' to arrive in full', response.finished());
       await new Promise((resolve) => setTimeout(resolve, 750));
-      return page.locator('[data-autosave-banner]').evaluate((banner) => !banner.hidden && banner.style.display !== 'none');
+      return within('the restore offer of the editor at ' + url, page.locator('[data-autosave-banner]').evaluate((banner) => !banner.hidden && banner.style.display !== 'none'));
     };
     const typeInVisual = async (text) => {
       if ((await page.locator('[data-bonumark-editor]').getAttribute('data-current-mode')) !== 'visual') {
@@ -54,20 +78,21 @@ fs.mkdirSync(out, {recursive: true});
     };
     const autosave = async () => {
       const saved = page.waitForResponse(isAutosave('POST'));
-      await page.clock.runFor(31000);
-      const response = await saved;
-      await response.finished();
+      saved.catch(() => {});
+      await within('the page clock to move 31 seconds on', page.clock.runFor(31000));
+      const response = await within('the editor to autosave to the server', saved);
+      await within('the server\'s answer to the autosave to arrive in full', response.finished());
       if (!response.ok()) { throw Error('Autosave failed: ' + response.status()); }
     };
     const save = async () => {
-      await Promise.all([page.waitForNavigation(), page.locator('.publish-main-button').first().click()]);
+      await within('the save to open the next page', Promise.all([page.waitForNavigation(), page.locator('.publish-main-button').first().click()]));
     };
     const notice = () => page.locator('.admin-content').first().innerText().then((text) => text.slice(0, 400));
 
-    await page.goto(base + '/admin/login.php');
+    await within('the sign-in page to load', page.goto(base + '/admin/login.php'));
     await page.locator('[name=username]').fill('owner');
     await page.locator('[name=password]').fill(password);
-    await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+    await within('signing in to open Admin', Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]));
 
     // The server refuses a Stream Post's save that takes another post's
     // slug, and a published Page's save that changes its live URL unconfirmed.

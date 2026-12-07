@@ -69,18 +69,6 @@ bts_require_database();
 
 $source = (string)getenv('BMS_PLAIN_TEXT_TEST_SOURCE') ?: dirname(__DIR__);
 
-/** A value as the check's label shows it. */
-function plain_text_show(mixed $value): string
-{
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
-}
-
-/** Checks that $actual is $expected, and shows what it is. */
-function plain_text_expect(mixed $actual, string $expected, string $what): void
-{
-    bts_check($actual === $expected, $what . ' reads ' . plain_text_show($expected) . ($actual === $expected ? '' : ' (got ' . plain_text_show($actual) . ')'));
-}
-
 bts_section('Plain text from HTML', static function () use ($source): void {
     $site = bts_site_start(['source' => $source]);
     $html = '<h2>Heading</h2><p>First paragraph</p><p>Line one<br>line two</p><ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>'
@@ -135,25 +123,25 @@ bts_section('Plain text from HTML', static function () use ($source): void {
         bts_out($results);
         PHP, ['html' => $html, 'inline' => $inline, 'remote' => $remote, 'blocks' => $remoteBlocks]);
 
-    plain_text_expect($results['plain'] ?? null, $text, 'bms_plain_text() of headings, paragraphs, a line break, nested list items, table cells, a quote, and a div');
-    plain_text_expect($results['plain inline'] ?? null, $inlineText, 'bms_plain_text() of text with <strong>, <em>, and <a> inside words');
-    plain_text_expect($results['identity'] ?? null, $text, 'The site identity text (site name, tagline, footer)');
-    plain_text_expect($results['about'] ?? null, 'About: First Second A B c d', 'The Profile description from About text with a numbered list and a table');
-    plain_text_expect($results['headline'] ?? null, 'Writer Baker Runner', 'The Profile description from a headline with a list');
-    plain_text_expect($results['remote'] ?? null, $remoteText, "A remote reply's text");
-    plain_text_expect($results['remote sanitized'] ?? null, $remoteText, "The text stored with a remote reply's sanitized HTML");
-    plain_text_expect($results['remote html'] ?? null, $remoteHtml, "A remote reply's sanitized HTML, with nothing taken out, as before");
-    plain_text_expect($results['remote blocks html'] ?? null, 'First Second Heading<p>Para</p>A B 1 2 Term Def Before after', "A remote reply's sanitized HTML, from divs, a heading, a table, a definition list, and a rule");
-    plain_text_expect($results['seo title'] ?? null, 'Morning run & swim', 'bms_seo_clean_title() of a title with a line break');
-    plain_text_expect($results['remote fallback'] ?? null, '<p>Title Subtitle Cell c Cell d</p>', 'The HTML made from a remote reply without the DOM extension');
-    plain_text_expect($results['link preview'] ?? null, $text, "A link preview's title or description");
-    plain_text_expect($results['json body'] ?? null, $markdown, 'A Generic JSON import body');
+    bts_check_same($results['plain'] ?? null, $text, 'bms_plain_text() of headings, paragraphs, a line break, nested list items, table cells, a quote, and a div');
+    bts_check_same($results['plain inline'] ?? null, $inlineText, 'bms_plain_text() of text with <strong>, <em>, and <a> inside words');
+    bts_check_same($results['identity'] ?? null, $text, 'The site identity text (site name, tagline, footer)');
+    bts_check_same($results['about'] ?? null, 'About: First Second A B c d', 'The Profile description from About text with a numbered list and a table');
+    bts_check_same($results['headline'] ?? null, 'Writer Baker Runner', 'The Profile description from a headline with a list');
+    bts_check_same($results['remote'] ?? null, $remoteText, "A remote reply's text");
+    bts_check_same($results['remote sanitized'] ?? null, $remoteText, "The text stored with a remote reply's sanitized HTML");
+    bts_check_same($results['remote html'] ?? null, $remoteHtml, "A remote reply's sanitized HTML, with nothing taken out, as before");
+    bts_check_same($results['remote blocks html'] ?? null, 'First Second Heading<p>Para</p>A B 1 2 Term Def Before after', "A remote reply's sanitized HTML, from divs, a heading, a table, a definition list, and a rule");
+    bts_check_same($results['seo title'] ?? null, 'Morning run & swim', 'bms_seo_clean_title() of a title with a line break');
+    bts_check_same($results['remote fallback'] ?? null, '<p>Title Subtitle Cell c Cell d</p>', 'The HTML made from a remote reply without the DOM extension');
+    bts_check_same($results['link preview'] ?? null, $text, "A link preview's title or description");
+    bts_check_same($results['json body'] ?? null, $markdown, 'A Generic JSON import body');
     $wordpress = $results['wordpress'] ?? [];
-    plain_text_expect($wordpress['description'] ?? null, 'Excerpt one Excerpt two', 'A WordPress import description, from its excerpt');
+    bts_check_same($wordpress['description'] ?? null, 'Excerpt one Excerpt two', 'A WordPress import description, from its excerpt');
     $body = (string)($wordpress['body'] ?? '');
     // A WordPress table is a Markdown table (Work 59F, L51).
     foreach (['## Head line' => 'a heading with a line break', "| Cell c | Cell d |\n| --- | --- |" => 'table cells', '- Para one Para two' => 'a list item of two paragraphs', '[Link label](https://example.com/)' => 'a link label with a line break'] as $needle => $what) {
-        bts_check(str_contains($body, $needle), 'A WordPress import body keeps ' . $what . ' apart: ' . plain_text_show($needle) . (str_contains($body, $needle) ? '' : ' (body ' . plain_text_show($body) . ')'));
+        bts_check(str_contains($body, $needle), 'A WordPress import body keeps ' . $what . ' apart: ' . bts_show($needle) . (str_contains($body, $needle) ? '' : ' (body ' . bts_show($body) . ')'));
     }
 
     // The public Profile's description, from a bio.
@@ -163,9 +151,9 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $profile = bts_request($site, '/profile/owner', $visitor);
     $description = 'Things I make: Bread Coffee Pour-over Day Bake Mon Rye';
     $found = preg_match('#<meta name="description" content="([^"]*)"#', (string)$profile['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
-    plain_text_expect($found, $description, 'The public Profile\'s meta description, from a bio with a list, a nested item, and a table');
+    bts_check_same($found, $description, 'The public Profile\'s meta description, from a bio with a list, a nested item, and a table');
     $og = preg_match('#<meta property="og:description" content="([^"]*)"#', (string)$profile['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
-    plain_text_expect($og, $description, 'The public Profile\'s og:description');
+    bts_check_same($og, $description, 'The public Profile\'s og:description');
     bts_check(str_contains((string)$profile['body'], '"description":"' . $description . '"'), 'The public Profile\'s structured data has the same description');
 
     // Admin: a scheduled Stream Post with no title, on the Dashboard.
@@ -180,7 +168,7 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $owner = bts_login($site);
     $dashboard = bts_request($site, '/admin/', $owner);
     $title = preg_match('#<h3>([^<]*Second item[^<]*)</h3>#', (string)$dashboard['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
-    plain_text_expect($title, 'First item Second item', 'The Dashboard\'s title for a scheduled Stream Post with no title and an HTML list for a body');
+    bts_check_same($title, 'First item Second item', 'The Dashboard\'s title for a scheduled Stream Post with no title and an HTML list for a body');
 
     // The Account page's excerpts of the owner's comments (Work 59D, L55).
     $comments = ['<p>Bread</p><p>Coffee</p>' => 'Bread Coffee', 'I <3 this' => 'I <3 this'];
@@ -197,7 +185,7 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     preg_match_all('#<article class="account-activity-item">.*?<p>([^<]*)</p>#s', $account, $matches);
     $excerpts = array_map(static fn(string $excerpt): string => html_entity_decode($excerpt, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches[1] ?? []);
     foreach ($comments as $body => $expected) {
-        bts_check(in_array($expected, $excerpts, true), 'The Account page\'s excerpt of a comment written ' . plain_text_show($body) . ' reads ' . plain_text_show($expected) . (in_array($expected, $excerpts, true) ? '' : ' (excerpts ' . plain_text_show($excerpts) . ')'));
+        bts_check(in_array($expected, $excerpts, true), 'The Account page\'s excerpt of a comment written ' . bts_show($body) . ' reads ' . bts_show($expected) . (in_array($expected, $excerpts, true) ? '' : ' (excerpts ' . bts_show($excerpts) . ')'));
     }
 
     // Admin: the import preview's excerpts. A Generic JSON item's body is
@@ -213,17 +201,11 @@ bts_section('Plain text from HTML', static function () use ($source): void {
             $preview = bts_request($site, '/admin/import.php', $owner);
         }
         $shown = preg_match('#<div class="import-preview-list">.*?<p>([^<]*)</p>#s', (string)$preview['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') : null;
-        plain_text_expect($shown, $expected, 'The import preview\'s excerpt of ' . $what);
+        bts_check_same($shown, $expected, 'The import preview\'s excerpt of ' . $what);
     }
 
     // The editor, in Chrome: word counts, and HTML pasted into the Visual pane.
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         bts_site_stop($site);
         return;
     }
@@ -243,17 +225,15 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $report = sys_get_temp_dir() . '/bms-plain-text-' . bin2hex(random_bytes(4));
     mkdir($report, 0700, true);
     $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'counted' => 'counted-post.md', 'typed' => 'typed-post.md', 'pasted' => 'pasted-post.md']);
-    $browser = proc_open(['node', __DIR__ . '/plain-text-blocks-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($browser);
+    $status = bts_command(['node', __DIR__ . '/plain-text-blocks-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log')['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     if (!bts_check($status === 0 && $result !== [] && ($result['errors'] ?? []) === [], 'Chrome ran the editor checks' . (($result['errors'] ?? []) === [] ? '' : ' (' . implode('; ', (array)$result['errors']) . ')'))) {
         fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));
     }
     $counted = (array)($result['counted'] ?? []);
-    plain_text_expect($counted['words'] ?? null, '10 words', 'The Visual pane\'s word count for a paragraph of three words, a list of three items with one nested, and a table of four cells (' . ($counted['characters'] ?? 'no character count') . ')');
+    bts_check_same($counted['words'] ?? null, '10 words', 'The Visual pane\'s word count for a paragraph of three words, a list of three items with one nested, and a table of four cells (' . ($counted['characters'] ?? 'no character count') . ')');
     $typed = (array)($result['typed'] ?? []);
-    plain_text_expect($typed['words'] ?? null, '3 words', 'The Visual pane\'s word count after Enter, "Beta", Shift+Enter, and "Gamma" are typed after "Alpha" (' . ($typed['characters'] ?? 'no character count') . ')');
+    bts_check_same($typed['words'] ?? null, '3 words', 'The Visual pane\'s word count after Enter, "Beta", Shift+Enter, and "Gamma" are typed after "Alpha" (' . ($typed['characters'] ?? 'no character count') . ')');
     $markdown = (string)($result['pasted']['markdown'] ?? '');
     $stored = (string)(bts_row($site, 'posts', 'slug = ?', ['pasted-post'])['content_body'] ?? '');
     foreach ([
@@ -263,8 +243,8 @@ bts_section('Plain text from HTML', static function () use ($source): void {
         'Use `one two` here' => 'the lines of inline code',
         "```\nline one\nline two\n```" => 'a code block laid out as a list, one item a line',
     ] as $needle => $what) {
-        bts_check(str_contains($markdown, $needle), 'HTML pasted into an empty Visual pane keeps ' . $what . ' apart in Markdown mode: ' . plain_text_show($needle) . (str_contains($markdown, $needle) ? '' : ' (Markdown ' . plain_text_show($markdown) . ')'));
-        bts_check(str_contains($stored, $needle), 'Update Post saves the same: ' . plain_text_show($needle) . (str_contains($stored, $needle) ? '' : ' (saved ' . plain_text_show($stored) . ')'));
+        bts_check(str_contains($markdown, $needle), 'HTML pasted into an empty Visual pane keeps ' . $what . ' apart in Markdown mode: ' . bts_show($needle) . (str_contains($markdown, $needle) ? '' : ' (Markdown ' . bts_show($markdown) . ')'));
+        bts_check(str_contains($stored, $needle), 'Update Post saves the same: ' . bts_show($needle) . (str_contains($stored, $needle) ? '' : ' (saved ' . bts_show($stored) . ')'));
     }
     bts_remove_tree($report);
     bts_site_stop($site);
@@ -281,29 +261,29 @@ bts_section('"<3" in the site name, tagline, Dashboard, and import preview (Work
     $save = static function (string $name, string $tagline) use ($site, &$owner): void {
         $page = bts_request($site, '/admin/settings.php', $owner);
         $saved = bts_request($site, '/admin/settings.php', $owner, ['csrf_token' => bts_token((string)$page['body']), 'site_name' => $name, 'site_tagline' => $tagline, 'timezone' => 'UTC', 'site_admin_email' => '']);
-        bts_check($saved['status'] === 302, 'Admin → General settings saves the site name ' . plain_text_show($name) . ' and the tagline ' . plain_text_show($tagline));
+        bts_check($saved['status'] === 302, 'Admin → General settings saves the site name ' . bts_show($name) . ' and the tagline ' . bts_show($tagline));
     };
 
     // The site name as plain text.
     $save($heart, 'Plain tagline');
     $manifest = json_decode((string)bts_request($site, '/manifest.php', $visitor)['body'], true) ?: [];
-    plain_text_expect($manifest['name'] ?? null, $heart, 'The web app manifest\'s name, from the site name ' . plain_text_show($heart) . ',');
-    plain_text_expect($manifest['short_name'] ?? null, $heart, 'The web app manifest\'s short name');
+    bts_check_same($manifest['name'] ?? null, $heart, 'The web app manifest\'s name, from the site name ' . bts_show($heart) . ',');
+    bts_check_same($manifest['short_name'] ?? null, $heart, 'The web app manifest\'s short name');
 
     // The tagline: saved in full, and in full as plain text.
     $save('Heart site', $heart);
     $read = bts_pdo()->prepare('SELECT setting_value FROM `' . bts_site($site)['prefix'] . "settings` WHERE setting_key = 'site_tagline'");
     $read->execute();
     $stored = $read->fetchColumn();
-    plain_text_expect(is_string($stored) ? html_entity_decode($stored, ENT_QUOTES | ENT_HTML5, 'UTF-8') : null, $heart, 'The tagline Admin saves, as text,');
+    bts_check_same(is_string($stored) ? html_entity_decode($stored, ENT_QUOTES | ENT_HTML5, 'UTF-8') : null, $heart, 'The tagline Admin saves, as text,');
     $home = (string)bts_request($site, '/', $visitor)['body'];
-    plain_text_expect($find($home, '#<p class="site-tagline">([^<]*)</p>#'), $heart, 'The tagline in the public header');
-    plain_text_expect($find($home, '#<meta name="description" content="([^"]*)"#'), $heart, 'The home page\'s description, from the tagline,');
-    plain_text_expect($find($home, '#<title>([^<]*)</title>#'), 'Heart site | ' . $heart, 'The home page\'s title, with the tagline,');
+    bts_check_same($find($home, '#<p class="site-tagline">([^<]*)</p>#'), $heart, 'The tagline in the public header');
+    bts_check_same($find($home, '#<meta name="description" content="([^"]*)"#'), $heart, 'The home page\'s description, from the tagline,');
+    bts_check_same($find($home, '#<title>([^<]*)</title>#'), 'Heart site | ' . $heart, 'The home page\'s title, with the tagline,');
     $feed = (string)bts_request($site, '/feed.xml', $visitor)['body'];
-    plain_text_expect($find($feed, '#<channel>.*?<description>([^<]*)</description>#s'), $heart, 'The feed\'s description, from the tagline,');
+    bts_check_same($find($feed, '#<channel>.*?<description>([^<]*)</description>#s'), $heart, 'The feed\'s description, from the tagline,');
     $manifest = json_decode((string)bts_request($site, '/manifest.php', $visitor)['body'], true) ?: [];
-    plain_text_expect($manifest['description'] ?? null, $heart, 'The web app manifest\'s description, from the tagline,');
+    bts_check_same($manifest['description'] ?? null, $heart, 'The web app manifest\'s description, from the tagline,');
 
     // Admin: a scheduled Stream Post with no title, on the Dashboard.
     foreach ([$heart => $heart, 'Use `<div>` here' => 'Use <div> here'] as $body => $expected) {
@@ -318,7 +298,7 @@ bts_section('"<3" in the site name, tagline, Dashboard, and import preview (Work
             PHP, ['body' => $body]);
         preg_match_all('#<h3>([^<]*)</h3>#', (string)bts_request($site, '/admin/', $owner)['body'], $matches);
         $titles = array_map(static fn(string $title): string => html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches[1] ?? []);
-        bts_check(in_array($expected, $titles, true), 'The Dashboard\'s title for a scheduled Stream Post with no title and the body ' . plain_text_show($body) . ' reads ' . plain_text_show($expected) . (in_array($expected, $titles, true) ? '' : ' (titles ' . plain_text_show($titles) . ')'));
+        bts_check(in_array($expected, $titles, true), 'The Dashboard\'s title for a scheduled Stream Post with no title and the body ' . bts_show($body) . ' reads ' . bts_show($expected) . (in_array($expected, $titles, true) ? '' : ' (titles ' . bts_show($titles) . ')'));
     }
 
     // Admin: the import preview's excerpt of a Markdown file.
@@ -327,7 +307,7 @@ bts_section('"<3" in the site name, tagline, Dashboard, and import preview (Work
     if ($preview['status'] === 302) {
         $preview = bts_request($site, '/admin/import.php', $owner);
     }
-    plain_text_expect($find((string)$preview['body'], '#<div class="import-preview-list">.*?<p>([^<]*)</p>#s'), $heart, 'The import preview\'s excerpt of a Markdown file with the text ' . plain_text_show($heart) . ',');
+    bts_check_same($find((string)$preview['body'], '#<div class="import-preview-list">.*?<p>([^<]*)</p>#s'), $heart, 'The import preview\'s excerpt of a Markdown file with the text ' . bts_show($heart) . ',');
     bts_site_stop($site);
 });
 
@@ -411,27 +391,27 @@ bts_section('"<3" where text is taken from HTML (Work 59F, L63)', static functio
         bts_out($results);
         PHP, ['heart' => $heart]);
 
-    plain_text_expect($results['mail'] ?? null, $heart, 'The plain-text part of an HTML mail (PHPMailer\'s AltBody) of "<p>' . $heart . '</p>"');
-    plain_text_expect($results['link preview'] ?? null, $heart, 'bms_link_preview_trim_text() of ' . plain_text_show($heart));
+    bts_check_same($results['mail'] ?? null, $heart, 'The plain-text part of an HTML mail (PHPMailer\'s AltBody) of "<p>' . $heart . '</p>"');
+    bts_check_same($results['link preview'] ?? null, $heart, 'bms_link_preview_trim_text() of ' . bts_show($heart));
     foreach (['title', 'description', 'site name'] as $index => $what) {
-        plain_text_expect($results['fetched'][$index] ?? null, $heart, 'The ' . $what . ' of a link preview read from a page that has ' . plain_text_show($heart) . ' there');
+        bts_check_same($results['fetched'][$index] ?? null, $heart, 'The ' . $what . ' of a link preview read from a page that has ' . bts_show($heart) . ' there');
     }
-    plain_text_expect($results['place'] ?? null, $heart, 'bms_place_clean_text() of ' . plain_text_show($heart));
-    plain_text_expect($results['profile'] ?? null, $heart, 'bms_profile_metadata_plain_text() of ' . plain_text_show($heart));
-    plain_text_expect($results['remote'] ?? null, $heart, 'A name, content warning, or alt text from another ActivityPub server, ' . plain_text_show($heart) . ',');
-    plain_text_expect($results['remote reply'] ?? null, $heart, 'The text kept for a remote reply of "<p>' . $heart . '</p>"');
-    plain_text_expect($results['remote fallback'] ?? null, '<p>I &lt;3 this</p>', 'The HTML made from a remote reply of "<span>' . $heart . '</span>" without the DOM extension');
-    plain_text_expect($results['reply lines'] ?? null, $heart . "\nafter", 'bms_ap_admin_reply_lines() of HTML with a "<" that begins no tag');
+    bts_check_same($results['place'] ?? null, $heart, 'bms_place_clean_text() of ' . bts_show($heart));
+    bts_check_same($results['profile'] ?? null, $heart, 'bms_profile_metadata_plain_text() of ' . bts_show($heart));
+    bts_check_same($results['remote'] ?? null, $heart, 'A name, content warning, or alt text from another ActivityPub server, ' . bts_show($heart) . ',');
+    bts_check_same($results['remote reply'] ?? null, $heart, 'The text kept for a remote reply of "<p>' . $heart . '</p>"');
+    bts_check_same($results['remote fallback'] ?? null, '<p>I &lt;3 this</p>', 'The HTML made from a remote reply of "<span>' . $heart . '</span>" without the DOM extension');
+    bts_check_same($results['reply lines'] ?? null, $heart . "\nafter", 'bms_ap_admin_reply_lines() of HTML with a "<" that begins no tag');
 
     // Admin → Places: the place as Admin saves it, and as the list shows it.
     $places = bts_request($site, '/admin/places.php', $owner);
     $saved = bts_request($site, '/admin/places-save.php', $owner, ['csrf_token' => bts_token((string)$places['body']), 'name' => $heart, 'category' => 'other', 'area_label' => $heart, 'locality' => $heart, 'region' => $heart, 'country' => $heart, 'latitude' => '33.4484', 'longitude' => '-112.0740', 'default_display_mode' => 'exact']);
     $place = (array)((json_decode((string)$saved['body'], true) ?: [])['place'] ?? []);
     foreach (['name', 'area_label', 'locality', 'region', 'country'] as $field) {
-        plain_text_expect($place[$field] ?? null, $heart, 'The place\'s ' . $field . ' as Admin saves it');
+        bts_check_same($place[$field] ?? null, $heart, 'The place\'s ' . $field . ' as Admin saves it');
     }
     $list = (string)bts_request($site, '/admin/places.php', $owner)['body'];
-    plain_text_expect($find($list, '#<h2><a href="[^"]*place-edit\.php\?id=[0-9]+">([^<]*)</a></h2>#'), $heart, 'The place\'s name in Admin → Places');
+    bts_check_same($find($list, '#<h2><a href="[^"]*place-edit\.php\?id=[0-9]+">([^<]*)</a></h2>#'), $heart, 'The place\'s name in Admin → Places');
 
     // Quick Post: a link preview as the composer sends it, on the public page.
     $composer = bts_request($site, '/admin/stream-composer.php', $owner);
@@ -441,19 +421,19 @@ bts_section('"<3" where text is taken from HTML (Work 59F, L63)', static functio
     bts_check(in_array($posted['status'], [200, 302, 303], true), 'Quick Post publishes a post with a link preview (HTTP ' . $posted['status'] . ')');
     $card = (string)bts_request($site, '/stream/heart-preview/', $visitor)['body'];
     foreach (['title', 'description', 'site'] as $part) {
-        plain_text_expect($find($card, '#<span class="stream-link-preview-' . $part . ' ledger-link-preview-' . $part . '">([^<]*)</span>#'), $heart, 'The public link preview\'s ' . $part);
+        bts_check_same($find($card, '#<span class="stream-link-preview-' . $part . ' ledger-link-preview-' . $part . '">([^<]*)</span>#'), $heart, 'The public link preview\'s ' . $part);
     }
 
     // The public Profile's description, from the bio.
     $profile = (string)bts_request($site, '/profile/owner', $visitor)['body'];
-    plain_text_expect($find($profile, '#<meta name="description" content="([^"]*)"#'), $heart, 'The public Profile\'s meta description, from the bio ' . plain_text_show($heart) . ',');
+    bts_check_same($find($profile, '#<meta name="description" content="([^"]*)"#'), $heart, 'The public Profile\'s meta description, from the bio ' . bts_show($heart) . ',');
 
     // Admin → ActivityPub: each reply's lines.
     $activitypub = (string)bts_request($site, '/admin/activitypub.php', $owner)['body'];
     foreach (['inbox' => 'as the inbox stores it', 'raw' => 'whose stored HTML has a "<" that begins no tag'] as $name => $what) {
         $shown = $find($activitypub, '#<small>' . preg_quote('https://social.example/users/' . $name, '#') . '</small><p>(.*?)</p>#s');
         $shown = $shown === null ? null : (string)preg_replace('#<br\s*/?>\R?#', "\n", $shown);
-        plain_text_expect($shown, $heart . "\nafter", 'Admin → ActivityPub shows a reply ' . $what . ' as');
+        bts_check_same($shown, $heart . "\nafter", 'Admin → ActivityPub shows a reply ' . $what . ' as');
     }
     bts_site_stop($site);
 });

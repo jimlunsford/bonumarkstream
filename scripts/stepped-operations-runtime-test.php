@@ -123,13 +123,7 @@ bts_section('Exports and imports in steps', static function () use ($source): vo
         bms_stream_sort_keys_refresh_all();
         PHP);
 
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         bts_site_stop($site);
         return;
     }
@@ -144,9 +138,7 @@ bts_section('Exports and imports in steps', static function () use ($source): vo
         'noScript' => stepped_import_file($report . '/no-script.json', 'plain', 5),
     ];
     $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'root' => $root, 'files' => $files]);
-    $browser = proc_open(['node', __DIR__ . '/stepped-operations-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], [0 => ['pipe', 'r'], 1 => ['file', $report . '/browser.log', 'w'], 2 => ['file', $report . '/browser.log', 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($browser);
+    $status = bts_command(['node', __DIR__ . '/stepped-operations-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log')['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     if (!bts_check($status === 0 && $result !== [], 'Chrome ran the stepped export and import checks')) {
         fwrite(STDOUT, (string)@file_get_contents($report . '/browser.log'));

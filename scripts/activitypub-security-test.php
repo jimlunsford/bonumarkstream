@@ -67,6 +67,11 @@ $details = openssl_pkey_get_details($keyResource);
 $publicKey = is_array($details) ? (string)$details['key'] : '';
 bms_ap_security_assert($publicKey !== '', 'The test public key could not be exported.');
 
+// A signed request, checked as the inbox checks it: first everything that
+// needs no key, then the signature with the signer's public key.
+$verify = static fn(array $request, string $publicKeyPem, int $now): array
+    => bms_activitypub_verify_prepared_http_signature(bms_activitypub_prepare_http_signature($request, $now), $publicKeyPem, $request['resolver'] ?? null);
+
 $body = '{"id":"https://remote.example/activities/1","type":"Follow","actor":"https://remote.example/actor","object":"https://local.example/activitypub/actor"}';
 $now = 1770000000;
 $date = gmdate('D, d M Y H:i:s', $now) . ' GMT';
@@ -82,14 +87,14 @@ $request = [
     'body' => $body,
     'headers' => ['host' => 'local.example', 'date' => $date, 'digest' => $digest, 'signature' => $signature],
 ];
-$verified = bms_activitypub_verify_http_signature($request, $publicKey, $now);
+$verified = $verify($request, $publicKey, $now);
 bms_ap_security_assert((string)$verified['key_id'] === 'https://remote.example/actor#main-key', 'A valid HTTP signature should return its key ID.');
 bms_ap_security_assert((string)$verified['format'] === 'legacy', 'The legacy signature format should be identified explicitly.');
 
 $authorizationRequest = $request;
 unset($authorizationRequest['headers']['signature']);
 $authorizationRequest['headers']['authorization'] = 'Signature ' . $signature;
-bms_ap_security_assert(isset(bms_activitypub_verify_http_signature($authorizationRequest, $publicKey, $now)['fingerprint']), 'Authorization: Signature should be supported.');
+bms_ap_security_assert(isset($verify($authorizationRequest, $publicKey, $now)['fingerprint']), 'Authorization: Signature should be supported.');
 
 $contentDigest = 'sha-256=:' . base64_encode(hash('sha256', $body, true)) . ':';
 $contentDigestSigning = "(request-target): post /activitypub/inbox\nhost: local.example\ndate: {$date}\ncontent-digest: {$contentDigest}";
@@ -99,7 +104,7 @@ $contentDigestRequest = $request;
 unset($contentDigestRequest['headers']['digest']);
 $contentDigestRequest['headers']['content-digest'] = $contentDigest;
 $contentDigestRequest['headers']['signature'] = 'keyId="https://remote.example/actor#main-key",algorithm="rsa-sha256",headers="(request-target) host date content-digest",signature="' . base64_encode($contentDigestSignature) . '"';
-bms_ap_security_assert(isset(bms_activitypub_verify_http_signature($contentDigestRequest, $publicKey, $now)['fingerprint']), 'A signed RFC-style Content-Digest should be supported.');
+bms_ap_security_assert(isset($verify($contentDigestRequest, $publicKey, $now)['fingerprint']), 'A signed RFC-style Content-Digest should be supported.');
 
 $rfcContentDigest = 'sha-256=:' . base64_encode(hash('sha256', $body, true)) . ':';
 $rfcSignatureParams = '("@method" "@target-uri" "content-digest");created=' . $now
@@ -123,9 +128,9 @@ $rfcRequest = [
         'signature' => 'sig1=:' . base64_encode($rfcRawSignature) . ':',
     ],
 ];
-$rfcVerified = bms_activitypub_verify_http_signature($rfcRequest, $publicKey, $now);
+$rfcVerified = $verify($rfcRequest, $publicKey, $now);
 bms_ap_security_assert((string)$rfcVerified['format'] === 'rfc9421', 'A valid RFC 9421 signature should be verified and identified.');
-bms_ap_security_assert((string)bms_activitypub_signature_metadata($rfcRequest)['key_id'] === 'https://remote.example/actor#main-key', 'RFC 9421 key metadata should be available before actor discovery.');
+bms_ap_security_assert((string)bms_activitypub_prepare_http_signature($rfcRequest, $now)['key_id'] === 'https://remote.example/actor#main-key', 'RFC 9421 key metadata should be available before actor discovery.');
 
 $rfcSplitTargetParams = '("@method" "@authority" "@path" "content-digest");created=' . $now
     . ';keyid="https://remote.example/actor#main-key"';
@@ -139,36 +144,36 @@ bms_ap_security_assert(openssl_sign($rfcSplitTargetSigning, $rfcSplitTargetSigna
 $rfcSplitTargetRequest = $rfcRequest;
 $rfcSplitTargetRequest['headers']['signature-input'] = 'sig2=' . $rfcSplitTargetParams;
 $rfcSplitTargetRequest['headers']['signature'] = 'sig2=:' . base64_encode($rfcSplitTargetSignature) . ':';
-bms_ap_security_assert(isset(bms_activitypub_verify_http_signature($rfcSplitTargetRequest, $publicKey, $now)['fingerprint']), 'RFC 9421 authority and path target coverage should be accepted.');
+bms_ap_security_assert(isset($verify($rfcSplitTargetRequest, $publicKey, $now)['fingerprint']), 'RFC 9421 authority and path target coverage should be accepted.');
 
 $rfcBadDigest = $rfcRequest;
 $rfcBadDigest['headers']['content-digest'] = 'sha-256=:' . base64_encode(hash('sha256', 'tampered', true)) . ':';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($rfcBadDigest, $publicKey, $now), 400, 'An invalid RFC 9421 Content-Digest must be rejected.');
+bms_ap_security_throws(static fn() => $verify($rfcBadDigest, $publicKey, $now), 400, 'An invalid RFC 9421 Content-Digest must be rejected.');
 $rfcMissingCoverage = $rfcRequest;
 $rfcMissingCoverage['headers']['signature-input'] = 'sig1=("@method" "@target-uri");created=' . $now . ';keyid="https://remote.example/actor#main-key"';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($rfcMissingCoverage, $publicKey, $now), 401, 'RFC 9421 must cover the request-body digest.');
+bms_ap_security_throws(static fn() => $verify($rfcMissingCoverage, $publicKey, $now), 401, 'RFC 9421 must cover the request-body digest.');
 $rfcExpired = $rfcRequest;
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($rfcExpired, $publicKey, $now + bms_activitypub_signature_window_seconds() + 1), 401, 'An expired RFC 9421 signature must be rejected.');
+bms_ap_security_throws(static fn() => $verify($rfcExpired, $publicKey, $now + bms_activitypub_signature_window_seconds() + 1), 401, 'An expired RFC 9421 signature must be rejected.');
 $rfcAmbiguous = $rfcRequest;
 $rfcAmbiguous['headers']['signature'] .= ', sig2=:' . base64_encode($rfcRawSignature) . ':';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($rfcAmbiguous, $publicKey, $now), 401, 'Multiple RFC 9421 signatures must not create selection ambiguity.');
+bms_ap_security_throws(static fn() => $verify($rfcAmbiguous, $publicKey, $now), 401, 'Multiple RFC 9421 signatures must not create selection ambiguity.');
 $rfcMismatchedLabel = $rfcRequest;
 $rfcMismatchedLabel['headers']['signature'] = 'other=:' . base64_encode($rfcRawSignature) . ':';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($rfcMismatchedLabel, $publicKey, $now), 401, 'RFC 9421 Signature and Signature-Input labels must match.');
+bms_ap_security_throws(static fn() => $verify($rfcMismatchedLabel, $publicKey, $now), 401, 'RFC 9421 Signature and Signature-Input labels must match.');
 $rfcWrongTarget = $rfcRequest;
 $rfcWrongTarget['target_uri'] = 'https://local.example/activitypub/other';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($rfcWrongTarget, $publicKey, $now), 401, 'RFC 9421 target URI must match the request target.');
+bms_ap_security_throws(static fn() => $verify($rfcWrongTarget, $publicKey, $now), 401, 'RFC 9421 target URI must match the request target.');
 
 $badDigest = $request;
 $badDigest['headers']['digest'] = 'SHA-256=' . base64_encode(hash('sha256', 'tampered', true));
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($badDigest, $publicKey, $now), 400, 'An invalid digest must be rejected.');
+bms_ap_security_throws(static fn() => $verify($badDigest, $publicKey, $now), 400, 'An invalid digest must be rejected.');
 $malformed = $request;
 $malformed['headers']['signature'] = 'not-a-signature';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($malformed, $publicKey, $now), 401, 'A malformed signature must be rejected.');
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($request, $publicKey, $now + bms_activitypub_signature_window_seconds() + 1), 401, 'An expired signature must be rejected.');
+bms_ap_security_throws(static fn() => $verify($malformed, $publicKey, $now), 401, 'A malformed signature must be rejected.');
+bms_ap_security_throws(static fn() => $verify($request, $publicKey, $now + bms_activitypub_signature_window_seconds() + 1), 401, 'An expired signature must be rejected.');
 $badDate = $request;
 $badDate['headers']['date'] = 'tomorrow';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($badDate, $publicKey, $now), 401, 'A malformed HTTP Date must be rejected.');
+bms_ap_security_throws(static fn() => $verify($badDate, $publicKey, $now), 401, 'A malformed HTTP Date must be rejected.');
 
 // The inbox runs every check that needs neither the network nor a key
 // before it fetches any actor. That stage never resolves a host.
@@ -179,7 +184,7 @@ foreach (['legacy' => $request, 'RFC 9421' => $rfcRequest] as $format => $format
     $formatRequest['resolver'] = $noNetworkResolver;
     $prepared = bms_activitypub_prepare_http_signature($formatRequest, $now);
     $checked = bms_activitypub_verify_prepared_http_signature($prepared, $publicKey, $publicResolver);
-    $direct = bms_activitypub_verify_http_signature(['resolver' => $publicResolver] + $formatRequest, $publicKey, $now);
+    $direct = $verify(['resolver' => $publicResolver] + $formatRequest, $publicKey, $now);
     bms_ap_security_assert($checked === $direct, 'A prepared ' . $format . ' signature must verify exactly as a direct verification.');
 }
 bms_ap_security_throws(static fn() => bms_activitypub_prepare_http_signature(['resolver' => $noNetworkResolver] + $badDigest, $now), 400, 'A digest mismatch must fail the prepare stage without a key or the network.');
@@ -190,8 +195,8 @@ bms_ap_security_throws(static fn() => bms_activitypub_verify_prepared_http_signa
 $otherKey = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
 $otherDetails = $otherKey !== false ? openssl_pkey_get_details($otherKey) : false;
 $otherPublic = is_array($otherDetails) ? (string)$otherDetails['key'] : '';
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($request, $otherPublic, $now), 401, 'A signature made by another key must be rejected.');
-bms_ap_security_throws(static fn() => bms_activitypub_verify_http_signature($rfcRequest, $otherPublic, $now), 401, 'An RFC 9421 signature made by another key must be rejected.');
+bms_ap_security_throws(static fn() => $verify($request, $otherPublic, $now), 401, 'A signature made by another key must be rejected.');
+bms_ap_security_throws(static fn() => $verify($rfcRequest, $otherPublic, $now), 401, 'An RFC 9421 signature made by another key must be rejected.');
 
 $outboundKey = ['private_key_pem' => $privateKey];
 $outboundUrl = 'https://remote.example/inbox?delivery=1';

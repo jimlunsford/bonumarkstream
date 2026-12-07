@@ -59,13 +59,7 @@ function copies_show(array $keys): string
 }
 
 bts_section('Editor browser copies', static function () use ($source, $report): void {
-    $resolve = proc_open(['node', '-e', "require.resolve('playwright-core')"], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (!bts_check(proc_close($resolve) === 0, 'Node.js can load playwright-core (set NODE_PATH)')) {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
         return;
     }
 
@@ -85,9 +79,9 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
 
     @mkdir($report, 0700, true);
     $log = $report . '/browser.log';
-    $browser = proc_open(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($browser);
+    // Each of the browser's waits has a time limit, and so has the whole run.
+    $run = bts_command(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], $log, 240);
+    $status = $run['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = $result['points'] ?? [];
     $signOutWays = ['sidebar' => 'the Admin sidebar', 'logout-page' => 'the Logout page', 'account' => 'the public account page'];
@@ -96,7 +90,7 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
         array_push($expectedPoints, $way . '-offline', $way . '-refused', $way . '-signed-out');
     }
     $expectedPoints[] = 'forged-link';
-    if (!bts_check($status === 0 && array_keys($points) === $expectedPoints, 'Chrome completed every step (' . implode(', ', array_keys($points)) . ')')) {
+    if (!bts_check($status === 0 && array_keys($points) === $expectedPoints, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 240 seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
 

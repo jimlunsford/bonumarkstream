@@ -15,7 +15,8 @@
  * Every check is reported, so a run against an older tree shows exactly which
  * protections are missing. Theme installation and config-dependent checks run
  * in a child process inside a disposable copy of the application, so this test
- * never writes to the tree under test.
+ * never writes to the tree under test. The checks, temporary folders and
+ * loopback servers come from scripts/fixtures/disposable-site.php.
  */
 declare(strict_types=1);
 
@@ -35,6 +36,8 @@ if (($argv[1] ?? '') === '--child') {
     exit(0);
 }
 
+// Only the parent process loads the harness.
+require __DIR__ . '/fixtures/disposable-site.php';
 require_once $root . '/_bonumark_stream/app/functions.php';
 require_once $root . '/_bonumark_stream/app/markdown.php';
 require_once $root . '/_bonumark_stream/app/link-preview.php';
@@ -45,19 +48,10 @@ require_once $root . '/_bonumark_stream/app/api.php';
 require_once $root . '/_bonumark_stream/app/upgrader.php';
 require_once __DIR__ . '/fixtures/export-ignore.php';
 
-$results = ['pass' => 0, 'fail' => 0, 'failed' => []];
-
+/** bts_check(), with the section in front of the label: "[section] label". */
 function bms_sec_check(string $section, string $label, bool $condition): void
 {
-    global $results;
-    if ($condition) {
-        $results['pass']++;
-        fwrite(STDOUT, 'PASS [' . $section . '] ' . $label . "\n");
-        return;
-    }
-    $results['fail']++;
-    $results['failed'][] = '[' . $section . '] ' . $label;
-    fwrite(STDOUT, 'FAIL [' . $section . '] ' . $label . "\n");
+    bts_check($condition, '[' . $section . '] ' . $label);
 }
 
 /** Run a section, reporting an unexpected exception as one failure. */
@@ -121,48 +115,6 @@ function bms_sec_repository_only_boundary(string $tree): array
         'Release package has a release manifest that lists its files' => $listed !== [],
         'Release package holds only files its release manifest lists' . ($unlisted === [] ? '' : '; it also holds ' . implode(', ', array_slice($unlisted, 0, 5))) => $unlisted === [],
     ];
-}
-
-function bms_sec_temp_dir(string $label): string
-{
-    $path = sys_get_temp_dir() . '/bms-security-' . $label . '-' . bin2hex(random_bytes(6));
-    if (!mkdir($path, 0700, true)) {
-        throw new RuntimeException('Could not create a temporary directory.');
-    }
-    return $path;
-}
-
-function bms_sec_remove_tree(string $path): void
-{
-    if (!is_dir($path)) {
-        return;
-    }
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-    foreach ($iterator as $item) {
-        $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
-    }
-    @rmdir($path);
-}
-
-function bms_sec_copy_tree(string $source, string $destination): void
-{
-    if (!is_dir($source)) {
-        return;
-    }
-    if (!is_dir($destination)) {
-        mkdir($destination, 0700, true);
-    }
-    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($iterator as $item) {
-        $target = $destination . substr($item->getPathname(), strlen($source));
-        if ($item->isDir()) {
-            if (!is_dir($target)) {
-                mkdir($target, 0700, true);
-            }
-        } else {
-            copy($item->getPathname(), $target);
-        }
-    }
 }
 
 /** Build a ZIP from a map of relative path => bytes. */
@@ -404,7 +356,7 @@ function bms_sec_child(string $tree, string $check): void
             $report['match'] = $status('9.9.9', $digest);
             $report['different'] = $status('9.9.9', $other);
             $report['other_version'] = $status('9.9.10', $digest);
-            $report['matches_helper'] = [bms_upgrade_recovery_matches_package('9.9.9', $digest), bms_upgrade_recovery_matches_package('9.9.9', $other), bms_upgrade_recovery_matches_package('9.9.9')];
+            $report['package_match'] = [$status('9.9.9', $digest), $status('9.9.9', $other), $status('9.9.9', ''), $status('9.9.10', $digest)];
             try {
                 bms_upgrade_assert_recovery_allows_package('9.9.9', $other);
                 $report['different_refused'] = false;
@@ -440,65 +392,62 @@ function bms_sec_child(string $tree, string $check): void
 // ---------------------------------------------------------------------------
 // H1: themes cannot ship SVG; installed SVG keeps working; passive-file rules.
 // ---------------------------------------------------------------------------
-$tree = bms_sec_temp_dir('tree');
-try {
-    bms_sec_copy_tree($root . '/_bonumark_stream/app', $tree . '/_bonumark_stream/app');
-    bms_sec_copy_tree($root . '/_bonumark_stream/themes', $tree . '/_bonumark_stream/themes');
-    bms_sec_copy_tree($root . '/assets/themes', $tree . '/assets/themes');
-    copy($root . '/_bonumark_stream/VERSION', $tree . '/_bonumark_stream/VERSION');
-    mkdir($tree . '/_bonumark_stream/tmp', 0700, true);
-    mkdir($tree . '/fixtures/declared-svg/assets/css', 0700, true);
-
-    // Config only, no installed.lock: settings resolve from config.php.
-    file_put_contents($tree . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export([
-        'active_public_theme' => 'legacy-svg',
-        'base_url' => 'https://example.test',
-        'base_path' => '',
-        'security_salt' => bin2hex(random_bytes(16)),
-    ], true) . ";\n");
-
-    $evilSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>document.title = "x";</script></svg>';
-    bms_sec_zip($tree . '/fixtures/svg-theme.zip', [
-        'svg-theme/theme.json' => bms_sec_theme_manifest('svg-theme', 'assets/images/evil.svg', ['assets/images/evil.svg']),
-        'svg-theme/assets/css/theme.css' => "body { color: #000; }\n",
-        'svg-theme/assets/images/evil.svg' => $evilSvg,
-    ]);
-    file_put_contents($tree . '/fixtures/declared-svg/theme.json', bms_sec_theme_manifest('declared-svg', 'assets/images/screenshot.svg', []));
-    file_put_contents($tree . '/fixtures/declared-svg/assets/css/theme.css', "body { color: #000; }\n");
-
-    // A theme installed before the SVG rule, as Microblog Stream 2.1.4 is.
-    mkdir($tree . '/_bonumark_stream/themes/legacy-svg', 0700, true);
-    mkdir($tree . '/assets/themes/legacy-svg/assets/css', 0700, true);
-    mkdir($tree . '/assets/themes/legacy-svg/assets/images', 0700, true);
-    file_put_contents($tree . '/_bonumark_stream/themes/legacy-svg/theme.json', bms_sec_theme_manifest('legacy-svg', 'assets/images/screenshot.svg', ['assets/images/screenshot.svg']));
-    file_put_contents($tree . '/assets/themes/legacy-svg/assets/css/theme.css', "body { color: #000; }\n");
-    file_put_contents($tree . '/assets/themes/legacy-svg/assets/images/screenshot.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
-
-    bms_sec_section('H1', static function () use ($tree): void {
-        $install = bms_sec_run_child($tree, 'theme-install-svg');
-        bms_sec_check('H1', 'Theme ZIP containing an SVG is refused', str_contains((string)($install['zip_message'] ?? ''), 'SVG'));
-        bms_sec_check('H1', 'Refused SVG theme ZIP extracts nothing', empty($install['zip_extracted_svg']));
-        bms_sec_check('H1', 'Refusal names the SVG file and the allowed formats', str_contains((string)($install['zip_message'] ?? ''), 'evil.svg') && str_contains((string)($install['zip_message'] ?? ''), 'PNG'));
-        bms_sec_check('H1', 'Theme manifest declaring an SVG screenshot is refused', str_contains((string)($install['manifest_message'] ?? ''), 'SVG'));
-        bms_sec_check('H1', 'Refused SVG manifest installs nothing', empty($install['declared_svg_installed']));
-        bms_sec_check('H1', 'SVG is not an allowed theme package file', ($install['allowed_svg'] ?? true) === false);
-        bms_sec_check('H1', 'PNG remains an allowed theme package file', ($install['allowed_png'] ?? false) === true);
-
-        $legacy = bms_sec_run_child($tree, 'theme-legacy-svg');
-        bms_sec_check('H1', 'Installed theme with an SVG screenshot still parses without manifest errors', !empty($legacy['manifest_read']) && ($legacy['manifest_errors'] ?? ['x']) === []);
-        bms_sec_check('H1', 'Installed theme with an SVG screenshot stays safe to activate', !empty($legacy['valid']));
-        bms_sec_check('H1', 'Installed theme with an SVG screenshot stays the active theme', ($legacy['active_slug'] ?? '') === 'legacy-svg');
-        bms_sec_check('H1', 'Installed theme with an SVG screenshot keeps its screenshot URL', str_contains((string)($legacy['screenshot_url'] ?? ''), 'assets/images/screenshot.svg'));
-        $svgWarnings = array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'SVG') && str_contains((string)$warning, 'screenshot.svg'));
-        bms_sec_check('H1', 'Theme Health warns about the installed SVG file', $svgWarnings !== []);
-
-        $bundled = bms_sec_run_child($tree, 'bundled-theme');
-        bms_sec_check('H1', 'Midnight Ledger declares a PNG screenshot', ($bundled['screenshot'] ?? '') === 'assets/images/screenshot.png' && ($bundled['images'] ?? []) === ['assets/images/screenshot.png']);
-        bms_sec_check('H1', 'Midnight Ledger passes Theme Health with no SVG warning', !empty($bundled['valid']) && !array_filter((array)($bundled['warnings'] ?? []), static fn($w): bool => str_contains((string)$w, 'SVG')));
-    });
-} finally {
-    bms_sec_remove_tree($tree);
+$tree = bts_temp_dir('tree');
+foreach (['_bonumark_stream/app', '_bonumark_stream/themes', 'assets/themes'] as $folder) {
+    mkdir($tree . '/' . $folder, 0700, true);
+    bts_copy_tree($root . '/' . $folder, $tree . '/' . $folder);
 }
+copy($root . '/_bonumark_stream/VERSION', $tree . '/_bonumark_stream/VERSION');
+mkdir($tree . '/_bonumark_stream/tmp', 0700, true);
+mkdir($tree . '/fixtures/declared-svg/assets/css', 0700, true);
+
+// Config only, no installed.lock: settings resolve from config.php.
+file_put_contents($tree . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export([
+    'active_public_theme' => 'legacy-svg',
+    'base_url' => 'https://example.test',
+    'base_path' => '',
+    'security_salt' => bin2hex(random_bytes(16)),
+], true) . ";\n");
+
+$evilSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>document.title = "x";</script></svg>';
+bms_sec_zip($tree . '/fixtures/svg-theme.zip', [
+    'svg-theme/theme.json' => bms_sec_theme_manifest('svg-theme', 'assets/images/evil.svg', ['assets/images/evil.svg']),
+    'svg-theme/assets/css/theme.css' => "body { color: #000; }\n",
+    'svg-theme/assets/images/evil.svg' => $evilSvg,
+]);
+file_put_contents($tree . '/fixtures/declared-svg/theme.json', bms_sec_theme_manifest('declared-svg', 'assets/images/screenshot.svg', []));
+file_put_contents($tree . '/fixtures/declared-svg/assets/css/theme.css', "body { color: #000; }\n");
+
+// A theme installed before the SVG rule, as Microblog Stream 2.1.4 is.
+mkdir($tree . '/_bonumark_stream/themes/legacy-svg', 0700, true);
+mkdir($tree . '/assets/themes/legacy-svg/assets/css', 0700, true);
+mkdir($tree . '/assets/themes/legacy-svg/assets/images', 0700, true);
+file_put_contents($tree . '/_bonumark_stream/themes/legacy-svg/theme.json', bms_sec_theme_manifest('legacy-svg', 'assets/images/screenshot.svg', ['assets/images/screenshot.svg']));
+file_put_contents($tree . '/assets/themes/legacy-svg/assets/css/theme.css', "body { color: #000; }\n");
+file_put_contents($tree . '/assets/themes/legacy-svg/assets/images/screenshot.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+
+bms_sec_section('H1', static function () use ($tree): void {
+    $install = bms_sec_run_child($tree, 'theme-install-svg');
+    bms_sec_check('H1', 'Theme ZIP containing an SVG is refused', str_contains((string)($install['zip_message'] ?? ''), 'SVG'));
+    bms_sec_check('H1', 'Refused SVG theme ZIP extracts nothing', empty($install['zip_extracted_svg']));
+    bms_sec_check('H1', 'Refusal names the SVG file and the allowed formats', str_contains((string)($install['zip_message'] ?? ''), 'evil.svg') && str_contains((string)($install['zip_message'] ?? ''), 'PNG'));
+    bms_sec_check('H1', 'Theme manifest declaring an SVG screenshot is refused', str_contains((string)($install['manifest_message'] ?? ''), 'SVG'));
+    bms_sec_check('H1', 'Refused SVG manifest installs nothing', empty($install['declared_svg_installed']));
+    bms_sec_check('H1', 'SVG is not an allowed theme package file', ($install['allowed_svg'] ?? true) === false);
+    bms_sec_check('H1', 'PNG remains an allowed theme package file', ($install['allowed_png'] ?? false) === true);
+
+    $legacy = bms_sec_run_child($tree, 'theme-legacy-svg');
+    bms_sec_check('H1', 'Installed theme with an SVG screenshot still parses without manifest errors', !empty($legacy['manifest_read']) && ($legacy['manifest_errors'] ?? ['x']) === []);
+    bms_sec_check('H1', 'Installed theme with an SVG screenshot stays safe to activate', !empty($legacy['valid']));
+    bms_sec_check('H1', 'Installed theme with an SVG screenshot stays the active theme', ($legacy['active_slug'] ?? '') === 'legacy-svg');
+    bms_sec_check('H1', 'Installed theme with an SVG screenshot keeps its screenshot URL', str_contains((string)($legacy['screenshot_url'] ?? ''), 'assets/images/screenshot.svg'));
+    $svgWarnings = array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'SVG') && str_contains((string)$warning, 'screenshot.svg'));
+    bms_sec_check('H1', 'Theme Health warns about the installed SVG file', $svgWarnings !== []);
+
+    $bundled = bms_sec_run_child($tree, 'bundled-theme');
+    bms_sec_check('H1', 'Midnight Ledger declares a PNG screenshot', ($bundled['screenshot'] ?? '') === 'assets/images/screenshot.png' && ($bundled['images'] ?? []) === ['assets/images/screenshot.png']);
+    bms_sec_check('H1', 'Midnight Ledger passes Theme Health with no SVG warning', !empty($bundled['valid']) && !array_filter((array)($bundled['warnings'] ?? []), static fn($w): bool => str_contains((string)$w, 'SVG')));
+});
 
 bms_sec_section('H1', static function () use ($root): void {
     $svgFiles = [];
@@ -667,45 +616,41 @@ bms_sec_section('M4', static function (): void {
 // L2: Sendmail path from config.php only; correct pipes; safe recipients.
 // ---------------------------------------------------------------------------
 bms_sec_section('L2', static function (): void {
-    $work = bms_sec_temp_dir('sendmail');
-    try {
-        $capture = $work . '/stdin.txt';
-        $argvFile = $work . '/argv.txt';
-        $fake = $work . '/fake-sendmail';
-        file_put_contents($fake, "#!/bin/sh\nprintf '%s\\n' \"\$@\" > " . escapeshellarg($argvFile) . "\ncat > " . escapeshellarg($capture) . "\nexit 0\n");
-        chmod($fake, 0700);
+    $work = bts_temp_dir('sendmail');
+    $capture = $work . '/stdin.txt';
+    $argvFile = $work . '/argv.txt';
+    $fake = $work . '/fake-sendmail';
+    file_put_contents($fake, "#!/bin/sh\nprintf '%s\\n' \"\$@\" > " . escapeshellarg($argvFile) . "\ncat > " . escapeshellarg($capture) . "\nexit 0\n");
+    chmod($fake, 0700);
 
-        $settings = ['mail_sendmail_path' => $fake, 'mail_from_email' => 'sender@example.test', 'mail_from_name' => 'Fixture', 'mail_reply_to' => ''];
-        $message = bms_mail_message_from_settings($settings, 'rcpt@example.test', 'Security fixture subject', "Fixture body line\n", 'plain_text');
-        $sent = bms_mail_send_sendmail($settings, $message);
-        $stdin = is_file($capture) ? (string)file_get_contents($capture) : '';
-        bms_sec_check('L2', 'Sendmail receives the message on standard input', str_contains($stdin, 'Subject: Security fixture subject') && str_contains($stdin, 'Fixture body line'));
-        bms_sec_check('L2', 'Sendmail receives -i and the recipient as separate arguments', is_file($argvFile) && trim((string)file_get_contents($argvFile)) === "-i\nrcpt@example.test");
-        bms_sec_check('L2', 'Sendmail success is reported', ($sent['transport'] ?? '') === 'sendmail');
+    $settings = ['mail_sendmail_path' => $fake, 'mail_from_email' => 'sender@example.test', 'mail_from_name' => 'Fixture', 'mail_reply_to' => ''];
+    $message = bms_mail_message_from_settings($settings, 'rcpt@example.test', 'Security fixture subject', "Fixture body line\n", 'plain_text');
+    $sent = bms_mail_send_sendmail($settings, $message);
+    $stdin = is_file($capture) ? (string)file_get_contents($capture) : '';
+    bms_sec_check('L2', 'Sendmail receives the message on standard input', str_contains($stdin, 'Subject: Security fixture subject') && str_contains($stdin, 'Fixture body line'));
+    bms_sec_check('L2', 'Sendmail receives -i and the recipient as separate arguments', is_file($argvFile) && trim((string)file_get_contents($argvFile)) === "-i\nrcpt@example.test");
+    bms_sec_check('L2', 'Sendmail success is reported', ($sent['transport'] ?? '') === 'sendmail');
 
-        foreach (['a/b@example.test', '-oQ/tmp/x@example.test', '-be@example.test', '|cmd@example.test'] as $badRecipient) {
-            @unlink($argvFile);
-            $unsafe = $message;
-            $unsafe['to'] = [$badRecipient];
-            $refused = false;
-            try {
-                bms_mail_send_sendmail($settings, $unsafe);
-            } catch (RuntimeException $e) {
-                $refused = true;
-            }
-            bms_sec_check('L2', 'Sendmail refuses recipient ' . $badRecipient . ' without starting the program', $refused && !is_file($argvFile));
-        }
-
-        $relative = false;
+    foreach (['a/b@example.test', '-oQ/tmp/x@example.test', '-be@example.test', '|cmd@example.test'] as $badRecipient) {
+        @unlink($argvFile);
+        $unsafe = $message;
+        $unsafe['to'] = [$badRecipient];
+        $refused = false;
         try {
-            bms_mail_send_sendmail(['mail_sendmail_path' => 'fake-sendmail'] + $settings, $message);
+            bms_mail_send_sendmail($settings, $unsafe);
         } catch (RuntimeException $e) {
-            $relative = true;
+            $refused = true;
         }
-        bms_sec_check('L2', 'Sendmail refuses a relative program path', $relative);
-    } finally {
-        bms_sec_remove_tree($work);
+        bms_sec_check('L2', 'Sendmail refuses recipient ' . $badRecipient . ' without starting the program', $refused && !is_file($argvFile));
     }
+
+    $relative = false;
+    try {
+        bms_mail_send_sendmail(['mail_sendmail_path' => 'fake-sendmail'] + $settings, $message);
+    } catch (RuntimeException $e) {
+        $relative = true;
+    }
+    bms_sec_check('L2', 'Sendmail refuses a relative program path', $relative);
 
     $admin = bms_sec_file('admin/mail.php');
     bms_sec_check('L2', 'Admin Mail has no Sendmail path input', !str_contains($admin, 'name="mail_sendmail_path"'));
@@ -736,20 +681,16 @@ bms_sec_section('L3', static function () use ($root): void {
     bms_sec_check('L3', 'media/.htaccess is package-managed', bms_package_managed_software_path('media/.htaccess'));
     bms_sec_check('L3', 'Other media files stay owner data', !bms_package_managed_software_path('media/photo.jpg') && !bms_package_managed_software_path('media/.gitkeep'));
 
-    $package = bms_sec_temp_dir('package');
-    try {
-        mkdir($package . '/_bonumark_stream', 0700, true);
-        file_put_contents($package . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => '99.0.0', 'files' => [
-            ['path' => 'index.php', 'sha256' => str_repeat('a', 64)],
-            ['path' => 'media/.gitkeep', 'sha256' => str_repeat('b', 64)],
-            ['path' => 'media/.htaccess', 'sha256' => str_repeat('c', 64)],
-        ]]));
-        $items = bms_upgrade_software_items($package);
-        bms_sec_check('L3', 'The upgrade file copy never writes inside media/', $items !== [] && !array_filter($items, static fn(string $item): bool => $item === 'media' || str_starts_with($item, 'media/')));
-        bms_sec_check('L3', 'The upgrade file copy still installs other package files', in_array('index.php', $items, true));
-    } finally {
-        bms_sec_remove_tree($package);
-    }
+    $package = bts_temp_dir('package');
+    mkdir($package . '/_bonumark_stream', 0700, true);
+    file_put_contents($package . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => '99.0.0', 'files' => [
+        ['path' => 'index.php', 'sha256' => str_repeat('a', 64)],
+        ['path' => 'media/.gitkeep', 'sha256' => str_repeat('b', 64)],
+        ['path' => 'media/.htaccess', 'sha256' => str_repeat('c', 64)],
+    ]]));
+    $items = bms_upgrade_software_items($package);
+    bms_sec_check('L3', 'The upgrade file copy never writes inside media/', $items !== [] && !array_filter($items, static fn(string $item): bool => $item === 'media' || str_starts_with($item, 'media/')));
+    bms_sec_check('L3', 'The upgrade file copy still installs other package files', in_array('index.php', $items, true));
 
     // The post-upgrade step installs media/.htaccess, so the media folder
     // never decides whether software upgrades are available.
@@ -775,8 +716,9 @@ bms_sec_section('L3', static function () use ($root): void {
 function bms_sec_finish_site(string $label, array $manifestExtra = []): string
 {
     global $root;
-    $site = bms_sec_temp_dir('finish-' . $label);
-    bms_sec_copy_tree($root . '/_bonumark_stream/app', $site . '/_bonumark_stream/app');
+    $site = bts_temp_dir('finish-' . $label);
+    mkdir($site . '/_bonumark_stream/app', 0700, true);
+    bts_copy_tree($root . '/_bonumark_stream/app', $site . '/_bonumark_stream/app');
     copy($root . '/_bonumark_stream/VERSION', $site . '/_bonumark_stream/VERSION');
     foreach (['_bonumark_stream/backups/upgrades', 'media/2026/11', 'media/_generated/2026/11', 'docs', '.github/workflows', 'assets/themes/custom'] as $directory) {
         mkdir($site . '/' . $directory, 0755, true);
@@ -842,85 +784,69 @@ bms_sec_section('Upgrade finish', static function () use ($root): void {
 
     // An older upgrader left no media/.htaccess.
     $site = bms_sec_finish_site('missing');
-    try {
-        $before = bms_sec_media_snapshot($site);
-        $report = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'Missing media/.htaccess is installed', ($report['result']['media_rules']['status'] ?? '') === 'installed' && ($report['state_after'] ?? '') === 'current');
-        bms_sec_check('Upgrade finish', 'The installed media/.htaccess is the release copy, byte for byte', (string)@file_get_contents($site . '/media/.htaccess') === $expected);
-        bms_sec_check('Upgrade finish', 'Every uploaded media file is byte-identical and keeps its modification time', bms_sec_media_snapshot($site) === $before);
-        bms_sec_check('Upgrade finish', 'No other file appears in media/', array_keys(bms_sec_media_snapshot($site)) === array_keys($before) && glob($site . '/media/.htaccess.*.tmp') === []);
-        bms_sec_check('Upgrade finish', 'Root CLAUDE.md and .gitattributes are removed', !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? []) === ['CLAUDE.md', '.gitattributes']);
-        $backup = (string)($report['result']['repository_only']['backup'] ?? '');
-        bms_sec_check('Upgrade finish', 'Removed files are kept in a private upgrade backup', $backup !== '' && str_starts_with($backup, realpath($site . '/_bonumark_stream/backups/upgrades') . '/') && (string)@file_get_contents($backup . '/_removed-software/CLAUDE.md') === "# Contributor notes\n" && is_file($backup . '/_removed-software/.gitattributes'));
-        $kept = true;
-        foreach (bms_sec_finish_kept() as $relative) {
-            $kept = $kept && is_file($site . '/' . $relative);
-        }
-        bms_sec_check('Upgrade finish', 'Look-alike paths stay: nested and differently named CLAUDE.md, .github/, README.md', $kept && is_file($site . '/media/CLAUDE.md') && is_file($site . '/media/.gitattributes'));
-        $messages = implode(' | ', array_map(static fn(array $notice): string => $notice['type'] . ': ' . $notice['message'], (array)($report['notices'] ?? [])));
-        bms_sec_check('Upgrade finish', 'The owner is told what was installed and removed', str_contains($messages, 'success: Installed media/.htaccess from this release.') && str_contains($messages, 'info: Removed CLAUDE.md and .gitattributes from the site root.'));
-
-        // A second run changes nothing.
-        $backups = glob($site . '/_bonumark_stream/backups/upgrades/*') ?: [];
-        $again = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'A second run finds media/.htaccess current and removes nothing', ($again['result']['media_rules']['status'] ?? '') === 'current' && ($again['result']['repository_only']['removed'] ?? null) === [] && ($again['notices'] ?? null) === []);
-        bms_sec_check('Upgrade finish', 'A second run creates no backup folder', (glob($site . '/_bonumark_stream/backups/upgrades/*') ?: []) === $backups);
-
-        // A changed file is repaired; the owner's version goes to the backup.
-        file_put_contents($site . '/media/.htaccess', $expected . "# Owner change\n");
-        $before = bms_sec_media_snapshot($site);
-        mkdir($site . '/_bonumark_stream/backups/upgrades/20990101-000000', 0755);
-        file_put_contents($site . '/backup-root.txt', $site . '/_bonumark_stream/backups/upgrades/20990101-000000');
-        $repaired = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'A changed media/.htaccess is replaced with the release copy', ($repaired['result']['media_rules']['status'] ?? '') === 'repaired' && (string)file_get_contents($site . '/media/.htaccess') === $expected);
-        bms_sec_check('Upgrade finish', 'The changed file is kept in the upgrade\'s own backup', (string)@file_get_contents($site . '/_bonumark_stream/backups/upgrades/20990101-000000/media/.htaccess') === $expected . "# Owner change\n");
-        bms_sec_check('Upgrade finish', 'Repair leaves uploaded media byte-identical', bms_sec_media_snapshot($site) === $before);
-
-        // A backup path outside the private backups folder is never written.
-        file_put_contents($site . '/media/.htaccess', "# Changed again\n");
-        file_put_contents($site . '/backup-root.txt', $site . '/media');
-        $outside = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'A backup path outside the private backups folder is not used', ($outside['result']['media_rules']['status'] ?? '') === 'repaired' && !is_file($site . '/media/media/.htaccess') && str_starts_with((string)($outside['result']['media_rules']['backup'] ?? ''), realpath($site . '/_bonumark_stream/backups/upgrades') . '/'));
-    } finally {
-        bms_sec_remove_tree($site);
+    $before = bms_sec_media_snapshot($site);
+    $report = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'Missing media/.htaccess is installed', ($report['result']['media_rules']['status'] ?? '') === 'installed' && ($report['state_after'] ?? '') === 'current');
+    bms_sec_check('Upgrade finish', 'The installed media/.htaccess is the release copy, byte for byte', (string)@file_get_contents($site . '/media/.htaccess') === $expected);
+    bms_sec_check('Upgrade finish', 'Every uploaded media file is byte-identical and keeps its modification time', bms_sec_media_snapshot($site) === $before);
+    bms_sec_check('Upgrade finish', 'No other file appears in media/', array_keys(bms_sec_media_snapshot($site)) === array_keys($before) && glob($site . '/media/.htaccess.*.tmp') === []);
+    bms_sec_check('Upgrade finish', 'Root CLAUDE.md and .gitattributes are removed', !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? []) === ['CLAUDE.md', '.gitattributes']);
+    $backup = (string)($report['result']['repository_only']['backup'] ?? '');
+    bms_sec_check('Upgrade finish', 'Removed files are kept in a private upgrade backup', $backup !== '' && str_starts_with($backup, realpath($site . '/_bonumark_stream/backups/upgrades') . '/') && (string)@file_get_contents($backup . '/_removed-software/CLAUDE.md') === "# Contributor notes\n" && is_file($backup . '/_removed-software/.gitattributes'));
+    $kept = true;
+    foreach (bms_sec_finish_kept() as $relative) {
+        $kept = $kept && is_file($site . '/' . $relative);
     }
+    bms_sec_check('Upgrade finish', 'Look-alike paths stay: nested and differently named CLAUDE.md, .github/, README.md', $kept && is_file($site . '/media/CLAUDE.md') && is_file($site . '/media/.gitattributes'));
+    $messages = implode(' | ', array_map(static fn(array $notice): string => $notice['type'] . ': ' . $notice['message'], (array)($report['notices'] ?? [])));
+    bms_sec_check('Upgrade finish', 'The owner is told what was installed and removed', str_contains($messages, 'success: Installed media/.htaccess from this release.') && str_contains($messages, 'info: Removed CLAUDE.md and .gitattributes from the site root.'));
+
+    // A second run changes nothing.
+    $backups = glob($site . '/_bonumark_stream/backups/upgrades/*') ?: [];
+    $again = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'A second run finds media/.htaccess current and removes nothing', ($again['result']['media_rules']['status'] ?? '') === 'current' && ($again['result']['repository_only']['removed'] ?? null) === [] && ($again['notices'] ?? null) === []);
+    bms_sec_check('Upgrade finish', 'A second run creates no backup folder', (glob($site . '/_bonumark_stream/backups/upgrades/*') ?: []) === $backups);
+
+    // A changed file is repaired; the owner's version goes to the backup.
+    file_put_contents($site . '/media/.htaccess', $expected . "# Owner change\n");
+    $before = bms_sec_media_snapshot($site);
+    mkdir($site . '/_bonumark_stream/backups/upgrades/20990101-000000', 0755);
+    file_put_contents($site . '/backup-root.txt', $site . '/_bonumark_stream/backups/upgrades/20990101-000000');
+    $repaired = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'A changed media/.htaccess is replaced with the release copy', ($repaired['result']['media_rules']['status'] ?? '') === 'repaired' && (string)file_get_contents($site . '/media/.htaccess') === $expected);
+    bms_sec_check('Upgrade finish', 'The changed file is kept in the upgrade\'s own backup', (string)@file_get_contents($site . '/_bonumark_stream/backups/upgrades/20990101-000000/media/.htaccess') === $expected . "# Owner change\n");
+    bms_sec_check('Upgrade finish', 'Repair leaves uploaded media byte-identical', bms_sec_media_snapshot($site) === $before);
+
+    // A backup path outside the private backups folder is never written.
+    file_put_contents($site . '/media/.htaccess', "# Changed again\n");
+    file_put_contents($site . '/backup-root.txt', $site . '/media');
+    $outside = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'A backup path outside the private backups folder is not used', ($outside['result']['media_rules']['status'] ?? '') === 'repaired' && !is_file($site . '/media/media/.htaccess') && str_starts_with((string)($outside['result']['media_rules']['backup'] ?? ''), realpath($site . '/_bonumark_stream/backups/upgrades') . '/'));
 
     // Only regular files at the exact paths, only when the release no longer
     // lists them, and never in a Git checkout.
     $site = bms_sec_finish_site('kept', ['CLAUDE.md' => hash('sha256', "# Contributor notes\n")]);
-    try {
-        unlink($site . '/.gitattributes');
-        mkdir($site . '/.gitattributes', 0755);
-        $report = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'A CLAUDE.md the installed release still lists stays', is_file($site . '/CLAUDE.md'));
-        bms_sec_check('Upgrade finish', 'A directory named .gitattributes stays', is_dir($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? null) === []);
-    } finally {
-        bms_sec_remove_tree($site);
-    }
+    unlink($site . '/.gitattributes');
+    mkdir($site . '/.gitattributes', 0755);
+    $report = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'A CLAUDE.md the installed release still lists stays', is_file($site . '/CLAUDE.md'));
+    bms_sec_check('Upgrade finish', 'A directory named .gitattributes stays', is_dir($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? null) === []);
     $site = bms_sec_finish_site('symlink');
-    try {
-        unlink($site . '/CLAUDE.md');
-        symlink($site . '/README.md', $site . '/CLAUDE.md');
-        mkdir($site . '/.git', 0755);
-        $report = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'A Git checkout keeps its repository files', is_link($site . '/CLAUDE.md') && is_file($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? null) === []);
-        rmdir($site . '/.git');
-        $report = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'A symbolic link named CLAUDE.md is never followed or removed', is_link($site . '/CLAUDE.md') && (string)file_get_contents($site . '/README.md') === "# Readme\n" && ($report['result']['repository_only']['removed'] ?? null) === ['.gitattributes']);
-    } finally {
-        bms_sec_remove_tree($site);
-    }
+    unlink($site . '/CLAUDE.md');
+    symlink($site . '/README.md', $site . '/CLAUDE.md');
+    mkdir($site . '/.git', 0755);
+    $report = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'A Git checkout keeps its repository files', is_link($site . '/CLAUDE.md') && is_file($site . '/.gitattributes') && ($report['result']['repository_only']['removed'] ?? null) === []);
+    rmdir($site . '/.git');
+    $report = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'A symbolic link named CLAUDE.md is never followed or removed', is_link($site . '/CLAUDE.md') && (string)file_get_contents($site . '/README.md') === "# Readme\n" && ($report['result']['repository_only']['removed'] ?? null) === ['.gitattributes']);
 
     // A managed copy that does not match the release manifest is not installed.
     $site = bms_sec_finish_site('mismatch');
-    try {
-        file_put_contents($site . '/_bonumark_stream/app/server-rules/media.htaccess', "# Not the release copy\n");
-        $report = bms_sec_run_child($site, 'finish-site-files');
-        bms_sec_check('Upgrade finish', 'A managed copy that differs from the release manifest is not installed', ($report['result']['media_rules']['status'] ?? '') === 'unavailable' && !file_exists($site . '/media/.htaccess'));
-        bms_sec_check('Upgrade finish', 'The owner is told to copy media/.htaccess from the ZIP', str_contains((string)json_encode($report['notices'] ?? [], JSON_UNESCAPED_SLASHES), 'Copy media/.htaccess from the release ZIP'));
-    } finally {
-        bms_sec_remove_tree($site);
-    }
+    file_put_contents($site . '/_bonumark_stream/app/server-rules/media.htaccess', "# Not the release copy\n");
+    $report = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'A managed copy that differs from the release manifest is not installed', ($report['result']['media_rules']['status'] ?? '') === 'unavailable' && !file_exists($site . '/media/.htaccess'));
+    bms_sec_check('Upgrade finish', 'The owner is told to copy media/.htaccess from the ZIP', str_contains((string)json_encode($report['notices'] ?? [], JSON_UNESCAPED_SLASHES), 'Copy media/.htaccess from the release ZIP'));
 
     // A media folder the upgrading account cannot write is reported, not changed.
     if ($running === 0) {
@@ -928,19 +854,14 @@ bms_sec_section('Upgrade finish', static function () use ($root): void {
         return;
     }
     $site = bms_sec_finish_site('unwritable');
-    try {
-        $before = bms_sec_media_snapshot($site);
-        chmod($site . '/media', 0555);
-        $report = bms_sec_run_child($site, 'finish-site-files');
-        chmod($site . '/media', 0755);
-        bms_sec_check('Upgrade finish', 'An unwritable media folder is reported', ($report['result']['media_rules']['status'] ?? '') === 'not_writable' && !file_exists($site . '/media/.htaccess'));
-        bms_sec_check('Upgrade finish', 'The report says the folder is not writable and how to finish by hand', str_contains((string)json_encode($report['notices'] ?? [], JSON_UNESCAPED_SLASHES), 'cannot write to the media folder. Uploaded media was not changed. Copy media/.htaccess from the release ZIP'));
-        bms_sec_check('Upgrade finish', 'An unwritable media folder leaves uploads byte-identical', bms_sec_media_snapshot($site) === $before);
-        bms_sec_check('Upgrade finish', 'Repository files are still removed when media/ is unwritable', !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes'));
-    } finally {
-        @chmod($site . '/media', 0755);
-        bms_sec_remove_tree($site);
-    }
+    $before = bms_sec_media_snapshot($site);
+    chmod($site . '/media', 0555);
+    $report = bms_sec_run_child($site, 'finish-site-files');
+    chmod($site . '/media', 0755);
+    bms_sec_check('Upgrade finish', 'An unwritable media folder is reported', ($report['result']['media_rules']['status'] ?? '') === 'not_writable' && !file_exists($site . '/media/.htaccess'));
+    bms_sec_check('Upgrade finish', 'The report says the folder is not writable and how to finish by hand', str_contains((string)json_encode($report['notices'] ?? [], JSON_UNESCAPED_SLASHES), 'cannot write to the media folder. Uploaded media was not changed. Copy media/.htaccess from the release ZIP'));
+    bms_sec_check('Upgrade finish', 'An unwritable media folder leaves uploads byte-identical', bms_sec_media_snapshot($site) === $before);
+    bms_sec_check('Upgrade finish', 'Repository files are still removed when media/ is unwritable', !file_exists($site . '/CLAUDE.md') && !file_exists($site . '/.gitattributes'));
 });
 
 // ---------------------------------------------------------------------------
@@ -948,43 +869,14 @@ bms_sec_section('Upgrade finish', static function () use ($root): void {
 // Public URL mode probe does not repeat a subfolder, and media/.htaccess is
 // reported.
 // ---------------------------------------------------------------------------
-/** Start a PHP built-in server and wait for it. */
-function bms_sec_start_server(array $arguments, string $log)
-{
-    $listener = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
-    if ($listener === false) {
-        throw new RuntimeException('Cannot reserve a loopback port: ' . $errorMessage);
-    }
-    $address = (string)stream_socket_get_name($listener, false);
-    fclose($listener);
-    $process = proc_open(array_merge([PHP_BINARY, '-d', 'opcache.enable=0', '-S', $address], $arguments), [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start a loopback server.');
-    }
-    fclose($pipes[0]);
-    for ($attempt = 0; $attempt < 50; $attempt++) {
-        $socket = @stream_socket_client('tcp://' . $address, $errorCode, $errorMessage, 0.1);
-        if ($socket !== false) {
-            fclose($socket);
-            return [$process, $address];
-        }
-        usleep(100000);
-    }
-    proc_terminate($process);
-    proc_close($process);
-    throw new RuntimeException('A loopback server did not start.');
-}
-
 bms_sec_section('System Check', static function () use ($root): void {
-    $fixtures = bms_sec_temp_dir('system-check');
-    $servers = [];
-    try {
-        $version = trim((string)file_get_contents($root . '/_bonumark_stream/VERSION'));
-        $rules = (string)file_get_contents($root . '/media/.htaccess');
+    $fixtures = bts_temp_dir('system-check');
+    $version = trim((string)file_get_contents($root . '/_bonumark_stream/VERSION'));
+    $rules = (string)file_get_contents($root . '/media/.htaccess');
 
-        // The probed web server: records each request and answers only the
-        // installed folder's private VERSION file and its status route.
-        file_put_contents($fixtures . '/probed.php', '<?php
+    // The probed web server: records each request and answers only the
+    // installed folder's private VERSION file and its status route.
+    file_put_contents($fixtures . '/probed.php', '<?php
 $uri = (string)$_SERVER["REQUEST_URI"];
 file_put_contents(' . var_export($fixtures . '/requests.log', true) . ', $uri . "\n", FILE_APPEND | LOCK_EX);
 $mode = json_decode((string)file_get_contents(' . var_export($fixtures . '/mode.json', true) . '), true);
@@ -996,12 +888,12 @@ if ($uri === $mode["folder"] . "/api/v1/status") { header("Content-Type: applica
 http_response_code(404);
 return true;
 ');
-        file_put_contents($fixtures . '/mode.json', '{"folder":"","private":"protected"}');
-        [$servers[], $probed] = bms_sec_start_server([$fixtures . '/probed.php'], $fixtures . '/probed.log');
+    file_put_contents($fixtures . '/mode.json', '{"folder":"","private":"protected"}');
+    $probed = bts_serve([$fixtures . '/probed.php'], $fixtures . '/probed.log', ['opcache.enable=0']);
 
-        // Two installed sites, at the web root and in /blog, each answering
-        // System Check and the installer's probe as a real web request.
-        $harness = '<?php
+    // Two installed sites, at the web root and in /blog, each answering
+    // System Check and the installer's probe as a real web request.
+    $harness = '<?php
 require __DIR__ . "/../_bonumark_stream/app/functions.php";
 $_SERVER["SERVER_SOFTWARE"] = (string)($_GET["software"] ?? "Apache/2.4");
 $rows = [];
@@ -1009,73 +901,65 @@ foreach (bms_security_status() as $row) { $rows[(string)$row["label"]] = ["statu
 header("Content-Type: application/json");
 echo json_encode(["rows" => $rows]);
 ';
-        $installer = '<?php
+    $installer = '<?php
 require __DIR__ . "/_bonumark_stream/app/functions.php";
 header("Content-Type: application/json");
 echo json_encode(["installer_base_url" => bms_install_base_url_from_request(), "request_site_url" => function_exists("bms_request_site_url") ? bms_request_site_url() : "", "probe" => bms_probe_private_folder_exposure()]);
 ';
-        foreach (['' => $fixtures . '/www', '/blog' => $fixtures . '/www/blog'] as $folder => $site) {
-            bms_sec_copy_tree($root . '/_bonumark_stream/app', $site . '/_bonumark_stream/app');
-            copy($root . '/_bonumark_stream/VERSION', $site . '/_bonumark_stream/VERSION');
-            mkdir($site . '/admin', 0755, true);
-            mkdir($site . '/media', 0755, true);
-            file_put_contents($site . '/admin/system-check.php', $harness);
-            file_put_contents($site . '/install.php', $installer);
-            file_put_contents($site . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => $version, 'files' => [['path' => 'media/.htaccess', 'sha256' => hash('sha256', $rules)]]]));
-            file_put_contents($site . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export(['base_url' => 'http://' . $probed . $folder, 'base_path' => $folder], true) . ";\n");
-        }
-        [$servers[], $sites] = bms_sec_start_server(['-t', $fixtures . '/www'], $fixtures . '/sites.log');
+    foreach (['' => $fixtures . '/www', '/blog' => $fixtures . '/www/blog'] as $folder => $site) {
+        mkdir($site . '/_bonumark_stream/app', 0700, true);
+        bts_copy_tree($root . '/_bonumark_stream/app', $site . '/_bonumark_stream/app');
+        copy($root . '/_bonumark_stream/VERSION', $site . '/_bonumark_stream/VERSION');
+        mkdir($site . '/admin', 0755, true);
+        mkdir($site . '/media', 0755, true);
+        file_put_contents($site . '/admin/system-check.php', $harness);
+        file_put_contents($site . '/install.php', $installer);
+        file_put_contents($site . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => $version, 'files' => [['path' => 'media/.htaccess', 'sha256' => hash('sha256', $rules)]]]));
+        file_put_contents($site . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export(['base_url' => 'http://' . $probed . $folder, 'base_path' => $folder], true) . ";\n");
+    }
+    $sites = bts_serve(['-t', $fixtures . '/www'], $fixtures . '/sites.log', ['opcache.enable=0']);
 
-        // Request a site script with the probed server as the Host, as a
-        // browser on that host would, and record what the probes requested.
-        $request = static function (string $folder, string $private, string $path) use ($fixtures, $sites, $probed): array {
-            file_put_contents($fixtures . '/mode.json', (string)json_encode(['folder' => $folder, 'private' => $private]));
-            file_put_contents($fixtures . '/requests.log', '');
-            $body = @file_get_contents('http://' . $sites . $folder . $path, false, stream_context_create(['http' => ['header' => "Host: " . $probed . "\r\nConnection: close", 'timeout' => 30, 'ignore_errors' => true]]));
-            $report = json_decode((string)$body, true);
-            if (!is_array($report)) {
-                bms_sec_check('System Check', 'The site answers ' . $folder . $path . ' (' . substr(trim(strip_tags((string)$body)), 0, 200) . ')', false);
-                $report = [];
-            }
-            $report['requests'] = array_values(array_filter(explode("\n", (string)file_get_contents($fixtures . '/requests.log'))));
-            return $report;
-        };
+    // Request a site script with the probed server as the Host, as a
+    // browser on that host would, and record what the probes requested.
+    $request = static function (string $folder, string $private, string $path) use ($fixtures, $sites, $probed): array {
+        file_put_contents($fixtures . '/mode.json', (string)json_encode(['folder' => $folder, 'private' => $private]));
+        file_put_contents($fixtures . '/requests.log', '');
+        $body = @file_get_contents('http://' . $sites . $folder . $path, false, stream_context_create(['http' => ['header' => "Host: " . $probed . "\r\nConnection: close", 'timeout' => 30, 'ignore_errors' => true]]));
+        $report = json_decode((string)$body, true);
+        if (!is_array($report)) {
+            bms_sec_check('System Check', 'The site answers ' . $folder . $path . ' (' . substr(trim(strip_tags((string)$body)), 0, 200) . ')', false);
+            $report = [];
+        }
+        $report['requests'] = array_values(array_filter(explode("\n", (string)file_get_contents($fixtures . '/requests.log'))));
+        return $report;
+    };
 
-        foreach (['' => 'a root install', '/blog' => 'a /blog install'] as $folder => $install) {
-            $exposed = $request($folder, 'exposed', '/admin/system-check.php');
-            bms_sec_check('System Check', 'Private folder probe requests ' . $folder . '/_bonumark_stream/VERSION in ' . $install, in_array($folder . '/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true) && !in_array($folder . '/admin/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true));
-            bms_sec_check('System Check', 'A readable private folder fails System Check in ' . $install, ($exposed['rows']['Private folder exposure']['status'] ?? '') === 'fail');
-            bms_sec_check('System Check', 'Public URL mode requests ' . $folder . '/api/v1/status in ' . $install, in_array($folder . '/api/v1/status', $exposed['requests'] ?? [], true) && ($folder === '' || !in_array($folder . $folder . '/api/v1/status', $exposed['requests'] ?? [], true)));
-            bms_sec_check('System Check', 'Public URL mode passes when the route answers in ' . $install, ($exposed['rows']['Public URL mode']['status'] ?? '') === 'pass');
-            $protected = $request($folder, 'protected', '/admin/system-check.php');
-            bms_sec_check('System Check', 'A protected private folder passes System Check in ' . $install, ($protected['rows']['Private folder exposure']['status'] ?? '') === 'pass' && str_contains((string)($protected['rows']['Private folder exposure']['message'] ?? ''), 'HTTP 403'));
-            $setup = $request($folder, 'exposed', '/install.php');
-            bms_sec_check('System Check', 'Admin and the installer probe the same private URL in ' . $install, ($setup['installer_base_url'] ?? '') === 'http://' . $probed . $folder && ($setup['request_site_url'] ?? '') === 'http://' . $probed . $folder && ($setup['requests'] ?? []) === [$folder . '/_bonumark_stream/VERSION'] && ($setup['probe']['status'] ?? '') === 'exposed');
-        }
+    foreach (['' => 'a root install', '/blog' => 'a /blog install'] as $folder => $install) {
+        $exposed = $request($folder, 'exposed', '/admin/system-check.php');
+        bms_sec_check('System Check', 'Private folder probe requests ' . $folder . '/_bonumark_stream/VERSION in ' . $install, in_array($folder . '/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true) && !in_array($folder . '/admin/_bonumark_stream/VERSION', $exposed['requests'] ?? [], true));
+        bms_sec_check('System Check', 'A readable private folder fails System Check in ' . $install, ($exposed['rows']['Private folder exposure']['status'] ?? '') === 'fail');
+        bms_sec_check('System Check', 'Public URL mode requests ' . $folder . '/api/v1/status in ' . $install, in_array($folder . '/api/v1/status', $exposed['requests'] ?? [], true) && ($folder === '' || !in_array($folder . $folder . '/api/v1/status', $exposed['requests'] ?? [], true)));
+        bms_sec_check('System Check', 'Public URL mode passes when the route answers in ' . $install, ($exposed['rows']['Public URL mode']['status'] ?? '') === 'pass');
+        $protected = $request($folder, 'protected', '/admin/system-check.php');
+        bms_sec_check('System Check', 'A protected private folder passes System Check in ' . $install, ($protected['rows']['Private folder exposure']['status'] ?? '') === 'pass' && str_contains((string)($protected['rows']['Private folder exposure']['message'] ?? ''), 'HTTP 403'));
+        $setup = $request($folder, 'exposed', '/install.php');
+        bms_sec_check('System Check', 'Admin and the installer probe the same private URL in ' . $install, ($setup['installer_base_url'] ?? '') === 'http://' . $probed . $folder && ($setup['request_site_url'] ?? '') === 'http://' . $probed . $folder && ($setup['requests'] ?? []) === [$folder . '/_bonumark_stream/VERSION'] && ($setup['probe']['status'] ?? '') === 'exposed');
+    }
 
-        // media/.htaccess compared with the release copy.
-        $states = [
-            'missing' => [null, 'Apache/2.4', 'fail', 'media/.htaccess is missing.'],
-            'modified' => [$rules . "# Changed\n", 'Apache/2.4', 'fail', 'media/.htaccess differs from this release\'s copy.'],
-            'current' => [$rules, 'Apache/2.4', 'pass', 'media/.htaccess matches this release.'],
-            'missing on Nginx' => [null, 'nginx/1.24', 'warn', 'media/.htaccess is missing. Nginx does not read it'],
-        ];
-        foreach ($states as $state => [$bytes, $software, $status, $message]) {
-            @unlink($fixtures . '/www/media/.htaccess');
-            if ($bytes !== null) {
-                file_put_contents($fixtures . '/www/media/.htaccess', $bytes);
-            }
-            $row = $request('', 'protected', '/admin/system-check.php?software=' . rawurlencode($software))['rows']['Media folder rules'] ?? [];
-            bms_sec_check('System Check', 'Media folder rules reports ' . $state . ' media/.htaccess as ' . $status, ($row['status'] ?? '') === $status && str_starts_with((string)($row['message'] ?? ''), $message));
+    // media/.htaccess compared with the release copy.
+    $states = [
+        'missing' => [null, 'Apache/2.4', 'fail', 'media/.htaccess is missing.'],
+        'modified' => [$rules . "# Changed\n", 'Apache/2.4', 'fail', 'media/.htaccess differs from this release\'s copy.'],
+        'current' => [$rules, 'Apache/2.4', 'pass', 'media/.htaccess matches this release.'],
+        'missing on Nginx' => [null, 'nginx/1.24', 'warn', 'media/.htaccess is missing. Nginx does not read it'],
+    ];
+    foreach ($states as $state => [$bytes, $software, $status, $message]) {
+        @unlink($fixtures . '/www/media/.htaccess');
+        if ($bytes !== null) {
+            file_put_contents($fixtures . '/www/media/.htaccess', $bytes);
         }
-    } finally {
-        foreach ($servers as $server) {
-            if (is_resource($server)) {
-                proc_terminate($server);
-                proc_close($server);
-            }
-        }
-        bms_sec_remove_tree($fixtures);
+        $row = $request('', 'protected', '/admin/system-check.php?software=' . rawurlencode($software))['rows']['Media folder rules'] ?? [];
+        bms_sec_check('System Check', 'Media folder rules reports ' . $state . ' media/.htaccess as ' . $status, ($row['status'] ?? '') === $status && str_starts_with((string)($row['message'] ?? ''), $message));
     }
 });
 
@@ -1100,37 +984,33 @@ bms_sec_section('#54', static function (): void {
 
     // The same check on disposable trees, so both branches stay tested
     // whichever kind of tree this run is in.
-    $fixtures = bms_sec_temp_dir('repository-only');
-    try {
-        $tree = static function (string $name, array $files) use ($fixtures): string {
-            $path = $fixtures . '/' . $name;
-            foreach ($files as $relative => $bytes) {
-                if (!is_dir(dirname($path . '/' . $relative))) {
-                    mkdir(dirname($path . '/' . $relative), 0700, true);
-                }
-                file_put_contents($path . '/' . $relative, $bytes);
+    $fixtures = bts_temp_dir('repository-only');
+    $tree = static function (string $name, array $files) use ($fixtures): string {
+        $path = $fixtures . '/' . $name;
+        foreach ($files as $relative => $bytes) {
+            if (!is_dir(dirname($path . '/' . $relative))) {
+                mkdir(dirname($path . '/' . $relative), 0700, true);
             }
-            return $path;
-        };
-        $attributes = "/.gitattributes export-ignore\n/.github/ export-ignore\n/BUILDS.json export-ignore\n/CLAUDE.md export-ignore\n/docs/development/ export-ignore\n/scripts/release/ export-ignore\n";
-        $repositoryOnly = ['.github/workflows/compatibility.yml' => "name: CI\n", 'BUILDS.json' => "{}\n", 'CLAUDE.md' => "# Notes\n", 'docs/development/notes.md' => "# Notes\n", 'scripts/release/manifest.php' => "<?php\n"];
-        $package = ['VERSION' => "0.0.0\n", 'README.md' => "# Bonumark Stream\n", 'docs/INSTALL.md' => "# Install\n"];
-        $package['_bonumark_stream/RELEASE-MANIFEST.json'] = (string)json_encode(['files' => array_map(static fn(string $path): array => ['path' => $path, 'sha256' => hash('sha256', $package[$path])], array_keys($package))]);
-        $passes = static fn(array $checks): bool => $checks !== [] && !in_array(false, $checks, true);
-        $repository = static fn(string $name, string $attributes): array => bms_sec_repository_only_boundary($tree($name, $package + $repositoryOnly + ['.gitattributes' => $attributes]));
-
-        bms_sec_check('#54', 'A repository tree whose .gitattributes export-ignores itself and only paths the tree has passes', $passes($repository('repository', $attributes)));
-        bms_sec_check('#54', 'An extracted release package that holds only the files its manifest lists passes', $passes(bms_sec_repository_only_boundary($tree('package', $package))));
-        bms_sec_check('#54', 'A repository tree that lost .gitattributes fails', !$passes(bms_sec_repository_only_boundary($tree('repository-without-attributes', $package + $repositoryOnly))));
-        bms_sec_check('#54', 'A .gitattributes that does not export-ignore itself fails', !$passes($repository('repository-not-itself', str_replace("/.gitattributes export-ignore\n", '', $attributes))));
-        bms_sec_check('#54', 'A misspelled .gitattributes line, naming a path the tree does not have, fails', !$passes($repository('repository-misspelled', str_replace('/CLAUDE.md ', '/CLAUDE.MD ', $attributes))));
-        bms_sec_check('#54', 'An export-ignore line the release tools do not read fails', !$passes($repository('repository-pattern', $attributes . "*.md export-ignore\n")));
-        bms_sec_check('#54', 'A release package without a manifest fails', !$passes(bms_sec_repository_only_boundary($tree('package-without-manifest', array_diff_key($package, ['_bonumark_stream/RELEASE-MANIFEST.json' => true])))));
-        foreach ($repositoryOnly as $relative => $bytes) {
-            bms_sec_check('#54', 'A release package that still contains ' . $relative . ' fails', !$passes(bms_sec_repository_only_boundary($tree('package-with-' . md5($relative), $package + [$relative => $bytes]))));
+            file_put_contents($path . '/' . $relative, $bytes);
         }
-    } finally {
-        bms_sec_remove_tree($fixtures);
+        return $path;
+    };
+    $attributes = "/.gitattributes export-ignore\n/.github/ export-ignore\n/BUILDS.json export-ignore\n/CLAUDE.md export-ignore\n/docs/development/ export-ignore\n/scripts/release/ export-ignore\n";
+    $repositoryOnly = ['.github/workflows/compatibility.yml' => "name: CI\n", 'BUILDS.json' => "{}\n", 'CLAUDE.md' => "# Notes\n", 'docs/development/notes.md' => "# Notes\n", 'scripts/release/manifest.php' => "<?php\n"];
+    $package = ['VERSION' => "0.0.0\n", 'README.md' => "# Bonumark Stream\n", 'docs/INSTALL.md' => "# Install\n"];
+    $package['_bonumark_stream/RELEASE-MANIFEST.json'] = (string)json_encode(['files' => array_map(static fn(string $path): array => ['path' => $path, 'sha256' => hash('sha256', $package[$path])], array_keys($package))]);
+    $passes = static fn(array $checks): bool => $checks !== [] && !in_array(false, $checks, true);
+    $repository = static fn(string $name, string $attributes): array => bms_sec_repository_only_boundary($tree($name, $package + $repositoryOnly + ['.gitattributes' => $attributes]));
+
+    bms_sec_check('#54', 'A repository tree whose .gitattributes export-ignores itself and only paths the tree has passes', $passes($repository('repository', $attributes)));
+    bms_sec_check('#54', 'An extracted release package that holds only the files its manifest lists passes', $passes(bms_sec_repository_only_boundary($tree('package', $package))));
+    bms_sec_check('#54', 'A repository tree that lost .gitattributes fails', !$passes(bms_sec_repository_only_boundary($tree('repository-without-attributes', $package + $repositoryOnly))));
+    bms_sec_check('#54', 'A .gitattributes that does not export-ignore itself fails', !$passes($repository('repository-not-itself', str_replace("/.gitattributes export-ignore\n", '', $attributes))));
+    bms_sec_check('#54', 'A misspelled .gitattributes line, naming a path the tree does not have, fails', !$passes($repository('repository-misspelled', str_replace('/CLAUDE.md ', '/CLAUDE.MD ', $attributes))));
+    bms_sec_check('#54', 'An export-ignore line the release tools do not read fails', !$passes($repository('repository-pattern', $attributes . "*.md export-ignore\n")));
+    bms_sec_check('#54', 'A release package without a manifest fails', !$passes(bms_sec_repository_only_boundary($tree('package-without-manifest', array_diff_key($package, ['_bonumark_stream/RELEASE-MANIFEST.json' => true])))));
+    foreach ($repositoryOnly as $relative => $bytes) {
+        bms_sec_check('#54', 'A release package that still contains ' . $relative . ' fails', !$passes(bms_sec_repository_only_boundary($tree('package-with-' . md5($relative), $package + [$relative => $bytes]))));
     }
 });
 
@@ -1168,43 +1048,40 @@ bms_sec_section('#55', static function (): void {
 // ---------------------------------------------------------------------------
 // #57, #51, #44: absolute verification link, honest backup wording, tokens.
 // ---------------------------------------------------------------------------
-$tree = bms_sec_temp_dir('verify');
-try {
-    bms_sec_copy_tree($root . '/_bonumark_stream/app', $tree . '/_bonumark_stream/app');
-    copy($root . '/_bonumark_stream/VERSION', $tree . '/_bonumark_stream/VERSION');
-    file_put_contents($tree . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export(['base_url' => 'https://example.test', 'base_path' => '', 'security_salt' => bin2hex(random_bytes(16))], true) . ";\n");
-    bms_sec_section('#57', static function () use ($tree): void {
-        $report = bms_sec_run_child($tree, 'verification-url');
-        bms_sec_check('#57', 'Verification email link is absolute from the stored base URL', ($report['url'] ?? '') === 'https://example.test/account.php?action=verify&token=token123');
-    });
+$tree = bts_temp_dir('verify');
+mkdir($tree . '/_bonumark_stream/app', 0700, true);
+bts_copy_tree($root . '/_bonumark_stream/app', $tree . '/_bonumark_stream/app');
+copy($root . '/_bonumark_stream/VERSION', $tree . '/_bonumark_stream/VERSION');
+file_put_contents($tree . '/_bonumark_stream/config.php', "<?php\nreturn " . var_export(['base_url' => 'https://example.test', 'base_path' => '', 'security_salt' => bin2hex(random_bytes(16))], true) . ";\n");
+bms_sec_section('#57', static function () use ($tree): void {
+    $report = bms_sec_run_child($tree, 'verification-url');
+    bms_sec_check('#57', 'Verification email link is absolute from the stored base URL', ($report['url'] ?? '') === 'https://example.test/account.php?action=verify&token=token123');
+});
 
-    // #49: the SMTP password is encrypted at rest.
-    bms_sec_section('#49', static function () use ($tree): void {
-        $report = bms_sec_run_child($tree, 'smtp-secret');
-        bms_sec_check('#49', 'An encrypted SMTP password is marked and does not contain the password', !empty($report['prefixed']) && !empty($report['no_plain']));
-        bms_sec_check('#49', 'It decrypts to the exact password, with a fresh nonce each time', !empty($report['decrypts']) && !empty($report['fresh_iv']));
-        bms_sec_check('#49', 'A password an earlier version saved unencrypted still reads as itself', !empty($report['plaintext_passthrough']));
-        bms_sec_check('#49', 'A changed ciphertext is refused', !empty($report['tamper_refused']));
-        bms_sec_check('#49', 'Another installation salt cannot decrypt it', !empty($report['other_salt_refused']));
-        bms_sec_check('#49', 'Without a 32-character salt nothing is encrypted or stored', !empty($report['short_salt_unavailable']) && !empty($report['short_salt_refused']));
-    });
+// #49: the SMTP password is encrypted at rest.
+bms_sec_section('#49', static function () use ($tree): void {
+    $report = bms_sec_run_child($tree, 'smtp-secret');
+    bms_sec_check('#49', 'An encrypted SMTP password is marked and does not contain the password', !empty($report['prefixed']) && !empty($report['no_plain']));
+    bms_sec_check('#49', 'It decrypts to the exact password, with a fresh nonce each time', !empty($report['decrypts']) && !empty($report['fresh_iv']));
+    bms_sec_check('#49', 'A password an earlier version saved unencrypted still reads as itself', !empty($report['plaintext_passthrough']));
+    bms_sec_check('#49', 'A changed ciphertext is refused', !empty($report['tamper_refused']));
+    bms_sec_check('#49', 'Another installation salt cannot decrypt it', !empty($report['other_salt_refused']));
+    bms_sec_check('#49', 'Without a 32-character salt nothing is encrypted or stored', !empty($report['short_salt_unavailable']) && !empty($report['short_salt_refused']));
+});
 
-    // #50: upgrade recovery is bound to the package that started it.
-    bms_sec_section('#50', static function () use ($tree): void {
-        $report = bms_sec_run_child($tree, 'recovery-package');
-        bms_sec_check('#50', 'Without a recovery record any package may proceed', ($report['none'] ?? '') === 'none');
-        bms_sec_check('#50', 'The recovery record keeps the package SHA-256', !empty($report['recorded']));
-        bms_sec_check('#50', 'The exact recorded package matches', ($report['match'] ?? '') === 'match' && !empty($report['match_allowed']));
-        bms_sec_check('#50', 'Another package with the same version needs acknowledgement', ($report['different'] ?? '') === 'different' && !empty($report['different_refused']) && !empty($report['different_acknowledged']));
-        bms_sec_check('#50', 'Another version is still refused', ($report['other_version'] ?? '') === 'refused');
-        bms_sec_check('#50', 'The match helper needs the same version and digest', ($report['matches_helper'] ?? []) === [true, false, false]);
-        bms_sec_check('#50', 'A record without a digest needs acknowledgement', ($report['legacy'] ?? '') === 'different');
-        bms_sec_check('#50', 'A migration still in progress is refused', ($report['in_progress'] ?? '') === 'refused');
-        bms_sec_check('#50', 'The recovery marker writer keeps the digest', !empty($report['written']));
-    });
-} finally {
-    bms_sec_remove_tree($tree);
-}
+// #50: upgrade recovery is bound to the package that started it.
+bms_sec_section('#50', static function () use ($tree): void {
+    $report = bms_sec_run_child($tree, 'recovery-package');
+    bms_sec_check('#50', 'Without a recovery record any package may proceed', ($report['none'] ?? '') === 'none');
+    bms_sec_check('#50', 'The recovery record keeps the package SHA-256', !empty($report['recorded']));
+    bms_sec_check('#50', 'The exact recorded package matches', ($report['match'] ?? '') === 'match' && !empty($report['match_allowed']));
+    bms_sec_check('#50', 'Another package with the same version needs acknowledgement', ($report['different'] ?? '') === 'different' && !empty($report['different_refused']) && !empty($report['different_acknowledged']));
+    bms_sec_check('#50', 'Another version is still refused', ($report['other_version'] ?? '') === 'refused');
+    bms_sec_check('#50', 'Only the same version and digest match', ($report['package_match'] ?? []) === ['match', 'different', 'different', 'refused']);
+    bms_sec_check('#50', 'A record without a digest needs acknowledgement', ($report['legacy'] ?? '') === 'different');
+    bms_sec_check('#50', 'A migration still in progress is refused', ($report['in_progress'] ?? '') === 'refused');
+    bms_sec_check('#50', 'The recovery marker writer keeps the digest', !empty($report['written']));
+});
 
 bms_sec_section('#49', static function (): void {
     // The export builder writes the database copy of Database and Full exports.
@@ -1333,10 +1210,4 @@ bms_sec_section('#44', static function (): void {
     bms_sec_check('#44', 'Upgrade details divider uses the Admin border token', str_contains($rule, 'border-top: 1px solid var(--admin-border);') && !str_contains($rule, 'rgba('));
 });
 
-fwrite(STDOUT, sprintf("\nSecurity hardening test: %d passed, %d failed.\n", $results['pass'], $results['fail']));
-if ($results['fail'] > 0) {
-    foreach ($results['failed'] as $failed) {
-        fwrite(STDERR, 'FAILED ' . $failed . "\n");
-    }
-    exit(1);
-}
+bts_finish('Security hardening test');

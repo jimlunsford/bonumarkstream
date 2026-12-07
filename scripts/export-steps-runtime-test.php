@@ -218,8 +218,8 @@ function export_steps_reference(string $site): array
             }
         }
         $entries['markdown/manifest.json'] = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        $media = bms_portability_media_manifest();
-        $media['generated_at'] = 'T';
+        // Media library details: the records bms_portability_media_manifest_items() reads.
+        $media = ['format' => 'bonumark-media-library', 'version' => 1, 'generated_at' => 'T', 'items' => iterator_to_array(bms_portability_media_manifest_items(), false)];
         $entries['markdown/media.json'] = json_encode($media, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         // The static site, from every published record loaded and sorted.
         bms_set_static_site_export_rendering(true);
@@ -319,6 +319,8 @@ bts_section('A Full export of a ' . number_format($postCount) . '-post site in s
     if (trim((string)shell_exec('command -v unzip')) !== '') {
         exec('unzip -tq ' . escapeshellarg($zipPath) . ' 2>&1', $unzip, $status);
         bts_check($status === 0, 'unzip -t finds no errors in the export');
+    } else {
+        bts_skip('unzip -t of the export', 'the unzip command is not installed.');
     }
     $entries = export_steps_entries($zipPath);
     $reference = export_steps_reference($site);
@@ -481,6 +483,8 @@ bts_section('ZIP64 records', static function () use ($site): void {
     bts_check(($result['partial'] ?? true) === false, 'An entry cut off by a stopped step is not in the archive');
     if (isset($result['unzip'])) {
         bts_check($result['unzip'] === 0, 'unzip -t finds no errors in it');
+    } else {
+        bts_skip('unzip -t of the ZIP64 archive', 'the unzip command is not installed.');
     }
 });
 

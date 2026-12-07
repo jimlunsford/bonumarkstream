@@ -110,7 +110,7 @@ class BmsPageCreationTestStatement extends PDOStatement
 
 if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--worker') {
     $root = (string)($argv[2] ?? '');
-    if (!str_starts_with(basename($root), 'bms-creation-test-') || getenv('BMS_DB_DANGER_RESET') !== '1') {
+    if (!str_starts_with(basename($root), 'bms-test-site-') || getenv('BMS_DB_DANGER_RESET') !== '1') {
         throw new RuntimeException('Disposable creation fixture required.');
     }
     require $root . '/_bonumark_stream/app/pages.php';

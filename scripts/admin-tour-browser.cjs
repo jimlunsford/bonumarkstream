@@ -29,6 +29,8 @@ const records = args.records || {};
 fs.mkdirSync(out, {recursive: true});
 const result = {configuration, version: '', states: [], missing: [], coverage: {}, styles: {}, seen: {}, drawn: {}, errors: [], steps: []};
 const VIEWPORTS = [['desktop', {width: 1440, height: 900}], ['phone', {width: 390, height: 844}]];
+// The day of the page clock.
+const TOUR_DAY = '2026-01-15';
 const ADMIN_SHEET = /\/assets\/admin(?:-[a-z-]+)?\.css$/;
 
 // Runs in the page: a fingerprint of the computed style of every element
@@ -121,7 +123,7 @@ function sentinelScan() {
   // The same page clock on every run, and the editor's 30-second server
   // autosave held until the tour runs it (window.bmsTourAutosave), so what a
   // state shows does not depend on how long the tour took to reach it.
-  await context.clock.setFixedTime(new Date('2026-01-15T12:00:00Z'));
+  await context.clock.setFixedTime(new Date(TOUR_DAY + 'T12:00:00Z'));
   await context.addInitScript(() => {
     const schedule = window.setInterval;
     window.bmsTourAutosave = [];
@@ -199,17 +201,25 @@ function sentinelScan() {
       await page.evaluate(() => window.scrollTo(0, 0));
       if (options.prepare) await options.prepare(size);
       await page.evaluate(() => document.fonts && document.fonts.ready);
-      // Load every image, lazy ones too, so a full-page capture never catches
-      // one still loading.
+      // Load and decode every image, lazy ones too, so a full-page capture
+      // never catches one still loading or not yet painted: the application
+      // marks its images decoding="async".
       await page.evaluate(() => Promise.race([
-        Promise.all(Array.from(document.images).map((image) => {
+        Promise.all(Array.from(document.images).map(async (image) => {
           if (image.loading === 'lazy') image.loading = 'eager';
-          return image.complete ? null : new Promise((resolve) => {
-            image.addEventListener('load', resolve, {once: true});
-            image.addEventListener('error', resolve, {once: true});
-          });
+          if (!image.complete) {
+            await new Promise((resolve) => {
+              image.addEventListener('load', resolve, {once: true});
+              image.addEventListener('error', resolve, {once: true});
+            });
+          }
+          if (image.naturalWidth > 0) await image.decode().catch(() => null);
         })),
         new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]));
+      await page.evaluate(() => Promise.race([
+        new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
       ]));
       // Let audio and video finish reading their source, or fail to.
       await page.waitForFunction(() => Array.from(document.querySelectorAll('audio, video')).every((media) => media.error || media.readyState >= 1 || media.networkState === 3), null, {timeout: 5000}).catch(() => null);
@@ -355,6 +365,19 @@ function forcedTargets() {
       }
     }
   };
+
+  // Analytics reports end on the site's day. Every date on the page moves by
+  // the days from that day to the page clock's, so a report reads the same
+  // on any date (the tour's records are the same every day).
+  const tourDates = () => page.evaluate((tourDay) => {
+    const end = /through (\d{4}-\d{2}-\d{2})/.exec(document.body.innerText);
+    if (!end) throw Error('The Analytics report shows no end date.');
+    const shift = Date.parse(tourDay + 'T00:00:00Z') - Date.parse(end[1] + 'T00:00:00Z');
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      node.nodeValue = node.nodeValue.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (date) => new Date(Date.parse(date + 'T00:00:00Z') + shift).toISOString().slice(0, 10));
+    }
+  }, TOUR_DAY);
 
   // A screen: open it, record it and its shared states.
   const screen = async (name, url, options = {}) => {
@@ -704,9 +727,9 @@ function forcedTargets() {
 
         // System.
         for (const route of ['tools', 'system-check', 'export', 'import-markdown', 'analytics', 'help']) {
-          await screen(route, '/admin/' + route + '.php');
+          await screen(route, '/admin/' + route + '.php', route === 'analytics' ? {setup: tourDates} : {});
         }
-        await screen('analytics-week', '/admin/analytics.php?range=7', {extras: false});
+        await screen('analytics-week', '/admin/analytics.php?range=7d', {extras: false, setup: tourDates});
         await screen('import', '/admin/import.php');
         // An import preview from a staged Markdown file.
         if (args.packages && args.packages.import) {

@@ -17,7 +17,8 @@
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_upgrade30_ci_* tables are created
- * and removed.
+ * and removed. The checks and the cleanup of the tables and the temporary
+ * folder come from scripts/fixtures/disposable-site.php.
  */
 declare(strict_types=1);
 
@@ -25,34 +26,16 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
-    exit(1);
-}
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, $required . " is required.\n");
-        exit(1);
-    }
-}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $source = dirname(__DIR__);
-$temporary = sys_get_temp_dir() . '/bms-upgrade30-' . bin2hex(random_bytes(6));
+$temporary = bts_temp_dir('upgrade30');
 $prefix = 'bms_upgrade30_ci_' . bin2hex(random_bytes(4)) . '_';
+bts_track('tables', $prefix);
 $pdo = null;
-$checks = 0;
-$failures = [];
 const BMS_UP30_MIGRATION = '0030_imported_posts_federation_withheld';
-
-function bms_up30_expect(bool $condition, string $label): void
-{
-    global $checks, $failures;
-    $checks++;
-    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
-    if (!$condition) {
-        $failures[] = $label;
-    }
-}
 
 function bms_up30_columns(string $table): array
 {
@@ -79,17 +62,6 @@ function bms_up30_helper(string $root): array
     return ['code' => $code, 'output' => implode("\n", $output)];
 }
 
-function bms_up30_remove_tree(string $path): void
-{
-    if (!is_dir($path)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
-    }
-    @rmdir($path);
-}
-
 const BMS_UP30_FIXTURE = <<<'PHP'
 <?php
 // Runs inside the disposable install with the upgraded application code.
@@ -106,21 +78,7 @@ echo json_encode(['ok' => true]);
 PHP;
 
 try {
-    mkdir($temporary, 0700);
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source): bool {
-        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1));
-        return !$file->isLink()
-            && !in_array($relative, [
-                '.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock',
-                '_bonumark_stream/data', '_bonumark_stream/tmp', '_bonumark_stream/backups',
-                'media', 'index.html', 'stream', 'feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt',
-            ], true)
-            && preg_match('/\.(?:log|sql|sqlite|zip|tar|tar\.gz|tgz)$/i', $relative) !== 1;
-    }), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($iterator as $file) {
-        $target = $temporary . substr($file->getPathname(), strlen($source));
-        $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
-    }
+    bts_copy_tree($source, $temporary);
     // The package under test ends at 0030.
     foreach (array_merge(glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [], glob($temporary . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
         if (strcmp(substr(basename($later), 0, 4), substr(BMS_UP30_MIGRATION, 0, 4)) > 0) {
@@ -168,7 +126,7 @@ try {
     foreach (bms_migration_step_files() as $name => $file) {
         bms_run_migration_step($pdo, $prefix, $name, $file);
     }
-    bms_up30_expect(!in_array('federation_withheld', bms_up30_columns('posts'), true) && bms_pending_migration_names($pdo) === [BMS_UP30_MIGRATION], 'The fixture starts complete through 0029 with only 0030 pending');
+    bts_check(!in_array('federation_withheld', bms_up30_columns('posts'), true) && bms_pending_migration_names($pdo) === [BMS_UP30_MIGRATION], 'The fixture starts complete through 0029 with only 0030 pending');
 
     // Content as v0.8.7 stores it, with ActivityPub on.
     $setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
@@ -210,32 +168,32 @@ try {
     ];
 
     $run = bms_up30_helper($temporary);
-    bms_up30_expect($run['code'] === 0 && str_contains($run['output'], BMS_UP30_MIGRATION), 'The owner-run migration helper applies 0030');
+    bts_check($run['code'] === 0 && str_contains($run['output'], BMS_UP30_MIGRATION), 'The owner-run migration helper applies 0030');
     if ($run['code'] !== 0) {
         fwrite(STDOUT, $run['output'] . "\n");
     }
-    bms_up30_expect(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
+    bts_check(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
     $column = $pdo->query('SHOW COLUMNS FROM `' . $prefix . "posts` LIKE 'federation_withheld'")->fetch(PDO::FETCH_ASSOC);
-    bms_up30_expect(is_array($column) && stripos((string)$column['Type'], 'tinyint') === 0 && (string)$column['Null'] === 'NO' && (string)$column['Default'] === '0', 'posts.federation_withheld exists as NOT NULL DEFAULT 0');
+    bts_check(is_array($column) && stripos((string)$column['Type'], 'tinyint') === 0 && (string)$column['Null'] === 'NO' && (string)$column['Default'] === '0', 'posts.federation_withheld exists as NOT NULL DEFAULT 0');
     $after = [
         'posts' => bms_up30_rows('posts', $postColumns),
         'local_objects' => bms_up30_rows('activitypub_local_objects', bms_up30_columns('activitypub_local_objects')),
         'events' => bms_up30_rows('activitypub_publication_events', bms_up30_columns('activitypub_publication_events')),
     ];
-    bms_up30_expect($after === $before, 'Every existing post and ActivityPub publication value is unchanged');
+    bts_check($after === $before, 'Every existing post and ActivityPub publication value is unchanged');
     $withheld = $pdo->query('SELECT COUNT(*) FROM `' . $prefix . 'posts` WHERE federation_withheld <> 0')->fetchColumn();
-    bms_up30_expect((int)$withheld === 0, 'No existing post is withheld, including a post an earlier version imported');
+    bts_check((int)$withheld === 0, 'No existing post is withheld, including a post an earlier version imported');
 
     $again = bms_up30_helper($temporary);
-    bms_up30_expect($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0'), 'Running the helper again finds nothing to do');
+    bts_check($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0'), 'Running the helper again finds nothing to do');
 
     // An interrupted attempt: the column was added, but the ledger row was
     // never written. The next run completes and records 0030.
     $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP30_MIGRATION]);
-    bms_up30_expect(bms_pending_migration_names($pdo) === [BMS_UP30_MIGRATION] && in_array('federation_withheld', bms_up30_columns('posts'), true), 'An interrupted attempt leaves the column with 0030 still pending');
+    bts_check(bms_pending_migration_names($pdo) === [BMS_UP30_MIGRATION] && in_array('federation_withheld', bms_up30_columns('posts'), true), 'An interrupted attempt leaves the column with 0030 still pending');
     $resume = bms_up30_helper($temporary);
-    bms_up30_expect($resume['code'] === 0 && str_contains($resume['output'], BMS_UP30_MIGRATION) && bms_pending_migration_names($pdo) === [], 'The helper resumes and records 0030 without error');
-    bms_up30_expect(bms_up30_rows('posts', $postColumns) === $before['posts'], 'Resuming changes no existing post');
+    bts_check($resume['code'] === 0 && str_contains($resume['output'], BMS_UP30_MIGRATION) && bms_pending_migration_names($pdo) === [], 'The helper resumes and records 0030 without error');
+    bts_check(bms_up30_rows('posts', $postColumns) === $before['posts'], 'Resuming changes no existing post');
 
     // After the upgrade a federated native post still federates.
     $fixture = [];
@@ -244,20 +202,9 @@ try {
     $events = $pdo->query('SELECT event_type, payload_json FROM `' . $prefix . "activitypub_publication_events` WHERE status <> 'observed' ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
     $payload = is_array($events) ? json_decode((string)$events['payload_json'], true) : [];
     $deliveries = (int)$pdo->query('SELECT COUNT(*) FROM `' . $prefix . "activitypub_deliveries` WHERE delivery_type = 'publication'")->fetchColumn();
-    bms_up30_expect($code === 0 && is_array($events) && (string)$events['event_type'] === 'updated' && (string)($payload['type'] ?? '') === 'Update' && $deliveries === 1, 'Editing the federated native post after the upgrade records Update for its follower');
+    bts_check($code === 0 && is_array($events) && (string)$events['event_type'] === 'updated' && (string)($payload['type'] ?? '') === 'Update' && $deliveries === 1, 'Editing the federated native post after the upgrade records Update for its follower');
 } catch (Throwable $e) {
-    bms_up30_expect(false, 'The 0030 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
-} finally {
-    if ($pdo instanceof PDO) {
-        $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote($prefix . '%'));
-        foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
-            if (is_string($table) && str_starts_with($table, $prefix)) {
-                $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-            }
-        }
-    }
-    bms_up30_remove_tree($temporary);
+    bts_check(false, 'The 0030 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
 }
 
-fwrite(STDOUT, "\nMigration 0030 upgrade test: " . ($checks - count($failures)) . ' passed, ' . count($failures) . " failed.\n");
-exit($failures === [] ? 0 : 1);
+bts_finish('Migration 0030 upgrade test');

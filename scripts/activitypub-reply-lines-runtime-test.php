@@ -35,12 +35,6 @@ bts_require_database();
 
 $source = (string)getenv('BMS_REPLY_LINES_TEST_SOURCE') ?: dirname(__DIR__);
 
-/** A value as the check's label shows it. */
-function reply_lines_show(mixed $value): string
-{
-    return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: 'null';
-}
-
 /**
  * The text Admin → ActivityPub shows for the reply from $actorUri: its lines,
  * from the paragraph after the actor's address, or null when none is shown.
@@ -97,7 +91,7 @@ bts_section('Remote reply text in Admin → ActivityPub', static function () use
     foreach ($replies as $actorUri => [$what]) {
         $shown = reply_lines_shown((string)$page['body'], $actorUri);
         $want = $actorUri === 'https://social.example/users/plain' ? ['Plain text only'] : $expected;
-        bts_check($shown === $want, 'A reply ' . $what . ' shows ' . reply_lines_show($want) . ($shown === $want ? '' : ' (got ' . reply_lines_show($shown) . ')'));
+        bts_check($shown === $want, 'A reply ' . $what . ' shows ' . bts_show($want) . ($shown === $want ? '' : ' (got ' . bts_show($shown) . ')'));
     }
 
     // The page only reads: what each reply keeps is unchanged.

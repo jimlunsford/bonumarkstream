@@ -35,30 +35,6 @@ const RM_READER_PASSWORD = 'Reader-Remember-Pass-55!';
 const RM_CHROME_WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const RM_FIREFOX_LINUX = 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0';
 
-/** Sign in on the account page as a new device and return its cookies. */
-function rm_account_login(string $site, string $username, string $password, string $agent): array
-{
-    $jar = [];
-    $page = bts_request($site, '/account.php', $jar, null, ['user_agent' => $agent]);
-    $response = bts_request($site, '/account.php', $jar, ['csrf_token' => bts_token($page['body']), 'action' => 'login', 'username' => $username, 'password' => $password, 'remember_me' => '1'], ['user_agent' => $agent]);
-    if ($response['status'] !== 302 || (string)($jar['bms_remember'] ?? '') === '') {
-        throw new RuntimeException('Could not sign in and remember ' . $username . ' (HTTP ' . $response['status'] . ').');
-    }
-    return $jar;
-}
-
-/** Sign in through Admin as a new device and return its cookies. */
-function rm_admin_login(string $site, string $password, string $agent): array
-{
-    $jar = [];
-    $page = bts_request($site, '/admin/login.php', $jar, null, ['user_agent' => $agent]);
-    $response = bts_request($site, '/admin/login.php', $jar, ['csrf_token' => bts_token($page['body']), 'username' => 'owner', 'password' => $password, 'remember_me' => '1'], ['user_agent' => $agent]);
-    if ($response['status'] !== 302 || (string)($jar['bms_remember'] ?? '') === '') {
-        throw new RuntimeException('Could not sign in and remember the owner (HTTP ' . $response['status'] . ').');
-    }
-    return $jar;
-}
-
 /** The remembered-device cookie of a jar, without the session it signed in with. */
 function rm_device(array $jar): array
 {
@@ -125,8 +101,8 @@ bts_section('A password change keeps this browser remembered', static function (
     $here = RM_CHROME_WINDOWS;
 
     // The account page.
-    $thisBrowser = rm_account_login($site, 'reader', RM_READER_PASSWORD, $here);
-    $otherDevice = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $other));
+    $thisBrowser = bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $here]]);
+    $otherDevice = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $other]]));
     $thisDevice = rm_device($thisBrowser);
     bts_check(count(rm_selectors($site, $readerId)) === 2, 'Account page: the Commenter has two remembered devices');
     $page = bts_request($site, '/account.php', $thisBrowser, null, ['user_agent' => $here]);
@@ -139,8 +115,8 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_check(!rm_remembered_signs_in($site, $otherDevice, $other), 'Account page: the other remembered device is signed out');
 
     // Admin → Account.
-    $thisBrowser = rm_admin_login($site, BTS_OWNER_PASSWORD, $here);
-    $otherDevice = rm_device(rm_admin_login($site, BTS_OWNER_PASSWORD, $other));
+    $thisBrowser = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true, 'request' => ['user_agent' => $here]]);
+    $otherDevice = rm_device(bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true, 'request' => ['user_agent' => $other]]));
     $page = bts_request($site, '/admin/user.php', $thisBrowser, null, ['user_agent' => $here]);
     $ownerPassword = 'Owner-Changed-Pass-55!';
     bts_request($site, '/admin/user.php', $thisBrowser, ['csrf_token' => bts_token($page['body']), 'action' => 'password', 'current_password' => BTS_OWNER_PASSWORD, 'new_password' => $ownerPassword, 'confirm_password' => $ownerPassword], ['user_agent' => $here]);
@@ -152,8 +128,8 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_check(!rm_remembered_signs_in($site, $otherDevice, $other, true), 'Admin → Account: the other remembered device is signed out');
 
     // Resetting your own password in the account editor.
-    $thisBrowser = rm_admin_login($site, $ownerPassword, $here);
-    $otherDevice = rm_device(rm_admin_login($site, $ownerPassword, $other));
+    $thisBrowser = bts_login($site, 'owner', $ownerPassword, ['remember' => true, 'request' => ['user_agent' => $here]]);
+    $otherDevice = rm_device(bts_login($site, 'owner', $ownerPassword, ['remember' => true, 'request' => ['user_agent' => $other]]));
     $editor = '/admin/user-edit.php?id=' . $ownerId;
     $page = bts_request($site, $editor, $thisBrowser, null, ['user_agent' => $here]);
     $resetPassword = 'Owner-Reset-Pass-55!';
@@ -166,7 +142,7 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_check(!rm_remembered_signs_in($site, $otherDevice, $other, true), 'Account editor: the other remembered device is signed out');
 
     // Resetting another account's password forgets every device it remembered.
-    $readerDevice = rm_device(rm_account_login($site, 'reader', $newPassword, $here));
+    $readerDevice = rm_device(bts_login($site, 'reader', $newPassword, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $here]]));
     $editor = '/admin/user-edit.php?id=' . $readerId;
     $page = bts_request($site, $editor, $thisBrowser, null, ['user_agent' => $here]);
     $temporary = 'Reader-Temporary-Pass-55!';
@@ -181,23 +157,23 @@ bts_section('A browser update keeps a device remembered; another browser does no
     $chrome131 = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36';
     $chrome132 = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36';
 
-    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    $device = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $chrome120]]));
     bts_check(rm_remembered_signs_in($site, $device, $chrome131), 'After Chrome updates from 120 to 131, the remembered device still signs in');
     bts_check(rm_remembered_signs_in($site, $device, $chrome132), 'After the next update, to 132, it still signs in');
 
-    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    $device = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $chrome120]]));
     $selector = rm_selector($device);
     bts_check(!rm_remembered_signs_in($site, $device, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'), 'Its cookie in Firefox on the same computer does not sign in');
     bts_check(!in_array($selector, rm_selectors($site, $readerId), true), 'A cookie used from another browser family is forgotten');
 
-    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    $device = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $chrome120]]));
     bts_check(!rm_remembered_signs_in($site, $device, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.2210.91'), 'Its cookie in Edge, which also names Chrome, does not sign in');
 
-    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $chrome120));
+    $device = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $chrome120]]));
     bts_check(!rm_remembered_signs_in($site, $device, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'), 'Its cookie in Chrome on another platform does not sign in');
 
     $iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_1_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1.2 Mobile/15E148 Safari/604.1';
-    $device = rm_device(rm_account_login($site, 'reader', RM_READER_PASSWORD, $iphone));
+    $device = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $iphone]]));
     bts_check(rm_remembered_signs_in($site, $device, str_replace(['17_1_2', '17.1.2'], ['18_2', '18.2'], $iphone)), 'After an iOS update, Safari on the iPhone still signs in');
 });
 

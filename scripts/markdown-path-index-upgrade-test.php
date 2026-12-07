@@ -15,7 +15,8 @@
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_upgrade32_ci_* tables are created
- * and removed.
+ * and removed. The checks and the cleanup of the tables and the temporary
+ * folder come from scripts/fixtures/disposable-site.php.
  */
 declare(strict_types=1);
 
@@ -23,34 +24,16 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
-    exit(1);
-}
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, $required . " is required.\n");
-        exit(1);
-    }
-}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $source = dirname(__DIR__);
-$temporary = sys_get_temp_dir() . '/bms-upgrade32-' . bin2hex(random_bytes(6));
+$temporary = bts_temp_dir('upgrade32');
 $prefix = 'bms_upgrade32_ci_' . bin2hex(random_bytes(4)) . '_';
+bts_track('tables', $prefix);
 $pdo = null;
-$checks = 0;
-$failures = [];
 const BMS_UP32_MIGRATION = '0032_posts_markdown_path_index';
-
-function bms_up32_expect(bool $condition, string $label): void
-{
-    global $checks, $failures;
-    $checks++;
-    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
-    if (!$condition) {
-        $failures[] = $label;
-    }
-}
 
 /** The posts table's keys: name => list of "column(prefix length)". */
 function bms_up32_keys(): array
@@ -90,33 +73,8 @@ function bms_up32_plan(string $sql, array $parameters): array
     return [(string)($row['type'] ?? ''), (string)($row['key'] ?? ''), (string)($row['Extra'] ?? '')];
 }
 
-function bms_up32_remove_tree(string $path): void
-{
-    if (!is_dir($path)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
-    }
-    @rmdir($path);
-}
-
 try {
-    mkdir($temporary, 0700);
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source): bool {
-        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1));
-        return !$file->isLink()
-            && !in_array($relative, [
-                '.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock',
-                '_bonumark_stream/data', '_bonumark_stream/tmp', '_bonumark_stream/backups',
-                'media', 'index.html', 'stream', 'feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt',
-            ], true)
-            && preg_match('/\.(?:log|sql|sqlite|zip|tar|tar\.gz|tgz)$/i', $relative) !== 1;
-    }), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($iterator as $file) {
-        $target = $temporary . substr($file->getPathname(), strlen($source));
-        $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
-    }
+    bts_copy_tree($source, $temporary);
     // The package under test ends at 0032.
     foreach (array_merge(glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [], glob($temporary . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
         if (strcmp(substr(basename($later), 0, 4), substr(BMS_UP32_MIGRATION, 0, 4)) > 0) {
@@ -164,7 +122,7 @@ try {
         bms_run_migration_step($pdo, $prefix, $name, $file);
     }
     $keysBefore = bms_up32_keys();
-    bms_up32_expect(!isset($keysBefore['markdown_path_status']) && !isset($keysBefore['slug_status']) && bms_pending_migration_names($pdo) === [BMS_UP32_MIGRATION], 'The fixture starts complete through 0031 with only 0032 pending');
+    bts_check(!isset($keysBefore['markdown_path_status']) && !isset($keysBefore['slug_status']) && bms_pending_migration_names($pdo) === [BMS_UP32_MIGRATION], 'The fixture starts complete through 0031 with only 0032 pending');
 
     // Two thousand posts, so the database plans the lookups as it would on
     // a real archive, a draft, and a Page.
@@ -190,61 +148,50 @@ try {
     $rowsBefore = bms_up32_rows();
 
     $run = bms_up32_helper($temporary);
-    bms_up32_expect($run['code'] === 0 && str_contains($run['output'], BMS_UP32_MIGRATION), 'The owner-run migration helper applies 0032');
+    bts_check($run['code'] === 0 && str_contains($run['output'], BMS_UP32_MIGRATION), 'The owner-run migration helper applies 0032');
     if ($run['code'] !== 0) {
         fwrite(STDOUT, $run['output'] . "\n");
     }
-    bms_up32_expect(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
+    bts_check(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
     $keys = bms_up32_keys();
-    bms_up32_expect(($keys['markdown_path_status'] ?? null) === ['markdown_path(190)', 'status'], 'posts has the key markdown_path_status (markdown_path(190), status) (' . json_encode($keys['markdown_path_status'] ?? null) . ')');
-    bms_up32_expect(($keys['slug_status'] ?? null) === ['slug', 'status'], 'posts has the key slug_status (slug, status) (' . json_encode($keys['slug_status'] ?? null) . ')');
-    bms_up32_expect(array_diff_key($keys, ['markdown_path_status' => true, 'slug_status' => true]) === $keysBefore, 'Every earlier key of posts is unchanged');
-    bms_up32_expect(bms_up32_rows() === $rowsBefore, 'No post changes');
+    bts_check(($keys['markdown_path_status'] ?? null) === ['markdown_path(190)', 'status'], 'posts has the key markdown_path_status (markdown_path(190), status) (' . json_encode($keys['markdown_path_status'] ?? null) . ')');
+    bts_check(($keys['slug_status'] ?? null) === ['slug', 'status'], 'posts has the key slug_status (slug, status) (' . json_encode($keys['slug_status'] ?? null) . ')');
+    bts_check(array_diff_key($keys, ['markdown_path_status' => true, 'slug_status' => true]) === $keysBefore, 'Every earlier key of posts is unchanged');
+    bts_check(bms_up32_rows() === $rowsBefore, 'No post changes');
 
     $again = bms_up32_helper($temporary);
-    bms_up32_expect($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0'), 'Running the helper again finds nothing to do');
+    bts_check($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0'), 'Running the helper again finds nothing to do');
 
     // An interrupted attempt: both keys were added, but the ledger row was
     // never written. The next run completes and records 0032.
     $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP32_MIGRATION]);
     $resume = bms_up32_helper($temporary);
-    bms_up32_expect($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up32_keys() === $keys, 'After an attempt that added both keys, the helper records 0032 without error');
+    bts_check($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up32_keys() === $keys, 'After an attempt that added both keys, the helper records 0032 without error');
     // An attempt stopped after the first key: the next run adds the second.
     $pdo->exec('ALTER TABLE `' . $prefix . 'posts` DROP KEY `slug_status`');
     $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP32_MIGRATION]);
     $resume = bms_up32_helper($temporary);
-    bms_up32_expect($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up32_keys() === $keys, 'After an attempt that added only the first key, the helper adds the second');
-    bms_up32_expect(bms_up32_rows() === $rowsBefore, 'Resuming changes no post');
+    bts_check($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up32_keys() === $keys, 'After an attempt that added only the first key, the helper adds the second');
+    bts_check(bms_up32_rows() === $rowsBefore, 'Resuming changes no post');
 
     // The lookups by Markdown path use the keys.
     $pdo->query('ANALYZE TABLE `' . $prefix . 'posts`')->fetchAll();
     $path = 'content/published/post-1234.md';
     $table = '`' . $prefix . 'posts`';
     [$type, $key, $extra] = bms_up32_plan('SELECT * FROM ' . $table . ' WHERE ((markdown_path = ?) OR (slug = ?)) AND status = ? AND post_type = ? LIMIT 1', [$path, 'post-1234', 'published', 'stream']);
-    bms_up32_expect($type === 'index_merge' && str_contains($key, 'markdown_path_status'), 'The lookup by path or slug merges markdown_path_status with a slug key (' . $type . ' ' . $key . ')');
+    bts_check($type === 'index_merge' && str_contains($key, 'markdown_path_status'), 'The lookup by path or slug merges markdown_path_status with a slug key (' . $type . ' ' . $key . ')');
     [$type, $key] = bms_up32_plan('SELECT * FROM ' . $table . ' WHERE markdown_path = ? AND status = ? LIMIT 1', [$path, 'published']);
-    bms_up32_expect($key === 'markdown_path_status', 'The lookup by path and status uses markdown_path_status (' . $type . ' ' . $key . ')');
+    bts_check($key === 'markdown_path_status', 'The lookup by path and status uses markdown_path_status (' . $type . ' ' . $key . ')');
     [$type, $key] = bms_up32_plan('SELECT id FROM ' . $table . ' WHERE markdown_path = ? AND status = ? LIMIT 1', [$path, 'published']);
-    bms_up32_expect($key === 'markdown_path_status', 'The lookup that deletes by path uses markdown_path_status (' . $type . ' ' . $key . ')');
+    bts_check($key === 'markdown_path_status', 'The lookup that deletes by path uses markdown_path_status (' . $type . ' ' . $key . ')');
     // A page lookup filters the post type as well; any key that starts with
     // the path or with the post type and status reads one row or a few.
     [$type, $key] = bms_up32_plan('SELECT * FROM ' . $table . ' WHERE markdown_path = ? AND status = ? AND post_type = ? LIMIT 1', ['content/pages/published/about.md', 'published', 'page']);
-    bms_up32_expect($type === 'ref' && $key !== '', 'The Page lookup by path reads by a key (' . $type . ' ' . $key . ')');
+    bts_check($type === 'ref' && $key !== '', 'The Page lookup by path reads by a key (' . $type . ' ' . $key . ')');
     $found = bms_find_post_by_markdown_path('published', 'post-1234.md');
-    bms_up32_expect(is_array($found) && (string)$found['slug'] === 'post-1234', 'bms_find_post_by_markdown_path() finds the post');
+    bts_check(is_array($found) && (string)$found['slug'] === 'post-1234', 'bms_find_post_by_markdown_path() finds the post');
 } catch (Throwable $e) {
-    bms_up32_expect(false, 'The 0032 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
-} finally {
-    if ($pdo instanceof PDO) {
-        $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote($prefix . '%'));
-        foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
-            if (is_string($table) && str_starts_with($table, $prefix)) {
-                $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-            }
-        }
-    }
-    bms_up32_remove_tree($temporary);
+    bts_check(false, 'The 0032 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
 }
 
-fwrite(STDOUT, "\nMigration 0032 upgrade test: " . ($checks - count($failures)) . ' passed, ' . count($failures) . " failed.\n");
-exit($failures === [] ? 0 : 1);
+bts_finish('Migration 0032 upgrade test');

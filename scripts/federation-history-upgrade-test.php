@@ -29,7 +29,8 @@
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_upgrade31_ci_* tables are created
- * and removed.
+ * and removed. The checks and the cleanup of the tables and the temporary
+ * folder come from scripts/fixtures/disposable-site.php.
  */
 declare(strict_types=1);
 
@@ -37,34 +38,16 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(403);
     exit('CLI only.');
 }
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run without BMS_DB_DANGER_RESET=1.\n");
-    exit(1);
-}
-foreach (['BMS_DB_HOST', 'BMS_DB_NAME', 'BMS_DB_USER'] as $required) {
-    if ((string)getenv($required) === '') {
-        fwrite(STDERR, $required . " is required.\n");
-        exit(1);
-    }
-}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $source = dirname(__DIR__);
-$temporary = sys_get_temp_dir() . '/bms-upgrade31-' . bin2hex(random_bytes(6));
+$temporary = bts_temp_dir('upgrade31');
 $prefix = 'bms_upgrade31_ci_' . bin2hex(random_bytes(4)) . '_';
+bts_track('tables', $prefix);
 $pdo = null;
-$checks = 0;
-$failures = [];
 const BMS_UP31_MIGRATION = '0031_posts_published_before_activitypub';
-
-function bms_up31_expect(bool $condition, string $label): void
-{
-    global $checks, $failures;
-    $checks++;
-    fwrite(STDOUT, ($condition ? 'PASS ' : 'FAIL ') . $label . "\n");
-    if (!$condition) {
-        $failures[] = $label;
-    }
-}
 
 function bms_up31_columns(string $table): array
 {
@@ -142,18 +125,7 @@ function bms_up31_action(string $root, string $command, string $slug, array $exp
     $mark = bms_up31_activity_mark();
     bms_up31_fixture($root, $command, $slug);
     $since = bms_up31_since($mark);
-    bms_up31_expect($since['types'] === $expectedTypes && $since['deliveries'] === count($expectedTypes), $label . ' (' . ($since['types'] === [] ? 'nothing' : implode(', ', $since['types'])) . ', ' . $since['deliveries'] . ' deliveries)');
-}
-
-function bms_up31_remove_tree(string $path): void
-{
-    if (!is_dir($path)) {
-        return;
-    }
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
-        $file->isDir() && !$file->isLink() ? @rmdir($file->getPathname()) : @unlink($file->getPathname());
-    }
-    @rmdir($path);
+    bts_check($since['types'] === $expectedTypes && $since['deliveries'] === count($expectedTypes), $label . ' (' . ($since['types'] === [] ? 'nothing' : implode(', ', $since['types'])) . ', ' . $since['deliveries'] . ' deliveries)');
 }
 
 const BMS_UP31_FIXTURE = <<<'PHP'
@@ -197,21 +169,7 @@ echo json_encode(['status' => (string)$after->fetchColumn()]);
 PHP;
 
 try {
-    mkdir($temporary, 0700);
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source): bool {
-        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1));
-        return !$file->isLink()
-            && !in_array($relative, [
-                '.git', '_bonumark_stream/config.php', '_bonumark_stream/installed.lock',
-                '_bonumark_stream/data', '_bonumark_stream/tmp', '_bonumark_stream/backups', '_bonumark_stream/imports',
-                'media', 'index.html', 'stream', 'feed.xml', 'sitemap.xml', 'sitemap.xsl', 'robots.txt',
-            ], true)
-            && preg_match('/\.(?:log|sql|sqlite|zip|tar|tar\.gz|tgz)$/i', $relative) !== 1;
-    }), RecursiveIteratorIterator::SELF_FIRST);
-    foreach ($iterator as $file) {
-        $target = $temporary . substr($file->getPathname(), strlen($source));
-        $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
-    }
+    bts_copy_tree($source, $temporary);
     // The package under test ends at 0031.
     foreach (array_merge(glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [], glob($temporary . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
         if (strcmp(substr(basename($later), 0, 4), substr(BMS_UP31_MIGRATION, 0, 4)) > 0) {
@@ -259,7 +217,7 @@ try {
     foreach (bms_migration_step_files() as $name => $file) {
         bms_run_migration_step($pdo, $prefix, $name, $file);
     }
-    bms_up31_expect(in_array('federation_withheld', bms_up31_columns('posts'), true) && bms_pending_migration_names($pdo) === [BMS_UP31_MIGRATION], 'The fixture starts complete through 0030 with only 0031 pending');
+    bts_check(in_array('federation_withheld', bms_up31_columns('posts'), true) && bms_pending_migration_names($pdo) === [BMS_UP31_MIGRATION], 'The fixture starts complete through 0030 with only 0031 pending');
 
     // Content as a site that has run ActivityPub for months stores it.
     $setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
@@ -336,29 +294,29 @@ try {
     $flagsBefore = bms_up31_flags();
 
     $run = bms_up31_helper($temporary);
-    bms_up31_expect($run['code'] === 0 && str_contains($run['output'], BMS_UP31_MIGRATION), 'The owner-run migration helper applies 0031');
+    bts_check($run['code'] === 0 && str_contains($run['output'], BMS_UP31_MIGRATION), 'The owner-run migration helper applies 0031');
     if ($run['code'] !== 0) {
         fwrite(STDOUT, $run['output'] . "\n");
     }
-    bms_up31_expect(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
+    bts_check(bms_pending_migration_names($pdo) === [], 'No migration is pending afterwards');
     $flags = bms_up31_flags();
-    bms_up31_expect($flags === $expected, 'Exactly the never-federated posts that were ever published are withheld: ' . implode(', ', array_keys(array_filter($flags))));
+    bts_check($flags === $expected, 'Exactly the never-federated posts that were ever published are withheld: ' . implode(', ', array_keys(array_filter($flags))));
     foreach ($expected as $slug => $value) {
         if (($flags[$slug] ?? -1) !== $value) {
             fwrite(STDOUT, '  ' . $slug . ': expected ' . $value . ', found ' . ($flags[$slug] ?? 'missing') . "\n");
         }
     }
-    bms_up31_expect($snapshot() === $before, 'No other post, Trash, or ActivityPub value changes, and nothing is queued for followers during the upgrade');
-    bms_up31_expect($before['deliveries'] === [], 'The upgraded site has no delivery queued');
+    bts_check($snapshot() === $before, 'No other post, Trash, or ActivityPub value changes, and nothing is queued for followers during the upgrade');
+    bts_check($before['deliveries'] === [], 'The upgraded site has no delivery queued');
 
     $again = bms_up31_helper($temporary);
-    bms_up31_expect($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0') && bms_up31_flags() === $expected, 'Running the helper again finds nothing to do and changes nothing');
+    bts_check($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0') && bms_up31_flags() === $expected, 'Running the helper again finds nothing to do and changes nothing');
 
     // An interrupted attempt: the update ran, but the ledger row was never
     // written. The next run completes and records 0031.
     $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP31_MIGRATION]);
     $resume = bms_up31_helper($temporary);
-    bms_up31_expect($resume['code'] === 0 && str_contains($resume['output'], BMS_UP31_MIGRATION) && bms_pending_migration_names($pdo) === [] && bms_up31_flags() === $expected, 'After an interrupted attempt, the helper resumes and ends in the same state');
+    bts_check($resume['code'] === 0 && str_contains($resume['output'], BMS_UP31_MIGRATION) && bms_pending_migration_names($pdo) === [] && bms_up31_flags() === $expected, 'After an interrupted attempt, the helper resumes and ends in the same state');
 
     // An attempt whose update never committed: the next run applies it.
     $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP31_MIGRATION]);
@@ -367,7 +325,7 @@ try {
         $reset->execute([$value, $slug]);
     }
     $retry = bms_up31_helper($temporary);
-    bms_up31_expect($retry['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up31_flags() === $expected && $snapshot() === $before, 'After an attempt whose update was lost, the helper ends in the same state');
+    bts_check($retry['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up31_flags() === $expected && $snapshot() === $before, 'After an attempt whose update was lost, the helper ends in the same state');
 
     // After the upgrade, with ActivityPub on and one accepted follower.
     bms_up31_action($temporary, 'edit', 'federated-live', ['Update'], 'Editing the post followers have records Update');
@@ -383,20 +341,9 @@ try {
     bms_up31_action($temporary, 'edit', 'observed-only', ['Update'], 'After it was sent, editing it records Update');
     $statuses = $pdo->query('SELECT slug, status FROM `' . $prefix . "posts` WHERE slug IN ('preap-draft', 'preap-trash', 'legacy-trash')")->fetchAll(PDO::FETCH_KEY_PAIR);
     ksort($statuses);
-    bms_up31_expect($statuses === ['legacy-trash' => 'published', 'preap-draft' => 'published', 'preap-trash' => 'published'], 'The republished and restored posts are published');
+    bts_check($statuses === ['legacy-trash' => 'published', 'preap-draft' => 'published', 'preap-trash' => 'published'], 'The republished and restored posts are published');
 } catch (Throwable $e) {
-    bms_up31_expect(false, 'The 0031 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
-} finally {
-    if ($pdo instanceof PDO) {
-        $tables = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote($prefix . '%'));
-        foreach ($tables ? $tables->fetchAll(PDO::FETCH_COLUMN) : [] as $table) {
-            if (is_string($table) && str_starts_with($table, $prefix)) {
-                $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-            }
-        }
-    }
-    bms_up31_remove_tree($temporary);
+    bts_check(false, 'The 0031 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
 }
 
-fwrite(STDOUT, "\nMigration 0031 upgrade test: " . ($checks - count($failures)) . ' passed, ' . count($failures) . " failed.\n");
-exit($failures === [] ? 0 : 1);
+bts_finish('Migration 0031 upgrade test');

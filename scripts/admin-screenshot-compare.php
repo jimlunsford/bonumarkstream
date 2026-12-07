@@ -40,7 +40,7 @@ bts_require_database();
 
 $baselineSource = rtrim((string)getenv('BMS_ADMIN_BASELINE_SOURCE'), '/');
 $currentSource = rtrim((string)getenv('BMS_ADMIN_CURRENT_SOURCE') ?: dirname(__DIR__), '/');
-$report = rtrim((string)getenv('BMS_ADMIN_SCREENSHOT_REPORT') ?: sys_get_temp_dir() . '/bms-admin-screenshots-' . bin2hex(random_bytes(4)), '/');
+$report = rtrim((string)getenv('BMS_ADMIN_SCREENSHOT_REPORT') ?: bts_system_temp_dir() . '/bms-admin-screenshots-' . bin2hex(random_bytes(4)), '/');
 $expected = array_filter(array_map('trim', explode(',', (string)getenv('BMS_ADMIN_SCREENSHOT_EXPECTED'))));
 if ($baselineSource === '' || !is_file($baselineSource . '/admin/_layout.php')) {
     fwrite(STDERR, "Set BMS_ADMIN_BASELINE_SOURCE to the application tree to compare against.\n");

@@ -1,8 +1,10 @@
 // Real Chromium interaction against the task-owned disposable fixture only.
+// Arguments: site folder, loopback base URL, report folder, mode, owner password.
 const {chromium}=require('playwright-core');
 const fs=require('fs'),path=require('path'),cp=require('child_process');
-const [root,base,out,mode]=process.argv.slice(2), negative=mode==='negative';
-if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)||!path.basename(root).startsWith('bms-revocation-test-')||process.env.BMS_DB_DANGER_RESET!=='1')throw Error('Disposable fixture required');
+const [root,base,out,mode,password]=process.argv.slice(2), negative=mode==='negative';
+if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)||!path.basename(root).startsWith('bms-test-site-')||process.env.BMS_DB_DANGER_RESET!=='1')throw Error('Disposable fixture required');
+if(!password)throw Error('The fixture password is required as the last argument');
 const fixtures=JSON.parse(fs.readFileSync(root+'/fixtures.json','utf8'));
 const result={mode,version:'',assertions:[],captures:[],csp:[],violations:[],dialogs:0,sharedDialogs:[]};
 fs.mkdirSync(out,{recursive:true});
@@ -22,7 +24,7 @@ const navigate=async(p,control,keyboard=false)=>{if(keyboard){await control.focu
 async function login(browser,js=true,user='owner'){
  const ctx=await browser.newContext({javaScriptEnabled:js});
  await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
- const p=await ctx.newPage();await p.goto(base+'/admin/login.php');await p.locator('[name=username]').fill(user);await p.locator('[name=password]').fill('disposable-password');await navigate(p,p.locator('button[type=submit]'));
+ const p=await ctx.newPage();await p.goto(base+'/admin/login.php');await p.locator('[name=username]').fill(user);await p.locator('[name=password]').fill(password);await navigate(p,p.locator('button[type=submit]'));
  p.on('dialog',async d=>{if(p.url().includes('/admin/media.php'))result.sharedDialogs.push(d.message());else result.dialogs++;await d.dismiss();});
  p.on('console',m=>{if(m.type()==='error'&&/content security|inline|violat/i.test(m.text()))result.violations.push(m.text());});
  p.on('pageerror',e=>result.violations.push(e.message));

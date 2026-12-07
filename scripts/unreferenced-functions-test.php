@@ -6,16 +6,18 @@
  * Every bms_ function is in use: something that runs calls it or names it
  * in a string (a callback such as 'bms_database_row_to_content_page'). A
  * function is in use when code outside every bms_ function refers to it, or
- * a test does, or another function in use does. Code outside every bms_
- * function is a file's own code, methods, closures written outside a
- * function, and the installer's bm_ functions. A function that refers only
- * to itself is not in use. Before Work 60, 48 functions were not: 43 nothing
- * referred to, and 5 only those referred to.
+ * another function in use does. Code outside every bms_ function is a
+ * file's own code, methods, closures written outside a function, and the
+ * installer's bm_ functions. A function that refers only to itself is not
+ * in use. Before Work 60, 48 functions were not: 43 nothing referred to,
+ * and 5 only those referred to.
  *
- * A function a test calls is kept, as the Work 60 audit counted: the tests
- * in scripts/ count, including the PHP a test writes into a string to run
- * in a disposable site. A test that only reads a function's source, such as
- * str_contains($source, 'function bms_...'), does not.
+ * The tests in scripts/ do not count: a function only a test calls is code
+ * production never runs, and its test should test the code that does. The
+ * one exception is named below: bms_db_insert_initial_data(), the helper
+ * that writes a disposable install's first rows. It counts while a test
+ * calls it, including in PHP a test writes into a string to run in a
+ * disposable site.
  *
  * scripts/fixtures/php-static-analysis.php reads the application's PHP.
  *
@@ -66,7 +68,7 @@ $referrer = static function (array $file, int $scope): string {
 };
 
 // Who refers to each function: other functions, or '' for code that always
-// counts (code outside every bms_ function, and the tests).
+// counts (code outside every bms_ function).
 $referredBy = [];
 foreach ($app->files as $file) {
     foreach ([...$file['calls'], ...$file['strings']] as $reference) {
@@ -77,6 +79,8 @@ foreach ($app->files as $file) {
     }
 }
 
+// The one function only tests may use: the test helper.
+$testHelpers = ['bms_db_insert_initial_data'];
 $application = array_fill_keys(array_keys($app->files), true);
 $tests = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/scripts', FilesystemIterator::SKIP_DOTS));
 foreach ($tests as $test) {
@@ -86,20 +90,20 @@ foreach ($tests as $test) {
     }
     if (str_ends_with($path, '.php')) {
         $file = psa_read_file($path, $root);
-        foreach ([...$file['calls'], ...$file['strings']] as $reference) {
-            $referredBy[$reference['name']][''] = true;
-        }
+        $names = array_column([...$file['calls'], ...$file['strings']], 'name');
         $texts = array_map(static fn(PhpToken $token): string => $token->text, array_filter($file['tokens'],
             static fn(PhpToken $token): bool => $token->id === T_CONSTANT_ENCAPSED_STRING || $token->id === T_ENCAPSED_AND_WHITESPACE));
     } else {
+        $names = [];
         $texts = [(string)file_get_contents($path)];
     }
     // PHP a test writes into a string, to run in a disposable site.
     foreach ($texts as $text) {
         preg_match_all('/\b(bms_[A-Za-z0-9_]+)\s*\(/', $text, $matches);
-        foreach ($matches[1] as $name) {
-            $referredBy[strtolower($name)][''] = true;
-        }
+        $names = [...$names, ...array_map('strtolower', $matches[1])];
+    }
+    foreach (array_intersect($testHelpers, $names) as $name) {
+        $referredBy[$name][''] = true;
     }
 }
 

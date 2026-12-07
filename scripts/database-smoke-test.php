@@ -23,6 +23,9 @@
  *   BMS_DB_USER
  *   BMS_DB_PASS, may be empty
  *   BMS_DB_DANGER_RESET=1
+ *
+ * Its temporary bms_ci_* tables are removed through
+ * scripts/fixtures/disposable-site.php, also when the run is stopped.
  */
 
 declare(strict_types=1);
@@ -35,10 +38,8 @@ if (PHP_SAPI !== 'cli') {
     exit('CLI only.');
 }
 
-if ((string)getenv('BMS_DB_DANGER_RESET') !== '1') {
-    fwrite(STDERR, "Refusing to run. Set BMS_DB_DANGER_RESET=1 to confirm this test may create and drop temporary bms_ci_* tables.\n");
-    exit(1);
-}
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
 
 $host = (string)getenv('BMS_DB_HOST');
 $dbName = (string)getenv('BMS_DB_NAME');
@@ -46,11 +47,6 @@ $user = (string)getenv('BMS_DB_USER');
 $pass = getenv('BMS_DB_PASS');
 $pass = $pass === false ? '' : (string)$pass;
 $charset = (string)(getenv('BMS_DB_CHARSET') ?: 'utf8mb4');
-
-if ($host === '' || $dbName === '' || $user === '') {
-    fwrite(STDERR, "BMS_DB_HOST, BMS_DB_NAME, and BMS_DB_USER are required.\n");
-    exit(1);
-}
 
 $root = dirname(__DIR__);
 require_once $root . '/_bonumark_stream/app/database.php';
@@ -70,62 +66,59 @@ $pdo = new PDO("mysql:host={$host};dbname={$dbName};charset={$charset}", $user, 
     PDO::ATTR_EMULATE_PREPARES => false,
 ]);
 
+$freshPrefix = 'bms_ci_fresh_' . strtolower(bin2hex(random_bytes(4))) . '_';
+$upgradePrefix = 'bms_ci_upgrade_' . strtolower(bin2hex(random_bytes(4))) . '_';
+bts_track('tables', $freshPrefix);
+bts_track('tables', $upgradePrefix);
+
 $databaseInfo = bms_database_require_supported($pdo);
 fwrite(STDOUT, 'Database target: ' . (string)($databaseInfo['display'] ?? 'unknown') . ' (compatibility floor ' . (string)($databaseInfo['minimum'] ?? 'unknown') . "+)\n");
 
-$freshPrefix = 'bms_ci_fresh_' . strtolower(bin2hex(random_bytes(4))) . '_';
-$upgradePrefix = 'bms_ci_upgrade_' . strtolower(bin2hex(random_bytes(4))) . '_';
+bms_install_schema($pdo, $freshPrefix);
+bms_database_smoke_verify_schema($pdo, $freshPrefix, $migrationNames, 'fresh install');
+bms_database_smoke_verify_activitypub_default_off($pdo, $freshPrefix, 'fresh install');
+fwrite(STDOUT, "Fresh-install schema smoke test passed with prefix {$freshPrefix}.\n");
 
-try {
-    bms_install_schema($pdo, $freshPrefix);
-    bms_database_smoke_verify_schema($pdo, $freshPrefix, $migrationNames, 'fresh install');
-    bms_database_smoke_verify_activitypub_default_off($pdo, $freshPrefix, 'fresh install');
-    fwrite(STDOUT, "Fresh-install schema smoke test passed with prefix {$freshPrefix}.\n");
+$fixturePath = $root . '/scripts/fixtures/v0.4.x-initial-schema.php';
+if (!is_file($fixturePath)) {
+    throw new RuntimeException('Historical v0.4.x database smoke fixture is missing.');
+}
+$baselineStatements = require $fixturePath;
+if (!is_array($baselineStatements) || $baselineStatements === []) {
+    throw new RuntimeException('Historical v0.4.x database smoke fixture did not return a statement list.');
+}
+foreach ($baselineStatements as $index => $statement) {
+    if (!is_int($index) || !is_string($statement) || trim($statement) === '') {
+        throw new RuntimeException('Historical v0.4.x database smoke fixture must contain a numeric list of SQL statement strings.');
+    }
+    bms_exec_migration_statement($pdo, $statement, $upgradePrefix);
+}
+bms_database_smoke_seed_owner_data($pdo, $upgradePrefix);
 
-    $fixturePath = $root . '/scripts/fixtures/v0.4.x-initial-schema.php';
-    if (!is_file($fixturePath)) {
-        throw new RuntimeException('Historical v0.4.x database smoke fixture is missing.');
+$ledger = $pdo->prepare("INSERT INTO `{$upgradePrefix}migrations` (`migration`, `ran_at`) VALUES (:migration, NOW()) ON DUPLICATE KEY UPDATE ran_at = ran_at");
+$ledger->execute(['migration' => '0001_initial_schema']);
+
+foreach ($migrationFiles as $migration => $file) {
+    if ($migration === '0001_initial_schema') {
+        continue;
     }
-    $baselineStatements = require $fixturePath;
-    if (!is_array($baselineStatements) || $baselineStatements === []) {
-        throw new RuntimeException('Historical v0.4.x database smoke fixture did not return a statement list.');
+    if ($migration === '0024_activitypub_publication_generations') {
+        bms_database_smoke_seed_legacy_generation_reuse($pdo, $upgradePrefix);
     }
-    foreach ($baselineStatements as $index => $statement) {
-        if (!is_int($index) || !is_string($statement) || trim($statement) === '') {
-            throw new RuntimeException('Historical v0.4.x database smoke fixture must contain a numeric list of SQL statement strings.');
-        }
+    foreach (bms_migration_statements($migration, $file) as $statement) {
         bms_exec_migration_statement($pdo, $statement, $upgradePrefix);
     }
-    bms_database_smoke_seed_owner_data($pdo, $upgradePrefix);
-
-    $ledger = $pdo->prepare("INSERT INTO `{$upgradePrefix}migrations` (`migration`, `ran_at`) VALUES (:migration, NOW()) ON DUPLICATE KEY UPDATE ran_at = ran_at");
-    $ledger->execute(['migration' => '0001_initial_schema']);
-
-    foreach ($migrationFiles as $migration => $file) {
-        if ($migration === '0001_initial_schema') {
-            continue;
-        }
-        if ($migration === '0024_activitypub_publication_generations') {
-            bms_database_smoke_seed_legacy_generation_reuse($pdo, $upgradePrefix);
-        }
-        foreach (bms_migration_statements($migration, $file) as $statement) {
-            bms_exec_migration_statement($pdo, $statement, $upgradePrefix);
-        }
-        $ledger->execute(['migration' => $migration]);
-    }
-    foreach ($stepFiles as $migration => $file) {
-        bms_run_migration_step($pdo, $upgradePrefix, $migration, $file);
-    }
-
-    bms_database_smoke_verify_schema($pdo, $upgradePrefix, $migrationNames, 'v0.4.x upgrade');
-    bms_database_smoke_verify_owner_data($pdo, $upgradePrefix);
-    bms_database_smoke_verify_legacy_generation_repair($pdo, $upgradePrefix);
-    bms_database_smoke_verify_activitypub_enabled_state($pdo, $upgradePrefix);
-    fwrite(STDOUT, "Supported-upgrade schema smoke test passed with prefix {$upgradePrefix}. Migrations verified: " . count($migrationNames) . "\n");
-} finally {
-    bms_database_smoke_drop_tables($pdo, $freshPrefix);
-    bms_database_smoke_drop_tables($pdo, $upgradePrefix);
+    $ledger->execute(['migration' => $migration]);
 }
+foreach ($stepFiles as $migration => $file) {
+    bms_run_migration_step($pdo, $upgradePrefix, $migration, $file);
+}
+
+bms_database_smoke_verify_schema($pdo, $upgradePrefix, $migrationNames, 'v0.4.x upgrade');
+bms_database_smoke_verify_owner_data($pdo, $upgradePrefix);
+bms_database_smoke_verify_legacy_generation_repair($pdo, $upgradePrefix);
+bms_database_smoke_verify_activitypub_enabled_state($pdo, $upgradePrefix);
+fwrite(STDOUT, "Supported-upgrade schema smoke test passed with prefix {$upgradePrefix}. Migrations verified: " . count($migrationNames) . "\n");
 
 function bms_database_smoke_seed_owner_data(PDO $pdo, string $prefix): void
 {
@@ -399,16 +392,5 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
     $generationIndex = $pdo->query("SHOW INDEX FROM `{$prefix}activitypub_local_objects` WHERE Key_name = 'post_generation'");
     if ($generationIndex === false || !$generationIndex->fetch()) {
         throw new RuntimeException("{$label} ActivityPub publication generations are not uniquely indexed by post and generation.");
-    }
-}
-
-function bms_database_smoke_drop_tables(PDO $pdo, string $prefix): void
-{
-    $stmt = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote($prefix . '%'));
-    $tables = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
-    foreach ($tables as $table) {
-        if (is_string($table) && str_starts_with($table, $prefix)) {
-            $pdo->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
-        }
     }
 }

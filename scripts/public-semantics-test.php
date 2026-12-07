@@ -15,7 +15,7 @@ foreach (['home'=>'Stream','single'=>'Stream post','archive'=>'Archive for Septe
     check($main && $main->getAttribute('aria-label') === $label, $name . ' has a named main landmark');
     check($main->getAttribute('tabindex') === '-1', 'Skip link destination must accept focus');
 }
-check(bms_stream_media_alt(['title'=>'filename-style.jpg','body'=>'Repeated post excerpt']) === '', 'Post titles are not image descriptions');
+check(bms_stream_media_item_alt(['title'=>'filename-style.jpg','body'=>'Repeated post excerpt'], 'media/absent.jpg', 1, 1) === '', 'Post titles are not image descriptions');
 check(bms_stream_media_item_alt(['title'=>'Invented description'], 'media/absent.jpg', 2, 4) === '', 'Missing metadata stays empty');
 foreach ([2,3,4] as $count) {
     $items=[];

@@ -8,7 +8,7 @@
  * revisions, media, comments, commenter accounts, invitations, API tokens,
  * places, scheduled task runs, analytics, upgrade history, and a saved
  * autosave. Every value shown on a screen is fixed, so two runs of the same
- * tree draw the same pixels.
+ * tree draw the same pixels, on any date.
  *
  * Configurations: admin (ActivityPub off, mail off), activitypub (enabled,
  * with a signing key, followers, follows, replies and deliveries), mail
@@ -179,10 +179,16 @@ function bat_seed(string $site, string $configuration): void
         $run->execute(['cron', 'success', 1, 'Published 1 scheduled post.', '2026-01-10 09:00:00', '2026-01-10 09:00:01']);
         $run->execute(['admin', 'failed', 0, 'A synthetic failure for the tour.', '2026-01-11 09:00:00', '2026-01-11 09:00:02']);
         $analytics = $pdo->prepare('INSERT INTO `' . $prefix . 'analytics_daily` (report_date, page_path, content_type, content_slug, referrer_domain, device_category, browser_family, utm_source, utm_medium, utm_campaign, page_views, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())');
-        for ($day = 0; $day < 20; $day++) {
-            $date = date('Y-m-d', strtotime('-' . $day . ' days'));
-            $analytics->execute([$date, '/stream/harbor-walk/', 'stream', 'harbor-walk', $day % 2 ? 'example.com' : '', $day % 3 ? 'desktop' : 'mobile', 'Chrome', $day % 4 ? '' : 'newsletter', '', '', 5 + ($day * 7) % 11]);
-            $analytics->execute([$date, '/', 'home', '', '', 'desktop', 'Firefox', '', '', '', 3 + $day % 5]);
+        // Analytics reports end on the site's day. The same views every day,
+        // from 29 days before it to the day after it, make every report of
+        // the tour the same on any date, and on the next day too, should the
+        // tour pass midnight; the tour shows the page's dates on the day of
+        // its fixed clock.
+        for ($day = -29; $day <= 1; $day++) {
+            $date = date('Y-m-d', strtotime(sprintf('%+d days', $day)));
+            $analytics->execute([$date, '/stream/harbor-walk/', 'stream', 'harbor-walk', 'example.com', 'desktop', 'Chrome', 'newsletter', '', '', 5]);
+            $analytics->execute([$date, '/stream/harbor-walk/', 'stream', 'harbor-walk', '', 'mobile', 'Chrome', '', '', '', 4]);
+            $analytics->execute([$date, '/', 'home', '', '', 'desktop', 'Firefox', '', '', '', 3]);
         }
         $history = $pdo->prepare('INSERT INTO `' . $prefix . 'upgrade_history` (from_version, to_version, status, notes, ran_at) VALUES (?, ?, ?, ?, ?)');
         $history->execute(['0.8.6', '0.8.7', 'completed', 'Synthetic upgrade record.', '2026-01-01 08:00:00']);
@@ -306,17 +312,15 @@ function bat_configurations(): array
 
 /**
  * Run the Chrome tour (scripts/admin-tour-browser.cjs) of one configuration
- * against a running site and return what it recorded, or null.
+ * against a running site and return what it recorded, or null. A tour that
+ * runs longer than 30 minutes is stopped and counts as failed.
  */
 function bat_tour(string $configuration, string $site, string $report, array $arguments): ?array
 {
     @mkdir($report, 0700, true);
     $log = $report . '/browser-' . $configuration . '.log';
     @unlink($report . '/results-' . $configuration . '.json');
-    $process = proc_open(['node', dirname(__DIR__) . '/admin-tour-browser.cjs', $configuration, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)],
-        [0 => ['pipe', 'r'], 1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    $status = proc_close($process);
+    $status = bts_command(['node', dirname(__DIR__) . '/admin-tour-browser.cjs', $configuration, bts_site($site)['base'], $report, json_encode($arguments, JSON_UNESCAPED_SLASHES)], $log, 1800)['status'];
     $results = json_decode((string)@file_get_contents($report . '/results-' . $configuration . '.json'), true);
     if ($status !== 0 || !is_array($results)) {
         fwrite(STDOUT, substr((string)@file_get_contents($log), -4000));

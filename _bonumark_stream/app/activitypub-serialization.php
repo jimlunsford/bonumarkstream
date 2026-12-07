@@ -408,17 +408,6 @@ function bms_activitypub_publication_activity(string $type, array $object, strin
     return $includeContext ? ['@context' => bms_activitypub_context()] + $activity : $activity;
 }
 
-function bms_activitypub_empty_collection_document(string $collectionUrl): array
-{
-    return [
-        '@context' => bms_activitypub_context(),
-        'id' => $collectionUrl,
-        'type' => 'OrderedCollection',
-        'totalItems' => 0,
-        'orderedItems' => [],
-    ];
-}
-
 function bms_activitypub_relationship_collection_document(string $collectionUrl, array $actorUris): array
 {
     $actorUris = array_values(array_unique(array_filter(array_map('strval', $actorUris))));
