@@ -836,11 +836,15 @@ function bms_upgrade_remove_temp(string $path): void
 }
 
 
+/** The package's SQL migrations, then its PHP steps, that the ledger does not record. */
 function bms_upgrade_pending_migrations_from_package(string $packageRoot): array
 {
-    $packageFiles = glob($packageRoot . '/_bonumark_stream/migrations/*.php') ?: [];
-    $packageMigrations = array_map(fn($file) => basename($file, '.php'), $packageFiles);
-    sort($packageMigrations);
+    $packageMigrations = [];
+    foreach (['migrations/*.php', 'migrations/php/*.php'] as $pattern) {
+        $names = array_map(fn($file) => basename($file, '.php'), glob($packageRoot . '/_bonumark_stream/' . $pattern) ?: []);
+        sort($names);
+        $packageMigrations = array_merge($packageMigrations, $names);
+    }
 
     $done = [];
     try {
@@ -1217,7 +1221,10 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
                 'package_sha256' => $packageSha256,
             ]);
             $migrationPhaseStarted = true;
-            $ran = bms_run_migrations($historyFromVersion);
+            // The SQL migrations only: this process loaded the code of the
+            // version it replaces. The first request or process that runs the
+            // new code finishes the PHP steps (bms_finish_migration_steps()).
+            $ran = bms_run_migrations($historyFromVersion, false);
         }
 
         bms_upgrade_record_history($historyFromVersion, $packageVersion, $ran, $removed, $historyNote);

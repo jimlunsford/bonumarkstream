@@ -317,23 +317,76 @@ function bms_exec_migration_statement(PDO $pdo, string $statement, string $prefi
 }
 
 /**
- * Run one step of migration $name: an SQL statement, or a PHP step for
- * work SQL cannot do, such as computing a value with the application's own
- * functions. A PHP step is a closure that receives the connection and the
- * table prefix. Like an SQL statement, it must be safe to run again after
- * an interrupted attempt, because a migration is recorded only once every
- * step has finished.
+ * This release's migrations, as name => file, in the order they run. There
+ * are two kinds, in two folders, and the migration ledger records both by
+ * name, so a name is used once across the two:
+ *
+ * - An SQL migration, migrations/NNNN_name.php, returns a list of SQL
+ *   statements: the only form the migration runner of every earlier version
+ *   accepts. In an upgrade, the upgrader of the version a site runs copies
+ *   this release's files and then runs these with its own runner.
+ * - A PHP step, migrations/php/NNNN_name.php (bms_migration_step_files()),
+ *   returns a closure for work SQL cannot do, such as computing values with
+ *   the application's own functions. The runners of earlier versions read
+ *   only the top folder and never see it.
  */
-function bms_exec_migration_step(PDO $pdo, mixed $step, string $prefix, string $name): void
+function bms_migration_files(): array
 {
-    if ($step instanceof Closure) {
-        $step($pdo, $prefix);
-        return;
+    $files = [];
+    foreach (glob(bms_root_path('migrations/*.php')) ?: [] as $file) {
+        $files[basename($file, '.php')] = $file;
     }
-    if (!is_string($step) || trim($step) === '') {
-        throw new RuntimeException('Migration must return a numeric list of SQL statements and PHP steps: ' . $name);
+    ksort($files, SORT_STRING);
+    return $files;
+}
+
+/**
+ * This release's PHP steps, as name => file, in the order they run. A step
+ * runs only in a process that loaded this release's code, after every SQL
+ * migration: an upgrader's process loaded the code of the version it
+ * replaces, so it leaves them to bms_finish_migration_steps().
+ */
+function bms_migration_step_files(): array
+{
+    $files = [];
+    foreach (glob(bms_root_path('migrations/php/*.php')) ?: [] as $file) {
+        $files[basename($file, '.php')] = $file;
     }
-    bms_exec_migration_statement($pdo, $step, $prefix);
+    ksort($files, SORT_STRING);
+    return $files;
+}
+
+/** The SQL statements of migration $name, read from $file. */
+function bms_migration_statements(string $name, string $file): array
+{
+    $statements = require $file;
+    if (!is_array($statements)) {
+        throw new RuntimeException('Migration did not return a statement list: ' . $name);
+    }
+    foreach ($statements as $index => $statement) {
+        if (!is_int($index) || !is_string($statement) || trim($statement) === '') {
+            throw new RuntimeException('Migration must return a numeric list of SQL statement strings: ' . $name);
+        }
+    }
+    return $statements;
+}
+
+/**
+ * Run PHP step $name, read from $file, and record it in the ledger. The
+ * step is a closure that receives the connection and the table prefix. It
+ * runs outside a transaction, so it holds no lock on the rows it has
+ * written while it works on the rest, and it is recorded only once it has
+ * finished: it must be safe to run again after an interrupted attempt.
+ */
+function bms_run_migration_step(PDO $pdo, string $prefix, string $name, string $file): void
+{
+    $step = require $file;
+    if (!$step instanceof Closure) {
+        throw new RuntimeException('A PHP step must return a closure: ' . $name);
+    }
+    $step($pdo, $prefix);
+    $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (:migration, NOW())')
+        ->execute(['migration' => $name]);
 }
 
 /**
@@ -460,34 +513,50 @@ function bms_prepare_stream_published_at_utc_cutover(PDO $pdo, string $prefix, s
     return $resolved;
 }
 
+/**
+ * A new site's schema: every SQL migration, then every PHP step, each
+ * recorded in the ledger. The installer's process runs this release's code.
+ */
 function bms_install_schema(PDO $pdo, string $prefix): void
 {
     $prefix = preg_replace('/[^A-Za-z0-9_]/', '', $prefix) ?: 'bms_';
-    $files = glob(__DIR__ . '/../migrations/*.php') ?: [];
-    sort($files);
+    // 0001 creates the ledger, and is recorded last.
+    $record = static function (string $name) use ($pdo, $prefix): void {
+        $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (:migration, NOW())')
+            ->execute(['migration' => $name]);
+    };
 
-    foreach ($files as $file) {
-        $name = basename($file, '.php');
-        $sql = require $file;
-        if (!is_array($sql)) {
-            throw new RuntimeException('Migration did not return a statement list: ' . $name);
-        }
-        foreach ($sql as $step) {
-            bms_exec_migration_step($pdo, $step, $prefix, $name);
+    foreach (bms_migration_files() as $name => $file) {
+        foreach (bms_migration_statements($name, $file) as $statement) {
+            bms_exec_migration_statement($pdo, $statement, $prefix);
         }
         if ($name !== '0001_initial_schema') {
-            $stmt = $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (:migration, NOW())');
-            $stmt->execute(['migration' => $name]);
+            $record($name);
         }
     }
+    foreach (bms_migration_step_files() as $name => $file) {
+        bms_run_migration_step($pdo, $prefix, $name, $file);
+    }
+    $record('0001_initial_schema');
+}
 
-    $stmt = $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (:migration, NOW())');
-    $stmt->execute(['migration' => '0001_initial_schema']);
+/** The names the migration ledger records, as name => true. */
+function bms_migration_ledger(PDO $pdo, string $prefix): array
+{
+    $done = [];
+    foreach ($pdo->query('SELECT migration FROM `' . $prefix . 'migrations`')->fetchAll() as $row) {
+        $name = trim((string)($row['migration'] ?? ''));
+        if ($name !== '') {
+            $done[$name] = true;
+        }
+    }
+    return $done;
 }
 
 /**
- * Return migration names present in the installed software but not recorded in
- * the database migration ledger. This helper is read-only.
+ * Return the names of the installed software's migrations, SQL migrations
+ * first and then PHP steps, that the database migration ledger does not
+ * record. This helper is read-only.
  *
  * @return list<string>
  */
@@ -499,30 +568,16 @@ function bms_pending_migration_names(?PDO $pdo = null): array
 
     $pdo = $pdo ?? bms_db();
     $prefix = bms_table_prefix();
-    $files = glob(bms_root_path('migrations/*.php')) ?: [];
-    sort($files);
-    $packageMigrations = array_values(array_map(
-        static fn(string $file): string => basename($file, '.php'),
-        $files
-    ));
+    $packageMigrations = array_merge(array_keys(bms_migration_files()), array_keys(bms_migration_step_files()));
     if ($packageMigrations === []) {
         return [];
     }
 
-    $migrationTable = $prefix . 'migrations';
-    if (!bms_database_table_exists($pdo, $migrationTable)) {
+    if (!bms_database_table_exists($pdo, $prefix . 'migrations')) {
         return $packageMigrations;
     }
 
-    $stmt = $pdo->query('SELECT migration FROM `' . $migrationTable . '`');
-    $done = [];
-    foreach ($stmt->fetchAll() as $row) {
-        $name = trim((string)($row['migration'] ?? ''));
-        if ($name !== '') {
-            $done[$name] = true;
-        }
-    }
-
+    $done = bms_migration_ledger($pdo, $prefix);
     return array_values(array_filter(
         $packageMigrations,
         static fn(string $name): bool => !isset($done[$name])
@@ -547,12 +602,20 @@ function bms_record_manual_upgrade_history(string $fromVersion, string $toVersio
     ]);
 }
 
-function bms_run_migrations(string $fromVersion = ''): array
+/** Another process holds the migration lock. */
+final class BmsMigrationLockedException extends RuntimeException
 {
-    if (!bms_has_database_config()) {
-        return [];
-    }
+}
 
+/**
+ * Take the migration lock, which every migration runner since v0.4 takes,
+ * and return its handle for bms_migration_unlock(). Throws
+ * BmsMigrationLockedException if another process holds it.
+ *
+ * @return resource
+ */
+function bms_migration_lock()
+{
     $lockPath = bms_root_path('tmp/migration.lock');
     $lockDir = dirname($lockPath);
     if (!is_dir($lockDir)) {
@@ -564,39 +627,52 @@ function bms_run_migrations(string $fromVersion = ''): array
     }
     if (!flock($lockHandle, LOCK_EX | LOCK_NB)) {
         fclose($lockHandle);
-        throw new RuntimeException('Another migration or upgrade appears to be running. Try again in a moment.');
+        throw new BmsMigrationLockedException('Another migration or upgrade appears to be running. Try again in a moment.');
+    }
+    return $lockHandle;
+}
+
+/** @param resource $lockHandle */
+function bms_migration_unlock($lockHandle): void
+{
+    flock($lockHandle, LOCK_UN);
+    fclose($lockHandle);
+}
+
+/**
+ * Run this release's pending migrations: every SQL migration, in order,
+ * then, when $steps is true, every PHP step. Returns the names that ran.
+ *
+ * The upgrader passes false. Its process loaded the code of the version it
+ * replaces before it copied this release's files, so a PHP step would run
+ * there with that version's functions; the first request or process that
+ * runs this release finishes the steps (bms_finish_migration_steps()).
+ */
+function bms_run_migrations(string $fromVersion = '', bool $steps = true): array
+{
+    if (!bms_has_database_config()) {
+        return [];
     }
 
+    $lockHandle = bms_migration_lock();
     try {
         $pdo = bms_db();
         $prefix = bms_table_prefix();
         $migrationTable = $prefix . 'migrations';
         $pdo->exec('CREATE TABLE IF NOT EXISTS `' . $migrationTable . '` (migration VARCHAR(120) NOT NULL PRIMARY KEY, ran_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
-
-        $doneStmt = $pdo->query('SELECT migration FROM `' . $migrationTable . '`');
-        $done = [];
-        foreach ($doneStmt->fetchAll() as $row) {
-            $done[(string)$row['migration']] = true;
-        }
+        $done = bms_migration_ledger($pdo, $prefix);
 
         // Repair the old 1970 timestamp marker before migrations run. This is
         // intentionally upgrade-safe and leaves valid current cutovers untouched.
         $cutover = bms_prepare_stream_published_at_utc_cutover($pdo, $prefix, $fromVersion);
 
         $ran = [];
-        $files = glob(bms_root_path('migrations/*.php')) ?: [];
-        sort($files);
-        foreach ($files as $file) {
-            $name = basename($file, '.php');
+        foreach (bms_migration_files() as $name => $file) {
             if (isset($done[$name])) {
                 continue;
             }
 
-            $statements = require $file;
-            if (!is_array($statements)) {
-                throw new RuntimeException('Migration did not return a statement list: ' . $name);
-            }
-
+            $statements = bms_migration_statements($name, $file);
             $usesDdl = bms_migration_contains_ddl($statements);
             $startedTransaction = false;
             try {
@@ -607,11 +683,8 @@ function bms_run_migrations(string $fromVersion = ''): array
                     $pdo->beginTransaction();
                     $startedTransaction = true;
                 }
-                foreach ($statements as $index => $statement) {
-                    if (!is_int($index)) {
-                        throw new RuntimeException('Migration must return a numeric list of SQL statements and PHP steps: ' . $name);
-                    }
-                    bms_exec_migration_step($pdo, $statement, $prefix, $name);
+                foreach ($statements as $statement) {
+                    bms_exec_migration_statement($pdo, $statement, $prefix);
                 }
                 $stmt = $pdo->prepare('INSERT IGNORE INTO `' . $migrationTable . '` (migration, ran_at) VALUES (:migration, NOW())');
                 $stmt->execute(['migration' => $name]);
@@ -626,17 +699,90 @@ function bms_run_migrations(string $fromVersion = ''): array
             }
             $ran[] = $name;
         }
-        // A changed cutover moves posts published before it. Migration 0033
-        // computes every key with the new one; after it, recompute them.
+        if ($steps) {
+            foreach (bms_migration_step_files() as $name => $file) {
+                if (!isset($done[$name])) {
+                    bms_run_migration_step($pdo, $prefix, $name, $file);
+                    $ran[] = $name;
+                }
+            }
+        }
+        // A changed cutover moves posts published before it. When migration
+        // 0033 runs now, every key is empty until its PHP step computes them
+        // with the new cutover; otherwise recompute the keys stored before.
         if (($cutover['source'] ?? 'preserved') !== 'preserved' && !in_array('0033_posts_stream_order', $ran, true)) {
             bms_setting_forget();
             bms_stream_sort_keys_refresh_all();
         }
         return $ran;
     } finally {
-        flock($lockHandle, LOCK_UN);
-        fclose($lockHandle);
+        bms_migration_unlock($lockHandle);
     }
+}
+
+/**
+ * Finish the PHP steps an upgrade left pending, in this process, which must
+ * run this release's code. Admin calls it for the owner
+ * (bms_finish_migration_steps_for_owner()), and so does
+ * scripts/run-migrations.php --finish, which the deployment check runs at
+ * the end of an upgrade by scripts/deploy-update.php.
+ *
+ * It runs nothing while an upgrade recovery is recorded or an SQL migration
+ * is pending: the upgrade itself has not finished, and resuming it, or
+ * scripts/run-migrations.php --run after a database backup, runs those
+ * first. It skips a run while another process holds the migration lock.
+ * The first call in a request does the work; a later one returns its
+ * result. A step that fails is logged.
+ *
+ * @return array{status:string,ran:list<string>,pending:list<string>,error:?Throwable}
+ *   status 'current' (no step pending), 'ran', 'recovery', 'sql_pending',
+ *   'busy' or 'failed'; pending lists what the ledger still lacks.
+ */
+function bms_finish_migration_steps(): array
+{
+    static $result = null;
+    if ($result !== null) {
+        return $result;
+    }
+    $result = ['status' => 'current', 'ran' => [], 'pending' => [], 'error' => null];
+    if (!bms_has_database_config()) {
+        return $result;
+    }
+    try {
+        $pending = bms_pending_migration_names();
+        $steps = array_values(array_intersect($pending, array_keys(bms_migration_step_files())));
+        $result['pending'] = $pending;
+        if ($steps === []) {
+            return $result;
+        }
+        if (bms_upgrade_recovery_state() !== []) {
+            $result['status'] = 'recovery';
+            return $result;
+        }
+        if (count($steps) < count($pending)) {
+            $result['status'] = 'sql_pending';
+            return $result;
+        }
+        // A step reads every post: a web request gets the time Admin gives
+        // a bulk action.
+        if (PHP_SAPI !== 'cli' && function_exists('set_time_limit')) {
+            @set_time_limit(240);
+        }
+        $result['ran'] = bms_run_migrations();
+        $result['status'] = 'ran';
+        $result['pending'] = bms_pending_migration_names();
+    } catch (BmsMigrationLockedException $e) {
+        $result['status'] = 'busy';
+    } catch (Throwable $e) {
+        bms_log_sanitized_exception('migration-steps', $e);
+        $result['status'] = 'failed';
+        $result['error'] = $e;
+        try {
+            $result['pending'] = bms_pending_migration_names();
+        } catch (Throwable $ignored) {
+        }
+    }
+    return $result;
 }
 
 

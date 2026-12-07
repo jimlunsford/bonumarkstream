@@ -122,8 +122,8 @@ try {
         $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
     }
     // The package under test ends at 0030.
-    foreach (glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [] as $later) {
-        if (strcmp(basename($later, '.php'), BMS_UP30_MIGRATION) > 0) {
+    foreach (array_merge(glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [], glob($temporary . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
+        if (strcmp(substr(basename($later), 0, 4), substr(BMS_UP30_MIGRATION, 0, 4)) > 0) {
             unlink($later);
         }
     }
@@ -159,10 +159,14 @@ try {
         if ($name === BMS_UP30_MIGRATION) {
             continue;
         }
-        foreach (require $file as $step) {
-            bms_exec_migration_step($pdo, $step, $prefix, $name);
+        foreach (bms_migration_statements($name, $file) as $statement) {
+            bms_exec_migration_statement($pdo, $statement, $prefix);
         }
         $ledger->execute([$name]);
+    }
+    // The PHP steps, which the runner runs after every SQL migration.
+    foreach (bms_migration_step_files() as $name => $file) {
+        bms_run_migration_step($pdo, $prefix, $name, $file);
     }
     bms_up30_expect(!in_array('federation_withheld', bms_up30_columns('posts'), true) && bms_pending_migration_names($pdo) === [BMS_UP30_MIGRATION], 'The fixture starts complete through 0029 with only 0030 pending');
 

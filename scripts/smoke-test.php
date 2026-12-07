@@ -1821,33 +1821,50 @@ if (!str_contains($apiRuntime, 'Content or embedded media is required.')) {
     bm_smoke_fail($failures, 'Remote media-only posts must be allowed when embedded media is supplied.');
 }
 
+// Migrations: SQL migrations in migrations/, which the runner of every
+// earlier version runs, and PHP steps in migrations/php/, which only this
+// release's code runs (see bms_migration_files()). The ledger records both
+// by name, so a name is used once. A step may share its migration's number;
+// together the numbers run from 0001 without a gap.
 $migrationDir = $root . '/_bonumark_stream/migrations';
-$migrationFiles = glob($migrationDir . '/*.php') ?: [];
-sort($migrationFiles);
-$lastNumber = 0;
-foreach ($migrationFiles as $file) {
-    $base = basename($file);
-    if (!preg_match('/^(\d{4})_[a-z0-9_]+\.php$/', $base, $match)) {
-        bm_smoke_fail($failures, 'Migration filename is invalid: ' . $base);
-        continue;
-    }
-    $number = (int)$match[1];
-    if ($lastNumber > 0 && $number !== $lastNumber + 1) {
-        bm_smoke_fail($failures, 'Migration sequence gap before: ' . $base);
-    }
-    $lastNumber = $number;
+$migrationNumbers = [];
+$migrationNamesSeen = [];
+foreach (['' => 'SQL migration', '/php' => 'PHP step'] as $folder => $kind) {
+    $migrationFiles = glob($migrationDir . $folder . '/*.php') ?: [];
+    sort($migrationFiles);
+    foreach ($migrationFiles as $file) {
+        $base = basename($file);
+        if (!preg_match('/^(\d{4})_[a-z0-9_]+\.php$/', $base, $match)) {
+            bm_smoke_fail($failures, $kind . ' filename is invalid: ' . $base);
+            continue;
+        }
+        $migrationNumbers[(int)$match[1]] = true;
+        if (isset($migrationNamesSeen[$base])) {
+            bm_smoke_fail($failures, 'Migration name is used in both migrations/ and migrations/php/: ' . $base);
+        }
+        $migrationNamesSeen[$base] = true;
 
-    $migration = require $file;
-    if (!is_array($migration) || array_values($migration) !== $migration) {
-        bm_smoke_fail($failures, 'Migration must return a numeric list: ' . $base);
-        continue;
-    }
-    foreach ($migration as $statement) {
-        // An SQL statement, or a PHP step: see bms_exec_migration_step().
-        if (!($statement instanceof Closure) && (!is_string($statement) || trim($statement) === '')) {
-            bm_smoke_fail($failures, 'Migration step is neither an SQL statement nor a PHP step: ' . $base);
+        $migration = require $file;
+        if ($folder === '/php') {
+            if (!$migration instanceof Closure) {
+                bm_smoke_fail($failures, 'PHP step must return a closure: ' . $base);
+            }
+            continue;
+        }
+        if (!is_array($migration) || array_values($migration) !== $migration || $migration === []) {
+            bm_smoke_fail($failures, 'SQL migration must return a numeric list: ' . $base);
+            continue;
+        }
+        foreach ($migration as $statement) {
+            if (!is_string($statement) || trim($statement) === '') {
+                bm_smoke_fail($failures, 'SQL migration holds something other than an SQL statement, which the runners of earlier versions refuse; PHP work belongs in migrations/php/: ' . $base);
+            }
         }
     }
+}
+ksort($migrationNumbers);
+if (array_keys($migrationNumbers) !== range(1, max(1, count($migrationNumbers)))) {
+    bm_smoke_fail($failures, 'Migration numbers must run from 0001 without a gap across migrations/ and migrations/php/: ' . implode(', ', array_keys($migrationNumbers)));
 }
 
 
@@ -2077,7 +2094,7 @@ foreach ([
     }
 }
 foreach ([
-    'bms_run_migrations($historyFromVersion)',
+    'bms_run_migrations($historyFromVersion, false)',
     'bms_write_upgrade_recovery_state',
     'bms_upgrade_record_recovery_required',
     'bms_upgrade_recovery_message',

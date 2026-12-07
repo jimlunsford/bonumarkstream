@@ -26,8 +26,9 @@
  * table and leaves the copies in Trash as they were. Then it upgrades the
  * site to the source under test, this checkout or the tree named by
  * BMS_TRASH_TEXT_TEST_SOURCE, and runs the owner-run migration helper with
- * memory_limit=128M. It checks that 0037 is the only pending migration and
- * that it:
+ * memory_limit=128M. It checks that 0037 is pending, with only the PHP step
+ * of 0033, which finds every post's place in the Stream order filled, and
+ * that 0037:
  *
  * - replaces exactly the generated values the old generator read short, in
  *   the title column and in the front matter, with what the current
@@ -204,9 +205,16 @@ function tg_helper(string $site): array
 function tg_upgrade(string $site, string $source, string $last): void
 {
     $root = bts_site($site)['root'];
+    $migrations = static fn(string $tree): array => array_merge(glob($tree . '/_bonumark_stream/migrations/*.php') ?: [], glob($tree . '/_bonumark_stream/migrations/php/*.php') ?: []);
+    // An upgrade removes the migration files the new source does not hold.
+    foreach ($migrations($root) as $file) {
+        if (!is_file($source . substr($file, strlen($root)))) {
+            unlink($file);
+        }
+    }
     bts_copy_tree($source, $root);
-    foreach (glob($root . '/_bonumark_stream/migrations/*.php') ?: [] as $later) {
-        if (strcmp(basename($later, '.php'), $last) > 0) {
+    foreach ($migrations($root) as $later) {
+        if (strcmp(substr(basename($later), 0, 4), substr($last, 0, 4)) > 0) {
             unlink($later);
         }
     }
@@ -345,8 +353,10 @@ $expectedTrash = [];
 bts_section('The upgrade to this source runs migration 0037', static function () use ($site, $source, $streamCases, $pageCases, $ordinary, $trashIds, $slugs, &$expectedTrash): void {
     // The source under test ends at 0037.
     tg_upgrade($site, $source, TG_MIGRATION);
+    // 0ea797c filled each post's place in the Stream order inside migration
+    // 0033; here that is 0033's PHP step, which finds every place filled.
     $pending = bts_run($site, 'bts_out(bms_pending_migration_names($pdo));');
-    bts_check($pending === [TG_MIGRATION], '0037 is the only pending migration after an upgrade from 0ea797c (' . tg_show($pending) . ')');
+    bts_check($pending === ['0033_posts_stream_order_fill', TG_MIGRATION], '0037 is pending after an upgrade from 0ea797c, with the PHP step of 0033 (' . tg_show($pending) . ')');
 
     $before = tg_snapshot($site);
     $helper = tg_helper($site);

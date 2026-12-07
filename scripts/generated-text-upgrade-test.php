@@ -27,8 +27,9 @@
  *
  * It checks what the source before the change stored, then puts this source
  * over the site, as an upgrade does, and runs the owner-run migration
- * helper with memory_limit=128M. It checks that 0036 is the only pending
- * migration and that it:
+ * helper with memory_limit=128M. It checks that 0036 is pending, with only
+ * the PHP step of 0033, which finds every post's place in the Stream order
+ * filled, and that 0036:
  *
  * - replaces exactly the generated values the old generator read short,
  *   with what saving the post now stores, in the column and in the front
@@ -297,8 +298,8 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
     $root = bts_site($site)['root'];
     bts_copy_tree($source, $root);
     // The source under test ends at 0036.
-    foreach (glob($root . '/_bonumark_stream/migrations/*.php') ?: [] as $later) {
-        if (strcmp(basename($later, '.php'), GT_MIGRATION) > 0) {
+    foreach (array_merge(glob($root . '/_bonumark_stream/migrations/*.php') ?: [], glob($root . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
+        if (strcmp(substr(basename($later), 0, 4), substr(GT_MIGRATION, 0, 4)) > 0) {
             unlink($later);
         }
     }
@@ -306,8 +307,11 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
     // which checks a file for changes every two seconds; an upgrade resets
     // it, and here a new server starts.
     bts_site_restart($site);
+    // The source before the change filled each post's place in the Stream
+    // order inside migration 0033; here that is 0033's PHP step, which finds
+    // every place filled.
     $pending = bts_run($site, 'bts_out(bms_pending_migration_names($pdo));');
-    bts_check($pending === [GT_MIGRATION], '0036 is the only pending migration (' . gt_show($pending) . ')');
+    bts_check($pending === ['0033_posts_stream_order_fill', GT_MIGRATION], '0036 is pending, with the PHP step of 0033 (' . gt_show($pending) . ')');
 
     $before = gt_snapshot($site);
     $helper = gt_helper($site);

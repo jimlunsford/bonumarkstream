@@ -5,9 +5,7 @@
 // sitemap lists each post is computed again. A value the owner wrote, or one
 // made from text edited since, stays. See
 // _bonumark_stream/app/generated-text-migration.php.
-return [
-    static function (PDO $pdo, string $prefix): void {
-        require_once __DIR__ . '/../app/generated-text-migration.php';
-        bms_generated_text_migrate($pdo, $prefix);
-    },
-];
+return static function (PDO $pdo, string $prefix): void {
+    require_once __DIR__ . '/../../app/generated-text-migration.php';
+    bms_generated_text_migrate($pdo, $prefix);
+};

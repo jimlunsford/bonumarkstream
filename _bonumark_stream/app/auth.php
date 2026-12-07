@@ -1636,6 +1636,29 @@ function bms_require_login(): void
         bms_redirect(bms_login_url_for_request());
     }
     bms_enforce_admin_route_capability();
+    bms_finish_migration_steps_for_owner();
+}
+
+/**
+ * When the owner opens an Admin page, finish the PHP steps an upgrade left
+ * pending (bms_finish_migration_steps()), before the page reads anything.
+ * An upgrade leaves them when the upgrader that ran it loaded the code of
+ * the version it replaced, as every upgrader does in its own process. Only
+ * a GET request by an account that can open System Check runs them. A step
+ * that fails is reported, and runs again on the next page.
+ */
+function bms_finish_migration_steps_for_owner(): void
+{
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    if ($method !== 'GET' || !bms_current_user_can('view_system')) {
+        return;
+    }
+    $result = bms_finish_migration_steps();
+    if ($result['status'] === 'failed' && $result['error'] instanceof Throwable) {
+        bms_flash('The last database steps of the upgrade did not finish: '
+            . bms_admin_exception_message($result['error'], 'The server error log has the detail.')
+            . ' They run again when you open another Admin page, and System Check lists them until they finish.', 'warning');
+    }
 }
 
 /**

@@ -62,8 +62,8 @@ const PSA_OWNER_TOOLS = ['scripts/run-scheduled-tasks.php', 'scripts/run-migrati
 const PSA_DYNAMIC_VIEWS = [
     ['#^_bonumark_stream/app/views/[^/]+/templates/.+\.php$#', '_bonumark_stream/app/themes.php', 'bms_render_public_theme_template'],
     ['#^_bonumark_stream/app/views/[^/]+/components/.+\.php$#', '_bonumark_stream/app/theme-layouts.php', 'bms_render_core_public_component'],
-    ['#^_bonumark_stream/migrations/[^/]+\.php$#', '_bonumark_stream/app/database.php', 'bms_install_schema'],
-    ['#^_bonumark_stream/migrations/[^/]+\.php$#', '_bonumark_stream/app/database.php', 'bms_run_migrations'],
+    ['#^_bonumark_stream/migrations/[^/]+\.php$#', '_bonumark_stream/app/database.php', 'bms_migration_statements'],
+    ['#^_bonumark_stream/migrations/php/[^/]+\.php$#', '_bonumark_stream/app/database.php', 'bms_run_migration_step'],
 ];
 
 /** The application's PHP files under $root, as absolute paths, sorted. */

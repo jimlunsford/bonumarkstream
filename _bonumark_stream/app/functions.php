@@ -3558,7 +3558,10 @@ function bms_security_status(): array
                     $migrationMessage = 'No database migrations are pending.';
                 } else {
                     $migrationStatus = 'fail';
-                    $migrationMessage = 'Pending database migrations: ' . implode(', ', $pendingMigrations) . '. Locked-down/manual deployments should use scripts/run-migrations.php after taking a database backup.';
+                    $sqlPending = array_diff($pendingMigrations, array_keys(bms_migration_step_files()));
+                    $migrationMessage = 'Pending database migrations: ' . implode(', ', $pendingMigrations) . ($sqlPending === []
+                        ? '. They are PHP steps an upgrade left, which run when you open an Admin page. php scripts/run-migrations.php --finish runs them from the command line, and the server error log has the detail of a step that failed.'
+                        : '. Locked-down/manual deployments should use scripts/run-migrations.php after taking a database backup.');
                 }
             }
         } catch (Throwable $e) {

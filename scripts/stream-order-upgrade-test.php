@@ -11,8 +11,9 @@
  * matter, zero dates an older server stored, missing and folder paths, the
  * same file name in two folders, file names with bytes above 0x7F, drafts,
  * scheduled posts, Trash, and Pages. It upgrades the site through the
- * owner-run migration helper and checks that 0033 is the only pending
- * migration and:
+ * owner-run migration helper and checks that 0033 and its PHP step,
+ * migrations/php/0033_posts_stream_order_fill.php, are the only pending
+ * migrations and that together they:
  *
  * - adds the four columns and the keys stream_order and stream_order_all;
  * - stores for every post the place PHP computes: sort_time is
@@ -23,9 +24,14 @@
  *   stored keys equals bms_sort_stream_posts() over the lists as they were
  *   read before Work 52, for Home, each Admin -> Content tab, and All;
  * - finds nothing to do when run again, and completes after an attempt
- *   that stopped part way, filling only the posts that had no key;
+ *   that stopped part way, in its SQL or in its PHP step, filling only the
+ *   posts that had no key;
  * - rebuilds a posts table an older server created as COMPACT as DYNAMIC
- *   before it adds the keys.
+ *   before it adds the keys;
+ * - leaves the Stream in order when only its SQL has run, as the runner of
+ *   an earlier version runs it in an upgrade: a list fills every post's
+ *   place before it reads, and scripts/run-migrations.php --finish then
+ *   runs the PHP step, which finds nothing left to fill.
  *
  * BMS_STREAM_ORDER_UPGRADE_POSTS sets the number of ordinary posts (2,000
  * by default); the helper's run time is printed. Later migrations are left
@@ -58,6 +64,7 @@ $pdo = null;
 $checks = 0;
 $failures = [];
 const BMS_UP33_MIGRATION = '0033_posts_stream_order';
+const BMS_UP33_STEP = '0033_posts_stream_order_fill';
 const BMS_UP33_COLUMNS = ['sort_time', 'sort_file', 'sort_tie', 'in_sitemap'];
 
 function bms_up33_expect(bool $condition, string $label): void
@@ -161,6 +168,28 @@ function bms_up33_helper(string $root): array
     return ['code' => $code, 'output' => implode("\n", $output), 'seconds' => microtime(true) - $started];
 }
 
+/** scripts/run-migrations.php with $arguments, in a new process. */
+function bms_up33_tool(string $root, string $arguments): array
+{
+    $output = [];
+    $code = 0;
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($root . '/scripts/run-migrations.php') . ' ' . $arguments . ' 2>&1', $output, $code);
+    return ['code' => $code, 'output' => implode("\n", $output)];
+}
+
+/** Run 0033's SQL statements alone and record it, as the runner of an earlier version does. */
+function bms_up33_sql_only(string $root): void
+{
+    global $pdo, $prefix;
+    foreach (bms_migration_statements(BMS_UP33_MIGRATION, $root . '/_bonumark_stream/migrations/' . BMS_UP33_MIGRATION . '.php') as $statement) {
+        if (!is_string($statement)) {
+            throw new RuntimeException('Migration must return a numeric list of SQL statement strings: ' . BMS_UP33_MIGRATION);
+        }
+        bms_exec_migration_statement($pdo, $statement, $prefix);
+    }
+    $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (?, UTC_TIMESTAMP())')->execute([BMS_UP33_MIGRATION]);
+}
+
 /** Remove what 0033 added, as before the upgrade. */
 function bms_up33_undo(): void
 {
@@ -173,7 +202,7 @@ function bms_up33_undo(): void
     foreach (BMS_UP33_COLUMNS as $column) {
         $pdo->exec('ALTER TABLE `' . $prefix . 'posts` DROP COLUMN `' . $column . '`');
     }
-    $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP33_MIGRATION]);
+    $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration IN (?, ?)')->execute([BMS_UP33_MIGRATION, BMS_UP33_STEP]);
 }
 
 function bms_up33_remove_tree(string $path): void
@@ -204,8 +233,8 @@ try {
         $file->isDir() ? mkdir($target, 0700, true) : copy($file->getPathname(), $target);
     }
     // The package under test ends at 0033.
-    foreach (glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [] as $later) {
-        if (strcmp(basename($later, '.php'), BMS_UP33_MIGRATION) > 0) {
+    foreach (array_merge(glob($temporary . '/_bonumark_stream/migrations/*.php') ?: [], glob($temporary . '/_bonumark_stream/migrations/php/*.php') ?: []) as $later) {
+        if (strcmp(substr(basename($later), 0, 4), substr(BMS_UP33_MIGRATION, 0, 4)) > 0) {
             unlink($later);
         }
     }
@@ -240,13 +269,13 @@ try {
         if ($name === BMS_UP33_MIGRATION) {
             continue;
         }
-        foreach (require $file as $step) {
-            bms_exec_migration_step($pdo, $step, $prefix, $name);
+        foreach (bms_migration_statements($name, $file) as $statement) {
+            bms_exec_migration_statement($pdo, $statement, $prefix);
         }
         $ledger->execute([$name]);
     }
     $keysBefore = bms_up33_keys();
-    bms_up33_expect(!isset($keysBefore['stream_order']) && bms_pending_migration_names($pdo) === [BMS_UP33_MIGRATION], 'The fixture starts complete through 0032 with only 0033 pending');
+    bms_up33_expect(!isset($keysBefore['stream_order']) && bms_pending_migration_names($pdo) === [BMS_UP33_MIGRATION, BMS_UP33_STEP], 'The fixture starts complete through 0032 with only 0033 and its PHP step pending');
 
     $setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
     foreach ($config as $key => $value) {
@@ -308,7 +337,7 @@ try {
     $rowsBefore = bms_up33_rows();
 
     $run = bms_up33_helper($temporary);
-    bms_up33_expect($run['code'] === 0 && str_contains($run['output'], BMS_UP33_MIGRATION), 'The owner-run migration helper applies 0033 to ' . number_format($total) . ' posts in ' . number_format($run['seconds'], 2) . ' s');
+    bms_up33_expect($run['code'] === 0 && str_contains($run['output'], BMS_UP33_MIGRATION) && str_contains($run['output'], BMS_UP33_STEP), 'The owner-run migration helper applies 0033 and its PHP step to ' . number_format($total) . ' posts in ' . number_format($run['seconds'], 2) . ' s');
     if ($run['code'] !== 0) {
         fwrite(STDOUT, $run['output'] . "\n");
     }
@@ -326,17 +355,28 @@ try {
     $again = bms_up33_helper($temporary);
     bms_up33_expect($again['code'] === 0 && str_contains($again['output'], 'Pending migrations: 0'), 'Running the helper again finds nothing to do');
 
-    // An attempt that stopped after filling some posts, before the keys:
-    // the next run fills only the rest and adds the keys.
+    // An attempt whose SQL stopped after the columns, before the keys, while
+    // lists filled some posts: the next run adds the keys and its PHP step
+    // fills only the rest.
+    $keptSql = static fn(): array => $pdo->query('SELECT id, sort_time, sort_file, sort_tie, in_sitemap FROM `' . $prefix . 'posts` WHERE MOD(id, 2) = 1 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
     $pdo->exec('ALTER TABLE `' . $prefix . 'posts` DROP KEY `stream_order`');
     $pdo->exec('ALTER TABLE `' . $prefix . 'posts` DROP KEY `stream_order_all`');
     $pdo->exec('UPDATE `' . $prefix . 'posts` SET sort_time = NULL, sort_file = NULL, sort_tie = NULL, in_sitemap = NULL WHERE MOD(id, 2) = 0');
-    $kept = $pdo->query('SELECT id, sort_time, sort_file, sort_tie, in_sitemap FROM `' . $prefix . 'posts` WHERE MOD(id, 2) = 1 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
-    $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP33_MIGRATION]);
+    $kept = $keptSql();
+    $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration IN (?, ?)')->execute([BMS_UP33_MIGRATION, BMS_UP33_STEP]);
     $resume = bms_up33_helper($temporary);
-    bms_up33_expect($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up33_keys() === $keys, 'After an attempt that stopped part way, the helper completes 0033');
+    bms_up33_expect($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up33_keys() === $keys, 'After an attempt whose SQL stopped part way, the helper completes 0033 and its PHP step');
     bms_up33_expect(bms_up33_wrong_keys() === [] && bms_up33_rows() === $rowsBefore, 'Resuming fills the posts that had no key, as PHP computes them, and changes nothing else');
-    bms_up33_expect($pdo->query('SELECT id, sort_time, sort_file, sort_tie, in_sitemap FROM `' . $prefix . 'posts` WHERE MOD(id, 2) = 1 ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) === $kept, 'Resuming leaves the keys already stored as they were');
+    bms_up33_expect($keptSql() === $kept, 'Resuming leaves the keys already stored as they were');
+
+    // An attempt that stopped part way through the PHP step, after the SQL
+    // was recorded: the next run fills only the posts that have no key.
+    $pdo->exec('UPDATE `' . $prefix . 'posts` SET sort_time = NULL, sort_file = NULL, sort_tie = NULL, in_sitemap = NULL WHERE MOD(id, 2) = 0');
+    $pdo->prepare('DELETE FROM `' . $prefix . 'migrations` WHERE migration = ?')->execute([BMS_UP33_STEP]);
+    bms_up33_expect(bms_pending_migration_names($pdo) === [BMS_UP33_STEP], 'An attempt that stopped in the PHP step leaves only the step pending');
+    $resume = bms_up33_helper($temporary);
+    bms_up33_expect($resume['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up33_keys() === $keys && bms_up33_wrong_keys() === [] && bms_up33_rows() === $rowsBefore && $keptSql() === $kept,
+        'The helper resumes the PHP step, fills only the posts that had no key, and changes nothing else');
 
     // A posts table an older server created as COMPACT.
     bms_up33_undo();
@@ -347,6 +387,37 @@ try {
     $compact = bms_up33_helper($temporary);
     bms_up33_expect($compact['code'] === 0 && bms_pending_migration_names($pdo) === [] && bms_up33_row_format() === 'dynamic' && bms_up33_keys() === $keys, 'The helper rebuilds the COMPACT table as DYNAMIC and adds the keys');
     bms_up33_expect(bms_up33_wrong_keys() === [] && bms_up33_rows() === $rowsBefore && bms_up33_orders_differ() === [], 'Every post of the rebuilt table stores its place, and no other value changes');
+
+    // An upgrade by an earlier version: its runner runs 0033's SQL and
+    // cannot see the PHP step, which waits for this release's code. Until
+    // the step runs, a list fills every post's place before it reads.
+    bms_up33_undo();
+    bms_up33_sql_only($temporary);
+    bms_up33_expect(bms_pending_migration_names($pdo) === [BMS_UP33_STEP] && bms_up33_keys() === $keys
+        && (int)$pdo->query('SELECT COUNT(*) FROM `' . $prefix . 'posts` WHERE sort_time IS NOT NULL')->fetchColumn() === 0,
+        'An earlier runner adds the columns and the keys, and leaves the PHP step pending with no place stored');
+    $list = [];
+    $code = 0;
+    exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('require $argv[1]; foreach (bms_stream_query_page(["statuses" => ["published"]], 5)["pages"] as $page) { echo (string)$page["slug"], "\n"; }')
+        . ' ' . escapeshellarg($temporary . '/_bonumark_stream/app/database.php') . ' 2>&1', $list, $code);
+    bms_up33_expect($code === 0 && count($list) === 5 && bms_up33_wrong_keys() === [] && bms_up33_orders_differ() === [] && bms_up33_rows() === $rowsBefore,
+        'The first list read fills the place of every post, and every list is in order, before the PHP step runs (Home starts ' . implode(', ', array_slice($list, 0, 3)) . ')');
+    // A list still filling holds the fill lock: the step waits for it, so
+    // no fill is writing when the steps after it change the posts.
+    $lock = bms_stream_sort_keys_lock($pdo, $prefix);
+    bms_up33_expect((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn() === 1, 'The test holds the fill lock, as a list that is filling does');
+    $waiting = proc_open([PHP_BINARY, $temporary . '/scripts/run-migrations.php', '--finish'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $temporary);
+    fclose($pipes[0]);
+    usleep(2500000);
+    $held = proc_get_status($waiting)['running'] && bms_pending_migration_names($pdo) === [BMS_UP33_STEP];
+    $pdo->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
+    $output = (string)stream_get_contents($pipes[1]) . (string)stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $code = proc_close($waiting);
+    bms_up33_expect($held, 'While the lock is held, the PHP step waits and is not recorded');
+    bms_up33_expect($code === 0 && str_contains($output, BMS_UP33_STEP) && bms_pending_migration_names($pdo) === [] && bms_up33_wrong_keys() === [] && bms_up33_rows() === $rowsBefore,
+        'Once it is released, run-migrations.php --finish runs the PHP step, which finds nothing left to fill' . ($code === 0 ? '' : ': ' . $output));
 } catch (Throwable $e) {
     bms_up33_expect(false, 'The 0033 upgrade test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
 } finally {

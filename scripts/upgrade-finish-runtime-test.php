@@ -15,6 +15,10 @@
  * byte-identical, and remove the root CLAUDE.md and .gitattributes and
  * nothing else. The owner-run helper, run from an extracted package with
  * --site-root, and scripts/run-migrations.php --run finish the same files.
+ * The deployment check that the owner-run helper of an earlier version loads
+ * into its own process finishes the upgrade, and runs the check, in new
+ * processes that run this release; where PHP cannot start a process, the
+ * check runs in the helper's process and still reports what is missing.
  * When the test runs as a user other than root, a media folder the upgrading
  * account cannot write must not stop Admin > Upgrade or the owner-run helper,
  * and both must report it.
@@ -400,8 +404,9 @@ try {
 
     // The owner-run helper of v0.8.5 or earlier, run from inside the site,
     // loads the upgraded deployment check into its own process, where its
-    // older list of managed paths is already loaded. The check must still
-    // report the missing file.
+    // older list of managed paths is already loaded. The check finishes the
+    // upgrade with this release's code in a new process, which installs the
+    // missing file, then runs the check in another.
     file_put_contents($work . '/older-helper.php', <<<'PHP'
 <?php
 $site = $argv[1];
@@ -421,7 +426,18 @@ try {
 require $site . '/scripts/deployment-check.php';
 PHP);
     $older = bms_finish_cli([$work . '/older-helper.php', $site], $site);
-    bms_finish_expect($older['code'] !== 0 && $older['code'] !== 3 && str_contains($older['output'], 'Package-managed file is missing: media/.htaccess. Run php scripts/run-migrations.php --run'), 'The deployment check an older owner-run helper loads still reports a missing media/.htaccess');
+    clearstatcache();
+    bms_finish_expect($older['code'] === 0 && str_contains($older['output'], "Finishing the upgrade with this release's code:") && str_contains($older['output'], 'media/.htaccess: installed')
+        && str_contains($older['output'], 'Deployment check passed.') && (string)@file_get_contents($site . '/media/.htaccess') === $rules,
+        'The deployment check an older owner-run helper loads finishes the upgrade in new processes, which install media/.htaccess, and passes');
+    // Where PHP cannot start a process, the check runs in the helper's
+    // process, with its older list, and must still report the missing file.
+    unlink($site . '/media/.htaccess');
+    $older = bms_finish_cli(['-d', 'disable_functions=proc_open', $work . '/older-helper.php', $site], $site);
+    clearstatcache();
+    bms_finish_expect($older['code'] !== 0 && $older['code'] !== 3 && str_contains($older['output'], 'PHP could not start a new process. Open Admin to finish the upgrade, or run php scripts/run-migrations.php --finish.')
+        && str_contains($older['output'], 'Package-managed file is missing: media/.htaccess. Run php scripts/run-migrations.php --run') && !file_exists($site . '/media/.htaccess'),
+        'Where PHP cannot start a process, the check runs in the older helper\'s process and still reports a missing media/.htaccess');
 
     // scripts/run-migrations.php --run finishes the files with no pending migration.
     bms_finish_seed_repository_files($site);

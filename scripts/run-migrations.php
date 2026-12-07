@@ -8,6 +8,14 @@
  * manages: it installs or repairs media/.htaccess and removes CLAUDE.md and
  * .gitattributes, which release packages no longer include, from the site
  * root. Always back up the database before using --run.
+ *
+ * --finish finishes an upgrade whose SQL migrations have run: it runs the
+ * PHP steps of this release's migrations that are pending
+ * (bms_finish_migration_steps()), then finishes the site files as --run
+ * does. It runs no SQL migration, and does nothing while one is pending or
+ * an upgrade recovery is recorded. The deployment check runs it at the end
+ * of an upgrade by scripts/deploy-update.php, whose process runs the code of
+ * the version it replaced.
  */
 
 declare(strict_types=1);
@@ -23,14 +31,15 @@ if (PHP_SAPI !== 'cli') {
 $root = dirname(__DIR__);
 require_once $root . '/_bonumark_stream/app/database.php';
 
-$options = getopt('', ['check', 'run', 'confirm-backup', 'from-version:']);
+$options = getopt('', ['check', 'run', 'finish', 'confirm-backup', 'from-version:']);
 $check = array_key_exists('check', $options);
 $run = array_key_exists('run', $options);
+$finish = array_key_exists('finish', $options);
 $confirmedBackup = array_key_exists('confirm-backup', $options);
 $fromVersion = trim((string)($options['from-version'] ?? ''));
 $targetVersion = trim((string)@file_get_contents($root . '/VERSION'));
 
-if (($check && $run) || (!$check && !$run)) {
+if ((int)$check + (int)$run + (int)$finish !== 1) {
     bms_manual_migration_usage();
     exit(1);
 }
@@ -57,6 +66,10 @@ echo 'Database: ' . $databaseLabel . "\n";
 
 if ($recovery !== []) {
     echo 'Recovery state: ' . (string)($recovery['status'] ?? 'unknown') . ' for v' . (string)($recovery['to_version'] ?? 'unknown') . "\n";
+}
+
+if ($finish) {
+    exit(bms_manual_migration_finish($root, $pending, $recovery));
 }
 
 if ($pending === []) {
@@ -161,6 +174,46 @@ try {
     exit(1);
 }
 
+/**
+ * --finish: run the pending PHP steps, then finish the site files. Returns
+ * the exit status: 0 when no step remains pending.
+ *
+ * @param list<string> $pending
+ */
+function bms_manual_migration_finish(string $root, array $pending, array $recovery): int
+{
+    printf("Pending migrations: %d\n", count($pending));
+    foreach ($pending as $migration) {
+        echo '  - ' . $migration . "\n";
+    }
+    if ($recovery !== []) {
+        fwrite(STDERR, "An interrupted upgrade must be resumed first: retry the same release package with the upgrade workflow that started it, or run --run --confirm-backup.\n");
+        return 1;
+    }
+    $result = bms_finish_migration_steps();
+    if ($result['status'] === 'sql_pending') {
+        fwrite(STDERR, "SQL migrations are pending, and --finish runs none. Back up the database, then run --run --confirm-backup --from-version=X.Y.Z.\n");
+        return 1;
+    }
+    if ($result['status'] === 'busy') {
+        fwrite(STDERR, "Another migration or upgrade appears to be running. Try again in a moment.\n");
+        return 1;
+    }
+    echo 'PHP steps completed: ' . count($result['ran']) . "\n";
+    foreach ($result['ran'] as $migration) {
+        echo '  - ' . $migration . "\n";
+    }
+    bms_manual_migration_protect_secrets($root);
+    bms_manual_migration_finish_site_files($root);
+    if ($result['status'] === 'failed') {
+        $error = $result['error'] instanceof Throwable ? $result['error']->getMessage() : 'unknown error';
+        fwrite(STDERR, 'A PHP step stopped: ' . $error . "\nIt is recorded only once it finishes, so it is safe to run --finish again once the cause is fixed.\n");
+        return 1;
+    }
+    echo "The upgrade's PHP steps are complete.\n";
+    return 0;
+}
+
 /** Encrypt an SMTP password an earlier version saved without encryption. */
 function bms_manual_migration_protect_secrets(string $root): void
 {
@@ -193,4 +246,5 @@ function bms_manual_migration_usage(): void
     fwrite(STDERR, "Usage:\n");
     fwrite(STDERR, "  php scripts/{$script} --check\n");
     fwrite(STDERR, "  php scripts/{$script} --run --confirm-backup --from-version=X.Y.Z\n");
+    fwrite(STDERR, "  php scripts/{$script} --finish\n");
 }

@@ -22,9 +22,9 @@
  * The order has one definition, bms_stream_sort_timestamp(). Every write to
  * a posts row calls bms_stream_sort_key_refresh() for that row. A change to
  * a setting the key reads (bms_stream_sort_key_settings()) recomputes every
- * row. Migration 0033 fills the rows a site already has, and a list fills
- * any row that still has no key, such as one written straight into the
- * database, before it reads.
+ * row. Migration 0033's PHP step fills the rows a site already has, and a
+ * list fills any row that still has no key before it reads: one written
+ * straight into the database, or one that step has not reached yet.
  */
 
 require_once __DIR__ . '/database.php';
@@ -197,14 +197,31 @@ function bms_stream_sort_keys_fill(PDO $pdo, string $table, int $batch = 500): i
 }
 
 /**
- * Migration 0033's PHP step: fill the key of every post that has none, with
- * the settings as the database now holds them.
+ * Migration 0033's PHP step (migrations/php/0033_posts_stream_order_fill.php):
+ * fill the key of every post that has none, with the settings as the
+ * database now holds them. A list that is filling keys when the step starts
+ * holds the fill lock; the step waits for it, so no fill is still writing
+ * when the steps after this one change the posts.
  */
 function bms_stream_sort_keys_migrate(PDO $pdo, string $prefix): void
 {
     bms_setting_forget();
     bms_apply_site_timezone();
-    bms_stream_sort_keys_fill($pdo, '`' . $prefix . 'posts`');
+    $lock = bms_stream_sort_keys_lock($pdo, $prefix);
+    if ((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 120)')->fetchColumn() !== 1) {
+        throw new RuntimeException('Another request is storing the Stream order. Try again in a moment.');
+    }
+    try {
+        bms_stream_sort_keys_fill($pdo, '`' . $prefix . 'posts`');
+    } finally {
+        $pdo->query('SELECT RELEASE_LOCK(' . $lock . ')')->fetchAll();
+    }
+}
+
+/** The quoted name of the lock that keeps two fills of the keys of one site apart. */
+function bms_stream_sort_keys_lock(PDO $pdo, string $prefix): string
+{
+    return $pdo->quote('bms_stream_order_' . substr(hash('sha256', (string)(bms_db_config()['name'] ?? '') . '|' . $prefix), 0, 24));
 }
 
 /**
@@ -227,10 +244,10 @@ function bms_stream_sort_keys_refresh_all(): void
 
 /**
  * Before a list is read, store the key of any Stream Post that has none:
- * one written straight into the database, or one migration 0033 has not
- * reached yet. When every post has its key this is one indexed lookup. A
- * lock keeps two requests from doing the same work; a request that finds
- * it taken reads the list as it stands.
+ * one written straight into the database, or one migration 0033's PHP step
+ * has not reached yet. When every post has its key this is one indexed
+ * lookup. A lock keeps two requests from doing the same work; a request
+ * that finds it taken reads the list as it stands.
  */
 function bms_stream_sort_keys_fill_missing(): void
 {
@@ -247,7 +264,7 @@ function bms_stream_sort_keys_fill_missing(): void
         if ($pdo->query('SELECT 1 FROM ' . $table . " WHERE post_type = 'stream' AND sort_time IS NULL LIMIT 1")->fetchColumn() === false) {
             return;
         }
-        $lock = $pdo->quote('bms_stream_order_' . substr(hash('sha256', (string)(bms_db_config()['name'] ?? '') . '|' . bms_table_prefix()), 0, 24));
+        $lock = bms_stream_sort_keys_lock($pdo, bms_table_prefix());
         if ((int)$pdo->query('SELECT GET_LOCK(' . $lock . ', 0)')->fetchColumn() !== 1) {
             return;
         }
@@ -258,31 +275,5 @@ function bms_stream_sort_keys_fill_missing(): void
         }
     } catch (Throwable $e) {
         error_log('Bonumark Stream could not fill missing Stream order keys: ' . $e->getMessage());
-    }
-}
-
-/**
- * Migration 0033's first PHP step. sort_file holds a file name of up to
- * 255 characters, 1,020 bytes, and an index column may take more than 767
- * bytes only in the DYNAMIC or COMPRESSED row format. DYNAMIC has been the
- * default since MySQL 5.7 and MariaDB 10.2; a posts table an older server
- * created as COMPACT or REDUNDANT is rebuilt as DYNAMIC. Its rows do not
- * change.
- */
-function bms_stream_sort_keys_prepare_table(PDO $pdo, string $prefix): void
-{
-    $statement = $pdo->prepare('SELECT ROW_FORMAT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?');
-    $statement->execute([$prefix . 'posts']);
-    if (!in_array(strtolower((string)$statement->fetchColumn()), ['compact', 'redundant'], true)) {
-        return;
-    }
-    // The rebuild copies every row; a zero date that an older server stored
-    // would stop it under a strict SQL mode.
-    $mode = (string)$pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
-    $pdo->exec("SET SESSION sql_mode = ''");
-    try {
-        $pdo->exec('ALTER TABLE `' . $prefix . 'posts` ROW_FORMAT=DYNAMIC');
-    } finally {
-        $pdo->prepare('SET SESSION sql_mode = ?')->execute([$mode]);
     }
 }

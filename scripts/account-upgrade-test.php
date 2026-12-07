@@ -209,10 +209,14 @@ try {
         if ($name === BMS_UP_MIGRATION) {
             continue;
         }
-        foreach (require $file as $step) {
-            bms_exec_migration_step($pdo, $step, $prefix, $name);
+        foreach (bms_migration_statements($name, $file) as $statement) {
+            bms_exec_migration_statement($pdo, $statement, $prefix);
         }
         $ledger->execute([$name]);
+    }
+    // The PHP steps, which the runner runs after every SQL migration.
+    foreach (bms_migration_step_files() as $name => $file) {
+        bms_run_migration_step($pdo, $prefix, $name, $file);
     }
     bms_up_expect(!in_array('session_version', bms_up_columns('users'), true) && bms_pending_migration_names($pdo) === [BMS_UP_MIGRATION], 'The fixture starts complete through 0028 with only 0029 pending');
 

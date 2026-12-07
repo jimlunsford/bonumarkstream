@@ -5,7 +5,18 @@
  * This CLI-only helper validates version markers, package-managed file hashes,
  * obsolete package leftovers, required runtime-directory presence, database
  * compatibility, pending migrations, and migration recovery state.
- * It does not change files, database records, permissions, or settings.
+ * Run directly, it does not change files, database records, permissions, or
+ * settings.
+ *
+ * scripts/deploy-update.php loads this file at the end of an upgrade, in its
+ * own process, as the helper of every version since v0.7.2 does. That
+ * process loaded the code of the version the upgrade replaced, and this
+ * release's code cannot be loaded beside it. So this file then finishes the
+ * upgrade, and runs the check, in new PHP processes that run this release:
+ * first scripts/run-migrations.php --finish, which runs the PHP steps the
+ * upgrader left and finishes the site files, then this check on its own.
+ * Only where PHP cannot start a process does the check run in the helper's
+ * process, as before; Admin then finishes the upgrade when the owner opens it.
  *
  * Admin > System Check remains authoritative for capabilities that depend on
  * the web/PHP runtime identity, web-server routing, or HTTP access controls.
@@ -22,6 +33,9 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $root = dirname(__DIR__);
+if (realpath((string)(get_included_files()[0] ?? '')) !== realpath(__FILE__)) {
+    bms_deployment_check_in_new_processes($root);
+}
 require_once $root . '/_bonumark_stream/app/database.php';
 
 $failures = [];
@@ -129,9 +143,16 @@ if (bms_has_database_config()) {
         }
 
         $pendingMigrations = bms_pending_migration_names($pdo);
+        $knowsSteps = function_exists('bms_migration_step_files');
         if ($pendingMigrations !== []) {
+            $sqlPending = array_diff($pendingMigrations, $knowsSteps ? array_keys(bms_migration_step_files()) : []);
             $failures[] = 'Pending database migrations: ' . implode(', ', $pendingMigrations)
-                . '. Run php scripts/run-migrations.php --check and complete the owner-run migration workflow.';
+                . ($sqlPending === []
+                    ? '. They are PHP steps an upgrade left: open Admin, or run php scripts/run-migrations.php --finish.'
+                    : '. Run php scripts/run-migrations.php --check and complete the owner-run migration workflow.');
+        } elseif (!$knowsSteps) {
+            // The helper's own code, loaded before the upgrade, lists no PHP step.
+            $failures[] = "This check ran with the code of the version the upgrade replaced, which cannot tell whether the upgrade's PHP steps have run. Open Admin, or run php scripts/run-migrations.php --finish, then run php scripts/deployment-check.php.";
         } else {
             echo "Pending database migrations: PASS (0)\n";
         }
@@ -153,6 +174,54 @@ if ($failures !== []) {
 echo "Deployment check passed.\n";
 echo "Next: open Admin > System Check for PHP runtime writability, private HTTP protection, web-based upgrade capability, and theme ZIP installation capability.\n";
 exit(0);
+
+/**
+ * Finish the upgrade, then run this check, each in a new PHP process that
+ * runs this release's code, with their output passed through, and exit with
+ * the check's status. Returns only when PHP cannot start a process, so the
+ * check runs in this one.
+ */
+function bms_deployment_check_in_new_processes(string $root): void
+{
+    echo "Finishing the upgrade with this release's code:\n";
+    $finish = bms_deployment_run_php($root, ['scripts/run-migrations.php', '--finish']);
+    if ($finish === null) {
+        echo "PHP could not start a new process. Open Admin to finish the upgrade, or run php scripts/run-migrations.php --finish.\n"
+            . "The check below runs with the code of the version the upgrade replaced.\n\n";
+        return;
+    }
+    echo "\n";
+    $check = bms_deployment_run_php($root, ['scripts/deployment-check.php']);
+    if ($check === null) {
+        echo "PHP could not start a new process for the check, so it runs with the code of the version the upgrade replaced.\n\n";
+        return;
+    }
+    exit($check);
+}
+
+/**
+ * Run a PHP script of this site with $arguments in a new process, which
+ * writes to this one's output and reports PHP errors as this one does.
+ * Returns its exit status, or null when it could not start.
+ *
+ * @param list<string> $arguments the script, relative to the site root, then its arguments
+ */
+function bms_deployment_run_php(string $root, array $arguments): ?int
+{
+    if (PHP_BINARY === '' || !is_executable(PHP_BINARY) || !function_exists('proc_open')) {
+        return null;
+    }
+    $command = [PHP_BINARY];
+    foreach (['error_reporting', 'display_errors', 'log_errors', 'error_log'] as $setting) {
+        $value = ini_get($setting);
+        if (is_string($value)) {
+            array_push($command, '-d', $setting . '=' . $value);
+        }
+    }
+    $arguments[0] = $root . '/' . $arguments[0];
+    $process = @proc_open(array_merge($command, $arguments), [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, $root);
+    return is_resource($process) ? proc_close($process) : null;
+}
 
 /**
  * Report package-managed files that are no longer present in the installed
