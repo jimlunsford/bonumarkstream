@@ -355,6 +355,17 @@ $submitted = $pdo->query("SELECT * FROM `{$prefix}comments` WHERE body='Public s
 bts_expect($response['status'] === 200 && is_array($submitted) && (int)$submitted['user_id'] === $commenterId && $submitted['status'] === 'approved', 'Existing public commenter submission and default approval remain operational');
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}users` WHERE role='admin'")->fetchColumn() === 1, 'Every account workflow preserves exactly one Admin');
 
+// The screen shows each comment's time, stored in UTC, on the site's clock:
+// Indianapolis is four hours behind UTC in summer and five in winter, so
+// 03:15 UTC on January 10 is the evening before.
+foreach ([['2026-08-05 21:31:50', 'Aug 5, 2026 5:31 PM America/Indiana/Indianapolis', 'summer'], ['2026-01-10 03:15:00', 'Jan 9, 2026 10:15 PM America/Indiana/Indianapolis', 'winter']] as [$stored, $shown, $season]) {
+    $pdo->prepare("UPDATE `{$prefix}comments` SET created_at=? WHERE id=?")->execute([$stored, $ids['approved']]);
+    $response = bts_request($site, '/admin/comments.php?status=approved', $owner);
+    $record = preg_match('#<article [^>]*data-comment-id="' . $ids['approved'] . '"[^>]*>.*?</article>#s', $response['body'], $match) === 1 ? $match[0] : '';
+    preg_match('#<time>([^<]*)</time>#', $record, $time);
+    bts_check(html_entity_decode($time[1] ?? '', ENT_QUOTES, 'UTF-8') === $shown, 'A ' . $season . ' comment time reads on the site clock in the Comments screen (' . ($time[1] ?? 'no time shown') . ')');
+}
+
 // Existing list cap applies independently to each status and matching query.
 // Normalize the real public submission date for clock-independent ordering.
 $pdo->exec("UPDATE `{$prefix}comments` SET created_at='2026-01-01 12:00:00'");

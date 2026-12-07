@@ -506,6 +506,9 @@ bts_section('Editor Recovery differential test', static function () use ($builds
     if (!bts_check(array_diff($versions, array_keys(EDR_BUILDS)) === [], 'BMS_EDITOR_RECOVERY_ONLY names builds the test runs (' . implode(', ', array_keys(EDR_BUILDS)) . ')')) {
         return;
     }
+    foreach (array_diff(array_keys(EDR_BUILDS), $versions) as $version) {
+        bts_skip('The editor of ' . $version, 'BMS_EDITOR_RECOVERY_ONLY leaves it out.');
+    }
     if (!bts_check($buildsRoot !== '' && is_dir($buildsRoot), 'BMS_EDITOR_RECOVERY_BUILDS names a directory of checkouts')) {
         return;
     }

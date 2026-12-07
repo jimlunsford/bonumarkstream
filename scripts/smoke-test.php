@@ -1438,8 +1438,8 @@ if (!str_contains($commentsAdmin, "require_once __DIR__ . '/_comments-ui.php'")
     || !str_contains($commentsUi, 'function bms_comments_admin_date')) {
     bm_smoke_fail($failures, 'Comments warning correction or runtime-safe display helpers are missing.');
 }
-if (!is_file($root . '/scripts/admin-comments-runtime-test.php')) {
-    bm_smoke_fail($failures, 'Comments runtime warning regression test is missing.');
+if (!is_file($root . '/scripts/admin-comments-helpers-test.php')) {
+    bm_smoke_fail($failures, 'Comments helper test is missing.');
 }
 // Exact widths from the retired table toolbar are no longer contractual.
 // Real form execution and responsive layout are covered by HTTP/browser tests.

@@ -319,6 +319,8 @@ bts_section('A Full export of a ' . number_format($postCount) . '-post site in s
     if (trim((string)shell_exec('command -v unzip')) !== '') {
         exec('unzip -tq ' . escapeshellarg($zipPath) . ' 2>&1', $unzip, $status);
         bts_check($status === 0, 'unzip -t finds no errors in the export');
+    } else {
+        bts_skip('unzip -t of the export', 'the unzip command is not installed.');
     }
     $entries = export_steps_entries($zipPath);
     $reference = export_steps_reference($site);
@@ -481,6 +483,8 @@ bts_section('ZIP64 records', static function () use ($site): void {
     bts_check(($result['partial'] ?? true) === false, 'An entry cut off by a stopped step is not in the archive');
     if (isset($result['unzip'])) {
         bts_check($result['unzip'] === 0, 'unzip -t finds no errors in it');
+    } else {
+        bts_skip('unzip -t of the ZIP64 archive', 'the unzip command is not installed.');
     }
 });
 

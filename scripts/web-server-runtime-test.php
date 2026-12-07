@@ -39,8 +39,9 @@
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
  * BMS_WEB_SERVER_TEST_SERVERS selects servers (default builtin,apache,nginx);
- * a server that is not installed is reported as skipped. Name servers in
- * BMS_WEB_SERVER_TEST_REQUIRE to make their absence a failure.
+ * a server it leaves out, or that is not installed, is reported as skipped.
+ * Name servers in BMS_WEB_SERVER_TEST_REQUIRE to make their absence a
+ * failure.
  * BMS_WEB_SERVER_TEST_REPORT optionally names a directory that receives each
  * fetched document, with the port and per-request tokens normalized, so the
  * output of two trees can be compared byte for byte.
@@ -796,6 +797,11 @@ try {
     $required = array_values(array_filter(array_map('trim', explode(',', (string)getenv('BMS_WEB_SERVER_TEST_REQUIRE')))));
     $fpm = '';
     $socket = '';
+    foreach (['builtin', 'apache', 'nginx'] as $server) {
+        if (!in_array($server, $wanted, true)) {
+            in_array($server, $required, true) ? bts_check(false, $server . ' is tested (BMS_WEB_SERVER_TEST_SERVERS leaves it out)') : bts_skip($server, 'BMS_WEB_SERVER_TEST_SERVERS leaves it out.');
+        }
+    }
     foreach ($wanted as $server) {
         $binary = match ($server) {
             'builtin' => PHP_BINARY,

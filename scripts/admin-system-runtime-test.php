@@ -379,6 +379,8 @@ if($browserReport!==''){
     fwrite(STDOUT,(string)file_get_contents($root.'/browser.log'));
     if($browser['status']!==0){throw new RuntimeException('Chrome acceptance failed.');}
     if(hash_file('sha256',$root.'/VERSION')!==$baselineVersion || (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn()!==$migrationCount){throw new RuntimeException('Browser verification altered software or migrations.');}
+}else{
+    bts_skip('Chrome acceptance of System', 'BMS_SYSTEM_BROWSER_REPORT is unset.');
 }
 
 bts_finish('System runtime regression');

@@ -71,13 +71,13 @@ Each matrix job then runs:
 - the security hardening regression test, including the table-driven outbound address guard test, on both PHP versions
 - the clean-package smoke test
 - all ActivityPub Stages 1 through 7 and Stage 6.5 regression suites
-- the Admin comments runtime regression test
+- the Admin comments helper test
 - the disposable database smoke test covering both current fresh-install schema creation and historical supported-upgrade migration replay
 - the migration-recovery smoke test
 - the disposable Remote Posting API database smoke test
 - the security hardening HTTP regression test
 
-A separate job runs on PHP 8.4 and PHP 8.5 without a database. Every PHP file must lint without a deprecation notice, and the tests above that need no database (Admin UI, public semantics, timestamp, Unicode metadata including the no-mbstring fallback, security hardening, account security, content portability, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments test, and the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives) must pass without printing one. Database jobs on PHP 8.4 and 8.5 are not part of the workflow yet.
+A separate job runs on PHP 8.4 and PHP 8.5 without a database. Every PHP file must lint without a deprecation notice, and the tests above that need no database (Admin UI, public semantics, timestamp, Unicode metadata including the no-mbstring fallback, security hardening, account security, content portability, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments helper test, and the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives) must pass without printing one. Database jobs on PHP 8.4 and 8.5 are not part of the workflow yet.
 
 Each matrix job runs `scripts/release/strict-path.php` after the snapshot. It decides whether the strict release steps run and prints the decision and its reason. They run on `release/**` branches, and on any branch whenever `VERSION` or `_bonumark_stream/RELEASE-MANIFEST.json` differs from the base, since a change to either prepares a package. The base is the pull request's base; for a push, the branch's previous head; and for a new branch or a manual run, `main`.
 
