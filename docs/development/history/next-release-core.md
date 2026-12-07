@@ -14,6 +14,8 @@ Version selection: deferred until implemented scope is known.
 
 | Batch | Items | Acceptance |
 | --- | --- | --- |
+| A | 1. Conversation replies excluded from ordinary Stream publications; 2. Unified eligible public comment and Like counts with live synchronization; 5. Reusable local/remote comment metadata | Business-contract regressions before Batch B |
+| B | 10. Unicode-safe generated metadata; 11. Composer failure recovery; 12. Explicit alt validation and retained failed input; 13. Accurate gallery usage reporting and deletion safeguards | Boundary/failure tests and existing media fixtures |
 | C | 4. Selection-safe card activation; 6. Untitled-post/archive orientation; 7. Alt fallback/guidance; 8. Investigate async comment announcements; 9. Evaluate visible Like wording | Accessibility/interaction coverage; investigation-only items change only on evidence |
 | D | 3. ActivityPub Admin organized around owner workflows | Responsive owner workflows, retained diagnostics, isolated destructive controls |
 
