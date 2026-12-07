@@ -79,7 +79,9 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
 
     @mkdir($report, 0700, true);
     $log = $report . '/browser.log';
-    $status = bts_command(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], $log)['status'];
+    // Each of the browser's waits has a time limit, and so has the whole run.
+    $run = bts_command(['node', __DIR__ . '/editor-autosave-copies-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report], $log, 240);
+    $status = $run['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = $result['points'] ?? [];
     $signOutWays = ['sidebar' => 'the Admin sidebar', 'logout-page' => 'the Logout page', 'account' => 'the public account page'];
@@ -88,7 +90,7 @@ bts_section('Editor browser copies', static function () use ($source, $report): 
         array_push($expectedPoints, $way . '-offline', $way . '-refused', $way . '-signed-out');
     }
     $expectedPoints[] = 'forged-link';
-    if (!bts_check($status === 0 && array_keys($points) === $expectedPoints, 'Chrome completed every step (' . implode(', ', array_keys($points)) . ')')) {
+    if (!bts_check($status === 0 && array_keys($points) === $expectedPoints, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 240 seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
 

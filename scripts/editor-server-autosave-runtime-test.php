@@ -35,6 +35,9 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
 
+// The longest the browser may take, in seconds; it usually takes under 15.
+const EDITOR_SERVER_AUTOSAVE_LIMIT = 240;
+
 $source = (string)getenv('BMS_EDITOR_SERVER_AUTOSAVE_TEST_SOURCE') ?: dirname(__DIR__);
 $keepReport = (string)getenv('BMS_EDITOR_SERVER_AUTOSAVE_REPORT') !== '';
 $report = $keepReport ? (string)getenv('BMS_EDITOR_SERVER_AUTOSAVE_REPORT') : sys_get_temp_dir() . '/bms-editor-server-autosave-' . bin2hex(random_bytes(4));
@@ -80,21 +83,39 @@ bts_section('Editor server autosave', static function () use ($source, $report):
     $points = [];
     $expected = ['post-autosaved', 'post-refused', 'post-saved', 'page-autosaved', 'page-refused', 'page-saved', 'new-page-autosaved', 'new-page-saved'];
     $results = [];
-    $browser = proc_open(['node', __DIR__ . '/editor-server-autosave-browser-test.cjs', $base, BTS_OWNER_PASSWORD, $report], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes);
-    fclose($pipes[0]);
-    // The browser stops at each point until the database has been read.
-    while (($line = fgets($pipes[1])) !== false) {
-        file_put_contents($log, $line, FILE_APPEND);
-        if (preg_match('/^POINT (\S+) (\{.*\})$/', trim($line), $m) === 1) {
-            $data = json_decode($m[2], true) ?: [];
-            $kind = (string)($data['kind'] ?? '');
-            $points[$m[1]] = $data + ['record' => $kind !== '' && isset($keys[$kind]) ? $record($keys[$kind]) : null, 'other' => $record($keys['other'])];
-            @file_put_contents($report . '/continue-' . $m[1], '1');
+    $browser = bts_start(['node', __DIR__ . '/editor-server-autosave-browser-test.cjs', $base, BTS_OWNER_PASSWORD, $report], $log);
+    // The browser stops at each point until the database has been read. Each
+    // of its waits has a time limit, and so has the whole run: a browser that
+    // stops answering is stopped, and the test fails.
+    $deadline = microtime(true) + EDITOR_SERVER_AUTOSAVE_LIMIT;
+    $read = 0;
+    $status = -1;
+    $late = false;
+    while (true) {
+        $state = proc_get_status($browser);
+        $output = (string)@file_get_contents($log);
+        while (($end = strpos($output, "\n", $read)) !== false) {
+            $line = substr($output, $read, $end - $read);
+            $read = $end + 1;
+            if (preg_match('/^POINT (\S+) (\{.*\})$/', trim($line), $m) === 1) {
+                $data = json_decode($m[2], true) ?: [];
+                $kind = (string)($data['kind'] ?? '');
+                $points[$m[1]] = $data + ['record' => $kind !== '' && isset($keys[$kind]) ? $record($keys[$kind]) : null, 'other' => $record($keys['other'])];
+                @file_put_contents($report . '/continue-' . $m[1], '1');
+            }
         }
+        if (!$state['running']) {
+            $status = (int)$state['exitcode'];
+            break;
+        }
+        if (microtime(true) > $deadline) {
+            $late = true;
+            break;
+        }
+        usleep(50000);
     }
-    fclose($pipes[1]);
-    $status = proc_close($browser);
-    if (!bts_check($status === 0 && array_keys($points) === $expected, 'Chrome completed every step (' . implode(', ', array_keys($points)) . ')')) {
+    bts_stop($browser);
+    if (!bts_check($status === 0 && array_keys($points) === $expected, 'Chrome completed every step' . ($late ? ', and was stopped after ' . EDITOR_SERVER_AUTOSAVE_LIMIT . ' seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
 
