@@ -5,9 +5,11 @@
  * 1. The installed-app colors default to black. No shipped file names the
  *    old blue-gray defaults, #111827 and #0f172a, except migration 0035,
  *    which replaces them, its test, and the files listed below with the
- *    reason. The default settings, which a new site stores, the getters'
- *    and the generated icon's fallbacks, and migration 0005 all use
- *    #000000, and migration 0035 rewrites only a stored old default.
+ *    reason. The default settings, which a new site stores, and the
+ *    getters' and the generated icon's fallbacks all use #000000, and
+ *    migration 0035 rewrites only a stored old default. Migration 0005
+ *    keeps the bytes the builds delivered, the old defaults, which 0035
+ *    then rewrites on a new site as on an upgraded one.
  *
  * 2. An Admin preview loads only the preview bar's styles: admin-shell.css,
  *    for the bar's color tokens, and admin-preview-bar.css. Every selector in
@@ -77,6 +79,8 @@ $oldDefaults = '/#(?:111827|0f172a)\b/i';
 $allowed = [
     '_bonumark_stream/migrations/0035_pwa_default_colors.php' => 'the migration that replaces the old defaults',
     'scripts/pwa-colors-upgrade-test.php' => 'the test of migration 0035, which stores the old defaults',
+    // A delivered migration keeps its bytes (scripts/release/delivered-migrations.php).
+    '_bonumark_stream/migrations/0005_pwa_mobile_share.php' => 'a delivered migration that stores the old defaults, which 0035 replaces',
     '_bonumark_stream/migrations/README.md' => 'the description of migration 0035',
     'docs/UPGRADING.md' => 'the owner note for migration 0035, which names the old defaults',
     'scripts/palette-consistency-test.php' => 'this test',
@@ -100,7 +104,6 @@ $expect($found === [], 'No shipped file names #111827 or #0f172a outside the lis
 
 $sources = [
     '_bonumark_stream/app/functions.php' => ["'pwa_theme_color' => '#000000'", "'pwa_background_color' => '#000000'"],
-    '_bonumark_stream/migrations/0005_pwa_mobile_share.php' => ["('pwa_theme_color', '#000000', NOW())", "('pwa_background_color', '#000000', NOW())"],
 ];
 foreach ($sources as $relative => $needles) {
     $source = (string)@file_get_contents($root . '/' . $relative);

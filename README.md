@@ -228,7 +228,7 @@ Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Upgrading
 
-Bonumark Stream supports two first-class ZIP upgrade paths for v0.4.0 and newer. Use Admin → Upgrade when the web/PHP process can safely replace package-managed application files. On a locked-down server with shell access, keep the code tree locked to PHP and run `php scripts/deploy-update.php /path/to/release.zip` as the application owner. The CLI path validates the package, creates the same private software backup, applies the same preservation/rollback rules, handles migrations through the shared upgrade engine, removes obsolete package-managed files, and runs deployment verification automatically.
+Bonumark Stream supports two first-class ZIP upgrade paths for v0.5.0 and newer. A site on an older version uses the manual deployment in [docs/server/MANUAL-DEPLOYMENT.md](docs/server/MANUAL-DEPLOYMENT.md), which installs every file. Use Admin → Upgrade when the web/PHP process can safely replace package-managed application files. On a locked-down server with shell access, keep the code tree locked to PHP and run `php scripts/deploy-update.php /path/to/release.zip` as the application owner. The CLI path validates the package, creates the same private software backup, applies the same preservation/rollback rules, handles migrations through the shared upgrade engine, removes obsolete package-managed files, and runs deployment verification automatically.
 
 For the first transition from an older release that does not yet contain `scripts/deploy-update.php`, extract the newer release outside the live site and run its helper with `--site-root=/path/to/live/site`. After that upgrade, the helper is installed in the live site for normal future use.
 

@@ -55,15 +55,12 @@ if ($host === '' || $dbName === '' || $user === '') {
 $root = dirname(__DIR__);
 require_once $root . '/_bonumark_stream/app/database.php';
 
-$migrationDir = $root . '/_bonumark_stream/migrations';
-$migrationFiles = glob($migrationDir . '/*.php') ?: [];
-sort($migrationFiles);
-$migrationNames = array_values(array_map(
-    static fn(string $file): string => basename($file, '.php'),
-    $migrationFiles
-));
-if ($migrationNames === [] || $migrationNames[0] !== '0001_initial_schema') {
-    fwrite(STDERR, "Expected bundled migrations beginning with 0001_initial_schema.\n");
+// The SQL migrations, then the PHP steps, as the runner runs them.
+$migrationFiles = bms_migration_files();
+$stepFiles = bms_migration_step_files();
+$migrationNames = array_merge(array_keys($migrationFiles), array_keys($stepFiles));
+if ($migrationNames === [] || $migrationNames[0] !== '0001_initial_schema' || array_unique($migrationNames) !== $migrationNames) {
+    fwrite(STDERR, "Expected bundled migrations beginning with 0001_initial_schema, each name used once across migrations/ and migrations/php/.\n");
     exit(1);
 }
 
@@ -104,25 +101,20 @@ try {
     $ledger = $pdo->prepare("INSERT INTO `{$upgradePrefix}migrations` (`migration`, `ran_at`) VALUES (:migration, NOW()) ON DUPLICATE KEY UPDATE ran_at = ran_at");
     $ledger->execute(['migration' => '0001_initial_schema']);
 
-    foreach ($migrationFiles as $file) {
-        $migration = basename($file, '.php');
+    foreach ($migrationFiles as $migration => $file) {
         if ($migration === '0001_initial_schema') {
             continue;
         }
         if ($migration === '0024_activitypub_publication_generations') {
             bms_database_smoke_seed_legacy_generation_reuse($pdo, $upgradePrefix);
         }
-        $statements = require $file;
-        if (!is_array($statements)) {
-            throw new RuntimeException("Migration did not return an array: {$migration}");
-        }
-        foreach ($statements as $index => $statement) {
-            if (!is_int($index)) {
-                throw new RuntimeException("Migration must return a numeric list of SQL statements and PHP steps: {$migration}");
-            }
-            bms_exec_migration_step($pdo, $statement, $upgradePrefix, $migration);
+        foreach (bms_migration_statements($migration, $file) as $statement) {
+            bms_exec_migration_statement($pdo, $statement, $upgradePrefix);
         }
         $ledger->execute(['migration' => $migration]);
+    }
+    foreach ($stepFiles as $migration => $file) {
+        bms_run_migration_step($pdo, $upgradePrefix, $migration, $file);
     }
 
     bms_database_smoke_verify_schema($pdo, $upgradePrefix, $migrationNames, 'v0.4.x upgrade');

@@ -496,6 +496,16 @@ function bigimp_site(string $name, array $ini): array
     return $site;
 }
 
+/**
+ * Whether a ZIP entry is a media file in $folder, media/ or static/media/.
+ * The folder's .htaccess is not one: opening an Admin page installs it in
+ * the site's media/, as on every site, and a Full export carries it there.
+ */
+function bigimp_is_media_entry(string $name, string $folder): bool
+{
+    return str_starts_with($name, $folder) && !str_ends_with($name, '/') && $name !== $folder . '.htaccess';
+}
+
 /** Rewrite a Full export in the layout earlier versions wrote: media in static/media/ and in media/. */
 function bigimp_older_layout(string $from, string $to): int
 {
@@ -510,7 +520,7 @@ function bigimp_older_layout(string $from, string $to): int
         $names[] = (string)$zip->getNameIndex($index);
     }
     foreach ($names as $name) {
-        if (str_starts_with($name, 'media/') && !str_ends_with($name, '/')) {
+        if (bigimp_is_media_entry($name, 'media/')) {
             $zip->addFromString('static/' . $name, (string)$zip->getFromName($name));
             $copies++;
         }
@@ -533,9 +543,9 @@ function bigimp_zip_layout(string $path): array
         $stat = $zip->statIndex($index);
         $name = (string)$stat['name'];
         $layout['names'][$name] = (int)$stat['size'];
-        if (str_starts_with($name, 'media/') && !str_ends_with($name, '/')) {
+        if (bigimp_is_media_entry($name, 'media/')) {
             $layout['media']++;
-        } elseif (str_starts_with($name, 'static/media/') && !str_ends_with($name, '/')) {
+        } elseif (bigimp_is_media_entry($name, 'static/media/')) {
             $layout['static_media']++;
         }
     }

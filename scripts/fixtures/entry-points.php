@@ -32,10 +32,15 @@ const EP_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4
 $GLOBALS['ep_requests'] = 0;
 $GLOBALS['ep_statuses'] = [];
 
-/** The PHP settings every request and CLI tool runs with: every error is logged, none is shown. */
+/**
+ * The PHP settings every request and CLI tool runs with: every error is
+ * logged, none is shown. OPcache checks each file's time on every request,
+ * so a request always runs the files on disk: a test checks what each
+ * version's code does, not how long a host's OPcache keeps earlier code.
+ */
 function ep_ini(string $errorLog): array
 {
-    return ['error_reporting=-1', 'display_errors=0', 'display_startup_errors=0', 'log_errors=1', 'html_errors=0', 'error_log=' . $errorLog];
+    return ['error_reporting=-1', 'display_errors=0', 'display_startup_errors=0', 'log_errors=1', 'html_errors=0', 'error_log=' . $errorLog, 'opcache.revalidate_freq=0'];
 }
 
 /**
@@ -163,20 +168,29 @@ function ep_php_diagnostics(string $output): array
     return $matches[0];
 }
 
-/** Install a site through its own installer, as a browser does, and return the owner's cookies. */
-function ep_install(array $site): array
+/**
+ * Install a site through its own installer, as a browser does, and return
+ * the owner's cookies. The installer must ask for the setup key, unless
+ * $anyRelease allows the installer of any public release: one that asks for
+ * no setup key, as releases up to v0.8.3 do, goes straight to its server
+ * check.
+ */
+function ep_install(array $site, bool $anyRelease = false): array
 {
     $info = bts_site($site['id']);
     $visitor = [];
     $first = ep_request($site, '/install.php', $visitor);
-    bts_check($first['status'] === 200 && str_contains($first['body'], 'name="setup_key"'), $site['label'] . ': the installer asks for the setup key');
-    $keyFile = (string)@file_get_contents($info['root'] . '/_bonumark_stream/setup-key.php');
-    if (preg_match('/^ \* Setup key: ([A-Za-z0-9-]+)\s*$/m', $keyFile, $match) !== 1) {
-        throw new RuntimeException('The installer wrote no setup key.');
-    }
+    $asks = str_contains($first['body'], 'name="setup_key"');
     $token = static fn(string $html): string => preg_match('/name="install_token" value="([^"]+)"/', $html, $m) === 1 ? html_entity_decode($m[1], ENT_QUOTES, 'UTF-8') : '';
-    $key = ep_request($site, '/install.php?step=key', $visitor, ['install_token' => $token($first['body']), 'setup_key' => $match[1]]);
-    bts_check($key['status'] === 302, $site['label'] . ': the installer accepts the setup key');
+    if (!$anyRelease || $asks) {
+        bts_check($first['status'] === 200 && $asks, $site['label'] . ': the installer asks for the setup key');
+        $keyFile = (string)@file_get_contents($info['root'] . '/_bonumark_stream/setup-key.php');
+        if (preg_match('/^ \* Setup key: ([A-Za-z0-9-]+)\s*$/m', $keyFile, $match) !== 1) {
+            throw new RuntimeException('The installer wrote no setup key.');
+        }
+        $key = ep_request($site, '/install.php?step=key', $visitor, ['install_token' => $token($first['body']), 'setup_key' => $match[1]]);
+        bts_check($key['status'] === 302, $site['label'] . ': the installer accepts the setup key');
+    }
     $check = ep_request($site, '/install.php', $visitor);
     bts_check($check['status'] === 200 && str_contains($check['body'], 'step=database'), $site['label'] . ': the installer shows its server check');
     $databaseForm = ep_request($site, '/install.php?step=database', $visitor);

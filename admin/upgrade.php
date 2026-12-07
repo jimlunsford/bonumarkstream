@@ -15,7 +15,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['post_upgrade']) && !e
     $completedUpgrade = $_SESSION['completed_upgrade'];
     unset($_SESSION['completed_upgrade']);
 
-    $migrationCount = count($completedUpgrade['migrations'] ?? []);
+    // The upgrader ran the SQL migrations. This request runs the upgraded
+    // code, and bms_require_login() has finished the PHP steps the upgrader
+    // left; a failure is already reported.
+    $migrationCount = count($completedUpgrade['migrations'] ?? []) + count(bms_finish_migration_steps()['ran']);
     bms_flash('Upgrade complete. Bonumark Stream moved from v' . (string)($completedUpgrade['from'] ?? 'unknown') . ' to v' . (string)($completedUpgrade['to'] ?? bms_version()) . '. Software backup created and ' . $migrationCount . ' migration(s) ran. The upgrader does not back up the database. Dynamic public routes now use the upgraded code.', 'success');
 
     // An SMTP password saved by an earlier version without encryption is

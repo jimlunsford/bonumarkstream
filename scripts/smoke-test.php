@@ -395,9 +395,15 @@ if (!str_contains($deploymentCheckSource, 'Pending database migrations:')
     || !str_contains($deploymentCheckSource, "if (\$relative !== 'media/.htaccess' && !bms_package_managed_software_path(\$relative))")) {
     bm_smoke_fail($failures, 'Installed-site deployment check does not cover pending migrations, obsolete package files, and the repository-only manifest boundary.');
 }
-if (!str_contains($manualDeployDocs, "--exclude='.github/'")
+if (!str_contains($manualDeployDocs, "--exclude='/.github/'")
     || !str_contains($manualDeployDocs, 'repository-only `.github/` directory')) {
     bm_smoke_fail($failures, 'Manual deployment documentation does not preserve the repository-only .github boundary.');
+}
+// rsync matches an exclusion without a leading / at any depth: media/ would
+// also leave out api/v1/media/, which is package code.
+if (substr_count($manualDeployDocs, "--exclude='/media/'") !== 2
+    || preg_match("~--exclude='(?!/)~", $manualDeployDocs) === 1) {
+    bm_smoke_fail($failures, 'Manual deployment documentation must anchor every rsync exclusion at the release root, so it leaves out only the site\'s own media/ folder.');
 }
 if (!str_contains($functionsSource, "'label' => 'Database migration state'")
     || !str_contains($functionsSource, 'bms_pending_migration_names(bms_db())')) {
@@ -1821,33 +1827,50 @@ if (!str_contains($apiRuntime, 'Content or embedded media is required.')) {
     bm_smoke_fail($failures, 'Remote media-only posts must be allowed when embedded media is supplied.');
 }
 
+// Migrations: SQL migrations in migrations/, which the runner of every
+// earlier version runs, and PHP steps in migrations/php/, which only this
+// release's code runs (see bms_migration_files()). The ledger records both
+// by name, so a name is used once. A step may share its migration's number;
+// together the numbers run from 0001 without a gap.
 $migrationDir = $root . '/_bonumark_stream/migrations';
-$migrationFiles = glob($migrationDir . '/*.php') ?: [];
-sort($migrationFiles);
-$lastNumber = 0;
-foreach ($migrationFiles as $file) {
-    $base = basename($file);
-    if (!preg_match('/^(\d{4})_[a-z0-9_]+\.php$/', $base, $match)) {
-        bm_smoke_fail($failures, 'Migration filename is invalid: ' . $base);
-        continue;
-    }
-    $number = (int)$match[1];
-    if ($lastNumber > 0 && $number !== $lastNumber + 1) {
-        bm_smoke_fail($failures, 'Migration sequence gap before: ' . $base);
-    }
-    $lastNumber = $number;
+$migrationNumbers = [];
+$migrationNamesSeen = [];
+foreach (['' => 'SQL migration', '/php' => 'PHP step'] as $folder => $kind) {
+    $migrationFiles = glob($migrationDir . $folder . '/*.php') ?: [];
+    sort($migrationFiles);
+    foreach ($migrationFiles as $file) {
+        $base = basename($file);
+        if (!preg_match('/^(\d{4})_[a-z0-9_]+\.php$/', $base, $match)) {
+            bm_smoke_fail($failures, $kind . ' filename is invalid: ' . $base);
+            continue;
+        }
+        $migrationNumbers[(int)$match[1]] = true;
+        if (isset($migrationNamesSeen[$base])) {
+            bm_smoke_fail($failures, 'Migration name is used in both migrations/ and migrations/php/: ' . $base);
+        }
+        $migrationNamesSeen[$base] = true;
 
-    $migration = require $file;
-    if (!is_array($migration) || array_values($migration) !== $migration) {
-        bm_smoke_fail($failures, 'Migration must return a numeric list: ' . $base);
-        continue;
-    }
-    foreach ($migration as $statement) {
-        // An SQL statement, or a PHP step: see bms_exec_migration_step().
-        if (!($statement instanceof Closure) && (!is_string($statement) || trim($statement) === '')) {
-            bm_smoke_fail($failures, 'Migration step is neither an SQL statement nor a PHP step: ' . $base);
+        $migration = require $file;
+        if ($folder === '/php') {
+            if (!$migration instanceof Closure) {
+                bm_smoke_fail($failures, 'PHP step must return a closure: ' . $base);
+            }
+            continue;
+        }
+        if (!is_array($migration) || array_values($migration) !== $migration || $migration === []) {
+            bm_smoke_fail($failures, 'SQL migration must return a numeric list: ' . $base);
+            continue;
+        }
+        foreach ($migration as $statement) {
+            if (!is_string($statement) || trim($statement) === '') {
+                bm_smoke_fail($failures, 'SQL migration holds something other than an SQL statement, which the runners of earlier versions refuse; PHP work belongs in migrations/php/: ' . $base);
+            }
         }
     }
+}
+ksort($migrationNumbers);
+if (array_keys($migrationNumbers) !== range(1, max(1, count($migrationNumbers)))) {
+    bm_smoke_fail($failures, 'Migration numbers must run from 0001 without a gap across migrations/ and migrations/php/: ' . implode(', ', array_keys($migrationNumbers)));
 }
 
 
@@ -2077,7 +2100,7 @@ foreach ([
     }
 }
 foreach ([
-    'bms_run_migrations($historyFromVersion)',
+    'bms_run_migrations($historyFromVersion, false)',
     'bms_write_upgrade_recovery_state',
     'bms_upgrade_record_recovery_required',
     'bms_upgrade_recovery_message',
@@ -3956,6 +3979,32 @@ foreach (array_keys(bms_package_managed_files()) as $managedRelative) {
     if (!isset($packagedFiles[$managedRelative])) {
         bm_smoke_fail($failures, 'bms_package_managed_files() names ' . $managedRelative . ', which this tree does not hold.');
     }
+}
+
+// A server rules file missing from a site is installed from the release's
+// copy in _bonumark_stream/app/server-rules/, so bms_server_rules_files()
+// names every .htaccess file a package holds, and each copy is byte-identical.
+require_once $root . '/_bonumark_stream/app/server-rules.php';
+$serverRules = bms_server_rules_files();
+$packagedRules = array_values(array_filter(array_map('strval', array_keys($packagedFiles)), static fn(string $relative): bool => basename($relative) === '.htaccess'));
+sort($packagedRules);
+$listedRules = array_keys($serverRules);
+sort($listedRules);
+if ($packagedRules !== $listedRules) {
+    bm_smoke_fail($failures, 'bms_server_rules_files() must name exactly the .htaccess files a release package holds. Package: ' . implode(', ', $packagedRules) . '. Listed: ' . implode(', ', $listedRules) . '.');
+}
+foreach ($serverRules as $rulesRelative => $rulesCopy) {
+    $copyPath = $root . '/_bonumark_stream/app/server-rules/' . $rulesCopy;
+    if (!is_file($root . '/' . $rulesRelative) || !is_file($copyPath) || !hash_equals((string)hash_file('sha256', $root . '/' . $rulesRelative), (string)hash_file('sha256', $copyPath))) {
+        bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/' . $rulesCopy . ' must be a byte-identical copy of ' . $rulesRelative . '.');
+    }
+}
+$rulesCopies = array_map('basename', glob($root . '/_bonumark_stream/app/server-rules/*') ?: []);
+sort($rulesCopies);
+$namedCopies = array_values($serverRules);
+sort($namedCopies);
+if ($rulesCopies !== $namedCopies) {
+    bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/ must hold only the copies bms_server_rules_files() names.');
 }
 
 if ($failures !== []) {

@@ -11,7 +11,7 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - Shared-hosting compatibility matters.
 - The Admin account is the sole publisher.
 - Commenter accounts are for participation, not publishing.
-- Do not add upgrade support for pre-v0.4 development builds.
+- Do not add upgrade support for versions before v0.5.0: a v0.4.x site upgrades with the manual deployment, and pre-v0.4 development builds need a fresh install.
 - Use the `bms_` internal function prefix.
 - Keep API, admin, public, and theme behavior separated.
 - Treat `docs/ADMIN-UI-GUIDELINES.md` as the contract for new or changed Admin interfaces.
@@ -26,7 +26,9 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - Update public documentation only when the source actually supports the documented behavior.
 - Run PHP lint across changed PHP files, JavaScript syntax checks across changed JavaScript files, and JSON validation for changed JSON files.
 - Run the package smoke test, `php scripts/smoke-test.php --source-tree`, from the checkout root, as described in [Package smoke test](#package-smoke-test).
+- A packaged `.htaccess` file has a byte-identical copy in `_bonumark_stream/app/server-rules/`, which Admin installs where the site is missing the file. Change both together, and give a new `.htaccess` file a copy and an entry in `bms_server_rules_files()`; the package smoke test fails until they match.
 - When changing Nginx support, run `nginx -t` against the shipped example in a disposable test configuration and keep its route/security contract aligned with the bundled Apache/LiteSpeed rules.
+- Never change a migration a build delivered: make the change in a new migration. `php scripts/release/delivered-migrations.php` checks the migrations of the newest build in `BUILDS.json` that names a build commit, and CI runs it.
 - For database, installer, or upgrade changes, test against disposable supported targets (MySQL 8.0+ and/or MariaDB 10.6+) before proposing the change, and record the exact server version used.
 - Keep `.github/workflows/compatibility.yml` and `docs/COMPATIBILITY.md` aligned with the documented PHP/database floors and reference targets.
 - Keep database compatibility-floor parsing/reporting covered by the package smoke test. Production guidance should still prefer vendor-supported database releases.
@@ -59,7 +61,7 @@ In an extracted release package, run `php scripts/smoke-test.php` from the packa
 
 A build is the release ZIP of one exact commit. This is the one checklist for making one. The scripts in `scripts/release/` do the mechanical steps; the steps marked **Manual** are the write-ups, the owner's approvals, and the delivery.
 
-`BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and where it went. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
+`BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and the GitHub releases that carry it. Where a build is installed is private and stays out of the repository. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
 
 Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, from `main`:
 
@@ -80,17 +82,16 @@ Build and check the ZIP, in a folder outside the repository. No ZIP is ever comm
 
 8. `scripts/release/build.sh <build commit> <folder>` builds the ZIP from the commit with `git archive`, twice, fails if the two differ, and prints its SHA-256 and size.
 9. `scripts/release/build.sh <commit> <folder>`, with the build commit of the ledger's last entry, rebuilds the last delivered build. Its SHA-256 must be the ledger's.
-10. `php scripts/release/upgrade-from.php <last build ZIP> <new ZIP>` installs the last build in a disposable site, upgrades it to the new ZIP with the last build's own upgrader, checks that no migration is pending, and crawls every entry point. It needs the `BMS_DB_*` settings the database tests use, and a previous build of v0.8.7 or later, whose installer its site fixture drives.
+10. `php scripts/release/upgrade-from.php --path=both --to <new ZIP> --supported --last` takes every public release in the supported upgrade range and the ledger's last build before the new one, each with the SHA-256 and size the ledger records, and installs each in a disposable site with its own installer. It gives each site posts and other records through its own Admin, upgrades it to the new ZIP with its own owner-run helper and, in another site, with its own Admin → Upgrade, and checks that the upgrade completes on the first attempt with no error shown, that no migration is pending, that the records survive, and that every entry point answers without a PHP error. A release it cannot run, one whose GitHub release has no ZIP to check or one that needs a newer PHP than the one running the tool, is skipped, and the output says which and why. It needs the `BMS_DB_*` settings the database tests use, and network access to fetch a build commit or a release ZIP that is not at hand. The strict release steps in CI run the same command on the package they build.
 11. In the new ZIP, extracted, `php scripts/smoke-test.php` passes from the package root, and so does `php scripts/release/manifest.php --check <package root>`.
 
 Deliver and record it:
 
 12. **Manual:** the report: what passed, what failed, and what was not verified, with the build commit, the ZIP's SHA-256, and its size.
-13. **Manual:** the owner's go to deliver, for each place.
-14. **Manual:** the delivery. The owner installs the ZIP on dev.bonumark.org through Admin → Upgrade. Before jimlunsford.net is upgraded, `jimlunsford/microblog-stream-theme` is checked against the build.
-15. `php scripts/release/ledger.php --add <build commit> --zip <delivered ZIP> --to <place>` checks that the commit rebuilds the delivered bytes and adds the entry. Commit `BUILDS.json` to the packaging branch. When the same ZIP goes somewhere else later, `php scripts/release/ledger.php --add-place <version> <place>` adds the place.
-16. **Manual:** the owner's go to merge the pull request, then a check that CI passes on `main`. Merge it before any other change to packaged files reaches `main`: the merge brings the new `VERSION` to `main`, so the strict steps run there, and the ledger check fails if `main` would package other files than the delivered build.
-17. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP, recorded with `--add-place`.
+13. **Manual:** the owner's go to deliver, and the delivery.
+14. `php scripts/release/ledger.php --add <build commit> --zip <delivered ZIP>` checks that the commit rebuilds the delivered bytes and adds the entry. Commit `BUILDS.json` to the packaging branch.
+15. **Manual:** the owner's go to merge the pull request, then a check that CI passes on `main`. Merge it before any other change to packaged files reaches `main`: the merge brings the new `VERSION` to `main`, so the strict steps run there, and the ledger check fails if `main` would package other files than the delivered build.
+16. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP: `php scripts/release/ledger.php --add-place <version> "GitHub release v<version>"` adds the release to the build's entry.
 
 The ledger check runs in every CI database job. It fails when an entry changes or disappears, when a new entry does not rebuild exactly from its build commit, when `VERSION` changes to a version the ledger holds or to one not greater than its last, and, when the strict steps run, when `VERSION` names a delivered build that the commit would package differently.
 

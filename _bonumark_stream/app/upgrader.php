@@ -12,6 +12,7 @@ declare(strict_types=1);
 if (!function_exists('bms_db')) {
     require_once __DIR__ . '/database.php';
 }
+require_once __DIR__ . '/server-rules.php';
 
 function bms_upgrade_zip_entry_is_symlink(ZipArchive $zip, int $index): bool
 {
@@ -836,11 +837,15 @@ function bms_upgrade_remove_temp(string $path): void
 }
 
 
+/** The package's SQL migrations, then its PHP steps, that the ledger does not record. */
 function bms_upgrade_pending_migrations_from_package(string $packageRoot): array
 {
-    $packageFiles = glob($packageRoot . '/_bonumark_stream/migrations/*.php') ?: [];
-    $packageMigrations = array_map(fn($file) => basename($file, '.php'), $packageFiles);
-    sort($packageMigrations);
+    $packageMigrations = [];
+    foreach (['migrations/*.php', 'migrations/php/*.php'] as $pattern) {
+        $names = array_map(fn($file) => basename($file, '.php'), glob($packageRoot . '/_bonumark_stream/' . $pattern) ?: []);
+        sort($names);
+        $packageMigrations = array_merge($packageMigrations, $names);
+    }
 
     $done = [];
     try {
@@ -862,8 +867,8 @@ function bms_upgrade_pending_migrations_from_package(string $packageRoot): array
 
 function bms_upgrade_assert_supported_current_version(string $currentVersion): void
 {
-    if ($currentVersion !== 'unknown' && version_compare($currentVersion, '0.4.0', '<')) {
-        throw new RuntimeException('Bonumark Stream supports software upgrades from v0.4.0 and newer only.');
+    if ($currentVersion !== 'unknown' && version_compare($currentVersion, '0.5.0', '<')) {
+        throw new RuntimeException('Bonumark Stream supports software upgrades from v0.5.0 and newer only. Upgrade an older site with the manual deployment, which installs every file: docs/server/MANUAL-DEPLOYMENT.md.');
     }
 }
 
@@ -1200,7 +1205,7 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
             "From: {$historyFromVersion}\n" .
             "To: {$packageVersion}\n" .
             "Date: " . gmdate('c') . "\n" .
-            "Preserved: _bonumark_stream/config.php, _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and future code-free theme assets. Upgrade support starts at v0.4.0.\n" .
+            "Preserved: _bonumark_stream/config.php, _bonumark_stream/installed.lock, _bonumark_stream/data/, _bonumark_stream/backups/, _bonumark_stream/tmp/, media/, uploads/, and future code-free theme assets. Upgrade support starts at v0.5.0.\n" .
             "Obsolete package-managed files removed: " . count($removed) . "\n" .
             "PHP runtime cache reset requested: " . ($runtimeCacheReset ? "yes" : "no or unavailable") . "\n";
         bms_write_file($backupRoot . '/UPGRADE.txt', $log);
@@ -1217,7 +1222,10 @@ function bms_upgrade_install(string $zipPath, array $options = []): array
                 'package_sha256' => $packageSha256,
             ]);
             $migrationPhaseStarted = true;
-            $ran = bms_run_migrations($historyFromVersion);
+            // The SQL migrations only: this process loaded the code of the
+            // version it replaces. The first request or process that runs the
+            // new code finishes the PHP steps (bms_finish_migration_steps()).
+            $ran = bms_run_migrations($historyFromVersion, false);
         }
 
         bms_upgrade_record_history($historyFromVersion, $packageVersion, $ran, $removed, $historyNote);
@@ -1635,20 +1643,29 @@ function bms_upgrade_prune_backups(array $keep = []): array
 
 /**
  * Finish the site files after an upgrade: install or repair media/.htaccess,
- * remove repository files that release packages no longer include, and keep
- * only the newest upgrade backups.
+ * install any other server rules file missing from the site, remove
+ * repository files that release packages no longer include, and keep only
+ * the newest upgrade backups.
  *
- * @return array{media_rules:array{status:string,backup:string}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
+ * @return array{media_rules:array{status:string,backup:string}, server_rules:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
  */
 function bms_upgrade_finish_site_files(string $backupRoot = ''): array
 {
-    $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
+    $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'server_rules' => ['installed' => [], 'failed' => []], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
     $upgradeBackup = $backupRoot;
     try {
         $result['media_rules'] = bms_upgrade_install_media_rules($backupRoot);
     } catch (Throwable $e) {
         $result['media_rules'] = ['status' => 'not_writable', 'backup' => ''];
     }
+    try {
+        $result['server_rules'] = bms_server_rules_install_missing();
+    } catch (Throwable $e) {
+        $result['server_rules'] = ['installed' => [], 'failed' => array_fill_keys(bms_server_rules_missing(), 'not_writable')];
+    }
+    // media/.htaccess has its own result above.
+    unset($result['server_rules']['failed']['media/.htaccess']);
+    $result['server_rules']['installed'] = array_values(array_diff($result['server_rules']['installed'], ['media/.htaccess']));
     // Both steps share one backup folder.
     if ((string)($result['media_rules']['backup'] ?? '') !== '') {
         $backupRoot = (string)$result['media_rules']['backup'];
@@ -1692,6 +1709,14 @@ function bms_upgrade_finish_site_files_notices(array $result): array
         case 'unavailable':
             $notices[] = ['type' => 'warning', 'message' => 'media/.htaccess could not be checked because this release\'s copy of it is missing or does not match the release manifest.' . $copyFromZip];
             break;
+    }
+    $installedRules = array_values((array)($result['server_rules']['installed'] ?? []));
+    $failedRules = array_keys((array)($result['server_rules']['failed'] ?? []));
+    if ($installedRules !== []) {
+        $notices[] = ['type' => 'success', 'message' => 'Installed ' . bms_server_rules_list($installedRules) . ' from this release. ' . (count($installedRules) === 1 ? 'It was' : 'They were') . ' missing from the site.'];
+    }
+    if ($failedRules !== []) {
+        $notices[] = ['type' => 'warning', 'message' => bms_server_rules_list($failedRules) . (count($failedRules) === 1 ? ' is' : ' are') . ' missing from the site and could not be installed. Copy ' . (count($failedRules) === 1 ? 'it' : 'them') . ' from the release ZIP.'];
     }
     $removed = array_values((array)($result['repository_only']['removed'] ?? []));
     $failed = array_values((array)($result['repository_only']['failed'] ?? []));

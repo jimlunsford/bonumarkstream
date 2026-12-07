@@ -157,4 +157,8 @@ Stage 6.5 presents that existing owner-participation state through a private `/f
 
 The upgrader treats configuration, the database, media/uploads, backups, data, and custom themes as protected owner data. Package-managed application files and the bundled theme can be replaced by a validated release package.
 
-Supported upgrades begin at v0.4.0. Earlier v0.1.x, v0.2.x, and v0.3.x development builds require a fresh install.
+Supported upgrades begin at v0.5.0. A v0.4.x site upgrades with the manual deployment, which installs every file. Earlier v0.1.x, v0.2.x, and v0.3.x development builds require a fresh install.
+
+An upgrade runs the new release's migrations with the runner of the version it replaces: the upgrading process has loaded that version's code, and the new release's code cannot be loaded beside it. So each migration is either an SQL migration, a list of statements that the runner of every supported version can run, or a PHP step in `_bonumark_stream/migrations/php/`, which runs only in a process that runs the new release: the first Admin page the owner opens, the deployment check at the end of an owner-run upgrade, or `scripts/run-migrations.php`. The site works before a step has run. See `_bonumark_stream/migrations/README.md`.
+
+Each `.htaccess` file of a release has a byte-identical copy in `_bonumark_stream/app/server-rules/`, listed in `server-rules.php`. When the owner opens an Admin page, any of them that is missing from the site is installed from its copy, as finishing an upgrade does, and System Check reports one that could not be installed. The upgraders of v0.6.0 and later have PHP's opcode cache read the files they replace again; migration 0038 does the same when an earlier version's runner loads it, so the first request after an upgrade runs the new release's code only.

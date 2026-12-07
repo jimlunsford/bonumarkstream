@@ -226,8 +226,9 @@ foreach (bms_upgrade_finish_site_files_notices($siteFiles) as $notice) {
 }
 echo "\nRunning installed-site deployment verification...\n\n";
 
-// Load the just-deployed verification helper in this same owner-run process.
-// It exits with a non-zero status if package/database state is incomplete.
+// Load the just-deployed verification helper. It finishes the upgrade and
+// runs the check in new processes, which run the new release's code, and
+// exits with a non-zero status if package/database state is incomplete.
 require $root . '/scripts/deployment-check.php';
 
 function bms_owner_upgrade_usage(int $status): never

@@ -171,7 +171,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml
+          extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
 
       - name: Prepare clean tracked source tree
@@ -215,6 +215,15 @@ jobs:
             strict="--strict"
           fi
           php scripts/release/ledger.php --check --fetch --base "$BMS_BASE" $strict
+
+      - name: Check the migrations of the newest delivered build
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Every migration of the newest build in BUILDS.json with a build
+          # commit is here with its delivered bytes: a delivered migration
+          # never changes, and a change goes in a new migration.
+          php scripts/release/delivered-migrations.php --fetch
 
       - name: Prepare the source before Work 59D for the migration 0036 upgrade test
         shell: bash
@@ -562,6 +571,21 @@ jobs:
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
           php scripts/upgrade-backup-retention-test.php
+
+      - name: Run after-upgrade HTTP regression test
+        if: always()
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$BMS_CLEAN_ROOT"
+          # Runs PHP's built-in server with the opcode cache.
+          php scripts/after-upgrade-runtime-test.php
 
       - name: Run installer setup key HTTP regression test
         if: always()
@@ -1550,6 +1574,26 @@ jobs:
           export BMS_ENTRY_POINTS_V087="$BMS_EDITOR_RECOVERY_BUILDS/v0.8.7"
           php scripts/entry-points-runtime-test.php
 
+      - name: Run upgrades from v0.8.3 and v0.8.7
+        if: ${{ always() && env.BMS_STRICT != '1' }}
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # In the repository checkout, which upgrade-from.php needs. v0.8.3,
+          # the latest public release, and v0.8.7, the last delivered build,
+          # each rebuilt from its build commit and checked against BUILDS.json,
+          # are installed in disposable sites and upgraded to a test package of
+          # this commit, each with its own owner-run helper and, in another
+          # site, its own Admin > Upgrade. The test package is bumped and built
+          # in a disposable clone, never pushed or delivered, and removed.
+          php scripts/release/upgrade-from.php --path=both 0.8.3 0.8.7
+
       - name: Run default settings test on a fresh install
         if: always()
         env:
@@ -1871,6 +1915,7 @@ jobs:
           php scripts/account-upgrade-test.php
           php scripts/upgrade-finish-runtime-test.php
           php scripts/upgrade-backup-retention-test.php
+          php scripts/after-upgrade-runtime-test.php
           php scripts/installer-setup-key-runtime-test.php
           php scripts/installer-existing-tables-runtime-test.php
           php scripts/activitypub-inbox-limits-test.php
@@ -1907,6 +1952,27 @@ jobs:
           php scripts/public-action-notices-runtime-test.php
           php scripts/like-cookie-runtime-test.php
           php scripts/public-sessions-runtime-test.php
+
+      - name: Run upgrades from every public release to the release package
+        if: ${{ always() && env.BMS_STRICT == '1' }}
+        env:
+          BMS_DB_HOST: 127.0.0.1
+          BMS_DB_NAME: bonumark_ci
+          BMS_DB_USER: bonumark
+          BMS_DB_PASS: bonumark_ci_password
+          BMS_DB_DANGER_RESET: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # In the repository checkout, which upgrade-from.php needs. Every
+          # public release in the supported upgrade range, and the newest
+          # build in BUILDS.json older than the package, each with the bytes
+          # BUILDS.json records, are installed in disposable sites and upgraded
+          # to the release package, each with its own owner-run helper where
+          # it has one and, in another site, its own Admin > Upgrade. A release
+          # that needs a newer PHP than this job's is skipped, and the output
+          # says so.
+          php scripts/release/upgrade-from.php --path=both --to "$BMS_PACKAGE_ZIP" --supported --last
 
       - name: Record release package checksum
         if: ${{ env.BMS_STRICT == '1' }}
