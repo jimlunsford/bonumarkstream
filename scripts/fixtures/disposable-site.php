@@ -295,6 +295,9 @@ function bts_cleanup(): void
     foreach (array_reverse($GLOBALS['bts_processes'], true) as $process) {
         bts_stop($process);
     }
+    foreach (array_keys($GLOBALS['bts_servers']) as $address) {
+        bts_end_processes(bts_server_processes((string)$address));
+    }
     $GLOBALS['bts_servers'] = [];
     $siteServers = array_map(static fn(array $site): string => (string)($site['pid'] ?? ''), $GLOBALS['bts_sites']);
     foreach ($GLOBALS['bts_tracked']['process'] as $pid => $match) {
@@ -474,35 +477,80 @@ function bts_process_alive(int $pid): bool
     return is_dir('/proc') ? is_dir('/proc/' . $pid) : true;
 }
 
+function bts_signal(int $pid, int $number): void
+{
+    if (function_exists('posix_kill')) {
+        @posix_kill($pid, $number);
+    } else {
+        @exec('kill -' . $number . ' ' . $pid . ' 2>/dev/null');
+    }
+}
+
+/**
+ * Stop processes that are not the test's own children: SIGTERM, then
+ * SIGKILL to any still running after five seconds.
+ */
+function bts_end_processes(array $pids): void
+{
+    $running = static fn(array $pids): array => array_values(array_filter($pids, static fn(int $pid): bool => $pid > 0 && bts_process_alive($pid)));
+    $pids = $running($pids);
+    foreach ($pids as $pid) {
+        bts_signal($pid, 15);
+    }
+    for ($attempt = 0; $attempt < 500 && ($pids = $running($pids)) !== []; $attempt++) {
+        usleep(10000);
+    }
+    foreach ($pids as $pid) {
+        bts_signal($pid, 9);
+    }
+}
+
+/**
+ * The processes of PHP's built-in server at $address (host:port): its first
+ * process and its workers. Depending on the PHP version and the system, the
+ * workers outlive the first process and go on serving, so a server stops
+ * only when all of them do.
+ */
+function bts_server_processes(string $address): array
+{
+    $found = [];
+    if (is_dir('/proc/self')) {
+        foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $file) {
+            $arguments = explode("\0", (string)@file_get_contents($file));
+            $at = array_search('-S', $arguments, true);
+            if ($at !== false && ($arguments[$at + 1] ?? '') === $address) {
+                $found[] = (int)basename(dirname($file));
+            }
+        }
+        return $found;
+    }
+    $lines = [];
+    @exec('ps -A -o pid= -o args= 2>/dev/null', $lines);
+    foreach ($lines as $line) {
+        if (preg_match('/^\s*(\d+)\s.*\s-S\s+' . preg_quote($address, '/') . '(?:\s|$)/', $line, $match) === 1) {
+            $found[] = (int)$match[1];
+        }
+    }
+    return $found;
+}
+
 /**
  * Stop a process the test started: SIGTERM, then SIGKILL after a moment.
  * $match, when given, must appear in its command line, so a process id that
- * was reused is left alone.
+ * was reused is left alone. When $match is the address of PHP's built-in
+ * server, as it is for the servers the harness starts, every process of
+ * that server stops too: its workers can outlive the first one.
  */
 function bts_stop_process(int $pid, string $match = ''): void
 {
-    if ($pid <= 0 || !bts_process_alive($pid)) {
-        return;
-    }
-    if ($match !== '' && is_file('/proc/' . $pid . '/cmdline')) {
-        $command = str_replace("\0", ' ', (string)@file_get_contents('/proc/' . $pid . '/cmdline'));
-        if (!str_contains($command, $match)) {
-            return;
+    if ($pid > 0 && bts_process_alive($pid)) {
+        $command = is_file('/proc/' . $pid . '/cmdline') ? str_replace("\0", ' ', (string)@file_get_contents('/proc/' . $pid . '/cmdline')) : null;
+        if ($match === '' || $command === null || str_contains($command, $match)) {
+            bts_end_processes([$pid]);
         }
     }
-    $signal = static function (int $pid, int $number): void {
-        if (function_exists('posix_kill')) {
-            @posix_kill($pid, $number);
-        } else {
-            @exec('kill -' . $number . ' ' . $pid . ' 2>/dev/null');
-        }
-    };
-    $signal($pid, 15);
-    for ($attempt = 0; $attempt < 50 && bts_process_alive($pid); $attempt++) {
-        usleep(100000);
-    }
-    if (bts_process_alive($pid)) {
-        $signal($pid, 9);
+    if ($match !== '') {
+        bts_end_processes(bts_server_processes($match));
     }
 }
 
@@ -695,12 +743,13 @@ function bts_serve(array $arguments, string $log, array $ini = [], ?string $dire
     return $address;
 }
 
-/** Stop a server bts_serve() started. */
+/** Stop a server bts_serve() started, with its workers if it has any. */
 function bts_serve_stop(string $address): void
 {
     $process = $GLOBALS['bts_servers'][$address] ?? null;
     unset($GLOBALS['bts_servers'][$address]);
     bts_stop($process);
+    bts_end_processes(bts_server_processes($address));
 }
 
 /** Whether Node.js can load $module, such as playwright-core (set NODE_PATH). */
@@ -907,7 +956,7 @@ function bts_site_answers(string $id): bool
     return true;
 }
 
-/** Stop the site's loopback server and wait until no worker answers. */
+/** Stop the site's loopback server, its workers too, and wait until nothing answers. */
 function bts_server_stop(string $id): void
 {
     $site = bts_site($id);
@@ -919,7 +968,9 @@ function bts_server_stop(string $id): void
     if (isset($site['pid'])) {
         bts_untrack('process', (string)$site['pid']);
     }
-    // The workers end with the first process; wait until none answers.
+    // On PHP 8.3 on Linux the workers end with the first process; on PHP 8.1
+    // they go on serving, also after a test stopped the first process.
+    bts_end_processes(bts_server_processes($site['address']));
     for ($attempt = 0; $attempt < 100; $attempt++) {
         $socket = @stream_socket_client('tcp://' . $site['address'], $error, $message, 0.1);
         if ($socket === false) {
@@ -932,9 +983,10 @@ function bts_server_stop(string $id): void
 
 /**
  * Stop the site's loopback server and start it again with all its workers,
- * as a host restarts PHP. PHP's built-in server also answers requests from
- * its first process, and its workers end with that process, so a test that
- * stops the process of a request restarts the server afterwards.
+ * as a host restarts PHP. A test that stops the process of a request
+ * restarts the server afterwards: PHP's built-in server also answers
+ * requests from its first process, and its workers either end with that
+ * process or go on without it, depending on the PHP version.
  */
 function bts_site_restart(string $id): void
 {
