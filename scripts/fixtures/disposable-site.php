@@ -28,7 +28,8 @@
  *   is stopped by a signal. A small cleanup process started with the first
  *   tracked resource does the same if the test process itself is killed.
  *   Temporary files go in one folder of the run: sys_get_temp_dir() names
- *   it in the test, and TMPDIR in every process the test starts.
+ *   it in the test, and TMPDIR in every process the test starts. A site at
+ *   a fixed place is the exception: see bts_site_start().
  *   bts_on_cleanup() adds a step of the test's own, which runs first.
  *
  * Nothing else is touched: no installed site, no system service.
@@ -775,6 +776,8 @@ function bts_free_address(): string
  * and php_ini auto_prepend_file for files such as admin/*.php. id (s and 8
  * hex digits) and address (127.0.0.1:port) fix the table prefix, folder and
  * port, so two trees can be served at the same address one after the other.
+ * With both, the folder is in the system's temporary folder, not the run's,
+ * so it is the same in every run.
  * serve (false) installs the site without starting its server.
  */
 function bts_site_start(array $options = []): string
@@ -790,7 +793,13 @@ function bts_site_start(array $options = []): string
     if ($path !== '' && preg_match('#^/[a-z0-9-]+$#D', $path) !== 1) {
         throw new InvalidArgumentException('A site folder is one name after a slash, such as /blog.');
     }
-    $docroot = sys_get_temp_dir() . '/bms-test-site-' . $id;
+    // A site at a fixed place, with the id and the address a tour gives it,
+    // gets a fixed folder too: in the system's temporary folder, not the
+    // run's, so the paths its screens show read the same in every run (a
+    // screenshot comparison can use a baseline tour from an earlier run). It
+    // is tracked and removed like any other.
+    $fixedPlace = isset($options['id'], $options['address']);
+    $docroot = ($fixedPlace ? $GLOBALS['bts_system_temp'] : sys_get_temp_dir()) . '/bms-test-site-' . $id;
     $root = $docroot . $path;
     $prefix = 'bms_t' . substr($id, 1) . '_';
     bts_track('path', $docroot);
