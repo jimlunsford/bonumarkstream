@@ -59,7 +59,7 @@ In an extracted release package, run `php scripts/smoke-test.php` from the packa
 
 A build is the release ZIP of one exact commit. This is the one checklist for making one. The scripts in `scripts/release/` do the mechanical steps; the steps marked **Manual** are the write-ups, the owner's approvals, and the delivery.
 
-`BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and where it went. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
+`BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and the GitHub releases that carry it. Where a build is installed is private and stays out of the repository. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
 
 Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, from `main`:
 
@@ -86,11 +86,10 @@ Build and check the ZIP, in a folder outside the repository. No ZIP is ever comm
 Deliver and record it:
 
 12. **Manual:** the report: what passed, what failed, and what was not verified, with the build commit, the ZIP's SHA-256, and its size.
-13. **Manual:** the owner's go to deliver, for each place.
-14. **Manual:** the delivery. The owner installs the ZIP on dev.bonumark.org through Admin → Upgrade. Before jimlunsford.net is upgraded, `jimlunsford/microblog-stream-theme` is checked against the build.
-15. `php scripts/release/ledger.php --add <build commit> --zip <delivered ZIP> --to <place>` checks that the commit rebuilds the delivered bytes and adds the entry. Commit `BUILDS.json` to the packaging branch. When the same ZIP goes somewhere else later, `php scripts/release/ledger.php --add-place <version> <place>` adds the place.
-16. **Manual:** the owner's go to merge the pull request, then a check that CI passes on `main`. Merge it before any other change to packaged files reaches `main`: the merge brings the new `VERSION` to `main`, so the strict steps run there, and the ledger check fails if `main` would package other files than the delivered build.
-17. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP, recorded with `--add-place`.
+13. **Manual:** the owner's go to deliver, and the delivery.
+14. `php scripts/release/ledger.php --add <build commit> --zip <delivered ZIP>` checks that the commit rebuilds the delivered bytes and adds the entry. Commit `BUILDS.json` to the packaging branch.
+15. **Manual:** the owner's go to merge the pull request, then a check that CI passes on `main`. Merge it before any other change to packaged files reaches `main`: the merge brings the new `VERSION` to `main`, so the strict steps run there, and the ledger check fails if `main` would package other files than the delivered build.
+16. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP: `php scripts/release/ledger.php --add-place <version> "GitHub release v<version>"` adds the release to the build's entry.
 
 The ledger check runs in every CI database job. It fails when an entry changes or disappears, when a new entry does not rebuild exactly from its build commit, when `VERSION` changes to a version the ledger holds or to one not greater than its last, and, when the strict steps run, when `VERSION` names a delivered build that the commit would package differently.
 
