@@ -3,9 +3,14 @@
  * Admin navigation HTTP contract regression test against a disposable install
  * (scripts/fixtures/disposable-site.php).
  *
+ * Chrome deletes the commenter's account in the account editor
+ * (scripts/admin-navigation-browser-test.cjs): the question comes first,
+ * declining it keeps the account, and accepting it deletes the account.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
+ * The browser part needs Chrome and the playwright-core module (NODE_PATH).
  */
 declare(strict_types=1);
 
@@ -217,7 +222,27 @@ foreach ([
     $links = array_filter(bts_links($response['body']), static fn(array $link): bool => strcasecmp($link['label'], $label) === 0 && $link['href'] === $href && ($link['target'] ?? '') === '_blank' && in_array('noopener', explode(' ', $link['rel'] ?? ''), true));
     bts_expect($response['status'] === 200 && $links !== [], $route . ' preserves its contextual ' . $label . ' link to the published object');
 }
-bts_expect(str_contains($pages['user-edit.php?id=2'], 'name="confirm_username"') && str_contains($pages['user-edit.php?id=2'], 'data-confirm="Delete this account?'), 'Commenter account deletion retains its explicit confirmation controls');
+
+// Deleting an account asks first. Chrome, under the Admin's real policy,
+// declines the question, then accepts it; the database says what happened.
+$commenterExists = static fn(): bool => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}users` WHERE id = 2 AND username = 'commenter'")->fetchColumn() === 1;
+bts_expect(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)');
+$browser = bts_temp_dir('navigation-browser');
+foreach (['decline', 'accept'] as $answer) {
+    $run = bts_command(['node', __DIR__ . '/admin-navigation-browser-test.cjs', $base, BTS_OWNER_PASSWORD, '2', 'commenter', $answer, $browser], $browser . '/browser-' . $answer . '.log', 120);
+    $result = json_decode((string)@file_get_contents($browser . '/results-' . $answer . '.json'), true) ?: [];
+    if (!bts_check($run['status'] === 0 && ($result['forms'] ?? 0) === 1, 'Chrome opens the commenter account editor and asks to delete the account (' . $answer . ($run['timed_out'] ? ', stopped after 120 seconds' : '') . ')')) {
+        fwrite(STDOUT, (string)@file_get_contents($browser . '/browser-' . $answer . '.log'));
+    }
+    $questions = (array)($result['questions'] ?? []);
+    bts_expect($questions === ['confirm: Delete this account? This removes the login and reassigns owned records.'], 'Deleting the commenter account asks for confirmation first, once (' . $answer . ': ' . ($questions === [] ? 'no question' : implode(' | ', $questions)) . ')');
+    if ($answer === 'decline') {
+        bts_expect($commenterExists() && str_ends_with((string)parse_url((string)($result['url'] ?? ''), PHP_URL_PATH), '/admin/user-edit.php'), 'Cancelling the confirmation keeps the commenter account and its editor open');
+    } else {
+        bts_expect(!$commenterExists() && str_ends_with((string)parse_url((string)($result['url'] ?? ''), PHP_URL_PATH), '/admin/users.php') && str_contains((string)($result['text'] ?? ''), 'Account deleted and owned records reassigned.'), 'Accepting the confirmation deletes the commenter account');
+    }
+    bts_check(($result['violations'] ?? []) === [], 'Chrome reports no Content Security Policy violation while deleting (' . $answer . ')');
+}
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Navigation and publishing requests introduce no migrations');
 
 $invalidLogout = bts_request($site, '/admin/logout.php', $sessions['owner'], ['csrf_token' => 'invalid']);

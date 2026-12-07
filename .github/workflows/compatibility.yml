@@ -776,7 +776,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run Admin navigation HTTP regression test
+      - name: Run Admin navigation HTTP and browser regression test
         if: always()
         env:
           BMS_DB_HOST: 127.0.0.1
@@ -784,10 +784,12 @@ jobs:
           BMS_DB_USER: bonumark
           BMS_DB_PASS: bonumark_ci_password
           BMS_DB_DANGER_RESET: '1'
+          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
         shell: bash
         run: |
           set -euo pipefail
           cd "$BMS_CLEAN_ROOT"
+          node --check scripts/admin-navigation-browser-test.cjs
           php scripts/admin-navigation-runtime-test.php
 
       - name: Run Content management HTTP regression test

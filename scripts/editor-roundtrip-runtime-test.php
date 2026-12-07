@@ -8,7 +8,13 @@
  *
  * A disposable install holds Stream Posts and a Page whose bodies contain a
  * nested list, an ordered list that starts at 3, link and image titles, and a
- * fenced code block with a language. Chrome then opens the real editors and:
+ * fenced code block with a language, and Markdown the Visual pane shows but
+ * writes back otherwise: underscore emphasis, star bullets, a list numbered
+ * with parentheses, a setext heading, a reference link, a backslash line
+ * break, a tilde fence, indented code, an autolink, and a table's alignment
+ * row. A write-back without an edit changes those, so the saves below can
+ * tell whether the editor wrote the pane back. Chrome then opens the real
+ * editors and:
  *
  * - saves a Stream Post from Visual mode without editing it,
  * - switches Markdown, Visual, Preview, Visual and saves without editing,
@@ -41,7 +47,18 @@ const ROUNDTRIP_BODY = "Intro with a [titled link](https://example.com/docs \"Do
     . "- Parent item\n  - Nested child\n  - Second nested child\n- Second parent\n\n"
     . "3. Third step\n4. Fourth step\n5. Fifth step\n\n"
     . "```php\n<?php echo 'fenced';\n```\n\n"
-    . "Closing paragraph.";
+    . "Closing paragraph.\n\n"
+    . "Emphasis with *stars* and __underscores__.\n\n"
+    . "* Star bullet\n* Second star bullet\n\n"
+    . "1) Paren step\n2) Second paren step\n\n"
+    . "Setext heading\n======\n\n"
+    . "A [reference link][ref] here.\n\n[ref]: https://example.com/ref \"Ref title\"\n\n"
+    . "Line with a hard break\\\nnext line.\n\n"
+    . "~~~js\ntilde fence\n~~~\n\n"
+    . "    indented code\n\n"
+    . "<https://example.com/auto>\n\n"
+    . "| Left | Right |\n|:-----|------:|\n| a    | b     |\n\n"
+    . "Last paragraph.";
 const ROUNDTRIP_SIMPLE_BODY = "First paragraph.\n\nSecond paragraph.";
 
 /** Every Bonumark write path stores a body as it parses it out of a document: with one newline before and after. */
