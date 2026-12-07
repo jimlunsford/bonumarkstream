@@ -15,6 +15,12 @@
  * precached, and none is in the worker's cache after a visitor's first
  * visit.
  *
+ * Clearing the caches (Work 62C): the owner turns the app metadata off, then
+ * follows Admin > Reading's link that clears the app's caches. In Chrome,
+ * the worker's cache no longer holds what it held, every other cache named
+ * as the worker names its caches is gone, and a cache that is not
+ * Bonumark's is kept.
+ *
  * BMS_SERVICE_WORKER_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit.
  * BMS_SERVICE_WORKER_REPORT optionally names a directory to keep the browser
@@ -42,11 +48,12 @@ if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-
     bts_finish('Service worker runtime test');
 }
 
-/** Run one phase in Chrome and return what it recorded. */
-function bsw_browser(string $phase, string $site, string $report, string $profile): array
+/** Run one phase in Chrome, with the session cookies in $cookies, and return what it recorded. */
+function bsw_browser(string $phase, string $site, string $report, string $profile, array $cookies = []): array
 {
     $log = $report . '/browser-' . $phase . '.log';
-    $status = bts_command(['node', __DIR__ . '/service-worker-browser.cjs', $phase, bts_site($site)['base'], $report, $profile], $log)['status'];
+    $environment = $cookies === [] ? null : array_merge(getenv(), ['BMS_SW_COOKIES' => (string)json_encode($cookies)]);
+    $status = bts_command(['node', __DIR__ . '/service-worker-browser.cjs', $phase, bts_site($site)['base'], $report, $profile], $log, 900, $environment)['status'];
     $results = json_decode((string)@file_get_contents($report . '/results-' . $phase . '.json'), true);
     if ($status !== 0 || !is_array($results) || ($results['errors'] ?? []) !== []) {
         fwrite(STDOUT, (string)@file_get_contents($log) . implode("\n", (array)($results['errors'] ?? [])) . "\n");
@@ -151,6 +158,24 @@ bts_section('Service worker', static function () use ($source, $report, $profile
     $icon = bsw_icon($edited, '192x192');
     bts_check(($icon['src'] ?? '') !== (bsw_icon($install, '192x192')['src'] ?? ''), 'The manifest names the changed 192x192 app icon at a new address (' . ($icon['src'] ?? 'not in the manifest') . ')');
     bts_check(($icon['status'] ?? 0) === 200 && ($icon['sha256'] ?? '') === hash_file('sha256', $root . '/assets/icons/bonumark-icon-192.png'), 'A visitor whose service worker holds the 192x192 app icon gets the changed one');
+
+    // Clearing the caches: the owner turns the app metadata off in Admin >
+    // Reading, then follows its link that clears the app's caches.
+    $reading = bts_request($site, '/admin/settings-reading.php', $owner);
+    $fields = bts_form_fields($reading['body'], 'name="pwa_enabled"');
+    unset($fields['pwa_enabled']);
+    bts_request($site, '/admin/settings-reading.php', $owner, $fields);
+    bts_check((string)bts_run($site, "bts_out((string)bms_setting('pwa_enabled'));") === '0', 'The owner turns the app metadata off');
+    $clear = (array)(bsw_browser('clear', $site, $report, $profile, $owner)['clear'] ?? []);
+    $before = (array)($clear['before'] ?? []);
+    $after = (array)($clear['after'] ?? []);
+    bts_check(($before['probe'] ?? false) === true && ($before['prefixed'] ?? false) === true && ($before['other'] ?? false) === true, 'The probes are in place before the caches are cleared');
+    bts_check(str_contains((string)($clear['link'] ?? ''), 'settings-reading.php?bms-pwa-clear=1') && ($clear['label'] ?? '') === 'Clear Bonumark Stream PWA caches',
+        'Admin > Reading links to clearing the caches (' . bts_show($clear['link'] ?? '') . ')');
+    bts_check(($clear['script'] ?? false) === true, 'With the app metadata off, the page the link opens still loads the script that clears the caches');
+    bts_check(($after['probe'] ?? true) === false, "The worker's cache no longer holds what it held" . (($after['probe'] ?? true) === false ? '' : ' (caches: ' . bts_show($after['caches'] ?? []) . ')'));
+    bts_check(($after['prefixed'] ?? true) === false, "Another cache named as the worker names its caches is gone");
+    bts_check(($after['other'] ?? false) === true, "A cache that is not Bonumark's is kept");
 });
 
 bts_remove_tree($profile);
