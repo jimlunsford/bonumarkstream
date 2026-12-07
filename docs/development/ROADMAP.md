@@ -1,0 +1,201 @@
+# Bonumark Stream Roadmap
+
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-07.
+
+## How To Use This File
+
+- **Read it first** when starting a Work item, after `CLAUDE.md`.
+- **Each Work's merge updates it:** the Current State and Backlog sections, in the same PR.
+- **A decision that spans more than one Work, or sets direction,** goes in the Decision Log with its date and reason. A decision that only affects one Work stays in that Work's PR description.
+- **This file is public.** It never says which build runs on which site, never names a server, and never describes a security finding. Security findings are tracked privately by the owner.
+
+Other records:
+
+| What | Where |
+|---|---|
+| Standing rules | [`CLAUDE.md`](../../CLAUDE.md) |
+| What each Work changed and why | Its pull request description |
+| Release notes | [`docs/releases/`](../releases/) |
+| Every delivered build, by version, commit and SHA-256 | [`BUILDS.json`](../../BUILDS.json) |
+| The build checklist | [`CONTRIBUTING.md`, Building a release](../../CONTRIBUTING.md#building-a-release) |
+| Supported platforms and browsers | [`docs/COMPATIBILITY.md`](../COMPATIBILITY.md) |
+
+## Current State
+
+As of 2026-12-07:
+
+- **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
+- **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–62A) is unreleased.
+- **Next build number:** 0.8.8.
+- **Active Work:** 62B, test harness and honest tests ([PR #95](https://github.com/jimlunsford/bonumarkstream/pull/95), draft).
+- **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
+
+## Next Release
+
+**Version:** 0.8.8. Whether it becomes a public release is the owner's decision after the closing audit.
+
+**Scope:** everything merged since v0.8.7, plus every remaining code-health audit item. The owner decided on 2026-12-06, and confirmed on 2026-12-07, that all of it lands before the build (see the Decision Log).
+
+### Done Since v0.8.7
+
+| Work | PR | What |
+|---|---|---|
+| 49 | [#72](https://github.com/jimlunsford/bonumarkstream/pull/72) | Import federation safety, scheduled-post federation, subfolder URLs, Apache media endpoint |
+| 50 | [#75](https://github.com/jimlunsford/bonumarkstream/pull/75) | Large export and import; posts published before ActivityPub |
+| 51 | [#76](https://github.com/jimlunsford/bonumarkstream/pull/76) | Pre-build fixes from the code-health audit |
+| 52 | [#77](https://github.com/jimlunsford/bonumarkstream/pull/77) | Large archives, public side: each page loads only what it shows |
+| 53 | [#78](https://github.com/jimlunsford/bonumarkstream/pull/78) | Large archives, import and export |
+| 54 | [#79](https://github.com/jimlunsford/bonumarkstream/pull/79) | Admin errors and times |
+| 55A–C | [#81](https://github.com/jimlunsford/bonumarkstream/pull/81), [#80](https://github.com/jimlunsford/bonumarkstream/pull/80), [#82](https://github.com/jimlunsford/bonumarkstream/pull/82) | Import fixes; accounts, throttles and smaller fixes; sessions and the forwarded HTTPS header |
+| 56 | [#83](https://github.com/jimlunsford/bonumarkstream/pull/83) | Palette consistency |
+| 57 | [#84](https://github.com/jimlunsford/bonumarkstream/pull/84) | Dead Admin CSS |
+| 58 | [#85](https://github.com/jimlunsford/bonumarkstream/pull/85) | One source for the bundled theme CSS |
+| 59A–F | [#86](https://github.com/jimlunsford/bonumarkstream/pull/86)–[#91](https://github.com/jimlunsford/bonumarkstream/pull/91) | The editor's Markdown round trip; JavaScript cleanup; nested lists; Link Recovery; Editor Recovery; import fidelity |
+| 60 | [#92](https://github.com/jimlunsford/bonumarkstream/pull/92) | Dead PHP and load order |
+| 61 | [#93](https://github.com/jimlunsford/bonumarkstream/pull/93) | Release tooling and the build ledger |
+| 62A | [#94](https://github.com/jimlunsford/bonumarkstream/pull/94) | Upgrades from every supported public release finish in one pass |
+
+### Left Before The Build
+
+In order. Details are in the Backlog.
+
+1. 62B, test harness and honest tests (in progress)
+2. 62C, test coverage
+3. 62D, CI and the release package
+4. 63, docs
+5. 64, security hardening and rate limits
+6. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
+7. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
+8. The closing audit
+
+### Gates
+
+- **The closing audit:** the audit is rerun on the final `main`, and every item is fixed or explicitly decided.
+- **The strict release path passes on the packaging branch.** That includes upgrades from every supported public release, run with each release's own upgrader.
+- **All six CI jobs pass.**
+- **The owner gives a separate go for each of these:** the build, each delivery, and any public release, tag or "Latest" marker.
+
+## Backlog
+
+In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
+
+1. **62B: test harness and honest tests.** Decided; in progress in [PR #95](https://github.com/jimlunsford/bonumarkstream/pull/95).
+   - one shared runtime harness, with cleanup on every exit;
+   - tests that check behaviour, not attributes;
+   - no silent skips;
+   - a screenshot comparison that doesn't depend on the date;
+   - bounded browser waits;
+   - the functions only tests used are removed.
+2. **62C: test coverage.** Decided.
+   - The remaining coverage gaps: revision restore, entry points never requested, scripts with no tests, imports from other platforms, installer edge cases. Re-check each against `main` first; Works 51–59 covered several.
+   - Then the smoke test's source-text checks give way to behaviour tests that cover the same ground.
+3. **62D: CI and the release package.** Decided.
+   - a shorter workflow;
+   - every suite runs against the extracted release package;
+   - full PHP 8.4 and 8.5 database jobs;
+   - the test suite leaves the release ZIP, once CI tests the extracted package from the repository.
+4. **63: docs.** Decided.
+   - Stale statements are fixed. History docs are archived, and the contracts that still apply move into the current docs.
+   - One write-up per build: the release notes. Changelogs get a few lines and a link.
+   - API docs: status capabilities, 405 responses and 500 responses, including the OpenAPI schema.
+   - A Markdown syntax reference, linked from Admin Help.
+   - The installer's tagline becomes "A self-hosted microblog CMS for publishing short-form posts on a site you control."
+   - An upgrade note: reload PHP after a manual or command-line upgrade on servers that don't check file times.
+   - No doc says which build runs on which site.
+5. **64: security hardening and rate limits.** Decided. Details are tracked privately.
+   - one rate-limiting approach in place of several;
+   - throttle and limit state in the database;
+   - one copy of each security-sensitive helper;
+   - search performance on large archives;
+   - like storage that no longer creates tables while serving requests.
+6. **65+: display fixes.** Decided.
+   - hard line breaks;
+   - image alt text and titles escaped twice;
+   - images inside links;
+   - heading ids;
+   - Midnight Ledger's code blocks in Stream Posts;
+   - restoring an old revision bringing back old generated titles;
+   - Admin save deleting a Markdown Folders file that is waiting to be imported.
+7. **65+: revisions.** Decided.
+   - Pages keep revisions.
+   - The Full export carries the revision files older versions left behind.
+8. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
+9. **65+: duplicated logic.** Decided.
+   - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
+   - the editor and Stream scripts split, so visitors don't download editor code.
+10. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
+11. **Theme compatibility pass.** Decided. Its own repository and PR.
+    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
+    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
+    - nested-list styling.
+12. **The closing audit.** Decided.
+
+The order of the 65+ block was decided on 2026-12-07.
+
+## Decision Log
+
+Each entry spans more than one Work or sets direction. A superseded entry stays, marked as superseded.
+
+### 2026-11-25: The Admin Is Black And White
+- **Decision:** pure black background, white text, neutral grays, white primary buttons. Hue only for status. Recorded in `CLAUDE.md`.
+- **Reason:** the v0.8.4 Admin redesign's tinted dark palette read as greenish.
+- **Rejected:** keeping or retuning the tinted palette.
+
+### 2026-11-26: Audit Before Any Public Release
+- **Decision:** a security audit and a code-health audit of all earlier work, before any public release.
+- **Reason:** review everything built so far before shipping more.
+
+### 2026-11-26: Security Audit Calls
+- **Decision:** themes may not ship SVG files; Export is labeled content-only, not a backup, and its round-trip losses are fixed; no release signing for now; the Sendmail path moves to `config.php`; sign-in throttling is per IP address plus username, with delays.
+- **Reason:** not recoverable.
+- **Rejected:** a hard lock on the username alone (reason not recoverable).
+
+### 2026-11-30: v0.8.7 Stays A Development Build
+- **Decision:** no public release of v0.8.7. On 2026-12-06 the draft PR that would have recorded it as public ([#71](https://github.com/jimlunsford/bonumarkstream/pull/71)) was closed. The next public release follows the code-health audit.
+
+### 2026-12-01: Every Audit Item Before The Build
+- **Decision:** every code-health audit item, and every finding added while working them, is worked before a new build, any site upgrade or any release.
+- **Reason:** one clean release.
+- **Reconfirmed:** 2026-12-06, when the whole later block (now 65+) stayed before the build; and 2026-12-07.
+- **Rejected:**
+  - 2026-12-06: moving the refactors after the release while keeping the display fixes before it.
+  - 2026-12-07: a shorter path that would move the test, CI and refactor work after the release. That path was about two days faster; the owner chose one clean release instead.
+
+### 2026-12-06: Works 64 And 65 Combined
+- **Decision:** security hardening, rate limiting and the related invariants are one Work.
+- **Reason:** they change the same code.
+- **Supersedes:** separate Works 64 and 65 in the original audit plan.
+
+### 2026-12-06: Conditional Merge In Work Prompts
+- **Decision:** each Work prompt carries the owner's merge go on one condition. Merge when every check passes, all six CI jobs pass, and nothing in the report needs the owner's decision. Otherwise, stop at the draft PR.
+- **Reason:** saves a full round trip on Works with nothing to decide.
+- **Rejected:** the owner reads every report before any merge (slower).
+
+### 2026-12-06: Every Public Install Is In Scope
+- **Decision:** design, testing and upgrade support cover anyone who installs a public release.
+- **Supersedes:** an earlier working assumption that the owner's own sites were the only installs (date not recoverable).
+
+### 2026-12-06: Install Places Are Private
+- **Decision:** where a build is installed stays out of the repository. `BUILDS.json` holds only public facts, and the ledger tool refuses anything else. Recorded in `CLAUDE.md`.
+- **Rejected:** recording install places in the ledger. Briefly done in Work 61, removed before its merge.
+
+### 2026-12-06: The Next Build Is 0.8.8
+- **Decision:** the next build is 0.8.8. Test packages built in disposable local sites, never pushed or delivered, don't use up a number. Recorded in `CLAUDE.md`.
+- **Reconsidered 2026-12-07:** the owner weighed making the next build 1.0.0-rc1 and kept 0.8.8.
+  - Every supported release's upgrader would have accepted 1.0.0-rc1.
+  - It would have meant release-tool changes, and a stability promise for the Remote Posting API, the theme contract, the export format and the upgrade path.
+  - 1.0.0 stays open for a later build.
+
+### Earlier Audit Approvals (Exact Dates Not Recoverable)
+- The test suite leaves the release ZIP once CI tests the extracted package from the repository.
+- The release notes are the single write-up of a build; changelogs get a few lines and a link.
+- CI gets full PHP 8.4 and 8.5 database jobs.
+
+## Gaps
+
+What this file can't state with certainty, because the record of the early project discussion is incomplete:
+
+- **Reasons not recoverable** for the 2026-11-26 security audit calls, and for the earlier audit approvals listed above.
+- **Exact dates not recoverable** for the earlier audit approvals, and for the "owner's sites only" assumption the 2026-12-06 entry supersedes.
+- **The [v0.8.6 milestone](https://github.com/jimlunsford/bonumarkstream/milestone/1)** holds 10 closed issues from 2026-11-26. Whether GitHub Issues still track work alongside the owner's private tracker is unconfirmed.
