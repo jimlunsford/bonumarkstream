@@ -7,6 +7,7 @@ Bonumark Stream is a self-hosted, single-owner PHP/MySQL microblog CMS. Owner: J
 - The current source in this repository is authoritative. Chat history, old ZIPs, mockups, and stale docs never override it.
 - When docs and source disagree, verify actual behavior before changing either.
 - Read the closest existing docs before changing an area: `docs/ARCHITECTURE.md`, `docs/THEMING.md`, `docs/ADMIN-UI-GUIDELINES.md`, `docs/UPGRADING.md`, `docs/ACTIVITYPUB.md`, `CONTRIBUTING.md`.
+  - `docs/development/ROADMAP.md`: the plan. Each Work's merge updates its Current State and Backlog.
 
 ## Product invariants — do not change without Jim's explicit approval
 

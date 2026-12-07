@@ -1,6 +1,8 @@
 # Next-release core development
 
-**Historical development record for public v0.8.2, released September 26, 2026.** Branch names, permissions, pending gates, and public-release references below describe their dated development checkpoints. They are not the current release state. The former develop branch has been retired; current candidate preparation targets main. See the [v0.8.2 release notes](../releases/v0.8.2.md) and [v0.8.3 candidate notes](../releases/v0.8.3.md).
+Historical record. For the current plan, see [ROADMAP.md](../ROADMAP.md).
+
+**Historical development record for public v0.8.2, released September 26, 2026.** Branch names, permissions, pending gates, and public-release references below describe their dated development checkpoints. They are not the current release state. The former develop branch has been retired; current candidate preparation targets main. See the [v0.8.2 release notes](../../releases/v0.8.2.md) and [v0.8.3 candidate notes](../../releases/v0.8.3.md).
 
 Development branch: `feature/next-release-core`
 Integration target: `develop`
@@ -8,22 +10,18 @@ Starting commit: `2d31fcf0f72c297f7bf501e26a4deac96f6c2980`
 Starting public release: v0.8.1
 Version selection: deferred until implemented scope is known.
 
-This is development evidence, not release preparation. The September 26 follow-up authorizes recording manual acceptance, merging PR #4 into develop, and verifying that exact merged baseline on dev. No release branch, version-marker change, release manifest regeneration, release package, tag, release publication, main merge, RC deployment or production deployment is authorized.
-
 ## Accepted batches
 
 | Batch | Items | Acceptance |
 | --- | --- | --- |
-| A | 1. Conversation replies excluded from ordinary Stream publications; 2. Unified eligible public comment and Like counts with live synchronization; 5. Reusable local/remote comment metadata | Business-contract regressions and exact-commit dev acceptance before Batch B |
-| B | 10. Unicode-safe generated metadata; 11. Composer failure recovery; 12. Explicit alt validation and retained failed input; 13. Accurate gallery usage reporting and deletion safeguards | Boundary/failure tests and existing dev media fixtures |
+| A | 1. Conversation replies excluded from ordinary Stream publications; 2. Unified eligible public comment and Like counts with live synchronization; 5. Reusable local/remote comment metadata | Business-contract regressions before Batch B |
+| B | 10. Unicode-safe generated metadata; 11. Composer failure recovery; 12. Explicit alt validation and retained failed input; 13. Accurate gallery usage reporting and deletion safeguards | Boundary/failure tests and existing media fixtures |
 | C | 4. Selection-safe card activation; 6. Untitled-post/archive orientation; 7. Alt fallback/guidance; 8. Investigate async comment announcements; 9. Evaluate visible Like wording | Accessibility/interaction coverage; investigation-only items change only on evidence |
 | D | 3. ActivityPub Admin organized around owner workflows | Responsive owner workflows, retained diagnostics, isolated destructive controls |
 
 ## Contract and environment boundaries
 
 Core owns application state, interaction eligibility, federation semantics, public markup, accessibility, and Admin behavior. Themes remain presentation-only. The database remains the runtime source of truth; owner data and the supported upgrade history must survive.
-
-Use a separate development checkout. Keep dev.bonumark.org a deployed application and preserve its populated dataset, federated identity, signing key, and controlled relationships. Deploy tested exact commits after appropriate rollback checks. Do not wipe or reseed dev. Use the existing server backups for meaningful rollback needs.
 
 Public comments must count approved publicly visible local comments and eligible active remote replies for the current publication generation. Pending, private, deleted, blocked/ineligible, and stale-generation remote replies must not count. Inspect current local comment lifetime semantics before changing them.
 
@@ -35,18 +33,12 @@ Required acceptance includes initial render, asynchronous interaction changes, a
 
 - GitHub main, develop, and v0.8.1 resolve to the starting commit.
 - No open pull requests or conflicting next-release feature branch existed.
-- The baseline checkout was clean. Every tracked file deployed on dev matched the baseline.
 - Existing federation fixture still reproduces 0 Comments in the action link versus 1 Comment in Conversation, with a raw storage timestamp.
 - Current GitHub public release is v0.8.1. README still describes v0.8.1 as unreleased and v0.7.2 as public. Record this documentation defect for later review; it does not change repository authority.
-
-## Development acceptance log
-
-All 13 items are implemented and covered by automated tests. The September 26 reconciliation below records completed dev acceptance. The subsequent user-confirmed manual acceptance closes the exact-mobile and touch gaps; actual screen-reader listening remains NOT VERIFIED. Historical batch notes describe the evidence available at the time and are superseded only for responsive/touch status by the final manual record below. No additional product correction is currently identified. This is development evidence, not a release-readiness claim.
 
 ## Batch A acceptance, September 25
 - Implemented in 884bae2; live-discovered PWA caching blocker corrected in 7d51b51.
 - Both exact commits passed all four PHP/MySQL/MariaDB compatibility jobs.
-- Dev deployed to 7d51b513ba5e8579b6947b7a3285f96c7881653c; all 315 deployed tracked application files compared byte-for-byte.
 - Existing fixture now aggregates one remote and one local Like. Two deliberate local acceptance comments were added to post 49.
 - Async submission immediately synchronized the permalink pill and heading to 3 comments. Remote moderation pending/approved changed 3 -> 2 -> 3 without reloading and preserved an unsent draft. Stream agreed.
 - Full remote handle, site-local display date and ISO datetime verified in the rendered DOM.
@@ -65,10 +57,6 @@ All 13 items are implemented and covered by automated tests. The September 26 re
 - No schema migration is required.
 
 
-## Batch B dev acceptance, September 25
-
-Exact deployed commit: be75115a6fae147843f335bccbf1e75e99bb5a3b. All four CI configurations passed. The normal Media Edit workflow retained 270 characters and explained the 255-character limit; the original description was then restored and saved. Media 15 in the four-photo gallery now reports one content reference. A composer submission with an existing slug failed with a useful message and retained its emoji-rich body and advanced slug. Correcting that slug saved exactly one new draft, `batch-b-recovery-september-25`, with the sunrise emoji intact in its generated title. No outbound federation event was needed. Isolated HTTP tests additionally cover schedule/title rejection, corrected save, receipt replay, uncertainty, metadata publication and media validation. Existing populated fixtures remain intact.
-
 ## Batch C decisions and regression coverage
 
 - Card convenience navigation now ignores noncollapsed selections, pointer drags/cancellation, modified clicks, interactive/media descendants and an already-open destination. Real permalink anchors remain the keyboard route.
@@ -80,10 +68,6 @@ Exact deployed commit: be75115a6fae147843f335bccbf1e75e99bb5a3b. All four CI con
 New rendered-DOM PHP coverage checks landmarks, skip focus, galleries of two/three/four, authored/empty alt and visible Like semantics. Shipped-JavaScript handler tests cover selections, drag, child controls, modified clicks, blank space, self-navigation, comment busy/status/error/focus and existing asynchronous count races. Exact 390x844 and 360x800 acceptance remains unavailable in the current browser capability set; desktop checks are not mobile acceptance.
 
 
-## Batch C dev acceptance
-
-Commit e22c82100497dbd7861b6a8dcb32b9ee70f7042d passed all four CI configurations and was deployed exactly. At the real desktop viewport (1363x926 screenshot; DOM width 1363), mouse dragging selected the pinned post text without leaving Home. A subsequent blank-space click opened its permalink. Clicking the permalink body left an unsent comment draft intact, proving no self-reload. Enter activated a normal navigation link and the fourth gallery image; Escape closed the viewer and restored focus to that image link. Authored alt remained intact. The comment mount was observed busy with Loading comments, then not busy with 3 Comments loaded in a stable status element. Home and permalink main landmarks were named, Profile retained its visible H1 with named main, and Like/Liked wording was visibly readable. No new comment was submitted for this batch. Touch and exact mobile viewport acceptance remain unverified because the supplied browser does not expose those controls.
-
 ## Batch D implementation
 
 ActivityPub Admin now prioritizes federated profile/status and shareable handle, Following with direct feed access, Followers, reply moderation, settings, compact diagnostics, then a collapsed Danger Zone. Core view markup is separated from the authenticated controller for rendered-DOM regression testing. Existing POST action handling, capabilities, CSRF, retirement confirmation, signing, delivery payloads and identity lifecycle are unchanged.
@@ -93,19 +77,11 @@ Five lists use bounded ten-record server-side pagination with stable ID tie-brea
 Rendered-DOM tests cover healthy, failed and retired states; workflow order; ten-row bounds; escaped remote content; CSRF on every form; failure disclosures; pagination state and timestamps. Real isolated HTTP tests render the authenticated controller and reject direct view access. Database API scenarios compare paginated record identities and order across all five list queries. Federation suites continue to validate the existing mutations independently.
 
 
-### Batch D browser acceptance correction
-
-The first Batch D deployment (e9b9ecd0b2631dfb89c7ccf1ee0280715725719b) stopped rendering at the new Following feed link. It called a frontend-only helper not loaded by the Admin controller. The isolated HTTP assertion only required content from the beginning of the page and therefore missed the partial response. Browser acceptance caught this immediately. All twelve deployed files were restored to the prior Batch C bytes before correction. The link now uses the existing shared site URL helper, and the actual authenticated HTTP test requires both the final Danger Zone section and the Admin footer, with no fatal-error output. This is a fixed batch regression, not a remaining product issue.
-
 ## Final correction and acceptance reconciliation, September 26, 2026
 
 ### Repository and exact deployment evidence
 
-- Resumed from local, remote and dev application commit `07cdd676e244fc076f8d55bef80ebf78b6b5fc4d`, with a clean feature worktree and all four Compatibility jobs green.
-- Code correction and accepted dev application SHA: `bb3961ecbe6ec51988e11cbb26237901b8b51787`.
-- Correction Compatibility run [36231935715](https://github.com/jimlunsford/bonumarkstream/actions/runs/36231935715) passed all four configurations: PHP 8.1/MySQL 8.0, PHP 8.1/MariaDB 10.6, PHP 8.3/MySQL 8.4 and PHP 8.3/MariaDB 11.4. Deployment followed the green result.
 - This reconciliation is a separate documentation-only commit on `feature/next-release-core`. Its full SHA is the containing commit, obtainable with `git log -1 --format=%H -- docs/development/next-release-core.md`. This avoids presenting the pre-documentation code SHA as final feature HEAD. Final local/remote HEAD, CI and application-byte comparison are recorded in the execution report and deployment checkpoint after this commit.
-- Dev is a deployment without Git. Excluding repository-only `.github/` and `docs/`, all 322 tracked application files matched the correction commit. The documentation-only successor has identical application bytes.
 - PR #4 remains open, draft and unmerged, targeting develop. Main and develop remain `2d31fcf0f72c297f7bf501e26a4deac96f6c2980`. Public release and application version remain v0.8.1.
 
 ### Narrow correction
@@ -120,23 +96,9 @@ Live Admin rendered through its footer in this order: federated profile, Followi
 
 ### Acceptance matrix
 
-ACCEPTED ON DEV means the item's functional acceptance is complete using current and retained September 25 evidence. Cross-surface exact responsive checks and touch text selection subsequently passed user-confirmed manual acceptance, as recorded below. Actual screen-reader listening remains NOT VERIFIED.
-
 | Item | Classification | Evidence or exact remaining acceptance |
 | --- | --- | --- |
-| 1. Owner federated-reply exclusion | ACCEPTED ON DEV | One published owner reply delivered, appeared under its remote parent, remained available by permalink and was absent from the ordinary main Stream. Automated main/pinned/archive exclusions pass. |
-| 2. Unified public comments and Likes | ACCEPTED ON DEV | Retained async comment/moderation evidence plus real remote Like Undo and restoration, public totals and database state agree. |
-| 3. ActivityPub Admin workflows | ACCEPTED ON DEV | Complete desktop render, hierarchy, ten-row pagination, disclosures and corrected failure regressions pass. User-confirmed manual acceptance at 390 x 844 and 360 x 800 passed. |
-| 4. Selection-safe cards | ACCEPTED ON DEV | Prior actual desktop selection, blank-space activation, keyboard/media and self-navigation checks retained. User-confirmed genuine phone/touch text selection and copying passed without convenience navigation; normal card and child-control behavior remained usable. |
-| 5. Comment metadata | ACCEPTED ON DEV | Full identity, readable local/remote dates and ISO datetime observed; reusable rendering tests pass. User-confirmed manual responsive acceptance passed at both exact sizes. |
-| 6. Untitled document orientation | ACCEPTED ON DEV | Named main landmarks, skip destinations and existing visible headings verified in rendered markup and browser accessibility snapshots. |
-| 7. Alt fallback and guidance | ACCEPTED ON DEV | Authored/empty alt and two/three/four-image regressions pass; prior keyboard viewer and return-focus acceptance retained. |
 | 8. Async comment accessibility | IMPLEMENTED AND TESTED, REMAINING ACCEPTANCE | Stable status, busy/error and conditional focus handlers tested; live loading/completion and accessibility snapshots verified. Actual screen-reader listening remains. |
-| 9. Visible Like wording | ACCEPTED ON DEV | Like/Liked action wording and aggregate accessible labels observed, including real count changes. User-confirmed manual responsive acceptance passed at both exact sizes. |
-| 10. Unicode-safe generated metadata | ACCEPTED ON DEV | Boundary/DB coverage and prior live emoji-rich recovery draft retained. |
-| 11. Composer failure recovery | ACCEPTED ON DEV | Existing failure/replay tests and live rejection, retained input and one corrected draft accepted. User-confirmed manual responsive acceptance passed at both exact sizes. |
-| 12. Alt validation and retained input | ACCEPTED ON DEV | Unicode limit tests and prior live 270-character rejection/input retention accepted; original description restored. |
-| 13. Gallery usage reporting | ACCEPTED ON DEV | Current-content/gallery query coverage and fourth-image live evidence retained; scope and deletion policy reviewed below. |
 
 ### Final manual responsive and touch acceptance, September 26, 2026
 
@@ -156,16 +118,9 @@ DOM/automated evidence includes named landmarks, authored/empty alt, stable poli
 
 ### Live federation evidence
 
-One controlled reply was published through Following's Reply workflow to the existing Mastodon parent:
-https://mastodon.social/@disciplinedoperator/117258951567705354
-
-Reply text: "Controlled Bonumark dev acceptance, September 26: verifying that a published federated reply stays in its conversation and out of the main Stream."
+One controlled reply was published through Following's Reply workflow to the existing Mastodon parent.
 
 Bonumark post 51 is published, targets remote object 13/actor 1 and the original Mastodon status as in-reply-to. Event 28 produced deliveries 70, 71 and 72 to the three existing follower endpoints. The supported Run Tasks Now action delivered all three with HTTP 202, one attempt each and no error. The remote parent thread visibly contains the reply:
-https://mastodon.social/@jimlunsford@dev.bonumark.org/117336576315481059
-
-The local permalink renders its body:
-https://dev.bonumark.org/stream/controlled-bonumark-dev-acceptance-september-26-verifying-that-a/
 
 The main Stream retained its prior ordinary publication and did not include this reply. The local Following conversation renders the remote thread and composer; remote threaded receipt and the local permalink are the observed context/accessibility evidence.
 
@@ -181,8 +136,4 @@ Profile/avatar/cover fields and revision-only history are outside this contract.
 
 All 50 pre-pass posts, six comments, 15 media records, 28 migrations, three followers and one following record retained their original row hashes. The sole added publication is the controlled reply, bringing posts to 51 and owner reply targets to two. Remote reply and interaction counts remain one each; the tested remote interaction is active again. No migrations were added or run.
 
-The correction deployment preserved configuration, installed lock, frozen manifest and both version files, with scoped rollback copies under the existing test runtime. Server backups were not independently reverified in this pass. No second backup system was introduced.
-
 The frozen v0.8.1 manifest remains unchanged and is expected to report development source drift. Git-byte comparison supplies development deployment integrity. The pre-existing README public-release status inconsistency remains separately recorded and outside this pass.
-
-At the correction checkpoint, no merge, version selection/change, release branch, tag, GitHub release, RC work or production deployment had occurred. All accepted implementation work is complete. Manual responsive/touch acceptance is now recorded above; actual screen-reader listening remains NOT VERIFIED. This evidence-only follow-up does not change application source, tests, versions or release identity. Merge and exact merged-dev verification are subsequent gates, not outcomes claimed by this commit. No additional product correction is currently identified.
