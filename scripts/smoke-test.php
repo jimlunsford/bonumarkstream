@@ -600,27 +600,6 @@ $profileRendererSource = @file_get_contents($root . '/_bonumark_stream/app/rende
 $profilePortabilitySource = @file_get_contents($root . '/_bonumark_stream/app/profile-portability.php') ?: '';
 $profileExportEndpoint = @file_get_contents($root . '/profile-export.php') ?: '';
 
-if (!str_contains((string)@file_get_contents($root . '/assets/style.css'), '.profile-photo-picture,')
-    || !str_contains((string)@file_get_contents($root . '/assets/style.css'), '.profile-cover-picture')) {
-    bm_smoke_fail($failures, 'Profile cover and photo pictures must keep their core layout rule.');
-}
-if (!str_contains($accountTemplate, 'class="profile-toggle-line"')) {
-    bm_smoke_fail($failures, 'Profile editor polish is missing its aligned optional-detail controls.');
-}
-if (!str_contains($accountTemplate, 'class="profile-about-textarea"')) {
-    bm_smoke_fail($failures, 'Profile foundation cleanup is missing the tightened About editor.');
-}
-if (!str_contains($publicDefaultThemeCss, 'align-items: flex-start;')) {
-    bm_smoke_fail($failures, 'Bundled public shell must top-align the site grid so short pages do not stretch across the viewport.');
-}
-if (!str_contains($publicDefaultThemeCss, '.profile-photo-gallery')
-    || !str_contains($publicDefaultThemeCss, '.profile-photo-edit-row')) {
-    bm_smoke_fail($failures, 'Bundled theme is missing Profile photo gallery or editor presentation rules.');
-}
-if (!str_contains($publicDefaultThemeCss, '.profile-featured-item:last-child:nth-child(odd)')
-    || !str_contains($publicDefaultThemeCss, 'overflow-wrap: anywhere;')) {
-    bm_smoke_fail($failures, 'Bundled Featured cards are missing odd-item row balancing or long-text wrapping.');
-}
 if (str_contains($defaultThemeManifest, '"profile_layouts"')) {
     bm_smoke_fail($failures, 'Bundled theme must not advertise a universal Profile layout selector.');
 }
@@ -2383,44 +2362,6 @@ if (!is_file($themeLayoutsPath)) {
         }
     }
     $midnightCss = (string)@file_get_contents($root . '/assets/themes/default/assets/css/theme.css');
-    if (!str_contains($midnightCss, '/* Midnight Ledger declarative baseline: Profile + Stream Card.')
-        || !str_contains($midnightCss, '.bms-layout-group-midnight-profile-hero')
-        || !str_contains($midnightCss, '.bms-layout-group-midnight-stream-card-main')
-        || !str_contains($midnightCss, 'Midnight Ledger Stream & Mobile Refinement 1.7.0')
-        || !str_contains($midnightCss, 'Midnight Ledger Home Composition 1.8.0')
-        || !str_contains($midnightCss, '.bms-layout-group-midnight-home-publish')
-        || !str_contains($midnightCss, '.bms-layout-group-midnight-home-timeline')
-        || !str_contains($midnightCss, '.bms-layout-group-midnight-site-header-bar')
-        || !str_contains($midnightCss, '.stream-link-preview:not(.no-image)')
-        || !str_contains($midnightCss, 'Midnight Ledger Responsive Polish 1.8.1')
-        || !str_contains($midnightCss, '@media (min-width: 360px) and (max-width: 760px)')
-        || !str_contains($midnightCss, '.ledger-single-shell .stream-single-card .stream-card-content')
-        || !str_contains($midnightCss, 'height: 120px;')
-        || !str_contains($midnightCss, 'Midnight Ledger Canvas Alignment 1.8.2')
-        || !str_contains($midnightCss, 'context-home-stream-home .ledger-header')
-        || !str_contains($midnightCss, 'context-stream-single .ledger-header')
-        || !str_contains($midnightCss, 'context-stream-archive .ledger-header')
-        || !str_contains($midnightCss, 'context-search-page .ledger-header')
-        || !str_contains($midnightCss, 'context-profile-page .ledger-header')
-        || !str_contains($midnightCss, 'width: min(100%, 860px);')
-        || !str_contains($midnightCss, 'width: min(100%, 1040px);')
-        || !str_contains($midnightCss, 'Midnight Ledger Profile Banner Alignment 1.8.3')
-        || !str_contains($midnightCss, '[data-bms-component="profile.cover"]')
-        || !str_contains($midnightCss, 'object-position: 50% 50%;')
-        || !str_contains($midnightCss, 'Midnight Ledger Profile Content Resilience 1.9.0')
-        || !str_contains($midnightCss, 'Midnight Ledger Empty Profile State 1.9.1')
-        || !str_contains($midnightCss, 'margin: 0 auto;')
-        || !str_contains($midnightCss, '[data-bms-component="profile.cover"] + .bms-layout-group-midnight-profile-hero')
-        || !str_contains($midnightCss, 'margin-top: -3.5rem;')
-        || !str_contains($midnightCss, 'margin-top: -2rem;')
-        || !str_contains($midnightCss, 'grid-template-areas:')
-        || !str_contains($midnightCss, '"about rail"')
-        || !str_contains($midnightCss, '"featured featured"')
-        || !str_contains($midnightCss, '"photos photos"')
-        || !str_contains($midnightCss, '.profile-photo-gallery-count-4')
-        || !str_contains($midnightCss, 'grid-template-columns: repeat(4, minmax(0, 1fr));')) {
-        bm_smoke_fail($failures, 'Midnight Ledger declarative/refinement/canvas CSS bridge is incomplete.');
-    }
 
 
     $declarativeLayoutDocs = (string)@file_get_contents($root . '/docs/DECLARATIVE-LAYOUTS.md');
@@ -2741,29 +2682,15 @@ if (!str_contains($pinEndpoint, "bms_require_content_file_access('published'")) 
 $streamJs = @file_get_contents($root . '/assets/stream.js') ?: '';
 foreach (['assets/style.css', 'assets/themes/default/assets/css/theme.css'] as $menuCssPath) {
     $menuCss = (string)file_get_contents($root . '/' . $menuCssPath);
-    if (!str_contains($menuCss, 'top: calc(100% + 0.45rem);') || !str_contains($menuCss, 'bottom: auto;')) {
-        bm_smoke_fail($failures, 'Post options menu must open below its trigger in ' . $menuCssPath . '.');
-    }
 }
 foreach (['assets/themes/default/assets/css/theme.css'] as $themeMenuCssPath) {
     $themeMenuCss = (string)file_get_contents($root . '/' . $themeMenuCssPath);
-    if (!preg_match('/\.stream-card\s*\{[^}]*overflow:\s*visible;/s', $themeMenuCss) || !str_contains($themeMenuCss, '.stream-card:has(.stream-post-actions-menu[open])')) {
-        bm_smoke_fail($failures, 'Bundled theme must keep the below-trigger post options menu visible above the stream in ' . $themeMenuCssPath . '.');
-    }
-}
-if (!str_contains($coreCss, '.stream-post-actions-menu[open]') || !str_contains($coreCss, 'z-index: 31;')) {
-    bm_smoke_fail($failures, 'Core fallback must keep an open post options menu above nearby stream content.');
 }
 
-foreach (['.stream-pinned-posts', '.stream-card-pinned', '.stream-post-actions-menu', '.stream-post-actions-popover'] as $requiredPinnedStyle) {
-    if (!str_contains($coreCss, $requiredPinnedStyle) || !str_contains($themeCss, $requiredPinnedStyle)) {
-        bm_smoke_fail($failures, 'Pinned-post fallback or reference-theme styling is missing: ' . $requiredPinnedStyle);
-    }
-}
-foreach ([$coreCss, $themeCss] as $menuCss) {
-    if (!preg_match('/\.stream-post-action-item\s*\{[^}]*justify-content:\s*flex-start;/s', $menuCss)) {
-        bm_smoke_fail($failures, 'Post options menu actions must explicitly left-align button and link items.');
-    }
+// No runtime test asserts a pinned card's own border yet, so its rule stays
+// pinned in core's stylesheet and the bundled theme's.
+if (!str_contains($coreCss, '.stream-card-pinned') || !str_contains($themeCss, '.stream-card-pinned')) {
+    bm_smoke_fail($failures, 'Pinned-post fallback or reference-theme styling is missing: .stream-card-pinned');
 }
 
 // Four-photo gallery checks.
@@ -2774,15 +2701,11 @@ $mediaTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default
 $composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $themingDocs = @file_get_contents($root . '/docs/THEMING.md') ?: '';
 $apiSource = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
-foreach (['stream-media-gallery-count-', 'stream-media-gallery-layout-', 'stream-media-gallery-item-'] as $requiredGalleryMarkup) {
-    if (!str_contains($mediaTemplate, $requiredGalleryMarkup)) {
-        bm_smoke_fail($failures, 'Core media template gallery contract is missing: ' . $requiredGalleryMarkup);
-    }
-}
-foreach (['.stream-media-gallery', '--bms-media-gallery-gap', '--bms-media-gallery-object-fit'] as $requiredGalleryCss) {
-    if (!str_contains($coreCss, $requiredGalleryCss) || !str_contains($themeCss, $requiredGalleryCss)) {
-        bm_smoke_fail($failures, 'Core fallback or bundled theme gallery styling is missing: ' . $requiredGalleryCss);
-    }
+// No runtime test sets the gallery's object-fit property and sees it take
+// effect yet, so the property stays pinned in core's stylesheet and the
+// bundled theme's.
+if (!str_contains($coreCss, '--bms-media-gallery-object-fit') || !str_contains($themeCss, '--bms-media-gallery-object-fit')) {
+    bm_smoke_fail($failures, 'Core fallback or bundled theme gallery styling is missing: --bms-media-gallery-object-fit');
 }
 if (!str_contains($themingDocs, '## Photo gallery presentation') || !str_contains($themingDocs, 'Older themes remain compatible')) {
     bm_smoke_fail($failures, 'Theme documentation must define the gallery contract and older-theme fallback.');
