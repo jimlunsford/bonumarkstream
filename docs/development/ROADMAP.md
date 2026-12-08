@@ -116,9 +116,9 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
    - the editor and Stream scripts split, so visitors don't download editor code.
 8. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
 9. **Theme compatibility pass.** Decided. Its own repository and PR.
-    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
-    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
-    - nested-list styling.
+   - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
+   - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
+   - nested-list styling.
 10. **The closing audit.** Decided.
 
 The order of the 65+ block was decided on 2026-12-07.
