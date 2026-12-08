@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-07.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-08.
 
 ## How To Use This File
 
@@ -22,13 +22,13 @@ Other records:
 
 ## Current State
 
-As of 2026-12-07:
+As of 2026-12-08:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–62A) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–62C) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** 62B, test harness and honest tests ([PR #95](https://github.com/jimlunsford/bonumarkstream/pull/95), draft).
+- **Active Work:** none. Next: 62D, CI and the release package.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -55,19 +55,19 @@ As of 2026-12-07:
 | 60 | [#92](https://github.com/jimlunsford/bonumarkstream/pull/92) | Dead PHP and load order |
 | 61 | [#93](https://github.com/jimlunsford/bonumarkstream/pull/93) | Release tooling and the build ledger |
 | 62A | [#94](https://github.com/jimlunsford/bonumarkstream/pull/94) | Upgrades from every supported public release finish in one pass |
+| 62B | [#95](https://github.com/jimlunsford/bonumarkstream/pull/95) | One shared test harness; tests that check behaviour, not attributes |
+| 62C | [#97](https://github.com/jimlunsford/bonumarkstream/pull/97) | Test coverage; behaviour tests in place of the smoke test's source-text checks |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. 62B, test harness and honest tests (in progress)
-2. 62C, test coverage
-3. 62D, CI and the release package
-4. 63, docs
-5. 64, security hardening and rate limits
-6. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
-7. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
-8. The closing audit
+1. 62D, CI and the release package
+2. 63, docs
+3. 64, security hardening and rate limits
+4. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
+5. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
+6. The closing audit
 
 ### Gates
 
@@ -80,22 +80,12 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **62B: test harness and honest tests.** Decided; in progress in [PR #95](https://github.com/jimlunsford/bonumarkstream/pull/95).
-   - one shared runtime harness, with cleanup on every exit;
-   - tests that check behaviour, not attributes;
-   - no silent skips;
-   - a screenshot comparison that doesn't depend on the date;
-   - bounded browser waits;
-   - the functions only tests used are removed.
-2. **62C: test coverage.** Decided.
-   - The remaining coverage gaps: revision restore, entry points never requested, scripts with no tests, imports from other platforms, installer edge cases. Re-check each against `main` first; Works 51–59 covered several.
-   - Then the smoke test's source-text checks give way to behaviour tests that cover the same ground.
-3. **62D: CI and the release package.** Decided.
+1. **62D: CI and the release package.** Decided.
    - a shorter workflow;
    - every suite runs against the extracted release package;
    - full PHP 8.4 and 8.5 database jobs;
    - the test suite leaves the release ZIP, once CI tests the extracted package from the repository.
-4. **63: docs.** Decided.
+2. **63: docs.** Decided.
    - Stale statements are fixed. History docs are archived, and the contracts that still apply move into the current docs.
    - One write-up per build: the release notes. Changelogs get a few lines and a link.
    - API docs: status capabilities, 405 responses and 500 responses, including the OpenAPI schema.
@@ -103,13 +93,13 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
    - The installer's tagline becomes "A self-hosted microblog CMS for publishing short-form posts on a site you control."
    - An upgrade note: reload PHP after a manual or command-line upgrade on servers that don't check file times.
    - No doc says which build runs on which site.
-5. **64: security hardening and rate limits.** Decided. Details are tracked privately.
+3. **64: security hardening and rate limits.** Decided. Details are tracked privately.
    - one rate-limiting approach in place of several;
    - throttle and limit state in the database;
    - one copy of each security-sensitive helper;
    - search performance on large archives;
    - like storage that no longer creates tables while serving requests.
-6. **65+: display fixes.** Decided.
+4. **65+: display fixes.** Decided.
    - hard line breaks;
    - image alt text and titles escaped twice;
    - images inside links;
@@ -117,19 +107,19 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
    - Midnight Ledger's code blocks in Stream Posts;
    - restoring an old revision bringing back old generated titles;
    - Admin save deleting a Markdown Folders file that is waiting to be imported.
-7. **65+: revisions.** Decided.
+5. **65+: revisions.** Decided.
    - Pages keep revisions.
    - The Full export carries the revision files older versions left behind.
-8. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
-9. **65+: duplicated logic.** Decided.
+6. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
+7. **65+: duplicated logic.** Decided.
    - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
    - the editor and Stream scripts split, so visitors don't download editor code.
-10. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
-11. **Theme compatibility pass.** Decided. Its own repository and PR.
+8. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
+9. **Theme compatibility pass.** Decided. Its own repository and PR.
     - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
     - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
     - nested-list styling.
-12. **The closing audit.** Decided.
+10. **The closing audit.** Decided.
 
 The order of the 65+ block was decided on 2026-12-07.
 
