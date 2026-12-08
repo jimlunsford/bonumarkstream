@@ -24,6 +24,17 @@
  * - with the key, every database connection failure shows one generic
  *   message, the install completes, the key file is deleted, Admin works,
  *   and a re-run of the installer is refused;
+ * - the server check states the database floor, MySQL 8.0+ or MariaDB
+ *   10.6+; a server below it (a fake MySQL 5.7 server on a loopback port)
+ *   is refused with that floor, and setup names the server it accepted;
+ * - setup prepares the seven runtime folders before it writes anything, and
+ *   stops, writing nothing, when one cannot be made;
+ * - when the private-folder probe is inconclusive (the built-in server
+ *   answers it with 503 through a request hook, in the /blog copy), setup
+ *   says so, refuses without the owner's confirmation that the folder is
+ *   blocked, and installs with it;
+ * - the owner's email is verified at the time of the install in UTC, though
+ *   the site's time zone is America/Phoenix;
  * - in a subfolder, every installer link, redirect, stylesheet, and session
  *   cookie stays inside the subfolder, and the owner is signed in after
  *   installing;
@@ -111,13 +122,55 @@ try {
         $layouts[] = ['label' => $urlPath === '' ? 'root' : $urlPath, 'path' => $urlPath, 'dir' => $appDir, 'base' => $externalBase];
     }
 
+    // A MySQL server older than the floor: it greets as MySQL 5.7.44, accepts
+    // any account, answers every command with OK, and records each connection.
+    $oldServerScript = $temporary . '/old-mysql-server.php';
+    file_put_contents($oldServerScript, <<<'PHP'
+        <?php
+        [$self, $address, $log] = $argv;
+        $server = stream_socket_server($address, $errorCode, $errorMessage);
+        if ($server === false) {
+            fwrite(STDERR, $errorMessage);
+            exit(1);
+        }
+        fwrite(STDOUT, (string)stream_socket_get_name($server, false) . "\n");
+        $packet = static fn(int $sequence, string $payload): string => substr(pack('V', strlen($payload)), 0, 3) . chr($sequence & 0xff) . $payload;
+        // LONG_PASSWORD, LONG_FLAG, CONNECT_WITH_DB, PROTOCOL_41, TRANSACTIONS, SECURE_CONNECTION, MULTI_RESULTS, PLUGIN_AUTH
+        $capabilities = 0x1 | 0x4 | 0x8 | 0x200 | 0x2000 | 0x8000 | 0x20000 | 0x80000;
+        while (true) {
+            $connection = @stream_socket_accept($server, 3600);
+            if ($connection === false) {
+                continue;
+            }
+            file_put_contents($log, gmdate('c') . "\n", FILE_APPEND | LOCK_EX);
+            stream_set_timeout($connection, 10);
+            $scramble = bin2hex(random_bytes(10));
+            fwrite($connection, $packet(0, "\x0a5.7.44\0" . pack('V', 7) . substr($scramble, 0, 8) . "\0" . pack('v', $capabilities & 0xffff) . "\x21" . pack('v', 2)
+                . pack('v', $capabilities >> 16) . chr(21) . str_repeat("\0", 10) . substr($scramble, 8, 12) . "\0mysql_native_password\0"));
+            while (strlen($header = (string)fread($connection, 4)) === 4) {
+                $length = unpack('V', substr($header, 0, 3) . "\0")[1];
+                $payload = $length > 0 ? (string)stream_get_contents($connection, $length) : '';
+                if (ord($header[3]) === 0 && str_starts_with($payload, "\x01")) {
+                    break;
+                }
+                fwrite($connection, $packet(ord($header[3]) + 1, "\x00\x00\x00\x02\x00\x00\x00"));
+            }
+            fclose($connection);
+        }
+        PHP);
+    // The built-in server answers the private-folder probe with 503 while
+    // this file exists, which leaves the probe inconclusive.
+    $probeUnavailable = $temporary . '/private-probe-unavailable';
+    $probeHook = $temporary . '/private-probe-hook.php';
+    file_put_contents($probeHook, "<?php\nif (is_file(" . var_export($probeUnavailable, true) . ") && str_ends_with((string)parse_url((string)(\$_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH), '/_bonumark_stream/VERSION')) {\n    http_response_code(503);\n    echo 'Service Unavailable';\n    exit;\n}\n");
+
     // A listener that records each connection, then closes it at once.
     $listenerScript = $temporary . '/listener.php';
     file_put_contents($listenerScript, "<?php\n[\$self, \$address, \$log] = \$argv;\n\$server = stream_socket_server(\$address, \$errorCode, \$errorMessage);\nif (\$server === false) {\n    fwrite(STDERR, \$errorMessage);\n    exit(1);\n}\nif (str_starts_with(\$address, 'unix://')) {\n    chmod(substr(\$address, 7), 0777);\n}\nfwrite(STDOUT, (string)stream_socket_get_name(\$server, false) . \"\\n\");\nwhile (true) {\n    \$connection = @stream_socket_accept(\$server, 3600);\n    if (\$connection === false) {\n        continue;\n    }\n    file_put_contents(\$log, gmdate('c') . \"\\n\", FILE_APPEND | LOCK_EX);\n    fclose(\$connection);\n}\n");
-    $start = static function (string $address, string $log) use ($listenerScript, $temporary): string {
+    $start = static function (string $address, string $log, string $script = '') use ($listenerScript, $temporary): string {
         // Stopped when the test ends.
         $output = $temporary . '/listener-' . bin2hex(random_bytes(4)) . '.out';
-        $process = bts_start([PHP_BINARY, '-n', $listenerScript, $address, $log], $output, null, null, $listenerScript, $temporary . '/listener-errors.log');
+        $process = bts_start([PHP_BINARY, '-n', $script !== '' ? $script : $listenerScript, $address, $log], $output, null, null, $script !== '' ? $script : $listenerScript, $temporary . '/listener-errors.log');
         $until = microtime(true) + 10;
         while (!str_contains((string)@file_get_contents($output), "\n") && proc_get_status($process)['running'] && microtime(true) < $until) {
             usleep(10000);
@@ -131,15 +184,16 @@ try {
     // The injection socket must be reachable by the server's PHP user.
     $injectionSocket = ($external ? dirname($socket) : $temporary) . '/injected-' . bin2hex(random_bytes(3)) . '.sock';
     @unlink($socket);
-    $logs = ['database' => $temporary . '/database-connections.log', 'probe' => $temporary . '/probe-connections.log', 'socket' => $temporary . '/injected-socket.log', 'port' => $temporary . '/injected-port.log'];
+    $logs = ['database' => $temporary . '/database-connections.log', 'probe' => $temporary . '/probe-connections.log', 'socket' => $temporary . '/injected-socket.log', 'port' => $temporary . '/injected-port.log', 'old' => $temporary . '/old-server-connections.log'];
     // Each listener prints its address only once it is listening.
     $start('unix://' . $socket, $logs['database']);
     $start('unix://' . $injectionSocket, $logs['socket']);
     $probeAddress = $start('tcp://127.0.0.1:0', $logs['probe']);
     $portAddress = $start('tcp://127.0.0.1:0', $logs['port']);
     $injectionPort = (int)substr($portAddress, strrpos($portAddress, ':') + 1);
+    $oldServerAddress = $start('tcp://127.0.0.1:0', $logs['old'], $oldServerScript);
     clearstatcache();
-    if (!file_exists($socket) || !file_exists($injectionSocket)
+    if (!file_exists($socket) || !file_exists($injectionSocket) || preg_match('/^127\.0\.0\.1:\d+$/', $oldServerAddress) !== 1
         || preg_match('/^127\.0\.0\.1:\d+$/', $probeAddress) !== 1 || preg_match('/^127\.0\.0\.1:\d+$/', $portAddress) !== 1) {
         throw new RuntimeException('The local listeners did not start.');
     }
@@ -154,7 +208,7 @@ try {
         // as on a production server, so a fatal error answers with HTTP 500
         // whatever php.ini says.
         foreach (['root' => '', '/blog' => '/blog'] as $label => $path) {
-            $site = bts_site_start(['install' => false, 'path' => $path, 'php_ini' => ['opcache.enable=0', 'pdo_mysql.default_socket=' . $socket, 'display_errors=0', 'log_errors=1', 'error_log=' . $temporary . '/php-errors.log']]);
+            $site = bts_site_start(['install' => false, 'path' => $path, 'request_hook' => $probeHook, 'php_ini' => ['opcache.enable=0', 'pdo_mysql.default_socket=' . $socket, 'display_errors=0', 'log_errors=1', 'error_log=' . $temporary . '/php-errors.log']]);
             $sites[] = $site;
             // A copy starts without a setup key, as a new upload does.
             @unlink(bts_site($site)['root'] . '/_bonumark_stream/setup-key.php');
@@ -176,7 +230,7 @@ try {
             'db_password' => $password, 'db_host' => $host, 'table_prefix' => $tablePrefix,
         ];
         $adminForm = static fn(string $token): array => [
-            'install_token' => $token, 'site_name' => 'Setup Key Fixture', 'site_tagline' => 'Disposable', 'timezone' => 'UTC',
+            'install_token' => $token, 'site_name' => 'Setup Key Fixture', 'site_tagline' => 'Disposable', 'timezone' => 'America/Phoenix',
             'username' => 'owner', 'display_name' => 'Owner', 'email' => 'owner@example.test',
             'password' => 'Correct-Horse-Battery-45!', 'confirm_password' => 'Correct-Horse-Battery-45!',
         ];
@@ -254,6 +308,7 @@ try {
         // 3. A session that entered an older key must enter the current one.
         $welcome = bts_http($base . $p . '/install.php', $visitor);
         bts_check($welcome['status'] === 200 && str_contains($welcome['body'], 'Server check') && str_contains($welcome['body'], 'href="' . htmlspecialchars($p . '/install.php?step=database', ENT_QUOTES, 'UTF-8') . '"'), $tag . 'With the key the server check is shown, and Start setup links to ' . $p . '/install.php');
+        bts_check(str_contains($welcome['body'], '<li>Database compatibility: MySQL 8.0+ or MariaDB 10.6+ (use a vendor-supported release in production)</li>'), $tag . 'The server check states the database floor: MySQL 8.0+ or MariaDB 10.6+');
         @unlink($appDir . '/_bonumark_stream/setup-key.php');
         $rotated = bts_http($base . $p . '/install.php?step=database', $visitor);
         $thirdKey = bms_installer_key_on_disk($appDir);
@@ -292,14 +347,70 @@ try {
         $leaks = array_filter(['SQLSTATE', 'refused', 'denied', 'getaddrinfo', 'gone away', 'Lost connection', 'No such file', 'bms-installer-test.invalid', $dbHost], static fn(string $needle): bool => stripos((string)reset($messages), $needle) !== false);
         bts_check($leaks === [], $tag . 'The connection message names no cause, host, or server error');
 
+        // A server below the floor accepts the connection and is refused.
+        $oldBefore = $connections('old');
+        $old = bts_http($base . $p . '/install.php?step=database', $visitor, $dbForm($token, $oldServerAddress, 'any-password'));
+        $oldMessage = bms_installer_flash($old['body']);
+        bts_check($old['status'] === 200 && $connections('old') > $oldBefore
+            && $oldMessage === 'MySQL 5.7.44 is below or could not be matched to the Bonumark compatibility floor of MySQL 8.0.0+. Use MySQL 8.0+ or MariaDB 10.6+; for production, prefer a database release still receiving vendor security updates.',
+            $tag . 'A MySQL 5.7 server is refused with the compatibility floor: ' . $oldMessage);
+
         $connected = bts_http($base . $p . '/install.php?step=database', $visitor, $dbForm($token, $installHost, (string)getenv('BMS_DB_PASS')));
         bts_check($connected['status'] === 302 && $connected['location'] === $p . '/install.php?step=setup', $tag . 'Correct database details (' . ($installHost === $dbHost ? 'plain host' : 'host:port') . ') continue to ' . $p . '/install.php?step=setup');
         $setupPage = bts_http($base . $p . '/install.php?step=setup', $visitor);
         bts_check($setupPage['status'] === 200 && str_contains($setupPage['body'], 'Verified:'), $tag . 'Site setup verifies the private folder is blocked');
-        $installed = bts_http($base . $p . '/install.php?step=setup', $visitor, $adminForm(bts_token($setupPage['body'], '', 'install_token')));
-        bts_check($installed['status'] === 302 && rtrim($installed['location'], '/') === $p . '/admin', $tag . 'Installation completes with the key and leads to ' . $p . '/admin');
+        $serverVersion = (string)bts_pdo()->query('SELECT VERSION()')->fetchColumn();
+        $mariadb = stripos($serverVersion, 'mariadb') !== false;
+        $serverName = ($mariadb ? 'MariaDB ' : 'MySQL ') . (preg_match('/^\d+\.\d+\.\d+/', $serverVersion, $number) === 1 ? $number[0] : $serverVersion);
+        bts_check(str_contains($setupPage['body'], '<div class="readonly-field"><span>Database Server</span><strong>' . $serverName . '</strong></div><p class="field-help">Bonumark compatibility floor: ' . ($mariadb ? 'MariaDB 10.6.0+' : 'MySQL 8.0.0+') . '.</p>'),
+            $tag . 'Site setup names the database server, ' . $serverName . ', and the floor it meets');
+
+        // Setup prepares the runtime storage before it writes anything. The
+        // installer must create these; empty ones the copy has are removed.
+        $runtimeFolders = ['_bonumark_stream/data', '_bonumark_stream/tmp', '_bonumark_stream/tmp/exports', '_bonumark_stream/tmp/upgrades', '_bonumark_stream/backups/upgrades', '_bonumark_stream/import-staging', 'media'];
+        foreach (['media', '_bonumark_stream/data', '_bonumark_stream/backups'] as $relative) {
+            @rmdir($appDir . '/' . $relative);
+        }
+        clearstatcache();
+        $missingBefore = array_values(array_filter($runtimeFolders, static fn(string $relative): bool => !is_dir($appDir . '/' . $relative)));
+        file_put_contents($appDir . '/_bonumark_stream/import-staging', "A file where a runtime folder belongs.\n");
+        $blocked = bts_http($base . $p . '/install.php?step=setup', $visitor, $adminForm(bts_token($setupPage['body'], '', 'install_token')) + ['private_storage_verified' => '1']);
+        unlink($appDir . '/_bonumark_stream/import-staging');
+        clearstatcache();
+        bts_check($blocked['status'] === 200 && bms_installer_flash($blocked['body']) === 'Bonumark Stream could not prepare required runtime storage: _bonumark_stream/import-staging. The PHP process must be able to write these paths.'
+            && !is_file($appDir . '/_bonumark_stream/config.php') && !is_file($appDir . '/_bonumark_stream/installed.lock'),
+            $tag . 'Setup stops, writing nothing, when a runtime folder cannot be made: ' . bms_installer_flash($blocked['body']));
+
+        $setupForm = $adminForm(bts_token($setupPage['body'], '', 'install_token'));
+        if (!$external && $p !== '') {
+            // The probe gets 503: setup cannot tell whether the folder is blocked.
+            touch($probeUnavailable);
+            $unverified = bts_http($base . $p . '/install.php?step=setup', $visitor);
+            bts_check($unverified['status'] === 200 && !str_contains($unverified['body'], 'Verified:')
+                && str_contains($unverified['body'], '<div class="flash warning"><strong>Manual verification required:</strong> The private-path request returned HTTP 503. Verify that the web server explicitly blocks _bonumark_stream. Bonumark will not silently treat an inconclusive probe as protected.</div>'),
+                $tag . 'Site setup says when it cannot verify that the private folder is blocked');
+            $box = preg_match('/<label class="checkbox-row"><input type="checkbox" name="private_storage_verified"([^>]*)>(.*?)<\/label>/s', $unverified['body'], $match) === 1 ? $match : ['', '', ''];
+            bts_check(str_contains($box[1], 'value="1"') && str_contains($box[1], 'required') && trim(strip_tags($box[2])) === 'I independently verified that /_bonumark_stream/ cannot be read over HTTP.',
+                $tag . 'Site setup asks the owner to confirm the folder is blocked, with a required checkbox: ' . trim(strip_tags($box[2])));
+            $setupForm = $adminForm(bts_token($unverified['body'], '', 'install_token'));
+            $refusedSetup = bts_http($base . $p . '/install.php?step=setup', $visitor, $setupForm);
+            clearstatcache();
+            bts_check($refusedSetup['status'] === 200 && !is_file($appDir . '/_bonumark_stream/config.php') && !is_file($appDir . '/_bonumark_stream/installed.lock')
+                && bms_installer_flash($refusedSetup['body']) === 'Bonumark could not verify that _bonumark_stream is blocked from direct HTTP access. Verify the server protection independently, then check the private-storage verification box before installing.',
+                $tag . 'Without that confirmation setup is refused and nothing is written');
+            $setupForm['private_storage_verified'] = '1';
+        }
+        $installed = bts_http($base . $p . '/install.php?step=setup', $visitor, $setupForm);
+        @unlink($probeUnavailable);
+        bts_check($installed['status'] === 302 && rtrim($installed['location'], '/') === $p . '/admin', $tag . 'Installation completes with the key' . (isset($setupForm['private_storage_verified']) ? ' and the confirmation' : '') . ' and leads to ' . $p . '/admin');
         clearstatcache();
         bts_check(is_file($appDir . '/_bonumark_stream/config.php') && is_file($appDir . '/_bonumark_stream/installed.lock'), $tag . 'Installation writes config.php and installed.lock');
+        $unready = array_values(array_filter($runtimeFolders, static fn(string $relative): bool => !is_dir($appDir . '/' . $relative) || !is_writable($appDir . '/' . $relative)));
+        bts_check($missingBefore !== [] && $unready === [] && !file_exists($appDir . '/_bonumark_stream/content/versions') && !file_exists($appDir . '/_bonumark_stream/content/import-markdown'),
+            $tag . 'Installation creates the runtime folders (' . implode(', ', $missingBefore) . ' were missing), and no content/versions/ or content/import-markdown/' . ($unready === [] ? '' : ': not ready ' . implode(', ', $unready)));
+        $verifiedAt = bts_pdo()->query("SELECT DATE_FORMAT(email_verified_at, '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s') FROM `{$tablePrefix}users` WHERE username = 'owner'")->fetch(PDO::FETCH_NUM) ?: ['', ''];
+        bts_check($verifiedAt[0] !== '' && abs((int)strtotime($verifiedAt[0] . ' UTC') - (int)strtotime($verifiedAt[1] . ' UTC')) <= 300,
+            $tag . 'The owner\'s email is verified at the time of the install in UTC, in a site set to America/Phoenix (' . $verifiedAt[0] . ', UTC now ' . $verifiedAt[1] . ')');
         bts_check(!is_file($appDir . '/_bonumark_stream/setup-key.php') && !is_file($attemptsPath), $tag . 'Installation deletes the setup key and its attempt record');
         bts_check(bts_http($base . $p . '/admin/', $visitor)['status'] === 200, $tag . 'The new owner is signed in to Admin');
 

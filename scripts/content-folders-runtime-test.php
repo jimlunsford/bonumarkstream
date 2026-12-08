@@ -28,6 +28,12 @@
  *    reports no longer includes content/versions/ or
  *    tmp/static-site-exports/, and neither is created. The cleanup of stale
  *    temporary files still clears old exports from tmp/static-site-exports/.
+ *    The seven runtime folders are created where they are reported, and
+ *    System Check only reports them: a missing one fails its row and stays
+ *    missing. System Check's rows for the web server, the database server's
+ *    compatibility, the migration state (a pending migration fails it),
+ *    cURL, theme ZIP installation, the media upload ceiling and image
+ *    processing report what this server and PHP have.
  * 4. Markdown and Full exports carry the files left in content/versions/,
  *    and a site without that folder exports without it.
  *
@@ -47,6 +53,28 @@ require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
 
 $source = rtrim((string)getenv('BMS_CONTENT_FOLDERS_TEST_SOURCE') ?: dirname(__DIR__), '/');
+
+/**
+ * System Check's rows, as the page shows them: label => status (PASS,
+ * WARNING, FAIL...) and message.
+ *
+ * @return array<string,array{status:string,message:string}>
+ */
+function cf_system_check_rows(string $body): array
+{
+    preg_match_all('#<article class="system-check-row">\s*<span class="operation-risk-label [^"]*">([^<]*)</span>\s*<div><h3>(.*?)</h3><p>(.*?)</p></div>#s', $body, $matches, PREG_SET_ORDER);
+    $rows = [];
+    foreach ($matches as [, $status, $label, $message]) {
+        $rows[html_entity_decode($label, ENT_QUOTES, 'UTF-8')] ??= ['status' => trim($status), 'message' => html_entity_decode($message, ENT_QUOTES, 'UTF-8')];
+    }
+    return $rows;
+}
+
+/** One System Check row as "STATUS: message", or (no row). */
+function cf_row(array $rows, string $label): string
+{
+    return isset($rows[$label]) ? $rows[$label]['status'] . ': ' . $rows[$label]['message'] : '(no row)';
+}
 
 /** Posts and Pages in the database, and files waiting in the content folders. */
 function cf_seed(string $site): void
@@ -185,11 +213,17 @@ bts_section('Why a waiting file holds its slug', static function () use ($source
 });
 
 bts_section('Runtime storage and System Check', static function () use ($source): void {
-    $site = bts_site_start(['source' => $source]);
+    // PHP's upload limits are below the Bonumark media limit of 32 MB.
+    $site = bts_site_start(['source' => $source, 'php_ini' => ['upload_max_filesize=3M', 'post_max_size=5M']]);
     $owner = bts_login($site);
-    $private = bts_site($site)['root'] . '/_bonumark_stream';
+    $root = bts_site($site)['root'];
+    $private = $root . '/_bonumark_stream';
     bts_remove_tree($private . '/content/versions');
     bts_remove_tree($private . '/tmp/static-site-exports');
+    // Runtime folders the storage must create again: all but the private data.
+    foreach (['_bonumark_stream/tmp', '_bonumark_stream/backups/upgrades', '_bonumark_stream/import-staging', 'media'] as $relative) {
+        bts_remove_tree($root . '/' . $relative);
+    }
     // What the installer and a completed upgrade run.
     $runtime = bts_run($site, 'bts_out(array_values(bms_ensure_runtime_directories()));');
     $paths = array_column($runtime, 'relative_path');
@@ -197,14 +231,85 @@ bts_section('Runtime storage and System Check', static function () use ($source)
         'Runtime storage does not include content/versions/ or tmp/static-site-exports/ (' . implode(', ', $paths) . ')');
     bts_check(!is_dir($private . '/content/versions') && !is_dir($private . '/tmp/static-site-exports'), 'The installer and upgrades create neither folder');
     bts_check(count($runtime) === 7 && array_filter($runtime, static fn(array $directory): bool => empty($directory['writable'])) === [], 'The other ' . count($runtime) . ' runtime folders are created and writable');
+    $folders = [
+        '_bonumark_stream/data' => 'Private data writable', '_bonumark_stream/tmp' => 'Private temporary storage writable',
+        '_bonumark_stream/tmp/exports' => 'Temporary export storage writable', '_bonumark_stream/tmp/upgrades' => 'Upgrade temp writable',
+        '_bonumark_stream/backups/upgrades' => 'Upgrade backups writable', '_bonumark_stream/import-staging' => 'Import staging writable', 'media' => 'Public media writable',
+    ];
+    bts_check(array_combine($paths, array_column($runtime, 'label')) === $folders, 'Runtime storage is, in order: ' . implode(', ', array_keys($folders)) . ' (' . implode(', ', $paths) . ')');
+    $misplaced = [];
+    foreach ($runtime as $directory) {
+        $expectedPath = (string)realpath($root) . '/' . $directory['relative_path'];
+        if (!is_dir($expectedPath) || realpath((string)$directory['path']) !== $expectedPath) {
+            $misplaced[] = $directory['relative_path'] . ' at ' . $directory['path'];
+        }
+    }
+    $created = array_column(array_filter($runtime, static fn(array $directory): bool => !empty($directory['created'])), 'relative_path');
+    sort($created);
+    bts_check($misplaced === [] && $created === ['_bonumark_stream/backups/upgrades', '_bonumark_stream/import-staging', '_bonumark_stream/tmp', '_bonumark_stream/tmp/exports', '_bonumark_stream/tmp/upgrades', 'media'],
+        'Each runtime folder is the one it names in the site, and the removed ones are created there again (created: ' . implode(', ', $created) . ($misplaced === [] ? '' : '; elsewhere: ' . implode(', ', $misplaced)) . ')');
 
+    // System Check reports the folders and creates none.
+    bts_remove_tree($private . '/import-staging');
     $page = bts_request($site, '/admin/system-check.php', $owner);
-    preg_match_all('#<h3>(.*?)</h3>#s', $page['body'], $labels);
-    $labels = array_map(static fn(string $label): string => html_entity_decode($label, ENT_QUOTES, 'UTF-8'), $labels[1]);
+    $rows = cf_system_check_rows($page['body']);
+    $labels = array_keys($rows);
     bts_check($page['status'] === 200 && !in_array('Content versions writable', $labels, true) && !in_array('Static site export temp writable', $labels, true)
         && !str_contains($page['body'], 'content/versions') && !str_contains($page['body'], 'static-site-exports'), 'System Check lists neither folder');
-    $expected = ['Private data writable', 'Private temporary storage writable', 'Temporary export storage writable', 'Upgrade temp writable', 'Upgrade backups writable', 'Import staging writable', 'Public media writable'];
-    bts_check(array_diff($expected, $labels) === [], 'System Check still lists the other runtime folders: ' . implode(', ', $expected));
+    $reported = [];
+    foreach ($runtime as $directory) {
+        $relative = (string)$directory['relative_path'];
+        $expected = $relative === '_bonumark_stream/import-staging'
+            ? ['status' => 'FAIL', 'message' => $relative . ' is not writable by the PHP process. ' . $directory['purpose']]
+            : ['status' => 'PASS', 'message' => $relative . ' is writable. ' . $directory['purpose']];
+        if (($rows[$folders[$relative] ?? $relative] ?? null) !== $expected) {
+            $reported[] = ($folders[$relative] ?? $relative) . ': ' . json_encode($rows[$folders[$relative] ?? $relative] ?? null, JSON_UNESCAPED_SLASHES);
+        }
+    }
+    bts_check($reported === [], 'System Check reports each runtime folder by its path, and a missing one as not writable' . ($reported === [] ? '' : ': ' . implode('; ', $reported)));
+    bts_check(!file_exists($private . '/import-staging'), 'System Check does not create the missing folder');
+
+    // The hosting rows report what this server and PHP have.
+    // PHP's built-in server calls itself PHP/<version> (Development Server).
+    bts_check(preg_match('#^WARNING: Web server detected as PHP\W*' . preg_quote(PHP_VERSION, '#') . '\W*Development Server\W*\. Configure routing and private-path protections equivalent to the shipped Apache/LiteSpeed and Nginx examples\.$#', cf_row($rows, 'Web server')) === 1,
+        'System Check names the web server and asks for equivalent rules on one it does not know: ' . cf_row($rows, 'Web server'));
+    $version = (string)bts_pdo()->query('SELECT VERSION()')->fetchColumn();
+    preg_match('/^\d+\.\d+\.\d+/', $version, $number);
+    $mariadb = stripos($version, 'mariadb') !== false;
+    $server = ($mariadb ? 'MariaDB ' : 'MySQL ') . ($number[0] ?? $version);
+    $floor = $mariadb ? 'MariaDB 10.6.0+' : 'MySQL 8.0.0+';
+    bts_check(cf_row($rows, 'Database server compatibility') === 'PASS: ' . $server . ' meets the Bonumark compatibility floor of ' . $floor . '. For production, use a database release that is still receiving vendor security updates.',
+        'System Check names the database server and the floor it meets: ' . cf_row($rows, 'Database server compatibility'));
+    bts_check(cf_row($rows, 'Database migration state') === 'PASS: No database migrations are pending.', 'System Check reports that no migration is pending: ' . cf_row($rows, 'Database migration state'));
+    bts_check(cf_row($rows, 'cURL features') === (function_exists('curl_init')
+        ? 'PASS: PHP cURL is available for safe link previews, remote media import, and the preferred read-only HTTP diagnostic transport.'
+        : 'WARN: PHP cURL is unavailable. Core publishing still works, but safe link previews and remote media import are unavailable; HTTP diagnostics fall back to allow_url_fopen when enabled.'),
+        'System Check reports whether PHP has cURL: ' . cf_row($rows, 'cURL features'));
+    bts_check(cf_row($rows, 'Theme ZIP installation') === 'PASS: Admin theme ZIP installation is available.', 'System Check reports that Admin can install theme ZIPs: ' . cf_row($rows, 'Theme ZIP installation'));
+    bts_check(cf_row($rows, 'Media upload ceiling') === 'WARNING: Bonumark limit 32 MB; PHP upload_max_filesize 3M; PHP post_max_size 5M. Effective PHP/Bonumark file ceiling is no higher than 3 MB. A web server or reverse proxy can impose a lower request limit. The hosting PHP limits are lower than the configured Bonumark media limit.',
+        'System Check reports the lowest upload limit, PHP\'s 3M, below the Bonumark media limit: ' . cf_row($rows, 'Media upload ceiling'));
+    bts_check(cf_row($rows, 'Image processing') === (class_exists('Imagick') ? 'PASS: Imagick is available for image processing and generated variants.'
+        : (function_exists('imagecreatetruecolor') ? 'PASS: GD is available for image processing and generated variants.' : 'WARN: GD and Imagick are unavailable. Core publishing still works, but image metadata cleaning, generated variants, and generated PWA icons are limited.')),
+        'System Check reports the image library PHP has: ' . cf_row($rows, 'Image processing'));
+
+    // A migration file the database has not run.
+    file_put_contents($private . '/migrations/9999_content_folders_probe.php', "<?php\nreturn [];\n");
+    $rows = cf_system_check_rows(bts_request($site, '/admin/system-check.php', $owner)['body']);
+    unlink($private . '/migrations/9999_content_folders_probe.php');
+    bts_check(cf_row($rows, 'Database migration state') === 'FAIL: Pending database migrations: 9999_content_folders_probe. Locked-down/manual deployments should use scripts/run-migrations.php after taking a database backup.',
+        'System Check fails the migration state and names a pending migration: ' . cf_row($rows, 'Database migration state'));
+
+    // Admin cannot write the theme folders. Root writes anywhere.
+    if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+        chmod($root . '/assets/themes', 0555);
+        $rows = cf_system_check_rows(bts_request($site, '/admin/system-check.php', $owner)['body']);
+        chmod($root . '/assets/themes', 0755);
+        bts_check(str_starts_with(cf_row($rows, 'Theme ZIP installation'), 'WARN: Core theme operation is supported, but Admin theme ZIP installation is unavailable. assets/themes is not writable by PHP.'),
+            'System Check reports that Admin cannot install theme ZIPs, and why: ' . cf_row($rows, 'Theme ZIP installation'));
+    } else {
+        bts_skip('System Check without writable theme folders', 'the test runs as root, which writes to any folder');
+    }
+    bts_run($site, 'bms_ensure_runtime_directories();');
 
     // Exports left by an earlier version are still cleared after a day.
     $old = $private . '/tmp/static-site-exports/export-' . str_repeat('a', 24);

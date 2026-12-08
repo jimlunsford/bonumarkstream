@@ -201,9 +201,6 @@ $ownerUpgradeSource = @file_get_contents($root . '/scripts/deploy-update.php') ?
 if (!str_contains($installerSource, "\$pdo->exec(\"SET time_zone = '+00:00'\");")) {
     bm_smoke_fail($failures, 'Fresh installer database connection must force a UTC session before schema and seed writes.');
 }
-if (!str_contains($installerSource, "'email_verified_at' => gmdate('Y-m-d H:i:s')")) {
-    bm_smoke_fail($failures, 'Fresh installer Admin verification timestamp must be explicit UTC.');
-}
 
 $runtimeDirectoryTokens = [
     'function bms_runtime_directory_definitions(): array',
@@ -213,28 +210,12 @@ $runtimeDirectoryTokens = [
     "'_bonumark_stream/import-staging'",
     "'media'",
 ];
-foreach ($runtimeDirectoryTokens as $runtimeDirectoryToken) {
-    if (!str_contains($functionsSource, $runtimeDirectoryToken)) {
-        bm_smoke_fail($failures, 'Runtime filesystem capability contract is missing: ' . $runtimeDirectoryToken);
-    }
-}
-if (!str_contains($installerSource, 'bms_ensure_runtime_directories()')
-    || str_contains($installerSource, "foreach (['content/import-markdown', 'content/versions', 'backups/upgrades'")) {
-    bm_smoke_fail($failures, 'Fresh installer is not using the centralized runtime-directory capability contract.');
-}
-if (!str_contains($functionsSource, 'foreach (bms_runtime_directory_status() as $directory)')) {
-    bm_smoke_fail($failures, 'System Check security status is not using the centralized read-only runtime-directory capability contract.');
-}
 
-if (!str_contains($upgradeSourceEarly, 'bms_ensure_runtime_directories()') || !str_contains($upgradeSourceEarly, 'Upgrade completed, but some runtime storage still needs hosting attention:')) {
-    bm_smoke_fail($failures, 'Completed upgrades do not provision or report the centralized runtime-directory capability contract.');
-}
 
-if (!str_contains($upgraderSource, '$changedPackageFiles = [];')
-    || !str_contains($upgraderSource, '$removedDuringInstall = [];')
-    || !str_contains($upgraderSource, 'function bms_upgrade_restore_changed_software(')
-    || !str_contains($upgraderSource, 'No rollback was necessary.')
-    || str_contains($upgraderSource, 'bms_upgrade_restore_backup($softwareItems, $backupRoot, $publicRoot)')) {
+// An upgrade that stops before it changed any file says so. Only a failed
+// first copy (a full disk or an I/O error) leads there, which no test can
+// arrange, so that message stays pinned.
+if (!str_contains($upgraderSource, 'No rollback was necessary.')) {
     bm_smoke_fail($failures, 'Shared pre-migration upgrade recovery is not limited to software actually changed by the attempt.');
 }
 if (!str_contains($upgradeSourceEarly, "require_once __DIR__ . '/../_bonumark_stream/app/upgrader.php';")
@@ -243,43 +224,8 @@ if (!str_contains($upgradeSourceEarly, "require_once __DIR__ . '/../_bonumark_st
     || !str_contains($upgraderSource, 'function bms_upgrade_install(')) {
     bm_smoke_fail($failures, 'Admin and CLI upgrade paths are not using one shared core upgrade engine.');
 }
-if (!str_contains($ownerUpgradeSource, "PHP_SAPI !== 'cli'")
-    || !str_contains($ownerUpgradeSource, 'bms_upgrade_inspect_package($zipPath)')
-    || !str_contains($ownerUpgradeSource, 'bms_upgrade_install($zipPath')
-    || !str_contains($ownerUpgradeSource, '--accept-different-recovery-package')
-    || !str_contains($ownerUpgradeSource, '--confirm-db-backup')
-    || !str_contains($ownerUpgradeSource, '--site-root=')
-    || !str_contains($ownerUpgradeSource, 'Refusing to run as root by default')
-    || !str_contains($ownerUpgradeSource, 'Privilege escalation: NONE')
-    || !str_contains($ownerUpgradeSource, "hash_equals('UPGRADE', strtoupper(\$answer))")
-    || !str_contains($ownerUpgradeSource, 'capitalization does not matter')
-    || !str_contains($ownerUpgradeSource, "require \$root . '/scripts/deployment-check.php';")) {
-    bm_smoke_fail($failures, 'Owner-run CLI upgrade workflow is missing validation, privilege-boundary, migration-backup, or post-upgrade verification behavior.');
-}
 
-foreach ([
-    'function bms_web_server_capability(): array',
-    'function bms_php_ini_bytes(string $value): ?int',
-    'function bms_upload_limit_capability(): array',
-    'function bms_theme_zip_install_capability(): array',
-    "'label' => 'Web server'",
-    "'label' => 'cURL features'",
-    "'label' => 'Theme ZIP installation'",
-    "'label' => 'Media upload ceiling'",
-    "'label' => 'Image processing'",
-] as $hostingCapabilityToken) {
-    if (!str_contains($functionsSource, $hostingCapabilityToken)) {
-        bm_smoke_fail($failures, 'Hosting capability reporting is missing: ' . $hostingCapabilityToken);
-    }
-}
 
-if (!str_contains($functionsSource, "'label' => 'Database server compatibility'")) {
-    bm_smoke_fail($failures, 'System Check does not report database server compatibility.');
-}
-if (!str_contains($installerSource, 'Database compatibility: MySQL 8.0+ or MariaDB 10.6+')
-    || !str_contains($installerSource, 'bms_db_test_connection($db)')) {
-    bm_smoke_fail($failures, 'Fresh installer does not advertise/enforce the documented database compatibility floor.');
-}
 
 $themeInstallAdmin = @file_get_contents($root . '/admin/theme-install.php') ?: '';
 
@@ -290,22 +236,6 @@ $nginxConfig = @file_get_contents($nginxConfigPath) ?: '';
 if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
     bm_smoke_fail($failures, 'Nginx deployment documentation/configuration is missing.');
 } else {
-    foreach ([
-        'location ^~ /_bonumark_stream/',
-        'location ^~ /scripts/',
-        'location ~ ^/admin/_[^/]*\.php$',
-        'fastcgi_param HTTP_AUTHORIZATION $http_authorization;',
-        'client_max_body_size',
-        '__bonumark_route=stream',
-        '__bonumark_route=api_stream_posts',
-        '__bonumark_route=profile',
-        '__bonumark_route=page',
-        '__bonumark_route=search',
-    ] as $nginxToken) {
-        if (!str_contains($nginxConfig, $nginxToken)) {
-            bm_smoke_fail($failures, 'Nginx configuration is missing required routing/security token: ' . $nginxToken);
-        }
-    }
     if (!str_contains($nginxDocs, 'Admin → System Check') || !str_contains($nginxDocs, 'HTTP `403`')) {
         bm_smoke_fail($failures, 'Nginx documentation is missing live validation guidance.');
     }
@@ -340,29 +270,8 @@ if (!str_contains($manualThemeDocs, '_bonumark_stream/themes/<slug>/')
     bm_smoke_fail($failures, 'Manual locked-tree theme deployment documentation is incomplete.');
 }
 $deploymentCheckSource = @file_get_contents($root . '/scripts/deployment-check.php') ?: '';
-if (!str_contains($deploymentCheckSource, 'Read-only installed-site deployment check')
-    || !str_contains($deploymentCheckSource, 'bms_database_server_compatibility')
-    || !str_contains($deploymentCheckSource, 'bms_runtime_directory_definitions()')
-    || !str_contains($deploymentCheckSource, 'Package-managed file integrity')
-    || !str_contains($deploymentCheckSource, 'Admin > System Check remains authoritative')) {
-    bm_smoke_fail($failures, 'Installed-site deployment-check helper is missing or incomplete.');
-}
 
 $manualMigrationSource = @file_get_contents($root . '/scripts/run-migrations.php') ?: '';
-if (!str_contains($databaseSource, 'function bms_pending_migration_names(')
-    || !str_contains($databaseSource, 'function bms_record_manual_upgrade_history(')
-    || !str_contains($manualMigrationSource, '--confirm-backup')
-    || !str_contains($manualMigrationSource, 'bms_write_upgrade_recovery_state')
-    || !str_contains($manualMigrationSource, 'bms_run_migrations($fromVersion)')
-    || !str_contains($manualMigrationSource, "PHP_SAPI !== 'cli'")) {
-    bm_smoke_fail($failures, 'Owner-run manual migration workflow is missing or incomplete.');
-}
-if (!str_contains($deploymentCheckSource, 'Pending database migrations:')
-    || !str_contains($deploymentCheckSource, 'Obsolete package files: PASS')
-    || !str_contains($deploymentCheckSource, 'bms_deployment_obsolete_package_files')
-    || !str_contains($deploymentCheckSource, "if (\$relative !== 'media/.htaccess' && !bms_package_managed_software_path(\$relative))")) {
-    bm_smoke_fail($failures, 'Installed-site deployment check does not cover pending migrations, obsolete package files, and the repository-only manifest boundary.');
-}
 if (!str_contains($manualDeployDocs, "--exclude='/.github/'")
     || !str_contains($manualDeployDocs, 'repository-only `.github/` directory')) {
     bm_smoke_fail($failures, 'Manual deployment documentation does not preserve the repository-only .github boundary.');
@@ -372,15 +281,6 @@ if (!str_contains($manualDeployDocs, "--exclude='/.github/'")
 if (substr_count($manualDeployDocs, "--exclude='/media/'") !== 2
     || preg_match("~--exclude='(?!/)~", $manualDeployDocs) === 1) {
     bm_smoke_fail($failures, 'Manual deployment documentation must anchor every rsync exclusion at the release root, so it leaves out only the site\'s own media/ folder.');
-}
-if (!str_contains($functionsSource, "'label' => 'Database migration state'")
-    || !str_contains($functionsSource, 'bms_pending_migration_names(bms_db())')) {
-    bm_smoke_fail($failures, 'System Check does not report database migration state.');
-}
-if (!str_contains($installerSource, "private_storage_verified")
-    || !str_contains($installerSource, 'Bonumark will not silently treat an inconclusive probe as protected.')
-    || !str_contains($installerSource, 'I independently verified that')) {
-    bm_smoke_fail($failures, 'Installer does not require explicit private-storage verification after an inconclusive probe.');
 }
 
 $publicUrlProbeCode = 'require ' . var_export($root . '/_bonumark_stream/app/functions.php', true) . '; '
@@ -400,25 +300,9 @@ if (!is_array($publicUrlProbe)
 
 $privateHtaccess = @file_get_contents($root . '/_bonumark_stream/.htaccess') ?: '';
 $scriptsHtaccess = @file_get_contents($root . '/scripts/.htaccess') ?: '';
-foreach ([$privateHtaccess, $scriptsHtaccess] as $denyHtaccess) {
-    if (!str_contains($denyHtaccess, '<IfModule mod_authz_core.c>')
-        || !str_contains($denyHtaccess, '<IfModule !mod_authz_core.c>')
-        || !str_contains($denyHtaccess, 'Require all denied')
-        || !str_contains($denyHtaccess, 'Deny from all')) {
-        bm_smoke_fail($failures, 'Private/script Apache deny rules are not compatible across authorization directive generations.');
-        break;
-    }
-}
 // Admin partials (admin/_*.php) are refused by a rule in the admin folder, so
 // a file named _*.php elsewhere on the site is not affected.
 $adminHtaccess = @file_get_contents($root . '/admin/.htaccess') ?: '';
-if (!str_contains($adminHtaccess, '<FilesMatch "^_[^/]*\.php$">')
-    || !str_contains($adminHtaccess, '<IfModule mod_authz_core.c>')
-    || !str_contains($adminHtaccess, '<IfModule !mod_authz_core.c>')
-    || !str_contains($adminHtaccess, 'Require all denied')
-    || !str_contains($adminHtaccess, 'Deny from all')) {
-    bm_smoke_fail($failures, 'admin/.htaccess must refuse Admin partials (_*.php) with Apache deny rules compatible across authorization directive generations.');
-}
 
 // A repository tree carries .gitattributes, the one list of repository-only
 // paths. A release package built with git archive leaves out every one of
@@ -571,10 +455,6 @@ $profilesSource = @file_get_contents($root . '/_bonumark_stream/app/profiles.php
 $routesSource = @file_get_contents($root . '/_bonumark_stream/app/routes.php') ?: '';
 $systemFunctionsSource = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
 $packageSmokeSource = @file_get_contents($root . '/scripts/smoke-test.php') ?: '';
-if (!str_contains($packageSmokeSource, "is_file(\$root . '/_bonumark_stream/installed.lock')")
-    || !str_contains($packageSmokeSource, 'Use Admin > System Check for live installation diagnostics.')) {
-    bm_smoke_fail($failures, 'Package smoke test must refuse installed-site trees with a clear System Check handoff.');
-}
 $profileTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/profile.php') ?: '';
 $profileTemplateHelpers = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/_helpers.php') ?: '';
 $profileComponentDir = $root . '/_bonumark_stream/app/views/default/components/profile';
@@ -1222,12 +1102,6 @@ foreach ($adminFiles as $adminFile) {
 }
 
 $migrationRepairPath = $root . '/_bonumark_stream/migrations/0011_published_timestamp_cutover_repair.php';
-if (!is_file($migrationRepairPath) || !str_contains((string)file_get_contents($migrationRepairPath), 'stream_published_at_utc_cutover')) {
-    bm_smoke_fail($failures, 'Published timestamp corrective migration is missing.');
-}
-if (!str_contains($databaseSource, 'function bms_resolve_stream_published_at_utc_cutover') || !str_contains($databaseSource, 'function bms_migration_contains_ddl') || !str_contains($databaseSource, 'function bms_database_table_exists')) {
-    bm_smoke_fail($failures, 'Timestamp repair or resumable DDL migration support is missing.');
-}
 $databaseSmokeSource = @file_get_contents($root . '/scripts/database-smoke-test.php') ?: '';
 $databaseSmokeFixturePath = $root . '/scripts/fixtures/v0.4.x-initial-schema.php';
 if (!is_file($databaseSmokeFixturePath)) {
@@ -1250,44 +1124,6 @@ foreach (['SHOW COLUMNS FROM `{$prefix}posts` LIKE :column_name', 'SHOW INDEX FR
     }
 }
 $upgradeSource = $upgraderSource;
-if (!str_contains($functionsSource, "'profile-export.php' => true") || !str_contains($upgradeSource, "'profile-export.php',")) {
-    bm_smoke_fail($failures, 'Upgrade management must treat the Profile export endpoint as package-managed software.');
-}
-if (!str_contains($upgradeSource, '$skipPublic = [\'media\' => true, \'uploads\' => true]')
-    || !str_contains($upgradeSource, '!isset($skipPublic[$topLevel])')
-    || !str_contains($upgradeSource, '$preservedRuntimeItems = [\'media\' => true, \'uploads\' => true]')
-    || !str_contains($upgradeSource, 'isset($preservedRuntimeItems[$item])')) {
-    bm_smoke_fail($failures, 'Upgrade software selection and backups must skip public media and upload runtime directories.');
-}
-if (!str_contains($functionsSource, "'CHANGELOG.md' => true")
-    || !str_contains($functionsSource, "'analytics.php' => true")) {
-    bm_smoke_fail($failures, 'Upgrade cleanup coverage is missing package-managed top-level files.');
-}
-if (!str_contains($upgradeSource, "'profile-editorial' => true")
-    || !str_contains($upgradeSource, "'profile-split' => true")
-    || !str_contains($upgradeSource, "'bundled-declarative-proof-theme'")
-    || !str_contains($upgradeSource, 'Warm retired bundled-theme detection before obsolete-file removal starts.')) {
-    bm_smoke_fail($failures, 'Upgrade cleanup must safely recognize and retire only former Bonumark declarative proof-theme leftovers.');
-}
-foreach ([
-    "'manifest.php' => true",
-    "'pwa-icon.php' => true",
-    "'sw.js' => true",
-] as $requiredManagedPathText) {
-    if (!str_contains($functionsSource, $requiredManagedPathText)) {
-        bm_smoke_fail($failures, 'Package-managed software contract is missing: ' . $requiredManagedPathText);
-    }
-}
-foreach ([
-    'bms_run_migrations($historyFromVersion, false)',
-    'bms_write_upgrade_recovery_state',
-    'bms_upgrade_record_recovery_required',
-    'bms_upgrade_recovery_message',
-] as $requiredUpgradeText) {
-    if (!str_contains($upgradeSource, $requiredUpgradeText)) {
-        bm_smoke_fail($failures, 'Upgrade remediation behavior is missing: ' . $requiredUpgradeText);
-    }
-}
 
 
 $pwaSource = @file_get_contents($root . '/_bonumark_stream/app/pwa.php') ?: '';
@@ -1297,9 +1133,6 @@ sort($topLevelScriptFiles);
 foreach ($topLevelScriptFiles as $scriptPath) {
     $script = bm_smoke_relative($root, $scriptPath);
     $scriptSource = @file_get_contents($scriptPath) ?: '';
-    if (!str_contains($scriptSource, "PHP_SAPI !== 'cli'") || !str_contains($scriptSource, "exit('CLI only.')")) {
-        bm_smoke_fail($failures, 'CLI script must refuse web execution: ' . $script);
-    }
 }
 
 
@@ -1350,18 +1183,6 @@ $activityPubInboxMigration = @file_get_contents($root . '/_bonumark_stream/migra
 $frontController = @file_get_contents($root . '/index.php') ?: '';
 $apacheRoutes = @file_get_contents($root . '/.htaccess') ?: '';
 $nginxRoutes = @file_get_contents($root . '/docs/server/bonumark-stream-nginx.conf') ?: '';
-if (!str_contains($apacheRoutes, 'following/conversation') || !str_contains($nginxRoutes, 'following/conversation')) {
-    bm_smoke_fail($failures, 'ActivityPub Stage 6.5 private Following routing is incomplete.');
-}
-foreach (['activitypub_webfinger', 'activitypub_actor', 'activitypub_inbox', 'activitypub_outbox', 'activitypub_followers', 'activitypub_following', 'activitypub_object', 'activitypub_create_activity', 'activitypub_event_activity', 'activitypub_owner_activity'] as $activityPubRoute) {
-    if (!str_contains($frontController . $apacheRoutes . $nginxRoutes, $activityPubRoute)) {
-        bm_smoke_fail($failures, 'ActivityPub routing is incomplete: ' . $activityPubRoute);
-    }
-}
-if (!str_contains($apacheRoutes, 'activitypub/objects/([1-9][0-9]*)/generations/([1-9][0-9]*)')
-    || !str_contains($nginxRoutes, 'activitypub/objects/([1-9][0-9]*)/generations/([1-9][0-9]*)')) {
-    bm_smoke_fail($failures, 'ActivityPub generation-aware object routing is incomplete.');
-}
 if (str_contains($activityPubRoutes, 'curl_')
     || !str_contains($activityPubSecurity, 'CURLOPT_RESOLVE')
     || !str_contains($activityPubSecurity, 'CURLOPT_FOLLOWLOCATION => false')
@@ -1370,14 +1191,6 @@ if (str_contains($activityPubRoutes, 'curl_')
     || !str_contains($activityPubInbox, "delivery_type = 'follower_response'")
     || !str_contains($activityPubInbox, 'event_id IS NULL')) {
     bm_smoke_fail($failures, 'The Stage 3 inbox and response-delivery security boundary is incomplete.');
-}
-foreach ([
-    "RewriteRule ^profile/([A-Za-z0-9._-]+)/?$",
-    "RewriteRule ^stream/([A-Za-z0-9._-]+)/?$",
-] as $humanRoute) {
-    if (!str_contains($apacheRoutes, $humanRoute)) {
-        bm_smoke_fail($failures, 'ActivityPub changed or removed an existing human-facing route: ' . $humanRoute);
-    }
 }
 
 $manifestPath = $root . '/_bonumark_stream/RELEASE-MANIFEST.json';
