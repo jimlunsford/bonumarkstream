@@ -3,6 +3,18 @@
  * Admin Comments and Commenter accounts HTTP contract regression test against
  * a disposable install (scripts/fixtures/disposable-site.php).
  *
+ * Also: Comments loads its stylesheet and the account screens theirs, as
+ * the Commenter accounts place beside Comments. In Trash each comment offers
+ * Restore as approved, Restore as pending and Delete permanently, pressed as
+ * a browser submits them; deleting asks first, and confirming, for one
+ * comment or two, deletes what it names without a PHP warning; a bulk action
+ * with nothing selected says so. The status filters hold each count as its
+ * own element. Accounts has a hidden column header row, one list of records
+ * with Manage Account and one Actions menu each (Approve Account, Activate
+ * Account), separate pending verification and approval counts, account
+ * pictures, no table and no creation form; Add Commenter asks password
+ * managers not to fill its fields.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
@@ -51,10 +63,123 @@ function bms_comments_test_has_error(string $html): bool
     return preg_match('/class="[^"]*flash[^"]*error[^"]*"/', $html) === 1;
 }
 
+/** A page as a DOM, to read its lists, menus and forms. */
+function bms_comments_test_xpath(string $html): DOMXPath
+{
+    $document = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    return new DOMXPath($document);
+}
+
+/** A node's text, its white space collapsed; '' for no node. */
+function bms_comments_test_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
+}
+
+/** What a browser sends when $button submits $form: its hidden fields, a repeated name as a list, and the button's own name and value. */
+function bms_comments_test_submission(DOMXPath $xpath, DOMElement $form, ?DOMElement $button = null): array
+{
+    $fields = [];
+    foreach ($xpath->query('.//input[@type="hidden"][@name]', $form) as $input) {
+        $name = $input->getAttribute('name');
+        if (str_ends_with($name, '[]')) {
+            $fields[substr($name, 0, -2)][] = $input->getAttribute('value');
+        } else {
+            $fields[$name] = $input->getAttribute('value');
+        }
+    }
+    if ($button !== null && $button->getAttribute('name') !== '') {
+        $fields[$button->getAttribute('name')] = $button->getAttribute('value');
+    }
+    return $fields;
+}
+
+/**
+ * The records of the list named $list, keyed by comment id or by the name
+ * that labels the record: how many Actions disclosures each has and the
+ * disclosure's name, its links by text, and its buttons by accessible name
+ * with the form each submits, inside the disclosure and outside it.
+ */
+function bms_comments_test_records(string $html, string $list): array
+{
+    $xpath = bms_comments_test_xpath($html);
+    $records = [];
+    foreach ($xpath->query('//*[@role="list"][@aria-label="' . $list . '"]/*[@role="listitem"]') as $record) {
+        $menus = $xpath->query('.//details[summary]', $record);
+        $entry = ['menus' => $menus->length, 'summary' => $menus->length === 0 ? '' : bms_comments_test_text($xpath->query('./summary', $menus->item(0))->item(0)), 'outside' => [], 'menu' => [], 'links' => []];
+        foreach ($xpath->query('.//form//button[@type="submit"]', $record) as $button) {
+            $form = $xpath->query('ancestor::form[1]', $button)->item(0);
+            $entry[$xpath->query('ancestor::details', $button)->length > 0 ? 'menu' : 'outside'][bms_comments_test_text($button)] = ['action' => $form->getAttribute('action'), 'fields' => bms_comments_test_submission($xpath, $form, $button)];
+        }
+        foreach ($xpath->query('.//a[@href]', $record) as $link) {
+            $entry['links'][bms_comments_test_text($link)] = $link->getAttribute('href');
+        }
+        $labelledBy = $record->getAttribute('aria-labelledby');
+        $key = $record->hasAttribute('data-comment-id') ? $record->getAttribute('data-comment-id') : bms_comments_test_text($labelledBy === '' ? null : $xpath->query('//*[@id="' . $labelledBy . '"]')->item(0));
+        $records[$key] = $entry;
+    }
+    return $records;
+}
+
+/** Press the button named $name on record $key of the list $list, as a browser submits its form. */
+function bms_comments_test_press(string $site, array &$cookies, string $html, string $list, string $key, string $name): array
+{
+    $record = bms_comments_test_records($html, $list)[$key] ?? [];
+    $form = $record['outside'][$name] ?? $record['menu'][$name] ?? null;
+    if ($form === null) {
+        return ['status' => 0, 'headers' => [], 'body' => '', 'location' => ''];
+    }
+    return bts_request($site, (string)$form['action'], $cookies, $form['fields']);
+}
+
+/** The messages of the page's error notices. */
+function bms_comments_test_errors(string $html): array
+{
+    $xpath = bms_comments_test_xpath($html);
+    $notices = $xpath->query('//*[contains(concat(" ", normalize-space(@class), " "), " flash ")][contains(concat(" ", normalize-space(@class), " "), " error ")]//p');
+    return array_map(static fn(DOMNode $notice): string => bms_comments_test_text($notice), iterator_to_array($notices));
+}
+
+/**
+ * Whether the page links the stylesheet at $path, such as
+ * /assets/admin-comments.css, and the site serves it as CSS: the h=
+ * fingerprint of the link is the start of the SHA-256 of the file served.
+ */
+function bms_comments_test_stylesheet(string $site, string $html, string $path): bool
+{
+    foreach (bms_comments_test_xpath($html)->query('//link[@rel="stylesheet"][@href]') as $link) {
+        $href = $link->getAttribute('href');
+        if ((string)parse_url($href, PHP_URL_PATH) !== $path) {
+            continue;
+        }
+        parse_str((string)parse_url($href, PHP_URL_QUERY), $query);
+        $jar = [];
+        $css = bts_request($site, $href, $jar);
+        return $css['status'] === 200 && str_starts_with(bts_header($css, 'Content-Type'), 'text/css') && $css['body'] !== ''
+            && ($query['h'] ?? '') === substr(hash('sha256', $css['body']), 0, 16);
+    }
+    return false;
+}
+
+/** The PHP warnings, notices and errors the site's server logged after $offset bytes of its log. */
+function bms_comments_test_php_messages(string $root, int $offset): array
+{
+    clearstatcache(true, $root . '/http.log');
+    preg_match_all('/PHP (?:Warning|Notice|Fatal error|Parse error):[^\n]*/', substr((string)@file_get_contents($root . '/http.log'), $offset), $matches);
+    return $matches[0];
+}
+
 $site = bts_site_start([
     'timezone' => 'America/Indiana/Indianapolis',
     'config' => ['site_name' => 'Comments Fixture', 'site_tagline' => 'Saved tagline', 'site_admin_email' => 'saved@example.test', 'stream_published_at_utc_cutover' => '2025-01-01 00:00:00'],
     'accounts' => ['commenter' => 'commenter'],
+    // The server logs PHP warnings to its own log, http.log, which the Trash
+    // section reads.
+    'php_ini' => ['log_errors=1', 'error_log='],
 ]);
 $prefix = bts_site($site)['prefix'];
 $root = bts_site($site)['root'];
@@ -386,5 +511,241 @@ foreach (['approved', 'pending', 'trash'] as $status) {
     bts_expect($total > 200 && str_contains($statusLink['label'], (string)$total), ucfirst($status) . ' count includes records beyond the retrieval cap');
 }
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Comments and account management introduce no migrations');
+
+// The two screens in the Admin shell: each loads its own stylesheet, and
+// the account screens are the Commenter accounts place beside Comments.
+bts_section('Comments and account screens in the Admin shell', static function () use ($site, &$owner, $commenterId): void {
+    foreach ([['/admin/comments.php', '/assets/admin-comments.css'], ['/admin/users.php', '/assets/admin-accounts.css'], ['/admin/user-new.php', '/assets/admin-accounts.css']] as [$screen, $stylesheet]) {
+        $page = bts_request($site, $screen, $owner);
+        bts_check($page['status'] === 200 && bms_comments_test_stylesheet($site, $page['body'], $stylesheet), $screen . ' loads ' . $stylesheet . ', which the site serves as CSS');
+    }
+    foreach (['/admin/users.php' => 'page', '/admin/user-new.php' => 'location', '/admin/user-edit.php?id=' . $commenterId => 'location'] as $screen => $current) {
+        $xpath = bms_comments_test_xpath(bts_request($site, $screen, $owner)['body']);
+        $places = array_map(static fn(DOMElement $link): string => bms_comments_test_text($link) . ($link->hasAttribute('aria-current') ? ' (' . $link->getAttribute('aria-current') . ')' : ''), iterator_to_array($xpath->query('//nav[@aria-label="Comments navigation"]//a')));
+        bts_check($places === ['Comments', 'Commenter accounts (' . $current . ')'], $screen . ' marks Commenter accounts as the current place beside Comments (' . implode(', ', $places) . ')');
+    }
+});
+
+// Comments in Trash: the list, its bulk actions, and the buttons of each
+// record, pressed as a browser submits them. Deleting asks first, and the
+// confirmation, for one comment or several, deletes what it names.
+bts_section('Comments in Trash', static function () use ($site, &$owner, $pdo, $prefix, $root, $seed, $posts, $userIds): void {
+    $made = [];
+    foreach (['first', 'second', 'third', 'fourth', 'fifth'] as $n => $word) {
+        $date = '2026-02-0' . ($n + 1) . ' 12:00:00';
+        $seed->execute(['elm-slug', $posts['elm-slug'], $userIds['cedarhandle'], 'Trash menu fixture ' . $word . '.', 'trash', $date, $date, null]);
+        $made[$word] = (int)$pdo->lastInsertId();
+    }
+    $status = static fn(int $id): string => (string)(bms_comments_test_row($pdo, $prefix, 'comments', $id)['status'] ?? 'deleted');
+    $context = static fn(int $id): string => 'comment ' . $id . ' by Birch Display';
+    $view = '/admin/comments.php?status=trash&q=' . rawurlencode('Trash menu fixture');
+    $page = bts_request($site, $view, $owner);
+    $records = bms_comments_test_records($page['body'], 'Trash comments');
+    $xpath = bms_comments_test_xpath($page['body']);
+    bts_expect($page['status'] === 200 && $xpath->query('//*[@role="list"][@aria-label="Trash comments"]')->length === 1 && array_keys($records) === [$made['fifth'], $made['fourth'], $made['third'], $made['second'], $made['first']],
+        'The Trash view lists its comments as one list named Trash comments, newest first');
+    $options = array_map(static fn(DOMElement $option): string => bms_comments_test_text($option) . ' → ' . $option->getAttribute('value'), iterator_to_array($xpath->query('//select[@name="moderation_action"]/option')));
+    bts_check($options === ['Choose action → ', 'Restore as approved → bulk_approve', 'Restore as pending → bulk_pending', 'Delete permanently → bulk_delete'],
+        'In Trash the bulk actions are Restore as approved, Restore as pending and Delete permanently (' . implode('; ', $options) . ')');
+    $offers = [];
+    $expected = [];
+    foreach ($records as $id => $record) {
+        $offers[$id] = $record['menus'] . ' "' . $record['summary'] . '": ' . implode(', ', array_keys($record['outside'])) . ' | ' . implode(', ', array_keys($record['menu']));
+        $expected[$id] = '1 "Actions for ' . $context($id) . '": Restore as approved: ' . $context($id) . ' | Restore as pending: ' . $context($id) . ', Delete permanently: ' . $context($id);
+    }
+    bts_check($offers === $expected, 'A comment in Trash offers Restore as approved, and an Actions menu named for it with Restore as pending and Delete permanently (' . (reset($offers) ?: 'none') . ')');
+
+    // The bulk form as rendered, with an action chosen and no comment.
+    $bulkForm = $xpath->query('//select[@name="moderation_action"]/ancestor::form[1]')->item(0);
+    bts_expect($bulkForm instanceof DOMElement, 'The Trash view has its bulk action form');
+    $bulk = static function (DOMXPath $xpath, DOMElement $form, string $label, array $chosen): array {
+        $fields = bms_comments_test_submission($xpath, $form);
+        foreach ($xpath->query('.//select[@name="moderation_action"]/option', $form) as $option) {
+            if (bms_comments_test_text($option) === $label) {
+                $fields['moderation_action'] = $option->getAttribute('value');
+            }
+        }
+        foreach ($xpath->query('//input[@type="checkbox"][@name="selected[]"][@form="' . $form->getAttribute('id') . '"]') as $box) {
+            if (in_array((int)$box->getAttribute('value'), $chosen, true)) {
+                $fields['selected'][] = $box->getAttribute('value');
+            }
+        }
+        return [(string)$form->getAttribute('action'), $fields];
+    };
+    $before = $pdo->query("SELECT * FROM `{$prefix}comments` ORDER BY id")->fetchAll();
+    [$action, $fields] = $bulk($xpath, $bulkForm, 'Restore as approved', []);
+    $response = bts_request($site, $action, $owner, $fields);
+    $errors = bms_comments_test_errors(bts_request($site, $view, $owner)['body']);
+    bts_check($response['status'] === 302 && $errors === ['Select at least one comment before applying a bulk action.'] && $before === $pdo->query("SELECT * FROM `{$prefix}comments` ORDER BY id")->fetchAll(),
+        'A bulk action with no comment selected says to select one and changes nothing (' . implode(' ', $errors) . ')');
+
+    $response = bms_comments_test_press($site, $owner, $page['body'], 'Trash comments', (string)$made['first'], 'Restore as approved: ' . $context($made['first']));
+    bts_check($response['status'] === 302 && $status($made['first']) === 'approved', 'Restore as approved approves the comment (' . $status($made['first']) . ')');
+    $page = bts_request($site, $view, $owner);
+    $response = bms_comments_test_press($site, $owner, $page['body'], 'Trash comments', (string)$made['second'], 'Restore as pending: ' . $context($made['second']));
+    bts_check($response['status'] === 302 && $status($made['second']) === 'pending', 'Restore as pending returns the comment to Pending (' . $status($made['second']) . ')');
+
+    // Delete permanently asks first; the confirmation deletes what it names.
+    clearstatcache(true, $root . '/http.log');
+    $logOffset = (int)filesize($root . '/http.log');
+    $confirm = static function (array $confirmation, string $question) use ($site, &$owner): array {
+        $xpath = bms_comments_test_xpath($confirmation['body']);
+        $button = $xpath->query('//form//button[@type="submit"][normalize-space()="Delete permanently"]')->item(0);
+        $form = $button === null ? null : $xpath->query('ancestor::form[1]', $button)->item(0);
+        if ($confirmation['status'] !== 200 || bms_comments_test_text($xpath->query('//h2[@id="comments_delete_title"]')->item(0)) !== $question || !$form instanceof DOMElement) {
+            return ['status' => 0, 'headers' => [], 'body' => '', 'location' => ''];
+        }
+        return bts_request($site, $form->getAttribute('action'), $owner, bms_comments_test_submission($xpath, $form, $button));
+    };
+    $page = bts_request($site, $view, $owner);
+    $before = $pdo->query("SELECT * FROM `{$prefix}comments` ORDER BY id")->fetchAll();
+    $confirmation = bms_comments_test_press($site, $owner, $page['body'], 'Trash comments', (string)$made['third'], 'Delete permanently: ' . $context($made['third']));
+    bts_check($confirmation['status'] === 200 && $before === $pdo->query("SELECT * FROM `{$prefix}comments` ORDER BY id")->fetchAll(), 'Delete permanently first asks to confirm and deletes nothing');
+    $response = $confirm($confirmation, 'Permanently delete this comment?');
+    bts_check($response['status'] === 302 && $status($made['third']) === 'deleted' && $status($made['fourth']) === 'trash' && $status($made['fifth']) === 'trash',
+        'Confirming "Permanently delete this comment?" deletes that comment and no other');
+    $page = bts_request($site, $view, $owner);
+    $xpath = bms_comments_test_xpath($page['body']);
+    $bulkForm = $xpath->query('//select[@name="moderation_action"]/ancestor::form[1]')->item(0);
+    [$action, $fields] = $bulkForm instanceof DOMElement ? $bulk($xpath, $bulkForm, 'Delete permanently', [$made['fourth'], $made['fifth']]) : ['', []];
+    $before = $pdo->query("SELECT * FROM `{$prefix}comments` ORDER BY id")->fetchAll();
+    $confirmation = $action === '' ? ['status' => 0, 'body' => ''] : bts_request($site, $action, $owner, $fields);
+    bts_check($confirmation['status'] === 200 && count($fields['selected'] ?? []) === 2 && $before === $pdo->query("SELECT * FROM `{$prefix}comments` ORDER BY id")->fetchAll(), 'Delete permanently for two selected comments asks to confirm and deletes nothing');
+    $response = $confirm($confirmation, 'Permanently delete 2 comments?');
+    bts_check($response['status'] === 302 && $status($made['fourth']) === 'deleted' && $status($made['fifth']) === 'deleted' && $status($made['first']) === 'approved',
+        'Confirming "Permanently delete 2 comments?" deletes both and no other');
+    $messages = bms_comments_test_php_messages($root, $logOffset);
+    bts_check($messages === [], 'Deleting from Trash, one comment or two, runs without a PHP warning (' . implode(' ', $messages) . ')');
+});
+
+// The filters of both screens: each status link names its status and
+// holds its count as a separate element.
+bts_section('Status filters', static function () use ($site, &$owner, $pdo, $prefix): void {
+    $comments = $pdo->query("SELECT status, COUNT(*) FROM `{$prefix}comments` GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $users = $pdo->query("SELECT status, COUNT(*) FROM `{$prefix}users` GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
+    foreach ([
+        ['/admin/comments.php', 'Comment status filters', ['Approved | ' . (int)($comments['approved'] ?? 0), 'Pending | ' . (int)($comments['pending'] ?? 0), 'Trash | ' . (int)($comments['trash'] ?? 0)]],
+        ['/admin/users.php', 'Account status filters', ['All | ' . array_sum(array_map('intval', $users)), 'Active | ' . (int)($users['active'] ?? 0), 'Pending | ' . (int)($users['pending'] ?? 0), 'Inactive | ' . (int)($users['inactive'] ?? 0)]],
+    ] as [$screen, $name, $expected]) {
+        $xpath = bms_comments_test_xpath(bts_request($site, $screen, $owner)['body']);
+        $links = [];
+        foreach ($xpath->query('//nav[@aria-label="' . $name . '"]//a') as $link) {
+            $links[] = implode(' | ', array_map(static fn(DOMElement $part): string => bms_comments_test_text($part), iterator_to_array($xpath->query('./*', $link))));
+        }
+        bts_check($links === $expected, $screen . ' filter links hold the status and its count as two elements (' . implode('; ', $links) . ')');
+    }
+});
+
+// Commenter accounts: the record list, its Actions menus, the pending
+// summary, the account pictures, and the separate Add Commenter screen.
+bts_section('Commenter accounts', static function () use ($site, &$owner, $pdo, $prefix, $root, $userSeed): void {
+    $made = [];
+    foreach ([['reviewfixture', 'Review Fixture', 'pending'], ['secondreview', 'Second Review Fixture', 'pending'], ['pausedfixture', 'Paused Fixture', 'inactive'], ['avatarfixture', 'Avatar Fixture', 'active']] as [$username, $displayName, $accountStatus]) {
+        $userSeed->execute([$username, $displayName, $username . '@example.test', '2026-01-01 12:00:00', password_hash('disposable-password', PASSWORD_DEFAULT), $accountStatus, null, null]);
+        $made[$username] = (int)$pdo->lastInsertId();
+    }
+    $picture = 'media/accounts-fixture/avatar.png';
+    $pictureBytes = (string)base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
+    @mkdir($root . '/media/accounts-fixture', 0700, true);
+    file_put_contents($root . '/' . $picture, $pictureBytes);
+    $pdo->prepare("UPDATE `{$prefix}users` SET avatar_path=?, profile_visibility='private' WHERE id=?")->execute([$picture, $made['avatarfixture']]);
+    $accountStatus = static fn(string $username): string => (string)(bms_comments_test_row($pdo, $prefix, 'users', $made[$username])['status'] ?? 'missing');
+    $pending = static fn(): array => array_map('intval', $pdo->query("SELECT SUM(status='pending' AND email_verified_at IS NULL), SUM(status='pending' AND email_verified_at IS NOT NULL) FROM `{$prefix}users`")->fetch(PDO::FETCH_NUM));
+    $summary = static function (string $html): array {
+        $xpath = bms_comments_test_xpath($html);
+        return array_map(static fn(DOMNode $part): string => bms_comments_test_text($part), iterator_to_array($xpath->query('//nav[@aria-label="Account status filters"]/preceding-sibling::*[1]/span')));
+    };
+
+    $page = bts_request($site, '/admin/users.php', $owner);
+    $xpath = bms_comments_test_xpath($page['body']);
+    [$verification, $approval] = $pending();
+    $read = $summary($page['body']);
+    bts_check($read === ['Pending verification ' . $verification, 'Pending approval ' . $approval] && $verification !== $approval,
+        'Above the filters, Accounts counts the accounts pending verification and those pending approval apart (' . implode('; ', $read) . ')');
+    $header = $xpath->query('//*[@role="list"][@aria-label="Accounts"]/preceding-sibling::*[1]')->item(0);
+    $columns = $header === null ? [] : array_map(static fn(DOMNode $column): string => bms_comments_test_text($column), iterator_to_array($xpath->query('./span', $header)));
+    bts_check($header instanceof DOMElement && $header->getAttribute('aria-hidden') === 'true' && $columns === ['Account', 'Email', 'Type', 'Status', 'Actions'],
+        'Above the accounts, a column header row reads Account | Email | Type | Status | Actions, hidden from assistive technology (' . implode(' | ', $columns) . ')');
+    $records = bms_comments_test_records($page['body'], 'Accounts');
+    $names = $pdo->query("SELECT display_name FROM `{$prefix}users` ORDER BY display_name, username")->fetchAll(PDO::FETCH_COLUMN);
+    bts_check($xpath->query('//*[@role="list"][@aria-label="Accounts"]')->length === 1 && array_keys($records) === $names,
+        'The accounts form one list named Accounts, one list item per account, each named by its account (' . count($records) . ' of ' . count($names) . ')');
+    $offers = [];
+    $expected = [];
+    foreach (['reviewfixture' => ['Approve Account', 'Deactivate Account'], 'pausedfixture' => ['Activate Account', 'Move to Pending'], 'avatarfixture' => ['Move to Pending', 'Deactivate Account']] as $username => $labels) {
+        $name = bms_comments_test_row($pdo, $prefix, 'users', $made[$username])['display_name'] . ' (@' . $username . ')';
+        $record = $records[substr($name, 0, (int)strpos($name, ' (@'))] ?? ['menus' => 0, 'summary' => '', 'outside' => [], 'menu' => [], 'links' => []];
+        $offers[$username] = $record['menus'] . ' "' . $record['summary'] . '": ' . implode(', ', array_keys($record['menu'])) . ' | outside: ' . count($record['outside']) . ' | ' . ($record['links']['Manage Account for ' . $name] ?? 'no Manage Account');
+        $expected[$username] = '1 "Actions for ' . $name . '": ' . implode(', ', array_map(static fn(string $label): string => $label . ' for ' . $name, $labels)) . ' | outside: 0 | /admin/user-edit.php?id=' . $made[$username];
+    }
+    bts_check($offers === $expected, 'An account offers Manage Account and one Actions menu, named for it, that holds its status actions (' . implode('; ', $offers) . ')');
+    $ownerRecord = $records['Owner'] ?? ['menu' => ['missing' => []], 'outside' => []];
+    bts_check($ownerRecord['menu'] === [] && $ownerRecord['outside'] === [], 'The Admin account offers no status action');
+    $pictures = [];
+    foreach ($xpath->query('//*[@role="list"][@aria-label="Accounts"]/*[@role="listitem"]') as $item) {
+        foreach ($xpath->query('.//img', $item) as $image) {
+            $pictures[] = bms_comments_test_text($xpath->query('//*[@id="' . $item->getAttribute('aria-labelledby') . '"]')->item(0)) . ': ' . $image->getAttribute('src') . ' "' . $image->getAttribute('alt') . '"';
+        }
+    }
+    $jar = [];
+    $served = bts_request($site, '/' . $picture, $jar);
+    bts_check($pictures === ['Avatar Fixture: /' . $picture . ' "Avatar Fixture"'] && $served['status'] === 200 && $served['body'] === $pictureBytes,
+        'An account with a profile picture shows it in its record, and the others show none (' . implode('; ', $pictures) . ')');
+    $listed = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/auth.php';
+        $rows = [];
+        foreach (bms_list_users() as $row) {
+            $rows[$row['username']] = [array_key_exists('profile_visibility', $row) ? $row['profile_visibility'] : 'missing', array_key_exists('avatar_path', $row) ? $row['avatar_path'] : 'missing'];
+        }
+        $routes = [];
+        foreach (['users.php', 'user-new.php', 'user-edit.php'] as $script) {
+            $routes[$script] = bms_admin_route_capability($script);
+        }
+        bts_out(['rows' => $rows, 'routes' => $routes]);
+        PHP);
+    $stored = [];
+    foreach ($pdo->query("SELECT username, profile_visibility, avatar_path FROM `{$prefix}users`")->fetchAll() as $row) {
+        $stored[$row['username']] = [$row['profile_visibility'], $row['avatar_path']];
+    }
+    ksort($stored);
+    $rows = (array)($listed['rows'] ?? []);
+    ksort($rows);
+    bts_check($rows === $stored && ($rows['avatarfixture'] ?? []) === ['private', $picture], 'The account list carries each account\'s profile visibility and picture');
+    bts_check(($listed['routes'] ?? []) === ['users.php' => 'manage_users', 'user-new.php' => 'manage_users', 'user-edit.php' => 'manage_users'], 'Accounts, Add Commenter and the account editor are routes that require managing accounts');
+
+    $response = bms_comments_test_press($site, $owner, $page['body'], 'Accounts', 'Review Fixture', 'Approve Account for Review Fixture (@reviewfixture)');
+    $page = bts_request($site, '/admin/users.php', $owner);
+    $read = $summary($page['body']);
+    bts_check($response['status'] === 302 && $accountStatus('reviewfixture') === 'active' && $read === ['Pending verification ' . $verification, 'Pending approval ' . ($approval - 1)],
+        'Approve Account makes the pending account active and the approval count drops by one (' . implode('; ', $read) . ')');
+    $response = bms_comments_test_press($site, $owner, $page['body'], 'Accounts', 'Paused Fixture', 'Activate Account for Paused Fixture (@pausedfixture)');
+    bts_check($response['status'] === 302 && $accountStatus('pausedfixture') === 'active', 'Activate Account makes the inactive account active');
+
+    // Accounts has no table and no creation form; Add Commenter opens one.
+    $xpath = bms_comments_test_xpath($page['body']);
+    bts_check($xpath->query('//table | //*[contains(concat(" ", normalize-space(@class), " "), " admin-table ")]')->length === 0, 'Accounts lists records, not a table');
+    $adds = array_values(array_filter(bts_links($page['body']), static fn(array $link): bool => $link['label'] === 'Add Commenter'));
+    bts_check($xpath->query('//input[@name="new_commenter_username"] | //h2[normalize-space()="Add commenter"]')->length === 0 && count($adds) === 1 && $adds[0]['href'] === '/admin/user-new.php',
+        'Accounts has no Add commenter form; its Add Commenter action opens the Add Commenter screen');
+    $new = bts_request($site, '/admin/user-new.php', $owner);
+    $xpath = bms_comments_test_xpath($new['body']);
+    $form = $xpath->query('//form[.//input[@name="new_commenter_username"]]')->item(0);
+    $fields = [];
+    foreach (['new_commenter_username', 'new_commenter_display_name', 'new_commenter_email', 'new_commenter_password'] as $field) {
+        $input = $xpath->query('//input[@name="' . $field . '"]')->item(0);
+        $fields[$field] = $input instanceof DOMElement ? $input->getAttribute('type') . ' ' . $input->getAttribute('autocomplete') . ($input->hasAttribute('data-1p-ignore') ? ' 1p-ignore' : '') . ' lpignore=' . $input->getAttribute('data-lpignore') : 'missing';
+    }
+    bts_check($form instanceof DOMElement && $form->getAttribute('autocomplete') === 'off' && $fields === [
+        'new_commenter_username' => 'text off 1p-ignore lpignore=true',
+        'new_commenter_display_name' => 'text off 1p-ignore lpignore=true',
+        'new_commenter_email' => 'email off 1p-ignore lpignore=true',
+        'new_commenter_password' => 'password new-password 1p-ignore lpignore=true',
+    ], 'Add Commenter asks browsers and password managers not to fill its fields, and to treat the password as a new one (' . implode('; ', $fields) . ')');
+    $submission = $form instanceof DOMElement ? bms_comments_test_submission($xpath, $form) : [];
+    $submission += ['new_commenter_username' => 'formfixture', 'new_commenter_display_name' => 'Form Fixture', 'new_commenter_email' => 'formfixture@example.test', 'new_commenter_password' => 'form-fixture-orchid-58'];
+    $response = bts_request($site, '/admin/user-new.php', $owner, $submission);
+    $created = $pdo->query("SELECT role, status FROM `{$prefix}users` WHERE username='formfixture'")->fetch();
+    bts_check($response['status'] === 302 && is_array($created) && $created['role'] === 'commenter' && $created['status'] === 'active', 'The Add Commenter form, filled in, creates an active commenter');
+});
 
 bts_finish('Admin Comments management runtime regression');

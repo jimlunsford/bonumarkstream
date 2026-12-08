@@ -35,6 +35,14 @@
  * - the media picker in the Stream Post editor and the Page editor, whose
  *   upload drop zones have a --admin-border-strong border at 3:1 or more.
  *
+ * The record lists of Stream posts, Pages and Comments: Select all checks
+ * every record of its own list and clears them; an Actions menu opens below
+ * its button, lined up with it, without changing its record's height, in
+ * front of the record after it, and closes when another opens, on Escape
+ * (focus returns to its button) and on a click outside. Each status filter of
+ * Comments and Accounts is a row at least 44px tall with its label, then its
+ * count at the row's gap, in bold tabular figures.
+ *
  * It also checks that the Visual pane of the editor uses the Admin font, and
  * that the installed-app colors default to black: the
  * installer stores #000000, and the theme-color meta tag, the manifest, and
@@ -523,6 +531,70 @@ bts_section('Notices (L33, L37)', static function () use ($source, $report): voi
     bts_check(($info['title'] ?? '') === 'Note' && str_contains((string)($info['text'] ?? ''), 'Nothing changed. Choose a bulk action first.') && $styled($info, 'rgb(255, 255, 255)'),
         'An info notice is titled Note (' . ($info['title'] ?? 'not rendered') . ')');
     palette_expect_tokens($results, 'notice-info', 'An info notice draws only --admin-* token colors');
+});
+
+// The record lists of Stream posts, Pages and Comments: Select all checks
+// the records of its own list, and an Actions menu opens below its button,
+// in front of the record after it, and closes again. The status filters of
+// Comments and Accounts lay out each label and its count side by side.
+bts_section('Record lists', static function () use ($source, $report): void {
+    $site = bts_site_start(['source' => $source]);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        foreach (['first', 'second', 'third'] as $n => $word) {
+            $date = '2026-01-0' . ($n + 1);
+            bms_upsert_database_content(['slug' => 'records-' . $word, 'title' => 'Records ' . $word, 'description' => '', 'body' => 'Records fixture ' . $word . '.', 'date' => $date, 'stream_created_at' => $date . ' 12:00:00'], 'published', 'records-' . $word . '.md', $owner);
+            bms_upsert_database_content(['slug' => 'records-page-' . $word, 'title' => 'Records page ' . $word, 'description' => '', 'body' => 'Records page ' . $word . '.', 'date' => $date], 'pages/published', 'records-page-' . $word . '.md', $owner);
+        }
+        $post = (int)$pdo->query('SELECT id FROM `' . $prefix . "posts` WHERE slug = 'records-first'")->fetchColumn();
+        $comment = $pdo->prepare('INSERT INTO `' . $prefix . "comments` (post_slug, post_id, user_id, body, status, created_at, updated_at, approved_at) VALUES ('records-first', ?, ?, ?, 'trash', ?, ?, NULL)");
+        foreach (['first', 'second', 'third'] as $n => $word) {
+            $date = '2026-01-0' . ($n + 1) . ' 13:00:00';
+            $comment->execute([$post, $owner, 'Records comment ' . $word . '.', $date, $date]);
+        }
+        PHP);
+    $lists = [
+        'posts' => ['Stream posts', '/admin/content.php?q=' . rawurlencode('Records fixture'), 'Stream posts', 'Select this page', 'right'],
+        'pages' => ['Pages', '/admin/pages.php?q=' . rawurlencode('Records page'), 'Pages', null, 'right'],
+        'comments' => ['Comments in Trash', '/admin/comments.php?status=trash', 'Trash comments', 'Select all shown', 'left'],
+    ];
+    $results = palette_browser('records', $site, $report, [
+        'password' => BTS_OWNER_PASSWORD,
+        'lists' => array_map(static fn(string $name, array $list): array => ['name' => $name, 'url' => $list[1], 'list' => $list[2], 'selectAll' => $list[3]], array_keys($lists), $lists),
+        'filters' => [['name' => 'comments', 'url' => '/admin/comments.php', 'nav' => 'Comment status filters'], ['name' => 'accounts', 'url' => '/admin/users.php', 'nav' => 'Account status filters']],
+    ]);
+    foreach ($lists as $name => [$label, , , $selectAll, $side]) {
+        $entry = (array)($results['values']['lists'][$name] ?? []);
+        $count = (int)($entry['records'] ?? 0);
+        if ($selectAll === null) {
+            bts_expect($count === 3, $label . ': the list shows its three records (' . $count . ')');
+        } else {
+            bts_check($count === 3 && ($entry['before'] ?? null) === array_fill(0, 3, false) && ($entry['all'] ?? null) === array_fill(0, 3, true) && ($entry['none'] ?? null) === array_fill(0, 3, false),
+                $label . ': ' . $selectAll . ' checks every record of the list, and clearing it clears them (' . bts_show([$entry['all'] ?? null, $entry['none'] ?? null]) . ')');
+        }
+        $closed = (array)($entry['closed'] ?? []);
+        $opened = (array)($entry['opened'] ?? []);
+        $edge = $side === 'right' ? 'right' : 'left';
+        $below = (float)($opened['panel']['top'] ?? 0) - (float)($opened['summary']['bottom'] ?? 0);
+        $aligned = abs((float)($opened['panel'][$edge] ?? 0) - (float)($opened['details'][$edge] ?? -99));
+        $moved = abs((float)($opened['record']['height'] ?? 0) - (float)($closed['record']['height'] ?? -99));
+        bts_check(empty($closed['shown']) && !empty($opened['shown']) && ($opened['position'] ?? '') === 'absolute' && $below >= 2 && $below <= 12 && $aligned <= 1 && $moved < 1,
+            $label . ': an Actions menu opens below its button, lined up with its ' . $edge . ' edge, without changing the height of its record (' . ($opened['position'] ?? 'not shown') . ', ' . round($below, 1) . 'px below, ' . round($aligned, 1) . 'px off, ' . round($moved, 1) . 'px taller)');
+        bts_check(!empty($opened['front']['overNext']) && !empty($opened['front']['inPanel']), $label . ': the open Actions menu is drawn in front of the record after it (' . bts_show($opened['front'] ?? null) . ')');
+        bts_check(($entry['other'] ?? null) === ['opened' => true, 'before' => false], $label . ': opening another Actions menu closes the open one (' . bts_show($entry['other'] ?? null) . ')');
+        bts_check(($entry['escape'] ?? null) === ['open' => false, 'focus' => true], $label . ': Escape closes an Actions menu and gives focus back to its button (' . bts_show($entry['escape'] ?? null) . ')');
+        bts_check(($entry['outside'] ?? null) === false, $label . ': a click outside an Actions menu closes it');
+    }
+    foreach (['comments' => 'Comments', 'accounts' => 'Accounts'] as $name => $label) {
+        $links = (array)($results['values']['filters'][$name] ?? []);
+        $off = array_filter($links, static fn(array $link): bool => ($link['parts'] ?? 0) !== 2 || ($link['label'] ?? '') === '' || preg_match('/^\d+$/', (string)($link['count'] ?? '')) !== 1
+            || !in_array($link['display'] ?? '', ['flex', 'inline-flex'], true) || (float)($link['rowGap'] ?? 0) < 4 || abs((float)($link['gap'] ?? 0) - (float)($link['rowGap'] ?? 0)) > 0.5
+            || (float)($link['height'] ?? 0) < 44 || (float)($link['line'] ?? 99) > 1
+            || ($link['countWeight'] ?? '') !== '800' || ($link['labelWeight'] ?? '') === '800' || !str_contains((string)($link['numeric'] ?? ''), 'tabular-nums'));
+        bts_check(count($links) >= 3 && $off === [], $label . ': each status filter is a row at least 44px tall with its label, then its count at the row\'s gap, in bold tabular figures ('
+            . implode('; ', array_map(static fn(array $link): string => ($link['label'] ?? '') . ' | ' . ($link['count'] ?? '') . ' ' . ($link['display'] ?? '') . ' ' . ($link['height'] ?? '') . 'px tall, gap ' . ($link['gap'] ?? '') . '/' . ($link['rowGap'] ?? '') . 'px, '
+                . ($link['countWeight'] ?? '') . ' ' . ($link['numeric'] ?? ''), $links)) . ')');
+    }
 });
 
 if (!$keepReport) {

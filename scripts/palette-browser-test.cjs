@@ -534,6 +534,95 @@ function previewBarStyles() {
       await page.locator('.flash.notice.info').waitFor();
       result.values.notices['notice-info'] = await describe('.flash.notice.info');
       await record('notice-info', {scope: '.flash.notice.info'});
+    } else if (scenario === 'records') {
+      // The record lists at 1440 x 900: what Select all and an Actions menu
+      // do, where the open menu sits, and how each status filter lays out
+      // its label and its count.
+      await signIn();
+      result.values.lists = {};
+      for (const list of args.lists) {
+        await page.goto(base + list.url);
+        const records = page.locator('[role="list"][aria-label="' + list.list + '"] > [role="listitem"]');
+        const entry = {records: await records.count(), before: null, all: null, none: null};
+        // A list without bulk actions, such as Pages, has no Select all.
+        if (list.selectAll) {
+          const boxes = records.locator('input[type="checkbox"][name="selected[]"]');
+          const checked = () => boxes.evaluateAll((inputs) => inputs.map((input) => input.checked));
+          const selectAll = page.getByLabel(list.selectAll, {exact: true});
+          entry.before = await checked();
+          await selectAll.click();
+          entry.all = await checked();
+          await selectAll.click();
+          entry.none = await checked();
+        }
+        const menu = (index) => records.nth(index).locator('details:has(> summary)').first();
+        const summary = (index) => menu(index).locator('xpath=./summary');
+        // The menu's boxes, and what is drawn in the open panel's lower part,
+        // where it reaches over the next record.
+        const geometry = (index) => menu(index).evaluate((details) => {
+          const box = (element) => {
+            const rect = element.getBoundingClientRect();
+            return {top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height};
+          };
+          const button = details.querySelector(':scope > summary');
+          const panel = button.nextElementSibling;
+          const record = details.closest('[role="listitem"]');
+          const next = record.nextElementSibling;
+          // A closed menu's panel is skipped content: checkVisibility() is false.
+          const shown = panel.checkVisibility({visibilityProperty: true});
+          const entry = {open: details.open, shown, position: getComputedStyle(panel).position, details: box(details), summary: box(button), panel: box(panel), record: box(record), front: null};
+          if (shown && next) {
+            const below = next.getBoundingClientRect();
+            const top = Math.max(entry.panel.top, below.top);
+            const bottom = Math.min(entry.panel.bottom, below.bottom);
+            const hit = bottom - top > 4 ? document.elementFromPoint(entry.panel.left + entry.panel.width / 2, (top + bottom) / 2) : null;
+            entry.front = {overNext: bottom - top > 4, inPanel: Boolean(hit && panel.contains(hit))};
+          }
+          return entry;
+        });
+        await records.nth(0).evaluate((element) => element.scrollIntoView({block: 'start'}));
+        await page.evaluate(() => window.scrollBy(0, -120));
+        entry.closed = await geometry(0);
+        await summary(0).click();
+        entry.opened = await geometry(0);
+        await page.locator('h1').first().click();
+        entry.outside = await menu(0).evaluate((details) => details.open);
+        // The second record's menu first: the first record's open menu
+        // covers the next record's button, as it is drawn in front of it.
+        await summary(1).click();
+        await summary(0).click();
+        entry.other = {opened: await menu(0).evaluate((details) => details.open), before: await menu(1).evaluate((details) => details.open)};
+        await menu(0).locator('xpath=./summary/following-sibling::*[1]').locator('a, button').first().focus();
+        await page.keyboard.press('Escape');
+        entry.escape = await menu(0).evaluate((details) => ({open: details.open, focus: document.activeElement === details.querySelector(':scope > summary')}));
+        result.values.lists[list.name] = entry;
+        step('list ' + list.name);
+      }
+      result.values.filters = {};
+      for (const filter of args.filters) {
+        await page.goto(base + filter.url);
+        result.values.filters[filter.name] = await page.locator('nav[aria-label="' + filter.nav + '"] a').evaluateAll((links) => links.map((link) => {
+          const [label, count] = Array.from(link.children);
+          if (!label || !count) return {label: link.textContent.trim().replace(/\s+/g, ' '), parts: link.children.length};
+          const first = label.getBoundingClientRect();
+          const second = count.getBoundingClientRect();
+          const row = getComputedStyle(link);
+          return {
+            label: label.textContent.trim(),
+            count: count.textContent.trim(),
+            parts: link.children.length,
+            display: row.display,
+            rowGap: parseFloat(row.columnGap) || 0,
+            height: Math.round(link.getBoundingClientRect().height * 10) / 10,
+            gap: Math.round((second.left - first.right) * 10) / 10,
+            line: Math.round(Math.abs((first.top + first.bottom) / 2 - (second.top + second.bottom) / 2) * 10) / 10,
+            labelWeight: getComputedStyle(label).fontWeight,
+            countWeight: getComputedStyle(count).fontWeight,
+            numeric: getComputedStyle(count).fontVariantNumeric,
+          };
+        }));
+        step('filters ' + filter.name);
+      }
     } else {
       throw Error('Unknown scenario ' + scenario);
     }

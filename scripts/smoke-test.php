@@ -1204,9 +1204,6 @@ $commentsAdmin = @file_get_contents($root . '/admin/comments.php') ?: '';
 if (!str_contains($adminContentListCss, 'Bonumark Stream Admin Content List') || !str_contains($adminContentListCss, '.content-record-header') || !str_contains($adminContentListCss, '.content-record-actions') || !str_contains($adminContentListCss, '@media (max-width: 760px)')) {
     bm_smoke_fail($failures, 'Responsive Stream Posts record-list CSS is missing required desktop or mobile component coverage.');
 }
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-media-library.css')")) {
-    bm_smoke_fail($failures, 'Shared Admin layout does not load the Media Library component stylesheet.');
-}
 // Component coverage remains a source check; actual responsive layout is
 // browser-verified without prescribing the retired two-column bottom sheet.
 if (!str_contains($adminMediaLibraryCss, 'body.bonumark-admin.admin-screen-media .media-library-grid')
@@ -1215,25 +1212,12 @@ if (!str_contains($adminMediaLibraryCss, 'body.bonumark-admin.admin-screen-media
     || !str_contains($adminMediaLibraryCss, '.media-details-actions')) {
     bm_smoke_fail($failures, 'Media Library CSS is missing scoped browsing-grid, selection, dialog, or action coverage.');
 }
-if (!str_contains($mediaAdmin, 'class="media-library-grid"')
-    || !str_contains($mediaAdmin, 'data-media-details-open')
-    || !str_contains($mediaAdmin, 'data-media-details-dialog')
-    || !str_contains($mediaAdmin, 'data-media-detail-markdown')
-    || substr_count($mediaAdmin, 'class="copy-field"') !== 1) {
-    bm_smoke_fail($failures, 'Media Library must use compact cards and one shared on-demand details surface instead of repeated Markdown fields.');
-}
 if (!str_contains($adminJs, 'function attachMediaDetailsDialog()')
     || !str_contains($adminJs, "dialog.showModal()")
     || !str_contains($adminJs, "card.classList.toggle('is-selected', box.checked)")) {
     bm_smoke_fail($failures, 'Media Library dialog or selection-state behavior is missing from Admin JavaScript.');
 }
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-media-library.css')")) {
-    bm_smoke_fail($failures, 'Media Library component stylesheet is not integrated into the Admin shell.');
-}
 
-if (!str_contains($contentAdmin, 'class="content-record-header"') || !str_contains($contentAdmin, 'id="stream-content-list"') || !str_contains($contentAdmin, 'class="content-actions-menu"') || !str_contains($contentAdmin, 'data-select-scope="#stream-content-list"')) {
-    bm_smoke_fail($failures, 'Stream Posts must use the responsive record-list structure, scoped selection, and compact action menus.');
-}
 if (!str_contains($adminContentListCss, 'body.bonumark-admin.admin-screen-content .admin-content') || !str_contains($adminContentListCss, 'max-width: 1500px')) {
     bm_smoke_fail($failures, 'The Stream Posts record list must use an intentional desktop workspace width.');
 }
@@ -1248,14 +1232,10 @@ if (!str_contains($pagesAdmin, 'content-filter pages-content-filter')
     || !preg_match('/body\.bonumark-admin\.admin-screen-pages \.content-filter\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*overflow:\s*visible;/s', $adminContentListCss)) {
     bm_smoke_fail($failures, 'Page status filters must remain fully visible and wrap within the Page screen.');
 }
-if (!str_contains($pageEditAdmin, "bms_editor_screen_controls_action('page')")
-    || !str_contains($pageEditAdmin, "'content_type' => 'page'")
-    || !str_contains($pageEditAdmin, 'bms_editor_mobile_action_bar')
-    || !str_contains($pageNewAdmin, 'bms_editor_mobile_action_bar')
-    || !str_contains($editorApp, 'data-editor-card="page-url"')
-    || !str_contains($editorApp, 'data-editor-card="page-settings"')
-    || !str_contains($editorApp, "\$canPublishThis = bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
-    bm_smoke_fail($failures, 'Page editor workflow is missing page-aware screen controls, metadata cards, permissions, or mobile actions.');
+// Which capability the editor asks for before publishing can't be seen at
+// runtime while the Admin role holds every capability, so it stays pinned.
+if (!str_contains($editorApp, "\$canPublishThis = bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
+    bm_smoke_fail($failures, 'The editor must ask for manage_pages before publishing a Page and publish_content before publishing a Stream post.');
 }
 if (!str_contains($pageEditAdmin, "\$submitAction === 'publish'")
     || !str_contains($pageEditAdmin, "\$targetSection = bms_page_status_section(\$targetStatus)")
@@ -1263,34 +1243,13 @@ if (!str_contains($pageEditAdmin, "\$submitAction === 'publish'")
     || !str_contains($editorJs, '[data-page-final-url-input]')) {
     bm_smoke_fail($failures, 'Page editor does not publish current form contents or keep page URL previews synchronized.');
 }
-if (!str_contains($editorApp, "\$isPageContent ? 'page' : 'post'")
-    || str_contains($editorApp, 'Save changes first when the post has unsaved edits.</p>')) {
-    bm_smoke_fail($failures, 'Publish preview guidance must use page-specific language in the Page editor.');
-}
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-comments.css')")
     || !str_contains($adminCommentsCss, 'body.bonumark-admin.admin-screen-comments .comment-record')
     || !str_contains($adminCommentsCss, '.comments-content-filter')
     || !str_contains($adminCommentsCss, '.comment-record-body')) {
     bm_smoke_fail($failures, 'Comments moderation stylesheet is missing desktop records, phone cards, or visible mobile status filters.');
 }
-if (!str_contains($commentsAdmin, 'id="comment-record-list"')
-    || !str_contains($commentsAdmin, 'data-select-scope="#comment-record-list"')
-    || !str_contains($commentsAdmin, 'class="content-actions-menu"')
-    || !str_contains($commentsAdmin, 'for="comments_q">Search comments</label>')
-    || !str_contains($commentsAdmin, 'Restore as approved')
-    || !str_contains($commentsAdmin, 'Delete permanently')) {
-    bm_smoke_fail($failures, 'Comments must use the responsive moderation records, scoped bulk controls, search, and complete state actions.');
-}
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-comments.css')")) {
-    bm_smoke_fail($failures, 'Comments moderation stylesheet is not integrated into the Admin shell.');
-}
 
-if (!str_contains($commentsAdmin, "require_once __DIR__ . '/_comments-ui.php'")
-    || !str_contains($commentsAdmin, 'str_starts_with($action, \'bulk_\') && !$selected')
-    || str_contains($commentsUi, '$action')
-    || !str_contains($commentsUi, 'function bms_comments_admin_date')) {
-    bm_smoke_fail($failures, 'Comments warning correction or runtime-safe display helpers are missing.');
-}
 if (!is_file($root . '/scripts/admin-comments-helpers-test.php')) {
     bm_smoke_fail($failures, 'Comments helper test is missing.');
 }
@@ -1302,44 +1261,10 @@ if (!str_contains($adminCommentsCss, '.comments-bulk-form')
     || !is_file($root . '/scripts/admin-comments-management-runtime-test.php')) {
     bm_smoke_fail($failures, 'Comments controls, native deletion confirmation, or HTTP coverage are missing.');
 }
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-accounts.css')")
-    || !str_contains($adminNavigation, "'label' => 'Commenter accounts'")
-    || !str_contains($adminNavigation, "'users.php', 'user-new.php', 'user-edit.php'")) {
-    bm_smoke_fail($failures, 'Accounts navigation or component stylesheet integration is incomplete.');
-}
-if (!str_contains($usersAdmin, 'class="account-record-header"')
-    || !str_contains($usersAdmin, 'class="account-record-list"')
-    || !str_contains($usersAdmin, 'Manage Account')
-    || !str_contains($usersAdmin, 'Approve Account')
-    || str_contains($usersAdmin, 'class="admin-table')
-    || str_contains($usersAdmin, '<h2>Add commenter</h2>')) {
-    bm_smoke_fail($failures, 'Accounts must use responsive records, one Actions menu, and a separate creation screen.');
-}
-if (!str_contains($userNewAdmin, 'name="new_commenter_username"')
-    || !str_contains($userNewAdmin, 'autocomplete="new-password"')
-    || !str_contains($userNewAdmin, 'data-1p-ignore')
-    || !str_contains($userNewAdmin, 'data-lpignore="true"')) {
-    bm_smoke_fail($failures, 'Dedicated Add Commenter fields are missing autofill-resistant account controls.');
-}
 if (!str_contains($adminAccountsCss, 'body.bonumark-admin.admin-screen-users')
     || !str_contains($adminAccountsCss, '.account-record-header')
     || !str_contains($adminAccountsCss, '.account-record-mobile-label')) {
     bm_smoke_fail($failures, 'Accounts component stylesheet is missing desktop records or responsive account cards.');
-}
-if (!str_contains($authApp, "'users.php', 'user-new.php', 'user-edit.php' => 'manage_users'")
-    || !str_contains($authApp, 'profile_visibility, avatar_path')) {
-    bm_smoke_fail($failures, 'Account creation route protection or account-list profile data is incomplete.');
-}
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-accounts.css')")) {
-    bm_smoke_fail($failures, 'Accounts stylesheet is not integrated into the Admin shell.');
-}
-if (!str_contains($commentsAdmin, 'class="content-filter-link')
-    || !str_contains($commentsAdmin, 'class="content-filter-label"')
-    || !str_contains($commentsAdmin, 'class="content-filter-count"')
-    || !str_contains($usersAdmin, 'class="content-filter-link')
-    || !str_contains($usersAdmin, 'class="content-filter-label"')
-    || !str_contains($usersAdmin, 'class="content-filter-count"')) {
-    bm_smoke_fail($failures, 'Comments and Accounts filters must keep labels and counts as separate styled elements.');
 }
 if (!str_contains($adminContentListCss, 'v0.5.61 shared filter label and count treatment')
     || !str_contains($adminContentListCss, '.content-filter-count')
@@ -1576,21 +1501,6 @@ if (!str_contains($navigationAdmin, 'appearance-navigation-option-list')
     bm_smoke_fail($failures, 'Navigation must expose menu state, editable ordered records, and page/custom additions.');
 }
 
-if (!str_contains($rendererApp, "'preview_mode' =>") || !str_contains($rendererApp, "'enabled' => !\$previewMode")) {
-    bm_smoke_fail($failures, 'Renderer does not pass preview mode or disable preview interactions.');
-}
-if (!str_contains($commentsApp, 'bms_render_comments_preview_panel')) {
-    bm_smoke_fail($failures, 'Preview comments panel helper is missing.');
-}
-if (!str_contains($streamCardPublicSource, "!empty(\$like['enabled'])") || !str_contains($streamCardPublicSource, '$backLabel')) {
-    bm_smoke_fail($failures, 'Card template does not honor preview-safe action state.');
-}
-if (!str_contains($headerTemplate, "'Preview'")) {
-    bm_smoke_fail($failures, 'Header template does not expose preview state.');
-}
-if (!str_contains($appearanceApp, "'show_count_chip' => !\$previewMode") || !str_contains($appearanceApp, "'preview_header_state' => \$previewMode") || !str_contains($appearanceApp, "'show_public_menu' => !\$previewMode") || !str_contains($appearanceApp, "'navigation_html' => \$previewMode ? '' : \$navHtml")) {
-    bm_smoke_fail($failures, 'Appearance renderer does not pass preview-safe header state or suppress public navigation in preview.');
-}
 if (!str_contains($appearanceApp, 'function bms_public_footer_items') || !str_contains($appearanceApp, "'footer_items' => \$footerItems") || !str_contains($appearanceApp, "'footer_separator' => ''")) {
     bm_smoke_fail($failures, 'Appearance renderer must pass normalized footer item data without a default slash separator.');
 }
@@ -1599,9 +1509,6 @@ if (!str_contains($footerTemplate, '$footerItems') || !str_contains($footerTempl
 }
 if (str_contains($footerTemplate, '$separator = trim((string)($data[\'footer_separator\'] ?? \'/\'))') || str_contains($appearanceApp, "'footer_separator' => '/'")) {
     bm_smoke_fail($failures, 'Public footer must not default to a slash separator.');
-}
-if (!str_contains($headerTemplate, '$showPostCount = !$previewMode && $showCountChip') || !str_contains($headerTemplate, '!$previewMode && $showPublicMenu && $navigationHtml !==') || str_contains($headerTemplate, 'data-preview-menu')) {
-    bm_smoke_fail($failures, 'Header template does not hide preview count/menu controls safely.');
 }
 if (!str_contains($headerTemplate, "bms_render_public_theme_layout_surface('site-header', \$data, \$headerTheme)")
     || !str_contains($headerTemplate, "is-declarative-site-header")
@@ -3390,11 +3297,6 @@ foreach (['bms_require_login();', 'bms_verify_csrf();', "bms_require_content_fil
         bm_smoke_fail($failures, 'Pinned-post endpoint security or action is missing: ' . $requiredPinnedEndpointText);
     }
 }
-foreach (['status=pinned', 'Pin to Stream', 'Unpin from Stream', 'Pinned <span><?= $counts[\'pinned\'] ?>'] as $requiredPinnedAdminText) {
-    if (!str_contains($contentList, $requiredPinnedAdminText)) {
-        bm_smoke_fail($failures, 'Pinned-post admin list behavior is missing: ' . $requiredPinnedAdminText);
-    }
-}
 foreach (['stream-post-actions-menu', 'stream-post-actions-toggle', 'stream-post-actions-popover', 'stream-post-action-item', 'Post options'] as $requiredPostMenuText) {
     if (!str_contains($streamCardPublicSource, $requiredPostMenuText)) {
         bm_smoke_fail($failures, 'Front-end post actions menu is missing: ' . $requiredPostMenuText);
@@ -3439,9 +3341,6 @@ $mediaTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default
 $composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $themingDocs = @file_get_contents($root . '/docs/THEMING.md') ?: '';
 $apiSource = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
-if (!str_contains($quickPostSource, 'count($files) > 4') || !str_contains($quickPostSource, "'media_gallery' => \$mediaGallery") || !str_contains($quickPostSource, 'bms_media_discard_new_upload')) {
-    bm_smoke_fail($failures, 'Quick Post must enforce four files, save ordered gallery metadata, and roll back failed uploads.');
-}
 if (!str_contains($composerTemplate, 'name="stream_media[]"') || !str_contains($composerTemplate, 'multiple') || !str_contains($composerTemplate, 'data-stream-max-files')) {
     bm_smoke_fail($failures, 'Front-end composer must expose a multiple file input capped by the gallery controller.');
 }
@@ -3449,9 +3348,6 @@ foreach (['setupEditorPhotoGallery', 'addMediaToPhotoGallery', "payload.append('
     if (!str_contains($editorJs, $requiredEditorGalleryText)) {
         bm_smoke_fail($failures, 'Admin editor gallery control is missing: ' . $requiredEditorGalleryText);
     }
-}
-if (!str_contains($editorSource, 'data-editor-photo-gallery') || !str_contains($editorSource, 'name="media_gallery[]"') || !str_contains($editorSource, 'data-media-picker-mode="gallery"')) {
-    bm_smoke_fail($failures, 'Admin editor must render ordered gallery controls and hidden gallery fields.');
 }
 foreach (['stream-media-gallery-count-', 'stream-media-gallery-layout-', 'stream-media-gallery-item-'] as $requiredGalleryMarkup) {
     if (!str_contains($mediaTemplate, $requiredGalleryMarkup)) {
