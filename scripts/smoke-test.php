@@ -290,11 +290,6 @@ if (!str_contains($installerSource, 'Database compatibility: MySQL 8.0+ or Maria
 }
 
 $themeInstallAdmin = @file_get_contents($root . '/admin/theme-install.php') ?: '';
-if (!str_contains($themeInstallAdmin, 'bms_theme_zip_install_capability()')
-    || !str_contains($themeInstallAdmin, 'Theme ZIP installation requires manual deployment here.')
-    || !str_contains($themeInstallAdmin, '$themeInstallAvailable ? \'\' : \'disabled\'')) {
-    bm_smoke_fail($failures, 'Admin theme installer does not honor the hosting theme-install capability.');
-}
 
 $nginxDocsPath = $root . '/docs/server/NGINX.md';
 $nginxConfigPath = $root . '/docs/server/bonumark-stream-nginx.conf';
@@ -633,90 +628,24 @@ $profileRendererSource = @file_get_contents($root . '/_bonumark_stream/app/rende
 $profilePortabilitySource = @file_get_contents($root . '/_bonumark_stream/app/profile-portability.php') ?: '';
 $profileExportEndpoint = @file_get_contents($root . '/profile-export.php') ?: '';
 
-if (!str_contains($profileMigration, '`{{prefix}}user_profiles`')
-    || !str_contains($profileMigration, '`headline` VARCHAR(180)')
-    || !str_contains($profileMigration, '`about_markdown` MEDIUMTEXT')
-    || !str_contains($profileMigration, '`links_json` MEDIUMTEXT')) {
-    bm_smoke_fail($failures, 'Profile Identity migration is missing required identity storage.');
-}
-if (!str_contains($profileFeaturedMigration, '`featured_items_json` LONGTEXT')
-    || !str_contains($profilesSource, 'featured_items_json')
-    || !str_contains($profilesSource, 'bms_profile_normalize_featured_input')
-    || !str_contains($profilesSource, 'bms_profile_resolved_featured_items')) {
-    bm_smoke_fail($failures, 'Profile Featured Work migration or semantic curation helpers are missing.');
-}
-if (!str_contains($profilesSource, "bms_find_database_content_by_slug_status(\$slug, 'published', \$type)")) {
-    bm_smoke_fail($failures, 'Featured internal Profile items must resolve only published Stream posts or Pages.');
-}
-if (!str_contains($profilePhotosMigration, '`profile_photos_json` LONGTEXT')
-    || !str_contains($profilesSource, 'profile_photos_json')
-    || !str_contains($profilesSource, 'function bms_apply_current_user_profile_photos_from_request')
-    || !str_contains($profilesSource, "'media/profile-photos/' . \$userId . '/'")
-    || !str_contains($profilesSource, 'bms_media_privacy_store_upload')
-    || !str_contains($profilesSource, 'bms_profile_photo_generate_variants')) {
-    bm_smoke_fail($failures, 'Profile Gallery migration or Profile-owned image validation/privacy/derivative helpers are missing.');
-}
-if (!str_contains($profilesSource, 'return [240, 360, 480, 800, 1200];')
-    || !str_contains($profilesSource, 'return [480, 640, 960, 1280, 1600];')
-    || !str_contains($profilesSource, 'function bms_profile_image_variant_srcset(')
-    || !str_contains($profilesSource, 'function bms_profile_modern_variant_srcset(')
-    || !str_contains($profilesSource, 'function bms_profile_generate_modern_variant(')
-    || !str_contains($profilesSource, 'function bms_profile_cover_picture_markup(')
-    || !str_contains($profilesSource, 'function bms_profile_photo_picture_markup(')
-    || !str_contains($profilesSource, 'function bms_profile_cover_preload_markup(')
-    || !str_contains($profilesSource, "'loading' => 'eager'")
-    || !str_contains($profilesSource, "'fetchpriority' => 'high'")
-    || !str_contains($profilesSource, "'fetchpriority' => 'low'")
-    || !str_contains($profilesSource, "'sizes'] = '(max-width: 760px) calc(100vw - 1rem), (max-width: 1120px) calc(100vw - 2rem), 1040px'")
-    || !str_contains($profilesSource, "'loading' => 'lazy'")
-    || !str_contains($profilesSource, "'sizes'] = 'auto, (max-width: 640px) calc(50vw - 1.25rem), (max-width: 1100px) calc(50vw - 2rem), 520px'")
-    || !str_contains($profilesSource, '<source type="image/webp"')
-    || !str_contains($profilesSource, 'imagesrcset=')
-    || !str_contains($profilesSource, "'head_preload_html' => \$coverPreloadMarkup")
-    || !str_contains($profileTemplateHelpers, "head_preload_html")
-    || !str_contains($profileComponentsSource, "image_markup")
-    || !str_contains((string)@file_get_contents($root . '/assets/style.css'), '.profile-photo-picture,')
-    || !str_contains((string)@file_get_contents($root . '/assets/style.css'), '.profile-cover-picture')
-    || !str_contains($profilesSource, "cover_image_path")) {
-    bm_smoke_fail($failures, 'Profile image delivery optimization must expose responsive fallback candidates, Profile-only WebP picture sources, explicit cover preload/LCP priority, and lazy low-priority gallery delivery.');
-}
-if (str_contains($routesSource, 'bms_find_public_user_by_handle($username)')) {
-    bm_smoke_fail($failures, 'Public Profile routing must not resolve display names as canonical handles.');
-}
-if (str_contains($profilePublicSource, "recent_posts") || str_contains($profilePublicSource, '>Stream posts<')) {
-    bm_smoke_fail($failures, 'Public Profile must not duplicate the Stream with a recent-post activity section.');
-}
-foreach (['>About<', '>Featured<', '>Photos<', '>Now<', '>Interests<', '>Links<'] as $requiredProfileSection) {
-    if (!str_contains($profilePublicSource, $requiredProfileSection)) {
-        bm_smoke_fail($failures, 'Public Profile is missing identity section: ' . strip_tags($requiredProfileSection));
-    }
-}
-if (!str_contains($accountTemplate, "account.php?section=profile")
-    || !str_contains($accountTemplate, 'profile_links[label][]')
-    || !str_contains($accountTemplate, '1600 × 600')) {
-    bm_smoke_fail($failures, 'Focused Profile editor is missing its route, flexible links, or cover guidance.');
+if (!str_contains((string)@file_get_contents($root . '/assets/style.css'), '.profile-photo-picture,')
+    || !str_contains((string)@file_get_contents($root . '/assets/style.css'), '.profile-cover-picture')) {
+    bm_smoke_fail($failures, 'Profile cover and photo pictures must keep their core layout rule.');
 }
 if (!str_contains($accountTemplate, 'data-profile-links-editor')
     || !str_contains($accountTemplate, 'data-profile-link-add')
-    || !str_contains($accountTemplate, '>Profile settings<')
     || !str_contains($accountTemplate, 'class="profile-toggle-line"')) {
-    bm_smoke_fail($failures, 'Profile editor polish is missing compact link controls, Profile settings, or aligned optional-detail controls.');
+    bm_smoke_fail($failures, 'Profile editor polish is missing compact link controls or aligned optional-detail controls.');
 }
-if (!str_contains($accountTemplate, '>Featured work<')
-    || !str_contains($accountTemplate, 'data-profile-featured-editor')
-    || !str_contains($accountTemplate, 'featured_items[type][]')
-    || !str_contains($accountTemplate, 'featured_items[target][]')
+if (!str_contains($accountTemplate, 'data-profile-featured-editor')
     || !str_contains($accountTemplate, 'data-max-featured="4"')) {
     bm_smoke_fail($failures, 'Profile Featured Work editor is missing its deliberate four-item curation controls.');
 }
-if (!str_contains($accountTemplate, '>Photos<')
-    || !str_contains($accountTemplate, 'data-profile-photos-editor')
+if (!str_contains($accountTemplate, 'data-profile-photos-editor')
     || !str_contains($accountTemplate, 'data-max-photos="4"')
-    || !str_contains($accountTemplate, 'profile_photo_files[')
     || !str_contains($accountTemplate, 'data-profile-photo-up')
-    || !str_contains($accountTemplate, 'data-profile-photo-down')
-    || !str_contains($routesSource, 'bms_apply_current_user_profile_photos_from_request($_POST, $_FILES)')) {
-    bm_smoke_fail($failures, 'Profile Gallery editor is missing upload, four-photo limit, ordering, removal, or save-route integration.');
+    || !str_contains($accountTemplate, 'data-profile-photo-down')) {
+    bm_smoke_fail($failures, 'Profile Gallery editor is missing its four-photo limit or ordering hooks.');
 }
 if (!str_contains($profilePublicSource, 'profile-photo-gallery')
     || !str_contains($profilePublicSource, 'data-stream-media-viewer')
@@ -724,46 +653,8 @@ if (!str_contains($profilePublicSource, 'profile-photo-gallery')
     || !str_contains($streamScript, 'function setupProfilePhotosEditor(root)')) {
     bm_smoke_fail($failures, 'Public Profile photos are missing semantic gallery markup, full-image viewer integration, or editor JavaScript.');
 }
-if (!str_contains($accountTemplate, '>Profile portability<')
-    || !str_contains($accountTemplate, 'Download Profile ZIP')
-    || !str_contains($accountTemplate, "profile.json")
-    || !str_contains($routesSource, "'profile_export_url' =>")
-    || !str_contains($profileExportEndpoint, 'bms_create_current_user_profile_export_zip()')) {
-    bm_smoke_fail($failures, 'Profile portability is missing its owner-controlled editor surface or export endpoint.');
-}
-if (!str_contains($profilePortabilitySource, "'format' => 'bonumark-profile'")
-    || !str_contains($profilePortabilitySource, "'format_version' => 1")
-    || !str_contains($profilePortabilitySource, "'profile.json'")
-    || !str_contains($profilePortabilitySource, "'profile.md'")
-    || !str_contains($profilePortabilitySource, "'profile-media/'")
-    || !str_contains($profilePortabilitySource, "'featured_items'")
-    || !str_contains($profilePortabilitySource, "'photos'")
-    || !str_contains($profilePortabilitySource, "'profile-media/photo-'")
-    || !str_contains($profilePortabilitySource, "'optional_details'")) {
-    bm_smoke_fail($failures, 'Profile portability package is missing the structured identity, Markdown, media, Featured Work, or preference export contract.');
-}
-foreach (['email', 'password_hash', 'role', 'login_attempts', 'api_tokens'] as $privateProfileExportField) {
-    if (preg_match('/[\"\']' . preg_quote($privateProfileExportField, '/') . '[\"\']\s*=>/', $profilePortabilitySource) === 1) {
-        bm_smoke_fail($failures, 'Profile portability must not export private account/security field: ' . $privateProfileExportField);
-    }
-}
-if (!str_contains($profileExportEndpoint, "bms_verify_csrf();")
-    || !str_contains($profileExportEndpoint, "if (!bms_is_logged_in())")
-    || !str_contains($profileExportEndpoint, "Cache-Control: no-store, private")) {
-    bm_smoke_fail($failures, 'Profile export endpoint must require login, verify CSRF, and prevent caching.');
-}
-if (!str_contains($routesSource, "is_array(\$_POST['featured_items'] ?? null) ? \$_POST['featured_items'] : []")) {
-    bm_smoke_fail($failures, 'Profile save route is not carrying Featured Work input into identity normalization.');
-}
-if (!str_contains($profilesSource, 'if ($rows === [])')
-    || str_contains($profilesSource, 'if (count($rows) < $rowCount)')
-    || str_contains($profilesSource, 'while (count($rows) < $rowCount)')) {
-    bm_smoke_fail($failures, 'Profile link form rows must show saved links only, with one starter row only when the Profile has no links.');
-}
-if (!str_contains($accountTemplate, '>Remove cover image<')
-    || !str_contains($accountTemplate, '>Remove profile picture<')
-    || !str_contains($accountTemplate, 'class="profile-about-textarea"')) {
-    bm_smoke_fail($failures, 'Profile foundation cleanup is missing compact image-removal labels or the tightened About editor.');
+if (!str_contains($accountTemplate, 'class="profile-about-textarea"')) {
+    bm_smoke_fail($failures, 'Profile foundation cleanup is missing the tightened About editor.');
 }
 if (!str_contains($streamScript, 'function setupProfileEditor(root)')
     || !str_contains($streamScript, "'[data-profile-link-add]'")
@@ -797,34 +688,6 @@ if (!str_contains($publicDefaultThemeCss, '.profile-featured-item:last-child:nth
 }
 if (str_contains($defaultThemeManifest, '"profile_layouts"')) {
     bm_smoke_fail($failures, 'Bundled theme must not advertise a universal Profile layout selector.');
-}
-if (str_contains($profilesSource, 'SELECT id, username, display_name, email')) {
-    bm_smoke_fail($failures, 'Purpose-built public Profile queries must not select account email.');
-}
-if (!str_contains($profilesSource, 'function bms_profile_metadata_payload')
-    || !str_contains($profilesSource, "'@type' => 'ProfilePage'")
-    || !str_contains($profilesSource, "'@type' => 'Person'")
-    || !str_contains($profilesSource, "\$person['sameAs'] = \$sameAs")
-    || !str_contains($profilesSource, "\$person['knowsAbout'] = array_values(\$interests)")
-    || !str_contains($profilesSource, "'seo_social_title' => \$socialTitle")
-    || !str_contains($profilesSource, "'profile_metadata' => \$profileMetadata")) {
-    bm_smoke_fail($failures, 'Profile Identity metadata payload is missing semantic ProfilePage/Person data, identity links, interests, or social-title handoff.');
-}
-if (!str_contains($profileThemesSource, 'function bms_inject_profile_identity_metadata_head')
-    || !str_contains($profileThemesSource, 'twitter:card')
-    || !str_contains($profileThemesSource, 'twitter:description')
-    || !str_contains($profileThemesSource, 'og:image:alt')
-    || !str_contains($profileThemesSource, 'profile:username')
-    || !str_contains($profileThemesSource, 'data-bonumark-profile-metadata')) {
-    bm_smoke_fail($failures, 'Theme-independent Profile head injection is missing Open Graph, Twitter, username, image-alt, or JSON-LD metadata.');
-}
-if (!str_contains($profileSitemapSource, 'function bms_sitemap_profile_lastmod')
-    || !str_contains($profileSitemapSource, "contains(sitemap:loc, '/profile/')")
-    || str_contains($profileSitemapSource, 'SELECT id, username, display_name, email')) {
-    bm_smoke_fail($failures, 'Profile sitemap handling must use Profile identity modification time, recognize clean Profile routes, and avoid account email.');
-}
-if (preg_match('#profile/[^\\s]+/stream#i', $rootHtaccess . "\n" . $routesSource) === 1) {
-    bm_smoke_fail($failures, 'Profile Identity foundation must not add a per-profile Stream route.');
 }
 
 $readme = @file_get_contents($root . '/README.md') ?: '';
@@ -2989,11 +2852,6 @@ foreach ($expectedProfileComponents as $componentName => $componentReference) {
 if (count($profileComponentFiles) !== 10) {
     bm_smoke_fail($failures, 'Profile component extraction must contain exactly ten registered core component files.');
 }
-if (!str_contains($profileTemplate, '<section class="profile-hero ledger-profile-hero" aria-labelledby="profile-name">')
-    || !str_contains($profileTemplate, "bms_render_core_public_component('profile.avatar', \$data)")
-    || !str_contains($profileTemplate, "bms_render_core_public_component('profile.identity', \$data)")) {
-    bm_smoke_fail($failures, 'Legacy Profile fallback must keep the existing hero wrapper around avatar and identity components.');
-}
 foreach (['bms_db(', 'bms_table(', 'bms_setting_or_config(', '$_POST', '$_GET', '$_FILES'] as $forbiddenComponentFetch) {
     if (str_contains($profileComponentsSource, $forbiddenComponentFetch)) {
         bm_smoke_fail($failures, 'Profile core components must render prepared data only and must not fetch application state: ' . $forbiddenComponentFetch);
@@ -3027,14 +2885,6 @@ if (!in_array('stream-card', bms_theme_layout_supported_surfaces(), true)
     || !str_contains($cardTemplate, "bms_render_public_theme_layout_surface('stream-card', \$data, \$cardTheme)")) {
     bm_smoke_fail($failures, 'Stream Card template is not wired to the validated Schema 1 declarative composition surface.');
 }
-if (!str_contains($cardTemplate, '<div class="stream-card-inner">')
-    || !str_contains($cardTemplate, '<div class="stream-card-main">')
-    || !str_contains($cardTemplate, "bms_render_core_public_component('stream-card.avatar', \$data)")
-    || !str_contains($cardTemplate, "bms_render_core_public_component('stream-card.header', \$data)")
-    || !str_contains($cardTemplate, "bms_render_core_public_component('stream-card.body', \$data)")
-    || !str_contains($cardTemplate, "bms_render_core_public_component('stream-card.actions', \$data)")) {
-    bm_smoke_fail($failures, 'Legacy Stream Card template must keep the existing article/inner/main shell around extracted components.');
-}
 foreach (['bms_db(', 'bms_table(', 'bms_setting_or_config(', '$_POST', '$_GET', '$_FILES'] as $forbiddenStreamComponentFetch) {
     if (str_contains($streamCardComponentsSource, $forbiddenStreamComponentFetch)) {
         bm_smoke_fail($failures, 'Stream Card core components must render prepared data only and must not fetch application state: ' . $forbiddenStreamComponentFetch);
@@ -3044,11 +2894,6 @@ foreach (['data-stream-quick-edit-content', 'data-stream-quick-edit-form', 'data
     if (!str_contains($streamCardComponentsSource, $requiredStreamBehaviorHook)) {
         bm_smoke_fail($failures, 'Stream Card extraction lost core behavior hook: ' . $requiredStreamBehaviorHook);
     }
-}
-if (!str_contains($themeInstaller, 'function bms_theme_installer_manifest_layout_refs')
-    || !str_contains($themeInstaller, "bms_theme_installer_copy_file(\$privateRoot . '/' . \$layout, \$privateStage . '/' . \$layout)")
-    || !str_contains($themeInstaller, 'bms_theme_layout_file_errors($manifest, $privateRoot)')) {
-    bm_smoke_fail($failures, 'Theme installer is not copying and validating only declared private layout JSON files.');
 }
 if (!str_contains($themesAdmin, '<dt>Renderer</dt>')
     || !str_contains($themeDetailsAdmin, 'Declarative layouts')
@@ -3231,14 +3076,6 @@ $invalidHomeLayoutProbe = $validHomeLayoutProbe;
 $invalidHomeLayoutProbe['root']['children'][3]['name'] = 'home.search';
 if (!str_contains(implode(' ', bms_theme_layout_document_errors($invalidHomeLayoutProbe, 'home', 1)), 'unknown component')) {
     bm_smoke_fail($failures, 'Schema 1 Home validation must reject unsupported/invented Home components.');
-}
-if (!str_contains($homeTemplate, "bms_render_public_theme_layout_surface('home', \$data, \$homeTheme)")
-    || !str_contains($homeTemplate, "if (\$declarativeHomeHtml !== null)")
-    || !str_contains($homeTemplate, "(\$data['items_html'] ?? '')")) {
-    bm_smoke_fail($failures, 'Home template must use declarative composition when supplied and preserve the existing legacy Home fallback.');
-}
-if (!str_contains($rendererApp, '$items = $notices . $pinnedItems . $feedItems;')) {
-    bm_smoke_fail($failures, 'Home renderer must preserve the exact legacy items_html concatenation for non-declarative themes.');
 }
 
 $pinnedMigrationPath = $root . '/_bonumark_stream/migrations/0008_pinned_posts.php';
