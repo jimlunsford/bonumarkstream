@@ -25,6 +25,7 @@ foreach ([2,3,4] as $count) {
     check($links->length===$count,'Every gallery item has a route');
     for ($i=0;$i<$count;$i++) {
         check(str_contains($links->item($i)->getAttribute('aria-label'),'Open photo '.($i+1).' of '.$count), 'Gallery position is distinguishable');
+        check($links->item($i)->hasAttribute('data-stream-media-viewer'), 'Every gallery photo link opens in the photo viewer');
         check($images->item($i)->getAttribute('alt')===($i===0 ? 'Gold sun above blue mountains.' : ''),'Authored or empty alt is preserved');
     }
     check(str_contains($links->item(0)->getAttribute('aria-label'),'Gold sun'), 'Link name includes authored description');
@@ -33,7 +34,9 @@ foreach ([2,3,4] as $count) {
 check(str_contains(bms_markdown_to_html('![](/media/decorative.jpg)'), 'alt=""'), 'Explicit Markdown decorative alt remains empty');
 $html=renderFixture('media',['type'=>'image','url'=>'/media/empty.jpg','alt'=>'']);
 check(str_contains($html,'aria-label="Open photo. No image description provided."'), 'Empty-alt linked image still has an accessible action name');
+$doc=new DOMDocument(); @$doc->loadHTML($html); $link=$doc->getElementsByTagName('a')->item(0);
+check($link && $link->hasAttribute('data-stream-media-viewer') && $link->getElementsByTagName('img')->length===1, 'A linked single image opens in the photo viewer');
 $bms_component_data=['like'=>['enabled'=>true,'count'=>2,'liked'=>false,'label'=>'2 likes','action_label'=>'Like this post.']];
 ob_start(); include dirname(__DIR__).'/_bonumark_stream/app/views/default/components/stream-card/actions.php'; $html=ob_get_clean();
 check(str_contains($html,'aria-label="Like this post. 2 likes"') && str_contains($html,'class="stream-like-sr-text">Like</span>') && str_contains($html,'class="stream-like-text">2</span>'), 'Visible Like action and full accessible count agree');
-echo "PASS public semantics: six landmarks, skip focus, three galleries, authored/empty alt, named image actions, visible Like contract\n";
+echo "PASS public semantics: six landmarks, skip focus, three galleries, authored/empty alt, named image actions, photo viewer links, visible Like contract\n";

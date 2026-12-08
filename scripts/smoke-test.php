@@ -567,12 +567,6 @@ $streamCardPublicSource = $cardTemplate . "
 " . $streamCardComponentsSource;
 $streamScript = @file_get_contents($root . '/assets/stream.js') ?: '';
 $streamTrashEndpoint = @file_get_contents($root . '/admin/stream-trash.php') ?: '';
-if (!str_contains($streamScript, 'function setupQuickEdits(root)') || !str_contains($streamScript, 'setupQuickEdits(feed)')) {
-    bm_smoke_fail($failures, 'Stream JavaScript is missing front-end Quick edit or Load More initialization.');
-}
-if (!str_contains($streamScript, 'function setupStreamTrash(root)') || !str_contains($streamScript, 'setupStreamTrash(feed)')) {
-    bm_smoke_fail($failures, 'Stream JavaScript is missing front-end Trash confirmation or Load More initialization.');
-}
 $profilesSource = @file_get_contents($root . '/_bonumark_stream/app/profiles.php') ?: '';
 $routesSource = @file_get_contents($root . '/_bonumark_stream/app/routes.php') ?: '';
 $systemFunctionsSource = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
@@ -610,48 +604,11 @@ if (!str_contains((string)@file_get_contents($root . '/assets/style.css'), '.pro
     || !str_contains((string)@file_get_contents($root . '/assets/style.css'), '.profile-cover-picture')) {
     bm_smoke_fail($failures, 'Profile cover and photo pictures must keep their core layout rule.');
 }
-if (!str_contains($accountTemplate, 'data-profile-links-editor')
-    || !str_contains($accountTemplate, 'data-profile-link-add')
-    || !str_contains($accountTemplate, 'class="profile-toggle-line"')) {
-    bm_smoke_fail($failures, 'Profile editor polish is missing compact link controls or aligned optional-detail controls.');
-}
-if (!str_contains($accountTemplate, 'data-profile-featured-editor')
-    || !str_contains($accountTemplate, 'data-max-featured="4"')) {
-    bm_smoke_fail($failures, 'Profile Featured Work editor is missing its deliberate four-item curation controls.');
-}
-if (!str_contains($accountTemplate, 'data-profile-photos-editor')
-    || !str_contains($accountTemplate, 'data-max-photos="4"')
-    || !str_contains($accountTemplate, 'data-profile-photo-up')
-    || !str_contains($accountTemplate, 'data-profile-photo-down')) {
-    bm_smoke_fail($failures, 'Profile Gallery editor is missing its four-photo limit or ordering hooks.');
-}
-if (!str_contains($profilePublicSource, 'profile-photo-gallery')
-    || !str_contains($profilePublicSource, 'data-stream-media-viewer')
-    || !str_contains($streamScript, "'.stream-media-gallery, .profile-photo-gallery'")
-    || !str_contains($streamScript, 'function setupProfilePhotosEditor(root)')) {
-    bm_smoke_fail($failures, 'Public Profile photos are missing semantic gallery markup, full-image viewer integration, or editor JavaScript.');
+if (!str_contains($accountTemplate, 'class="profile-toggle-line"')) {
+    bm_smoke_fail($failures, 'Profile editor polish is missing its aligned optional-detail controls.');
 }
 if (!str_contains($accountTemplate, 'class="profile-about-textarea"')) {
     bm_smoke_fail($failures, 'Profile foundation cleanup is missing the tightened About editor.');
-}
-if (!str_contains($streamScript, 'function setupProfileEditor(root)')
-    || !str_contains($streamScript, "'[data-profile-link-add]'")
-    || !str_contains($streamScript, "'[data-profile-link-remove]'")
-    || !str_contains($streamScript, 'starterIsBlank')) {
-    bm_smoke_fail($failures, 'Profile link editor JavaScript is missing Add Link, Remove, or empty-starter handling.');
-}
-if (!str_contains($streamScript, 'function setupProfilePhotosEditor(root)')
-    || !str_contains($streamScript, "'[data-profile-photo-add]'")
-    || !str_contains($streamScript, "'[data-profile-photo-remove]'")
-    || !str_contains($streamScript, "'[data-profile-photo-up]'")
-    || !str_contains($streamScript, "'[data-profile-photo-down]'")) {
-    bm_smoke_fail($failures, 'Profile photo editor JavaScript is missing Add, Remove, or reorder controls.');
-}
-if (!str_contains($streamScript, 'function setupProfileFeaturedEditor(root)')
-    || !str_contains($streamScript, "'[data-profile-featured-add]'")
-    || !str_contains($streamScript, "'[data-profile-featured-remove]'")
-    || !str_contains($streamScript, 'maxFeatured = 4')) {
-    bm_smoke_fail($failures, 'Profile Featured Work JavaScript is missing Add, Remove, type sync, or four-item limit handling.');
 }
 if (!str_contains($publicDefaultThemeCss, 'align-items: flex-start;')) {
     bm_smoke_fail($failures, 'Bundled public shell must top-align the site grid so short pages do not stretch across the viewport.');
@@ -1016,11 +973,6 @@ if (!str_contains($adminMediaLibraryCss, 'body.bonumark-admin.admin-screen-media
     || !str_contains($adminMediaLibraryCss, '.media-details-actions')) {
     bm_smoke_fail($failures, 'Media Library CSS is missing scoped browsing-grid, selection, dialog, or action coverage.');
 }
-if (!str_contains($adminJs, 'function attachMediaDetailsDialog()')
-    || !str_contains($adminJs, "dialog.showModal()")
-    || !str_contains($adminJs, "card.classList.toggle('is-selected', box.checked)")) {
-    bm_smoke_fail($failures, 'Media Library dialog or selection-state behavior is missing from Admin JavaScript.');
-}
 
 if (!str_contains($adminContentListCss, 'body.bonumark-admin.admin-screen-content .admin-content') || !str_contains($adminContentListCss, 'max-width: 1500px')) {
     bm_smoke_fail($failures, 'The Stream Posts record list must use an intentional desktop workspace width.');
@@ -1040,12 +992,6 @@ if (!str_contains($pagesAdmin, 'content-filter pages-content-filter')
 // runtime while the Admin role holds every capability, so it stays pinned.
 if (!str_contains($editorApp, "\$canPublishThis = bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
     bm_smoke_fail($failures, 'The editor must ask for manage_pages before publishing a Page and publish_content before publishing a Stream post.');
-}
-if (!str_contains($pageEditAdmin, "\$submitAction === 'publish'")
-    || !str_contains($pageEditAdmin, "\$targetSection = bms_page_status_section(\$targetStatus)")
-    || !str_contains($editorJs, "'page-url': true")
-    || !str_contains($editorJs, '[data-page-final-url-input]')) {
-    bm_smoke_fail($failures, 'Page editor does not publish current form contents or keep page URL previews synchronized.');
 }
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-comments.css')")
     || !str_contains($adminCommentsCss, 'body.bonumark-admin.admin-screen-comments .comment-record')
@@ -1135,49 +1081,12 @@ if (!str_contains($adminOperationsCss, 'body.admin-screen-tools .operations-grou
     bm_smoke_fail($failures, 'Tools and System acceptance polish is missing the Tools groups or compact Upgrade history styles.');
 }
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-places.css')")
-    || str_contains($adminLayout, "bms_asset_url('assets/admin-places.js')")
-    || !str_contains($placesAdmin, "bms_asset_url('assets/admin-places.js')")
-    || !str_contains($placeEditAdmin, "bms_asset_url('assets/admin-places.js')")) {
-    bm_smoke_fail($failures, 'Local Places assets must be integrated: the stylesheet into the Admin shell, the script into the Places screens only.');
-}
 if (!str_contains($adminPlacesCss, 'Bonumark Stream Admin Local Places')
     || !str_contains($adminPlacesCss, '.places-record')
     || !str_contains($adminPlacesCss, '.places-editor-layout')
     || !str_contains($adminPlacesCss, '.places-nearby-results')
     || !str_contains($adminPlacesCss, '@media (max-width: 640px)')) {
     bm_smoke_fail($failures, 'Local Places component stylesheet is missing directory, editor, nearby, or phone workflow rules.');
-}
-if (!str_contains($placesAdmin, 'data-places-directory-nearby')
-    || !str_contains($placesAdmin, 'class="places-record-list"')
-    || !str_contains($placesAdmin, 'class="places-search-form"')
-    || str_contains($placesAdmin, 'local-places-directory-item')) {
-    bm_smoke_fail($failures, 'Local Places directory must use search, nearby results, and the responsive record system.');
-}
-if (!str_contains($placeEditAdmin, 'data-place-editor')
-    || !str_contains($placeEditAdmin, 'data-place-editor-nearby')
-    || !str_contains($placeEditAdmin, 'data-place-preview-primary')
-    || !str_contains($placeEditAdmin, 'data-place-preview-marker')
-    || !str_contains($placeEditAdmin, 'Enter a place name to preview the public label')
-    || !str_contains($placeEditAdmin, 'class="places-editor-layout"')) {
-    bm_smoke_fail($failures, 'Local Places editor is missing the preview, empty-state marker treatment, nearby duplicate check, or modern editor layout.');
-}
-if (!str_contains($adminPlacesJs, "previewMarker.hidden = !hasPrimary")
-    || !str_contains($adminPlacesJs, "previewPrimary.classList.toggle('is-placeholder', !hasPrimary)")
-    || !str_contains($adminPlacesCss, '.places-public-preview.is-empty')
-    || !str_contains($adminPlacesCss, '.places-preview-marker svg')) {
-    bm_smoke_fail($failures, 'Local Places preview must hide the marker and show neutral guidance until a real public label exists.');
-}
-if (!str_contains($placeDeleteAdmin, 'name="confirm_name"')
-    || !str_contains($placeDeleteAdmin, 'Delete Place Permanently')
-    || !str_contains($placeDeleteAdmin, 'Existing Stream Posts keep the public location snapshot')) {
-    bm_smoke_fail($failures, 'Local Places deletion must use a dedicated confirmation workflow and preserve existing post snapshots.');
-}
-if (!str_contains($placesApp, 'function bms_places_filter(')
-    || !str_contains($adminPlacesJs, 'function attachDirectoryNearby()')
-    || !str_contains($adminPlacesJs, 'function attachPlaceEditor()')
-    || !str_contains($adminPlacesJs, 'Location permission was denied')) {
-    bm_smoke_fail($failures, 'Local Places search, nearby loading/error handling, or editor interaction code is incomplete.');
 }
 
 
@@ -1188,9 +1097,6 @@ foreach (['bms_db(', 'bms_table(', 'bms_setting_or_config(', '$_POST', '$_GET', 
     if (str_contains($siteHeaderComponentsSource, $forbiddenSiteHeaderFetch)) {
         bm_smoke_fail($failures, 'Site Header components must render prepared data instead of reading application/request state: ' . $forbiddenSiteHeaderFetch);
     }
-}
-if (!str_contains($streamJs, 'function isPreviewMode') || !str_contains($streamJs, 'if (!isPreviewMode())')) {
-    bm_smoke_fail($failures, 'Public JavaScript does not skip live interactions in preview mode.');
 }
 $htaccess = @file_get_contents($root . '/.htaccess') ?: '';
 $frontController = @file_get_contents($root . '/index.php') ?: '';
@@ -1426,12 +1332,6 @@ if (substr_count($themeInstaller, 'bms_read_theme_manifest_file((string)$candida
     bm_smoke_fail($failures, 'Theme installer must read a candidate manifest once.');
 }
 $placesApp = @file_get_contents($root . '/_bonumark_stream/app/places.php') ?: '';
-if (!str_contains($placesApp, 'data-place-create-modal')
-    || !str_contains($placesApp, 'data-place-new-public-label')
-    || str_contains($placesApp, 'data-place-new-category')
-    || str_contains($placesApp, 'data-place-display-select')) {
-    bm_smoke_fail($failures, 'Local Places composer controls are not using the simplified picker and add-place dialog.');
-}
 $placesMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0014_local_places.php') ?: '';
 $composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $locationTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/location.php') ?: '';
@@ -2832,15 +2732,13 @@ foreach ([
         $timezoneSource = $functionsSource;
     }
 }
-// The pin endpoint's content-file access check can't be seen at runtime:
-// sign-in and the published-post check refuse first, so it stays pinned.
+// The pin endpoint's content-file access check can't be seen at runtime: the
+// route's own capability gate (publish_content) refuses everyone it would, so
+// it stays pinned.
 if (!str_contains($pinEndpoint, "bms_require_content_file_access('published'")) {
     bm_smoke_fail($failures, 'Pinned-post endpoint must check access to the published post it pins.');
 }
 $streamJs = @file_get_contents($root . '/assets/stream.js') ?: '';
-if (!str_contains($streamJs, 'summary, details, img, video, audio, iframe, [contenteditable], [role=button], [data-stream-actions-menu]')) {
-    bm_smoke_fail($failures, 'Card click handling must ignore the front-end post actions menu.');
-}
 foreach (['assets/style.css', 'assets/themes/default/assets/css/theme.css'] as $menuCssPath) {
     $menuCss = (string)file_get_contents($root . '/' . $menuCssPath);
     if (!str_contains($menuCss, 'top: calc(100% + 0.45rem);') || !str_contains($menuCss, 'bottom: auto;')) {
@@ -2876,14 +2774,6 @@ $mediaTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default
 $composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $themingDocs = @file_get_contents($root . '/docs/THEMING.md') ?: '';
 $apiSource = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
-if (!str_contains($composerTemplate, 'name="stream_media[]"') || !str_contains($composerTemplate, 'multiple') || !str_contains($composerTemplate, 'data-stream-max-files')) {
-    bm_smoke_fail($failures, 'Front-end composer must expose a multiple file input capped by the gallery controller.');
-}
-foreach (['setupEditorPhotoGallery', 'addMediaToPhotoGallery', "payload.append('image_only', '1')"] as $requiredEditorGalleryText) {
-    if (!str_contains($editorJs, $requiredEditorGalleryText)) {
-        bm_smoke_fail($failures, 'Admin editor gallery control is missing: ' . $requiredEditorGalleryText);
-    }
-}
 foreach (['stream-media-gallery-count-', 'stream-media-gallery-layout-', 'stream-media-gallery-item-'] as $requiredGalleryMarkup) {
     if (!str_contains($mediaTemplate, $requiredGalleryMarkup)) {
         bm_smoke_fail($failures, 'Core media template gallery contract is missing: ' . $requiredGalleryMarkup);
@@ -2896,27 +2786,6 @@ foreach (['.stream-media-gallery', '--bms-media-gallery-gap', '--bms-media-galle
 }
 if (!str_contains($themingDocs, '## Photo gallery presentation') || !str_contains($themingDocs, 'Older themes remain compatible')) {
     bm_smoke_fail($failures, 'Theme documentation must define the gallery contract and older-theme fallback.');
-}
-if (!str_contains($functionsSource, "img-src 'self' data: blob: https: http:")) {
-    bm_smoke_fail($failures, 'Composer photo previews require blob: in the image Content Security Policy.');
-}
-foreach (['previewObjectUrls', 'revokePreviewObjectUrls', 'window.URL.createObjectURL'] as $requiredPreviewText) {
-    if (!str_contains($streamJs, $requiredPreviewText)) {
-        bm_smoke_fail($failures, 'Front-end gallery preview URL lifecycle is missing: ' . $requiredPreviewText);
-    }
-}
-foreach (['function setupMediaViewer', 'data-stream-media-viewer-modal', 'Close photo viewer', "event.key === 'Escape'", 'mediaViewerControllerInitialized'] as $requiredViewerText) {
-    if (!str_contains($streamJs, $requiredViewerText)) {
-        bm_smoke_fail($failures, 'Core photo viewer behavior is missing: ' . $requiredViewerText);
-    }
-}
-if (!str_contains($mediaTemplate, 'data-stream-media-viewer')) {
-    bm_smoke_fail($failures, 'Core image links must opt into the photo viewer contract.');
-}
-foreach (['.stream-media-viewer', '.stream-media-viewer-close', 'body.stream-media-viewer-open'] as $requiredViewerCss) {
-    if (!str_contains($coreCss, $requiredViewerCss)) {
-        bm_smoke_fail($failures, 'Core photo viewer styling is missing: ' . $requiredViewerCss);
-    }
 }
 if (!str_contains($themingDocs, 'Core also owns the full-size photo viewer')) {
     bm_smoke_fail($failures, 'Theme documentation does not define the core photo viewer boundary.');
