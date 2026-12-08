@@ -245,6 +245,31 @@ if (function_exists('imagecreatetruecolor') && function_exists('imagejpeg')) {
     bts_expect($response['status'] === 302 && hash_file('sha256', $imageFile) === $imageHash, 'Individual variant refresh preserves the original file');
     $response = bts_request($site, '/admin/media-regenerate.php', $owner, ['csrf_token' => $token, 'mode' => 'all', 'after_id' => (int)$imageRow['id'] - 1]);
     bts_expect($response['status'] === 200 && str_contains($response['body'], 'Image optimization batch complete') && hash_file('sha256', $imageFile) === $imageHash, 'Existing batch optimization preserves original files');
+
+    // Markdown renders an image through the site's own media helpers. A
+    // reference to the uploaded file at another address, as an imported
+    // post keeps it, resolves to the local copy, with its size and a srcset
+    // of the recorded derivatives that exist, then the original.
+    $imageRow = $pdo->query("SELECT * FROM `{$prefix}media` WHERE id = " . (int)$imageRow['id'])->fetch();
+    $expectedSrcset = [];
+    foreach (json_decode($imageRow['image_variants_json'] ?? '', true) ?: [] as $variant) {
+        $width = (int)($variant['width'] ?? 0);
+        if ($width > 0 && $width < 1800 && is_file($root . '/' . $variant['path'])) {
+            $expectedSrcset[$width] = '/' . $variant['path'] . ' ' . $width . 'w';
+        }
+    }
+    ksort($expectedSrcset);
+    $expectedSrcset[1800] = '/' . $imageRow['public_path'] . ' 1800w';
+    $rendered = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/markdown.php';
+        bts_out(bms_markdown_to_html($arguments['markdown']));
+        PHP, ['markdown' => "Testing image render.\n\n![Wide synthetic image](https://example.com/" . $imageRow['public_path'] . ")\n\nCaption stays visible."]);
+    $image = preg_match('/<img\b[^>]*>/', $rendered, $match) === 1 ? bts_attributes($match[0]) : [];
+    bts_check(($image['src'] ?? '') === '/' . $imageRow['public_path'] && ($image['alt'] ?? '') === 'Wide synthetic image', 'Markdown shows an image referenced at another address from the local copy (' . ($image['src'] ?? 'no image') . ')');
+    bts_check(($image['width'] ?? '') === '1800' && ($image['height'] ?? '') === '900' && ($image['loading'] ?? '') === 'lazy' && ($image['decoding'] ?? '') === 'async', 'The image carries its size and loads lazily');
+    bts_check(count($expectedSrcset) > 1 && ($image['srcset'] ?? '') === implode(', ', $expectedSrcset) && ($image['sizes'] ?? '') === '(max-width: 720px) calc(100vw - 2rem), min(100vw - 4rem, 900px)', 'Its srcset lists each recorded derivative that exists, then the original (' . ($image['srcset'] ?? 'none') . ')');
+    bts_check(str_contains($rendered, '<p>Testing image render.</p>') && str_contains($rendered, '<p>Caption stays visible.</p>') && !str_contains($rendered, '<em>') && !str_contains(strip_tags($rendered), 'media/'), 'The text around the image stays visible, and none of the srcset shows as text');
 } else {
     bts_skip('JPEG re-encoding and generated-variant checks', 'GD JPEG unavailable.');
 }

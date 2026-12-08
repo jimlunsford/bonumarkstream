@@ -26,6 +26,10 @@
  * When the test runs as a user other than root, a media folder the upgrading
  * account cannot write must not stop Admin > Upgrade or the owner-run helper,
  * and both must report it.
+ *
+ * On PHP's opcode cache, told not to check file times, the request after
+ * Admin > Upgrade runs the files the upgrade installed, not code the cache
+ * compiled before it.
  */
 declare(strict_types=1);
 
@@ -387,6 +391,37 @@ PHP);
         clearstatcache();
         bts_check(str_contains($manual['output'], 'media/.htaccess: installed') && (string)@file_get_contents($root . '/media/.htaccess') === $rules && $deployment['code'] === 0, 'Once the media folder is writable, run-migrations.php --run installs media/.htaccess and the deployment check passes');
     }
+
+    // Admin > Upgrade on PHP's opcode cache, told not to check file times:
+    // it keeps running what it compiled until it is told the files changed.
+    // The upgrader tells it, so the request after an upgrade runs the files
+    // the upgrade installed.
+    $cached = bts_site_start([
+        'config' => ['site_name' => 'Upgrade Opcode Cache Fixture'],
+        'php_ini' => ['opcache.enable=1', 'opcache.validate_timestamps=0', 'opcache.file_update_protection=0', 'upload_max_filesize=24M', 'post_max_size=25M', 'memory_limit=256M'],
+    ]);
+    $cachedRoot = bts_site($cached)['root'];
+    $homeTemplate = $cachedRoot . '/_bonumark_stream/app/views/default/templates/home.php';
+    $homeSource = (string)file_get_contents($homeTemplate);
+    file_put_contents($homeTemplate, $homeSource . "<!-- bms-compiled-before-upgrade -->\n");
+    $visitor = [];
+    $compiled = bts_request($cached, '/', $visitor);
+    file_put_contents($homeTemplate, $homeSource);
+    $stale = bts_request($cached, '/', $visitor);
+    bts_check(str_contains($compiled['body'], '<!-- bms-compiled-before-upgrade -->') && str_contains($stale['body'], '<!-- bms-compiled-before-upgrade -->'),
+        'With the opcode cache on, the home page keeps running code compiled from a file since replaced on disk');
+    $cachedOwner = bts_sign_in($cached)['cookies'];
+    $upgradePage = bts_request($cached, '/admin/upgrade.php', $cachedOwner);
+    $precheck = bts_request($cached, '/admin/upgrade.php', $cachedOwner, ['csrf_token' => bts_token($upgradePage['body'])], ['files' => ['upgrade_zip' => ['bonumark-stream-v99.0.0.zip', 'application/zip', (string)file_get_contents($package['zip'])]]]);
+    $run = bts_request($cached, '/admin/upgrade.php', $cachedOwner, ['csrf_token' => bts_token($precheck['body']), 'confirm_upgrade' => '1']);
+    $finish = bts_request($cached, '/admin/upgrade.php?post_upgrade=1', $cachedOwner);
+    $after = bts_request($cached, '/', $visitor);
+    clearstatcache();
+    bts_check($run['status'] === 302 && str_contains($run['location'], 'post_upgrade=1') && $finish['status'] === 302 && trim((string)file_get_contents($cachedRoot . '/VERSION')) === '99.0.0',
+        'Admin > Upgrade completes on the opcode cache');
+    bts_check($after['status'] === 200 && str_contains($after['body'], '</html>') && !str_contains($after['body'], '<!-- bms-compiled-before-upgrade -->'),
+        'The home page after the upgrade runs the files the upgrade installed, not code compiled before it');
+    bts_site_stop($cached);
 } catch (Throwable $e) {
     bts_check(false, 'Unexpected ' . get_class($e) . ': ' . $e->getMessage());
     if (isset($root) && is_file($root . '/http.log')) {

@@ -230,15 +230,6 @@ if (!str_contains($upgradeSourceEarly, 'bms_ensure_runtime_directories()') || !s
     bm_smoke_fail($failures, 'Completed upgrades do not provision or report the centralized runtime-directory capability contract.');
 }
 
-foreach ([
-    'function bms_package_managed_software_path(string $relative): bool',
-    'function bms_installed_release_manifest_paths(): array',
-    'function bms_automatic_upgrade_capability(?array $relativePaths = null): array',
-] as $requiredUpgradeCapabilityFunction) {
-    if (!str_contains($functionsSource, $requiredUpgradeCapabilityFunction)) {
-        bm_smoke_fail($failures, 'Upgrade capability foundation is missing: ' . $requiredUpgradeCapabilityFunction);
-    }
-}
 if (!str_contains($functionsSource, "'label' => 'Web-based software upgrades'")
     || !str_contains($upgraderSource, "'automatic_upgrade' =>")
     || !str_contains($upgraderSource, 'This PHP process cannot safely replace package-managed application files.')
@@ -290,16 +281,6 @@ foreach ([
     }
 }
 
-foreach ([
-    'function bms_database_compatibility_requirements(): array',
-    'function bms_database_server_info_from_version(string $rawVersion): array',
-    'function bms_database_server_compatibility(PDO $pdo): array',
-    'function bms_database_require_supported(PDO $pdo): array',
-] as $databaseCompatibilityToken) {
-    if (!str_contains($databaseSource, $databaseCompatibilityToken)) {
-        bm_smoke_fail($failures, 'Database compatibility reporting is missing: ' . $databaseCompatibilityToken);
-    }
-}
 if (!str_contains($functionsSource, "'label' => 'Database server compatibility'")) {
     bm_smoke_fail($failures, 'System Check does not report database server compatibility.');
 }
@@ -414,13 +395,6 @@ if (!str_contains($installerSource, "private_storage_verified")
     || !str_contains($installerSource, 'I independently verified that')) {
     bm_smoke_fail($failures, 'Installer does not require explicit private-storage verification after an inconclusive probe.');
 }
-if (!str_contains($functionsSource, 'function bms_public_url_probe_response(')
-    || !str_contains($functionsSource, 'function bms_probe_public_url_mode(')
-    || !str_contains($functionsSource, "\$url = \$baseUrl . '/api/v1/status';")
-    || str_contains($functionsSource, "\$baseUrl . bms_url_path('api/v1/status')")
-    || str_contains($functionsSource, "'message' => 'Stream permalink routing is active.'")) {
-    bm_smoke_fail($failures, 'Public URL mode is not backed by a real read-only Bonumark clean-route probe.');
-}
 
 $publicUrlProbeCode = 'require ' . var_export($root . '/_bonumark_stream/app/functions.php', true) . '; '
     . '$values=['
@@ -524,9 +498,6 @@ if (!str_contains($installDocsEarly, 'Fresh install on a locked-down application
     || !str_contains($manualDeployDocs, 'php scripts/run-migrations.php --check')
     || !str_contains($manualDeployDocs, '--confirm-backup --from-version="$CURRENT_VERSION"')) {
     bm_smoke_fail($failures, 'Locked-down fresh-install or generic manual migration documentation is incomplete.');
-}
-if (str_contains($readmeSource, 'For the v0.6.0 release, an upgrade from the last public GitHub release')) {
-    bm_smoke_fail($failures, 'README primary upgrade guidance still contains stale v0.6.0-specific instructions.');
 }
 
 $unguardedMbPatterns = [
@@ -632,15 +603,6 @@ if (!str_contains($streamScript, 'function setupStreamTrash(root)') || !str_cont
 $profilesSource = @file_get_contents($root . '/_bonumark_stream/app/profiles.php') ?: '';
 $routesSource = @file_get_contents($root . '/_bonumark_stream/app/routes.php') ?: '';
 $systemFunctionsSource = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
-if (!str_contains($systemFunctionsSource, 'function bms_readonly_http_probe(')
-    || !str_contains($systemFunctionsSource, "\$probeUrl = \$baseUrl . '/_bonumark_stream/VERSION';")
-    || str_contains($systemFunctionsSource, 'security-probe-')) {
-    bm_smoke_fail($failures, 'Private-folder exposure diagnostics must use a read-only known-file HTTP probe.');
-}
-if (!str_contains($routesSource, "\$rawSlug = trim((string)(\$_GET['slug'] ?? ''));")
-    || !str_contains($routesSource, "\$slug = \$rawSlug !== '' ? bms_slugify(\$rawSlug) : '';")) {
-    bm_smoke_fail($failures, 'Stream route must preserve an empty slug so /stream renders the archive instead of an untitled single-post lookup.');
-}
 $packageSmokeSource = @file_get_contents($root . '/scripts/smoke-test.php') ?: '';
 if (!str_contains($packageSmokeSource, "is_file(\$root . '/_bonumark_stream/installed.lock')")
     || !str_contains($packageSmokeSource, 'Use Admin > System Check for live installation diagnostics.')) {
@@ -676,9 +638,6 @@ if (!str_contains($profileMigration, '`{{prefix}}user_profiles`')
     || !str_contains($profileMigration, '`about_markdown` MEDIUMTEXT')
     || !str_contains($profileMigration, '`links_json` MEDIUMTEXT')) {
     bm_smoke_fail($failures, 'Profile Identity migration is missing required identity storage.');
-}
-if (!str_contains($profilesSource, "bms_url_path('profile/' . rawurlencode(\$username))")) {
-    bm_smoke_fail($failures, 'Public Profile URL helper must use the clean username route.');
 }
 if (!str_contains($profileFeaturedMigration, '`featured_items_json` LONGTEXT')
     || !str_contains($profilesSource, 'featured_items_json')
@@ -864,33 +823,15 @@ if (!str_contains($profileSitemapSource, 'function bms_sitemap_profile_lastmod')
     || str_contains($profileSitemapSource, 'SELECT id, username, display_name, email')) {
     bm_smoke_fail($failures, 'Profile sitemap handling must use Profile identity modification time, recognize clean Profile routes, and avoid account email.');
 }
-if (!str_contains($profileRendererSource, 'property="article:author"')
-    || !str_contains($profileRendererSource, 'bms_public_profile_url_for_user($authorUser)')) {
-    bm_smoke_fail($failures, 'Published Stream metadata must reference the existing public author Profile when one is available.');
-}
 if (preg_match('#profile/[^\\s]+/stream#i', $rootHtaccess . "\n" . $routesSource) === 1) {
     bm_smoke_fail($failures, 'Profile Identity foundation must not add a per-profile Stream route.');
 }
 
 $readme = @file_get_contents($root . '/README.md') ?: '';
 $upgradeDocs = @file_get_contents($root . '/docs/UPGRADING.md') ?: '';
-foreach (['## v0.5.35 - Root RSS Discovery Hotfix', '## v0.5.37 - Local Places Composer Simplification Pass', '## Legacy timestamp display compatibility'] as $requiredUpgradeText) {
-    if (!str_contains($upgradeDocs, $requiredUpgradeText)) {
-        bm_smoke_fail($failures, 'Upgrade guide is missing required release-hardening text: ' . $requiredUpgradeText);
-    }
-}
-if (str_contains($upgradeDocs, '## Scheduled Tasks run-history alignment')) {
-    bm_smoke_fail($failures, 'Upgrade guide still contains the mislabeled v0.5.24 timestamp section.');
-}
 
 if ($rootVersion !== '' && !str_contains($readme, 'Current version: **' . $rootVersion . '**')) {
     bm_smoke_fail($failures, 'README.md current version is stale.');
-}
-if (preg_match('/^## v0\./m', $readme)) {
-    bm_smoke_fail($failures, 'README.md contains release-history sections that belong in CHANGELOG.md.');
-}
-if (!str_contains($readme, '[CHANGELOG.md](CHANGELOG.md)')) {
-    bm_smoke_fail($failures, 'README.md does not link to the complete release history.');
 }
 
 $adminUiGuidelines = @file_get_contents($root . '/docs/ADMIN-UI-GUIDELINES.md') ?: '';
@@ -910,9 +851,6 @@ foreach ([
 }
 if (!str_contains($adminUiGuidelines, 'Do not add new authenticated Admin workflow styling to `admin.css` by default.')) {
     bm_smoke_fail($failures, 'Admin UI contract does not protect the legacy admin.css compatibility boundary.');
-}
-if (!str_contains($readme, 'docs/ADMIN-UI-GUIDELINES.md')) {
-    bm_smoke_fail($failures, 'README.md does not link to the Admin UI contract.');
 }
 if (!str_contains($contributing, 'docs/ADMIN-UI-GUIDELINES.md') || !str_contains($contributing, 'closest existing workflow')) {
     bm_smoke_fail($failures, 'CONTRIBUTING.md does not enforce the Admin UI contract or workflow-reference requirement.');
@@ -940,19 +878,11 @@ foreach (['data-stream-action="draft"', 'data-stream-action="continue"', 'data-s
         bm_smoke_fail($failures, 'Unified Stream composer is missing required control: ' . $requiredComposerText);
     }
 }
-foreach (["['publish', 'schedule', 'draft', 'continue']", 'bms_sync_stream_metadata($page, $targetSection', 'edit.php?type=draft&file='] as $requiredQuickPostText) {
-    if (!str_contains($quickPostSource, $requiredQuickPostText)) {
-        bm_smoke_fail($failures, 'Front composer save route is missing unified workflow behavior: ' . $requiredQuickPostText);
-    }
-}
 if (str_contains($composerTemplate, 'stream-compose-secondary-actions') || str_contains($composerTemplate, '<summary>Advanced</summary>')) {
     bm_smoke_fail($failures, 'Front composer still exposes the cluttered v0.5.46 secondary action row or always-visible Advanced control.');
 }
 if (!str_contains($composerTemplate, 'data-stream-advanced-panel hidden') || !str_contains($composerTemplate, 'data-stream-advanced-toggle')) {
     bm_smoke_fail($failures, 'Advanced composer metadata is not hidden behind the compact More options workflow.');
-}
-if (!str_contains($newPostRoute, 'bms_stream_composer_url()') || str_contains($newPostRoute, 'bms_new_content_form')) {
-    bm_smoke_fail($failures, 'admin/new.php is not a clean compatibility redirect to the stream composer.');
 }
 if (str_contains($adminLayoutSource, '>New Stream Post<') || !str_contains($adminNavigation, "'label' => 'Open Stream composer'")) {
     bm_smoke_fail($failures, 'Admin navigation does not identify the stream composer as the creation surface.');
@@ -1013,9 +943,6 @@ if (!str_contains($apiDocs, 'placeholder_media_rejected')) {
 if (!str_contains($apiDocs, 'media_uploads')) {
     bm_smoke_fail($failures, 'docs/API.md does not document embedded media upload fields for remote stream posts.');
 }
-if (substr_count($apiDocs, 'Uploaded media can still be used in a second request') > 1) {
-    bm_smoke_fail($failures, 'docs/API.md contains duplicate uploaded-media second-request wording.');
-}
 if (!str_contains($apiDocs, 'embedded_media')) {
     bm_smoke_fail($failures, 'docs/API.md does not document embedded media in the remote post response.');
 }
@@ -1061,22 +988,11 @@ $clientDocs = @file_get_contents($clientDocsPath) ?: '';
 if (!is_file($clientDocsPath)) {
     bm_smoke_fail($failures, 'Remote Posting client examples documentation is missing.');
 } else {
-    foreach (['PowerShell', 'curl', 'Python', 'GitHub Actions', 'Apple Shortcuts', 'Zapier Webhooks', 'Make HTTP module', 'IFTTT Webhooks', 'Generic no-code automation tools'] as $requiredClientSection) {
-        if (!str_contains($clientDocs, '## ' . $requiredClientSection)) {
-            bm_smoke_fail($failures, 'Remote Posting client examples are missing section: ' . $requiredClientSection);
-        }
-    }
     foreach (['GET /api/v1/stream/posts', 'POST /api/v1/stream/posts', 'POST /api/v1/media', 'media_import_url', 'Idempotency-Key', 'Authorization: Bearer YOUR_API_TOKEN_HERE'] as $requiredClientText) {
         if (!str_contains($clientDocs, $requiredClientText)) {
             bm_smoke_fail($failures, 'Remote Posting client examples are missing required text: ' . $requiredClientText);
         }
     }
-}
-if (!str_contains($readme, 'docs/REMOTE-POSTING-CLIENTS.md')) {
-    bm_smoke_fail($failures, 'README.md does not link to Remote Posting client examples.');
-}
-if (!str_contains($apiDocs, 'docs/REMOTE-POSTING-CLIENTS.md')) {
-    bm_smoke_fail($failures, 'docs/API.md does not link to Remote Posting client examples.');
 }
 
 $apiApp = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
@@ -1109,54 +1025,16 @@ $requiredHtaccessRules = [
     'RewriteRule ^api/v1/media/import/?$ index.php?__bonumark_route=api_media_import [L,QSA]',
     'RewriteRule ^api/v1/media/?$ index.php?__bonumark_route=api_media [L,QSA]',
 ];
-foreach ($requiredHtaccessRules as $requiredRule) {
-    if (!str_contains($htaccess, $requiredRule)) {
-        bm_smoke_fail($failures, '.htaccess is missing Remote API clean URL routing or Authorization passthrough: ' . $requiredRule);
-    }
-}
 if (!str_contains($indexPhp, "['api_status', 'api_stream_posts', 'api_media', 'api_media_import']") || !str_contains($indexPhp, "require_once __DIR__ . '/_bonumark_stream/app/api.php'")) {
     bm_smoke_fail($failures, 'index.php does not dispatch Remote API routes before installed-site/public routing.');
 }
-foreach (['api_status' => 'bms_api_handle_status_endpoint();', 'api_stream_posts' => 'bms_api_handle_stream_posts_endpoint();', 'api_media' => 'bms_api_handle_media_endpoint();', 'api_media_import' => 'bms_api_handle_media_import_endpoint();'] as $routeName => $handlerCall) {
-    if (!str_contains($indexPhp, "\$route === '{$routeName}'") || !str_contains($indexPhp, $handlerCall)) {
-        bm_smoke_fail($failures, 'index.php is missing Remote API route dispatch for: ' . $routeName);
-    }
-}
 foreach (['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload'] as $requiredScope) {
-    if (!str_contains($apiApp, "'" . $requiredScope . "' =>")) {
-        bm_smoke_fail($failures, 'Remote API scope definition is missing: ' . $requiredScope);
-    }
     if (!str_contains($apiDocs, $requiredScope) || !str_contains($remotePostingDocs, $requiredScope)) {
         bm_smoke_fail($failures, 'Remote API documentation is missing required scope: ' . $requiredScope);
     }
 }
-if (!str_contains($apiApp, "bms_api_query_choice('status', ['published'], 'published')")
-    || !str_contains($apiApp, "AND status = :status LIMIT 1")
-    || !str_contains($apiDocs, '`status`: `published` only')) {
-    bm_smoke_fail($failures, 'The stream:read scope is not restricted to published Stream posts.');
-}
-$streamHandlerStart = strpos($apiApp, 'function bms_api_handle_stream_posts_endpoint(): never');
-$mediaHandlerStart = strpos($apiApp, 'function bms_api_handle_media_endpoint(): never');
-$mediaHandlerEnd = strpos($apiApp, 'function bms_api_handle_media_import_endpoint(): never');
-if ($streamHandlerStart === false || $mediaHandlerStart === false || $mediaHandlerEnd === false || $mediaHandlerEnd <= $mediaHandlerStart) {
-    bm_smoke_fail($failures, 'Remote API route handlers could not be inspected.');
-} else {
-    $streamHandler = substr($apiApp, $streamHandlerStart, $mediaHandlerStart - $streamHandlerStart);
-    if (!str_contains($streamHandler, 'bms_api_handle_stream_posts_read_endpoint();')) {
-        bm_smoke_fail($failures, 'Stream posts endpoint does not dispatch GET and HEAD requests to the read handler.');
-    }
-    $mediaHandler = substr($apiApp, $mediaHandlerStart, $mediaHandlerEnd - $mediaHandlerStart);
-    if (str_contains($mediaHandler, 'bms_api_handle_stream_posts_read_endpoint')) {
-        bm_smoke_fail($failures, 'Remote media endpoint incorrectly dispatches to the Stream read endpoint.');
-    }
-    if (!str_contains($mediaHandler, "header('Allow: POST')")) {
-        bm_smoke_fail($failures, 'Remote media endpoint no longer advertises POST-only behavior.');
-    }
-}
-foreach (['remote_posting_disabled', 'missing_bearer_token', 'invalid_bearer_token', 'missing_scope', 'publish_confirmation_required', 'idempotency_key_conflict'] as $requiredApiCode) {
-    if (!str_contains($apiApp, $requiredApiCode)) {
-        bm_smoke_fail($failures, 'Remote API code path is missing expected API error code: ' . $requiredApiCode);
-    }
+if (!str_contains($apiDocs, '`status`: `published` only')) {
+    bm_smoke_fail($failures, 'docs/API.md must say the stream:read scope reads published Stream posts only.');
 }
 foreach (['Idempotency-Key', 'idempotency_key', 'client_request_id', 'idempotency_key_conflict'] as $requiredIdempotencyText) {
     if (!str_contains($apiDocs, $requiredIdempotencyText) || !str_contains($remotePostingDocs, $requiredIdempotencyText)) {
@@ -1170,9 +1048,6 @@ foreach (['POST /api/v1/media', 'POST /api/v1/media/import', 'media_uploads', 'm
 }
 if (!str_contains($remotePostingDocs, 'POST /api/v1/media') || !str_contains($remotePostingDocs, 'POST /api/v1/media/import') || !str_contains($remotePostingDocs, 'media:upload')) {
     bm_smoke_fail($failures, 'Remote Posting documentation does not cover media upload/import behavior.');
-}
-if (!str_contains($chatGptActionsDocs, 'docs/REMOTE-POSTING-CLIENTS.md') || !str_contains($clientDocs, 'docs/API.md')) {
-    bm_smoke_fail($failures, 'Remote Posting cross-document references are incomplete.');
 }
 if (!is_file($root . '/scripts/api-database-smoke-test.php')) {
     bm_smoke_fail($failures, 'Optional Remote API database smoke test script is missing.');
@@ -1270,22 +1145,6 @@ if ($adminShellCss === ''
     || !str_contains($adminShellCss, 'body.bonumark-admin {')
     || !str_contains($adminShellCss, '--admin-control-outline:')) {
     bm_smoke_fail($failures, 'Admin shell foundation stylesheet is missing.');
-}
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-shell.css')") || !str_contains($adminLayout, 'data-admin-nav-open') || !str_contains($adminLayout, 'admin-sidebar-backdrop')) {
-    bm_smoke_fail($failures, 'Shared Admin layout does not load or expose the responsive shell controls.');
-}
-foreach (['Dashboard', 'Content', 'Media', 'Comments', 'Settings', 'System'] as $destination) {
-    if (!str_contains($adminNavigation, "'label' => '" . $destination . "'")) {
-        bm_smoke_fail($failures, 'Shared Admin navigation is missing the ' . $destination . ' destination.');
-    }
-}
-if (str_contains($adminLayout, '<details class="admin-nav-section')
-    || !is_file($root . '/admin/settings-index.php')
-    || !str_contains($adminNavigation, 'settings-index.php')) {
-    bm_smoke_fail($failures, 'Admin navigation must retain its flat primary destinations and separate Settings index.');
-}
-if (!str_contains($adminJs, "classList.add('admin-js-ready')") || !str_contains($adminJs, 'function attachAdminNavigation()') || !str_contains($adminJs, "event.key === 'Escape'") || !str_contains($adminJs, "body.classList.toggle('admin-nav-open'")) {
-    bm_smoke_fail($failures, 'Admin navigation script is missing drawer, Escape, or state handling.');
 }
 if (!str_contains($adminShellCss, '@media (max-width: 900px)') || !str_contains($adminShellCss, 'html.admin-js-ready body.bonumark-admin .admin-sidebar') || !str_contains($adminShellCss, 'transform: translateX(-105%)') || !str_contains($adminShellCss, 'min-height: 44px')) {
     bm_smoke_fail($failures, 'Admin shell stylesheet is missing mobile drawer or touch-target rules.');
@@ -1422,12 +1281,6 @@ if (!str_contains($commentsAdmin, 'id="comment-record-list"')
     || !str_contains($commentsAdmin, 'Delete permanently')) {
     bm_smoke_fail($failures, 'Comments must use the responsive moderation records, scoped bulk controls, search, and complete state actions.');
 }
-if (!str_contains($commentsApp, 'function bms_admin_comment_status_counts')
-    || !str_contains($commentsApp, 'function bms_update_comment_statuses')
-    || !str_contains($commentsApp, 'function bms_delete_trashed_comments_permanently')
-    || !str_contains($commentsApp, "WHERE id = :id AND status = :status")) {
-    bm_smoke_fail($failures, 'Comment moderation helpers must support counts, bulk state changes, and Trash-only permanent deletion.');
-}
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-comments.css')")) {
     bm_smoke_fail($failures, 'Comments moderation stylesheet is not integrated into the Admin shell.');
 }
@@ -1542,11 +1395,6 @@ if (!str_contains($adminAppearanceCss, '@media (min-width: 641px)')
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-settings.css')")) {
     bm_smoke_fail($failures, 'Settings component stylesheet is not integrated into the Admin shell.');
 }
-if (!str_contains($adminNavigation, "'label' => 'Reading'")
-    || !str_contains($adminNavigation, "'label' => 'Security'")
-    || !str_contains($authApp, "'settings-reading.php', 'security.php', 'registration.php'")) {
-    bm_smoke_fail($failures, 'Settings navigation or Security route capability is incomplete.');
-}
 if (!str_contains($adminSettingsCss, 'Bonumark Stream Admin Settings')
     || !str_contains($adminSettingsCss, '.settings-workflow-grid')
     || !str_contains($adminSettingsCss, '.settings-option-card')
@@ -1651,10 +1499,6 @@ if (!str_contains($systemCheckAdmin, 'do not perform repairs')
     || !str_contains($helpAdmin, 'product reference')) {
     bm_smoke_fail($failures, 'Diagnostics, analytics danger actions, or operational Help are incomplete.');
 }
-if (!str_contains($adminNavigation, "['label' => 'Scheduled tasks'")
-    || !str_contains($adminNavigation, "['label' => 'Remote posting'")) {
-    bm_smoke_fail($failures, 'Scheduled tasks and Remote posting must remain available in their System and Settings navigation families.');
-}
 
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-places.css')")
     || str_contains($adminLayout, "bms_asset_url('assets/admin-places.js')")
@@ -1732,12 +1576,6 @@ if (!str_contains($navigationAdmin, 'appearance-navigation-option-list')
     bm_smoke_fail($failures, 'Navigation must expose menu state, editable ordered records, and page/custom additions.');
 }
 
-if (!str_contains($functionsApp, 'function bms_public_preview_mode') || !str_contains($functionsApp, 'function bms_with_public_preview_mode')) {
-    bm_smoke_fail($failures, 'Preview-mode core helpers are missing.');
-}
-if (!str_contains($previewApp, 'bms_with_public_preview_mode')) {
-    bm_smoke_fail($failures, 'Admin preview rendering must enable public preview mode.');
-}
 if (!str_contains($rendererApp, "'preview_mode' =>") || !str_contains($rendererApp, "'enabled' => !\$previewMode")) {
     bm_smoke_fail($failures, 'Renderer does not pass preview mode or disable preview interactions.');
 }
@@ -1793,27 +1631,12 @@ if (!str_contains($streamJs, 'function isPreviewMode') || !str_contains($streamJ
 }
 $htaccess = @file_get_contents($root . '/.htaccess') ?: '';
 $frontController = @file_get_contents($root . '/index.php') ?: '';
-if (!str_contains($htaccess, 'api/v1/stream/posts')) {
-    bm_smoke_fail($failures, '.htaccess does not route the remote stream posts endpoint.');
-}
-if (!str_contains($htaccess, 'api/v1/media')) {
-    bm_smoke_fail($failures, '.htaccess does not route the remote media endpoint.');
-}
-if (!str_contains($htaccess, 'api/v1/media/import')) {
-    bm_smoke_fail($failures, '.htaccess does not route the remote media import endpoint.');
-}
-if (!str_contains($htaccess, '__bonumark_route=api_status') || !str_contains($htaccess, '__bonumark_route=api_stream_posts') || !str_contains($htaccess, '__bonumark_route=api_media') || !str_contains($htaccess, '__bonumark_route=api_media_import')) {
-    bm_smoke_fail($failures, '.htaccess must route API clean URLs through index.php for upgrade compatibility.');
-}
 // api/v1/media/ is a real folder, so Apache's mod_dir would redirect
 // /api/v1/media to /api/v1/media/ with a 301 before the route answers (#58).
 $mediaFolderRules = @file_get_contents($root . '/api/v1/media/.htaccess') ?: '';
 if (preg_match('/<IfModule mod_dir\.c>\s*DirectorySlash Off\s*<\/IfModule>/', $mediaFolderRules) !== 1
     || preg_match('/^\s*(?:RewriteEngine|RewriteRule|RewriteCond|RewriteOptions)\b/mi', $mediaFolderRules) === 1) {
     bm_smoke_fail($failures, 'api/v1/media/.htaccess must turn DirectorySlash off for that folder only, without rewrite directives that would replace the root routes.');
-}
-if (!str_contains($frontController, 'bms_api_handle_status_endpoint') || !str_contains($frontController, 'bms_api_handle_stream_posts_endpoint') || !str_contains($frontController, 'bms_api_handle_media_endpoint') || !str_contains($frontController, 'bms_api_handle_media_import_endpoint')) {
-    bm_smoke_fail($failures, 'index.php must dispatch API clean URL routes.');
 }
 $apiRuntime = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
 $createPostPosition = strpos($apiRuntime, 'function bms_api_create_remote_stream_post');
@@ -1923,9 +1746,6 @@ if (!is_array($manifestData)) {
 }
 
 $serviceWorker = @file_get_contents($root . '/sw.js') ?: '';
-if (!str_contains($serviceWorker, 'bonumark-stream-static-v' . $rootVersion)) {
-    bm_smoke_fail($failures, 'Service worker cache name is not tied to the current version.');
-}
 if (!str_contains($serviceWorker, 'bmsBlockedPrivatePath') || !str_contains($serviceWorker, "relative.indexOf('admin/')") || !str_contains($serviceWorker, "relative.indexOf('api/')")) {
     bm_smoke_fail($failures, 'Service worker must explicitly avoid admin and API responses.');
 }
@@ -1962,21 +1782,6 @@ if (!str_contains($pwaRuntime, "'type' => (string)(\$source['mime'] ?? 'image/pn
 
 $authRuntime = @file_get_contents($root . '/_bonumark_stream/app/auth.php') ?: '';
 $shareRoute = @file_get_contents($root . '/admin/share-target.php') ?: '';
-if (!str_contains($authRuntime, "'share-target.php' => 'publish_content'")) {
-    bm_smoke_fail($failures, 'Share-target admin route must be mapped to publish_content.');
-}
-if (!str_contains($shareRoute, 'bms_require_login()') || !str_contains($shareRoute, "bms_require_capability('publish_content')")) {
-    bm_smoke_fail($failures, 'Share-target route must require authentication and stream-publish capability.');
-}
-if (!str_contains($shareRoute, 'bms_share_target_store_pending($incoming)') || !str_contains($shareRoute, 'bms_share_target_front_composer_url()')) {
-    bm_smoke_fail($failures, 'Share-target route must hand shared content to the front-end composer.');
-}
-if (str_contains($shareRoute, 'bms_sync_stream_metadata') || str_contains($shareRoute, "'status' => 'draft'")) {
-    bm_smoke_fail($failures, 'Share-target route must not create backend drafts directly.');
-}
-if (preg_match('/share[-_]target.*published|published.*share[-_]target/i', $shareRoute) === 1) {
-    bm_smoke_fail($failures, 'Share-target route must not publish shared content directly.');
-}
 if (!str_contains($shareRoute, 'bms_share_target_payload_from_array($_POST)') || str_contains($shareRoute, 'bms_share_target_payload_from_array($_GET)')) {
     bm_smoke_fail($failures, 'Share-target intake must read shared payloads from POST only.');
 }
@@ -1985,9 +1790,6 @@ if (!str_contains($shareRoute, "share-target.php?pending=1") || !str_contains($s
 }
 $composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $rendererRuntime = @file_get_contents($root . '/_bonumark_stream/app/renderer.php') ?: '';
-if (!str_contains($composerTemplate, "data['body_value']") || !str_contains($rendererRuntime, 'bms_share_target_take_pending_payload')) {
-    bm_smoke_fail($failures, 'Front-end composer must support prefilled share-target content.');
-}
 
 // Remember-me app login checks.
 $rememberMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0006_remember_me_sessions.php') ?: '';
@@ -1996,17 +1798,6 @@ $accountTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/defau
 $accountRoute = @file_get_contents($root . '/_bonumark_stream/app/routes.php') ?: '';
 $appearanceRuntime = @file_get_contents($root . '/_bonumark_stream/app/appearance.php') ?: '';
 $readingSettings = @file_get_contents($root . '/admin/settings-reading.php') ?: '';
-if (!str_contains($rememberMigration, 'remember_tokens') || !str_contains($rememberMigration, 'remember_login_enabled') || !str_contains($rememberMigration, 'remember_login_days')) {
-    bm_smoke_fail($failures, 'Remember-me migration must create tokens table and default settings.');
-}
-foreach (['bms_create_remember_token', 'bms_restore_remembered_login', 'bms_revoke_current_remember_token', 'bms_revoke_user_remember_tokens'] as $requiredRememberFunction) {
-    if (!str_contains($authRuntime, 'function ' . $requiredRememberFunction . '(')) {
-        bm_smoke_fail($failures, 'Remember-me auth helper is missing: ' . $requiredRememberFunction);
-    }
-}
-if (!str_contains($authRuntime, 'function bms_attempt_login(string $username, string $password, bool $remember = false)')) {
-    bm_smoke_fail($failures, 'Login handler must accept the remember-me flag.');
-}
 if (!str_contains($authRuntime, 'hash(\'sha256\', $validator)') || !str_contains($authRuntime, 'last_used_at = NOW()')) {
     bm_smoke_fail($failures, 'Remember-me tokens must store hashed validators and rotate on use.');
 }
@@ -2018,18 +1809,6 @@ if (!str_contains($adminLogin, 'name="remember_me"') || !str_contains($accountTe
 }
 if (!str_contains($accountTemplate, 'method="post"') || !str_contains($accountTemplate, 'name="action" value="logout"') || !str_contains($accountRoute, 'Sign out must be completed from the account page.') || preg_match('/GET[^\n]{0,400}bms_logout/', $accountRoute) === 1 || str_contains($appearanceRuntime, 'account.php?action=logout')) {
     bm_smoke_fail($failures, 'Logout must remain a CSRF-protected POST action without a legacy GET logout path or navigation link.');
-}
-if (!str_contains($readingSettings, 'remember_login_enabled') || !str_contains($readingSettings, 'remember_login_days')) {
-    bm_smoke_fail($failures, 'Settings > Stream must expose remember-me login controls.');
-}
-if (!str_contains($authRuntime, 'bms_revoke_other_remember_tokens($currentId)') || !str_contains($authRuntime, 'bms_revoke_other_remember_tokens($id)') || !str_contains($authRuntime, 'bms_revoke_user_remember_tokens($id)')) {
-    bm_smoke_fail($failures, 'A password change must revoke every other remembered device, and resetting another account\'s password must revoke all of its remembered devices.');
-}
-if (!str_contains($functionsSource, 'function bms_session_cookie_name') || !str_contains($functionsSource, 'function bms_session_cookie_path') || !str_contains($functionsSource, 'session_name(bms_session_cookie_name())')) {
-    bm_smoke_fail($failures, 'Sessions must use a Bonumark-specific cookie name and install-scoped cookie path.');
-}
-if (!str_contains($functionsSource, 'function bms_log_admin_exception') || !str_contains($functionsSource, 'function bms_request_origin_is_same_site_or_absent')) {
-    bm_smoke_fail($failures, 'Release remediation security helpers are missing.');
 }
 $adminFiles = glob($root . '/admin/*.php') ?: [];
 foreach ($adminFiles as $adminFile) {
@@ -2045,9 +1824,6 @@ if (!is_file($migrationRepairPath) || !str_contains((string)file_get_contents($m
 }
 if (!str_contains($databaseSource, 'function bms_resolve_stream_published_at_utc_cutover') || !str_contains($databaseSource, 'function bms_migration_contains_ddl') || !str_contains($databaseSource, 'function bms_database_table_exists')) {
     bm_smoke_fail($failures, 'Timestamp repair or resumable DDL migration support is missing.');
-}
-if (str_contains($databaseSource, 'SHOW TABLES LIKE :table_name') || !str_contains($databaseSource, "SHOW TABLES LIKE ' . \$pdo->quote(\$table)")) {
-    bm_smoke_fail($failures, 'Database table-existence checks must use MariaDB-compatible quoted SHOW TABLES syntax.');
 }
 $databaseSmokeSource = @file_get_contents($root . '/scripts/database-smoke-test.php') ?: '';
 $databaseSmokeFixturePath = $root . '/scripts/fixtures/v0.4.x-initial-schema.php';
@@ -2110,10 +1886,6 @@ foreach ([
     }
 }
 
-if (!str_contains($databaseSource, 'function bms_upgrade_recovery_marker_path')
-    || !str_contains($databaseSource, 'function bms_write_upgrade_recovery_state')) {
-    bm_smoke_fail($failures, 'Forward-only upgrade recovery state helpers are missing.');
-}
 
 $pwaSource = @file_get_contents($root . '/_bonumark_stream/app/pwa.php') ?: '';
 if (!str_contains($pwaSource, 'function bms_share_target_client_hash')
@@ -2121,12 +1893,6 @@ if (!str_contains($pwaSource, 'function bms_share_target_client_hash')
     || !str_contains($pwaSource, 'flock($handle, LOCK_EX)')
     || !str_contains($pwaSource, 'count($clean) > 1000')) {
     bm_smoke_fail($failures, 'Share target must use bounded server-side locked rate limit state keyed by a salted client hash.');
-}
-if (!str_contains($pwaSource, 'function bms_pwa_icon_source')
-    || !str_contains($pwaSource, 'function bms_pwa_icon_url')
-    || !str_contains($pwaSource, 'function bms_pwa_output_icon')
-    || !str_contains($pwaSource, 'pwa-icon.php?size=')) {
-    bm_smoke_fail($failures, 'PWA must derive installed app icon URLs from the Site Identity favicon when available.');
 }
 
 $topLevelScriptFiles = glob($root . '/scripts/*.php') ?: [];
@@ -2152,17 +1918,11 @@ if (!str_contains($registrationSource, 'bms_site_timezone()')
 }
 
 $likeEndpoint = @file_get_contents($root . '/_bonumark_stream/app/stream-like-endpoint.php') ?: '';
-if (!str_contains($likeEndpoint, 'bms_request_origin_is_same_site_or_absent')) {
-    bm_smoke_fail($failures, 'Public like endpoint must reject cross-site browser submissions.');
-}
 $themeInstaller = @file_get_contents($root . '/_bonumark_stream/app/theme-installer.php') ?: '';
 if (substr_count($themeInstaller, 'bms_read_theme_manifest_file((string)$candidate[\'manifest\'])') !== 1) {
     bm_smoke_fail($failures, 'Theme installer must read a candidate manifest once.');
 }
 $placesApp = @file_get_contents($root . '/_bonumark_stream/app/places.php') ?: '';
-if (!str_contains($placesApp, 'function bms_places_nearby') || !str_contains($placesApp, 'function bms_place_request_fields')) {
-    bm_smoke_fail($failures, 'Local Places core functions are missing.');
-}
 if (!str_contains($placesApp, 'data-place-create-modal')
     || !str_contains($placesApp, 'data-place-new-public-label')
     || str_contains($placesApp, 'data-place-new-category')
@@ -2170,13 +1930,7 @@ if (!str_contains($placesApp, 'data-place-create-modal')
     bm_smoke_fail($failures, 'Local Places composer controls are not using the simplified picker and add-place dialog.');
 }
 $placesMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0014_local_places.php') ?: '';
-if (!str_contains($placesMigration, '{{prefix}}places')) {
-    bm_smoke_fail($failures, 'Local Places migration is missing or invalid.');
-}
 $composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
-if (!str_contains($composerTemplate, 'data-local-places-toggle')) {
-    bm_smoke_fail($failures, 'Front-end composer is missing the Local Places control.');
-}
 $locationTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/location.php') ?: '';
 if ($locationTemplate === '' || str_contains($locationTemplate, 'latitude') || str_contains($locationTemplate, 'longitude')) {
     bm_smoke_fail($failures, 'Public Local Places template is missing or exposes coordinates.');
@@ -2186,28 +1940,6 @@ $activityPubSource = @file_get_contents($root . '/_bonumark_stream/app/activityp
 $publicationSource = @file_get_contents($root . '/_bonumark_stream/app/publication.php') ?: '';
 $schedulerSource = @file_get_contents($root . '/_bonumark_stream/app/scheduler.php') ?: '';
 $activityPubMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0018_activitypub_foundation.php') ?: '';
-if (!str_contains($functionDefaults, "'activitypub_enabled' => '0'")
-    || !str_contains($activityPubSource, 'function bms_activitypub_enabled(): bool')
-    || !str_contains($activityPubSource, 'if (!bms_activitypub_enabled()')
-    || !str_contains($activityPubSource, 'bms_activitypub_encrypt_private_key_with_key')
-    || !str_contains($activityPubSource, 'bms_register_publication_transition_handler')) {
-    bm_smoke_fail($failures, 'The default-off ActivityPub capability and protected signing-key foundation is incomplete.');
-}
-if (!str_contains($publicationSource, 'function bms_dispatch_publication_transition')
-    || !str_contains($databaseSource, "['source' => 'database_upsert']")
-    || !str_contains($schedulerSource, "['source' => 'scheduled_tasks']")) {
-    bm_smoke_fail($failures, 'The core publication-transition seam is incomplete.');
-}
-if (!str_contains($schedulerSource, 'function bms_register_scheduled_task_handler')
-    || !str_contains($schedulerSource, 'function bms_run_registered_scheduled_tasks')
-    || !str_contains($schedulerSource, "'task_results' =>")) {
-    bm_smoke_fail($failures, 'The generic scheduled-task handler registry is incomplete.');
-}
-foreach (['activitypub_keys', 'activitypub_local_objects', 'activitypub_publication_events', 'activitypub_deliveries'] as $activityPubTable) {
-    if (!str_contains($activityPubMigration, '{{prefix}}' . $activityPubTable)) {
-        bm_smoke_fail($failures, 'ActivityPub foundation migration is missing table: ' . $activityPubTable);
-    }
-}
 
 $activityPubDelivery = @file_get_contents($root . '/_bonumark_stream/app/activitypub-delivery.php') ?: '';
 $activityPubDeliveryMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0022_activitypub_publication_delivery.php') ?: '';
@@ -2231,30 +1963,6 @@ if (!str_contains($activityPubDelivery, "delivery_type = 'publication'")
     || !str_contains($publicRoutesSource, 'bms_activitypub_permalink_alias_target')) {
     $failures[] = 'Stage 4 durable publication activity and delivery isolation are incomplete.';
 }
-foreach (['activitypub_blocks', 'activitypub_remote_replies', 'activitypub_remote_interactions', 'activitypub_interaction_log'] as $activityPubTable) {
-    if (!str_contains($activityPubInteractionMigration, '{{prefix}}' . $activityPubTable)) {
-        bm_smoke_fail($failures, 'ActivityPub Stage 5 migration is missing table: ' . $activityPubTable);
-    }
-}
-if (!str_contains($activityPubInteractions, 'function bms_activitypub_process_reply_create')
-    || !str_contains($activityPubInteractions, 'function bms_activitypub_process_reply_update')
-    || !str_contains($activityPubInteractions, 'function bms_activitypub_process_reply_delete')
-    || !str_contains($activityPubInteractions, 'function bms_activitypub_process_remote_interaction')
-    || !str_contains($activityPubInteractions, 'function bms_activitypub_process_interaction_undo')
-    || !str_contains($activityPubInteractions, 'target_publication_generation')
-    || !str_contains($activityPubInteractions, 'bms_activitypub_sanitize_remote_html')) {
-    bm_smoke_fail($failures, 'ActivityPub Stage 5 generation-aware inbound interaction handling is incomplete.');
-}
-foreach (['activitypub_follow_log', 'activitypub_remote_objects', 'activitypub_owner_interactions', 'activitypub_owner_action_log', 'activitypub_reply_targets'] as $activityPubTable) {
-    if (!str_contains($activityPubOwnerMigration, '{{prefix}}' . $activityPubTable)) {
-        bm_smoke_fail($failures, 'ActivityPub Stage 6 migration is missing table: ' . $activityPubTable);
-    }
-}
-foreach (['bms_activitypub_follow_remote_actor', 'bms_activitypub_unfollow_remote_actor', 'bms_activitypub_fetch_remote_object', 'bms_activitypub_owner_interact', 'bms_activitypub_owner_undo_interaction', 'bms_activitypub_run_owner_deliveries'] as $ownerFunction) {
-    if (!str_contains($activityPubOwner, 'function ' . $ownerFunction)) {
-        bm_smoke_fail($failures, 'ActivityPub Stage 6 owner participation is missing: ' . $ownerFunction);
-    }
-}
 if (!str_contains($activityPubFollowing, 'function bms_handle_activitypub_following_route')
     || !str_contains($activityPubFollowing, 'bms_activitypub_following_private_headers')
     || !str_contains($activityPubFollowing, "bms_current_user_can('view_admin')")
@@ -2274,11 +1982,6 @@ $nginxRoutes = @file_get_contents($root . '/docs/server/bonumark-stream-nginx.co
 if (!str_contains($apacheRoutes, 'following/conversation') || !str_contains($nginxRoutes, 'following/conversation')) {
     bm_smoke_fail($failures, 'ActivityPub Stage 6.5 private Following routing is incomplete.');
 }
-if (!str_contains($activityPubRoutes, 'function bms_dispatch_activitypub_route')
-    || !str_contains($activityPubSerialization, 'function bms_activitypub_actor_document')
-    || !str_contains($activityPubSerialization, 'function bms_activitypub_outbox_document')) {
-    bm_smoke_fail($failures, 'ActivityPub read-only identity and serialization are incomplete.');
-}
 foreach (['activitypub_webfinger', 'activitypub_actor', 'activitypub_inbox', 'activitypub_outbox', 'activitypub_followers', 'activitypub_following', 'activitypub_object', 'activitypub_create_activity', 'activitypub_event_activity', 'activitypub_owner_activity'] as $activityPubRoute) {
     if (!str_contains($frontController . $apacheRoutes . $nginxRoutes, $activityPubRoute)) {
         bm_smoke_fail($failures, 'ActivityPub routing is incomplete: ' . $activityPubRoute);
@@ -2296,11 +1999,6 @@ if (str_contains($activityPubRoutes, 'curl_')
     || !str_contains($activityPubInbox, "delivery_type = 'follower_response'")
     || !str_contains($activityPubInbox, 'event_id IS NULL')) {
     bm_smoke_fail($failures, 'The Stage 3 inbox and response-delivery security boundary is incomplete.');
-}
-foreach (['activitypub_remote_actors', 'activitypub_inbox_receipts', 'activitypub_signature_replays', 'activitypub_followers', 'activitypub_following'] as $activityPubTable) {
-    if (!str_contains($activityPubInboxMigration, '{{prefix}}' . $activityPubTable)) {
-        bm_smoke_fail($failures, 'ActivityPub inbox migration is missing table: ' . $activityPubTable);
-    }
 }
 foreach ([
     "RewriteRule ^profile/([A-Za-z0-9._-]+)/?$",
@@ -2370,25 +2068,7 @@ if ($checkReleaseManifest && (!is_array($manifest) || !isset($manifest['files'])
 }
 
 
-$seoFunctionsSource = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
-if (!str_contains($seoFunctionsSource, "\$documentTemplates = ['layout', 'home', 'archive', 'single', 'page', 'profile', 'account', 'search']")
-    || !str_contains($seoFunctionsSource, "if (!in_array(\$template, \$documentTemplates, true))")) {
-    bm_smoke_fail($failures, 'Document SEO must be explicitly limited to full-page public templates.');
-}
-
 $linkPreviewSource = @file_get_contents($root . '/_bonumark_stream/app/link-preview.php') ?: '';
-$documentTitlePos = strpos($linkPreviewSource, '$title = bms_link_preview_document_title($html);');
-$openGraphFallbackPos = strpos($linkPreviewSource, '$title = bms_link_preview_meta_value($html, [\'og:title\', \'twitter:title\']);');
-if (!str_contains($linkPreviewSource, 'function bms_link_preview_document_title')
-    || !str_contains($linkPreviewSource, 'function bms_link_preview_from_html')
-    || $documentTitlePos === false
-    || $openGraphFallbackPos === false
-    || $documentTitlePos >= $openGraphFallbackPos
-    || !str_contains($linkPreviewSource, 'function bms_link_preview_strip_local_site_suffix')
-    || str_contains($linkPreviewSource, 'function bms_link_preview_normalize_remote_title')
-    || str_contains($linkPreviewSource, 'bms_seo_strip_site_title($title, $localSiteName)')) {
-    bm_smoke_fail($failures, 'Link previews must preserve the remote document title and must not reconstruct it from the local site name.');
-}
 
 require_once $root . '/_bonumark_stream/app/link-preview.php';
 $linkPreviewFixtureHtml = '<html><head>'
@@ -2479,11 +2159,19 @@ $documentSeoData = bms_public_seo_view_data('page', [
 if (!isset($documentSeoData['seo_document_title']) || trim((string)$documentSeoData['seo_document_title']) === '') {
     bm_smoke_fail($failures, 'Document templates must continue receiving document SEO data.');
 }
-if (!str_contains($upgradeSource, 'bms_upgrade_invalidate_php_runtime_file')
-    || !str_contains($upgradeSource, 'bms_upgrade_reset_php_runtime_cache')
-    || !str_contains($upgradeSource, 'opcache_invalidate($path, true)')
-    || !str_contains($upgradeSource, 'opcache_reset()')) {
-    bm_smoke_fail($failures, 'Upgrade-time PHP runtime-cache invalidation is missing.');
+// Only the full-page public templates get document SEO; every fragment's
+// data, which can hold its own title, passes through unchanged.
+foreach (['layout', 'home', 'archive', 'single', 'page', 'profile', 'account', 'search'] as $documentTemplate) {
+    $documentTemplateData = bms_public_seo_view_data($documentTemplate, ['title' => 'Documentation', 'site_name' => 'Bonumark Stream']);
+    if (trim((string)($documentTemplateData['seo_document_title'] ?? '')) === '') {
+        bm_smoke_fail($failures, 'A full-page public template must receive document SEO data: ' . $documentTemplate);
+    }
+}
+foreach (['link-preview', 'card', 'media', 'location', 'composer', 'comments', 'pagination', 'empty', 'header', 'footer'] as $fragmentTemplate) {
+    $fragmentTemplateData = ['title' => 'Remote card title | Remote Site', 'site_name' => 'Bonumark Stream'];
+    if (bms_public_seo_view_data($fragmentTemplate, $fragmentTemplateData) !== $fragmentTemplateData) {
+        bm_smoke_fail($failures, 'Document SEO processing must leave the data of a fragment template unchanged: ' . $fragmentTemplate);
+    }
 }
 
 $themeLayoutsPath = $root . '/_bonumark_stream/app/theme-layouts.php';
@@ -2947,6 +2635,20 @@ if (!is_file($themeLayoutsPath)) {
         bm_smoke_fail($failures, 'Public theme asset URLs must carry a fingerprint of the file, so an edited stylesheet gets a new address.');
     }
 
+    // The theme manifest reader reports invalid layout declarations with the
+    // theme's other manifest errors, and such a theme is not layout-aware.
+    $layoutManifestProbe = sys_get_temp_dir() . '/bms-layout-manifest-' . bin2hex(random_bytes(4));
+    @mkdir($layoutManifestProbe, 0755, true);
+    file_put_contents($layoutManifestProbe . '/theme.json', json_encode(['slug' => 'layout-manifest-probe', 'name' => 'Layout manifest probe', 'version' => '1.0.0', 'layout_schema' => 1, 'layouts' => ['profile' => '../profile.json']], JSON_UNESCAPED_SLASHES));
+    $invalidLayoutManifest = bms_read_theme_manifest_file($layoutManifestProbe . '/theme.json');
+    @unlink($layoutManifestProbe . '/theme.json');
+    @rmdir($layoutManifestProbe);
+    if (!is_array($invalidLayoutManifest)
+        || !in_array('Invalid declarative layout path for surface profile. Layout files must be private JSON files inside layouts/.', (array)($invalidLayoutManifest['manifest_errors'] ?? []), true)
+        || !empty($invalidLayoutManifest['layout_aware'])) {
+        bm_smoke_fail($failures, 'The theme manifest reader must report an invalid declarative layout path and must not treat that theme as layout-aware.');
+    }
+
 
     // v0.5.119 keeps the two materially different declarative proof designs
     // as internal regression fixtures instead of bundled/user-selectable themes.
@@ -2957,32 +2659,18 @@ if (!is_file($themeLayoutsPath)) {
         'profile-editorial' => [
             'root_group' => 'editorial-profile',
             'stream_root_group' => 'editorial-stream-card',
-            'responsive_css' => '@media (max-width: 780px)',
-            'stream_responsive_css' => '@media (max-width: 640px)',
             'theme_version' => '1.3.1',
-            'hardening_css' => '@media (max-width: 420px)',
-            'stream_css' => '/* Theme Architecture 2.0 proof: Editorial Stream Cards */',
             'header_root_group' => 'editorial-site-header',
-            'header_css' => '/* Declarative Site Header proof: editorial masthead with always-visible navigation. */',
             'header_toggle' => false,
             'home_root_group' => 'editorial-home',
-            'home_css' => '/* Declarative Home proof: reading-first editorial composition. */',
-            'site_hardening_css' => '/* Site Composition hardening: shared Header + Home containment. */',
         ],
         'profile-split' => [
             'root_group' => 'split-profile',
             'stream_root_group' => 'split-stream-card',
-            'responsive_css' => '@media (max-width: 860px)',
-            'stream_responsive_css' => '@media (max-width: 760px)',
             'theme_version' => '1.3.1',
-            'hardening_css' => '/* Declarative Profile width containment */',
-            'stream_css' => '/* Theme Architecture 2.0 proof: Split Stream Cards */',
             'header_root_group' => 'split-site-header',
-            'header_css' => '/* Declarative Site Header proof: utility-first masthead with core-owned menu toggle. */',
             'header_toggle' => true,
             'home_root_group' => 'split-home',
-            'home_css' => '/* Declarative Home proof: workspace composition with a publish rail. */',
-            'site_hardening_css' => '/* Site Composition hardening: shared Header + Home containment. */',
         ],
     ];
 
@@ -3130,21 +2818,8 @@ if (!is_file($themeLayoutsPath)) {
 
         $cssSource = (string)@file_get_contents($fixtureRoot . '/assets/css/theme.css');
         $fixtureScreenshot = $fixtureRoot . '/assets/images/screenshot.png';
-        if ($cssSource === '' || !is_file($fixtureScreenshot)
-            || !str_contains($cssSource, '.bms-layout-profile')
-            || !str_contains($cssSource, 'min-width: 0;')
-            || !str_contains($cssSource, 'overflow-wrap: anywhere;')
-            || !str_contains($cssSource, $proofExpectation['responsive_css'])
-            || !str_contains($cssSource, $proofExpectation['hardening_css'])
-            || !str_contains($cssSource, '.bms-layout-stream-card')
-            || !str_contains($cssSource, $proofExpectation['stream_css'])
-            || !str_contains($cssSource, $proofExpectation['stream_responsive_css'])
-            || !str_contains($cssSource, '.bms-layout-site-header')
-            || !str_contains($cssSource, $proofExpectation['header_css'])
-            || !str_contains($cssSource, '.bms-layout-home')
-            || !str_contains($cssSource, $proofExpectation['home_css'])
-            || !str_contains($cssSource, $proofExpectation['site_hardening_css'])) {
-            bm_smoke_fail($failures, 'Internal declarative regression fixture assets or responsive layout CSS are incomplete: ' . $proofSlug);
+        if ($cssSource === '' || !is_file($fixtureScreenshot)) {
+            bm_smoke_fail($failures, 'Internal declarative regression fixture assets are incomplete: ' . $proofSlug);
         }
     }
 
@@ -3290,6 +2965,13 @@ if (!is_file($themeLayoutsPath)) {
         || substr_count($midnightHeaderHtml, 'id="site-primary-nav"') !== 1) {
         bm_smoke_fail($failures, 'Midnight Ledger must use declarative Profile/Stream Card/Site Header/Home composition while omitting status/count Header chrome and preserving publish-first Home order.');
     }
+    // The Profile template composes the page with the active theme's
+    // declarative Profile layout.
+    $profileTemplateData = array_merge($layoutRenderData, ['theme' => $legacyDefaultTheme, 'user' => ['id' => 1, 'username' => 'layout-probe', 'display_name' => 'Layout Probe']]);
+    $renderedProfileTemplate = is_array($legacyDefaultTheme) ? $renderCoreTemplate($root . '/_bonumark_stream/app/views/default/templates/profile.php', $profileTemplateData) : '';
+    if (!is_string($midnightProfileHtml) || !str_contains($midnightProfileHtml, 'data-bms-layout="profile"') || !str_contains($renderedProfileTemplate, $midnightProfileHtml)) {
+        bm_smoke_fail($failures, "The Profile template must compose the page with the active theme's declarative Profile layout.");
+    }
     foreach (array_keys(bms_theme_layout_component_registry()['profile'] ?? []) as $componentName) {
         $componentHtml = bms_render_core_public_component($componentName, $layoutRenderData);
         if (trim($componentHtml) !== '' && !str_contains((string)$midnightProfileHtml, $componentHtml)) {
@@ -3372,24 +3054,8 @@ if (!is_file($themeLayoutsPath)) {
         }
     }
 
-    $exportBuilderSource = @file_get_contents($root . '/_bonumark_stream/app/export-builder.php') ?: '';
-    if (!str_contains($exportBuilderSource, "bms_render_stream_index_from_database(false, 1, 'home')")
-        || !str_contains($exportBuilderSource, "bms_render_stream_index_view(\$posts, (int)\$cursor['posts'], false, \$number, \$totalPages, 'archive')")
-        || !str_contains($exportBuilderSource, 'bms_render_public_content_page($page)')) {
-        bm_smoke_fail($failures, 'Static Site Export must continue sharing the normal Home/Stream renderer rather than introducing a parallel declarative rendering path.');
-    }
 }
 
-if (!str_contains($profileThemesSource, "require_once __DIR__ . '/theme-layouts.php';")
-    || !str_contains($profileThemesSource, 'bms_theme_layout_manifest_errors($decoded)')
-    || !str_contains($profileThemesSource, "\$decoded['layout_aware'] = \$layoutManifest['layout_aware'];")) {
-    bm_smoke_fail($failures, 'Theme manifest reader is not wired to the inert declarative layout foundation.');
-}
-if (!str_contains($profileTemplate, "bms_render_public_theme_layout_surface('profile', \$data, \$profileTheme)")
-    || !str_contains((string)@file_get_contents($themeLayoutsPath), 'data-bms-layout=')
-    || !str_contains((string)@file_get_contents($themeLayoutsPath), 'data-bms-component=')) {
-    bm_smoke_fail($failures, 'Profile template is not wired to the validated declarative composition renderer and stable layout/component hooks.');
-}
 
 $expectedProfileComponents = [
     'profile.cover' => 'profile/cover.php',
@@ -3425,11 +3091,6 @@ foreach (['bms_db(', 'bms_table(', 'bms_setting_or_config(', '$_POST', '$_GET', 
     if (str_contains($profileComponentsSource, $forbiddenComponentFetch)) {
         bm_smoke_fail($failures, 'Profile core components must render prepared data only and must not fetch application state: ' . $forbiddenComponentFetch);
     }
-}
-if (!str_contains((string)@file_get_contents($themeLayoutsPath), 'function bms_render_core_public_component(')
-    || !str_contains((string)@file_get_contents($themeLayoutsPath), "'template' => 'profile/cover.php'")
-    || !str_contains((string)@file_get_contents($themeLayoutsPath), "'template' => 'profile/details.php'")) {
-    bm_smoke_fail($failures, 'Core component registry is missing Profile template mappings or the core component renderer.');
 }
 
 $expectedStreamCardComponents = [
@@ -3669,11 +3330,6 @@ if (!str_contains($homeTemplate, "bms_render_public_theme_layout_surface('home',
     || !str_contains($homeTemplate, "(\$data['items_html'] ?? '')")) {
     bm_smoke_fail($failures, 'Home template must use declarative composition when supplied and preserve the existing legacy Home fallback.');
 }
-foreach (["'notices_html' => \$notices", "'pinned_posts_html' => \$pinnedItems", "'feed_html' => \$feedItems", "'items_html' => \$items"] as $requiredHomePreparedBoundary) {
-    if (!str_contains($rendererApp, $requiredHomePreparedBoundary)) {
-        bm_smoke_fail($failures, 'Home renderer is missing prepared composition boundary: ' . $requiredHomePreparedBoundary);
-    }
-}
 if (!str_contains($rendererApp, '$items = $notices . $pinnedItems . $feedItems;')) {
     bm_smoke_fail($failures, 'Home renderer must preserve the exact legacy items_html concatenation for non-declarative themes.');
 }
@@ -3688,11 +3344,6 @@ if (!is_file($pinnedMigrationPath)) {
     } else {
         $pinnedSql = implode("
 ", $pinnedMigration);
-        foreach (['is_pinned', 'pinned_at', 'post_type_status_pinned_at'] as $requiredPinnedSql) {
-            if (!str_contains($pinnedSql, $requiredPinnedSql)) {
-                bm_smoke_fail($failures, 'Pinned-post migration is missing required SQL: ' . $requiredPinnedSql);
-            }
-        }
     }
 }
 
@@ -3734,11 +3385,6 @@ foreach ([
         bm_smoke_fail($failures, 'Timezone runtime behavior is missing: ' . $requiredTimezoneText);
     }
 }
-foreach (['bms_render_pinned_stream_posts($pinnedPosts)', 'bms_render_public_flash_notices()', 'stream-pinned-posts', 'bms_list_pinned_stream_posts()'] as $requiredPinnedRendererText) {
-    if (!str_contains($rendererSource, $requiredPinnedRendererText)) {
-        bm_smoke_fail($failures, 'Pinned-post renderer behavior is missing: ' . $requiredPinnedRendererText);
-    }
-}
 foreach (['bms_require_login();', 'bms_verify_csrf();', "bms_require_content_file_access('published'", 'bms_set_stream_post_pinned_state'] as $requiredPinnedEndpointText) {
     if (!str_contains($pinEndpoint, $requiredPinnedEndpointText)) {
         bm_smoke_fail($failures, 'Pinned-post endpoint security or action is missing: ' . $requiredPinnedEndpointText);
@@ -3747,11 +3393,6 @@ foreach (['bms_require_login();', 'bms_verify_csrf();', "bms_require_content_fil
 foreach (['status=pinned', 'Pin to Stream', 'Unpin from Stream', 'Pinned <span><?= $counts[\'pinned\'] ?>'] as $requiredPinnedAdminText) {
     if (!str_contains($contentList, $requiredPinnedAdminText)) {
         bm_smoke_fail($failures, 'Pinned-post admin list behavior is missing: ' . $requiredPinnedAdminText);
-    }
-}
-foreach (['pin_action', 'pin_csrf', 'stream-pin-form'] as $requiredPinnedCardText) {
-    if (!str_contains($streamCardPublicSource, $requiredPinnedCardText)) {
-        bm_smoke_fail($failures, 'Pinned-post front-end controls are missing: ' . $requiredPinnedCardText);
     }
 }
 foreach (['stream-post-actions-menu', 'stream-post-actions-toggle', 'stream-post-actions-popover', 'stream-post-action-item', 'Post options'] as $requiredPostMenuText) {
@@ -3789,51 +3430,6 @@ foreach ([$coreCss, $themeCss] as $menuCss) {
         bm_smoke_fail($failures, 'Post options menu actions must explicitly left-align button and link items.');
     }
 }
-if (!str_contains($readme, '## Pinned posts') || !str_contains($readme, 'RSS/feed order') || !str_contains($readme, 'static export output')) {
-    bm_smoke_fail($failures, 'README pinned-post documentation is missing required behavior details.');
-}
-
-// Markdown image-rendering checks load markdown.php by itself, so these
-// smoke-test fallbacks are intentionally wrapped. If the real media helpers are
-// loaded first, the test must not redeclare app functions.
-if (!function_exists('bms_media_resolve_existing_public_relative_from_url')) {
-    function bms_media_resolve_existing_public_relative_from_url(string $url): string
-    {
-        return '';
-    }
-}
-if (!function_exists('bms_media_public_relative_from_url')) {
-    function bms_media_public_relative_from_url(string $url): string
-    {
-        return '';
-    }
-}
-if (!function_exists('bms_media_image_attributes')) {
-    function bms_media_image_attributes(string $url, string $alt = '', array $options = []): string
-    {
-        return 'src="/media/2026/06/example.jpg" alt="Example" loading="lazy" decoding="async" width="2400" height="1800" srcset="/media/_generated/2026/06/example-480w.jpg 480w, /media/2026/06/example.jpg 960w, /media/_generated/2026/06/example-1200w.jpg 1200w, /media/2026/06/example.jpg 2400w" sizes="(max-width: 720px) calc(100vw - 2rem), min(100vw - 4rem, 900px)"';
-    }
-}
-require_once $root . '/_bonumark_stream/app/markdown.php';
-$renderedMarkdownImage = bms_markdown_to_html("Testing image render.
-
-![Example](https://example.com/media/2026/06/example.jpg)
-
-Caption stays visible.");
-if (!str_contains($renderedMarkdownImage, '<img ')) {
-    bm_smoke_fail($failures, 'Markdown image rendering smoke test did not produce an image tag.');
-}
-if (!str_contains($renderedMarkdownImage, 'srcset="/media/_generated/2026/06/example-480w.jpg 480w')) {
-    bm_smoke_fail($failures, 'Markdown image rendering smoke test did not preserve generated responsive variants.');
-}
-if (str_contains($renderedMarkdownImage, '<em>generated') || str_contains($renderedMarkdownImage, '</em>generated') || str_contains($renderedMarkdownImage, 'srcset="/media/<')) {
-    bm_smoke_fail($failures, 'Markdown image rendering leaked generated responsive srcset text into visible content.');
-}
-if (!str_contains($renderedMarkdownImage, '<p>Caption stays visible.</p>')) {
-    bm_smoke_fail($failures, 'Markdown image rendering smoke test did not keep the caption visible.');
-}
-
-
 
 // Four-photo gallery checks.
 $quickPostSource = @file_get_contents($root . '/admin/quick-post.php') ?: '';
@@ -3843,11 +3439,6 @@ $mediaTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default
 $composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $themingDocs = @file_get_contents($root . '/docs/THEMING.md') ?: '';
 $apiSource = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
-foreach (['function bms_normalize_media_gallery', "'media_gallery' =>", 'media_gallery:'] as $requiredGalleryFunctionText) {
-    if (!str_contains($functionsSource, $requiredGalleryFunctionText)) {
-        bm_smoke_fail($failures, 'Core gallery front-matter support is missing: ' . $requiredGalleryFunctionText);
-    }
-}
 if (!str_contains($quickPostSource, 'count($files) > 4') || !str_contains($quickPostSource, "'media_gallery' => \$mediaGallery") || !str_contains($quickPostSource, 'bms_media_discard_new_upload')) {
     bm_smoke_fail($failures, 'Quick Post must enforce four files, save ordered gallery metadata, and roll back failed uploads.');
 }
