@@ -3,6 +3,10 @@
  * General Settings HTTP contract regression test against a disposable install
  * (scripts/fixtures/disposable-site.php).
  *
+ * It also reads the screen as rendered (linked stylesheet, the one flat form
+ * and its single save action, the closed read-only installation details and
+ * the Site Identity link) and submits the form as rendered.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
@@ -20,6 +24,94 @@ bts_require_database();
 function bms_settings_test_values(PDO $pdo, string $prefix): array
 {
     return $pdo->query("SELECT setting_key, setting_value FROM `{$prefix}settings` WHERE setting_key IN ('site_name','site_tagline','site_admin_email','timezone','base_url','base_path') ORDER BY setting_key")->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+/**
+ * A rendered page read as a browser reads it: its HTML, the document title,
+ * the first h1, an XPath over the document, and body, the content an Admin
+ * screen shows below the shared Admin navigation and notices
+ * (div.admin-page-body; the whole document on a public page).
+ */
+function bms_settings_test_screen(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    $xpath = new DOMXPath($document);
+    $body = $xpath->query('//div[' . bms_settings_test_class('admin-page-body') . ']')->item(0) ?? $document->documentElement;
+    return ['html' => $html, 'xpath' => $xpath, 'body' => $body, 'title' => trim((string)$xpath->evaluate('string(//title)')), 'h1' => bms_settings_test_text($xpath->query('//h1')->item(0))];
+}
+
+/** An XPath test that the node has the class $class. */
+function bms_settings_test_class(string $class): string
+{
+    return 'contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")';
+}
+
+/** A node's text as a reader sees it, spaces collapsed; '' for no node. */
+function bms_settings_test_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
+}
+
+/** The nodes $query finds, from $context or the screen's body, in document order. */
+function bms_settings_test_nodes(array $screen, string $query, ?DOMNode $context = null): array
+{
+    return iterator_to_array($screen['xpath']->query($query, $context ?? $screen['body']), false);
+}
+
+/** The text of every node $query finds, from $context or the screen's body. */
+function bms_settings_test_texts(array $screen, string $query, ?DOMNode $context = null): array
+{
+    return array_map('bms_settings_test_text', bms_settings_test_nodes($screen, $query, $context));
+}
+
+/**
+ * The fields a browser submits for $form, as PHP reads them: unchecked
+ * boxes, disabled controls and buttons are left out.
+ */
+function bms_settings_test_form(array $screen, ?DOMNode $form): array
+{
+    $pairs = [];
+    foreach ($form === null ? [] : bms_settings_test_nodes($screen, './/input[@name] | .//select[@name] | .//textarea[@name]', $form) as $control) {
+        $type = strtolower($control->getAttribute('type'));
+        if ($control->hasAttribute('disabled') || in_array($type, ['submit', 'button', 'file', 'image', 'reset'], true)
+            || (in_array($type, ['checkbox', 'radio'], true) && !$control->hasAttribute('checked'))) {
+            continue;
+        }
+        $value = $control->getAttribute('value');
+        if ($control->nodeName === 'textarea') {
+            $value = $control->textContent;
+        } elseif ($control->nodeName === 'select') {
+            $options = bms_settings_test_nodes($screen, './/option[@selected]', $control) ?: bms_settings_test_nodes($screen, './/option[not(@disabled)]', $control);
+            $value = $options === [] ? '' : ($options[0]->hasAttribute('value') ? $options[0]->getAttribute('value') : $options[0]->textContent);
+        }
+        $pairs[] = rawurlencode($control->getAttribute('name')) . '=' . rawurlencode($value);
+    }
+    parse_str(implode('&', $pairs), $fields);
+    return $fields;
+}
+
+/**
+ * Whether the page links the stylesheet at $path, such as
+ * /assets/admin-settings.css, and the site serves it as CSS: the h=
+ * fingerprint of the link is the start of the SHA-256 of the file served.
+ */
+function bms_settings_test_stylesheet(string $site, array $screen, string $path): bool
+{
+    foreach (bms_settings_test_nodes($screen, '//link[@rel="stylesheet"][@href]') as $link) {
+        $href = $link->getAttribute('href');
+        if ((string)parse_url($href, PHP_URL_PATH) !== $path) {
+            continue;
+        }
+        parse_str((string)parse_url($href, PHP_URL_QUERY), $query);
+        $jar = [];
+        $css = bts_request($site, $href, $jar);
+        return $css['status'] === 200 && str_starts_with(bts_header($css, 'Content-Type'), 'text/css') && $css['body'] !== ''
+            && ($query['h'] ?? '') === substr(hash('sha256', $css['body']), 0, 16);
+    }
+    return false;
 }
 
 $site = bts_site_start([
@@ -60,6 +152,39 @@ foreach (['site_name' => ['160', 'Settings Fixture'], 'site_tagline' => ['500', 
 }
 bts_expect((bool)preg_match('/<option\s+value="America\/Indiana\/Indianapolis"[^>]*selected/', $response['body']), 'Timezone selection retains its actual IANA identifier');
 bts_expect(str_contains($response['body'], 'for="timezone"') && str_contains($response['body'], 'site-identity.php'), 'Timezone label and Site Identity destination are present');
+
+// The screen as rendered: one flat form with one save action, the read-only
+// installation details closed below it, and the link to Site Identity.
+$screen = bms_settings_test_screen($response['body']);
+bts_check(bms_settings_test_stylesheet($site, $screen, '/assets/admin-settings.css'), 'General Settings links the served Settings stylesheet');
+bts_check_same([$screen['title'], $screen['h1']], ['General settings | Bonumark Stream Admin', 'General settings'], 'General Settings screen title and heading');
+$general = bms_settings_test_nodes($screen, './div[' . bms_settings_test_class('settings-general') . ']')[0] ?? null;
+bts_check_same(array_map(static fn(DOMElement $node): string => trim($node->nodeName . ' ' . $node->getAttribute('class')), $general === null ? [] : bms_settings_test_nodes($screen, './*', $general)), ['form settings-general-form', 'details settings-installation-details', 'p settings-general-identity'], 'General Settings shows its form, then the installation details and the Site Identity link');
+$generalForm = bms_settings_test_nodes($screen, './div/form[' . bms_settings_test_class('settings-general-form') . ']')[0] ?? null;
+bts_check_same(bms_settings_test_texts($screen, './/label', $generalForm), ['Site name', 'Tagline', 'Admin email', 'Timezone'], 'General Settings form labels');
+bts_check_same(array_keys(bms_settings_test_form($screen, $generalForm)), ['csrf_token', 'site_name', 'site_tagline', 'site_admin_email', 'timezone'], 'General Settings form fields');
+bts_check($generalForm !== null && bms_settings_test_nodes($screen, './/section | .//fieldset | .//details', $generalForm) === [], 'General Settings form is flat, with no sections inside');
+bts_check_same(bms_settings_test_texts($screen, './/button | .//input[@type="submit"]'), ['Save changes'], 'General Settings has one save action');
+bts_check_same(bms_settings_test_texts($screen, './/button[not(@type) or @type="submit"] | .//input[@type="submit"]', $generalForm), ['Save changes'], 'General Settings save action submits the form');
+$installation = bms_settings_test_nodes($screen, './div/details[' . bms_settings_test_class('settings-installation-details') . ']')[0] ?? null;
+$installationRows = [];
+foreach ($installation === null ? [] : bms_settings_test_nodes($screen, './/dl/div', $installation) as $row) {
+    $installationRows[bms_settings_test_text(bms_settings_test_nodes($screen, './dt', $row)[0] ?? null)] = bms_settings_test_text(bms_settings_test_nodes($screen, './dd', $row)[0] ?? null);
+}
+bts_check_same([
+    $installation !== null && $installation->hasAttribute('open'),
+    array_values(array_filter(array_map('bms_settings_test_text', bms_settings_test_nodes($screen, './summary/node()', $installation ?? $screen['body'])))),
+    $installationRows,
+    count($installation === null ? [] : bms_settings_test_nodes($screen, './/input | .//select | .//textarea | .//button', $installation)),
+], [false, ['Installation details', 'Site URL and base path. Read only.'], ['Site URL' => $base, 'Base path' => '/'], 0], 'Installation details start closed and show the site URL and base path read only');
+$identityLinks = array_map(static fn(DOMElement $link): string => bms_settings_test_text($link) . ' -> ' . $link->getAttribute('href'), bms_settings_test_nodes($screen, './div/p[' . bms_settings_test_class('settings-general-identity') . ']/a'));
+bts_check_same($identityLinks, ['Open Site identity -> /admin/site-identity.php'], 'General Settings links Site Identity');
+$identity = bts_request($site, '/admin/site-identity.php', $sessions['owner']);
+bts_check($identity['status'] === 200 && bms_settings_test_screen($identity['body'])['h1'] === 'Site Identity', 'The Site Identity link opens Site Identity');
+bts_check(bms_settings_test_nodes($screen, '//*[' . bms_settings_test_class('settings-summary-grid') . ' or ' . bms_settings_test_class('settings-workflow-hero') . ']') === [], 'General Settings shows no summary grid or workflow hero');
+$rendered = bts_request($site, '/admin/settings.php', $sessions['owner'], bms_settings_test_form($screen, $generalForm));
+$after = bts_request($site, '/admin/settings.php', $sessions['owner']);
+bts_check($rendered['status'] === 302 && str_ends_with($rendered['location'], '/admin/settings.php') && str_contains($after['body'], 'General settings saved.') && bms_settings_test_values($pdo, $prefix) === $original, 'General Settings form as rendered saves its values unchanged');
 $token = bts_token($response['body']);
 $form = ['csrf_token' => $token, 'site_name' => '  Saved & Updated  ', 'site_tagline' => '<script>alert(1)</script><a href="https://example.test/safe" onclick="evil()">Safe</a><a href="javascript:evil()">Bad</a>', 'site_admin_email' => '  new@example.test  ', 'timezone' => 'Pacific/Auckland', 'base_url' => 'https://unexpected.example', 'base_path' => '/unexpected'];
 foreach (['missing' => '', 'invalid' => 'wrong-token'] as $kind => $badToken) {

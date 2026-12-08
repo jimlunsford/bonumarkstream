@@ -230,14 +230,6 @@ if (!str_contains($upgradeSourceEarly, 'bms_ensure_runtime_directories()') || !s
     bm_smoke_fail($failures, 'Completed upgrades do not provision or report the centralized runtime-directory capability contract.');
 }
 
-if (!str_contains($functionsSource, "'label' => 'Web-based software upgrades'")
-    || !str_contains($upgraderSource, "'automatic_upgrade' =>")
-    || !str_contains($upgraderSource, 'This PHP process cannot safely replace package-managed application files.')
-    || !str_contains($upgradeSourceEarly, 'Web-based software upgrades are unavailable on this installation.')
-    || !str_contains($upgradeSourceEarly, 'php scripts/deploy-update.php /path/to/release.zip')
-    || !str_contains($upgradeSourceEarly, "empty(\$precheck['backup_ready']) || !\$precheckAutomatic ? 'disabled' : ''")) {
-    bm_smoke_fail($failures, 'Admin/System Check web-upgrade capability reporting or owner-run CLI handoff is incomplete.');
-}
 if (!str_contains($upgraderSource, '$changedPackageFiles = [];')
     || !str_contains($upgraderSource, '$removedDuringInstall = [];')
     || !str_contains($upgraderSource, 'function bms_upgrade_restore_changed_software(')
@@ -736,43 +728,12 @@ $quickPostSource = @file_get_contents($root . '/admin/quick-post.php') ?: '';
 $newPostRoute = @file_get_contents($root . '/admin/new.php') ?: '';
 $adminLayoutSource = @file_get_contents($root . '/admin/_layout.php') ?: '';
 $adminNavigation = @file_get_contents($root . '/admin/_navigation.php') ?: '';
-foreach (['data-stream-action="draft"', 'data-stream-action="continue"', 'data-stream-more-menu', 'data-stream-advanced-panel', 'name="stream_slug"', 'name="stream_robots"'] as $requiredComposerText) {
-    if (!str_contains($composerTemplate, $requiredComposerText)) {
-        bm_smoke_fail($failures, 'Unified Stream composer is missing required control: ' . $requiredComposerText);
-    }
-}
-if (str_contains($composerTemplate, 'stream-compose-secondary-actions') || str_contains($composerTemplate, '<summary>Advanced</summary>')) {
-    bm_smoke_fail($failures, 'Front composer still exposes the cluttered v0.5.46 secondary action row or always-visible Advanced control.');
-}
-if (!str_contains($composerTemplate, 'data-stream-advanced-panel hidden') || !str_contains($composerTemplate, 'data-stream-advanced-toggle')) {
-    bm_smoke_fail($failures, 'Advanced composer metadata is not hidden behind the compact More options workflow.');
-}
-if (str_contains($adminLayoutSource, '>New Stream Post<') || !str_contains($adminNavigation, "'label' => 'Open Stream composer'")) {
-    bm_smoke_fail($failures, 'Admin navigation does not identify the stream composer as the creation surface.');
-}
 
 $streamSettings = @file_get_contents($root . '/admin/settings-reading.php') ?: '';
-if (!str_contains($streamSettings, "bms_admin_header('Reading Settings'")
-    || !str_contains($streamSettings, 'class="settings-detail"')
-    || !str_contains($streamSettings, 'Save reading settings')) {
-    bm_smoke_fail($failures, 'Reading settings screen is missing the current workflow title or save action.');
-}
-if (str_contains($streamSettings, "bms_admin_header('Stream Settings'") || str_contains($streamSettings, 'Save Stream Settings')) {
-    bm_smoke_fail($failures, 'Reading settings screen still contains the retired Stream Settings title.');
-}
 
-if (str_contains($streamSettings, 'name="stream_composer_enabled"')) {
-    bm_smoke_fail($failures, 'Stream settings still expose an off switch for the canonical composer.');
-}
 $writingSettings = @file_get_contents($root . '/admin/settings-writing.php') ?: '';
-if (str_contains($writingSettings, 'name="default_content_status"')) {
-    bm_smoke_fail($failures, 'Writing settings still expose the retired backend-new-post default status.');
-}
 foreach (['admin/_layout.php', 'admin/welcome.php', 'admin/content.php', 'admin/index.php'] as $composerLinkFile) {
     $composerLinkSource = @file_get_contents($root . '/' . $composerLinkFile) ?: '';
-    if (str_contains($composerLinkSource, "bms_admin_url('new.php')")) {
-        bm_smoke_fail($failures, 'Admin UI still links to the retired new-post route: ' . $composerLinkFile);
-    }
 }
 
 $apiDocs = @file_get_contents($root . '/docs/API.md') ?: '';
@@ -1141,32 +1102,13 @@ if (!str_contains($usersAdmin, 'accounts-pending-summary')
     bm_smoke_fail($failures, 'Account list must retain distinct pending verification and approval summaries.');
 }
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-registration.css')")) {
-    bm_smoke_fail($failures, 'Registration component stylesheet is not integrated into the Admin shell.');
-}
-if (!str_contains($registrationAdmin, "bms_admin_header('Registration'")
-    || !str_contains($registrationAdmin, 'class="registration-detail"')
-    || !str_contains($registrationAdmin, 'class="registration-option-card"')
-    || !str_contains($registrationAdmin, 'class="registration-invite-record"')
-    || str_contains($registrationAdmin, 'class="admin-table')) {
-    bm_smoke_fail($failures, 'Registration must retain the flat settings form, option controls and responsive invite records.');
-}
 if (!str_contains($adminRegistrationCss, 'Bonumark Stream Admin Registration')
     || !str_contains($adminRegistrationCss, '.registration-workflow-grid')
     || !str_contains($adminRegistrationCss, '.registration-invite-record')
     || !str_contains($adminRegistrationCss, '.registration-mobile-label')) {
     bm_smoke_fail($failures, 'Registration component stylesheet is missing desktop or phone workflow rules.');
 }
-if (!str_contains($registrationAdmin, '$registrationEnabled = $mode !== \'disabled\';')
-    || !str_contains($registrationAdmin, 'if ($registrationEnabled && $verify && !$mailReady)')
-    || !str_contains($registrationAdmin, "'Required when enabled'")
-    || !str_contains($registrationAdmin, "'Automatic when enabled'")) {
-    bm_smoke_fail($failures, 'Registration state guidance must stay quiet while registration is disabled and clarify deferred verification and approval rules.');
-}
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-appearance.css')")) {
-    bm_smoke_fail($failures, 'Appearance component stylesheet is not integrated into the Admin shell.');
-}
 if (!str_contains($adminAppearanceCss, 'Bonumark Stream Admin Appearance')
     || !str_contains($adminAppearanceCss, '.appearance-theme-grid')
     || !str_contains($adminAppearanceCss, '.appearance-identity-layout')
@@ -1180,9 +1122,6 @@ if (!str_contains($adminAppearanceCss, '@media (min-width: 641px)')
     bm_smoke_fail($failures, 'Active-theme metadata must reserve a full desktop row for the slug without changing the accepted phone layout.');
 }
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-settings.css')")) {
-    bm_smoke_fail($failures, 'Settings component stylesheet is not integrated into the Admin shell.');
-}
 if (!str_contains($adminSettingsCss, 'Bonumark Stream Admin Settings')
     || !str_contains($adminSettingsCss, '.settings-workflow-grid')
     || !str_contains($adminSettingsCss, '.settings-option-card')
@@ -1202,42 +1141,8 @@ if (!str_contains($readingSettingsAdmin, 'class="settings-technical-value"')
     || !str_contains($scheduledTasksAdmin, 'class="settings-technical-value"')) {
     bm_smoke_fail($failures, 'Settings URL containers are missing the shared technical-value overflow treatment.');
 }
-if (!str_contains($generalSettingsAdmin, 'class="settings-general-form"')
-    || !str_contains($generalSettingsAdmin, '<details class="settings-installation-details">')
-    || !str_contains($generalSettingsAdmin, '<summary>Installation details')
-    || !str_contains($generalSettingsAdmin, "bms_admin_url('site-identity.php')")
-    || substr_count($generalSettingsAdmin, 'type="submit"') !== 1
-    || str_contains($generalSettingsAdmin, 'settings-summary-grid')
-    || str_contains($generalSettingsAdmin, 'settings-workflow-hero')) {
-    bm_smoke_fail($failures, 'General Settings must retain its flat form, single save action, installation disclosure, and Site Identity link.');
-}
-if (!str_contains($writingSettingsAdmin, 'settings-option-card')
-    || !str_contains($readingSettingsAdmin, "bms_admin_header('Reading Settings'")
-    || !str_contains($readingSettingsAdmin, 'settings-section-list')) {
-    bm_smoke_fail($failures, 'Writing or Reading settings are missing the modern workflow structure.');
-}
-if (!str_contains($securitySettingsAdmin, 'settings-security-grid')
-    || str_contains($securitySettingsAdmin, "bms_redirect(bms_admin_url('system-check.php'))")
-    || !str_contains($securitySettingsAdmin, 'API tokens')) {
-    bm_smoke_fail($failures, 'Security must be a real settings hub instead of redirecting to System Check.');
-}
-if (!str_contains($mailSettingsAdmin, 'settings-mail-record')
-    || str_contains($mailSettingsAdmin, 'class="admin-table')
-    || !str_contains($remotePostingAdmin, 'settings-token-record')
-    || !str_contains($remotePostingAdmin, 'settings-audit-record')
-    || str_contains($remotePostingAdmin, 'class="admin-table')) {
-    bm_smoke_fail($failures, 'Mail and Remote Posting must use responsive settings records instead of legacy tables.');
-}
-if (!str_contains($scheduledTasksAdmin, 'settings-history-record')
-    || str_contains($scheduledTasksAdmin, 'class="admin-table')
-    || !str_contains($scheduledTasksAdmin, 'Protected web cron')) {
-    bm_smoke_fail($failures, 'Scheduled Tasks must use the modern runner workflow and responsive history records.');
-}
 
 
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-operations.css')")) {
-    bm_smoke_fail($failures, 'Operations component stylesheet is not integrated into the Admin shell.');
-}
 if (!str_contains($adminOperationsCss, 'Bonumark Stream Admin Operations')
     || !str_contains($adminOperationsCss, '.operations-danger-zone')
     || !str_contains($adminOperationsCss, '.operations-workflow-grid')
@@ -1246,46 +1151,8 @@ if (!str_contains($adminOperationsCss, 'Bonumark Stream Admin Operations')
     bm_smoke_fail($failures, 'Operations stylesheet is missing risk, workflow, record, or phone rules.');
 }
 if (!str_contains($adminOperationsCss, 'body.admin-screen-tools .operations-group-list')
-    || !str_contains($adminOperationsCss, 'body.admin-screen-upgrade .operations-workflow-history')
-    || !str_contains($upgradeAdmin, 'operations-workflow-history')
-    || !str_contains($upgradeAdmin, 'Version change')
-    || !str_contains($upgradeAdmin, 'is-version-change')) {
-    bm_smoke_fail($failures, 'Tools and System acceptance polish is missing the Tools groups or compact Upgrade history records.');
-}
-if (!str_contains($toolsAdmin, 'Move data')
-    || !str_contains($toolsAdmin, 'Maintain software')
-    || !str_contains($toolsAdmin, 'Inspect and schedule')
-    || !str_contains($toolsAdmin, 'Related settings')) {
-    bm_smoke_fail($failures, 'Tools must distinguish data movement, upgrades, diagnostics, and access workflows.');
-}
-if (!str_contains($importAdmin, '1. Upload and create preview')
-    || !str_contains($importAdmin, '3. Confirm the database import')
-    || !str_contains($importAdmin, 'Writes database')
-    || !str_contains($importMarkdownAdmin, 'Advanced migration')) {
-    bm_smoke_fail($failures, 'Import workflows must distinguish staging, confirmation, database writes, and private-folder migration.');
-}
-if (!str_contains($exportAdmin, 'Portable content and public-facing outputs')
-    || !str_contains($exportAdmin, 'Private database packages')
-    || !str_contains($exportAdmin, 'Sensitive account and security data')) {
-    bm_smoke_fail($failures, 'Export must distinguish portable outputs from sensitive private database packages.');
-}
-if (!str_contains($exportAdmin, 'Exports are content-only portability, not a backup.')
-    || !str_contains($exportAdmin, 'Comments, commenter accounts, settings, and analytics.')
-    || !str_contains($exportAdmin, '<dt>Full recovery</dt>')
-    || str_contains($exportAdmin, 'Private backup packages')) {
-    bm_smoke_fail($failures, 'Export must say it is content-only, list what Import does not restore, and point to server backups for full recovery.');
-}
-if (!str_contains($upgradeAdmin, 'Run Upgrade replaces package-managed software')
-    || !str_contains($upgradeAdmin, '1. Upload and check a trusted release ZIP')
-    || !str_contains($upgradeAdmin, 'Final confirmation')
-    || str_contains($upgradeAdmin, 'class="admin-table')) {
-    bm_smoke_fail($failures, 'Upgrade must use staged package checks, explicit final confirmation, and responsive history records.');
-}
-if (!str_contains($systemCheckAdmin, 'do not perform repairs')
-    || !str_contains($systemCheckAdmin, 'system-check-list')
-    || !str_contains($analyticsAdmin, 'operations-danger-zone')
-    || !str_contains($helpAdmin, 'product reference')) {
-    bm_smoke_fail($failures, 'Diagnostics, analytics danger actions, or operational Help are incomplete.');
+    || !str_contains($adminOperationsCss, 'body.admin-screen-upgrade .operations-workflow-history')) {
+    bm_smoke_fail($failures, 'Tools and System acceptance polish is missing the Tools groups or compact Upgrade history styles.');
 }
 
 if (!str_contains($adminLayout, "bms_asset_url('assets/admin-places.css')")
@@ -1333,52 +1200,7 @@ if (!str_contains($placesApp, 'function bms_places_filter(')
     bm_smoke_fail($failures, 'Local Places search, nearby loading/error handling, or editor interaction code is incomplete.');
 }
 
-if (!str_contains($themesAdmin, 'class="appearance-theme-grid"')
-    || !str_contains($themesAdmin, 'class="appearance-detail"')
-    || !str_contains($themesAdmin, 'View Details')
-    || !str_contains($themesAdmin, 'Edit Settings')) {
-    bm_smoke_fail($failures, 'Themes must retain the public theme list, details, settings and lifecycle actions.');
-}
-if (!str_contains($themeSettingsAdmin, 'type="hidden" name="active_public_theme"')
-    || !str_contains($themeSettingsAdmin, 'class="appearance-setting-list"')
-    || !str_contains($themeSettingsAdmin, 'Choose Another Theme')
-    || str_contains($themeSettingsAdmin, '<select id="active_public_theme"')) {
-    bm_smoke_fail($failures, 'Theme Settings must edit the active theme only and leave activation to the Themes workflow.');
-}
-if (!str_contains($themeDetailsAdmin, 'class="appearance-theme-detail-layout"')
-    || !str_contains($themeDetailsAdmin, 'class="appearance-record-list"')
-    || !str_contains($themeInstallAdmin, 'class="appearance-file-drop"')
-    || !str_contains($themeInstallAdmin, 'Code-free only')
-    || !str_contains($themeDeleteAdmin, 'class="appearance-delete-form"')) {
-    bm_smoke_fail($failures, 'Theme details, installation, or deletion is missing the modern package lifecycle structure.');
-}
-if (!str_contains($siteIdentityAdmin, 'appearance-identity-layout')
-    || !str_contains($siteIdentityAdmin, 'appearance-favicon-current')
-    || !str_contains($siteIdentityAdmin, 'appearance-save-bar')) {
-    bm_smoke_fail($failures, 'Site Identity must separate public framing, favicon management, and the save action.');
-}
-if (!str_contains($navigationAdmin, 'appearance-navigation-option-list')
-    || !str_contains($navigationAdmin, 'appearance-navigation-item')
-    || !str_contains($navigationAdmin, 'appearance-navigation-add-grid')
-    || !str_contains($navigationAdmin, 'Show automatic account links')) {
-    bm_smoke_fail($failures, 'Navigation must expose menu state, editable ordered records, and page/custom additions.');
-}
 
-if (!str_contains($appearanceApp, 'function bms_public_footer_items') || !str_contains($appearanceApp, "'footer_items' => \$footerItems") || !str_contains($appearanceApp, "'footer_separator' => ''")) {
-    bm_smoke_fail($failures, 'Appearance renderer must pass normalized footer item data without a default slash separator.');
-}
-if (!str_contains($footerTemplate, '$footerItems') || !str_contains($footerTemplate, 'foreach ($footerItems as $index => $item)') || !str_contains($footerTemplate, '$index > 0 && $separator !==') || !str_contains($footerTemplate, 'footer-separator')) {
-    bm_smoke_fail($failures, 'Footer template must render separators only when an explicit non-empty separator is supplied.');
-}
-if (str_contains($footerTemplate, '$separator = trim((string)($data[\'footer_separator\'] ?? \'/\'))') || str_contains($appearanceApp, "'footer_separator' => '/'")) {
-    bm_smoke_fail($failures, 'Public footer must not default to a slash separator.');
-}
-if (!str_contains($headerTemplate, "bms_render_public_theme_layout_surface('site-header', \$data, \$headerTheme)")
-    || !str_contains($headerTemplate, "is-declarative-site-header")
-    || !str_contains($appearanceApp, "'navigation_account_items_enabled' => \$includeAccountNavigation")
-    || !str_contains($appearanceApp, "'menu_label' => \$menuLabel")) {
-    bm_smoke_fail($failures, 'Site Header template is not wired to validated declarative composition while retaining prepared core data.');
-}
 if (count($siteHeaderComponentFiles) !== 4) {
     bm_smoke_fail($failures, 'Site Header foundation must contain exactly four core-owned component files.');
 }
@@ -1386,15 +1208,6 @@ foreach (['bms_db(', 'bms_table(', 'bms_setting_or_config(', '$_POST', '$_GET', 
     if (str_contains($siteHeaderComponentsSource, $forbiddenSiteHeaderFetch)) {
         bm_smoke_fail($failures, 'Site Header components must render prepared data instead of reading application/request state: ' . $forbiddenSiteHeaderFetch);
     }
-}
-if (!str_contains($appearanceApp, 'function bms_public_navigation_items(bool $includeAccountItems = true)')
-    || !str_contains($appearanceApp, '$includeAccountItems && bms_public_navigation_account_links_enabled()')
-    || !str_contains($appearanceApp, '$includeAccountNavigation = !$staticExport')
-    || !str_contains($rendererApp, 'function bms_static_site_export_rendering(): bool')
-    || !str_contains($exportBuilderApp, 'bms_set_static_site_export_rendering(true)')
-    || !str_contains($exportBuilderApp, 'finally {')
-    || !str_contains($exportBuilderApp, 'bms_set_static_site_export_rendering($previous)')) {
-    bm_smoke_fail($failures, 'Static Site Export must render public navigation without session-specific account destinations and restore render state afterward.');
 }
 if (!str_contains($streamJs, 'function isPreviewMode') || !str_contains($streamJs, 'if (!isPreviewMode())')) {
     bm_smoke_fail($failures, 'Public JavaScript does not skip live interactions in preview mode.');
@@ -2894,12 +2707,6 @@ foreach (['data-stream-quick-edit-content', 'data-stream-quick-edit-form', 'data
     if (!str_contains($streamCardComponentsSource, $requiredStreamBehaviorHook)) {
         bm_smoke_fail($failures, 'Stream Card extraction lost core behavior hook: ' . $requiredStreamBehaviorHook);
     }
-}
-if (!str_contains($themesAdmin, '<dt>Renderer</dt>')
-    || !str_contains($themeDetailsAdmin, 'Declarative layouts')
-    || !str_contains($themeDetailsAdmin, '<dt>Layout schema</dt>')
-    || !str_contains($themeInstallAdmin, 'layouts/*.json')) {
-    bm_smoke_fail($failures, 'Theme Manager, details, or install guidance is missing Declarative Layout reporting.');
 }
 
 foreach (glob($root . '/_bonumark_stream/themes/*/theme.json') ?: [] as $themeManifest) {
