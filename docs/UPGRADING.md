@@ -216,6 +216,10 @@ After the upgrade succeeds, the helper exists inside the live installation for f
 
 When PHP cannot replace the application code and shell access is unavailable, use the documented manual/hosting-layer workflow in [`server/MANUAL-DEPLOYMENT.md`](server/MANUAL-DEPLOYMENT.md). Preserve Bonumark owner/runtime data and complete the documented deployment and migration checks before treating the upgrade as finished.
 
+### After a command-line or manual upgrade
+
+PHP keeps the code it has compiled in its opcode cache (OPcache). Admin → Upgrade runs in the web server's PHP and has that cache read the new files. The owner-run helper, `scripts/deploy-update.php`, the migration helper, `scripts/run-migrations.php`, and a manual file copy run outside the web server's PHP and cannot reach its cache. If the server's PHP does not check file times (`opcache.validate_timestamps=0`), reload or restart PHP (PHP-FPM) after a command-line or manual upgrade, so it runs the new code; until then, pages can run the earlier release's code, or fail where they mix the two. With PHP's default, `opcache.validate_timestamps=1`, PHP reads changed files again by itself within `opcache.revalidate_freq` seconds, 2 by default.
+
 ## v0.8.3 - Timestamp Correction Hotfix
 
 **Publicly released November 4, 2026.** The examples above identify the official release package. Adds no database migration. A healthy public v0.8.2 installation already through migration 0028 has no new migration to run.
