@@ -184,14 +184,19 @@ jobs:
           # MariaDB server's own time zone is UTC+05:45, used by no test
           # site, so a time written in the server's zone instead of UTC
           # shows; BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it
-          # fail if the server is on UTC after all.
+          # fail if the server is on UTC after all. Both run with opcache's
+          # JIT off, PHP's own default from 8.4: with the JIT in function
+          # mode, which the PHP set-up chooses otherwise, PHP 8.4 and 8.5
+          # compute some loops wrongly (a PHP bug; see docs/COMPATIBILITY.md).
           - php: '8.4'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS, server at UTC+05:45'
             database_time_zone: '<+0545>-5:45'
+            opcache_jit: disable
           - php: '8.5'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
+            opcache_jit: disable
 
     services:
       database:
@@ -242,13 +247,21 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
+          ini-values: ${{ matrix.opcache_jit && format('opcache.jit={0}', matrix.opcache_jit) || '' }}
 
       - name: Show the PHP version and its opcache JIT setting
         working-directory: ${{ github.workspace }}
-        # The test sites' servers run with opcache on, and with the JIT the
-        # PHP set-up above chose: a result that depends on it shows here.
+        # The test sites' servers run with opcache on, and with this JIT
+        # setting. A job whose matrix row names one fails here if PHP has
+        # another.
+        env:
+          BMS_EXPECTED_OPCACHE_JIT: ${{ matrix.opcache_jit }}
         run: |
           php -r 'echo "PHP ", PHP_VERSION, ": opcache.jit=", ini_get("opcache.jit"), ", opcache.jit_buffer_size=", ini_get("opcache.jit_buffer_size"), PHP_EOL;'
+          if [ -n "$BMS_EXPECTED_OPCACHE_JIT" ] && ! php -r 'exit(ini_get("opcache.jit") === getenv("BMS_EXPECTED_OPCACHE_JIT") ? 0 : 1);'; then
+            echo "::error::This job sets opcache.jit=$BMS_EXPECTED_OPCACHE_JIT, and PHP has another value."
+            exit 1
+          fi
 
       - name: Rehearse a release with a test version, in this runner only
         if: ${{ inputs.rehearse_strict }}

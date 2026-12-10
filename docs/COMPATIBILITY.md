@@ -13,6 +13,8 @@ Core compatibility targets:
 
 For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System Check**. mbstring is optional: Bonumark uses it when available and falls back to core string operations when it is absent.
 
+On PHP 8.4 and 8.5, opcache's JIT in function mode (`opcache.jit=function`, or a numeric setting such as `1235`) can compute some loops wrongly; this is a PHP bug. PHP's default, with the JIT off, and the JIT's tracing mode are not affected.
+
 ## Browsers
 
 The shipped stylesheets need these browser versions or later:
