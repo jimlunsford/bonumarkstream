@@ -1,5 +1,5 @@
 <?php
-/** Force a real first-bind collision in BOTH Remote API HTTP scenarios, in a disposable copy. */
+/** Force a real first-bind collision in EVERY Remote API HTTP scenario, in a disposable copy. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit('CLI only.'); }
 require __DIR__ . '/fixtures/disposable-site.php';
@@ -26,7 +26,8 @@ try {
     $helper = $root . '/source/scripts/api-test-server.php';
     $code = (string)file_get_contents($helper);
     $anchor = '$port = $selectPort !== null ? $selectPort($attempt) : self::availablePort();';
-    $code = str_replace($anchor, '$port = $attempt === 1 ? ' . $port . ' : self::availablePort();', $code, $count);
+    // Each server's first attempt takes the foreign listener's port and is logged as one launch.
+    $code = str_replace($anchor, 'if ($attempt === 1) { file_put_contents(' . var_export($root . '/launches.log', true) . ', "launch\\n", FILE_APPEND); } $port = $attempt === 1 ? ' . $port . ' : self::availablePort();', $code, $count);
     if ($count !== 1) { throw new RuntimeException('Collision instrumentation anchor changed'); }
     $code = str_replace('$server->diagnostics[] = $message;', '$server->diagnostics[] = $message; file_put_contents(' . var_export($root . '/collisions.log', true) . ', $message . "\n", FILE_APPEND);', $code);
     file_put_contents($helper, $code);
@@ -40,8 +41,10 @@ try {
     }
     $collisionLog = (string)file_get_contents($root . '/collisions.log');
     echo $collisionLog;
-    if (substr_count($collisionLog, 'Confirmed bind collision') !== 2) {
-        throw new RuntimeException('Expected exactly two confirmed collisions, one in each HTTP scenario');
+    $launches = substr_count((string)@file_get_contents($root . '/launches.log'), "launch\n");
+    $collisions = substr_count($collisionLog, 'Confirmed bind collision');
+    if ($launches < 2 || $collisions !== $launches) {
+        throw new RuntimeException('Expected one confirmed collision in each HTTP scenario (' . $launches . ' launches, ' . $collisions . ' confirmed collisions)');
     }
     // Each scenario's parent normally suppresses successful child stderr. Startup diagnostics
     // are verified by the focused tests; this test verifies actual route assertions and isolation.
@@ -53,7 +56,7 @@ try {
     }
     $response = file_get_contents($foreign->base . '/still-alive');
     if ($response !== 'foreign unchanged') { throw new RuntimeException('Unrelated listener changed'); }
-    echo "PASS complete Remote API suite with forced first-bind collisions in both HTTP launchers; unrelated listener unchanged; no application assertions reached it.\n";
+    echo "PASS complete Remote API suite with forced first-bind collisions in all {$launches} HTTP scenarios; unrelated listener unchanged; no application assertions reached it.\n";
 } finally {
     if ($foreign !== null) { $foreign->stop(); }
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

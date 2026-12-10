@@ -531,8 +531,11 @@ bts_section('The Profile editor of a new Profile', static function () use ($site
         $type = strtolower((string)$column['DATA_TYPE']);
         $columns[(string)$column['COLUMN_NAME']] = $type . ($type === 'varchar' ? '(' . (int)$column['CHARACTER_MAXIMUM_LENGTH'] . ')' : '');
     }
-    $expected = ['headline' => 'varchar(180)', 'about_markdown' => 'mediumtext', 'links_json' => 'mediumtext', 'featured_items_json' => 'longtext', 'profile_photos_json' => 'longtext'];
-    bts_check_same(array_intersect_key($columns, $expected), $expected, 'The user_profiles columns for the headline, About, links, Featured items and photos');
+    // information_schema lists columns in no set order, so both sides are sorted by name.
+    $expected = ['about_markdown' => 'mediumtext', 'featured_items_json' => 'longtext', 'headline' => 'varchar(180)', 'links_json' => 'mediumtext', 'profile_photos_json' => 'longtext'];
+    $columns = array_intersect_key($columns, $expected);
+    ksort($columns);
+    bts_check_same($columns, $expected, 'The user_profiles columns for the headline, About, links, Featured items and photos');
 
     // Edit Profile from the account page.
     $account = bts_request($site, '/account.php', $owner);

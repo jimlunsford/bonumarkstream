@@ -473,10 +473,23 @@ bts_section('Mobile share target', static function () use ($source): void {
 
 bts_section('App icons without an image library', static function () use ($source): void {
     // The server cannot resize images: no GD loader or writer, no Imagick.
-    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1'], 'php_ini' => [
-        'disable_functions=imagecreatefromjpeg,imagecreatefrompng,imagecreatefromgif,imagecreatefromwebp,imagecreatetruecolor,imagecopyresampled,imagepng',
-        'disable_classes=Imagick',
-    ]]);
+    // GD's functions can be disabled, but a loaded Imagick class cannot, so
+    // the server's PHP reads its scanned ini files without the one that
+    // loads Imagick.
+    $settings = ['disable_functions=imagecreatefromjpeg,imagecreatefrompng,imagecreatefromgif,imagecreatefromwebp,imagecreatetruecolor,imagecopyresampled,imagepng'];
+    $scan = bts_temp_dir('ini');
+    foreach (array_filter(array_map('trim', explode(',', (string)php_ini_scanned_files()))) as $file) {
+        if (preg_match('/^\s*extension\s*=\s*["\']?(?:[^"\'\s]*\/)?imagick(?:\.so)?["\']?\s*$/mi', (string)file_get_contents($file)) !== 1) {
+            copy($file, $scan . '/' . basename($file));
+        }
+    }
+    $environment = ['PHP_INI_SCAN_DIR' => $scan];
+    $library = bts_capture([PHP_BINARY, '-d', $settings[0], '-r', 'echo class_exists("Imagick") ? "Imagick" : (function_exists("imagecreatetruecolor") ? "GD" : "none");'], null, 60, array_merge(getenv(), $environment));
+    if (trim($library['stdout']) !== 'none') {
+        bts_skip('App icons without an image library', 'PHP keeps ' . trim($library['stdout'] . $library['stderr']) . ' even without the scanned ini file that loads Imagick, so no server without an image library can be started here');
+        return;
+    }
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1'], 'php_ini' => $settings, 'environment' => $environment]);
     $root = bts_site($site)['root'];
     // The Site Identity favicon: a JPEG, 300 by 200.
     $image = imagecreatetruecolor(300, 200);
