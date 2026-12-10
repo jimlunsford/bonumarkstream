@@ -45,7 +45,7 @@ After configuration, these checks should not return HTTP 200:
 
 ```sh
 curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/_bonumark_stream/VERSION
-curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/scripts/smoke-test.php
+curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/scripts/run-migrations.php
 curl -sS -o /dev/null -w "%{http_code}\n" https://example.com/admin/_layout.php
 ```
 

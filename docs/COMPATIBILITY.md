@@ -63,6 +63,8 @@ The repository workflow under `.github/workflows/compatibility.yml` exercises th
 
 Every job but the path filter, described below, first builds the release ZIP of the commit with `scripts/release/test-tree.php`, which runs `scripts/release/build.sh` and extracts the ZIP into a clean folder, and then makes a test tree: the extracted package with the commit's repository-only files added. Every step runs in the test tree unless it names the checkout, so every suite tests the package's own files. `.gitattributes` is the one list of the repository-only paths: the paths it marks `export-ignore`, `.gitattributes` itself included. Release ZIPs are built with `git archive`, which leaves those paths out. The release manifest never lists them, and the strict package smoke test fails if a release package holds a file its manifest does not list.
 
+A release package holds no tests: `.gitattributes` export-ignores the tests, their fixtures, and the release tools. In `scripts/` the package keeps only the tools an owner runs: `deploy-update.php`, the owner-run upgrade; `deployment-check.php`, the check after a manual deployment, which the upgrade runs too; `run-migrations.php`, which checks and runs migrations; `run-scheduled-tasks.php`, the cron entry for scheduled tasks; and `.htaccess`, which refuses web requests for the folder. The password tool, `_bonumark_stream/tools/make-password-hash.php`, stays too. The package smoke test fails if any of them would leave the package, or if anything else in `scripts/` would be in it. An upgrade removes the tests an earlier package installed, as it removes any package file the new release no longer has; see [Upgrading](UPGRADING.md).
+
 Each matrix job then runs:
 
 - PHP syntax checks

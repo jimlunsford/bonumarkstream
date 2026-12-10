@@ -275,12 +275,12 @@ function bac_blocks(string $css): array
 function bac_runtime_files(string $root): array
 {
     $files = [];
-    $skip = array_merge(['.git', 'scripts', 'docs', 'node_modules', '_bonumark_stream/RELEASE-MANIFEST.json', '_bonumark_stream/PACKAGE.json',
-        '_bonumark_stream/backups', '_bonumark_stream/tmp', '_bonumark_stream/data', '_bonumark_stream/content', '_bonumark_stream/import-staging', 'media'],
-        array_map(static fn(string $path): string => rtrim($path, '/'), bm_export_ignored_paths($root) ?? []));
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($root, $skip): bool {
+    $skip = ['.git', 'scripts', 'docs', 'node_modules', '_bonumark_stream/RELEASE-MANIFEST.json', '_bonumark_stream/PACKAGE.json',
+        '_bonumark_stream/backups', '_bonumark_stream/tmp', '_bonumark_stream/data', '_bonumark_stream/content', '_bonumark_stream/import-staging', 'media'];
+    $ignored = bm_export_ignored_paths($root) ?? [];
+    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($root, $skip, $ignored): bool {
         $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1));
-        return !in_array($relative, $skip, true);
+        return !in_array($relative, $skip, true) && !bm_export_ignored($relative . ($file->isDir() ? '/' : ''), $ignored);
     }));
     foreach ($iterator as $file) {
         if ($file->isFile() && preg_match('/\.(php|js|json)$/', $file->getFilename()) === 1) {

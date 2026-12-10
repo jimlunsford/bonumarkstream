@@ -53,7 +53,10 @@
  *   package where the upgrader asks the owner to, so the report shows
  *   whether the recovery completes;
  * - the site holds NEW's version and every package-managed file of NEW's
- *   manifest, as NEW's bms_package_managed_software_path() defines them;
+ *   manifest, as NEW's bms_package_managed_software_path() defines them,
+ *   and no package-managed file of the source's package that NEW does not
+ *   hold, such as the tests in scripts/ that earlier releases held;
+ *   how many of those the upgrade backup keeps is reported;
  * - php scripts/run-migrations.php --check finds no pending migration;
  * - every post, Page and copy in Trash is still there with its text, every
  *   Stream Post stores its place in the Stream order, and a title that the
@@ -595,6 +598,34 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
             'The site holds v' . $new['version'] . ' and all ' . count($managed) . ' package-managed files of its manifest; the other '
             . (count($paths) - count($managed)) . ' are runtime folders the site keeps'
             . ($different === [] ? '' : ': ' . count($different) . ' missing or different' . (count($different) > 20 ? ', such as ' : ': ') . implode(', ', array_slice($different, 0, 20))));
+
+        // A file the earlier package held and the new one does not, such as
+        // a test in scripts/ of a release that still shipped its tests, is
+        // gone from the site's package-managed folders. Where the upgrader
+        // keeps one in its backup's _removed-software/ is reported.
+        $listed = array_fill_keys($paths, true);
+        $retired = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($previous['root'], FilesystemIterator::SKIP_DOTS)) as $item) {
+            $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($previous['root']) + 1));
+            if ($item->isFile() && $relative !== BMR_MANIFEST && !isset($listed[$relative])) {
+                $retired[] = $relative;
+            }
+        }
+        [$filterCode, $filtered, $filterErrors] = bmr_run([PHP_BINARY, '-d', 'display_errors=stderr', '-r',
+            'require $argv[1]; echo json_encode(array_values(array_filter(json_decode(stream_get_contents(STDIN), true), "bms_package_managed_software_path")));',
+            $new['root'] . '/_bonumark_stream/app/functions.php'], null, (string)json_encode($retired));
+        $retired = json_decode($filtered, true);
+        if ($filterCode !== 0 || !is_array($retired)) {
+            bmr_fail('Could not ask v' . $new['version'] . "'s bms_package_managed_software_path() which of v" . $previous['version'] . "'s files are package-managed: " . trim($filterErrors . $filtered));
+        }
+        sort($retired, SORT_STRING);
+        $left = array_values(array_filter($retired, static fn(string $relative): bool => file_exists($root . '/' . $relative)));
+        $tests = array_values(array_filter($retired, static fn(string $relative): bool => str_starts_with($relative, 'scripts/')));
+        $backedUp = array_values(array_filter($retired, static fn(string $relative): bool => glob($root . '/_bonumark_stream/backups/upgrades/*/_removed-software/' . $relative) !== []));
+        bts_check($left === [],
+            'The ' . count($retired) . ' package-managed files of v' . $previous['version'] . "'s package that v" . $new['version'] . ' does not hold, '
+            . count($tests) . ' of them in scripts/, are gone from the site; the upgrade backup keeps ' . count($backedUp) . ' of them in _removed-software/'
+            . ($left === [] ? '' : ': ' . count($left) . ' remain' . (count($left) > 20 ? ', such as ' : ': ') . implode(', ', array_slice($left, 0, 20))));
 
         [$code, $stdout, $stderr] = ep_cli($site, ['scripts/run-migrations.php', '--check']);
         bts_check($code === 0 && str_contains($stdout, 'Pending migrations: 0') && str_contains($stdout, 'Database migration state is current.') && !str_contains($stdout, 'Recovery state:')
