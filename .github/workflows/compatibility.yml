@@ -243,6 +243,13 @@ jobs:
           extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
 
+      - name: Show the PHP version and its opcache JIT setting
+        working-directory: ${{ github.workspace }}
+        # The test sites' servers run with opcache on, and with the JIT the
+        # PHP set-up above chose: a result that depends on it shows here.
+        run: |
+          php -r 'echo "PHP ", PHP_VERSION, ": opcache.jit=", ini_get("opcache.jit"), ", opcache.jit_buffer_size=", ini_get("opcache.jit_buffer_size"), PHP_EOL;'
+
       - name: Rehearse a release with a test version, in this runner only
         if: ${{ inputs.rehearse_strict }}
         working-directory: ${{ github.workspace }}
