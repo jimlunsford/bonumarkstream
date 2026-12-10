@@ -285,6 +285,7 @@ Project documentation is included under `docs/`:
 - [Admin UI Guidelines](docs/ADMIN-UI-GUIDELINES.md)
 - [Dashboard state contract](docs/ADMIN-DASHBOARD.md)
 - [Page lifecycle contract](docs/PAGE-LIFECYCLE.md)
+- [Markdown reference](docs/MARKDOWN.md)
 - [Remote Posting API](docs/REMOTE-POSTING.md)
 - [API reference](docs/API.md)
 - [Remote Posting clients](docs/REMOTE-POSTING-CLIENTS.md)

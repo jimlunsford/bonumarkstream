@@ -1,0 +1,185 @@
+# Markdown reference
+
+Stream posts, Pages, and the Profile's About text are written in Markdown. This page lists the rules Bonumark Stream applies when it turns that Markdown into HTML: on public pages, in RSS feeds, in ActivityPub posts, and in the API's `html` field. Anything this page does not list is shown as typed.
+
+- [Blocks](#blocks): [paragraphs](#paragraphs), [headings](#headings), [emphasis](#emphasis), [code](#code), [blockquotes](#blockquotes), [lists](#lists), [horizontal rules](#horizontal-rules), [tables](#tables)
+- [Links and images](#links-and-images): [links](#links), [bare addresses](#bare-addresses), [images](#images), [addresses](#addresses)
+- [HTML and special characters](#html-and-special-characters)
+- [Not supported](#not-supported)
+
+## Blocks
+
+Blank lines separate blocks. Bonumark reads each block from its first line and checks, in this order, for a code fence, a heading, a horizontal rule, a table, a blockquote, and a list item. Any other line starts a paragraph.
+
+### Paragraphs
+
+- Lines next to each other form one paragraph: Bonumark joins them with a space. A blank line starts a new paragraph.
+- A paragraph has no line breaks. Two spaces or a backslash at the end of a line do not make one, and the backslash is shown.
+- A paragraph ends where the next line starts a heading, a code fence, a blockquote, a list item, or a table, even without a blank line.
+- A line of `---` directly under a paragraph line joins the paragraph as text. Leave a blank line above a horizontal rule.
+- A line that starts with a number, a full stop, and a space is a list item, even under a paragraph line: `2026. was a good year` becomes a numbered list that starts at 2026. A line that starts with `-`, `*`, or `+` and a space is a list item too.
+
+### Headings
+
+```markdown
+## A level-2 heading
+```
+
+- One to six `#` characters at the very start of a line, then a space or a tab, then the text, make a heading of that level.
+- `#tag`, with no space after the `#`, is shown as text, and so are a heading with spaces before its `#` and a line of seven or more `#` characters.
+- `#` characters at the end of the line are part of the heading's text.
+- A heading can hold emphasis, code, and links.
+- Each heading gets an `id`, so a link can point at it: `[See above](#a-level-2-heading)`. The id is the heading's text as typed, lowercased, with each run of characters other than A–Z, a–z, and 0–9 turned into one `-`, and no `-` at either end; it is `section` when nothing is left. `## Café & Crème` gets the id `caf-cr-me`. Two headings with the same text get the same id, and the address of a link in a heading becomes part of its id.
+
+A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out. Blank lines before it do not change that. The API's `html` field keeps the heading, and the Profile's About text keeps a level-1 heading at its start.
+
+### Emphasis
+
+| You type | You get |
+| --- | --- |
+| `**bold**` or `__bold__` | **bold** |
+| `*italic*` or `_italic_` | *italic* |
+| `***bold italic***` | ***bold italic*** |
+
+- Emphasis works in paragraphs, headings, list items, table cells, and link labels. It can run over the lines of one paragraph, but not from one list item or table cell into the next.
+- A pair counts wherever it is, inside words and around spaces: in `snake_case_name`, "case" is shown in italics, and in `2 * 3 * 4`, " 3 " is. Put such text in backticks to show it as typed.
+- A `*` or `_` without a partner is shown as typed.
+- Emphasis never applies inside code, link addresses, or bare addresses.
+- A backslash does not escape: `\*` shows the backslash, and the `*` still pairs up.
+
+### Code
+
+Text between single backticks, such as `` `bms_markdown_to_html()` ``, is shown in a code font exactly as typed: no Markdown applies inside it. A code span cannot hold a backtick, because double backticks are not supported.
+
+A code block:
+
+````markdown
+```php
+echo 'Hello';
+```
+````
+
+- A code block starts with a line of three backticks and ends at the next line of three backticks. The fence lines may be indented.
+- A language name may follow the opening backticks directly, written with letters, digits, `-`, and `_`. It is added to the block as `class="language-php"`.
+- Every line inside is kept as typed, indentation included, and no Markdown applies.
+- A block without a closing fence runs to the end of the text.
+- These lines are not fences: `~~~`, four backticks, a space before the language name (```` ``` php ````), and a language name with other characters (```` ```c++ ````). Such a line is shown as text, and the line of three backticks meant to close the block opens a new block instead.
+- Indenting lines does not make a code block: indented lines are ordinary text.
+
+### Blockquotes
+
+```markdown
+> A quoted paragraph.
+>
+> > A quote inside the quote.
+```
+
+- A line that starts with `>` is quoted. A space or a tab right after the `>` is dropped. Lines next to each other that start with `>` make one quote.
+- Inside a quote, every rule on this page applies: paragraphs, headings, lists, code, tables, and quotes inside quotes. A level-1 heading at the start of a quote is kept.
+- A `>` with nothing after it separates two paragraphs of the same quote.
+- A line without `>` ends the quote. A blank line ends it too, so two quotes with a blank line between them stay two quotes.
+- A `>` with spaces before it is shown as text.
+
+### Lists
+
+```markdown
+- Fruit
+  - Apples
+  - Pears
+- Vegetables
+
+3. Third
+4. Fourth
+   - A note under Fourth
+```
+
+- A bulleted item is `-`, `*`, or `+`, then a space or a tab, then the item's text. A numbered item is a number and a full stop, then a space or a tab, then the text. `1)` does not make an item, and neither does a marker with no text after it.
+- Each item is one line. Any other line under an item ends the list, so a second line of text becomes a paragraph after the list. A blank line ends the list too, so a blank line between items makes two lists.
+- An item can hold emphasis, code, links, and images.
+
+**Nesting.** An item nests under the item above it when its marker starts at or past the column where that item's text starts: two spaces in under `- `, three under `1. `, and four under `10. `. More spaces nest it under that same item. An item with fewer spaces goes back to the nearest item above whose text column it reaches, or to the outermost list. A tab moves to the next multiple of four columns.
+
+**Mixing.** Bulleted and numbered lists mix at any depth. Under an item, an item of the other kind starts a new list nested there. In the outermost list, an item of the other kind ends the list and starts a new one.
+
+**Numbers.** A numbered list starts at its first item's number: a list that starts with `3.` counts 3, 4, 5. The numbers of the later items are ignored, so `1.`, `1.`, `1.` counts 1, 2, 3. Leading zeros are dropped, so `007.` starts at 7. A nested numbered list starts at its own first number, and so does a list after a blank line: `1.`, a blank line, then `2.` shows 1 and 2.
+
+### Horizontal rules
+
+- A line of three or more `-`, `*`, or `_` characters, in any mix and with nothing else on the line, makes a horizontal rule. Spaces may come before and after them, but not between them: `- - -` is a list item.
+- Directly under a paragraph line, `---` joins the paragraph as text. Leave a blank line above it.
+
+### Tables
+
+```markdown
+| Fruit  | Notes              |
+| ------ | ------------------ |
+| Apples | Crisp              |
+| Pears  | **Soft** when ripe |
+```
+
+- A table starts with a header line that holds a `|`, directly followed by a separator line: three or more `-` for each column, with a `|` between columns. A table needs at least two columns. The `|` at the start and end of each line is optional.
+- Rows follow, one per line, up to a blank line or a line without a `|`.
+- Each row gets as many cells as the header has: missing cells are left empty, and extra cells are dropped.
+- Cells hold emphasis, code, links, and images. A `|` always separates cells, even inside backticks.
+- Colons in the separator line (`:---`, `:---:`, `---:`) are allowed, but they do not change the alignment.
+- A table can start directly under a paragraph line.
+
+## Links and images
+
+### Links
+
+```markdown
+[Example](https://example.com/ "A tooltip")
+```
+
+- A link is the label in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The title becomes the link's tooltip.
+- The label can hold emphasis, code, and an image, but not `]`.
+- The address cannot hold a space or a `)`: write them as `%20`, `%28`, and `%29`. In `[Foo](https://example.com/Foo_(bar))`, the address stops at the first `)`.
+- A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string. The player takes the place of the label and the title.
+
+### Bare addresses
+
+- Text that starts with `http://` or `https://`, in any letter case, becomes a link to itself. Other text, such as `www.example.com` or an email address, stays text: link an email address with `[label](mailto:name@example.com)`.
+- The address runs to the next space. A `.`, `,`, `;`, `:`, `!`, `?`, `)`, or `]` at its end is left out of it, unless that `)` or `]` closes one opened inside the address: `(see https://example.com/a_(b))` links `https://example.com/a_(b)`.
+- Quotation marks and angle brackets right after the address become part of it, so do not wrap an address in `<` and `>`.
+- An address inside code is not linked.
+
+### Images
+
+```markdown
+![A harbor at dusk](/media/2026/01/harbor.jpg "Evening")
+```
+
+- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. The address ends at the first `)`.
+- When the image's file name is the name of a file in the site's media library, the image shows that file, wherever its address points.
+- Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.
+- An `<img>` tag in the text becomes an image too. Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`. Its `alt` and `title` are kept, and a missing or empty `alt` becomes "Imported image". An `<img>` tag without an address is removed.
+- To make an image a link, put it in a link's label: `[![A harbor at dusk](/media/2026/01/harbor.jpg)](https://example.com/)`.
+
+### Addresses
+
+Links and images accept these addresses:
+
+- `http:`, `https:`, `mailto:`, and `tel:` addresses, in any letter case;
+- addresses on the site that start with `/`, such as `/about/`;
+- relative addresses that start with A–Z, a–z, or 0–9 and hold only those characters and `.`, `_`, `~`, `/`, `?`, `#`, `=`, `&`, `%`, `+`, and `-`, such as `media/2026/01/harbor.jpg`;
+- a `#` followed by A–Z, a–z, 0–9, `_`, `-`, `:`, or `.`, such as `#a-level-2-heading`.
+
+A backslash in an address counts as `/`. Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out. Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.
+
+## HTML and special characters
+
+- Text is shown as typed: `<`, `>`, and `&` are escaped, so an HTML tag appears as text. The exceptions are `<img>` tags (see [Images](#images)) and the imported HTML tidied below.
+- Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed: type the character itself. The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.
+- Quotation marks, apostrophes, and dashes are shown as typed. Nothing becomes a curly quote or a dash.
+- An HTML comment is shown as text.
+- Before the Markdown is read, imported HTML is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.
+
+## Not supported
+
+- Strikethrough (`~~text~~`), reference links (`[label][1]`), footnotes (`[^1]`), and task-list boxes (`- [ ]`): shown as typed.
+- Headings underlined with `===` or `---`: the underline joins the paragraph as text.
+- Backslash escapes: the backslash is shown, and the character after it keeps its meaning.
+- Line breaks inside a paragraph: start a new paragraph instead.
+- Indented code blocks: use a fence.
+- Addresses in angle brackets: write the address on its own.
