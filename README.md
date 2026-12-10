@@ -38,7 +38,7 @@ That means the project favors:
 
 ## Current development build
 
-v0.8.7, **Security Hardening and Content Portability Development Build**, packages the work completed since v0.8.5: sign-in throttling, sessions that end when a password changes, unique account email addresses, comment rate limits, an encrypted SMTP password, content-only export and import that carry posts, Pages, and the media library, a one-time setup key for fresh installs, stricter theme package rules, new server rules for media and theme assets that the upgrade installs itself, and other hardening. It supersedes the v0.8.6 development build, which was delivered for review and not shipped, includes the v0.8.4 Admin redesign and the v0.8.5 black-and-white Admin palette, neither of which was publicly released, and adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [development build notes](docs/releases/v0.8.7.md) before upgrading. Public v0.8.3 remains the official download until a separate release decision.
+v0.8.7, **Security Hardening and Content Portability Development Build**, is an unreleased development build, and public v0.8.3 remains the official download; read the owner actions in the [development build notes](docs/releases/v0.8.7.md) before upgrading.
 
 ### ActivityPub foundation
 
@@ -294,7 +294,7 @@ Project documentation is included under `docs/`:
 - [Privacy-First Analytics](docs/ANALYTICS.md)
 - [Media Privacy](docs/MEDIA-PRIVACY.md)
 
-Detailed package-by-package development history is kept in `_bonumark_stream/CHANGELOG.md`. The root [CHANGELOG.md](CHANGELOG.md) lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased.
+The root [CHANGELOG.md](CHANGELOG.md) lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Each entry links the build's release notes, its full write-up. Development history is kept in the repository, in [`docs/development/history/`](https://github.com/jimlunsford/bonumarkstream/tree/main/docs/development/history).
 
 ## Development and verification
 

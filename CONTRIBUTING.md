@@ -83,10 +83,9 @@ Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, 
 2. `php scripts/release/bump.php --dry-run <version>` prints every version marker it would change and writes nothing. It refuses a version that is not greater than the last one in `BUILDS.json`.
 3. `php scripts/release/bump.php <version>` moves every marker together and writes `_bonumark_stream/RELEASE-MANIFEST.json`. It lists the write-ups still to do.
 4. **Manual:** the write-ups, each marked as an unreleased development build until the owner approves a public release:
-   - the entry in the root `CHANGELOG.md`;
-   - the entry in `_bonumark_stream/CHANGELOG.md`;
-   - `docs/releases/v<version>.md`, staged with `git add`;
-   - the "Current development build" paragraph of `README.md`, and `release_name` and `description` in `_bonumark_stream/PACKAGE.json`;
+   - `docs/releases/v<version>.md`, staged with `git add`: the build's one full write-up;
+   - the entry in the root `CHANGELOG.md` and the entry in `_bonumark_stream/CHANGELOG.md`: a few lines each, with a link to the release notes;
+   - the "Current development build" paragraph of `README.md`, one line with a link to the release notes, and `release_name` and `description` in `_bonumark_stream/PACKAGE.json`;
    - the text under the new heading in `docs/UPGRADING.md`, with the "Changes after" section moved into it.
 5. `php scripts/release/manifest.php` writes the manifest again, since the write-ups changed packaged files. Then `php scripts/release/manifest.php --check` passes.
 6. Commit: this is the build commit. Push the branch and open a draft pull request. In CI, `scripts/release/strict-path.php` decides that the strict release steps run, since `VERSION` changed, and `scripts/release/ledger.php --check --strict` passes, since no delivered build has the version.
