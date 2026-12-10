@@ -25,9 +25,9 @@ Bonumark Stream stores only token hashes. The full token is shown once when crea
 | Scope | Purpose |
 | --- | --- |
 | `status:read` | Allows authenticated API status checks. |
+| `stream:read` | Allows reading published Stream posts. |
 | `stream:draft` | Allows remote stream post creation as drafts. |
 | `stream:publish` | Allows remote stream post publishing when direct publishing is enabled. |
-
 | `media:upload` | Allows remote image uploads when remote media uploads are enabled. |
 
 ## Admin controls
@@ -77,7 +77,7 @@ If the same token repeats the same request with the same key, Bonumark Stream re
 GET /api/v1/status
 ```
 
-This endpoint can be requested without a token. Without a token it confirms only that the site runs the Bonumark Stream API. It does not report the version or any API setting. When the API is enabled and the request includes a valid bearer token with the `status:read` scope, the response adds the version, API settings, endpoints, and token metadata. A request with a token while the API is disabled returns the `remote_posting_disabled` error.
+This endpoint can be requested without a token. Without a token it confirms only that the site runs the Bonumark Stream API. It does not report the version or any API setting. When the API is enabled and the request includes a valid bearer token with the `status:read` scope, the response adds the version, API settings, capabilities, endpoints, and token metadata. A request with a token while the API is disabled returns the `remote_posting_disabled` error.
 
 ### Unauthenticated response
 
@@ -102,6 +102,12 @@ This endpoint can be requested without a token. Without a token it confirms only
   "default_status": "draft",
   "publish_confirmation_required": true,
   "remote_media_upload_enabled": false,
+  "capabilities": {
+    "stream_read": true,
+    "stream_read_scope": "stream:read",
+    "stream_read_visibility": "published_only",
+    "stream_read_max_per_page": 100
+  },
   "idempotency": {
     "supported": true,
     "header": "Idempotency-Key",
@@ -122,6 +128,7 @@ This endpoint can be requested without a token. Without a token it confirms only
 }
 ```
 
+`capabilities` describes reading Stream posts: `stream_read` is `true`, since the site serves [`GET /api/v1/stream/posts`](#read-stream-posts); `stream_read_scope` names the scope that endpoint needs; `stream_read_visibility` is `published_only`, since it returns published posts only; and `stream_read_max_per_page` is the largest `per_page` it accepts.
 
 ## Read Stream posts
 
@@ -486,34 +493,72 @@ Errors use a consistent JSON shape:
 }
 ```
 
-Common error codes:
+Error codes, by HTTP status:
 
-| Code | Meaning |
+| Status | Code | Meaning |
+| --- | --- | --- |
+| `400` | `missing_json_body` | A JSON request has an empty body. |
+| `400` | `invalid_json` | The request body is not valid JSON. |
+| `400` | `invalid_media_base64` | Base64 image content could not be decoded. |
+| `400` | `page_out_of_range` | The requested catalog page is past the last page. |
+| `401` | `missing_bearer_token` | No bearer token was sent. |
+| `401` | `invalid_bearer_token` | The token does not match an active token. |
+| `403` | `remote_posting_disabled` | The API is disabled in admin settings. |
+| `403` | `missing_scope` | The token does not have the required scope. |
+| `403` | `remote_publish_disabled` | Direct remote publishing is disabled in admin settings. |
+| `403` | `remote_media_upload_disabled` | Remote image uploads are disabled in admin settings. |
+| `404` | `stream_post_not_found` | No published Stream post has the requested `id`. |
+| `405` | `method_not_allowed` | The endpoint does not serve the request's method. See [Methods](#methods). |
+| `409` | `idempotency_key_conflict` | The idempotency key was already used for a different request. |
+| `409` | `idempotency_key_processing` | A matching idempotent request is still processing. |
+| `413` | `payload_too_large` | The request body is larger than the endpoint accepts. |
+| `413` | `media_too_large` | The uploaded media exceeded the configured upload limit. |
+| `413` | `content_too_large` | Content plus embedded media is longer than 5,000 characters. |
+| `413` | `post_too_large` | Generated post document exceeds the API size limit. |
+| `422` | `invalid_status` | Status must be `draft`, `published`, or `scheduled`; when reading posts, `published`. |
+| `422` | `invalid_scheduled_at` | The scheduled date/time is invalid or not in the future. |
+| `422` | `scheduled_at_required` | A scheduled request did not include a future scheduled date/time. |
+| `422` | `content_required` | Content is empty and no media is embedded. |
+| `422` | `invalid_media_display` | `media_display` is neither `inline` nor `gallery`. |
+| `422` | `media_gallery_required` | Gallery mode was requested without an image. |
+| `422` | `media_gallery_limit` | A gallery has more than four images. |
+| `422` | `media_gallery_images_only` | A gallery item is not an image. |
+| `422` | `invalid_media_reference` | A media reference has neither `media_id` nor `media_url`, or its URL is not a Bonumark media item. |
+| `422` | `media_reference_not_found` | The referenced media ID or URL was not found. |
+| `422` | `media_filename_required` | A JSON image upload has no file name, or a multipart upload has no file. |
+| `422` | `media_content_required` | A JSON image upload has no base64 content. |
+| `422` | `placeholder_media_rejected` | The upload is a known 1x1 placeholder image. |
+| `422` | `alt_text_invalid` | The alt text failed validation. |
+| `422` | `media_upload_invalid` | The uploaded media failed validation. |
+| `422` | `media_import_url_required` | A media import has no image URL. |
+| `422` | `invalid_media_import_url` | The media import URL is not an HTTP or HTTPS URL. |
+| `422` | `unsafe_media_import_url` | The media import URL was rejected for safety. |
+| `422` | `media_import_failed` | The image at `image_url` could not be imported, for the reason in the message. |
+| `422` | `invalid_id`, `invalid_page`, `invalid_per_page` | That query parameter is not an integer. |
+| `422` | `invalid_order`, `invalid_orderby` | That query parameter has an unsupported value. |
+| `422` | `invalid_modified_after` | `modified_after` is not a valid date or ISO-8601 timestamp. |
+| `428` | `publish_confirmation_required` | A published request needs explicit confirmation. |
+| `429` | `rate_limited` | The IP address or token hit the configured rate limit. |
+| `500` | `idempotency_failed` | The idempotency key could not be checked or recorded. |
+| `500` | `idempotency_response_invalid` | The response stored for a repeated idempotency key could not be read. |
+| `500` | `media_temp_failed` | A base64 image upload could not be written to a temporary file. |
+| `500` | `server_error` | An error on the site stopped the request. |
+| `503` | `not_installed` | Bonumark Stream is not installed. |
+
+A `422` error's message is Bonumark's own reason, such as "The uploaded file does not appear to be a valid image." Any other failure, such as a database error, answers HTTP `500` with the code `server_error` and the message "The API request could not be completed."; the site's PHP error log keeps the detail. The other `500` codes, `idempotency_failed`, `idempotency_response_invalid`, and `media_temp_failed`, name the step that failed, and the error log records them too.
+
+### Methods
+
+Each endpoint answers a method it does not serve with HTTP `405`, the code `method_not_allowed`, and an `Allow` header that lists the methods it serves:
+
+| Endpoint | `Allow` |
 | --- | --- |
-| `remote_posting_disabled` | The API is disabled in admin settings. |
-| `remote_publish_disabled` | Direct remote publishing is disabled in admin settings. |
-| `publish_confirmation_required` | A published request needs explicit confirmation. |
-| `missing_bearer_token` | No bearer token was sent. |
-| `invalid_bearer_token` | The token does not match an active token. |
-| `missing_scope` | The token does not have the required scope. |
-| `invalid_json` | The request body is not valid JSON. |
-| `invalid_status` | Status must be `draft`, `published`, or `scheduled`. |
-| `invalid_scheduled_at` | The scheduled date/time is invalid or not in the future. |
-| `scheduled_at_required` | A scheduled request did not include a future scheduled date/time. |
-| `remote_media_upload_disabled` | Remote image uploads are disabled in admin settings. |
-| `media_upload_invalid` | The uploaded media failed validation. |
-| `alt_text_invalid` | The alt text failed validation. |
-| `media_import_failed` | The image at `image_url` could not be imported, for the reason in the message. |
-| `media_too_large` | The uploaded media exceeded the configured upload limit. |
-| `content_required` | Content is empty. |
-| `content_too_large` | Content exceeds the API input size limit. |
-| `post_too_large` | Generated post document exceeds the API size limit. |
-| `idempotency_key_conflict` | The idempotency key was already used for a different request. |
-| `idempotency_key_processing` | A matching idempotent request is still processing. |
-| `rate_limited` | The IP address or token hit the configured rate limit. |
-| `server_error` | An error on the site stopped the request. |
+| `/api/v1/status` | `GET, HEAD` |
+| `/api/v1/stream/posts` | `GET, HEAD, POST` |
+| `/api/v1/media` | `POST` |
+| `/api/v1/media/import` | `POST` |
 
-A `422` error's message is Bonumark's own reason, such as "The uploaded file does not appear to be a valid image." Any other failure, such as a database error, answers HTTP `500` with the code `server_error` and the message "The API request could not be completed."; the site's PHP error log keeps the detail.
+A `HEAD` request gets the headers a `GET` would get, without the body.
 
 
 ## Client examples
