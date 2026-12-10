@@ -29,8 +29,6 @@ if (is_file($root . '/_bonumark_stream/installed.lock') || is_file($root . '/_bo
 }
 
 $failures = [];
-$functionsSource = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
-$databaseSource = @file_get_contents($root . '/_bonumark_stream/app/database.php') ?: '';
 
 function bm_smoke_fail(array &$failures, string $message): void
 {
@@ -197,20 +195,9 @@ if ($rootVersion !== '' && !str_contains($serviceWorkerSource, "bonumark-stream-
 $installerSource = @file_get_contents($root . '/install.php') ?: '';
 $upgradeSourceEarly = @file_get_contents($root . '/admin/upgrade.php') ?: '';
 $upgraderSource = @file_get_contents($root . '/_bonumark_stream/app/upgrader.php') ?: '';
-$ownerUpgradeSource = @file_get_contents($root . '/scripts/deploy-update.php') ?: '';
 if (!str_contains($installerSource, "\$pdo->exec(\"SET time_zone = '+00:00'\");")) {
     bm_smoke_fail($failures, 'Fresh installer database connection must force a UTC session before schema and seed writes.');
 }
-
-$runtimeDirectoryTokens = [
-    'function bms_runtime_directory_definitions(): array',
-    'function bms_runtime_directory_status(): array',
-    'function bms_ensure_runtime_directories(): array',
-    "'_bonumark_stream/tmp'",
-    "'_bonumark_stream/import-staging'",
-    "'media'",
-];
-
 
 // An upgrade that stops before it changed any file says so. Only a failed
 // first copy (a full disk or an I/O error) leads there, which no test can
@@ -225,14 +212,9 @@ if (!str_contains($upgradeSourceEarly, "require_once __DIR__ . '/../_bonumark_st
     bm_smoke_fail($failures, 'Admin and CLI upgrade paths are not using one shared core upgrade engine.');
 }
 
-
-
-$themeInstallAdmin = @file_get_contents($root . '/admin/theme-install.php') ?: '';
-
 $nginxDocsPath = $root . '/docs/server/NGINX.md';
 $nginxConfigPath = $root . '/docs/server/bonumark-stream-nginx.conf';
 $nginxDocs = @file_get_contents($nginxDocsPath) ?: '';
-$nginxConfig = @file_get_contents($nginxConfigPath) ?: '';
 if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
     bm_smoke_fail($failures, 'Nginx deployment documentation/configuration is missing.');
 } else {
@@ -269,9 +251,7 @@ if (!str_contains($manualThemeDocs, '_bonumark_stream/themes/<slug>/')
     || !str_contains($manualThemeDocs, 'Theme Health')) {
     bm_smoke_fail($failures, 'Manual locked-tree theme deployment documentation is incomplete.');
 }
-$deploymentCheckSource = @file_get_contents($root . '/scripts/deployment-check.php') ?: '';
 
-$manualMigrationSource = @file_get_contents($root . '/scripts/run-migrations.php') ?: '';
 if (!str_contains($manualDeployDocs, "--exclude='/.github/'")
     || !str_contains($manualDeployDocs, 'repository-only `.github/` directory')) {
     bm_smoke_fail($failures, 'Manual deployment documentation does not preserve the repository-only .github boundary.');
@@ -298,11 +278,8 @@ if (!is_array($publicUrlProbe)
     bm_smoke_fail($failures, 'Public URL probe response classifier failed expected pass/fail cases.');
 }
 
-$privateHtaccess = @file_get_contents($root . '/_bonumark_stream/.htaccess') ?: '';
-$scriptsHtaccess = @file_get_contents($root . '/scripts/.htaccess') ?: '';
 // Admin partials (admin/_*.php) are refused by a rule in the admin folder, so
 // a file named _*.php elsewhere on the site is not affected.
-$adminHtaccess = @file_get_contents($root . '/admin/.htaccess') ?: '';
 
 // A repository tree carries .gitattributes, the one list of repository-only
 // paths. A release package built with git archive leaves out every one of
@@ -437,7 +414,6 @@ if (!is_array($databaseCompatibilityProbe)
     bm_smoke_fail($failures, 'Database compatibility parser failed MySQL/MariaDB supported/unsupported version probes.');
 }
 
-$quickEditEndpoint = @file_get_contents($root . '/admin/stream-quick-edit.php') ?: '';
 $cardTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/card.php') ?: '';
 $streamCardComponentDir = $root . '/_bonumark_stream/app/views/default/components/stream-card';
 $streamCardComponentFiles = glob($streamCardComponentDir . '/*.php') ?: [];
@@ -447,16 +423,7 @@ foreach ($streamCardComponentFiles as $streamCardComponentFile) {
     $streamCardComponentsSource .= "
 " . (@file_get_contents($streamCardComponentFile) ?: '');
 }
-$streamCardPublicSource = $cardTemplate . "
-" . $streamCardComponentsSource;
-$streamScript = @file_get_contents($root . '/assets/stream.js') ?: '';
-$streamTrashEndpoint = @file_get_contents($root . '/admin/stream-trash.php') ?: '';
-$profilesSource = @file_get_contents($root . '/_bonumark_stream/app/profiles.php') ?: '';
-$routesSource = @file_get_contents($root . '/_bonumark_stream/app/routes.php') ?: '';
-$systemFunctionsSource = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
-$packageSmokeSource = @file_get_contents($root . '/scripts/smoke-test.php') ?: '';
 $profileTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/profile.php') ?: '';
-$profileTemplateHelpers = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/_helpers.php') ?: '';
 $profileComponentDir = $root . '/_bonumark_stream/app/views/default/components/profile';
 $profileComponentFiles = glob($profileComponentDir . '/*.php') ?: [];
 sort($profileComponentFiles);
@@ -465,20 +432,7 @@ foreach ($profileComponentFiles as $profileComponentFile) {
     $profileComponentsSource .= "
 " . (@file_get_contents($profileComponentFile) ?: '');
 }
-$profilePublicSource = $profileTemplate . "
-" . $profileComponentsSource;
-$accountTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/account.php') ?: '';
-$profileMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0015_profile_identity_foundation.php') ?: '';
-$profileFeaturedMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0016_profile_featured_work.php') ?: '';
-$profilePhotosMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0017_profile_photos.php') ?: '';
 $defaultThemeManifest = @file_get_contents($root . '/_bonumark_stream/themes/default/theme.json') ?: '';
-$publicDefaultThemeCss = @file_get_contents($root . '/assets/themes/default/assets/css/theme.css') ?: '';
-$rootHtaccess = @file_get_contents($root . '/.htaccess') ?: '';
-$profileThemesSource = @file_get_contents($root . '/_bonumark_stream/app/themes.php') ?: '';
-$profileSitemapSource = @file_get_contents($root . '/_bonumark_stream/app/sitemap.php') ?: '';
-$profileRendererSource = @file_get_contents($root . '/_bonumark_stream/app/renderer.php') ?: '';
-$profilePortabilitySource = @file_get_contents($root . '/_bonumark_stream/app/profile-portability.php') ?: '';
-$profileExportEndpoint = @file_get_contents($root . '/profile-export.php') ?: '';
 
 if (str_contains($defaultThemeManifest, '"profile_layouts"')) {
     bm_smoke_fail($failures, 'Bundled theme must not advertise a universal Profile layout selector.');
@@ -492,7 +446,6 @@ if ($rootVersion !== '' && !str_contains($readme, 'Current version: **' . $rootV
 }
 
 $adminUiGuidelines = @file_get_contents($root . '/docs/ADMIN-UI-GUIDELINES.md') ?: '';
-$adminOperationsCss = @file_get_contents($root . '/assets/admin-operations.css') ?: '';
 $contributing = @file_get_contents($root . '/CONTRIBUTING.md') ?: '';
 foreach ([
     '# Bonumark Stream Admin UI Guidelines',
@@ -525,18 +478,7 @@ if ($rootVersion !== '' && !str_contains($remotePostingDocs, 'Current status in 
     bm_smoke_fail($failures, 'Remote Posting guide current version is stale.');
 }
 
-$composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $quickPostSource = @file_get_contents($root . '/admin/quick-post.php') ?: '';
-$newPostRoute = @file_get_contents($root . '/admin/new.php') ?: '';
-$adminLayoutSource = @file_get_contents($root . '/admin/_layout.php') ?: '';
-$adminNavigation = @file_get_contents($root . '/admin/_navigation.php') ?: '';
-
-$streamSettings = @file_get_contents($root . '/admin/settings-reading.php') ?: '';
-
-$writingSettings = @file_get_contents($root . '/admin/settings-writing.php') ?: '';
-foreach (['admin/_layout.php', 'admin/welcome.php', 'admin/content.php', 'admin/index.php'] as $composerLinkFile) {
-    $composerLinkSource = @file_get_contents($root . '/' . $composerLinkFile) ?: '';
-}
 
 $apiDocs = @file_get_contents($root . '/docs/API.md') ?: '';
 if ($rootVersion !== '' && !str_contains($apiDocs, '"version": "' . $rootVersion . '"')) {
@@ -621,11 +563,7 @@ if (!is_file($clientDocsPath)) {
     }
 }
 
-$apiApp = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
-$indexPhp = @file_get_contents($root . '/index.php') ?: '';
-$htaccess = @file_get_contents($root . '/.htaccess') ?: '';
 $remotePostingDocs = @file_get_contents($root . '/docs/REMOTE-POSTING.md') ?: '';
-$chatGptActionsDocs = @file_get_contents($root . '/docs/CHATGPT-ACTIONS.md') ?: '';
 $apiDatabaseSmoke = @file_get_contents($root . '/scripts/api-database-smoke-test.php') ?: '';
 $apiRouteFiles = [
     'api/v1/status.php' => 'bms_api_handle_status_endpoint();',
@@ -641,13 +579,6 @@ foreach ($apiRouteFiles as $relative => $handlerCall) {
         continue;
     }
 }
-$requiredHtaccessRules = [
-    'SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1',
-    'RewriteRule ^api/v1/status/?$ index.php?__bonumark_route=api_status [L,QSA]',
-    'RewriteRule ^api/v1/stream/posts/?$ index.php?__bonumark_route=api_stream_posts [L,QSA]',
-    'RewriteRule ^api/v1/media/import/?$ index.php?__bonumark_route=api_media_import [L,QSA]',
-    'RewriteRule ^api/v1/media/?$ index.php?__bonumark_route=api_media [L,QSA]',
-];
 foreach (['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload'] as $requiredScope) {
     if (!str_contains($apiDocs, $requiredScope) || !str_contains($remotePostingDocs, $requiredScope)) {
         bm_smoke_fail($failures, 'Remote API documentation is missing required scope: ' . $requiredScope);
@@ -682,15 +613,7 @@ if (!is_file($root . '/scripts/api-database-smoke-test.php')) {
     }
 }
 
-$previewApp = @file_get_contents($root . '/_bonumark_stream/app/preview.php') ?: '';
-$functionsApp = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
-$rendererApp = @file_get_contents($root . '/_bonumark_stream/app/renderer.php') ?: '';
-$exportBuilderApp = @file_get_contents($root . '/_bonumark_stream/app/export-builder.php') ?: '';
-$appearanceApp = @file_get_contents($root . '/_bonumark_stream/app/appearance.php') ?: '';
-$commentsApp = @file_get_contents($root . '/_bonumark_stream/app/comments.php') ?: '';
 $cardTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/card.php') ?: '';
-$headerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/header.php') ?: '';
-$homeTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/home.php') ?: '';
 $homeComponentDir = $root . '/_bonumark_stream/app/views/default/components/home';
 $homeComponentFiles = glob($homeComponentDir . '/*.php') ?: [];
 sort($homeComponentFiles);
@@ -706,69 +629,14 @@ foreach ($siteHeaderComponentFiles as $siteHeaderComponentFile) {
     $siteHeaderComponentsSource .= "
 " . (@file_get_contents($siteHeaderComponentFile) ?: '');
 }
-$footerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/footer.php') ?: '';
-$streamJs = @file_get_contents($root . '/assets/stream.js') ?: '';
 $adminCss = @file_get_contents($root . '/assets/admin.css') ?: '';
-$adminContentListCss = @file_get_contents($root . '/assets/admin-content-list.css') ?: '';
-$adminEditorWorkflowCss = @file_get_contents($root . '/assets/admin-editor-workflow.css') ?: '';
-$adminMediaLibraryCss = @file_get_contents($root . '/assets/admin-media-library.css') ?: '';
-$adminCommentsCss = @file_get_contents($root . '/assets/admin-comments.css') ?: '';
-$adminAccountsCss = @file_get_contents($root . '/assets/admin-accounts.css') ?: '';
-$adminRegistrationCss = @file_get_contents($root . '/assets/admin-registration.css') ?: '';
-$adminAppearanceCss = @file_get_contents($root . '/assets/admin-appearance.css') ?: '';
-$adminSettingsCss = @file_get_contents($root . '/assets/admin-settings.css') ?: '';
-$adminPlacesCss = @file_get_contents($root . '/assets/admin-places.css') ?: '';
-$adminOperationsCss = @file_get_contents($root . '/assets/admin-operations.css') ?: '';
-$adminPlacesJs = @file_get_contents($root . '/assets/admin-places.js') ?: '';
-$placesAdmin = @file_get_contents($root . '/admin/places.php') ?: '';
-$placeEditAdmin = @file_get_contents($root . '/admin/place-edit.php') ?: '';
-$placeDeleteAdmin = @file_get_contents($root . '/admin/place-delete.php') ?: '';
-$placesApp = @file_get_contents($root . '/_bonumark_stream/app/places.php') ?: '';
-$generalSettingsAdmin = @file_get_contents($root . '/admin/settings.php') ?: '';
-$writingSettingsAdmin = @file_get_contents($root . '/admin/settings-writing.php') ?: '';
-$readingSettingsAdmin = @file_get_contents($root . '/admin/settings-reading.php') ?: '';
-$securitySettingsAdmin = @file_get_contents($root . '/admin/security.php') ?: '';
-$mailSettingsAdmin = @file_get_contents($root . '/admin/mail.php') ?: '';
-$remotePostingAdmin = @file_get_contents($root . '/admin/remote-posting.php') ?: '';
-$scheduledTasksAdmin = @file_get_contents($root . '/admin/scheduled-tasks.php') ?: '';
-$toolsAdmin = @file_get_contents($root . '/admin/tools.php') ?: '';
-$importAdmin = @file_get_contents($root . '/admin/import.php') ?: '';
-$importMarkdownAdmin = @file_get_contents($root . '/admin/import-markdown.php') ?: '';
-$exportAdmin = @file_get_contents($root . '/admin/export.php') ?: '';
-$upgradeAdmin = @file_get_contents($root . '/admin/upgrade.php') ?: '';
-$systemCheckAdmin = @file_get_contents($root . '/admin/system-check.php') ?: '';
-$analyticsAdmin = @file_get_contents($root . '/admin/analytics.php') ?: '';
-$helpAdmin = @file_get_contents($root . '/admin/help.php') ?: '';
-$themesAdmin = @file_get_contents($root . '/admin/theme.php') ?: '';
-$themeSettingsAdmin = @file_get_contents($root . '/admin/theme-settings.php') ?: '';
-$themeDetailsAdmin = @file_get_contents($root . '/admin/theme-details.php') ?: '';
-$themeInstallAdmin = @file_get_contents($root . '/admin/theme-install.php') ?: '';
-$themeDeleteAdmin = @file_get_contents($root . '/admin/theme-delete.php') ?: '';
-$siteIdentityAdmin = @file_get_contents($root . '/admin/site-identity.php') ?: '';
-$navigationAdmin = @file_get_contents($root . '/admin/navigation.php') ?: '';
-$registrationAdmin = @file_get_contents($root . '/admin/registration.php') ?: '';
-$commentsUi = @file_get_contents($root . '/admin/_comments-ui.php') ?: '';
-$usersAdmin = @file_get_contents($root . '/admin/users.php') ?: '';
-$userNewAdmin = @file_get_contents($root . '/admin/user-new.php') ?: '';
-$authApp = @file_get_contents($root . '/_bonumark_stream/app/auth.php') ?: '';
-$adminShellCss = @file_get_contents($root . '/assets/admin-shell.css') ?: '';
-$adminJs = @file_get_contents($root . '/assets/admin.js') ?: '';
-$adminLayout = @file_get_contents($root . '/admin/_layout.php') ?: '';
-$contentAdmin = @file_get_contents($root . '/admin/content.php') ?: '';
-$pagesAdmin = @file_get_contents($root . '/admin/pages.php') ?: '';
-$pageEditAdmin = @file_get_contents($root . '/admin/page-edit.php') ?: '';
-$pageNewAdmin = @file_get_contents($root . '/admin/page-new.php') ?: '';
 $editorApp = @file_get_contents($root . '/_bonumark_stream/app/editor.php') ?: '';
-$editorJs = @file_get_contents($root . '/assets/editor.js') ?: '';
-$mediaAdmin = @file_get_contents($root . '/admin/media.php') ?: '';
 
 $adminCssLineCount = substr_count($adminCss, "\n");
 if ($adminCssLineCount >= 7258) {
     bm_smoke_fail($failures, 'Legacy Admin CSS consolidation pass 3 did not reduce assets/admin.css below its 7,258-line starting point.');
 }
 
-
-$commentsAdmin = @file_get_contents($root . '/admin/comments.php') ?: '';
 // Component coverage remains a source check; actual responsive layout is
 // browser-verified without prescribing the retired two-column bottom sheet.
 
@@ -784,13 +652,6 @@ if (!is_file($root . '/scripts/admin-comments-helpers-test.php')) {
 // Exact widths from the retired table toolbar are no longer contractual.
 // Real form execution and responsive layout are covered by HTTP/browser tests.
 
-
-
-
-
-
-
-
 if (count($siteHeaderComponentFiles) !== 4) {
     bm_smoke_fail($failures, 'Site Header foundation must contain exactly four core-owned component files.');
 }
@@ -799,8 +660,6 @@ foreach (['bms_db(', 'bms_table(', 'bms_setting_or_config(', '$_POST', '$_GET', 
         bm_smoke_fail($failures, 'Site Header components must render prepared data instead of reading application/request state: ' . $forbiddenSiteHeaderFetch);
     }
 }
-$htaccess = @file_get_contents($root . '/.htaccess') ?: '';
-$frontController = @file_get_contents($root . '/index.php') ?: '';
 // api/v1/media/ is a real folder, so Apache's mod_dir would redirect
 // /api/v1/media to /api/v1/media/ with a 301 before the route answers (#58).
 $mediaFolderRules = @file_get_contents($root . '/api/v1/media/.htaccess') ?: '';
@@ -808,11 +667,6 @@ if (preg_match('/<IfModule mod_dir\.c>\s*DirectorySlash Off\s*<\/IfModule>/', $m
     || preg_match('/^\s*(?:RewriteEngine|RewriteRule|RewriteCond|RewriteOptions)\b/mi', $mediaFolderRules) === 1) {
     bm_smoke_fail($failures, 'api/v1/media/.htaccess must turn DirectorySlash off for that folder only, without rewrite directives that would replace the root routes.');
 }
-$apiRuntime = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
-$createPostPosition = strpos($apiRuntime, 'function bms_api_create_remote_stream_post');
-$embedCallPosition = strpos($apiRuntime, '$embeddedMedia = bms_api_embedded_media($payload, $token)');
-$bodyPersistPosition = strpos($apiRuntime, 'bms_api_body_with_embedded_media($body');
-$buildPosition = strpos($apiRuntime, 'bms_build_markdown_document($fields, $body)');
 
 // Migrations: SQL migrations in migrations/, which the runner of every
 // earlier version runs, and PHP steps in migrations/php/, which only this
@@ -859,8 +713,6 @@ ksort($migrationNumbers);
 if (array_keys($migrationNumbers) !== range(1, max(1, count($migrationNumbers)))) {
     bm_smoke_fail($failures, 'Migration numbers must run from 0001 without a gap across migrations/ and migrations/php/: ' . implode(', ', array_keys($migrationNumbers)));
 }
-
-
 
 // PWA and mobile share-target checks.
 $pwaRequiredFiles = [
@@ -909,32 +761,12 @@ if (!is_array($manifestData)) {
     }
 }
 
-$serviceWorker = @file_get_contents($root . '/sw.js') ?: '';
-// Every visitor's worker installs the precache list: public pages' files only.
-$serviceWorkerPrecache = [];
-if (preg_match('/const BMS_STATIC_ASSETS = \[(.*?)\];/s', $serviceWorker, $serviceWorkerList) === 1) {
-    preg_match_all("/'([^']+)'/", $serviceWorkerList[1], $serviceWorkerPaths);
-    $serviceWorkerPrecache = $serviceWorkerPaths[1];
-}
-
 $pwaIconOutput = (string)shell_exec('cd ' . escapeshellarg($root) . ' && php pwa-icon.php 2>/dev/null');
 if (!str_starts_with($pwaIconOutput, "\x89PNG\r\n\x1a\n")) {
     bm_smoke_fail($failures, 'PWA icon endpoint must return a PNG fallback when no Site Identity favicon is configured.');
 }
-$pwaRuntime = @file_get_contents($root . '/_bonumark_stream/app/pwa.php') ?: '';
-
-$authRuntime = @file_get_contents($root . '/_bonumark_stream/app/auth.php') ?: '';
-$shareRoute = @file_get_contents($root . '/admin/share-target.php') ?: '';
-$composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
-$rendererRuntime = @file_get_contents($root . '/_bonumark_stream/app/renderer.php') ?: '';
 
 // Remember-me app login checks.
-$rememberMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0006_remember_me_sessions.php') ?: '';
-$adminLogin = @file_get_contents($root . '/admin/login.php') ?: '';
-$accountTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/account.php') ?: '';
-$accountRoute = @file_get_contents($root . '/_bonumark_stream/app/routes.php') ?: '';
-$appearanceRuntime = @file_get_contents($root . '/_bonumark_stream/app/appearance.php') ?: '';
-$readingSettings = @file_get_contents($root . '/admin/settings-reading.php') ?: '';
 $adminFiles = glob($root . '/admin/*.php') ?: [];
 foreach ($adminFiles as $adminFile) {
     $adminSource = (string)file_get_contents($adminFile);
@@ -943,7 +775,6 @@ foreach ($adminFiles as $adminFile) {
     }
 }
 
-$migrationRepairPath = $root . '/_bonumark_stream/migrations/0011_published_timestamp_cutover_repair.php';
 $databaseSmokeSource = @file_get_contents($root . '/scripts/database-smoke-test.php') ?: '';
 $databaseSmokeFixturePath = $root . '/scripts/fixtures/v0.4.x-initial-schema.php';
 if (!is_file($databaseSmokeFixturePath)) {
@@ -965,46 +796,15 @@ foreach (['SHOW COLUMNS FROM `{$prefix}posts` LIKE :column_name', 'SHOW INDEX FR
         bm_smoke_fail($failures, 'Database smoke test contains a MariaDB-incompatible parameterized SHOW statement: ' . $unsupportedShowStatement);
     }
 }
-$upgradeSource = $upgraderSource;
-
-
-$pwaSource = @file_get_contents($root . '/_bonumark_stream/app/pwa.php') ?: '';
-
-$topLevelScriptFiles = glob($root . '/scripts/*.php') ?: [];
-sort($topLevelScriptFiles);
-foreach ($topLevelScriptFiles as $scriptPath) {
-    $script = bm_smoke_relative($root, $scriptPath);
-    $scriptSource = @file_get_contents($scriptPath) ?: '';
-}
-
-
-$registrationSource = @file_get_contents($root . '/_bonumark_stream/app/registration.php') ?: '';
-
-$likeEndpoint = @file_get_contents($root . '/_bonumark_stream/app/stream-like-endpoint.php') ?: '';
 $themeInstaller = @file_get_contents($root . '/_bonumark_stream/app/theme-installer.php') ?: '';
 if (substr_count($themeInstaller, 'bms_read_theme_manifest_file((string)$candidate[\'manifest\'])') !== 1) {
     bm_smoke_fail($failures, 'Theme installer must read a candidate manifest once.');
 }
-$placesApp = @file_get_contents($root . '/_bonumark_stream/app/places.php') ?: '';
-$placesMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0014_local_places.php') ?: '';
-$composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
-$locationTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/location.php') ?: '';
-
-$activityPubSource = @file_get_contents($root . '/_bonumark_stream/app/activitypub.php') ?: '';
-$publicationSource = @file_get_contents($root . '/_bonumark_stream/app/publication.php') ?: '';
-$schedulerSource = @file_get_contents($root . '/_bonumark_stream/app/scheduler.php') ?: '';
-$activityPubMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0018_activitypub_foundation.php') ?: '';
 
 $activityPubDelivery = @file_get_contents($root . '/_bonumark_stream/app/activitypub-delivery.php') ?: '';
 $activityPubDeliveryMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0022_activitypub_publication_delivery.php') ?: '';
 $activityPubPermalinkMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0023_activitypub_permalink_aliases.php') ?: '';
 $activityPubGenerationMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0024_activitypub_publication_generations.php') ?: '';
-$activityPubInteractionMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0025_activitypub_remote_interactions.php') ?: '';
-$activityPubInteractions = @file_get_contents($root . '/_bonumark_stream/app/activitypub-interactions.php') ?: '';
-$activityPubOwnerMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0026_activitypub_owner_participation.php') ?: '';
-$activityPubOwner = @file_get_contents($root . '/_bonumark_stream/app/activitypub-owner.php') ?: '';
-$activityPubFollowing = @file_get_contents($root . '/_bonumark_stream/app/following.php') ?: '';
-$activityPubFollowingTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/following.php') ?: '';
 $publicRoutesSource = @file_get_contents($root . '/_bonumark_stream/app/routes.php') ?: '';
 if (!str_contains($activityPubDelivery, "delivery_type = 'publication'")
     || !str_contains($activityPubDelivery, 'event_id IS NOT NULL')
@@ -1018,13 +818,8 @@ if (!str_contains($activityPubDelivery, "delivery_type = 'publication'")
     $failures[] = 'Stage 4 durable publication activity and delivery isolation are incomplete.';
 }
 $activityPubRoutes = @file_get_contents($root . '/_bonumark_stream/app/activitypub-routes.php') ?: '';
-$activityPubSerialization = @file_get_contents($root . '/_bonumark_stream/app/activitypub-serialization.php') ?: '';
 $activityPubSecurity = @file_get_contents($root . '/_bonumark_stream/app/activitypub-security.php') ?: '';
 $activityPubInbox = @file_get_contents($root . '/_bonumark_stream/app/activitypub-inbox.php') ?: '';
-$activityPubInboxMigration = @file_get_contents($root . '/_bonumark_stream/migrations/0020_activitypub_inbox_followers.php') ?: '';
-$frontController = @file_get_contents($root . '/index.php') ?: '';
-$apacheRoutes = @file_get_contents($root . '/.htaccess') ?: '';
-$nginxRoutes = @file_get_contents($root . '/docs/server/bonumark-stream-nginx.conf') ?: '';
 if (str_contains($activityPubRoutes, 'curl_')
     || !str_contains($activityPubSecurity, 'CURLOPT_RESOLVE')
     || !str_contains($activityPubSecurity, 'CURLOPT_FOLLOWLOCATION => false')
@@ -1093,7 +888,6 @@ if ($checkReleaseManifest && (!is_array($manifest) || !isset($manifest['files'])
     }
 }
 
-
 $linkPreviewSource = @file_get_contents($root . '/_bonumark_stream/app/link-preview.php') ?: '';
 
 require_once $root . '/_bonumark_stream/app/link-preview.php';
@@ -1132,9 +926,6 @@ $linkPreviewLegitimateLocalName = bms_link_preview_sanitize_payload([
 if (($linkPreviewLegitimateLocalName['title'] ?? '') !== 'Remote Article | Bonumark Stream') {
     bm_smoke_fail($failures, 'A remote site legitimately using the same site name must not have its title altered.');
 }
-
-
-$upgradeSource = $upgraderSource;
 
 $linkPreviewEndpointSource = @file_get_contents($root . '/admin/link-preview.php') ?: '';
 $quickPostSource = @file_get_contents($root . '/admin/quick-post.php') ?: '';
@@ -1414,7 +1205,6 @@ if (!is_file($themeLayoutsPath)) {
         bm_smoke_fail($failures, 'Alternate declarative Stream Card layout was rejected.');
     }
 
-
     require_once $root . '/_bonumark_stream/app/themes.php';
 
     $layoutRenderData = [
@@ -1674,7 +1464,6 @@ if (!is_file($themeLayoutsPath)) {
         || !empty($invalidLayoutManifest['layout_aware'])) {
         bm_smoke_fail($failures, 'The theme manifest reader must report an invalid declarative layout path and must not treat that theme as layout-aware.');
     }
-
 
     // v0.5.119 keeps the two materially different declarative proof designs
     // as internal regression fixtures instead of bundled/user-selectable themes.
@@ -2016,9 +1805,6 @@ if (!is_file($themeLayoutsPath)) {
             bm_smoke_fail($failures, 'Midnight Ledger Home composition changed core component output: ' . $componentName);
         }
     }
-    $midnightCss = (string)@file_get_contents($root . '/assets/themes/default/assets/css/theme.css');
-
-
     $declarativeLayoutDocs = (string)@file_get_contents($root . '/docs/DECLARATIVE-LAYOUTS.md');
     $documentedLayoutApis = array_merge(
         bms_theme_layout_supported_surfaces(),
@@ -2043,7 +1829,6 @@ if (!is_file($themeLayoutsPath)) {
     }
 
 }
-
 
 $expectedProfileComponents = [
     'profile.cover' => 'profile/cover.php',
@@ -2292,54 +2077,19 @@ if (!is_file($pinnedMigrationPath)) {
     $pinnedMigration = require $pinnedMigrationPath;
     if (!is_array($pinnedMigration) || count($pinnedMigration) < 3) {
         bm_smoke_fail($failures, 'Pinned-post migration is invalid.');
-    } else {
-        $pinnedSql = implode("
-", $pinnedMigration);
     }
 }
 
-$databaseSource = @file_get_contents($root . '/_bonumark_stream/app/database.php') ?: '';
-$functionsSource = @file_get_contents($root . '/_bonumark_stream/app/functions.php') ?: '';
-$rendererSource = @file_get_contents($root . '/_bonumark_stream/app/renderer.php') ?: '';
-$migrationSource = @file_get_contents($root . '/_bonumark_stream/migrations/0010_published_timestamp_storage_cutover.php') ?: '';
 $pinEndpoint = @file_get_contents($root . '/admin/pin.php') ?: '';
-$contentList = @file_get_contents($root . '/admin/content.php') ?: '';
 $cardTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/card.php') ?: '';
 $themeCss = @file_get_contents($root . '/assets/themes/default/assets/css/theme.css') ?: '';
 $coreCss = @file_get_contents($root . '/assets/style.css') ?: '';
 
-
-foreach ([
-    'function bms_apply_site_timezone',
-    'function bms_stream_published_at_is_utc',
-    'stream_published_at_utc_cutover',
-    'date_default_timezone_set($timezone)',
-    "SET time_zone = '+00:00'",
-    '\'published_at\' => $record[\'status\'] === \'published\' ? gmdate(\'Y-m-d H:i:s\') : null',
-    "->setTimezone(bms_site_timezone())->format('M j, Y g:i A')",
-] as $requiredTimezoneText) {
-    if (str_contains($requiredTimezoneText, 'to_version')) {
-        $timezoneSource = $migrationSource;
-    } elseif (str_contains($requiredTimezoneText, 'SET time_zone') || str_contains($requiredTimezoneText, "'published_at' => ")) {
-        $timezoneSource = $databaseSource;
-    } elseif (str_contains($requiredTimezoneText, 'setTimezone')) {
-        $timezoneSource = $rendererSource;
-    } else {
-        $timezoneSource = $functionsSource;
-    }
-}
 // The pin endpoint's content-file access check can't be seen at runtime: the
 // route's own capability gate (publish_content) refuses everyone it would, so
 // it stays pinned.
 if (!str_contains($pinEndpoint, "bms_require_content_file_access('published'")) {
     bm_smoke_fail($failures, 'Pinned-post endpoint must check access to the published post it pins.');
-}
-$streamJs = @file_get_contents($root . '/assets/stream.js') ?: '';
-foreach (['assets/style.css', 'assets/themes/default/assets/css/theme.css'] as $menuCssPath) {
-    $menuCss = (string)file_get_contents($root . '/' . $menuCssPath);
-}
-foreach (['assets/themes/default/assets/css/theme.css'] as $themeMenuCssPath) {
-    $themeMenuCss = (string)file_get_contents($root . '/' . $themeMenuCssPath);
 }
 
 // No runtime test asserts a pinned card's own border yet, so its rule stays
@@ -2350,12 +2100,7 @@ if (!str_contains($coreCss, '.stream-card-pinned') || !str_contains($themeCss, '
 
 // Four-photo gallery checks.
 $quickPostSource = @file_get_contents($root . '/admin/quick-post.php') ?: '';
-$editorSource = @file_get_contents($root . '/_bonumark_stream/app/editor.php') ?: '';
-$editorJs = @file_get_contents($root . '/assets/editor.js') ?: '';
-$mediaTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/media.php') ?: '';
-$composerTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/composer.php') ?: '';
 $themingDocs = @file_get_contents($root . '/docs/THEMING.md') ?: '';
-$apiSource = @file_get_contents($root . '/_bonumark_stream/app/api.php') ?: '';
 // No runtime test sets the gallery's object-fit property and sees it take
 // effect yet, so the property stays pinned in core's stylesheet and the
 // bundled theme's.
@@ -2380,8 +2125,6 @@ $galleryProbe = json_decode(trim((string)shell_exec($galleryProbeCommand)), true
 if (!is_array($galleryProbe) || ($galleryProbe[0] ?? '') !== 'media/a.jpg' || count((array)($galleryProbe[1] ?? [])) !== 4 || (($galleryProbe[1][3] ?? '') !== 'media/d.jpg')) {
     bm_smoke_fail($failures, 'Gallery front matter must preserve order, keep the first image featured, and cap galleries at four.');
 }
-
-$editorWorkflowCss = @file_get_contents($root . '/assets/admin-editor-workflow.css') ?: '';
 
 foreach (['assets/stream.js', 'assets/style.css'] as $assetPath) {
     parse_str((string)parse_url(bms_asset_url($assetPath), PHP_URL_QUERY), $assetQuery);
