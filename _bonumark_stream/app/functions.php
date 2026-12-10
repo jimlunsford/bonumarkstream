@@ -3114,8 +3114,8 @@ function bms_client_network_key(string $ip): string
 /**
  * The address of the client that sent this request. Every rate limit counts
  * requests by it: sign-in, comments, registration, verification resends,
- * password reset, the Remote API, Likes, the share target, the setup key,
- * and the ActivityPub inbox.
+ * password reset, search, the Remote API, Likes, the share target, the setup
+ * key, and the ActivityPub inbox.
  *
  * It is REMOTE_ADDR, the address that connected to the web server, unless
  * that address is a reverse proxy listed in config.php's trusted_proxies.

@@ -19,6 +19,9 @@
  *   places count as each limit needs; keys are stored as salted hashes; no
  *   hit is counted inside a database transaction.
  * - Requests made at once, by separate processes, never get past a limit.
+ * - Search, a limit the shared store brought: 30 searches a minute per
+ *   address, then HTTP 429 with Retry-After and a page asking the visitor to
+ *   wait; the signed-in owner is not limited.
  * - Before migration 0039 has created the table: what each limit does, that
  *   the owner can sign in and open Admin to finish the upgrade, and that
  *   finishing it starts the limits again.
@@ -477,6 +480,60 @@ bts_section('Hits no limit reads are removed as hits are recorded', static funct
         bts_check(($result['second'] ?? -1) === 0 && ($result['current'] ?? 0) === 1, 'The next removes the rest and keeps the hits a limit still reads');
     });
 
+    bts_section('Search has a rate limit', static function () use ($site): void {
+        $search = static function (array &$jar, string $address, string $path = '/search.php?q=limits') use ($site): array {
+            return bts_request($site, $path, $jar, null, ['bind' => $address]);
+        };
+        $stylesheets = static function (string $html): array {
+            preg_match_all('#<link\b[^>]*rel="stylesheet"[^>]*>#i', $html, $links);
+            return $links[0];
+        };
+        $jar = [];
+        $statuses = [];
+        $found = 0;
+        for ($request = 1; $request <= 30; $request++) {
+            $answer = $search($jar, '127.0.0.70');
+            $statuses[] = $answer['status'];
+            $found += str_contains($answer['body'], 'limits-fixture') ? 1 : 0;
+        }
+        $first = $search($jar, '127.0.0.71');
+        bts_check(array_unique($statuses) === [200] && $found === 30, 'Thirty searches in a minute run and find the post (' . bts_show(array_count_values($statuses)) . ')');
+        $refused = $search($jar, '127.0.0.70');
+        $retry = bts_header($refused, 'Retry-After');
+        bts_check($refused['status'] === 429 && preg_match('/^[0-9]+$/', $retry) === 1 && (int)$retry >= 1 && (int)$retry <= 60, 'The 31st gets HTTP 429 with Retry-After (' . $refused['status'] . ', Retry-After: ' . $retry . ')');
+        bts_check(str_contains($refused['body'], 'Too many searches right now.') && str_contains($refused['body'], 'Wait a moment, then search again.'), 'It asks the visitor to wait a moment, then search again');
+        bts_check(!str_contains($refused['body'], 'limits-fixture') && !str_contains($refused['body'], 'result for') && !str_contains($refused['body'], 'aria-label="Search results"'), 'It shows no results and no result count');
+        bts_check(str_contains($refused['body'], 'value="limits"') && str_contains($refused['body'], 'Search the stream'), 'The search form keeps the search, ready to send again');
+        bts_check($stylesheets($refused['body']) !== [] && $stylesheets($refused['body']) === $stylesheets($first['body']) && str_contains($refused['body'], 'search-page'), 'It is the search page in the site\'s theme, with the same stylesheets');
+        bts_check(preg_match('#<script\b(?![^>]*\bsrc=)[^>]*>#i', $refused['body']) !== 1 && preg_match('#<[a-z][^>]*\son[a-z]+\s*=#i', $refused['body']) !== 1, 'It has no inline script and no inline event handler');
+        bts_check(bts_header($refused, 'Content-Security-Policy') === bts_header($first, 'Content-Security-Policy') && bts_header($refused, 'Content-Security-Policy') !== '', 'It is sent with the same Content Security Policy');
+        $more = bts_request($site, '/search.php?q=limits&page=2', $jar, null, ['bind' => '127.0.0.70', 'headers' => ['X-Requested-With: XMLHttpRequest']]);
+        bts_check($more['status'] === 429, 'A page of results that Load More fetches is a search too (HTTP ' . $more['status'] . ')');
+        $page = $search($jar, '127.0.0.70', '/search.php');
+        bts_check($page['status'] === 200 && str_contains($page['body'], 'Search the stream'), 'The search page without a query is not limited');
+        bts_check(th_hits($site, 'search') === 31, 'A refused search is not counted (' . th_hits($site, 'search') . ' searches stored: 30 from one address, 1 from another)');
+        bts_check(!isset($jar['bms_session_root']), 'Signed out, searching and being refused start no session');
+        $other = [];
+        bts_check($search($other, '127.0.0.72')['status'] === 200, 'Another address searches');
+
+        $owner = bts_login($site);
+        $ownerStatuses = [];
+        for ($request = 1; $request <= 3; $request++) {
+            $answer = $search($owner, '127.0.0.70');
+            $ownerStatuses[] = $answer['status'] === 200 && str_contains($answer['body'], 'limits-fixture') ? 200 : $answer['status'];
+        }
+        bts_check($ownerStatuses === [200, 200, 200] && th_hits($site, 'search') === 32, 'The signed-in owner searches from that address, and is not counted (' . bts_show($ownerStatuses) . ')');
+        $reader = bts_login($site, 'reader');
+        bts_check($search($reader, '127.0.0.70')['status'] === 429, 'A signed-in commenter at that address is limited');
+
+        bts_run($site, <<<'PHP'
+            $pdo->exec('UPDATE `' . $prefix . "throttle_hits` SET hit_at = hit_at - INTERVAL 61 SECOND WHERE bucket = 'search'");
+            bts_out(true);
+            PHP);
+        $later = $search($jar, '127.0.0.70');
+        bts_check($later['status'] === 200 && str_contains($later['body'], 'limits-fixture'), 'A minute later the address searches again');
+    });
+
     bts_section('No limit starts a session for a signed-out visitor', static function () use ($site, $source): void {
         $requests = [
             'a like' => static fn(array &$jar): array => th_like($site, $jar, '127.0.0.50'),
@@ -530,6 +587,9 @@ bts_section('Hits no limit reads are removed as hits are recorded', static funct
         bts_check(bts_row($site, 'comments', 'body = ?', ['Waiting owner comment']) !== [], 'The owner\'s comment is saved');
         $jar = [];
         bts_check(th_like($site, $jar, '127.0.0.63')['status'] === 200, 'A like is taken');
+        $jar = [];
+        $found = bts_request($site, '/search.php?q=limits', $jar, null, ['bind' => '127.0.0.63']);
+        bts_check($found['status'] === 200 && str_contains($found['body'], 'limits-fixture'), 'A search runs');
         $share = th_share($site, $owner);
         $home = bts_request($site, '/', $owner);
         bts_check($share['status'] === 302 && !str_ends_with($share['location'], '/?bms-shared=1') && str_contains(th_flash($home['body']), 'Too many mobile share attempts.'), 'A mobile share is refused and says so');

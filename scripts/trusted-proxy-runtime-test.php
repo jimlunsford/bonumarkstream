@@ -107,6 +107,7 @@ bts_section('Every rate limit counts the same client address', static function (
         'Remote API' => ['api.php', 'bms_api_record_address_failure', [], 'api_address', 1],
         'Likes' => ['interactions.php', 'bms_stream_like_enforce_rate_limit', [str_repeat('a', 64)], 'like', 1],
         'mobile sharing' => ['pwa.php', 'bms_share_target_rate_limited', [], 'share_target', 1],
+        'search' => ['routes.php', 'bms_search_rate_limit_retry_after', [], 'search', 1],
     ];
     $result = (array)bts_run($site, <<<'PHP'
         $out = [];

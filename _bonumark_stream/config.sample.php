@@ -19,8 +19,8 @@ return [
     'security_salt' => 'replace-during-install',
     // Reverse proxies and load balancers in front of this site. Off (empty)
     // by default. Rate limits, such as those for sign-in, comments,
-    // registration, password reset, the Remote API, and the ActivityPub
-    // inbox, count each visitor by address. Behind a proxy, every request
+    // registration, password reset, search, the Remote API, and the
+    // ActivityPub inbox, count each visitor by address. Behind a proxy, every request
     // arrives from the proxy, so the preferred fix is the web server's own
     // setting that restores the visitor's address (Nginx real_ip, Apache
     // mod_remoteip); see docs/INSTALL.md. When that is not available, list
