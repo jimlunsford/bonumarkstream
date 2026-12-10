@@ -423,8 +423,8 @@ if (!$hasStore) {
 
     bts_section('Requests made at once never get past a limit', static function () use ($site): void {
     // Each request records its hit, then counts every hit it can see, its
-    // own included, so of requests racing for the last place at most one
-    // gets it. Requests that all arrive within a few milliseconds can each
+    // own included, so of requests that arrive together for the last place
+    // at most one gets it. Requests that all arrive within a few milliseconds can each
     // see the others and all be refused: a burst never gets more than the
     // limit through, and may get fewer.
     $take = "require_once bms_root_path('app/throttle.php');\nusleep((int)\$arguments['worker'] * (int)\$arguments['stagger']);\n";

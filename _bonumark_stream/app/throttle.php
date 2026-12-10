@@ -13,7 +13,8 @@
  * Requests that arrive at once cannot get past a limit together: a request
  * records its hit in a statement of its own, which commits at once, and only
  * then counts. Each request so counts every hit recorded before its own, and
- * of any number of requests racing for the last place, at most one gets it.
+ * of any number of requests that arrive together for the last place, at most
+ * one gets it.
  * bms_throttle_take() does this for a limit of N hits in a window. A hit a
  * limit refuses is removed again, unless that limit counts refused requests
  * too. A hit can also be settled as a success, which the limits that count
