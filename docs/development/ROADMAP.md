@@ -26,9 +26,9 @@ As of 2026-12-10:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–62C) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–62D) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: 62D, CI and the release package.
+- **Active Work:** none. Next: 63, docs.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -57,35 +57,30 @@ As of 2026-12-10:
 | 62A | [#94](https://github.com/jimlunsford/bonumarkstream/pull/94) | Upgrades from every supported public release finish in one pass |
 | 62B | [#95](https://github.com/jimlunsford/bonumarkstream/pull/95) | One shared test harness; tests that check behaviour, not attributes |
 | 62C | [#97](https://github.com/jimlunsford/bonumarkstream/pull/97) | Test coverage; behaviour tests in place of the smoke test's source-text checks |
+| 62D | [#98](https://github.com/jimlunsford/bonumarkstream/pull/98) | CI and the release package: every suite runs in the extracted package; PHP 8.4 and 8.5 database jobs; the tests leave the release ZIP |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. 62D, CI and the release package
-2. 63, docs
-3. 64, security hardening and rate limits
-4. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
-5. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
-6. The closing audit
+1. 63, docs
+2. 64, security hardening and rate limits
+3. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
+4. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
+5. The closing audit
 
 ### Gates
 
 - **The closing audit:** the audit is rerun on the final `main`, and every item is fixed or explicitly decided.
 - **The strict release path passes on the packaging branch.** That includes upgrades from every supported public release, run with each release's own upgrader.
-- **All six CI jobs pass.**
+- **All nine CI jobs pass:** the path filter, the PHP 8.4 and 8.5 lint jobs, and the six database jobs.
 - **The owner gives a separate go for each of these:** the build, each delivery, and any public release, tag or "Latest" marker.
 
 ## Backlog
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **62D: CI and the release package.** Decided.
-   - a shorter workflow;
-   - every suite runs against the extracted release package;
-   - full PHP 8.4 and 8.5 database jobs;
-   - the test suite leaves the release ZIP, once CI tests the extracted package from the repository.
-2. **63: docs.** Decided.
+1. **63: docs.** Decided.
    - Stale statements are fixed. History docs are archived, and the contracts that still apply move into the current docs.
    - One write-up per build: the release notes. Changelogs get a few lines and a link.
    - API docs: status capabilities, 405 responses and 500 responses, including the OpenAPI schema.
@@ -93,33 +88,39 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
    - The installer's tagline becomes "A self-hosted microblog CMS for publishing short-form posts on a site you control."
    - An upgrade note: reload PHP after a manual or command-line upgrade on servers that don't check file times.
    - No doc says which build runs on which site.
-3. **64: security hardening and rate limits.** Decided. Details are tracked privately.
+2. **64: security hardening and rate limits.** Decided. Details are tracked privately.
    - one rate-limiting approach in place of several;
    - throttle and limit state in the database;
    - one copy of each security-sensitive helper;
    - search performance on large archives;
-   - like storage that no longer creates tables while serving requests.
-4. **65+: display fixes.** Decided.
+   - like storage that no longer creates tables while serving requests;
+   - shares sent from a phone while signed out are kept until sign-in;
+   - pending-account counts are right on MySQL 8.
+3. **65+: display fixes.** Decided.
    - hard line breaks;
    - image alt text and titles escaped twice;
    - images inside links;
    - heading ids;
    - Midnight Ledger's code blocks in Stream Posts;
    - restoring an old revision bringing back old generated titles;
-   - Admin save deleting a Markdown Folders file that is waiting to be imported.
-5. **65+: revisions.** Decided.
+   - Admin save deleting a Markdown Folders file that is waiting to be imported;
+   - Midnight Ledger's pinned-post border and gallery photo fill;
+   - a clear message when pinning a draft;
+   - the place editor's hidden preview;
+   - the photo viewer stops the page from scrolling.
+4. **65+: revisions.** Decided.
    - Pages keep revisions.
    - The Full export carries the revision files older versions left behind.
-6. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
-7. **65+: duplicated logic.** Decided.
+5. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
+6. **65+: duplicated logic.** Decided.
    - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
    - the editor and Stream scripts split, so visitors don't download editor code.
-8. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
-9. **Theme compatibility pass.** Decided. Its own repository and PR.
+7. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
+8. **Theme compatibility pass.** Decided. Its own repository and PR.
    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
    - nested-list styling.
-10. **The closing audit.** Decided.
+9. **The closing audit.** Decided.
 
 The order of the 65+ block was decided on 2026-12-07.
 
@@ -158,7 +159,7 @@ Each entry spans more than one Work or sets direction. A superseded entry stays,
 - **Supersedes:** separate Works 64 and 65 in the original audit plan.
 
 ### 2026-12-06: Conditional Merge In Work Prompts
-- **Decision:** each Work prompt carries the owner's merge go on one condition. Merge when every check passes, all six CI jobs pass, and nothing in the report needs the owner's decision. Otherwise, stop at the draft PR.
+- **Decision:** each Work prompt carries the owner's merge go on one condition. Merge when every check passes, every CI job passes on the PR head (six jobs then; nine since Work 62D, and a change to repository-only documents runs three), and nothing in the report needs the owner's decision. Otherwise, stop at the draft PR.
 - **Reason:** saves a full round trip on Works with nothing to decide.
 - **Rejected:** the owner reads every report before any merge (slower).
 
