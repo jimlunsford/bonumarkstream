@@ -164,11 +164,7 @@ function bms_api_scope_labels(array|string|null $scopes): string
 
 function bms_api_token_hash(string $token): string
 {
-    $salt = (string)(bms_config()['security_salt'] ?? '');
-    if ($salt === '') {
-        $salt = 'bonumark-stream-api';
-    }
-    return hash_hmac('sha256', $token, $salt);
+    return bms_salted_hash('api-token', $token);
 }
 
 function bms_api_generate_plain_token(): string
@@ -186,13 +182,12 @@ function bms_api_token_preview(string $token): array
 
 function bms_api_hash_ip(string $value = ''): string
 {
-    $ip = $value !== '' ? $value : (bms_client_address() ?: 'unknown');
-    return hash_hmac('sha256', $ip, (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('api-address', $value !== '' ? $value : (bms_client_address() ?: 'unknown'));
 }
 
 function bms_api_hash_user_agent(): string
 {
-    return hash_hmac('sha256', (string)($_SERVER['HTTP_USER_AGENT'] ?? ''), (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('api-browser', (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
 }
 
 function bms_api_request_route(): string

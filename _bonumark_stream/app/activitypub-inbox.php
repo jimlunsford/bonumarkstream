@@ -270,7 +270,7 @@ function bms_activitypub_inbox_discovery_routes(): array
 
 function bms_activitypub_inbox_discovery_hash(string $scope, string $value): string
 {
-    return hash('sha256', 'bonumark-activitypub-discovery|' . $scope . '|' . $value . '|' . (string)(bms_config()['security_salt'] ?? ''));
+    return bms_salted_hash('activitypub-discovery', $scope . '|' . $value);
 }
 
 function bms_activitypub_actor_fetch_recently_failed(string $actorUri): bool

@@ -85,8 +85,7 @@ function bms_registration_mail_ready(): bool
 
 function bms_registration_ip_hash(): string
 {
-    $ip = bms_client_address() ?: 'unknown';
-    return hash('sha256', $ip . '|registration|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('registration', bms_client_address() ?: 'unknown');
 }
 
 function bms_registration_attempts_path(): string
@@ -181,14 +180,12 @@ function bms_registration_verification_url(string $token): string
 
 function bms_registration_resend_identifier_hash(string $identifier): string
 {
-    $identifier = strtolower(trim($identifier));
-    return hash('sha256', $identifier . '|verification-resend|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('verification-resend', strtolower(trim($identifier)));
 }
 
 function bms_registration_resend_ip_hash(): string
 {
-    $ip = bms_client_address() ?: 'unknown';
-    return hash('sha256', $ip . '|verification-resend|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('verification-resend', bms_client_address() ?: 'unknown');
 }
 
 /** Remove verification resend attempts older than a day, as password reset attempts are. */

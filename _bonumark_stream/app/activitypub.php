@@ -203,7 +203,7 @@ function bms_activitypub_system_check_items(): array
         && function_exists('openssl_pkey_export')
         && function_exists('openssl_encrypt')
         && function_exists('openssl_decrypt');
-    $salt = trim((string)(bms_config()['security_salt'] ?? ''));
+    $salt = trim(bms_security_salt());
     $runner = bms_activitypub_scheduled_runner_capability();
     try {
         $owner = bms_activitypub_public_owner_user();
@@ -231,7 +231,7 @@ function bms_activitypub_system_check_items(): array
 
 function bms_activitypub_key_encryption_key(): string
 {
-    $salt = trim((string)(bms_config()['security_salt'] ?? ''));
+    $salt = trim(bms_security_salt());
     if (strlen($salt) < 32) {
         throw new RuntimeException('A high-entropy installation security salt is required to protect ActivityPub signing keys.');
     }

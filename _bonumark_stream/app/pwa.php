@@ -568,8 +568,7 @@ function bms_share_target_rate_limit_path(): string
 
 function bms_share_target_client_hash(): string
 {
-    $ip = bms_client_address() ?: 'unknown';
-    return hash('sha256', $ip . '|share-target|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('share-target', bms_client_address() ?: 'unknown');
 }
 
 function bms_share_target_rate_limited(): bool

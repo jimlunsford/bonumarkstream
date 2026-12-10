@@ -20,8 +20,7 @@ function bms_comment_ip_hash(): string
 {
     // The same network key as sign-in throttling: an IPv4 address, or the
     // /64 network of an IPv6 address.
-    $ip = bms_client_network_key(bms_client_address());
-    return hash('sha256', $ip . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('network', bms_client_network_key(bms_client_address()));
 }
 
 /** Thrown when a commenter or network has posted too many recent comments. */
@@ -89,8 +88,7 @@ function bms_comment_author_has_approved_comment(int $userId): bool
 
 function bms_comment_user_agent_hash(): string
 {
-    $ua = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
-    return hash('sha256', $ua . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('browser', substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255));
 }
 
 function bms_comment_status_label(string $status): string

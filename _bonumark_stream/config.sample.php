@@ -7,6 +7,15 @@
 return [
     'version' => '0.8.7',
     'mail_sendmail_path' => '/usr/sbin/sendmail',
+    // A random value of at least 64 characters. It salts the stored hashes
+    // of addresses, browsers, like keys and API tokens, and protects the
+    // SMTP password and the ActivityPub signing key. The installer writes
+    // one. In a config.php written by hand, replace the placeholder, for
+    // example with the output of php -r 'echo bin2hex(random_bytes(32));'.
+    // System Check warns while it is missing, short, or this placeholder.
+    // Bonumark Stream never changes it: changing it later signs remembered
+    // devices out, stops API tokens from working, and means the SMTP
+    // password must be entered again and an ActivityPub key rotated.
     'security_salt' => 'replace-during-install',
     // Reverse proxies and load balancers in front of this site. Off (empty)
     // by default. Rate limits, such as those for sign-in, comments,

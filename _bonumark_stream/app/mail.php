@@ -45,7 +45,7 @@ function bms_mail_secret_prefix(): string
 
 function bms_mail_secret_key(): string
 {
-    $salt = trim((string)(bms_config()['security_salt'] ?? ''));
+    $salt = trim(bms_security_salt());
     if (strlen($salt) < 32) {
         throw new RuntimeException('Bonumark Stream stores the SMTP password only when _bonumark_stream/config.php has a security_salt of at least 32 characters.');
     }

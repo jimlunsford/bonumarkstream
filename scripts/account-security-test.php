@@ -180,7 +180,7 @@ bms_account_section('Remembered device binding', static function (): void {
     bms_account_check('Two unknown clients have different bindings', $hashFor('ExampleReader/2.3.1 (Linux)') !== $hashFor('OtherReader/2.3.1 (Linux)'));
     bms_account_check('The binding hash differs from the whole-User-Agent hash it replaces', $hashFor('Bonumark Test') !== bms_remember_legacy_user_agent_hash());
     $_SERVER['HTTP_USER_AGENT'] = 'Bonumark Test';
-    bms_account_check('The whole-User-Agent hash is the one stored before the change', bms_remember_legacy_user_agent_hash() === hash('sha256', 'Bonumark Test|' . (string)($salt ?? 'bonumark')));
+    bms_account_check('The whole-User-Agent hash is the one stored before the change', bms_remember_legacy_user_agent_hash() === hash('sha256', 'Bonumark Test|' . (string)($salt ?? '')));
     unset($_SERVER['HTTP_USER_AGENT']);
 });
 

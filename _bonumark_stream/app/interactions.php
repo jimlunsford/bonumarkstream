@@ -47,15 +47,12 @@ function bms_stream_like_visitor_hash(bool $create = false): string
     if ($key === '') {
         return '';
     }
-    $salt = (string)(bms_config()['security_salt'] ?? 'bonumark-stream');
-    return hash('sha256', $key . '|' . $salt);
+    return bms_salted_hash('like-key', $key);
 }
 
 function bms_stream_like_ip_hash(): string
 {
-    $ip = bms_client_address();
-    $salt = (string)(bms_config()['security_salt'] ?? 'bonumark-stream');
-    return hash('sha256', $ip . '|' . $salt);
+    return bms_salted_hash('like-address', bms_client_address());
 }
 
 function bms_stream_ensure_like_attempts_table(): void

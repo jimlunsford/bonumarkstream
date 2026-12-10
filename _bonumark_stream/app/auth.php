@@ -290,7 +290,7 @@ function bms_remember_user_agent_binding(string $agent): array
 function bms_remember_user_agent_hash(): string
 {
     $binding = bms_remember_user_agent_binding((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
-    return hash('sha256', "remembered-device\0" . $binding['family'] . "\0" . $binding['platform'] . "\0" . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('remembered-device', $binding['family'] . "\0" . $binding['platform']);
 }
 
 /**
@@ -299,8 +299,7 @@ function bms_remember_user_agent_hash(): string
  */
 function bms_remember_legacy_user_agent_hash(): string
 {
-    $agent = (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown');
-    return hash('sha256', $agent . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('browser', (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown'));
 }
 
 function bms_set_remember_cookie(string $selector, string $validator, int $expires): void
@@ -658,7 +657,7 @@ function bms_login_network_address(): string
 
 function bms_login_ip_hash(): string
 {
-    return hash('sha256', bms_login_network_address() . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('network', bms_login_network_address());
 }
 
 /**
@@ -1823,7 +1822,7 @@ const BMS_FORM_TOKEN_LIFETIME = 7200;
  */
 function bms_form_token_key(): string
 {
-    $salt = trim((string)(bms_config()['security_salt'] ?? ''));
+    $salt = trim(bms_security_salt());
     if (strlen($salt) < 32 || $salt === 'replace-during-install') {
         return '';
     }
