@@ -26,9 +26,9 @@ As of 2026-12-10:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–63) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–64A) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: 64, security hardening and rate limits.
+- **Active Work:** none. Next: 64B, the rest of security hardening.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -59,12 +59,13 @@ As of 2026-12-10:
 | 62C | [#97](https://github.com/jimlunsford/bonumarkstream/pull/97) | Test coverage; behaviour tests in place of the smoke test's source-text checks |
 | 62D | [#98](https://github.com/jimlunsford/bonumarkstream/pull/98) | CI and the release package: every suite runs in the extracted package; PHP 8.4 and 8.5 database jobs; the tests leave the release ZIP |
 | 63 | [#99](https://github.com/jimlunsford/bonumarkstream/pull/99) | Docs: stale statements fixed; statements about specific installs removed; a PHP reload note for command-line and manual upgrades; history archived; one write-up per build; the API's capabilities, 405 and 500 responses; a Markdown reference linked from Admin Help; the installer's default tagline |
+| 64A | [#100](https://github.com/jimlunsford/bonumarkstream/pull/100) | Rate limits share one database store (migration 0039); search has a rate limit; one hashing helper; System Check reports the security salt |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. 64, security hardening and rate limits
+1. 64B, the rest of security hardening
 2. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
 3. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
 4. The closing audit
@@ -80,11 +81,8 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **64: security hardening and rate limits.** Decided. Details are tracked privately.
-   - one rate-limiting approach in place of several;
-   - throttle and limit state in the database;
-   - one copy of each security-sensitive helper;
-   - search performance on large archives;
+1. **64B: the rest of security hardening.** Decided. Details are tracked privately. 64A put every rate limit in one database store, limited search, and made one hashing helper.
+   - one copy of each remaining security-sensitive helper;
    - like storage that no longer creates tables while serving requests;
    - shares sent from a phone while signed out are kept until sign-in;
    - pending-account counts are right on MySQL 8.
