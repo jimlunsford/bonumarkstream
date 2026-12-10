@@ -43,7 +43,7 @@ In a repository checkout, run it with `--source-tree` from the checkout root:
 php scripts/smoke-test.php --source-tree
 ```
 
-With `--source-tree`, the test skips the `.git/` folder. It checks every other file in the checkout, untracked files included, so a local file such as test output or an editor backup can fail it. To check only the tracked files, run it on a copy of them, as CI also does:
+With `--source-tree`, the test skips the `.git/` folder. It checks every other file in the checkout, untracked files included, so a local file such as test output or an editor backup can fail it. To check only the tracked files, run it on a copy of them:
 
 ```bash
 clean="$(mktemp -d)"

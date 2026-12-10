@@ -304,14 +304,15 @@ function bmr_package_differences(array $a, array $b): array
 
 /**
  * Build $commit of the Git checkout $tree with scripts/release/build.sh
- * into a temporary folder.
+ * into $output, or into a temporary folder that is removed when the process
+ * exits.
  *
  * @return array{ok:bool,error:string,zip:string,name:string,version:string,sha256:string,size:int}
  */
-function bmr_build(string $tree, string $commit): array
+function bmr_build(string $tree, string $commit, ?string $output = null): array
 {
     $result = ['ok' => false, 'error' => '', 'zip' => '', 'name' => '', 'version' => '', 'sha256' => '', 'size' => 0];
-    [$code, $stdout, $stderr] = bmr_run(['bash', bmr_root() . '/scripts/release/build.sh', '-C', $tree, $commit, bmr_temp_dir('build')]);
+    [$code, $stdout, $stderr] = bmr_run(['bash', bmr_root() . '/scripts/release/build.sh', '-C', $tree, $commit, $output ?? bmr_temp_dir('build')]);
     $fields = [];
     foreach (explode("\n", $stdout) as $line) {
         if (preg_match('/^(Commit|Version|ZIP|SHA-256|Size):\s+(.+)$/', $line, $match) === 1) {

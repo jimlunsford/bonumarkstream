@@ -569,5 +569,74 @@ rtt_check($code === 0 && str_contains($output, 'each of the ' . $migrationCount 
 [$code, $output] = rtt_tool('delivered-migrations.php', ['--tree', $repository, '--bogus']);
 rtt_check($code === 2 && str_contains($output, 'Usage:'), 'delivered-migrations.php with an unknown argument prints its usage', $output);
 
+// ---------------------------------------------------------------------------
+// Work 62D: scripts/release/test-tree.php, the release package CI builds
+// and the test tree its tests run in.
+// ---------------------------------------------------------------------------
+/**
+ * Every file under $root, relative and sorted.
+ *
+ * @return list<string>
+ */
+function rtt_files(string $root): array
+{
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $item) {
+        $files[] = substr($item->getPathname(), strlen($root) + 1);
+    }
+    sort($files, SORT_STRING);
+    return $files;
+}
+
+$repository = rtt_fixture('test-tree');
+$git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
+// A repository-only file that is executable in the commit keeps its mode.
+$git(['update-index', '--chmod=+x', 'scripts/release/build.sh']);
+$git(['commit', '-q', '-m', 'Make build.sh executable']);
+$commit = $git(['rev-parse', 'HEAD']);
+$committed = array_values(array_filter(explode("\0", $git(['ls-files', '-z']))));
+sort($committed, SORT_STRING);
+$work = bmr_temp_dir('test-tree-work');
+$environment = $work . '/github_env';
+[$code, $output] = rtt_tool('test-tree.php', ['--tree', $repository, '--github-env', $environment, $work . '/package', $work . '/tree']);
+$name = 'bonumark-stream-v' . $version;
+$packageRoot = $work . '/package/extracted/' . $name;
+$zip = new ZipArchive();
+$entries = $zip->open($work . '/package/' . $name . '.zip') === true ? $zip->numFiles : -1;
+rtt_check($code === 0 && $entries > 0 && str_contains($output, 'Commit:    ' . $commit) && str_contains($output, $entries . ' ZIP entries') && is_dir($packageRoot),
+    'test-tree.php builds the ZIP of the commit with build.sh, counts its entries, and extracts its one folder', 'exit ' . $code . ': ' . $output);
+$packaged = rtt_files($packageRoot);
+$repositoryOnly = array_values(array_filter($committed, static fn(string $path): bool => bm_export_ignored($path, bm_export_ignored_paths($repository) ?? [])));
+rtt_check($packaged === array_values(array_diff($committed, $repositoryOnly)) && !in_array('.gitattributes', $packaged, true) && !in_array('CLAUDE.md', $packaged, true),
+    'test-tree.php: the extracted package holds the commit\'s files except the repository-only ones (' . count($packaged) . ' files)', implode(', ', array_slice(array_merge(array_diff($packaged, $committed), array_intersect($packaged, $repositoryOnly)), 0, 10)));
+rtt_check(rtt_files($work . '/tree') === $committed && $repositoryOnly !== []
+    && file_get_contents($work . '/tree/CLAUDE.md') === file_get_contents($repository . '/CLAUDE.md')
+    && file_get_contents($work . '/tree/index.php') === file_get_contents($packageRoot . '/index.php'),
+    'test-tree.php: the test tree is the package with the ' . count($repositoryOnly) . ' repository-only files added, every file of the commit with its bytes');
+rtt_check((fileperms($work . '/tree/scripts/release/build.sh') & 0777) === 0755 && (fileperms($work . '/tree/CLAUDE.md') & 0777) === 0644,
+    'test-tree.php: a repository-only file keeps its mode in the commit');
+rtt_check((string)@file_get_contents($environment) === 'BMS_PACKAGE_NAME=' . $name . "\nBMS_PACKAGE_ZIP=" . realpath($work) . '/package/' . $name . ".zip\nBMS_PACKAGE_ROOT=" . realpath($packageRoot) . "\nBMS_TEST_TREE=" . realpath($work . '/tree') . "\n",
+    'test-tree.php writes the package\'s name, ZIP, extracted folder and the test tree for the steps that follow', (string)@file_get_contents($environment));
+// Refusals. Nothing is built.
+foreach ([
+    'a test tree inside the repository' => [[$work . '/package-2', $repository . '/tree'], 'is inside the repository'],
+    'a package folder inside the repository' => [[$repository . '/package', $work . '/tree-2'], 'is inside the repository'],
+    'a test tree that already holds files' => [[$work . '/package-3', $work . '/tree'], 'already holds files'],
+    'a package folder inside the test tree' => [[$work . '/tree-3/package', $work . '/tree-3'], 'neither inside the other'],
+    'one folder' => [[$work . '/package-4'], 'Usage:'],
+] as $label => [$folders, $message]) {
+    [$code, $output] = rtt_tool('test-tree.php', array_merge(['--tree', $repository], $folders));
+    rtt_check($code === 2 && str_contains($output, $message) && !is_dir($work . '/tree-2') && !is_dir($work . '/tree-3'), 'test-tree.php refuses ' . $label, 'exit ' . $code . ': ' . $output);
+}
+// A file that git archive leaves out but .gitattributes does not name, as a
+// line in another folder's .gitattributes would: the test tree would not
+// be the commit, so nothing runs on it.
+file_put_contents($repository . '/docs/.gitattributes', "/INSTALL.md export-ignore\n");
+$git(['add', 'docs/.gitattributes']);
+$git(['commit', '-q', '-m', 'Leave a file out of the package elsewhere']);
+[$code, $output] = rtt_tool('test-tree.php', ['--tree', $repository, $work . '/package-5', $work . '/tree-5']);
+rtt_check($code === 1 && str_contains($output, 'the commit has docs/INSTALL.md, which is neither packaged nor repository-only'),
+    'test-tree.php fails when the package and the repository-only files are not the commit', 'exit ' . $code . ': ' . $output);
+
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);

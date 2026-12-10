@@ -4,13 +4,6 @@ on:
   push:
     branches:
       - main
-      - feature/activitypub
-      # Verify this safety candidate before opening its draft PR.
-      - work/35-activitypub-cache-cleanup-correction
-      - work/36-revocation-confirmation-safety
-      - work/37-page-restoration-safety
-      - work/38-page-creation-safety
-      - work/39-api-test-server-startup
       - 'release/**'
   pull_request:
   workflow_dispatch:
@@ -29,6 +22,12 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.4', '8.5']
+    defaults:
+      run:
+        # Each step runs in the test tree that the first step below builds,
+        # unless it names the checkout.
+        shell: bash --noprofile --norc -euo pipefail {0}
+        working-directory: ../bonumark-stream-test
 
     steps:
       - name: Check out source
@@ -41,21 +40,15 @@ jobs:
           extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml
           coverage: none
 
-      - name: Prepare clean tracked source tree
-        shell: bash
-        run: |
-          set -euo pipefail
-          clean_root="$RUNNER_TEMP/bonumark-stream-clean"
-          rm -rf "$clean_root"
-          mkdir -p "$clean_root"
-          git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean_root"
-          echo "BMS_CLEAN_ROOT=$clean_root" >> "$GITHUB_ENV"
+      - name: Build the release package and the test tree
+        working-directory: ${{ github.workspace }}
+        # The release ZIP of this commit, built by scripts/release/build.sh
+        # and extracted, with the repository-only files added: the tests run
+        # the package's own application files.
+        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
 
       - name: Lint PHP with deprecations as failures
-        shell: bash
         run: |
-          set -uo pipefail
-          cd "$BMS_CLEAN_ROOT"
           php -v
           failed=0
           while IFS= read -r -d '' file; do
@@ -68,10 +61,7 @@ jobs:
           exit "$failed"
 
       - name: Run database-free tests with deprecations as failures
-        shell: bash
         run: |
-          set -uo pipefail
-          cd "$BMS_CLEAN_ROOT"
           failed=0
           run_test() {
             local log
@@ -163,6 +153,21 @@ jobs:
           --health-timeout=5s
           --health-retries=12
 
+    # The test database, for every step. The tests create and remove only
+    # random bms_t* tables, and refuse to run without BMS_DB_DANGER_RESET=1.
+    env:
+      BMS_DB_HOST: 127.0.0.1
+      BMS_DB_NAME: bonumark_ci
+      BMS_DB_USER: bonumark
+      BMS_DB_PASS: bonumark_ci_password
+      BMS_DB_DANGER_RESET: '1'
+    defaults:
+      run:
+        # Each step runs in the test tree that the first step below builds,
+        # unless it names the checkout.
+        shell: bash --noprofile --norc -euo pipefail {0}
+        working-directory: ../bonumark-stream-test
+
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -174,21 +179,17 @@ jobs:
           extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
 
-      - name: Prepare clean tracked source tree
-        shell: bash
-        run: |
-          set -euo pipefail
-          clean_root="$RUNNER_TEMP/bonumark-stream-clean"
-          rm -rf "$clean_root"
-          mkdir -p "$clean_root"
-          # Every tracked file, including the repository-only paths that
-          # .gitattributes export-ignores. The release ZIP below is built with
-          # git archive, which leaves those paths out.
-          git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$clean_root"
-          echo "BMS_CLEAN_ROOT=$clean_root" >> "$GITHUB_ENV"
+      - name: Build the release package and the test tree
+        working-directory: ${{ github.workspace }}
+        # The release ZIP of this commit, built by scripts/release/build.sh
+        # and extracted, with the repository-only files added: the tests run
+        # the package's own application files. Writes BMS_PACKAGE_NAME,
+        # BMS_PACKAGE_ZIP and BMS_PACKAGE_ROOT, the extracted package as an
+        # owner unpacks it, for the steps below.
+        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
 
       - name: Decide whether the strict release steps run
-        shell: bash
+        working-directory: ${{ github.workspace }}
         env:
           # The commit this change is compared with: the pull request's base,
           # the branch's previous head for a push, or the default branch for
@@ -196,16 +197,14 @@ jobs:
           BMS_BASE_REVISION: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.event.repository.default_branch }}
           BMS_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
-          set -euo pipefail
           # Strict on a release/ branch, and on any branch whose change
           # touches VERSION or the release manifest. Writes BMS_STRICT and
           # BMS_BASE for the steps below.
           php scripts/release/strict-path.php --fetch --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
 
       - name: Check the ledger of delivered builds
-        shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
-          set -euo pipefail
           # BUILDS.json: an entry never changes or disappears, a new entry
           # reproduces from its build commit, a version bump never reuses a
           # number or goes below the last, and on the strict path a version
@@ -217,47 +216,34 @@ jobs:
           php scripts/release/ledger.php --check --fetch --base "$BMS_BASE" $strict
 
       - name: Check the migrations of the newest delivered build
-        shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
-          set -euo pipefail
           # Every migration of the newest build in BUILDS.json with a build
           # commit is here with its delivered bytes: a delivered migration
           # never changes, and a change goes in a new migration.
           php scripts/release/delivered-migrations.php --fetch
 
-      - name: Prepare the source before Work 59D for the migration 0036 upgrade test
-        shell: bash
+      - name: Prepare earlier sources for the upgrade and Editor Recovery tests
+        working-directory: ${{ github.workspace }}
         run: |
-          set -euo pipefail
-          # main at ec0e796, whose database is complete through 0035. The
-          # 0036 upgrade test installs it and saves posts with its own code.
-          base_commit=ec0e79675df6f4073ed56b9dc97b54c8f0a3558e
-          base_root="$RUNNER_TEMP/bonumark-stream-ec0e796"
-          rm -rf "$base_root"
-          mkdir -p "$base_root"
-          git fetch --no-tags --depth=1 origin "$base_commit"
-          git archive "$base_commit" | tar -xf - -C "$base_root"
-          echo "BMS_GENERATED_TEXT_TEST_BASE=$base_root" >> "$GITHUB_ENV"
-
-      - name: Prepare main before Work 59F for the migration 0037 upgrade test
-        shell: bash
-        run: |
-          set -euo pipefail
-          # main at 0ea797c, whose database is complete through 0036. The
-          # 0037 upgrade test upgrades a site that ec0e796 saved to it, and
-          # then to this source.
-          base_commit=0ea797cfa79fd6aed5cbedb63f83bbd83a053790
-          base_root="$RUNNER_TEMP/bonumark-stream-0ea797c"
-          rm -rf "$base_root"
-          mkdir -p "$base_root"
-          git fetch --no-tags --depth=1 origin "$base_commit"
-          git archive "$base_commit" | tar -xf - -C "$base_root"
-          echo "BMS_TRASH_TEXT_TEST_BASE=$base_root" >> "$GITHUB_ENV"
-
-      - name: Prepare the builds for the Editor Recovery differential test
-        shell: bash
-        run: |
-          set -euo pipefail
+          # Each earlier commit, as git archive packages it, in its own folder.
+          prepare() {
+            local commit="$1" folder="$2"
+            rm -rf "$folder"
+            mkdir -p "$folder"
+            git fetch --no-tags --depth=1 origin "$commit"
+            git archive "$commit" | tar -xf - -C "$folder"
+          }
+          # main at ec0e796, before Work 59D, whose database is complete
+          # through 0035. The 0036 upgrade test installs it and saves posts
+          # with its own code.
+          prepare ec0e79675df6f4073ed56b9dc97b54c8f0a3558e "$RUNNER_TEMP/bonumark-stream-ec0e796"
+          echo "BMS_GENERATED_TEXT_TEST_BASE=$RUNNER_TEMP/bonumark-stream-ec0e796" >> "$GITHUB_ENV"
+          # main at 0ea797c, before Work 59F, whose database is complete
+          # through 0036. The 0037 upgrade test upgrades a site that ec0e796
+          # saved to it, and then to this source.
+          prepare 0ea797cfa79fd6aed5cbedb63f83bbd83a053790 "$RUNNER_TEMP/bonumark-stream-0ea797c"
+          echo "BMS_TRASH_TEXT_TEST_BASE=$RUNNER_TEMP/bonumark-stream-0ea797c" >> "$GITHUB_ENV"
           # The builds whose editor Editor Recovery's PHP port follows:
           # v0.8.7 (2e25085), and v0.8.5 (52607fd), v0.5.42 (800ee4d) and
           # v0.5.0 (237c12a), which hold every editor script of v0.5.0 to
@@ -267,28 +253,18 @@ jobs:
           rm -rf "$builds_root"
           for build in v0.8.7:2e25085412ccd0e58c1f90eb0117fccd57a56cc9 v0.8.5:52607fd8d332af544250b936744bd09c4cd23f07 \
             v0.5.42:800ee4d99a7738d5db49c29f702378af8ff2613a v0.5.0:237c12a2073513b0d3dd3e4970c7ba38fdf9694a; do
-            version="${build%%:*}"
-            commit="${build#*:}"
-            mkdir -p "$builds_root/$version"
-            git fetch --no-tags --depth=1 origin "$commit"
-            git archive "$commit" | tar -xf - -C "$builds_root/$version"
+            prepare "${build#*:}" "$builds_root/${build%%:*}"
           done
           echo "BMS_EDITOR_RECOVERY_BUILDS=$builds_root" >> "$GITHUB_ENV"
 
       - name: Lint PHP
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           while IFS= read -r -d '' file; do
             php -l "$file" >/dev/null
           done < <(find . -type f -name '*.php' -print0)
 
       - name: Check JavaScript syntax and JSON
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           while IFS= read -r -d '' file; do
             node --check "$file" >/dev/null
           done < <(find . -type f -name '*.js' -print0)
@@ -321,422 +297,162 @@ jobs:
           php scripts/default-settings-test.php
           php scripts/release/release-tools-test.php
 
-      - name: Run development source-tree smoke test
+      - name: Run development smoke test
         if: ${{ env.BMS_STRICT != '1' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/smoke-test.php --source-tree
+        run: php scripts/smoke-test.php --source-tree
 
       - name: Run development smoke test in the repository checkout
         if: ${{ env.BMS_STRICT != '1' }}
-        shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
-          set -euo pipefail
           # The checkout has a .git folder, which --source-tree skips, and
-          # nothing untracked: the steps above write only under RUNNER_TEMP.
+          # nothing untracked: the steps above write only outside it.
           php scripts/smoke-test.php --source-tree
 
-      - name: Run strict release source-tree smoke test
+      - name: Run strict release smoke test
         if: ${{ env.BMS_STRICT == '1' }}
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
+          # With the release manifest check, which finds any packaged file
+          # the manifest does not list or lists with other bytes; then the
+          # manifest against the extracted package, as an owner has it.
           php scripts/smoke-test.php
+          php scripts/release/manifest.php --check "$BMS_PACKAGE_ROOT"
 
       - name: Run ActivityPub foundation test
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-foundation-test.php
+        run: php scripts/activitypub-foundation-test.php
 
       - name: Run ActivityPub read-only identity test
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-read-only-test.php
+        run: php scripts/activitypub-read-only-test.php
 
       - name: Run ActivityPub security test
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-security-test.php
+        run: php scripts/activitypub-security-test.php
 
       - name: Run ActivityPub Stage 5 interaction test
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-interactions-test.php
+        run: php scripts/activitypub-interactions-test.php
 
       - name: Run ActivityPub Stage 6 owner participation test
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-owner-test.php
+        run: php scripts/activitypub-owner-test.php
 
       - name: Run ActivityPub Stage 6.5 frontend federation test
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-following-test.php
+        run: php scripts/activitypub-following-test.php
 
       - name: Run ActivityPub cache cleanup regression and negative controls
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           php scripts/activitypub-cache-cleanup-test.php --negative-control
           php scripts/activitypub-cache-cleanup-test.php --retention-negative-control
           php scripts/activitypub-cache-cleanup-test.php
 
       - name: Run Admin comments helper test
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-comments-helpers-test.php
+        run: php scripts/admin-comments-helpers-test.php
 
       - name: Run security hardening HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/security-hardening-runtime-test.php
+        run: php scripts/security-hardening-runtime-test.php
 
       - name: Run accounts, sessions, and abuse limits HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/account-security-runtime-test.php
+        run: php scripts/account-security-runtime-test.php
 
       - name: Run account status and sessions HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/account-status-sessions-runtime-test.php
+        run: php scripts/account-status-sessions-runtime-test.php
 
       - name: Run remembered devices HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/remember-me-runtime-test.php
+        run: php scripts/remember-me-runtime-test.php
 
       - name: Run attempt pruning HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/attempt-pruning-runtime-test.php
+        run: php scripts/attempt-pruning-runtime-test.php
 
       - name: Run sign-in return HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/login-return-runtime-test.php
+        run: php scripts/login-return-runtime-test.php
 
       - name: Run trusted proxy client address regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/trusted-proxy-runtime-test.php
+        run: php scripts/trusted-proxy-runtime-test.php
 
       - name: Run forwarded HTTPS HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/forwarded-https-runtime-test.php
+        run: php scripts/forwarded-https-runtime-test.php
 
       - name: Run accounts migration upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/account-upgrade-test.php
+        run: php scripts/account-upgrade-test.php
 
       - name: Run upgrade finish HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/upgrade-finish-runtime-test.php
+        run: php scripts/upgrade-finish-runtime-test.php
 
       - name: Run upgrade backup retention regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/upgrade-backup-retention-test.php
+        run: php scripts/upgrade-backup-retention-test.php
 
       - name: Run after-upgrade HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           # Runs PHP's built-in server with the opcode cache.
           php scripts/after-upgrade-runtime-test.php
 
       - name: Run installer setup key HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/installer-setup-key-runtime-test.php
+        run: php scripts/installer-setup-key-runtime-test.php
 
       - name: Run installer existing tables HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/installer-existing-tables-runtime-test.php
+        run: php scripts/installer-existing-tables-runtime-test.php
 
       - name: Run ActivityPub inbox lookup limits test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-inbox-limits-test.php
+        run: php scripts/activitypub-inbox-limits-test.php
 
       - name: Run migration/schema smoke test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/database-smoke-test.php
+        run: php scripts/database-smoke-test.php
 
       - name: Run migration recovery smoke test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/migration-recovery-smoke-test.php
+        run: php scripts/migration-recovery-smoke-test.php
 
       - name: Run General Settings HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-settings-runtime-test.php
+        run: php scripts/admin-settings-runtime-test.php
 
       - name: Run Settings detail HTTP regression test
         if: always()
-        shell: bash
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-settings-detail-runtime-test.php
+        run: php scripts/admin-settings-detail-runtime-test.php
 
       - name: Run refused Admin actions HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-refused-actions-runtime-test.php
+        run: php scripts/admin-refused-actions-runtime-test.php
 
       - name: Run Admin times HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-site-times-runtime-test.php
+        run: php scripts/admin-site-times-runtime-test.php
 
       - name: Prepare Chrome acceptance
         # Runs after an earlier failure too, so each browser test that
         # follows still finds playwright-core and reports its own result.
         if: always()
-        shell: bash
         run: |
-          set -euo pipefail
           google-chrome --version
           npm install --prefix "$RUNNER_TEMP/bms-browser-tools" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          echo "NODE_PATH=$RUNNER_TEMP/bms-browser-tools/node_modules" >> "$GITHUB_ENV"
 
       - name: Run revocation confirmation browser regression
         if: always()
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_REVOCATION_BROWSER_REPORT: ${{ runner.temp }}/bms-revocation-browser
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/admin-revocation-browser-test.cjs
           php scripts/admin-revocation-runtime-test.php
 
@@ -751,19 +467,9 @@ jobs:
 
       - name: Run System interface HTTP regression test
         if: always()
-        shell: bash
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_SYSTEM_BROWSER_REPORT: ${{ matrix.php == '8.3' && matrix.database_image == 'mysql:8.4' && format('{0}/bms-system-browser', runner.temp) || '' }}
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-system-runtime-test.php
+        run: php scripts/admin-system-runtime-test.php
 
       - name: Retain synthetic System browser evidence
         if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
@@ -778,77 +484,29 @@ jobs:
 
       - name: Run Admin navigation HTTP and browser regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/admin-navigation-browser-test.cjs
           php scripts/admin-navigation-runtime-test.php
 
       - name: Run Content management HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-content-runtime-test.php
+        run: php scripts/admin-content-runtime-test.php
 
       - name: Run Pages management and editor HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-pages-runtime-test.php
+        run: php scripts/admin-pages-runtime-test.php
 
       - name: Run Page lifecycle HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           php scripts/page-lifecycle-runtime-test.php
           php scripts/page-restore-runtime-test.php
 
       - name: Run atomic Page creation runtime and browser regression
         if: always()
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_CREATION_BROWSER_REPORT: ${{ runner.temp }}/bms-creation-browser
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/page-creation-browser-test.cjs
           php scripts/page-creation-runtime-test.php
 
@@ -863,49 +521,19 @@ jobs:
 
       - name: Run Admin inline handler HTTP and browser regression
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/admin-inline-handlers-browser-test.cjs
           php scripts/admin-inline-handlers-runtime-test.php
 
       - name: Run script loading regression
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/script-loading-runtime-test.php
+        run: php scripts/script-loading-runtime-test.php
 
       - name: Run stepped export and import browser regression
         if: always()
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_STEPPED_OPERATIONS_EVIDENCE: ${{ runner.temp }}/bms-stepped-operations
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/stepped-operations-browser-test.cjs
           php scripts/stepped-operations-runtime-test.php
 
@@ -920,82 +548,33 @@ jobs:
 
       - name: Run editor round-trip browser regression
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/editor-roundtrip-browser-test.cjs
           php scripts/editor-roundtrip-runtime-test.php
 
       - name: Run editor Markdown corpus browser regression
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/editor-markdown-corpus-browser-test.cjs
           php scripts/editor-markdown-corpus-runtime-test.php
 
       - name: Run editor browser copies regression
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/editor-autosave-copies-browser-test.cjs
           php scripts/editor-autosave-copies-runtime-test.php
 
       - name: Run editor server autosave browser regression
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/editor-server-autosave-browser-test.cjs
           php scripts/editor-server-autosave-runtime-test.php
 
       - name: Run palette consistency browser regression
         if: always()
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_PALETTE_REPORT: ${{ runner.temp }}/bms-palette-browser
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/palette-browser-test.cjs
           php scripts/palette-runtime-test.php
 
@@ -1011,17 +590,8 @@ jobs:
       - name: Run dead Admin CSS browser regression
         if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_ADMIN_CSS_REPORT: ${{ runner.temp }}/bms-admin-css
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/admin-tour-browser.cjs
           php scripts/admin-css-runtime-test.php
 
@@ -1040,17 +610,8 @@ jobs:
       - name: Run dead theme CSS browser regression
         if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_THEME_CSS_REPORT: ${{ runner.temp }}/bms-theme-css
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/public-tour-browser.cjs
           php scripts/theme-css-runtime-test.php
 
@@ -1069,17 +630,8 @@ jobs:
       - name: Run service worker browser regression
         if: always()
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
           BMS_SERVICE_WORKER_REPORT: ${{ runner.temp }}/bms-service-worker
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/service-worker-browser.cjs
           php scripts/service-worker-runtime-test.php
 
@@ -1094,502 +646,159 @@ jobs:
 
       - name: Run Media library HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-media-runtime-test.php
+        run: php scripts/admin-media-runtime-test.php
 
       - name: Run Comments and accounts HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-comments-management-runtime-test.php
+        run: php scripts/admin-comments-management-runtime-test.php
 
       - name: Run Dashboard HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/admin-dashboard-runtime-test.php
+        run: php scripts/admin-dashboard-runtime-test.php
 
       - name: Run export archive HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/export-archive-runtime-test.php
+        run: php scripts/export-archive-runtime-test.php
 
       - name: Run export and import round trip HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/export-import-roundtrip-runtime-test.php
+        run: php scripts/export-import-roundtrip-runtime-test.php
 
       - name: Run web server URL and routing HTTP regression test
         if: always()
         env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
           # GitHub's Ubuntu runners have Apache, Nginx and PHP-FPM: a server
           # that is missing fails the test instead of being skipped.
           BMS_WEB_SERVER_TEST_REQUIRE: builtin,apache,nginx
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/web-server-runtime-test.php
+        run: php scripts/web-server-runtime-test.php
 
       - name: Run import federation safety HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/import-federation-runtime-test.php
+        run: php scripts/import-federation-runtime-test.php
 
       - name: Run scheduled-post federation HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/scheduled-federation-runtime-test.php
+        run: php scripts/scheduled-federation-runtime-test.php
 
       - name: Run migration 0030 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/federation-withheld-upgrade-test.php
+        run: php scripts/federation-withheld-upgrade-test.php
 
       - name: Run pre-ActivityPub post federation HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/preap-federation-runtime-test.php
+        run: php scripts/preap-federation-runtime-test.php
 
       - name: Run migration 0031 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/federation-history-upgrade-test.php
+        run: php scripts/federation-history-upgrade-test.php
 
       - name: Run large export and import HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           df -h "${TMPDIR:-/tmp}"
           php scripts/large-import-runtime-test.php
 
       - name: Run importer HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/importers-runtime-test.php
+        run: php scripts/importers-runtime-test.php
 
       - name: Run plain text from HTML regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/plain-text-blocks-runtime-test.php
+        run: php scripts/plain-text-blocks-runtime-test.php
 
       - name: Run link recovery HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/link-recovery-runtime-test.php
+        run: php scripts/link-recovery-runtime-test.php
 
       - name: Run editor recovery HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/editor-recovery-runtime-test.php
+        run: php scripts/editor-recovery-runtime-test.php
 
       - name: Run editor recovery differential browser test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           node --check scripts/editor-recovery-differential-browser-test.cjs
           php scripts/editor-recovery-differential-test.php
 
       - name: Run editor fidelity browser regression
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          NODE_PATH: ${{ runner.temp }}/bms-browser-tools/node_modules
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/editor-fidelity-runtime-test.php
+        run: php scripts/editor-fidelity-runtime-test.php
 
       - name: Run text for titles, descriptions, and feeds HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/seo-text-runtime-test.php
+        run: php scripts/seo-text-runtime-test.php
 
       - name: Run remote reply text HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/activitypub-reply-lines-runtime-test.php
+        run: php scripts/activitypub-reply-lines-runtime-test.php
 
       - name: Run abandoned temporary files HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/temporary-files-runtime-test.php
+        run: php scripts/temporary-files-runtime-test.php
 
       - name: Run public header post count HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/public-header-count-runtime-test.php
+        run: php scripts/public-header-count-runtime-test.php
 
       - name: Run page dependencies HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/page-dependencies-runtime-test.php
+        run: php scripts/page-dependencies-runtime-test.php
 
       - name: Run feed, sitemap, and robots.txt HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/protocol-responses-runtime-test.php
+        run: php scripts/protocol-responses-runtime-test.php
 
       - name: Run Stream order equivalence HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/stream-order-equivalence-runtime-test.php
+        run: php scripts/stream-order-equivalence-runtime-test.php
 
       - name: Run large archive HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/large-archive-runtime-test.php
+        run: php scripts/large-archive-runtime-test.php
 
       - name: Run migration 0032 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/markdown-path-index-upgrade-test.php
+        run: php scripts/markdown-path-index-upgrade-test.php
 
       - name: Run migration 0033 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/stream-order-upgrade-test.php
+        run: php scripts/stream-order-upgrade-test.php
 
       - name: Run Stream order keys HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/stream-sort-key-runtime-test.php
+        run: php scripts/stream-sort-key-runtime-test.php
 
       - name: Run migration 0034 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/import-previews-upgrade-test.php
+        run: php scripts/import-previews-upgrade-test.php
 
       - name: Run migration 0035 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/pwa-colors-upgrade-test.php
+        run: php scripts/pwa-colors-upgrade-test.php
 
       - name: Run migration 0036 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/generated-text-upgrade-test.php
+        run: php scripts/generated-text-upgrade-test.php
 
       - name: Run migration 0037 upgrade test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/trash-generated-text-upgrade-test.php
+        run: php scripts/trash-generated-text-upgrade-test.php
 
       - name: Run entry points test on a fresh and an upgraded site
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           # v0.8.7 (2e25085), fetched above for the Editor Recovery
-          # differential test, installs the site that is then upgraded.
+          # differential test, installs the site that is then upgraded. The
+          # source checked is the extracted package, as an owner unpacks it:
+          # a packaged file that needs a repository-only one fails here.
           export BMS_ENTRY_POINTS_V087="$BMS_EDITOR_RECOVERY_BUILDS/v0.8.7"
+          export BMS_ENTRY_POINTS_SOURCE="$BMS_PACKAGE_ROOT"
           php scripts/entry-points-runtime-test.php
 
       - name: Run upgrades from v0.8.3 and v0.8.7
         if: ${{ always() && env.BMS_STRICT != '1' }}
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
-          set -euo pipefail
           # In the repository checkout, which upgrade-from.php needs. v0.8.3,
           # the latest public release, and v0.8.7, the last delivered build,
           # each rebuilt from its build commit and checked against BUILDS.json,
@@ -1601,373 +810,80 @@ jobs:
 
       - name: Run default settings test on a fresh install
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/default-settings-runtime-test.php
+        run: php scripts/default-settings-runtime-test.php
 
       - name: Run content folders test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/content-folders-runtime-test.php
+        run: php scripts/content-folders-runtime-test.php
 
       - name: Run imports in steps HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/import-steps-runtime-test.php
+        run: php scripts/import-steps-runtime-test.php
 
       - name: Run exports in steps HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/export-steps-runtime-test.php
+        run: php scripts/export-steps-runtime-test.php
 
       - name: Run export and import between sites HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/export-import-sites-runtime-test.php
+        run: php scripts/export-import-sites-runtime-test.php
 
       - name: Run deterministic Remote API server startup regression
         if: always()
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           php scripts/api-test-server-test.php
           php scripts/api-test-server-negative-test.php
 
       - name: Run Remote API database smoke test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
         run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
           php scripts/api-database-smoke-test.php
           php scripts/api-test-server-integration-test.php
 
       - name: Run Remote API error messages HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/api-error-messages-runtime-test.php
+        run: php scripts/api-error-messages-runtime-test.php
 
       - name: Run API Allow header HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/api-allow-header-runtime-test.php
+        run: php scripts/api-allow-header-runtime-test.php
 
       - name: Run public notices HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/public-notices-runtime-test.php
+        run: php scripts/public-notices-runtime-test.php
 
       - name: Run public action notices HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/public-action-notices-runtime-test.php
+        run: php scripts/public-action-notices-runtime-test.php
 
       - name: Run like cookie HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/like-cookie-runtime-test.php
+        run: php scripts/like-cookie-runtime-test.php
 
       - name: Run public sessions HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/public-sessions-runtime-test.php
+        run: php scripts/public-sessions-runtime-test.php
 
       - name: Run Markdown import HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/markdown-folders-runtime-test.php
+        run: php scripts/markdown-folders-runtime-test.php
 
       - name: Run import memory HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/import-memory-runtime-test.php
+        run: php scripts/import-memory-runtime-test.php
 
       - name: Run imported media hold HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/import-media-hold-runtime-test.php
+        run: php scripts/import-media-hold-runtime-test.php
 
       - name: Run Profile export HTTP regression test
         if: always()
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_CLEAN_ROOT"
-          php scripts/profile-export-runtime-test.php
-
-      - name: Build and extract canonical release package
-        if: ${{ env.BMS_STRICT == '1' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          release_version="$(tr -d '\r\n' < VERSION)"
-          package_name="bonumark-stream-v${release_version}"
-          package_zip="$RUNNER_TEMP/${package_name}.zip"
-          package_extract="$RUNNER_TEMP/${package_name}-extracted"
-          mkdir -p "$package_extract"
-          git archive --format=zip --prefix="${package_name}/" HEAD -o "$package_zip"
-          unzip -q "$package_zip" -d "$package_extract"
-          test -d "$package_extract/$package_name"
-          test "$(find "$package_extract" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1
-          echo "BMS_PACKAGE_NAME=$package_name" >> "$GITHUB_ENV"
-          echo "BMS_PACKAGE_ZIP=$package_zip" >> "$GITHUB_ENV"
-          echo "BMS_PACKAGE_ROOT=$package_extract/$package_name" >> "$GITHUB_ENV"
-
-      - name: Validate extracted release package
-        if: ${{ env.BMS_STRICT == '1' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_PACKAGE_ROOT"
-          while IFS= read -r -d '' file; do
-            php -l "$file" >/dev/null
-          done < <(find . -type f -name '*.php' -print0)
-          while IFS= read -r -d '' file; do
-            node --check "$file" >/dev/null
-          done < <(find . -type f -name '*.js' -print0)
-          while IFS= read -r -d '' file; do
-            jq empty "$file"
-          done < <(find . -type f -name '*.json' -print0)
-          node scripts/markdown-link-test.js
-          node scripts/public-interactions-test.js
-          node scripts/composer-mount-test.js
-          node scripts/stream-endpoint-test.js
-          php scripts/activitypub-admin-ui-test.php
-          php scripts/public-semantics-test.php
-          php scripts/timestamp-regression-test.php
-          php scripts/unicode-metadata-test.php
-          php -n scripts/unicode-metadata-test.php
-          php scripts/security-hardening-test.php
-          php scripts/markdown-renderer-corpus-test.php
-          php scripts/account-security-test.php
-          php scripts/content-portability-test.php
-          php scripts/admin-flash-exception-test.php
-          php scripts/admin-error-messages-test.php
-          php scripts/smoke-test.php
-          php scripts/activitypub-foundation-test.php
-          php scripts/activitypub-read-only-test.php
-          php scripts/activitypub-security-test.php
-          php scripts/activitypub-interactions-test.php
-          php scripts/activitypub-owner-test.php
-          php scripts/activitypub-following-test.php
-          php scripts/admin-comments-helpers-test.php
-          php scripts/stream-order-test.php
-          php scripts/palette-consistency-test.php
-
-      - name: Run extracted release database and migration tests
-        if: ${{ env.BMS_STRICT == '1' }}
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-          BMS_WEB_SERVER_TEST_REQUIRE: builtin,apache,nginx
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$BMS_PACKAGE_ROOT"
-          php scripts/database-smoke-test.php
-          php scripts/migration-recovery-smoke-test.php
-          php scripts/api-database-smoke-test.php
-          php scripts/security-hardening-runtime-test.php
-          php scripts/account-security-runtime-test.php
-          php scripts/account-status-sessions-runtime-test.php
-          php scripts/remember-me-runtime-test.php
-          php scripts/attempt-pruning-runtime-test.php
-          php scripts/login-return-runtime-test.php
-          php scripts/trusted-proxy-runtime-test.php
-          php scripts/forwarded-https-runtime-test.php
-          php scripts/account-upgrade-test.php
-          php scripts/upgrade-finish-runtime-test.php
-          php scripts/upgrade-backup-retention-test.php
-          php scripts/after-upgrade-runtime-test.php
-          php scripts/installer-setup-key-runtime-test.php
-          php scripts/installer-existing-tables-runtime-test.php
-          php scripts/activitypub-inbox-limits-test.php
-          php scripts/export-import-roundtrip-runtime-test.php
-          php scripts/web-server-runtime-test.php
-          php scripts/import-federation-runtime-test.php
-          php scripts/scheduled-federation-runtime-test.php
-          php scripts/federation-withheld-upgrade-test.php
-          php scripts/preap-federation-runtime-test.php
-          php scripts/federation-history-upgrade-test.php
-          php scripts/large-import-runtime-test.php
-          php scripts/importers-runtime-test.php
-          php scripts/temporary-files-runtime-test.php
-          php scripts/public-header-count-runtime-test.php
-          php scripts/page-dependencies-runtime-test.php
-          php scripts/protocol-responses-runtime-test.php
-          php scripts/stream-order-equivalence-runtime-test.php
-          php scripts/large-archive-runtime-test.php
-          php scripts/markdown-path-index-upgrade-test.php
-          php scripts/stream-order-upgrade-test.php
-          php scripts/stream-sort-key-runtime-test.php
-          php scripts/import-previews-upgrade-test.php
-          php scripts/pwa-colors-upgrade-test.php
-          php scripts/generated-text-upgrade-test.php
-          php scripts/trash-generated-text-upgrade-test.php
-          php scripts/import-steps-runtime-test.php
-          php scripts/export-steps-runtime-test.php
-          php scripts/export-import-sites-runtime-test.php
-          php scripts/admin-refused-actions-runtime-test.php
-          php scripts/admin-site-times-runtime-test.php
-          php scripts/api-error-messages-runtime-test.php
-          php scripts/api-allow-header-runtime-test.php
-          php scripts/public-notices-runtime-test.php
-          php scripts/public-action-notices-runtime-test.php
-          php scripts/like-cookie-runtime-test.php
-          php scripts/public-sessions-runtime-test.php
+        run: php scripts/profile-export-runtime-test.php
 
       - name: Run upgrades from every public release to the release package
         if: ${{ always() && env.BMS_STRICT == '1' }}
-        env:
-          BMS_DB_HOST: 127.0.0.1
-          BMS_DB_NAME: bonumark_ci
-          BMS_DB_USER: bonumark
-          BMS_DB_PASS: bonumark_ci_password
-          BMS_DB_DANGER_RESET: '1'
-        shell: bash
+        working-directory: ${{ github.workspace }}
         run: |
-          set -euo pipefail
           # In the repository checkout, which upgrade-from.php needs. Every
           # public release in the supported upgrade range, and the newest
           # build in BUILDS.json older than the package, each with the bytes
@@ -1980,7 +896,6 @@ jobs:
 
       - name: Record release package checksum
         if: ${{ env.BMS_STRICT == '1' }}
-        shell: bash
         run: sha256sum "$BMS_PACKAGE_ZIP"
 
       - name: Upload release-candidate package

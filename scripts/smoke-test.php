@@ -333,8 +333,8 @@ if ($isRepositoryTree) {
         || !str_contains($compatibilityWorkflow, 'php scripts/api-database-smoke-test.php')
         || !str_contains($compatibilityWorkflow, 'php scripts/security-hardening-test.php')
         || !str_contains($compatibilityWorkflow, 'php scripts/security-hardening-runtime-test.php')
-        || !str_contains($compatibilityWorkflow, 'git archive --format=zip')) {
-        bm_smoke_fail($failures, 'Compatibility CI matrix is missing the documented floor targets, database smoke, recovery, or security regression tests, or the git archive release build.');
+        || !str_contains($compatibilityWorkflow, 'php scripts/release/test-tree.php')) {
+        bm_smoke_fail($failures, 'Compatibility CI matrix is missing the documented floor targets, database smoke, recovery, or security regression tests, or the release package build its tests run in.');
     }
     // Every browser test needs the playwright-core this step installs, and
     // runs after an earlier failure; so must this step.
