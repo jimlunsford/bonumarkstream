@@ -23,7 +23,7 @@
 
 ## 0.8.5 - Admin Black-and-White Palette Development Build
 
-**Unreleased development build. Installed only on the owner's development install; never publicly released.** Public v0.8.3 remains unchanged. Supersedes the unaccepted v0.8.4 development build.
+**Unreleased development build; never publicly released.** Public v0.8.3 remains unchanged. Supersedes the unaccepted v0.8.4 development build.
 
 - Replaces the dark Admin palette tokens with a pure black background, white text, neutral gray surfaces and borders, and white primary buttons with black text. Success, danger, and warning are the only hues.
 - Routes every hardcoded color observed rendering on an Admin screen (including hover, focus, empty, warning, error, and destructive states) through the `--admin-*` tokens, removing green, teal, blue-gray, cream, and amber tints. Adds neutral `--admin-overlay` and `--admin-shadow-color` tokens.
@@ -33,7 +33,7 @@
 
 ## 0.8.4 - Admin Redesign Development Staging Pass
 
-**Development build only. Installed only on the development install, on November 25, 2026. Never publicly released.** Public v0.8.3 remains unchanged.
+**Development build only. Never publicly released.** Public v0.8.3 remains unchanged.
 
 - Packages the accepted dark-first Admin foundation and Dashboard, Content, Media, Comments, Settings, Pages, and System interfaces from Works 26 through 34.
 - Includes the accepted timestamp and export corrections, blocked-actor cache protection (Work 35), revocation confirmation safety (Work 36), Page restoration and creation safety (Works 37 and 38), and collision-safe Remote API test startup with negative controls (Work 39).
@@ -68,7 +68,7 @@ Adds no database migration. A healthy v0.8.2 installation through migration 0028
 - Adds stable polite comment status, busy/error semantics, conditional focus restoration, draft-preserving updates, and visible Like/Liked action wording. Actual screen-reader listening remains unverified.
 - Fingerprints core CSS/JavaScript and service-worker identity to prevent stale assets during same-version development.
 - Retains development acceptance at 390 x 844 and 360 x 800 plus genuine phone/touch selection, confirmed by Jim. Final v0.8.2 acceptance subsequently passed at both viewport sizes, as recorded in the public release.
-- Retains real dev federation evidence: owner reply delivered and absent from the main Stream; remote Like Undo/restoration changed the public total correctly with the fixture restored. Final candidate application and federation acceptance was subsequently recorded in the public release.
+- Final candidate application and federation acceptance was subsequently recorded in the public release.
 - Adds no database migration. Migration files remain unchanged through 0028. Upgrades from public v0.8.1 preserve owner data, configuration, lock, custom themes, signing identity, relationships, and the healthy migration ledger.
 - Aligns release identity, current-version documentation, changelogs, and package metadata while correcting the stale v0.8.1 public-release wording.
 

@@ -26,7 +26,7 @@ This file lists the public releases from v0.5.77 on and the development builds f
 
 ## 0.8.5 - Admin Black-and-White Palette Development Build
 
-**Unreleased development build. Installed only on the owner's development install; never publicly released.** Public v0.8.3 remains unchanged. Supersedes the unaccepted v0.8.4 development build.
+**Unreleased development build; never publicly released.** Public v0.8.3 remains unchanged. Supersedes the unaccepted v0.8.4 development build.
 
 - Replaces the dark Admin palette tokens with a pure black background, white text, neutral gray surfaces and borders, and white primary buttons with black text. Success, danger, and warning are the only hues.
 - Routes every hardcoded color observed rendering on an Admin screen (including hover, focus, empty, warning, error, and destructive states) through the `--admin-*` tokens, removing green, teal, blue-gray, cream, and amber tints. Adds neutral `--admin-overlay` and `--admin-shadow-color` tokens.
@@ -36,7 +36,7 @@ This file lists the public releases from v0.5.77 on and the development builds f
 
 ## 0.8.4 - Admin Redesign Development Staging Pass
 
-**Development build only. Installed only on the development install, on November 25, 2026. Never publicly released.** Public v0.8.3 remains unchanged.
+**Development build only. Never publicly released.** Public v0.8.3 remains unchanged.
 
 - Packages the accepted dark-first Admin foundation and Dashboard, Content, Media, Comments, Settings, Pages, and System interfaces from Works 26 through 34.
 - Includes the accepted timestamp and export corrections, blocked-actor cache protection (Work 35), revocation confirmation safety (Work 36), Page restoration and creation safety (Works 37 and 38), and collision-safe Remote API test startup with negative controls (Work 39).

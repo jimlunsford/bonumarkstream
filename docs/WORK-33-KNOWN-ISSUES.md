@@ -22,9 +22,9 @@ The existing Remote Posting form has `data-confirm="Revoke this API token? Conne
 
 Work 33 retains the exact confirmation attribute and consequence text, token hashing, action and permissions. It does not add a new global confirmation subsystem or silently repair this pre-existing functional defect. A separate correction should restore the intended handler, test cancellation and acceptance, and review other `data-confirm` forms. Registration has a separate inline `onsubmit` confirmation, but the existing `script-src 'self'` Content Security Policy in `_bonumark_stream/app/functions.php` blocks inline event handlers. Its invite revoke also submits without a prompt on the untouched base. Preserve the restrictive CSP; a separate correction should use an allowed external handler. The Work 33 browser report does not claim that either confirmation works.
 
-## Apollo PHP 8.5 source-smoke limitation
+## PHP 8.5 source-smoke limitation
 
-On both untouched base and candidate clean source trees, the source smoke check's `php -n` multibyte fallback probe receives a PHP 8.5 deprecation message for `$http_response_header` before the expected `mb-off|3|abc` output. This causes that assertion to fail under Apollo's PHP 8.5.4. Work 33 does not change the core function or suppress the warning. Supported PHP 8.1 and 8.3 results are reported separately in the GitHub compatibility evidence.
+On both untouched base and candidate clean source trees, the source smoke check's `php -n` multibyte fallback probe receives a PHP 8.5 deprecation message for `$http_response_header` before the expected `mb-off|3|abc` output. This causes that assertion to fail under PHP 8.5.4. Work 33 does not change the core function or suppress the warning. Supported PHP 8.1 and 8.3 results are reported separately in the GitHub compatibility evidence.
 
 ## Other retained findings
 
