@@ -1,12 +1,12 @@
 # Bonumark Stream Changelog
 
-This file tracks public GitHub release milestones. Detailed package-by-package development history is retained in [`_bonumark_stream/CHANGELOG.md`](_bonumark_stream/CHANGELOG.md).
+This file lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Detailed package-by-package development history is retained in [`_bonumark_stream/CHANGELOG.md`](_bonumark_stream/CHANGELOG.md).
 
 ## 0.8.7 - Security Hardening and Content Portability Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes everything in the unreleased v0.8.4, v0.8.5, and v0.8.6 builds.
 
-- Sign-in: failed sign-ins are throttled per username and network, and public sign-in shows one message for every failure. Resetting your own password in Admin → Accounts needs your current password.
+- Sign-in: failed sign-ins are throttled per username and network, and public sign-in shows one message for every failure. Resetting your own password in Admin → Comments → Commenter accounts needs your current password.
 - Sessions: changing or resetting a password signs out the account's other sessions. Account and Admin → Account add **Sign out all other devices**.
 - Email addresses: each address belongs to one account. Changing your own address needs your current password and takes effect after the new address is confirmed. Verification links work only for accounts still waiting for verification.
 - Comments: per-commenter and per-network comment limits, and an optional hold for a new commenter's first comment, off by default.

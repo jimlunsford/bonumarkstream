@@ -24,7 +24,7 @@ The first federated publication of a Stream Post sends `Create`. A material edit
 
 Published image posts include ActivityStreams image attachments. Bonumark preserves the image order and sends the stored media alt text as the attachment name when alt text is available. Remote delivery does not expose private media or turn remote media into local Media Library records.
 
-v0.8.3 does not implement followers-only or private federation, direct messages, or another private-post visibility model. Federated Bonumark Stream Posts are public posts.
+Bonumark Stream does not implement followers-only or private federation, direct messages, or another private-post visibility model. Federated Bonumark Stream Posts are public posts.
 
 ### Posts followers never received
 
@@ -154,17 +154,17 @@ Do not give the web process ownership of package-managed application code. Only 
 
 Before enabling ActivityPub:
 
-1. Open **Admin > System Check** and resolve every ActivityPub requirement failure.
+1. Open **Admin → System Check** and resolve every ActivityPub requirement failure.
 2. Confirm the canonical site URL is the permanent root-level HTTPS identity you intend to federate.
 3. Confirm domain-root WebFinger reaches this Bonumark installation.
 4. Configure dependable server cron or protected web cron.
-5. Open **Admin > ActivityPub**, provision the signing key, review the key health result, and then enable ActivityPub.
+5. Open **Admin → Settings → ActivityPub**, provision the signing key, review the key health result, and then enable ActivityPub.
 
 Changing the canonical domain after federation begins is not an automatic migration. Do not move or retire the actor identity without a separate migration plan.
 
 ## Troubleshooting
 
-Start with **Admin > System Check** and **Admin > ActivityPub**.
+Start with **Admin → System Check** and **Admin → Settings → ActivityPub**.
 
 1. Confirm the canonical URL is HTTPS and has no path, query, fragment, or credentials.
 2. Confirm domain-root WebFinger reaches Bonumark.
@@ -185,7 +185,7 @@ Misskey.io accepted a correctly formed Update delivery during acceptance testing
 
 NodeInfo is intentionally not implemented. Its common usage and user-count fields are designed around social-server deployments and could misrepresent Bonumark's single-owner publishing model or leak private participation data. WebFinger and ActivityPub actor discovery provide the interoperability Bonumark currently needs. A future NodeInfo implementation requires a concrete consumer need and a privacy-safe single-owner reporting contract.
 
-## Deliberately unsupported in v0.8.3
+## Deliberately unsupported
 
 - NodeInfo;
 - automatic domain migration;

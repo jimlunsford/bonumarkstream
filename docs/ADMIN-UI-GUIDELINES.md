@@ -53,7 +53,7 @@ Authenticated Admin pages must use the shared layout helpers and shell.
 - Use `bms_admin_header()` and `bms_admin_footer()`.
 - Let `admin/_layout.php` provide navigation, account controls, mobile drawer behavior, security headers, shared styles, and the `body.bonumark-admin` scope.
 - Use the page title and action arguments instead of recreating a second page header.
-- Keep navigation grouped by the actual job: Publish, Manage, Design, Settings, or System.
+- Keep navigation grouped by the actual job: Dashboard, Content, Media, Comments, Settings, or System.
 - Add a navigation item only when the feature needs a durable destination. Do not add navigation for a temporary action or secondary state.
 - Preserve active-route behavior and capability checks.
 

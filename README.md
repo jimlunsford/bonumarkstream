@@ -96,7 +96,7 @@ ActivityPub requires a root-level HTTPS site, domain-root WebFinger routing, Ope
 - RSS/feed support
 - Sitemap and robots.txt handling
 - Site Identity and navigation controls
-- Optional Privacy-First Analytics, which sets no cookie of its own; see [Cookies](#cookies)
+- Optional Privacy-First Analytics, which counts page views without cookies or browser storage: a visitor who is not signed in gets no cookie from viewing pages, with analytics on or off. See [Cookies](#cookies)
 - Basic installable PWA metadata and conservative service worker
 - Mobile Web Share Target for text and URLs
 
@@ -138,7 +138,7 @@ ActivityPub requires a root-level HTTPS site, domain-root WebFinger routing, Ope
 
 ## Pinned posts
 
-Published Stream Posts can be pinned from the front-end Post options menu, the full editor, or Admin > Stream Posts. Multiple pinned posts are ordered by their most recent pin time and appear above the normal homepage timeline without being duplicated in the page-one feed.
+Published Stream Posts can be pinned from the front-end Post options menu, the full editor, or Admin → Content → Stream posts. Multiple pinned posts are ordered by their most recent pin time and appear above the normal homepage timeline without being duplicated in the page-one feed.
 
 Pinning does not change the post URL, original publish date, RSS/feed order, sitemap behavior, search results, archive ordering, static export output, or Remote Posting API behavior. Moving a pinned post out of published status clears its pin state.
 
@@ -292,7 +292,7 @@ Project documentation is included under `docs/`:
 - [Privacy-First Analytics](docs/ANALYTICS.md)
 - [Media Privacy](docs/MEDIA-PRIVACY.md)
 
-Detailed package-by-package development history is kept in `_bonumark_stream/CHANGELOG.md`. The root [CHANGELOG.md](CHANGELOG.md) tracks public GitHub releases and explicitly marked release candidates.
+Detailed package-by-package development history is kept in `_bonumark_stream/CHANGELOG.md`. The root [CHANGELOG.md](CHANGELOG.md) lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased.
 
 ## Development and verification
 
