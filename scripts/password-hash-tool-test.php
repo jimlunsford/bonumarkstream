@@ -22,6 +22,7 @@ if (PHP_SAPI !== 'cli') {
     exit('CLI only.');
 }
 
+require __DIR__ . '/fixtures/disposable-site.php';
 $source = (string)getenv('BMS_HASH_TOOL_TEST_SOURCE') ?: dirname(__DIR__);
 $tool = $source . '/_bonumark_stream/tools/make-password-hash.php';
 $checks = 0;
@@ -42,17 +43,8 @@ function ht_check(bool $condition, string $label): bool
 function ht_run(array $arguments, string $input): array
 {
     global $tool;
-    $process = proc_open(array_merge([PHP_BINARY, $tool], $arguments), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start the tool.');
-    }
-    fwrite($pipes[0], $input);
-    fclose($pipes[0]);
-    $stdout = (string)stream_get_contents($pipes[1]);
-    $stderr = (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    return [proc_close($process), $stdout, $stderr];
+    $run = bts_capture(array_merge([PHP_BINARY, $tool], $arguments), $input, 60);
+    return [$run['status'], $run['stdout'], $run['stderr']];
 }
 
 /** The single hash line on $stdout, or '' when there is not exactly one. */
@@ -93,10 +85,15 @@ if ($script === '') {
     /** Type lines into the tool on a pseudo-terminal, each after its prompt; returns [exit code, everything shown]. */
     $onTerminal = static function (array $answers) use ($script, $tool): array {
         $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tool);
+        // The tool is answered prompt by prompt, which a command run to its
+        // end cannot do, so this keeps its own pipes; the harness tracks the
+        // process, so a test that is stopped stops it too.
         $process = proc_open([$script, '-qfec', $command, '/dev/null'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         if (!is_resource($process)) {
             throw new RuntimeException('Could not start script.');
         }
+        $pid = (string)proc_get_status($process)['pid'];
+        bts_track('process', $pid, '-qfec');
         stream_set_blocking($pipes[1], false);
         $shown = '';
         $deadline = microtime(true) + 20;
@@ -139,7 +136,9 @@ if ($script === '') {
         }
         fclose($pipes[1]);
         fclose($pipes[2]);
-        return [proc_close($process), $shown, $prompted];
+        $code = proc_close($process);
+        bts_untrack('process', $pid);
+        return [$code, $shown, $prompted];
     };
 
     [$code, $shown, $prompted] = $onTerminal([['Password:', $password], ['Repeat the password:', $password]]);

@@ -35,6 +35,18 @@
  * with a form's signed token works, and X-Forwarded-Proto: https makes the
  * session cookie Secure only on the folder install, which lists the loopback
  * address in trusted_proxies.
+ * System Check names the web server and what Bonumark ships for it. Apache
+ * and Nginx refuse files in _bonumark_stream/ and scripts/ with 403 by the
+ * shipped rules; for the root install a second Apache without
+ * mod_authz_core serves the same files, so the rules' Deny from all branch
+ * is the one that refuses them, and the Admin partials. On Nginx, an Import upload of 1.5 MB, over
+ * Nginx's own default limit, reaches Bonumark. Profile and Stream names with
+ * dots, underscores and capitals, and search/, open their pages. Last, with
+ * ActivityPub on, Following and its conversation stay private, and WebFinger
+ * and each ActivityPub route answer with their own ids; in the /blog folder
+ * Bonumark answers each that the identity is not ready. After the servers,
+ * every PHP tool in scripts/ answers a web request with 403 and "CLI only."
+ * where no server rule stops the request first.
  *
  * BMS_WEB_SERVER_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit; never an installed site.
@@ -299,23 +311,27 @@ function ws_start_fpm(string $binary): string
     return $socket;
 }
 
-function ws_apache_config(string $binary, array $site, string $socket): string
+/** The folder of Apache's shared modules, or ''. */
+function ws_apache_module_dir(): string
 {
-    global $isRoot;
-    $compiled = (string)shell_exec(escapeshellarg($binary) . ' -l 2>/dev/null');
-    $moduleDirs = ['/usr/lib/apache2/modules', '/usr/lib64/httpd/modules', '/usr/lib/httpd/modules', '/usr/local/apache2/modules'];
-    $moduleDir = '';
-    foreach ($moduleDirs as $candidate) {
+    foreach (['/usr/lib/apache2/modules', '/usr/lib64/httpd/modules', '/usr/lib/httpd/modules', '/usr/local/apache2/modules'] as $candidate) {
         if (is_file($candidate . '/mod_rewrite.so')) {
-            $moduleDir = $candidate;
-            break;
+            return $candidate;
         }
     }
+    return '';
+}
+
+/** LoadModule lines for each of $modules that Apache does not have built in. */
+function ws_apache_load(string $binary, array $modules): string
+{
+    $compiled = (string)shell_exec(escapeshellarg($binary) . ' -l 2>/dev/null');
+    $moduleDir = ws_apache_module_dir();
     if ($moduleDir === '') {
         throw new RuntimeException('Apache modules were not found.');
     }
     $load = '';
-    foreach (['mpm_event', 'unixd', 'log_config', 'authz_core', 'authz_host', 'dir', 'mime', 'rewrite', 'setenvif', 'headers', 'expires', 'proxy', 'proxy_fcgi', 'alias'] as $module) {
+    foreach ($modules as $module) {
         if (str_contains($compiled, 'mod_' . $module . '.c')) {
             continue;
         }
@@ -324,11 +340,23 @@ function ws_apache_config(string $binary, array $site, string $socket): string
         }
         $load .= 'LoadModule ' . $module . '_module ' . $moduleDir . '/mod_' . $module . ".so\n";
     }
-    $directory = $site['directory'];
+    return $load;
+}
+
+/** The account Apache serves as when started by root, and the MIME types it knows. */
+function ws_apache_user_and_types(): string
+{
+    global $isRoot;
     $user = $isRoot ? (function_exists('posix_getpwnam') && posix_getpwnam('www-data') ? "User www-data\nGroup www-data\n" : "User nobody\nGroup nogroup\n") : '';
-    $types = is_file('/etc/mime.types') ? "TypesConfig /etc/mime.types\n" : "AddType text/css .css\nAddType text/javascript .js\nAddType image/png .png\n";
+    return $user . (is_file('/etc/mime.types') ? "TypesConfig /etc/mime.types\n" : "AddType text/css .css\nAddType text/javascript .js\nAddType image/png .png\n");
+}
+
+function ws_apache_config(string $binary, array $site, string $socket): string
+{
+    $load = ws_apache_load($binary, ['mpm_event', 'unixd', 'log_config', 'authz_core', 'authz_host', 'dir', 'mime', 'rewrite', 'setenvif', 'headers', 'expires', 'proxy', 'proxy_fcgi', 'alias']);
+    $directory = $site['directory'];
     return "ServerRoot \"{$directory}\"\nServerName 127.0.0.1\nListen 127.0.0.1:{$site['port']}\nPidFile {$directory}/apache.pid\nDefaultRuntimeDir {$directory}\nMutex file:{$directory} default\n"
-        . "ErrorLog {$directory}/apache-error.log\nLogLevel warn\n{$user}{$load}{$types}"
+        . "ErrorLog {$directory}/apache-error.log\nLogLevel warn\n{$load}" . ws_apache_user_and_types()
         . "LogFormat \"%h \\\"%r\\\" %>s %b\" common\nCustomLog {$directory}/apache-access.log common\nDirectoryIndex index.html\n"
         . "<Directory />\n  Options FollowSymLinks\n  AllowOverride None\n  Require all denied\n</Directory>\n"
         . "DocumentRoot \"{$site['docroot']}\"\n<Directory \"{$site['docroot']}\">\n  Options FollowSymLinks\n  AllowOverride All\n  Require all granted\n</Directory>\n"
@@ -557,6 +585,259 @@ function ws_check_sessions(array $site, string $label): void
     bts_check($signIn['status'] === 302 && $cookie !== '' && $secure === $listed, "{$label}: X-Forwarded-Proto: https from " . ($listed ? 'a listed proxy is honored: the session cookie is Secure' : 'an address that is not listed is ignored: the session cookie is not Secure') . ' (' . trim($cookie, '; ') . ')');
 }
 
+/** A signed-in owner's cookies. */
+function ws_owner(array $site): array
+{
+    $owner = [];
+    $login = bts_http($site['url'] . '/admin/login.php', $owner, null, WS_HTTP);
+    bts_http($site['url'] . '/admin/login.php', $owner, ['csrf_token' => bts_token($login['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD], WS_HTTP);
+    return $owner;
+}
+
+/** One System Check row as "STATUS: message", or (no row). */
+function ws_system_check_row(string $body, string $label): string
+{
+    preg_match_all('#<article class="system-check-row">\s*<span class="operation-risk-label [^"]*">([^<]*)</span>\s*<div><h3>(.*?)</h3><p>(.*?)</p></div>#s', $body, $matches, PREG_SET_ORDER);
+    foreach ($matches as [, $status, $title, $message]) {
+        if (html_entity_decode($title, ENT_QUOTES, 'UTF-8') === $label) {
+            return trim($status) . ': ' . html_entity_decode($message, ENT_QUOTES, 'UTF-8');
+        }
+    }
+    return '(no row)';
+}
+
+/** System Check names the web server that serves the site. */
+function ws_check_system_check(array $site, string $label): void
+{
+    $owner = ws_owner($site);
+    $page = bts_http($site['url'] . '/admin/system-check.php', $owner, null, WS_HTTP);
+    $row = ws_system_check_row($page['body'], 'Web server');
+    $right = match ($site['server']) {
+        'apache' => $row === 'PASS: Apache detected. Bonumark ships .htaccess routing and private-path protections.',
+        'nginx' => $row === 'PASS: Nginx detected. Bonumark includes a tested configuration example under docs/server/. Verify the separate Public URL mode and Private folder exposure checks on this installation.',
+        default => preg_match('#^WARNING: Web server detected as PHP\W*' . preg_quote(PHP_VERSION, '#') . '\W*Development Server\W*\. Configure routing and private-path protections equivalent to the shipped Apache/LiteSpeed and Nginx examples\.$#', $row) === 1,
+    };
+    bts_check($page['status'] === 200 && $right, "{$label}: System Check names the web server and what it ships for it: {$row}");
+}
+
+/**
+ * The private folder and the scripts folder are never served: their files
+ * are not sent and their PHP does not run. Apache and Nginx refuse them by
+ * the shipped rules. (The built-in server has no rules; the test router
+ * refuses them there, so it is not checked.)
+ */
+function ws_check_private_paths(array $site, string $label): void
+{
+    $none = [];
+    $marker = 'ws-private-' . bin2hex(random_bytes(6));
+    $fixtures = [$site['app'] . '/_bonumark_stream/' . $marker . '.txt', $site['app'] . '/scripts/' . $marker . '.txt'];
+    foreach ($fixtures as $fixture) {
+        file_put_contents($fixture, $marker . "\n");
+        chmod($fixture, 0644);
+    }
+    try {
+        $version = trim((string)file_get_contents($site['app'] . '/_bonumark_stream/VERSION'));
+        $served = [];
+        foreach (['_bonumark_stream/VERSION' => $version, '_bonumark_stream/config.php' => 'database', '_bonumark_stream/' . $marker . '.txt' => $marker, 'scripts/' . $marker . '.txt' => $marker, 'scripts/deploy-update.php' => 'CLI only.'] as $relative => $content) {
+            $response = bts_http($site['url'] . '/' . $relative, $none, null, WS_HTTP);
+            if ($response['status'] !== 403 || str_contains($response['body'], $content)) {
+                $served[] = $relative . ' (HTTP ' . $response['status'] . ')';
+            }
+        }
+        bts_check($served === [], "{$label}: Files in _bonumark_stream/ and scripts/ are refused with 403, and scripts/deploy-update.php does not run" . ($served === [] ? '' : ' (not refused: ' . implode(', ', $served) . ')'));
+        if ($site['server'] === 'apache' && $site['layout'] === '') {
+            ws_check_apache_access_compat($site, $label, $marker);
+        }
+    } finally {
+        foreach ($fixtures as $fixture) {
+            @unlink($fixture);
+        }
+    }
+}
+
+/**
+ * The shipped deny rules have a second branch, for Apache without
+ * mod_authz_core: Order and "Deny from all" from mod_access_compat. A second
+ * Apache, without mod_authz_core, serves the same document root, files only,
+ * so that branch is the one that applies: for the private folder, the
+ * scripts folder and the Admin partials (admin/.htaccess).
+ */
+function ws_check_apache_access_compat(array $site, string $label, string $marker): void
+{
+    global $isRoot;
+    $binary = (string)$GLOBALS['servers']['apache'];
+    $moduleDir = ws_apache_module_dir();
+    if (str_contains((string)shell_exec(escapeshellarg($binary) . ' -l 2>/dev/null'), 'mod_authz_core.c') || $moduleDir === '' || !is_file($moduleDir . '/mod_access_compat.so')) {
+        bts_skip("{$label}: The deny rules without mod_authz_core", 'this Apache has mod_authz_core built in, or no mod_access_compat');
+        return;
+    }
+    $directory = bts_temp_dir('web-server-apache-compat');
+    $address = bts_free_address();
+    file_put_contents($directory . '/apache.conf', "ServerRoot \"{$directory}\"\nServerName 127.0.0.1\nListen {$address}\nPidFile {$directory}/apache.pid\nDefaultRuntimeDir {$directory}\nMutex file:{$directory} default\n"
+        . "ErrorLog {$directory}/apache-error.log\nLogLevel warn\n" . ws_apache_load($binary, ['mpm_event', 'unixd', 'log_config', 'access_compat', 'dir', 'mime']) . ws_apache_user_and_types()
+        . "<Directory />\n  Options FollowSymLinks\n  AllowOverride None\n  Order Deny,Allow\n  Deny from all\n</Directory>\n"
+        . "DocumentRoot \"{$site['docroot']}\"\n<Directory \"{$site['docroot']}\">\n  Options FollowSymLinks\n  AllowOverride All\n  Order Allow,Deny\n  Allow from all\n  Satisfy Any\n</Directory>\n");
+    if ($isRoot) {
+        ws_open_tree($directory);
+    }
+    $process = bts_start([$binary, '-f', $directory . '/apache.conf', '-DFOREGROUND'], $directory . '/apache.out', $directory, null, $directory . '/apache.conf');
+    try {
+        if (!bts_wait_for_address($address, 10.0)) {
+            throw new RuntimeException('Apache without mod_authz_core did not start: ' . trim((string)@file_get_contents($directory . '/apache-error.log') . ' ' . (string)@file_get_contents($directory . '/apache.out')));
+        }
+        $none = [];
+        $answers = [];
+        $version = trim((string)file_get_contents($site['app'] . '/_bonumark_stream/VERSION'));
+        // This Apache runs no PHP, so an Admin partial that is not refused is sent as its source.
+        foreach (['_bonumark_stream/VERSION' => [403, $version], '_bonumark_stream/' . $marker . '.txt' => [403, $marker], 'scripts/' . $marker . '.txt' => [403, $marker], 'admin/_layout.php' => [403, '<?php'], 'assets/admin-shell.css' => [200, '']] as $relative => [$status, $content]) {
+            $response = bts_http('http://' . $address . '/' . $relative, $none, null, WS_HTTP);
+            $answers[$relative] = $response['status'] === $status && ($content === '' || !str_contains($response['body'], $content)) ? $status : 'HTTP ' . $response['status'];
+        }
+        bts_check($answers === ['_bonumark_stream/VERSION' => 403, '_bonumark_stream/' . $marker . '.txt' => 403, 'scripts/' . $marker . '.txt' => 403, 'admin/_layout.php' => 403, 'assets/admin-shell.css' => 200],
+            "{$label}: Without mod_authz_core, the shipped rules' Deny from all branch refuses _bonumark_stream/, scripts/ and the Admin partials with 403, while public files are served (" . implode(', ', array_map(static fn(string $path, int|string $answer): string => $path . ' ' . $answer, array_keys($answers), $answers)) . ')');
+    } finally {
+        bts_stop($process);
+    }
+}
+
+/**
+ * Routes Bonumark keeps beside ActivityPub's: Profile and Stream names with
+ * dots, underscores and capitals reach their pages. Then ActivityPub: the
+ * private Following conversation, and the protocol routes.
+ */
+function ws_check_routes(array $site, string $label): void
+{
+    global $pdo;
+    $url = $site['url'];
+    $folder = $site['layout'];
+    $none = [];
+    $pdo->prepare('INSERT INTO `' . $site['prefix'] . "users` (username, display_name, email, email_normalized, email_verified_at, password_hash, role, status, profile_visibility, created_at, updated_at) VALUES ('web.reader_2', 'Web Reader Two', 'web.reader_2@example.test', 'web.reader_2@example.test', '2026-01-01 00:00:00', ?, 'commenter', 'active', 'public', '2026-01-01 00:00:00', '2026-01-01 00:00:00')")
+        ->execute([password_hash(BTS_OWNER_PASSWORD, PASSWORD_DEFAULT)]);
+    $routes = [];
+    foreach (['profile/web.reader_2' => $url . '/profile/web.reader_2', 'profile/Web.Reader_2/' => $url . '/profile/web.reader_2', 'stream/URL_Fixture/' => $url . '/stream/url-fixture/', 'stream/url.fixture' => $url . '/stream/url-fixture/', 'search/?q=fixture' => $url . '/search.php?q=fixture'] as $relative => $canonical) {
+        $response = bts_http(ws_path($site, $relative), $none, null, WS_HTTP);
+        if ($response['status'] !== 200 || ws_canonical($response['body']) !== $canonical) {
+            $routes[] = $relative . ' (HTTP ' . $response['status'] . ', canonical ' . ws_canonical($response['body']) . ')';
+        }
+    }
+    bts_check($routes === [], "{$label}: profile/Web.Reader_2/ and stream/URL_Fixture/, with dots, underscores and capitals, open the Profile and the Stream Post they name, and search/ opens search" . ($routes === [] ? '' : ': ' . implode('; ', $routes)));
+
+    // ActivityPub is off by default: the private Following conversation is
+    // not found.
+    $off = bts_http(ws_path($site, 'following/conversation/'), $none, null, WS_HTTP);
+    bts_check($off['status'] === 404 && trim($off['body']) === 'Not found.' && str_starts_with(bts_header($off, 'Content-Type'), 'text/plain'), "{$label}: With ActivityPub off, following/conversation/ is not found (HTTP {$off['status']})");
+    $setting = $pdo->prepare('INSERT INTO `' . $site['prefix'] . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+    $savedBase = $pdo->query('SELECT setting_value FROM `' . $site['prefix'] . "settings` WHERE setting_key = 'base_url'")->fetchColumn();
+    $setting->execute(['activitypub_enabled', '1']);
+    $setting->execute(['activitypub_paused', '0']);
+    $visitor = [];
+    $conversation = bts_http(ws_path($site, 'following/conversation/'), $visitor, null, WS_HTTP);
+    bts_check($conversation['status'] === 302 && str_contains($conversation['location'], 'account.php?return_to=' . rawurlencode($folder . '/following/')),
+        "{$label}: With ActivityPub on, following/conversation/ sends a visitor to sign in, then back to Following ({$conversation['status']} {$conversation['location']})");
+    $owner = ws_owner($site);
+    $list = bts_http(ws_path($site, 'following/'), $owner, null, WS_HTTP);
+    $thread = bts_http(ws_path($site, 'following/conversation/'), $owner, null, WS_HTTP);
+    bts_check($list['status'] === 200 && bts_header($list, 'X-Robots-Tag') === 'noindex, nofollow, noarchive' && $thread['status'] === 404 && bts_header($thread, 'X-Robots-Tag') === 'noindex, nofollow, noarchive',
+        "{$label}: Signed in, the owner gets the private Following list, and following/conversation/ reaches the conversation view, which has nothing to show without a post (HTTP {$list['status']}, {$thread['status']})");
+
+    // The protocol routes, with an https site URL. A post's object, one of
+    // its earlier generations, its Create activity, a publication event, and
+    // an owner action.
+    $base = 'https://' . substr($url, strlen('http://'));
+    $setting->execute(['base_url', $base]);
+    $postId = (int)$pdo->query('SELECT id FROM `' . $site['prefix'] . "posts` WHERE slug = 'url-fixture'")->fetchColumn();
+    $generation = $base . '/activitypub/objects/' . $postId . '/generations/2';
+    $pdo->prepare('INSERT INTO `' . $site['prefix'] . "activitypub_local_objects` (post_id, object_uri, object_type, content_hash, last_object_json, publication_generation, updated_at, created_at) VALUES (?, ?, 'Note', ?, ?, 2, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+        ->execute([$postId, $generation, hash('sha256', 'generation-2'), (string)json_encode(['id' => $generation, 'type' => 'Note', 'content' => 'Generation two'], JSON_UNESCAPED_SLASHES)]);
+    $eventUri = $base . '/activitypub/activities/events/web-server-fixture';
+    $pdo->prepare('INSERT INTO `' . $site['prefix'] . "activitypub_publication_events` (post_id, publication_generation, object_uri, event_type, activity_uri, state_json, payload_json, status, created_at) VALUES (?, 2, ?, 'update', ?, '{}', ?, 'delivered', UTC_TIMESTAMP())")
+        ->execute([$postId, $generation, $eventUri, (string)json_encode(['id' => $eventUri, 'type' => 'Update'], JSON_UNESCAPED_SLASHES)]);
+    $eventId = (int)$pdo->lastInsertId();
+    $token = bin2hex(random_bytes(16));
+    $ownerUri = $base . '/activitypub/activities/owner/like/' . $token;
+    $pdo->prepare('INSERT INTO `' . $site['prefix'] . "activitypub_owner_action_log` (remote_actor_id, actor_uri, target_object_uri, activity_uri, activity_type, payload_json, state, created_at, updated_at) VALUES (1, 'https://remote.example/users/a', 'https://remote.example/notes/1', ?, 'Like', ?, 'sent', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+        ->execute([$ownerUri, (string)json_encode(['id' => $ownerUri, 'type' => 'Like'], JSON_UNESCAPED_SLASHES)]);
+    $host = substr($site['origin'], strlen('http://'));
+    $expected = [
+        '.well-known/webfinger?resource=' . rawurlencode('acct:owner@' . $host) => ['subject', 'acct:owner@' . $host],
+        'activitypub/actor' => ['id', $base . '/activitypub/actor'],
+        'activitypub/outbox' => ['id', $base . '/activitypub/outbox'],
+        'activitypub/followers' => ['id', $base . '/activitypub/followers'],
+        'activitypub/following' => ['id', $base . '/activitypub/following'],
+        'activitypub/objects/' . $postId => ['id', $base . '/activitypub/objects/' . $postId],
+        'activitypub/objects/' . $postId . '/generations/2' => ['id', $generation],
+        'activitypub/activities/create/' . $postId => ['id', $base . '/activitypub/activities/create/' . $postId],
+        'activitypub/activities/events/' . $eventId => ['id', $eventUri],
+        'activitypub/activities/owner/like/' . $token => ['id', $ownerUri],
+    ];
+    // ActivityPub needs the site at the root of its host, so in a folder
+    // each route answers that the identity is not ready.
+    $answered = [];
+    foreach ($expected as $relative => [$key, $value]) {
+        $accept = str_starts_with($relative, '.well-known/') ? 'application/jrd+json' : 'application/activity+json';
+        $response = bts_http(ws_path($site, $relative), $none, null, WS_HTTP + ['headers' => ['Accept: ' . $accept]]);
+        $json = json_decode($response['body'], true);
+        $right = $folder === ''
+            ? $response['status'] === 200 && ($json[$key] ?? null) === $value
+            : $response['status'] === 503 && ($json['error'] ?? null) === 'ActivityPub identity is not ready.';
+        if (!$right) {
+            $answered[] = $relative . ' (HTTP ' . $response['status'] . ': ' . substr($response['body'], 0, 120) . ')';
+        }
+    }
+    bts_check($answered === [], "{$label}: " . ($folder === '' ? 'WebFinger, the actor, outbox, followers and following, a post object and its generation 2, its Create activity, a publication event and an owner action each answer with their own ActivityPub id' : 'Each ActivityPub route reaches Bonumark, which answers 503: the identity is not ready in a folder') . ($answered === [] ? '' : ': ' . implode('; ', $answered)));
+    $inbox = bts_http(ws_path($site, 'activitypub/inbox'), $none, null, WS_HTTP + ['headers' => ['Accept: application/activity+json']]);
+    $missing = bts_http(ws_path($site, 'activitypub/objects/' . $postId . '/generations/3'), $none, null, WS_HTTP + ['headers' => ['Accept: application/activity+json']]);
+    bts_check($inbox['status'] === 405 && bts_header($inbox, 'Allow') === 'POST' && (json_decode($inbox['body'], true)['error'] ?? null) === 'Method not allowed.', "{$label}: GET on the ActivityPub inbox answers 405 with Allow: POST (HTTP {$inbox['status']})");
+    if ($folder === '') {
+        bts_check($missing['status'] === 404 && (json_decode($missing['body'], true)['error'] ?? null) === 'The requested object was not found.', "{$label}: A generation the post never had is not found (HTTP {$missing['status']})");
+    }
+    // ActivityPub off again, with the site URL as it was.
+    $setting->execute(['activitypub_enabled', '0']);
+    if ($savedBase === false) {
+        $pdo->exec('DELETE FROM `' . $site['prefix'] . "settings` WHERE setting_key = 'base_url'");
+    } else {
+        $setting->execute(['base_url', (string)$savedBase]);
+    }
+}
+
+/**
+ * Each PHP tool in scripts/ refuses a web request on its own, for a server
+ * without the shipped rules: it answers 403 with only "CLI only.". A copy of
+ * the tools is served by PHP's built-in server without the test router, with
+ * no database settings in its environment and no way to start a process.
+ */
+function ws_check_cli_tools(): void
+{
+    global $source;
+    $root = bts_temp_dir('web-server-cli-tools');
+    mkdir($root . '/scripts');
+    $tools = array_map('basename', glob($source . '/scripts/*.php') ?: []);
+    foreach ($tools as $tool) {
+        copy($source . '/scripts/' . $tool, $root . '/scripts/' . $tool);
+    }
+    $address = bts_free_address();
+    $process = bts_start([PHP_BINARY, '-d', 'display_errors=0', '-d', 'max_execution_time=10', '-d', 'disable_functions=proc_open,popen,exec,shell_exec,system,passthru,pcntl_exec', '-S', $address, '-t', $root],
+        $root . '/server.log', $root, ['PATH' => (string)getenv('PATH')], $address);
+    try {
+        if (!bts_wait_for_address($address)) {
+            throw new RuntimeException('The server for the scripts/ copy did not start.');
+        }
+        $none = [];
+        $answered = [];
+        foreach ($tools as $tool) {
+            $response = bts_http('http://' . $address . '/scripts/' . $tool, $none, null, WS_HTTP);
+            if ($response['status'] !== 403 || $response['body'] !== 'CLI only.') {
+                $answered[] = $tool . ' (HTTP ' . $response['status'] . ')';
+            }
+        }
+        $owned = array_intersect(['deploy-update.php', 'deployment-check.php', 'run-migrations.php', 'run-scheduled-tasks.php'], $tools);
+        bts_check(count($owned) === 4 && $answered === [], 'Each of the ' . count($tools) . ' PHP tools in scripts/, the owner\'s deploy-update.php, deployment-check.php, run-migrations.php and run-scheduled-tasks.php among them, answers a web request with 403 and only "CLI only."' . ($answered === [] ? '' : ' (not: ' . implode(', ', $answered) . ')'));
+    } finally {
+        bts_stop($process);
+        bts_end_processes(bts_server_processes($address));
+    }
+}
+
 /** Every check for one installed and running site. */
 function ws_check_site(array $site): void
 {
@@ -588,6 +869,10 @@ function ws_check_site(array $site): void
     bts_check($profile['status'] === 200 && ws_canonical($profile['body']) === $url . '/profile/owner', "{$label}: Profile canonical is {$url}/profile/owner");
 
     ws_check_sessions($site, $label);
+    ws_check_system_check($site, $label);
+    if ($site['server'] !== 'builtin') {
+        ws_check_private_paths($site, $label);
+    }
 
     // Admin partials are included by Admin pages; a direct request is refused.
     $partials = array_map('basename', glob($site['app'] . '/admin/_*.php') ?: []);
@@ -712,6 +997,12 @@ function ws_check_site(array $site): void
         $owner = [];
         $login = bts_http($url . '/admin/login.php', $owner, null, WS_HTTP);
         bts_http($url . '/admin/login.php', $owner, ['csrf_token' => bts_token($login['body']), 'username' => 'owner', 'password' => BTS_OWNER_PASSWORD], WS_HTTP);
+        // The shipped limit is above Nginx's own 1 MB default: an upload of
+        // 1.5 MB reaches Bonumark.
+        $importPage = bts_http($url . '/admin/import.php', $owner, null, WS_HTTP);
+        $reached = bts_http($url . '/admin/import.php', $owner, ['csrf_token' => bts_token($importPage['body']), 'import_action' => 'preview', 'import_source' => 'upload'], WS_HTTP + ['files' => ['import_file' => ['not-an-export.zip', 'application/zip', random_bytes(1536 * 1024)]]]);
+        $after = $reached['status'] === 302 ? bts_http($site['origin'] . ws_url_target($reached['location']), $owner, null, WS_HTTP) : ['status' => 0, 'body' => ''];
+        bts_check($reached['status'] === 302 && str_contains($after['body'], 'Unsupported import file.'), "{$label}: An Import upload of 1.5 MB, over Nginx's own 1 MB default, reaches Admin → Import, which reads it and answers that it is not a file it imports (HTTP {$reached['status']})");
         $importPage = bts_http($url . '/admin/import.php', $owner, null, WS_HTTP);
         $refused = bts_http($url . '/admin/import.php', $owner, ['csrf_token' => bts_token($importPage['body']), 'import_action' => 'preview', 'import_source' => 'upload'], WS_HTTP + ['files' => ['import_file' => ['too-large.zip', 'image/png', random_bytes(3 * 1048576)]]]);
         bts_check($refused['status'] === 413 && str_contains($refused['body'], 'The file was too large to upload') && str_contains($refused['body'], '_bonumark_stream/imports/'),
@@ -788,6 +1079,9 @@ function ws_check_site(array $site): void
         }
         bts_check($doubled === [], "{$label}: No fetched document repeats the folder (" . ($doubled === [] ? 'none' : implode(', ', $doubled)) . ')');
     }
+
+    // Last, as it turns ActivityPub on for a while.
+    ws_check_routes($site, $label);
 }
 
 $servers = [];
@@ -836,6 +1130,10 @@ try {
                 bts_check(false, $label . ' ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');
             }
         }
+    }
+    if (isset($servers['builtin'])) {
+        fwrite(STDOUT, "\n== scripts/ on a server without rules\n");
+        ws_check_cli_tools();
     }
 } catch (Throwable $e) {
     bts_check(false, 'The web server test ran without error (' . get_class($e) . ': ' . $e->getMessage() . ')');

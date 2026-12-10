@@ -20,6 +20,12 @@
  * visitors; and the signed form tokens are refused when cross-site, for
  * another form, expired, or altered.
  *
+ * The owner's Following pages (Work 62C): Following and a conversation are
+ * not stored by caches, not indexed, send no referrer, and get none of the
+ * search and sharing metadata public pages get; the Like and Boost forms of
+ * a followed account's note send their action, which Following takes, with
+ * the session's token only; a signed-in commenter gets Not found.
+ *
  * BMS_PUBLIC_SESSIONS_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit. Requires
  * BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -264,6 +270,93 @@ bts_section('Signed form tokens are bound to the form, the site, and a time wind
     bts_check($forged['status'] === 403, 'A password recovery request posted from another site is refused (HTTP ' . $forged['status'] . ')');
     $wrongForm = bts_request($site, '/account.php', $jar, ['csrf_token' => $login] + $recovery);
     bts_check($wrongForm['status'] === 403, 'A password recovery request with the sign-in form\'s token is refused (HTTP ' . $wrongForm['status'] . ')');
+});
+
+/** Every value of a response header, joined. */
+function ps_header_values(array $response, string $name): string
+{
+    $values = [];
+    foreach ($response['headers'] as $line) {
+        if (stripos($line, $name . ':') === 0) {
+            $values[] = trim(substr($line, strlen($name) + 1));
+        }
+    }
+    return implode(', ', $values);
+}
+
+/** The notices a public page shows, as text. */
+function ps_notices(string $html): string
+{
+    preg_match_all('#<(div|p)\b[^>]*class="[^"]*(?:stream-public-notice|flash|notice)[^"]*"[^>]*>(.*?)</\1>#s', $html, $matches);
+    return trim((string)preg_replace('/\s+/', ' ', strip_tags(implode(' ', $matches[2]))));
+}
+
+bts_section('The owner\'s Following pages are private', static function () use ($site): void {
+    // An account the owner follows, and one of its posts.
+    $note = (string)bts_run($site, <<<'PHP'
+        $uri = 'https://alpha.fixture.test/users/ann';
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_actors` (actor_uri, actor_type, preferred_username, display_name, inbox_url, shared_inbox_url, public_key_id, public_key_pem, key_owner_uri, document_json, fetched_at, expires_at, created_at, updated_at) VALUES (?, 'Person', 'ann', 'Ann Remote', ?, ?, ?, 'fixture', ?, '{}', UTC_TIMESTAMP(), '2099-01-01 00:00:00', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$uri, $uri . '/inbox', 'https://alpha.fixture.test/inbox', $uri . '#main-key', $uri]);
+        $actor = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_following` (remote_actor_id, actor_uri, follow_activity_uri, state, state_changed_at, created_at, updated_at) VALUES (?, ?, ?, 'accepted', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$actor, $uri, $uri . '#follow-back']);
+        $note = $uri . '/statuses/1';
+        $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_objects` (remote_actor_id, actor_uri, object_uri, object_type, content_html, content_text, content_hash, metadata_json, lifecycle_state, remote_published_at, fetched_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'Note', '<p>A note from a followed account.</p>', 'A note from a followed account.', ?, '{}', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP(), '2099-01-01 00:00:00', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$actor, $uri, $note, hash('sha256', 'A note from a followed account.')]);
+        bts_out($note);
+        PHP);
+    $owner = bts_login($site);
+    $following = bts_request($site, '/following/', $owner);
+    $conversation = bts_request($site, '/following/conversation/?object=' . rawurlencode($note), $owner);
+    bts_check($following['status'] === 200 && str_contains($following['body'], 'A note from a followed account.') && $conversation['status'] === 200 && str_contains($conversation['body'], 'A note from a followed account.'),
+        'The owner reads the followed account\'s note on Following and in its conversation (HTTP ' . $following['status'] . ', ' . $conversation['status'] . ')');
+    foreach (['Following' => $following, 'The conversation' => $conversation] as $label => $page) {
+        $headers = ['Cache-Control' => bts_header($page, 'Cache-Control'), 'X-Robots-Tag' => bts_header($page, 'X-Robots-Tag'), 'Referrer-Policy' => bts_header($page, 'Referrer-Policy'), 'Vary' => ps_header_values($page, 'Vary')];
+        bts_check($headers['Cache-Control'] === 'no-store, private, max-age=0' && $headers['X-Robots-Tag'] === 'noindex, nofollow, noarchive' && $headers['Referrer-Policy'] === 'no-referrer'
+            && in_array('Cookie', array_map('trim', explode(',', $headers['Vary'])), true),
+            $label . ' is not stored by caches, not indexed, and sends no referrer (' . bts_show($headers) . ')');
+        bts_check(str_contains($page['body'], '<meta name="robots" content="noindex,nofollow,noarchive">') && preg_match('/<meta\b[^>]*(?:name="twitter:|name="description"|property="og:url"|property="og:description")/', $page['body']) !== 1
+            && preg_match('/<link\b[^>]*rel="canonical"/', $page['body']) !== 1,
+            $label . ' asks not to be indexed and gets none of the search and sharing metadata of public pages: no canonical address, description or Twitter title');
+    }
+    $home = bts_request($site, '/', $owner)['body'];
+    bts_check(preg_match('/<meta\b[^>]*name="twitter:title"/', $home) === 1 && preg_match('/<link\b[^>]*rel="canonical"/', $home) === 1, 'A public page, for the same owner, gets that metadata (a canonical address and a Twitter title)');
+
+    // The note's Like and Boost forms send their action to the page.
+    $token = bts_token(bts_request($site, '/account.php', $owner)['body']);
+    $forms = [];
+    foreach (['like', 'boost'] as $action) {
+        try {
+            $forms[$action] = bts_form_fields($following['body'], 'name="following_action" value="' . $action . '"');
+        } catch (RuntimeException) {
+            $forms[$action] = [];
+        }
+    }
+    bts_check(($forms['like'] ?? []) === ['csrf_token' => $token, 'object_uri' => $note, 'following_action' => 'like'] && ($forms['boost'] ?? []) === ['csrf_token' => $token, 'object_uri' => $note, 'following_action' => 'boost'],
+        'The note has a Like and a Boost form, each naming the note and carrying the session\'s token (' . bts_show($forms) . ')');
+    foreach (['like' => 'Like', 'boost' => 'Boost'] as $action => $name) {
+        $sent = bts_request($site, '/following/', $owner, $forms[$action]);
+        $notice = ps_notices(bts_request($site, '/following/', $owner)['body']);
+        bts_check($sent['status'] === 302 && $notice === 'The remote host could not be resolved.',
+            'Following takes the ' . $name . ' form\'s action and tries to send it, which here stops at the remote host\'s name (HTTP ' . $sent['status'] . ': ' . $notice . ')');
+    }
+
+    // The session's token is required, from the site itself too.
+    $refused = bts_request($site, '/following/', $owner, ['csrf_token' => str_repeat('0', 64)] + $forms['like']);
+    $notice = ps_notices(bts_request($site, '/following/', $owner)['body']);
+    bts_check($refused['status'] === 403 && $notice === '', 'A Following action with another token is refused before it is tried (HTTP ' . $refused['status'] . ($notice === '' ? '' : ': ' . $notice) . ')');
+
+    // A commenter: Not found, from the Following pages themselves.
+    $reader = bts_login($site, 'sessionreader', PS_READER_PASSWORD, ['path' => '/account.php']);
+    $readerToken = bts_token(bts_request($site, '/account.php', $reader)['body']);
+    $answers = [
+        'Following' => bts_request($site, '/following/', $reader),
+        'the conversation' => bts_request($site, '/following/conversation/?object=' . rawurlencode($note), $reader),
+        'a Following action' => bts_request($site, '/following/', $reader, ['csrf_token' => $readerToken, 'following_action' => 'like', 'object_uri' => $note]),
+    ];
+    foreach ($answers as $label => $answer) {
+        bts_check($answer['status'] === 404 && trim($answer['body']) === 'Not found.', 'A signed-in commenter gets Not found for ' . $label . ' (HTTP ' . $answer['status'] . ')');
+    }
 });
 
 bts_section('The server log shows no PHP warning', static function () use ($site): void {

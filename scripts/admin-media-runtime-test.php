@@ -3,6 +3,12 @@
  * Admin media HTTP contract regression test against a disposable install
  * (scripts/fixtures/disposable-site.php).
  *
+ * Also: the Media Library loads its stylesheet, and its cards share one
+ * details dialog with the one Markdown field in place of a field on each
+ * card. Quick Post refuses more than four photos, saves photos as the
+ * post's gallery in the order sent, and when a save fails after its photos
+ * were stored, keeps no media record and no file of them.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
@@ -28,6 +34,62 @@ function bms_media_test_row(PDO $pdo, string $prefix, int $id): array
     $statement = $pdo->prepare("SELECT * FROM `{$prefix}media` WHERE id=?");
     $statement->execute([$id]);
     return $statement->fetch() ?: [];
+}
+
+/** A page as a DOM, to read its cards, fields and links. */
+function bms_media_test_xpath(string $html): DOMXPath
+{
+    $document = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    return new DOMXPath($document);
+}
+
+/**
+ * Whether the page links the stylesheet at $path, such as
+ * /assets/admin-media-library.css, and the site serves it as CSS: the h=
+ * fingerprint of the link is the start of the SHA-256 of the file served.
+ */
+function bms_media_test_stylesheet(string $site, string $html, string $path): bool
+{
+    foreach (bms_media_test_xpath($html)->query('//link[@rel="stylesheet"][@href]') as $link) {
+        $href = $link->getAttribute('href');
+        if ((string)parse_url($href, PHP_URL_PATH) !== $path) {
+            continue;
+        }
+        parse_str((string)parse_url($href, PHP_URL_QUERY), $query);
+        $jar = [];
+        $css = bts_request($site, $href, $jar);
+        return $css['status'] === 200 && str_starts_with(bts_header($css, 'Content-Type'), 'text/css') && $css['body'] !== ''
+            && ($query['h'] ?? '') === substr(hash('sha256', $css['body']), 0, 16);
+    }
+    return false;
+}
+
+/** A PNG of $width by $height pixels in one colour, made with GD. */
+function bms_media_test_png(int $width, int $height, array $rgb): string
+{
+    $image = imagecreatetruecolor($width, $height);
+    imagefill($image, 0, 0, imagecolorallocate($image, $rgb[0], $rgb[1], $rgb[2]));
+    ob_start();
+    imagepng($image);
+    return (string)ob_get_clean();
+}
+
+/** Every file under the site's media folder, relative to the site, sorted. */
+function bms_media_test_files(string $root): array
+{
+    clearstatcache();
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/media', FilesystemIterator::SKIP_DOTS)) as $file) {
+        if ($file->isFile()) {
+            $files[] = substr($file->getPathname(), strlen($root) + 1);
+        }
+    }
+    sort($files);
+    return $files;
 }
 
 $site = bts_site_start([
@@ -245,6 +307,31 @@ if (function_exists('imagecreatetruecolor') && function_exists('imagejpeg')) {
     bts_expect($response['status'] === 302 && hash_file('sha256', $imageFile) === $imageHash, 'Individual variant refresh preserves the original file');
     $response = bts_request($site, '/admin/media-regenerate.php', $owner, ['csrf_token' => $token, 'mode' => 'all', 'after_id' => (int)$imageRow['id'] - 1]);
     bts_expect($response['status'] === 200 && str_contains($response['body'], 'Image optimization batch complete') && hash_file('sha256', $imageFile) === $imageHash, 'Existing batch optimization preserves original files');
+
+    // Markdown renders an image through the site's own media helpers. A
+    // reference to the uploaded file at another address, as an imported
+    // post keeps it, resolves to the local copy, with its size and a srcset
+    // of the recorded derivatives that exist, then the original.
+    $imageRow = $pdo->query("SELECT * FROM `{$prefix}media` WHERE id = " . (int)$imageRow['id'])->fetch();
+    $expectedSrcset = [];
+    foreach (json_decode($imageRow['image_variants_json'] ?? '', true) ?: [] as $variant) {
+        $width = (int)($variant['width'] ?? 0);
+        if ($width > 0 && $width < 1800 && is_file($root . '/' . $variant['path'])) {
+            $expectedSrcset[$width] = '/' . $variant['path'] . ' ' . $width . 'w';
+        }
+    }
+    ksort($expectedSrcset);
+    $expectedSrcset[1800] = '/' . $imageRow['public_path'] . ' 1800w';
+    $rendered = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/markdown.php';
+        bts_out(bms_markdown_to_html($arguments['markdown']));
+        PHP, ['markdown' => "Testing image render.\n\n![Wide synthetic image](https://example.com/" . $imageRow['public_path'] . ")\n\nCaption stays visible."]);
+    $image = preg_match('/<img\b[^>]*>/', $rendered, $match) === 1 ? bts_attributes($match[0]) : [];
+    bts_check(($image['src'] ?? '') === '/' . $imageRow['public_path'] && ($image['alt'] ?? '') === 'Wide synthetic image', 'Markdown shows an image referenced at another address from the local copy (' . ($image['src'] ?? 'no image') . ')');
+    bts_check(($image['width'] ?? '') === '1800' && ($image['height'] ?? '') === '900' && ($image['loading'] ?? '') === 'lazy' && ($image['decoding'] ?? '') === 'async', 'The image carries its size and loads lazily');
+    bts_check(count($expectedSrcset) > 1 && ($image['srcset'] ?? '') === implode(', ', $expectedSrcset) && ($image['sizes'] ?? '') === '(max-width: 720px) calc(100vw - 2rem), min(100vw - 4rem, 900px)', 'Its srcset lists each recorded derivative that exists, then the original (' . ($image['srcset'] ?? 'none') . ')');
+    bts_check(str_contains($rendered, '<p>Testing image render.</p>') && str_contains($rendered, '<p>Caption stays visible.</p>') && !str_contains($rendered, '<em>') && !str_contains(strip_tags($rendered), 'media/'), 'The text around the image stays visible, and none of the srcset shows as text');
 } else {
     bts_skip('JPEG re-encoding and generated-variant checks', 'GD JPEG unavailable.');
 }
@@ -291,5 +378,81 @@ foreach (['active', 'trash'] as $status) {
     bts_expect($response['status'] === 200 && bms_media_test_ids($response['body']) === range($latestId, $latestId - 199), ucfirst($status) . ' matching search preserves the 200-item cap and newest-ID ordering for equal dates');
 }
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Media workflows introduce no migrations');
+
+// The Media Library loads its stylesheet, and its cards share one details
+// dialog in place of a Markdown field on each card.
+bts_section('Media Library cards and details', static function () use ($site, &$owner): void {
+    $library = bts_request($site, '/admin/media.php', $owner);
+    bts_check($library['status'] === 200 && bms_media_test_stylesheet($site, $library['body'], '/assets/admin-media-library.css'), '/admin/media.php loads /assets/admin-media-library.css, which the site serves as CSS');
+    $xpath = bms_media_test_xpath($library['body']);
+    $cards = $xpath->query('//article[.//input[@type="checkbox"][@name="media_ids[]"]]');
+    $held = [];
+    foreach ($cards as $card) {
+        $held[] = $xpath->query('.//input | .//textarea | .//select', $card)->length . ' field, ' . $xpath->query('.//a[starts-with(normalize-space(), "Details")]', $card)->length . ' Details link';
+    }
+    $held = array_values(array_unique($held));
+    bts_check($cards->length > 1 && $held === ['1 field, 1 Details link'], 'Each media card holds only its checkbox and one Details link, and no Markdown field (' . implode('; ', $held) . ')');
+    $fields = $xpath->query('//input[@type="text"][@readonly] | //textarea[@readonly]');
+    $field = $fields->item(0);
+    $dialogs = $xpath->query('//dialog');
+    $dialog = $dialogs->item(0);
+    $label = $field instanceof DOMElement ? trim($xpath->evaluate('string(//label[@for="' . $field->getAttribute('id') . '"])')) : '';
+    bts_check($fields->length === 1 && $dialogs->length === 1 && $dialog instanceof DOMElement && !$dialog->hasAttribute('open') && $xpath->query('ancestor::dialog', $field)->length === 1 && $label === 'Markdown',
+        'The library has one Markdown field, in its one details dialog, which stays closed until asked for (' . $fields->length . ' fields, ' . $dialogs->length . ' dialogs, label "' . $label . '")');
+});
+
+// Quick Post photos: four at most, saved as the post's gallery in the order
+// sent; a save that fails after its photos are stored keeps none of them.
+if (function_exists('imagecreatetruecolor') && function_exists('imagepng')) {
+    bts_section('Quick Post photos', static function () use ($site, &$owner, $pdo, $prefix, $root): void {
+        $post = static function (array $fields, array $photos) use ($site, &$owner): array {
+            $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+            $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+            $files = [];
+            foreach (array_values($photos) as $n => [$name, $bytes]) {
+                $files['stream_media[' . $n . ']'] = [$name, 'image/png', $bytes];
+            }
+            $response = bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key, 'stream_submit_action' => 'publish'] + $fields, ['files' => $files, 'headers' => ['Accept: application/json']]);
+            return [$response['status'], json_decode($response['body'], true) ?: []];
+        };
+        $photos = [];
+        foreach (['first' => [200, 60, 60], 'second' => [60, 160, 60], 'third' => [60, 60, 200], 'fourth' => [200, 200, 60], 'fifth' => [60, 200, 200]] as $word => $rgb) {
+            $photos[$word] = ['quick-' . $word . '.png', bms_media_test_png(480, 320, $rgb)];
+        }
+        $mediaCount = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}media`")->fetchColumn();
+        $postCount = static fn(string $slug): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE slug=" . $pdo->quote($slug))->fetchColumn();
+
+        $before = [$mediaCount(), bms_media_test_files($root)];
+        [$status, $json] = $post(['stream_body' => 'Five photos fixture.', 'stream_slug' => 'quick-five-photos'], $photos);
+        bts_check($status === 422 && ($json['message'] ?? '') === 'Attach no more than four photos to one stream post.' && [$mediaCount(), bms_media_test_files($root)] === $before && $postCount('quick-five-photos') === 0,
+            'Quick Post refuses five photos, saying four is the most, and stores no media, file or post (' . $status . ': ' . ($json['message'] ?? '') . ')');
+
+        $lastId = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM `{$prefix}media`")->fetchColumn();
+        [$status, $json] = $post(['stream_body' => 'Three photos fixture.', 'stream_slug' => 'quick-three-photos'], [$photos['first'], $photos['second'], $photos['third']]);
+        $stored = $pdo->query("SELECT original_filename, public_path FROM `{$prefix}media` WHERE id > {$lastId} ORDER BY id")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $paths = array_values($stored);
+        $frontMatter = json_decode((string)$pdo->query("SELECT content_front_matter FROM `{$prefix}posts` WHERE slug='quick-three-photos'")->fetchColumn(), true) ?: [];
+        bts_check($status === 200 && ($json['ok'] ?? false) === true && array_keys($stored) === ['quick-first.png', 'quick-second.png', 'quick-third.png']
+            && ($frontMatter['media_gallery'] ?? null) === $paths && ($frontMatter['featured_media'] ?? '') === ($paths[0] ?? 'none'),
+            'Quick Post saves three photos as the post\'s gallery in the order sent, the first as its featured photo (' . implode(', ', array_map(static fn(string $path): string => (string)array_search($path, $stored, true), (array)($frontMatter['media_gallery'] ?? []))) . ')');
+        $jar = [];
+        $permalink = bts_request($site, '/stream/quick-three-photos/', $jar);
+        $shown = [];
+        foreach (bms_media_test_xpath($permalink['body'])->query('//img[starts-with(@src, "/media/")]') as $image) {
+            $shown[] = (string)array_search(ltrim($image->getAttribute('src'), '/'), $stored, true);
+        }
+        bts_check($permalink['status'] === 200 && $shown === ['quick-first.png', 'quick-second.png', 'quick-third.png'], 'The post shows its three photos in that order (' . implode(', ', $shown) . ')');
+
+        [$status] = $post(['stream_body' => 'A post that takes a slug.', 'stream_slug' => 'quick-taken'], []);
+        bts_expect($status === 200 && $postCount('quick-taken') === 1, 'Quick Post publishes a post without photos');
+        $before = [$mediaCount(), bms_media_test_files($root)];
+        [$status, $json] = $post(['stream_body' => 'Two photos that cannot be saved.', 'stream_slug' => 'quick-taken'], [$photos['fourth'], $photos['fifth']]);
+        $after = [$mediaCount(), bms_media_test_files($root)];
+        bts_check($status === 422 && ($json['message'] ?? '') === 'Another stream post already uses this slug. Change the Advanced slug or edit the existing post.' && $after === $before && $postCount('quick-taken') === 1,
+            'When a save fails after its photos were stored, Quick Post says why and keeps no media record and no file of them (' . ($json['message'] ?? '') . '; ' . ($after[0] - $before[0]) . ' new records, ' . count(array_diff($after[1], $before[1])) . ' new files)');
+    });
+} else {
+    bts_skip('Quick Post photos', 'GD PNG unavailable.');
+}
 
 bts_finish('Admin Media runtime regression');

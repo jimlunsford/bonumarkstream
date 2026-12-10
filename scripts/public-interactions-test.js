@@ -4,6 +4,8 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 // A small DOM adapter exercises the shipped asynchronous handlers, without a browser dependency.
+// It also starts the whole script on pages marked as previews: the photo viewer starts, the live
+// interactions (Like, cards, Quick edit, Trash, comments, refresh, Load More) do not.
 class Element {
   constructor(attrs = {}) {
     this.attrs = attrs; this.dataset = {}; this.listeners = {}; this.disabled = false;
@@ -80,6 +82,40 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/shared.js'), 'ut
 vm.runInContext(source, context);
 const api = window.testHooks;
 const tick = () => new Promise(resolve => setImmediate(resolve));
+// Starts shared.js and stream.js, as a page does, on a page whose body has bodyClass, and reports
+// which live interactions started.
+class PageElement extends Element {
+  closest() { return null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  appendChild(e) { (this.appended ||= []).push(e); return e; }
+}
+async function startPage(bodyClass) {
+  const like = button('post'); const card = new PageElement({'data-stream-url': '/post/'});
+  const quickEdit = new PageElement(); const trash = new PageElement();
+  const comments = new CommentMount({'data-comments-endpoint': '/comments.php', 'data-comments-slug': 'post'});
+  const pagination = new PageElement(); const more = new PageElement({href: '/page/2/'}); const feed = new PageElement();
+  const body = new PageElement(); if (bodyClass) body.classList.add(bodyClass);
+  const seen = {requests: 0, intervals: 0, documentEvents: [], windowEvents: []};
+  const pageDocument = {readyState: 'complete', hidden: false, activeElement: null, body,
+    addEventListener(k) { seen.documentEvents.push(k); }, getElementById() { return null; },
+    querySelector(k) { return ({'.pagination-load-more': pagination, '.pagination-load-more .pagination-older a': more, '.stream-feed': feed})[k] || null; },
+    querySelectorAll(k) { return ({'[data-stream-like]': [like], '[data-stream-card]': [card], '[data-stream-quick-edit-form]': [quickEdit],
+      '[data-stream-trash-form]': [trash], '[data-comments-mount]': [comments], 'script[src]': [streamScript]})[k] || []; },
+    createElement() { return new PageElement(); }};
+  const pageWindow = {location: {href: 'https://example.test/'}, addEventListener(k) { seen.windowEvents.push(k); },
+    setInterval() { seen.intervals++; }, setTimeout() {}};
+  const page = vm.createContext({document: pageDocument, window: pageWindow, URL, Promise, Date, console,
+    CustomEvent: context.CustomEvent, FormData: context.FormData, fetch() { seen.requests++; return new Promise(() => {}); }});
+  for (const script of ['shared.js', 'stream.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/' + script), 'utf8'), page);
+  await tick();
+  return {
+    viewer: (body.appended || []).some(e => 'data-stream-media-viewer-modal' in e.attrs) && seen.documentEvents.includes('keydown'),
+    live: {like: Object.keys(like.listeners), card: Object.keys(card.listeners).includes('click'),
+      quickEdit: quickEdit.dataset.quickEditInitialized === '1' || body.classList.contains('stream-quick-edit-enhanced'),
+      trash: Object.keys(trash.listeners), comments: comments.dataset.commentsInitialized === '1', loadMore: Object.keys(more.listeners),
+      refresh: seen.intervals + seen.windowEvents.length + seen.documentEvents.filter(k => k === 'visibilitychange').length, requests: seen.requests}
+  };
+}
 function respond(req, value, ok = true) {
   req.resolve({ok, status: ok ? 200 : 422, headers: {get: () => 'application/json'},
     json: () => Promise.resolve(value), text: () => Promise.resolve(typeof value === 'string' ? value : JSON.stringify(value))});
@@ -194,7 +230,17 @@ function counts(likes, comments) {
   click(); assert.equal(window.location.href, 'https://example.test/post/#comments');
   assert.equal(buttons[0].children['.stream-like-sr-text'].textContent, 'Liked');
   assert.equal(buttons[0].children['.stream-like-text'].textContent, '1');
+  // Preview mode: both preview body classes leave every live interaction out.
+  const started = await startPage('');
+  assert.equal(started.viewer, true);
+  assert.deepEqual(started.live, {like: ['click'], card: true, quickEdit: true, trash: ['submit'], comments: true, loadMore: ['click'], refresh: 3, requests: 2});
+  for (const previewClass of ['is-preview-mode', 'bonumark-preview-mode']) {
+    const preview = await startPage(previewClass);
+    assert.equal(preview.viewer, true, previewClass + ': the photo viewer starts');
+    assert.deepEqual(preview.live, {like: [], card: false, quickEdit: false, trash: [], comments: false, loadMore: [], refresh: 0, requests: 0}, previewClass);
+  }
   console.log('PASS card selection, pointer drag, child control, modified click, blank-space and self-navigation guards; comment busy/focus contract');
   console.log('PASS composer: rejected input, interrupted response, retained attachments, corrected retry');
   console.log('PASS public interactions: initial/duplicate surfaces, ordering, local Like, async comment, draft retention, remote removal and visible-only polling');
+  console.log('PASS preview mode: is-preview-mode and bonumark-preview-mode pages start the photo viewer and no Like, card, Quick edit, Trash, comment, refresh or Load More handler, and send no request');
 })().catch(error => {console.error(error); process.exitCode = 1;});

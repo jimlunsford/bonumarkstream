@@ -13,6 +13,8 @@
  * BMS_ROUNDTRIP_TEST_SOURCE optionally selects the application tree to test,
  * for example an older checkout; never an installed site.
  * BMS_ROUNDTRIP_REPORT optionally writes the field-by-field comparison as JSON.
+ * It also reads the Export screen as rendered: its opening sentence and its
+ * list of what Import restores, what it does not and how to recover fully.
  *
  * Runs against two disposable installs (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -214,6 +216,25 @@ try {
     $exportForm = bts_request($sites['source'], '/admin/export.php', $sourceOwner);
     $exportText = rt_flash_text($exportForm['body']);
     rt_check(str_contains($exportText, 'content-only') && str_contains($exportText, 'Comments, commenter accounts, settings, and analytics') && str_contains($exportText, 'Full recovery'), 'Export screen says it is content-only, names what it leaves out, and points to server backups');
+    // The same screen as rendered: its opening sentence, then what Import
+    // restores, what it does not and the way to full recovery, as one list.
+    $exportPage = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $exportPage->loadHTML('<?xml encoding="UTF-8">' . $exportForm['body']);
+    libxml_clear_errors();
+    $exportXpath = new DOMXPath($exportPage);
+    $exportRead = static fn(DOMNode $node): string => trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
+    $exportScope = [];
+    foreach ($exportXpath->query('//section[contains(concat(" ", normalize-space(@class), " "), " export-scope ")][h2="What Import can restore"]/dl/div') as $row) {
+        $exportScope[$exportRead($exportXpath->query('./dt', $row)->item(0) ?? $row)] = $exportRead($exportXpath->query('./dd', $row)->item(0) ?? $row);
+    }
+    $exportIntro = $exportXpath->query('//p[@class="system-intro"]')->item(0);
+    rt_check(str_starts_with($exportIntro === null ? '' : $exportRead($exportIntro), 'Exports are content-only portability, not a backup.'), 'Export screen opens by saying exports are content-only portability, not a backup');
+    $exportScopeListed = array_keys($exportScope) === ['Included', 'Not included', 'Full recovery']
+        && str_starts_with($exportScope['Not included'], 'Comments, commenter accounts, settings, and analytics.')
+        && str_starts_with($exportScope['Full recovery'], 'Keep server backups of the database and the site files');
+    rt_check($exportScopeListed, 'Export screen lists what Import restores, what it does not, and server backups for full recovery' . ($exportScopeListed ? '' : ' (got ' . json_encode($exportScope, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')'));
+    rt_check(!str_contains(strtolower($exportText), 'private backup'), 'Export screen offers no private backup packages');
     $export = bts_request($sites['source'], '/admin/export.php', $sourceOwner, ['csrf_token' => bts_token($exportForm['body']), 'export_kind' => 'full'], ['timeout' => 120]);
     rt_check($export['status'] === 200 && str_starts_with($export['body'], 'PK'), 'Source: Full export downloads as a ZIP');
     $zipPath = bts_temp_file('roundtrip-export', '.zip');

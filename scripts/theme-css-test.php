@@ -50,6 +50,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 error_reporting(E_ALL);
+require __DIR__ . '/fixtures/disposable-site.php';
 $root = dirname(__DIR__);
 require_once $root . '/_bonumark_stream/app/themes.php';
 require_once __DIR__ . '/fixtures/theme-css.php';
@@ -92,15 +93,7 @@ function btc_test_remove(string $path): void
 /** Run PHP code with the application of $tree loaded, in a new process, and return what it prints. */
 function btc_test_child(string $tree, string $code): string
 {
-    $process = proc_open([PHP_BINARY, '-r', 'require ' . var_export($tree . '/_bonumark_stream/app/themes.php', true) . '; ' . $code],
-        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    fclose($pipes[0]);
-    $output = (string)stream_get_contents($pipes[1]);
-    stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    proc_close($process);
-    return trim($output);
+    return trim(bts_capture([PHP_BINARY, '-r', 'require ' . var_export($tree . '/_bonumark_stream/app/themes.php', true) . '; ' . $code])['stdout']);
 }
 
 /** The repository files, as paths relative to $root, without .git and node_modules. */

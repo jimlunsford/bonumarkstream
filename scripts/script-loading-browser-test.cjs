@@ -1,12 +1,19 @@
-// Checks in Chrome, under the Admin's Content Security Policy, the behavior
-// that moved between scripts in Work 59B. Started by
-// scripts/script-loading-runtime-test.php against a disposable install.
+// Checks in Chrome, under the site's Content Security Policy, the behavior
+// that moved between scripts in Work 59B and the interactions the Admin and
+// public scripts provide. Started by scripts/script-loading-runtime-test.php
+// against a disposable install.
 //
 //   node script-loading-browser-test.cjs <base URL> <JSON arguments> <report directory>
 //
-// Arguments: password, and the records: media (id), revision (id), slug (the
-// revised post), post and page (the editors' file names), place (id). Chrome
-// reports the device at the saved place. Writes results.json:
+// Arguments: suite ("admin", the default, or "public"), password (the
+// owner's), and files (a directory of files to choose). For the admin suite,
+// the records: media (id), revision (id), slug (the revised post), post and
+// page (the editors' file names), place (id); Chrome reports the device at
+// the saved place. For the public suite, on a public-tour site
+// (scripts/fixtures/public-tour.php), commenterPassword (Robin's). Writes
+// results.json:
+//
+// admin suite
 //   copy         per screen and button, the text Chrome copied, the field's
 //                value, and the button's label once it copied
 //   mediaPicker  per editor and Add Media button (label and toolbar or
@@ -16,17 +23,49 @@
 //                closed it and gave focus back to the button; under
 //                <editor>-library, the same for the first button when the
 //                picker opens again after Media Library was chosen
+//   media        Media's first card as its checkbox is checked and cleared
+//                (is-selected, background and border colors), every card's
+//                is-selected after Select all shown and after clearing it,
+//                and the details dialog (modal, name, focus, Escape)
+//   pageUrl      the Page URL card (hidden, its Screen Options toggle), its
+//                previews and whether the script shows the live URL warning,
+//                as the slug changes and back, and on a new Page as the title
+//                is typed
 //   confirm      per screen, the question its data-confirm form asked, and
 //                whether declining it kept the screen
 //   heartbeat    the Admin's scheduled-post heartbeat: its first request's
 //                method, whether it sent the screen's CSRF token, and the
 //                HTTP status of the runner's answer
 //   gallery      the Stream Post editor's gallery count line after adding a
-//                photo, then after adding it again (text and is-error)
-//   places       Local Places' Find nearby (feedback, results), the place
-//                editor (the preview of a typed name, then the nearby check's
-//                status and results), and the Stream Post editor's picker
-//                (status, the place it selected)
+//                photo, then after adding it again (text and is-error); the
+//                upload status and gallery after uploading a text file, then
+//                a photo, from the gallery's picker
+//   places       Local Places' Find nearby (feedback, results), its layout
+//                at 1440 and 390 pixels, and Find nearby where the device
+//                refuses location; the place editor (its preview empty,
+//                with a typed name and cleared, the nearby check's status and
+//                results, and its layout); the Stream Post editor's picker
+//                (status, a nearby result's style, the place it selected);
+//                the add-place dialog (fields, style, the saved place)
+//   tokens       the Admin color tokens the checks compare with
+//
+// public suite
+//   feed         Home's cards before and after Load More, Quick edit on a
+//                loaded card and Escape on a first-page card (and the element
+//                focused after it), and Move to trash declined and confirmed
+//   menu         where a click inside an open post actions menu, then on a
+//                blank part of the card, leaves the page
+//   profile      the Profile editor's links, Featured work and photos
+//                editors, and Robin's blank starter rows
+//   viewer       the Profile's photos in their grid, and the photo viewer
+//                on them and on a post's gallery: what it shows, keys and
+//                buttons, focus, its boxes,
+//                the body's open class and overflow, and a second load of
+//                assets/stream.js
+//   composer     Home's composer: its photo input, five photos refused,
+//                three previewed, one removed and one moved, image sources
+//                the policy allows, and the post it published
+//
 //   violations   Content Security Policy reports
 //   errors       page errors and failed steps
 const {chromium} = require('playwright-core');
@@ -38,8 +77,39 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER
   throw Error('A disposable loopback install is required.');
 }
 const args = JSON.parse(rawArguments || '{}');
+const suite = args.suite === 'public' ? 'public' : 'admin';
 fs.mkdirSync(out, {recursive: true});
-const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: {}, places: {}, violations: [], errors: []};
+const result = suite === 'public'
+  ? {feed: {}, menu: {}, profile: {}, viewer: {}, composer: {}, violations: [], errors: []}
+  : {copy: {}, mediaPicker: {}, media: {}, pageUrl: {}, confirm: {}, heartbeat: {}, gallery: {}, places: {}, tokens: {}, violations: [], errors: []};
+
+// Runs in the page: the computed color of each Admin color token.
+const tokenColors = (names) => Object.fromEntries(names.map((name) => {
+  const probe = document.createElement('span');
+  probe.style.color = 'var(' + name + ')';
+  document.body.appendChild(probe);
+  const value = getComputedStyle(probe).color;
+  probe.remove();
+  return [name, value];
+}));
+
+// Runs in the page: a list editor's rows (those not hidden), whether its Add
+// button is disabled, the limit message it shows, and where focus is.
+const editorState = (element, selectors) => {
+  const holder = element.hasAttribute(selectors.max) ? element : element.querySelector('[' + selectors.max + ']');
+  const rows = Array.from(element.querySelectorAll(selectors.row)).filter((row) => !row.hidden);
+  const add = element.querySelector(selectors.add);
+  const limit = element.querySelector(selectors.limit);
+  const active = document.activeElement;
+  const row = active ? active.closest(selectors.row) : null;
+  return {
+    max: holder ? holder.getAttribute(selectors.max) : null,
+    rows: rows.length,
+    disabled: add ? add.disabled : null,
+    limit: limit && limit.getClientRects().length && getComputedStyle(limit).visibility !== 'hidden' ? limit.textContent.trim() : '',
+    focus: row ? 'row ' + (rows.indexOf(row) + 1) + ' ' + (active.name || active.tagName.toLowerCase()) : (active === add ? 'add' : (active ? active.tagName.toLowerCase() : '')),
+  };
+};
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
@@ -48,18 +118,28 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
     const context = await browser.newContext({viewport: {width: 1440, height: 900}, geolocation: {latitude: 33.4484, longitude: -112.074}});
     await context.grantPermissions(['clipboard-read', 'clipboard-write', 'geolocation'], {origin: base});
     await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    const watch = (target) => {
+      target.setDefaultTimeout(15000);
+      target.on('pageerror', (error) => result.errors.push(target.url() + ': ' + error.message));
+      target.on('console', (message) => {
+        if (/Content Security Policy|Refused to (execute|load)/i.test(message.text())) {
+          result.violations.push(target.url() + ': ' + message.text());
+        }
+      });
+    };
     const page = await context.newPage();
-    page.setDefaultTimeout(15000);
-    page.on('pageerror', (error) => result.errors.push(page.url() + ': ' + error.message));
-    page.on('console', (message) => {
-      if (/Content Security Policy|Refused to (execute|load)/i.test(message.text())) {
-        result.violations.push(page.url() + ': ' + message.text());
-      }
-    });
+    watch(page);
+    // Confirmations are declined unless a step accepts them; leaving an
+    // edited form is allowed.
     let question = '';
+    let acceptConfirm = false;
     page.on('dialog', async (dialog) => {
       if (dialog.type() === 'confirm') question = dialog.message();
-      await dialog.dismiss();
+      if (dialog.type() === 'beforeunload' || (dialog.type() === 'confirm' && acceptConfirm)) {
+        await dialog.accept();
+      } else {
+        await dialog.dismiss();
+      }
     });
     const step = async (label, callback) => {
       process.stdout.write(new Date().toISOString() + ' ' + label + '\n');
@@ -69,11 +149,19 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
         result.errors.push(label + ': ' + String(error.message || error).split('\n')[0]);
       }
     };
-
-    await page.goto(base + '/admin/login.php');
-    await page.locator('[name=username]').fill('owner');
-    await page.locator('[name=password]').fill(args.password);
-    await Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]);
+    const login = async (target) => {
+      await target.goto(base + '/admin/login.php');
+      await target.locator('[name=username]').fill('owner');
+      await target.locator('[name=password]').fill(args.password);
+      await Promise.all([target.waitForNavigation(), target.locator('button[type=submit]').click()]);
+    };
+    await login(page);
+    if (suite === 'public') {
+      await publicSuite();
+      await context.close();
+      return;
+    }
+    result.tokens = await page.evaluate(tokenColors, ['--admin-selected', '--admin-accent', '--admin-surface-2', '--admin-border', '--admin-border-strong', '--admin-muted', '--admin-text', '--admin-danger']);
 
     // The heartbeat asks the scheduled-post runner 5 seconds after an Admin
     // screen opens, with the screen's CSRF token. The runner answers 400 to a
@@ -105,6 +193,44 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
       await page.locator('[data-media-details-open]').first().click();
       await page.locator('[data-media-details-dialog][open]').waitFor();
       await copy('media.php', page.locator('[data-media-details-dialog] [data-copy-target="media_detail_markdown"]'), page.locator('#media_detail_markdown'));
+    });
+    // Media's selection: a card follows its checkbox and Select all shown;
+    // the details dialog is modal.
+    await step('media.php selection', async () => {
+      await page.goto(base + '/admin/media.php');
+      const card = page.locator('[data-media-item]').first();
+      const state = () => card.evaluate((element) => ({
+        checked: element.querySelector('input[name="media_ids[]"]').checked,
+        selected: element.classList.contains('is-selected'),
+        background: getComputedStyle(element).backgroundColor,
+        border: getComputedStyle(element).borderTopColor,
+      }));
+      const all = () => page.locator('[data-media-item]').evaluateAll((cards) => cards.map((element) => element.classList.contains('is-selected')));
+      result.media.initial = await state();
+      await card.locator('.media-library-select').click();
+      result.media.checked = await state();
+      await card.locator('.media-library-select').click();
+      result.media.cleared = await state();
+      await page.locator('[data-media-select-all]').check();
+      result.media.all = await all();
+      await page.locator('[data-media-select-all]').uncheck();
+      result.media.none = await all();
+      const trigger = card.locator('[data-media-details-open]');
+      await trigger.click();
+      await page.locator('[data-media-details-dialog][open]').waitFor({timeout: 3000});
+      await page.waitForFunction(() => document.activeElement && document.activeElement.closest('[data-media-details-dialog]'), null, {timeout: 3000}).catch(() => null);
+      result.media.dialog = await page.evaluate(() => {
+        const dialog = document.querySelector('[data-media-details-dialog]');
+        return {
+          modal: dialog.matches(':modal'),
+          name: (dialog.querySelector('[data-media-detail-name]') || {}).textContent || '',
+          focus: Boolean(document.activeElement && document.activeElement.closest('[data-media-details-dialog]')),
+        };
+      });
+      result.media.dialog.expected = await card.getAttribute('data-media-name');
+      await page.keyboard.press('Escape');
+      result.media.dialog.closed = await page.waitForFunction(() => !document.querySelector('[data-media-details-dialog]').open, null, {timeout: 3000}).then(() => true, () => false);
+      result.media.dialog.returned = await trigger.evaluate((element) => document.activeElement === element);
     });
     await step('media-edit.php copy', async () => {
       await page.goto(base + '/admin/media-edit.php?id=' + args.media);
@@ -207,24 +333,76 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
       });
     }
 
+    // The Page URL card: shown by default, its previews follow the slug,
+    // and a new Page's follow its title.
+    await step('page-edit.php Page URL', async () => {
+      await page.goto(base + '/admin/page-edit.php?type=published&file=' + args.page);
+      const card = page.locator('[data-editor-card="page-url"]');
+      await card.waitFor({state: 'attached'});
+      const previews = () => page.evaluate(() => {
+        const warning = document.querySelector('[data-page-slug-warning]');
+        return {
+          slug: document.querySelector('[data-page-slug-input]').value,
+          permalink: document.querySelector('[data-page-permalink-preview]').textContent.trim(),
+          finalUrl: document.querySelector('[data-page-final-url-input]').value,
+          warning: Boolean(warning && !warning.hidden),
+        };
+      });
+      result.pageUrl.card = {
+        hidden: await card.evaluate((element) => element.hidden),
+        toggle: await page.locator('[data-screen-card-toggle="page-url"]').evaluate((element) => element.checked),
+      };
+      const slug = page.locator('[data-page-slug-input]');
+      await reveal(slug);
+      result.pageUrl.initial = await previews();
+      await slug.fill('loading-page-moved');
+      result.pageUrl.moved = await previews();
+      await slug.fill('loading-page');
+      result.pageUrl.restored = await previews();
+      await page.goto(base + '/admin/page-new.php');
+      await page.locator('#page_title').fill('Fresh Page Title');
+      result.pageUrl.fresh = await previews();
+    });
+
     // The gallery's count line: a photo added from the library, then the same
     // photo again.
+    const galleryAdd = page.locator('[data-open-media-picker][data-media-picker-mode="gallery"]');
+    const galleryCount = page.locator('[data-editor-photo-gallery-count]');
+    const galleryLine = async () => ({text: (await galleryCount.textContent()).trim(), error: await galleryCount.evaluate((element) => element.classList.contains('is-error'))});
+    const galleryPaths = () => page.locator('[data-editor-photo-gallery-fields] input[name="media_gallery[]"]').evaluateAll((inputs) => inputs.map((input) => input.value));
     await step('edit.php gallery', async () => {
       await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
       await page.locator('[data-side-card-toggle]').first().waitFor({state: 'attached'});
-      const add = page.locator('[data-open-media-picker][data-media-picker-mode="gallery"]');
-      const count = page.locator('[data-editor-photo-gallery-count]');
-      const line = async () => ({text: (await count.textContent()).trim(), error: await count.evaluate((element) => element.classList.contains('is-error'))});
-      await reveal(add);
-      result.gallery.initial = await line();
+      await reveal(galleryAdd);
+      result.gallery.initial = await galleryLine();
       for (const attempt of ['added', 'again']) {
-        await add.click();
+        await galleryAdd.click();
         await page.locator('.media-picker:not([hidden]) [data-media-tab="library"]').click();
         await page.locator('.media-picker:not([hidden]) [data-insert-media]').first().click();
         await page.waitForTimeout(300);
-        result.gallery[attempt] = await line();
+        result.gallery[attempt] = await galleryLine();
       }
       await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
+    });
+    // The gallery's picker uploads only images: a text file is refused, a
+    // photo is uploaded and added.
+    await step('edit.php gallery upload', async () => {
+      const status = page.locator('.media-picker:not([hidden]) [data-media-upload-status]');
+      const upload = async (name) => {
+        await page.locator('.media-picker:not([hidden]) input[name="media_file"]').setInputFiles(path.join(args.files, name));
+        await page.locator('.media-picker:not([hidden]) [data-media-upload-insert]').click();
+      };
+      await galleryAdd.click();
+      await page.locator('.media-picker:not([hidden]) [data-media-tab="upload"]').click();
+      await upload('gallery-note.txt');
+      await page.waitForFunction(() => {
+        const element = document.querySelector('.media-picker:not([hidden]) [data-media-upload-status]');
+        return element && element.textContent.trim() !== '' && !/^Uploading/.test(element.textContent.trim());
+      }, null, {timeout: 10000});
+      result.gallery.text = {status: (await status.textContent()).trim(), line: await galleryLine(), paths: await galleryPaths()};
+      await upload('gallery-photo.png');
+      const closed = await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 10000}).then(() => true, () => false);
+      result.gallery.photo = {closed, line: await galleryLine(), paths: await galleryPaths()};
     });
 
     // Confirmations on the revision screens.
@@ -240,10 +418,18 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
     }
     // Local Places (assets/admin-places.js) and the Stream Post editor's
     // picker (assets/local-places.js).
-    const settled = (selector, busy) => page.waitForFunction(([selector, busy]) => {
+    const settled = (selector, busy, target = page) => target.waitForFunction(([selector, busy]) => {
       const element = document.querySelector(selector);
       return element && element.textContent.trim() !== '' && !new RegExp(busy).test(element.textContent);
     }, [selector, busy], {timeout: 10000});
+    // Measures at 1440 by 900 pixels, then at 390 by 844.
+    const atSizes = async (measure) => {
+      const sizes = {desktop: await measure()};
+      await page.setViewportSize({width: 390, height: 844});
+      sizes.phone = await measure();
+      await page.setViewportSize({width: 1440, height: 900});
+      return sizes;
+    };
     await step('places.php Find nearby', async () => {
       await page.goto(base + '/admin/places.php');
       await page.locator('[data-places-nearby-find]').click();
@@ -253,16 +439,92 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
         results: (await page.locator('[data-places-nearby-results]').textContent()).replace(/\s+/g, ' ').trim(),
       };
     });
+    // The directory's records and search form at both sizes.
+    await step('places.php layout', async () => {
+      await page.goto(base + '/admin/places.php');
+      result.places.layout = await atSizes(() => page.evaluate(() => {
+        const box = (element) => {
+          const r = element.getBoundingClientRect();
+          return {left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width)};
+        };
+        const records = Array.from(document.querySelectorAll('.places-record'));
+        const record = records[0];
+        const form = document.getElementById('places_q').form;
+        return {
+          records: records.length,
+          parts: ['.places-record-main', '.places-record-category', '.places-record-display', '.places-record-actions'].map((selector) => box(record.querySelector(selector))),
+          gap: records.length > 1 ? Math.round(records[1].getBoundingClientRect().top - records[0].getBoundingClientRect().bottom) : null,
+          radius: getComputedStyle(record).borderTopLeftRadius,
+          header: getComputedStyle(document.querySelector('.places-record-header')).display,
+          label: getComputedStyle(record.querySelector('.places-mobile-label')).display,
+          fields: ['input[name="q"]', 'select[name="category"]', 'button[type="submit"]'].map((selector) => box(form.querySelector(selector))),
+        };
+      }));
+    });
+    // Find nearby where the device refuses location: a context without the
+    // permission.
+    await step('places.php location refused', async () => {
+      const refused = await browser.newContext({viewport: {width: 1440, height: 900}});
+      await refused.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+      const other = await refused.newPage();
+      watch(other);
+      await login(other);
+      await other.goto(base + '/admin/places.php');
+      await other.locator('[data-places-nearby-find]').click();
+      await settled('[data-places-nearby-feedback]', 'Finding|Checking', other);
+      result.places.refused = await other.evaluate(() => {
+        const feedback = document.querySelector('[data-places-nearby-feedback]');
+        return {
+          text: feedback.textContent.trim(),
+          error: feedback.classList.contains('is-error'),
+          color: getComputedStyle(feedback).color,
+          border: getComputedStyle(feedback).borderTopColor,
+          results: document.querySelector('[data-places-nearby-results]').hidden,
+          ready: !document.querySelector('[data-places-nearby-find]').disabled,
+        };
+      });
+      await refused.close();
+    });
     await step('place-edit.php', async () => {
       await page.goto(base + '/admin/place-edit.php');
+      const preview = () => page.evaluate(() => {
+        const shown = (element) => Boolean(element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden');
+        const container = document.querySelector('[data-place-preview-container]');
+        const marker = container.querySelector('svg').parentElement;
+        const primary = container.querySelector('strong');
+        const icon = marker.querySelector('svg').getBoundingClientRect();
+        return {
+          text: primary.textContent.trim(),
+          placeholder: primary.classList.contains('is-placeholder'),
+          color: getComputedStyle(primary).color,
+          weight: getComputedStyle(primary).fontWeight,
+          empty: container.classList.contains('is-empty'),
+          border: getComputedStyle(container).borderTopColor,
+          markerHidden: marker.hidden,
+          markerShown: shown(marker),
+          icon: {width: Math.round(icon.width), height: Math.round(icon.height), fill: getComputedStyle(marker.querySelector('svg')).fill, stroke: getComputedStyle(marker.querySelector('svg')).strokeWidth},
+        };
+      });
+      result.places.editor = {empty: await preview()};
       await page.locator('#place_name').fill('Loading Bakery');
-      result.places.editor = {preview: (await page.locator('[data-place-preview-primary]').textContent()).trim()};
+      result.places.editor.filled = await preview();
+      result.places.editor.preview = result.places.editor.filled.text;
       await page.locator('#place_latitude').fill('33.4485');
       await page.locator('#place_longitude').fill('-112.0741');
-      await page.locator('[data-place-editor-nearby]').click();
+      await page.getByRole('button', {name: 'Check for nearby saved places'}).click();
       await settled('[data-place-admin-status]', 'Checking');
       result.places.editor.status = (await page.locator('[data-place-admin-status]').textContent()).trim();
       result.places.editor.results = (await page.locator('[data-place-editor-nearby-results]').textContent()).replace(/\s+/g, ' ').trim();
+      await page.locator('#place_name').fill('');
+      result.places.editor.cleared = await preview();
+      // The form and the preview rail, side by side or one after the other.
+      result.places.editor.layout = await atSizes(() => page.evaluate(() => {
+        const box = (element) => {
+          const r = element.getBoundingClientRect();
+          return {left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width)};
+        };
+        return {main: box(document.querySelector('.places-editor-main')), rail: box(document.querySelector('.places-editor-rail'))};
+      }));
     });
     await step('edit.php Local Places picker', async () => {
       await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
@@ -273,10 +535,416 @@ const result = {copy: {}, mediaPicker: {}, confirm: {}, heartbeat: {}, gallery: 
       await page.locator('.editor-location-card [data-place-nearby]').click();
       await settled('.editor-location-card [data-place-status]', 'Finding');
       result.places.picker = {status: (await page.locator('.editor-location-card [data-place-status]').textContent()).trim()};
-      await page.locator('.editor-location-card .local-places-nearby-result').first().click();
+      const nearby = page.locator('.editor-location-card .local-places-nearby-result').first();
+      result.places.picker.result = await nearby.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {minHeight: style.minHeight, padding: style.padding, radius: style.borderTopLeftRadius, background: style.backgroundColor};
+      });
+      await nearby.click();
       result.places.picker.selected = (await page.locator('.editor-location-card [data-place-selected-primary]').textContent()).trim();
     });
+    // Last, as it saves a place at the device's location: the picker's
+    // add-place dialog.
+    await step('edit.php add place', async () => {
+      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await page.locator('.editor-location-card [data-side-card-toggle]').waitFor({state: 'attached'});
+      if (await page.locator('.editor-location-card.is-collapsed').count()) {
+        await page.locator('.editor-location-card [data-side-card-toggle]').click();
+      }
+      await page.locator('.editor-location-card').getByRole('button', {name: 'Add a new place'}).click();
+      const modal = page.locator('.editor-location-card').getByRole('dialog', {name: 'Add a place'});
+      await modal.waitFor({timeout: 3000});
+      await page.waitForFunction(() => document.activeElement && document.activeElement.matches('[data-place-new-name]'), null, {timeout: 3000}).catch(() => null);
+      result.places.create = await modal.evaluate((element) => ({
+        fields: Array.from(element.querySelectorAll('input:not([type="hidden"]), select, textarea')).map((field) => {
+          const label = field.closest('label');
+          return field.tagName.toLowerCase() + ': ' + (label ? label.textContent.replace(/\s+/g, ' ').trim() : '');
+        }),
+        radius: getComputedStyle(element).borderTopLeftRadius,
+        focus: Boolean(document.activeElement && document.activeElement.matches('[data-place-new-name]')),
+      }));
+      await modal.getByLabel('Place name').fill('Loading Kiosk');
+      await modal.getByLabel('Public location label').fill('Loading Corner');
+      await modal.getByRole('button', {name: 'Save and use'}).click();
+      await page.waitForFunction(() => {
+        const element = document.querySelector('.editor-location-card [data-place-selected-primary]');
+        return element && element.textContent.trim() !== '';
+      }, null, {timeout: 10000});
+      result.places.create.selected = {
+        primary: (await page.locator('.editor-location-card [data-place-selected-primary]').textContent()).trim(),
+        secondary: (await page.locator('.editor-location-card [data-place-selected-secondary]').textContent()).trim(),
+        status: (await page.locator('.editor-location-card [data-place-status]').textContent()).trim(),
+        closed: await modal.isHidden(),
+      };
+    });
     await context.close();
+
+    async function publicSuite() {
+      // Home: Load More, then Quick edit and Move to trash on a card it added
+      // and on a first-page card.
+      const card = (url) => page.locator('.stream-feed [data-stream-card][data-stream-url="' + url + '"]');
+      const cards = () => page.locator('.stream-feed [data-stream-card]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-stream-url')));
+      const openMenu = async (target) => {
+        if (!await target.locator('details[data-stream-actions-menu]').evaluate((menu) => menu.open)) {
+          await target.locator('summary.stream-post-actions-toggle').click();
+        }
+      };
+      await step('Home Load More', async () => {
+        await page.goto(base + '/');
+        result.feed.first = await cards();
+        await page.locator('.pagination-load-more .pagination-older a').click();
+        await page.waitForFunction(() => /more posts? loaded/.test((document.getElementById('stream-load-status') || {}).textContent || ''), null, {timeout: 10000});
+        result.feed.loaded = await cards();
+      });
+      await step('Quick edit on a loaded card', async () => {
+        const target = card('/stream/plain-note/');
+        await openMenu(target);
+        await target.locator('[data-stream-quick-edit-open]').click();
+        const form = target.locator('[data-stream-quick-edit-form]');
+        const textarea = form.locator('[data-stream-quick-edit-textarea]');
+        result.feed.quickEdit = {opened: await form.waitFor({timeout: 3000}).then(() => true, () => false)};
+        if (!result.feed.quickEdit.opened) return;
+        result.feed.quickEdit.focused = await page.waitForFunction((element) => document.activeElement === element, await textarea.elementHandle(), {timeout: 3000}).then(() => true, () => false);
+        result.feed.quickEdit.contentHidden = await target.locator('[data-stream-quick-edit-content]').isHidden();
+        await textarea.fill('Edited after Load More.');
+        await form.locator('[data-stream-quick-edit-save]').click();
+        result.feed.quickEdit.closed = await form.waitFor({state: 'hidden', timeout: 10000}).then(() => true, () => false);
+        result.feed.quickEdit.text = (await target.locator('[data-stream-quick-edit-content]').textContent()).trim();
+      });
+      await step('Quick edit Escape on a first-page card', async () => {
+        const target = card('/stream/quote-note/');
+        const content = target.locator('[data-stream-quick-edit-content]');
+        const before = (await content.textContent()).trim();
+        await openMenu(target);
+        const open = target.locator('[data-stream-quick-edit-open]');
+        await open.click();
+        const form = target.locator('[data-stream-quick-edit-form]');
+        const textarea = form.locator('[data-stream-quick-edit-textarea]');
+        result.feed.escape = {opened: await form.waitFor({timeout: 3000}).then(() => true, () => false)};
+        if (!result.feed.escape.opened) return;
+        const saved = await textarea.inputValue();
+        await textarea.fill('Not saved.');
+        await textarea.press('Escape');
+        result.feed.escape.closed = await form.isHidden();
+        result.feed.escape.kept = (await content.textContent()).trim() === before && await content.isVisible();
+        result.feed.escape.restored = await textarea.inputValue() === saved;
+        result.feed.escape.focus = await page.evaluate(() => document.activeElement ? document.activeElement.tagName.toLowerCase() : '');
+      });
+      await step('Move to trash on a loaded card', async () => {
+        const target = card('/stream/long-read/');
+        const submit = target.locator('[data-stream-trash-submit]');
+        const url = page.url();
+        await openMenu(target);
+        question = '';
+        await submit.click();
+        await page.waitForTimeout(500);
+        result.feed.trash = {question, kept: await target.count() === 1 && page.url() === url};
+        if (!result.feed.trash.kept) return;
+        await openMenu(target);
+        question = '';
+        acceptConfirm = true;
+        await submit.click();
+        const removed = await target.waitFor({state: 'detached', timeout: 10000}).then(() => true, () => false);
+        acceptConfirm = false;
+        result.feed.trash.confirmed = {
+          question,
+          removed,
+          stayed: page.url() === url,
+          announcement: removed ? ((await page.locator('[data-stream-trash-announcement]').textContent().catch(() => '')) || '').trim() : '',
+        };
+      });
+      await step('Move to trash on a first-page card', async () => {
+        const target = card('/stream/quote-note/');
+        await openMenu(target);
+        question = '';
+        await target.locator('[data-stream-trash-submit]').click();
+        await page.waitForTimeout(500);
+        result.feed.firstTrash = {question, kept: await target.count() === 1};
+      });
+      // A click inside the open actions menu stays on the page; a click on
+      // a blank part of the card opens the post.
+      await step('Post actions menu click', async () => {
+        const target = card('/stream/quote-note/');
+        await openMenu(target);
+        const url = page.url();
+        await target.locator('.stream-post-actions-popover').dispatchEvent('click');
+        await page.waitForTimeout(700);
+        result.menu.popover = page.url() === url ? 'stayed' : new URL(page.url()).pathname;
+        await target.dispatchEvent('click');
+        await page.waitForURL((address) => address.pathname === '/stream/quote-note/', {timeout: 5000}).catch(() => null);
+        result.menu.blank = new URL(page.url()).pathname;
+      });
+
+      // The Profile editor: links, Featured work and photos.
+      const linkEditor = {row: '[data-profile-link-row]', add: '[data-profile-link-add]', limit: '[data-profile-link-limit]', max: 'data-max-links'};
+      const featuredEditor = {row: '[data-profile-featured-row]', add: '[data-profile-featured-add]', limit: '[data-profile-featured-limit]', max: 'data-max-featured'};
+      const photoEditor = {row: '[data-profile-photo-row]', add: '[data-profile-photo-add]', limit: '[data-profile-photo-limit]', max: 'data-max-photos'};
+      await step('Profile links editor', async () => {
+        await page.goto(base + '/account.php?section=profile');
+        // The form's Links section, found by its heading.
+        const editor = page.getByRole('heading', {name: 'Links', exact: true}).locator('xpath=ancestor::section[1]');
+        const add = editor.getByRole('button', {name: 'Add Link', exact: true});
+        const state = () => editor.evaluate(editorState, linkEditor);
+        result.profile.links = {initial: await state()};
+        await add.click();
+        result.profile.links.added = await state();
+        for (let clicks = 0; clicks < 10 && !await add.isDisabled(); clicks++) {
+          await add.click();
+        }
+        result.profile.links.full = await state();
+        await editor.locator('[data-profile-link-row]').last().locator('[data-profile-link-remove]').click();
+        result.profile.links.removed = await state();
+      });
+      await step('Profile Featured work editor', async () => {
+        // The form's Featured work section, found by its heading.
+        const editor = page.getByRole('heading', {name: 'Featured work', exact: true}).locator('xpath=ancestor::section[1]');
+        const add = editor.getByRole('button', {name: 'Add featured item', exact: true});
+        const row = (index) => editor.locator('[data-profile-featured-row]').nth(index);
+        const fields = (target) => target.evaluate((element) => {
+          const input = element.querySelector('[data-profile-featured-target]');
+          const title = element.querySelector('[data-profile-featured-title]');
+          return {type: element.querySelector('[data-profile-featured-type]').value, list: input.getAttribute('list') || '', placeholder: input.getAttribute('placeholder'), titleRequired: title.required, titlePlaceholder: title.getAttribute('placeholder')};
+        });
+        const state = () => editor.evaluate(editorState, featuredEditor);
+        result.profile.featured = {initial: await state(), rows: []};
+        for (let index = 0; index < result.profile.featured.initial.rows; index++) {
+          result.profile.featured.rows.push(await fields(row(index)));
+        }
+        result.profile.featured.changed = {};
+        for (const type of ['stream', 'page', 'external']) {
+          await row(2).locator('[data-profile-featured-type]').selectOption(type);
+          result.profile.featured.changed[type] = await fields(row(2));
+        }
+        await add.click();
+        result.profile.featured.added = await state();
+        result.profile.featured.added.fields = await fields(row(3));
+        await row(3).locator('[data-profile-featured-remove]').click();
+        result.profile.featured.removed = await state();
+      });
+      // Robin's Profile has no links or Featured work: one blank row each.
+      await step('Profile starter rows', async () => {
+        const robinContext = await browser.newContext({viewport: {width: 1440, height: 900}});
+        await robinContext.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+        const robin = await robinContext.newPage();
+        watch(robin);
+        await robin.goto(base + '/account.php');
+        const form = robin.locator('form:has(input[name="action"][value="login"])');
+        await form.locator('[name=username]').fill('robin');
+        await form.locator('[name=password]').fill(args.commenterPassword);
+        await Promise.all([robin.waitForNavigation(), form.locator('button[type=submit]').click()]);
+        await robin.goto(base + '/account.php?section=profile');
+        const focused = () => robin.evaluate(() => document.activeElement ? document.activeElement.name || '' : '');
+        const links = robin.getByRole('heading', {name: 'Links', exact: true}).locator('xpath=ancestor::section[1]');
+        const linkRows = links.locator('[data-profile-link-row]');
+        result.profile.starter = {links: {rows: await linkRows.count(), blank: await linkRows.first().locator('input').evaluateAll((inputs) => inputs.every((input) => input.value === ''))}};
+        await links.getByRole('button', {name: 'Add Link', exact: true}).click();
+        result.profile.starter.links.afterAdd = await linkRows.count();
+        result.profile.starter.links.focus = await focused();
+        await linkRows.first().locator('input').first().fill('Notes');
+        await links.getByRole('button', {name: 'Add Link', exact: true}).click();
+        result.profile.starter.links.afterFilled = await linkRows.count();
+        const featured = robin.getByRole('heading', {name: 'Featured work', exact: true}).locator('xpath=ancestor::section[1]');
+        const featuredRows = featured.locator('[data-profile-featured-row]');
+        result.profile.starter.featured = {rows: await featuredRows.count()};
+        await featured.getByRole('button', {name: 'Add featured item', exact: true}).click();
+        result.profile.starter.featured.afterAdd = await featuredRows.count();
+        result.profile.starter.featured.focus = await focused();
+        await featuredRows.first().locator('[data-profile-featured-target]').fill('https://example.org/notes');
+        await featured.getByRole('button', {name: 'Add featured item', exact: true}).click();
+        result.profile.starter.featured.afterFilled = await featuredRows.count();
+        await robinContext.close();
+      });
+
+      // The photo viewer, on the Profile's photos.
+      const viewerState = () => page.evaluate(() => {
+        const viewer = document.querySelector('[role="dialog"][aria-label="Photo viewer"]');
+        if (!viewer) return null;
+        const image = viewer.querySelector('[data-stream-media-viewer-image]');
+        const close = viewer.querySelector('[data-stream-media-viewer-close]');
+        const frame = viewer.getBoundingClientRect();
+        const button = close.getBoundingClientRect();
+        const active = document.activeElement;
+        const at = (x, y, selector) => {
+          const element = document.elementFromPoint(x, y);
+          return Boolean(element && element.closest(selector));
+        };
+        return {
+          hidden: viewer.hidden,
+          status: viewer.querySelector('[data-stream-media-viewer-status]').textContent,
+          src: image.getAttribute('src') || '',
+          alt: image.alt,
+          loaded: image.complete && image.naturalWidth > 0,
+          focus: active ? (active.getAttribute('aria-label') || active.textContent.trim()) : '',
+          open: document.body.classList.contains('stream-media-viewer-open'),
+          overflow: getComputedStyle(document.body).overflow,
+          position: getComputedStyle(viewer).position,
+          box: [frame.left, frame.top, frame.width, frame.height].map(Math.round),
+          viewport: [innerWidth, innerHeight],
+          covers: at(innerWidth / 2, 8, '[aria-label="Photo viewer"]') && at(8, innerHeight - 8, '[aria-label="Photo viewer"]'),
+          close: {name: close.getAttribute('aria-label'), box: [button.left, button.top, button.width, button.height].map(Math.round), onTop: at(button.left + button.width / 2, button.top + button.height / 2, '[data-stream-media-viewer-close]')},
+        };
+      });
+      await step('Profile photo viewer', async () => {
+        await page.goto(base + '/profile/owner/');
+        const links = page.getByRole('group', {name: 'Profile photos'}).getByRole('link');
+        const viewer = page.getByRole('dialog', {name: 'Photo viewer', includeHidden: true});
+        result.viewer.links = await links.evaluateAll((nodes) => nodes.map((node) => ({href: node.href, alt: (node.querySelector('img') || {}).alt || ''})));
+        // Where the photos sit on the Profile before one is opened.
+        result.viewer.grid = await links.evaluateAll((nodes) => nodes.map((node) => {
+          const box = node.getBoundingClientRect();
+          return {left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height)};
+        }));
+        await links.nth(1).click();
+        if (!await viewer.waitFor({timeout: 3000}).then(() => true, () => false)) {
+          result.viewer.opened = {hidden: true, url: page.url()};
+          return;
+        }
+        await page.waitForFunction(() => { const image = document.querySelector('[data-stream-media-viewer-image]'); return image && image.complete && image.naturalWidth > 0; }, null, {timeout: 5000}).catch(() => null);
+        result.viewer.opened = await viewerState();
+        await page.keyboard.press('ArrowRight');
+        result.viewer.next = await viewerState();
+        await page.keyboard.press('ArrowRight');
+        result.viewer.wrapped = await viewerState();
+        await page.keyboard.press('ArrowLeft');
+        result.viewer.back = await viewerState();
+        await page.getByRole('button', {name: 'Previous photo'}).click({timeout: 3000});
+        result.viewer.previous = await viewerState();
+        await page.keyboard.press('Escape');
+        result.viewer.escaped = Object.assign(await viewerState(), {returned: await links.nth(1).evaluate((element) => document.activeElement === element)});
+        await links.nth(0).click();
+        await viewer.waitFor({timeout: 3000});
+        await page.getByRole('button', {name: 'Close photo viewer'}).click({timeout: 3000});
+        result.viewer.closed = Object.assign(await viewerState(), {returned: await links.nth(0).evaluate((element) => document.activeElement === element)});
+        // A second copy of assets/stream.js adds no second viewer or
+        // controller: the Close button keeps one click listener.
+        const session = await context.newCDPSession(page);
+        const listeners = async () => {
+          const {result: handle} = await session.send('Runtime.evaluate', {expression: 'document.querySelector("[data-stream-media-viewer-close]")'});
+          const {listeners: found} = await session.send('DOMDebugger.getEventListeners', {objectId: handle.objectId});
+          await session.send('Runtime.releaseObject', {objectId: handle.objectId});
+          return found.filter((listener) => listener.type === 'click').length;
+        };
+        result.viewer.controllers = {before: await listeners()};
+        const script = await page.evaluate(() => (Array.from(document.scripts).map((element) => element.src).find((src) => /\/assets\/stream\.js(\?|$)/.test(src))) || '');
+        await page.addScriptTag({url: script});
+        result.viewer.controllers.after = await listeners();
+        result.viewer.controllers.viewers = await viewer.count();
+        await session.detach();
+      });
+      await step('Post gallery viewer', async () => {
+        await page.goto(base + '/stream/harbor-walk/');
+        await page.getByRole('group', {name: /^Photo gallery with/}).getByRole('link').first().click();
+        await page.getByRole('dialog', {name: 'Photo viewer'}).waitFor({timeout: 3000});
+        result.viewer.post = await viewerState();
+        await page.keyboard.press('Escape');
+      });
+
+      // The photos editor: reorder, remove and add, then save.
+      await step('Profile photos editor', async () => {
+        await page.goto(base + '/account.php?section=profile');
+        // The form's Photos section, found by its heading, and its buttons by
+        // their names.
+        const editor = page.getByRole('heading', {name: 'Photos', exact: true}).locator('xpath=ancestor::section[1]');
+        const rows = editor.locator('[data-profile-photo-row]:not([hidden])');
+        const add = editor.getByRole('button', {name: 'Add Photo', exact: true});
+        const state = async () => Object.assign(await editor.evaluate(editorState, photoEditor), await editor.evaluate((element) => {
+          const active = Array.from(element.querySelectorAll('[data-profile-photo-row]')).filter((row) => !row.hidden);
+          const button = (row, name) => Array.from(row.querySelectorAll('button')).find((control) => control.textContent.trim() === name) || {};
+          return {
+            photos: active.map((row) => row.querySelector('[data-profile-photo-alt]').value || '(new)'),
+            up: active.map((row) => button(row, 'Move up').disabled),
+            down: active.map((row) => button(row, 'Move down').disabled),
+            removals: Array.from(element.querySelectorAll('[data-profile-photo-removals] input')).map((input) => input.value.replace(/^.*\//, '')),
+          };
+        }));
+        result.profile.photos = {initial: await state()};
+        await rows.nth(0).getByRole('button', {name: 'Move down', exact: true}).click();
+        result.profile.photos.down = await state();
+        await rows.nth(2).getByRole('button', {name: 'Move up', exact: true}).click();
+        result.profile.photos.up = await state();
+        await rows.nth(2).getByRole('button', {name: 'Remove', exact: true}).click();
+        result.profile.photos.removed = await state();
+        await add.click();
+        result.profile.photos.added = await state();
+        if (!await add.isDisabled()) await add.click();
+        result.profile.photos.full = await state();
+        // The new rows stay empty: take them away before saving.
+        for (let tries = 0; tries < 4 && await rows.count() > 2; tries++) {
+          await rows.last().getByRole('button', {name: 'Remove', exact: true}).click();
+        }
+        result.profile.photos.saving = await state();
+        await Promise.all([page.waitForNavigation(), page.locator('form.profile-edit-form button[type="submit"]', {hasText: 'Save Profile'}).click()]);
+      });
+
+      // Last, as it publishes a post: Home's composer and its photos.
+      await step('Composer photos', async () => {
+        await page.goto(base + '/');
+        const form = page.locator('[data-stream-form]').first();
+        await form.waitFor({state: 'attached'});
+        const input = form.locator('[data-stream-file]');
+        const preview = form.locator('[data-stream-preview]');
+        const file = (n) => path.join(args.files, 'composer-photo-' + n + '.png');
+        const chosen = () => input.evaluate((element) => Array.from(element.files).map((item) => item.name));
+        const items = () => preview.evaluate((element) => Array.from(element.querySelectorAll('.stream-compose-preview-item')).map((item) => {
+          const image = item.querySelector('img');
+          return {
+            src: image ? image.getAttribute('src') : '',
+            loaded: Boolean(image && image.complete && image.naturalWidth > 0),
+            name: item.querySelector('.stream-compose-preview-name').textContent,
+            type: item.querySelector('.stream-compose-preview-type').textContent,
+          };
+        }));
+        const loadedAll = async (count) => page.waitForFunction(([element, count]) => {
+          const images = element.querySelectorAll('img');
+          return images.length === count && Array.from(images).every((image) => image.complete);
+        }, [await preview.elementHandle(), count], {timeout: 5000}).catch(() => null);
+        result.composer.input = await input.evaluate((element) => ({name: element.name, multiple: element.multiple, max: element.getAttribute('data-stream-max-files')}));
+        await input.setInputFiles([1, 2, 3, 4, 5].map(file));
+        result.composer.five = {
+          text: (await preview.textContent()).trim(),
+          error: await preview.evaluate((element) => element.classList.contains('has-error')),
+          files: (await chosen()).length,
+        };
+        await input.setInputFiles([1, 2, 3].map(file));
+        await loadedAll(3);
+        result.composer.three = await items();
+        await preview.locator('.stream-compose-preview-item').nth(1).locator('.stream-compose-preview-remove').click();
+        await loadedAll(2);
+        result.composer.removed = {items: await items(), files: await chosen(), focus: await input.evaluate((element) => document.activeElement === element)};
+        // The previews' earlier blob: URLs no longer load once revoked.
+        result.composer.earlier = await page.evaluate((urls) => Promise.all(urls.map((url) => new Promise((resolve) => {
+          const image = new Image();
+          image.onload = () => resolve('loads');
+          image.onerror = () => resolve('revoked');
+          image.src = url;
+        }))), result.composer.three.map((item) => item.src));
+        await preview.locator('.stream-compose-preview-item').nth(0).getByRole('button', {name: 'Move photo right'}).click();
+        await loadedAll(2);
+        result.composer.moved = {items: await items(), files: await chosen()};
+        // Image sources the page's policy allows: data:, and https: and
+        // http: addresses (whose requests this test then stops).
+        result.composer.sources = await page.evaluate(async () => {
+          const refused = [];
+          const listener = (event) => refused.push(event.violatedDirective + ' ' + event.blockedURI);
+          document.addEventListener('securitypolicyviolation', listener);
+          const probe = (url) => new Promise((resolve) => {
+            const image = new Image();
+            image.onload = () => resolve('loads');
+            image.onerror = () => resolve('fails');
+            image.src = url;
+          });
+          const data = await probe('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=');
+          await probe('https://images.fixture.test/probe.png');
+          await probe('http://images.fixture.test/probe.png');
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          document.removeEventListener('securitypolicyviolation', listener);
+          return {data, refused};
+        });
+        await form.locator('[data-stream-body]').fill('Two photos from the composer.');
+        await Promise.all([page.waitForNavigation({timeout: 15000}), form.locator('[data-stream-submit]').click()]);
+        result.composer.after = new URL(page.url()).pathname;
+      });
+    }
   } catch (error) {
     result.errors.push(String(error && error.stack || error));
   } finally {

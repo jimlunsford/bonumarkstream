@@ -2,6 +2,7 @@
 /** Baseline reproduction plus a mutation control exercising the same regression assertions. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit('CLI only.'); }
+require __DIR__ . '/fixtures/disposable-site.php';
 require_once __DIR__ . '/api-test-server.php';
 require_once __DIR__ . '/fixtures/api-server-baseline.php';
 $root = sys_get_temp_dir() . '/bms-server-negative-' . bin2hex(random_bytes(8));
@@ -42,9 +43,7 @@ try {
         $child .= '} finally { if ($server !== null) { $server->stop(); } if (is_resource($held)) { fclose($held); } }';
         file_put_contents($root . '/failure.php', $child);
         $started = microtime(true);
-        $process = proc_open([PHP_BINARY, $root . '/failure.php'], [0 => ['pipe', 'r'], 1 => ['file', $root . '/' . $case . '.log', 'a'], 2 => ['file', $root . '/' . $case . '.log', 'a']], $pipes);
-        fclose($pipes[0]);
-        $status = proc_close($process);
+        $status = bts_command([PHP_BINARY, $root . '/failure.php'], $root . '/' . $case . '.log', 60)['status'];
         $failureLog = (string)file_get_contents($root . '/' . $case . '.log');
         echo $failureLog;
         if ($status === 0 || microtime(true) - $started > 12
@@ -57,10 +56,7 @@ try {
     $source = str_replace('$mismatch = $mismatch || !$owned;', '$owned = true; $mismatch = false;', $source, $count);
     if ($count !== 1) { throw new RuntimeException('Mutation anchor changed'); }
     file_put_contents($root . '/mutant.php', $source);
-    $process = proc_open([PHP_BINARY, __DIR__ . '/api-test-server-test.php', '--helper', $root . '/mutant.php'],
-        [0 => ['pipe', 'r'], 1 => ['file', $root . '/mutant.log', 'a'], 2 => ['file', $root . '/mutant.log', 'a']], $pipes);
-    fclose($pipes[0]);
-    $exit = proc_close($process);
+    $exit = bts_command([PHP_BINARY, __DIR__ . '/api-test-server-test.php', '--helper', $root . '/mutant.php'], $root . '/mutant.log', 300)['status'];
     $log = (string)file_get_contents($root . '/mutant.log');
     echo $log;
     if ($exit === 0 || !str_contains($log, 'Incorrect identity was accepted')) {

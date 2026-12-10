@@ -5,23 +5,47 @@
 //
 //   node service-worker-browser.cjs <phase> <base URL> <report directory> <profile directory>
 //
-// Both phases use one Chrome profile, so the second finds what the first left
+// The phases use one Chrome profile, so each finds what the one before left
 // in the worker's cache:
 //   install  open the home page, wait for the worker to install and activate,
-//            open the page again under its control, and fetch the manifest's
-//            icons through it
+//            record what its install stored, open the page again under its
+//            control, and fetch the manifest's icons through it
 //   edited   open the home page and fetch the icons again
+//   private  as the owner, whose session cookies BMS_SW_COOKIES holds: from
+//            the home page, fetch the addresses BMS_SW_VISITS names under
+//            "fetch" (a JSON list), open the pages it names under "pages",
+//            and record what the worker's cache then holds
+//   clear    as the owner, whose session cookies BMS_SW_COOKIES holds (a JSON
+//            object of name and value): open the home page and plant probes,
+//            an entry in the worker's cache at an address no page fetches, a
+//            second cache named as the worker names its caches, and a cache
+//            that is not Bonumark's; then open Admin > Reading and follow its
+//            link that clears the app's caches, and wait, at most 10 seconds,
+//            until the worker's probes are gone
+//   stream   as the owner, whose session cookies BMS_SW_COOKIES holds, on a
+//            site without the app metadata: in a 1440 by 900 window, use the
+//            Stream cards of the posts BMS_SW_STREAM names (a JSON object of
+//            menu, edit, like, trash and keep, each a post's slug) as a
+//            person does: open a card's Post options menu, Quick edit a post
+//            and save it, like a post, and move a post to Trash, first
+//            cancelling and then accepting the question that asks first
 //
 // Each phase writes results-<phase>.json: the worker's state, whether it
 // controls the page, the theme stylesheet the page links and the value of
 // --bms-sw-probe it applies, each manifest icon with the SHA-256 of the bytes
-// the page received, and the addresses in the worker's cache.
+// the page received, and the addresses in the worker's cache; the install
+// phase also writes the addresses its install stored (precached); the
+// private phase writes each fetch and page with its status and whether the
+// worker controlled it, and the addresses in the worker's cache (visits); the
+// clear phase writes the link it followed and the probes before and after
+// instead; the stream phase writes what each step showed (stream), with the
+// error of a step that failed, and goes on to the next step.
 const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
 const [phase, base, out, profile] = process.argv.slice(2);
-if (!['install', 'edited'].includes(phase) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || !out || !profile || process.env.BMS_DB_DANGER_RESET !== '1') {
+if (!['install', 'edited', 'private', 'clear', 'stream'].includes(phase) || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || !out || !profile || process.env.BMS_DB_DANGER_RESET !== '1') {
   throw Error('A phase and a disposable loopback install are required.');
 }
 fs.mkdirSync(out, {recursive: true});
@@ -45,6 +69,46 @@ async function workerState() {
     });
   }
   return {state: active ? active.state : 'no active worker', script: active ? active.scriptURL : ''};
+}
+
+// Runs in the page: the addresses in the caches the worker names.
+async function cachedAddresses() {
+  const cached = [];
+  for (const name of await caches.keys()) {
+    if (name.indexOf('bonumark-stream-static-') !== 0) continue;
+    const cache = await caches.open(name);
+    for (const request of await cache.keys()) cached.push(request.url);
+  }
+  return cached;
+}
+
+// The private phase, after the home page: fetch the addresses through the
+// worker, open the pages, then read the worker's cache.
+async function privateVisits(page) {
+  const visits = JSON.parse(process.env.BMS_SW_VISITS || '{}');
+  const fetched = await page.evaluate(async (addresses) => {
+    const out = [];
+    for (const address of addresses) {
+      try {
+        const response = await fetch(address, {credentials: 'same-origin'});
+        await response.arrayBuffer();
+        out.push({address, status: response.status});
+      } catch (error) {
+        out.push({address, status: 0});
+      }
+    }
+    return {controlled: Boolean(navigator.serviceWorker && navigator.serviceWorker.controller), fetched: out};
+  }, (visits.fetch || []).map((address) => base + address));
+  result.steps.push('fetched');
+  const pages = [];
+  for (const address of visits.pages || []) {
+    const response = await page.goto(base + address, {waitUntil: 'load', timeout: 15000});
+    pages.push({address, status: response ? response.status() : 0, controlled: await page.evaluate(() => Boolean(navigator.serviceWorker && navigator.serviceWorker.controller))});
+  }
+  result.steps.push('pages');
+  // The worker stores what it fetched after answering: give it a moment.
+  await page.waitForTimeout(1000);
+  return {fetchedFrom: fetched, pages, cached: await page.evaluate(cachedAddresses)};
 }
 
 // Runs in the page: what it links and applies, the manifest icons as the page
@@ -84,6 +148,188 @@ async function pageState() {
   };
 }
 
+// Runs in the page: the probes of the clear phase. With plant, put them in
+// place first. Then report, every 250 ms for at most 10 seconds until the
+// worker's probes are gone when wait is set: whether the worker's cache holds
+// its probe, whether the second cache of the worker's naming is there, and
+// whether the cache that is not Bonumark's is. Reading a cache that is gone
+// must not make it again, so this asks caches.has() first.
+async function probes([base, address, plant, wait]) {
+  const url = base + address;
+  const report = async () => {
+    const names = await caches.keys();
+    const worker = names.filter((name) => name.indexOf('bonumark-stream-static-v') === 0);
+    let probe = false;
+    for (const name of worker) {
+      if (await caches.has(name) && await (await caches.open(name)).match(url)) probe = true;
+    }
+    return {caches: names, probe, prefixed: await caches.has('bonumark-stream-static-probe'), other: await caches.has('bms-test-other-cache')};
+  };
+  if (plant) {
+    for (const name of (await caches.keys()).filter((name) => name.indexOf('bonumark-stream-static-v') === 0)) {
+      await (await caches.open(name)).put(url, new Response('probe'));
+    }
+    await (await caches.open('bonumark-stream-static-probe')).put(url, new Response('probe'));
+    await (await caches.open('bms-test-other-cache')).put(url, new Response('probe'));
+  }
+  let state = await report();
+  for (let waited = 0; wait && (state.probe || state.prefixed) && waited < 10000; waited += 250) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    state = await report();
+  }
+  return state;
+}
+
+// The clear phase, after the home page: plant the probes, then follow Admin >
+// Reading's link that clears the caches.
+async function clearCaches(page) {
+  const address = '/assets/bms-clear-probe.css';
+  const clear = {before: await page.evaluate(probes, [base, address, true, false])};
+  result.steps.push('probes');
+  await page.goto(base + '/admin/settings-reading.php', {waitUntil: 'load', timeout: 15000});
+  const link = page.locator('a[href*="bms-pwa-clear"]').first();
+  if (await link.count() === 0) throw Error('Admin > Reading shows no link that clears the caches (' + page.url() + ').');
+  clear.link = await link.getAttribute('href');
+  clear.label = (await link.textContent() || '').trim();
+  await Promise.all([page.waitForURL(/bms-pwa-clear/, {timeout: 15000}), link.click()]);
+  await page.waitForLoadState('load', {timeout: 15000});
+  result.steps.push('followed the link');
+  clear.url = page.url();
+  clear.script = await page.evaluate(() => Boolean(document.querySelector('script[src*="assets/pwa.js"]')));
+  clear.after = await page.evaluate(probes, [base, address, false, true]);
+  result.steps.push('waited');
+  return clear;
+}
+
+// The stream phase, on the home page: the Stream cards as a person uses
+// them. What each step shows goes into out as the step ends; a step that
+// fails records its error there and the next step still runs.
+async function streamCard(page, out) {
+  const slugs = JSON.parse(process.env.BMS_SW_STREAM || '{}');
+  const card = (slug) => page.locator('[data-stream-card][data-stream-url*="/' + slug + '/"]').first();
+  // The parts are found by their structure, role and words, so that what
+  // the Stream's classes and script hooks do is what the steps observe.
+  const menuOf = (cardLocator) => cardLocator.locator('details:has([role="group"])');
+  // Open a card's Post options menu, unless it is open.
+  const openMenu = async (cardLocator) => {
+    const details = menuOf(cardLocator);
+    if (!(await details.evaluate((element) => element.open))) await details.locator('summary').click();
+  };
+  const style = (locator, properties, pseudo) => locator.evaluate((element, args) => {
+    const style = getComputedStyle(element, args[1] || null);
+    const out = {};
+    for (const property of args[0]) out[property] = style.getPropertyValue(property);
+    return out;
+  }, [properties, pseudo || null]);
+  const step = async (name, run) => {
+    out[name] = {};
+    try {
+      await run(out[name]);
+    } catch (error) {
+      out[name].error = String(error && error.message || error).split('\n')[0];
+    }
+    result.steps.push(name);
+  };
+
+  // The Post options menu, closed and then open.
+  await step('menu', async (menuOut) => {
+    const menu = menuOf(card(slugs.menu));
+    const toggle = menu.locator('summary');
+    const popover = menu.locator('[role="group"]');
+    menuOut.closed = {open: await menu.evaluate((element) => element.open), popoverVisible: await popover.isVisible()};
+    menuOut.toggle = {box: await toggle.boundingBox(), style: await style(toggle, ['display', 'border-top-left-radius', 'list-style-type', 'cursor']), marker: await style(toggle, ['content'], '::marker')};
+    await toggle.click();
+    await popover.waitFor({state: 'visible', timeout: 5000});
+    await popover.scrollIntoViewIfNeeded();
+    menuOut.opened = {
+      open: await menu.evaluate((element) => element.open),
+      menuBox: await menu.boundingBox(),
+      toggleBox: await toggle.boundingBox(),
+      popoverBox: await popover.boundingBox(),
+      cardBox: await card(slugs.menu).boundingBox(),
+      popover: await style(popover, ['position', 'z-index']),
+      popoverInner: await popover.evaluate((element) => element.clientWidth),
+      items: await popover.locator('a, button').evaluateAll((items) => items.map((item) => {
+        const box = item.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return {
+          text: item.textContent.trim(),
+          width: box.width,
+          height: box.height,
+          display: getComputedStyle(item).display,
+          textAlign: getComputedStyle(item).textAlign,
+          reached: hit !== null && item.contains(hit),
+        };
+      })),
+    };
+    await toggle.click();
+    menuOut.closedAgain = {open: await menu.evaluate((element) => element.open), popoverVisible: await popover.isVisible()};
+  });
+
+  // Quick edit: open the card's form from its menu, change the text, save.
+  await step('quickEdit', async (quickOut) => {
+    const edit = card(slugs.edit);
+    const form = edit.locator('form:has(textarea[name="body"])');
+    const content = edit.locator('.stream-card-content');
+    const textarea = form.locator('textarea[name="body"]');
+    await openMenu(edit);
+    await edit.getByRole('button', {name: 'Quick edit', exact: true}).click();
+    await form.waitFor({state: 'visible', timeout: 5000});
+    quickOut.opened = {
+      formVisible: await form.isVisible(),
+      contentVisible: await content.isVisible(),
+      menuOpen: await menuOf(edit).evaluate((element) => element.open),
+      text: await textarea.inputValue(),
+      focused: await textarea.evaluate((element) => document.activeElement === element),
+    };
+    await textarea.fill('Saved from the card in Chrome.');
+    await form.getByRole('button', {name: 'Save', exact: true}).click();
+    await form.waitFor({state: 'hidden', timeout: 10000});
+    quickOut.saved = {contentVisible: await content.isVisible(), content: (await content.innerText()).trim(), url: page.url()};
+  });
+
+  // Like: the button records the like and shows it.
+  await step('like', async (likeOut) => {
+    const like = card(slugs.like).locator('button[data-like-endpoint]');
+    likeOut.before = {pressed: await like.getAttribute('aria-pressed'), count: (await like.locator('.stream-like-text').innerText()).trim()};
+    await like.click();
+    await page.waitForFunction((element) => element.getAttribute('aria-pressed') === 'true' && !element.classList.contains('is-busy'), await like.elementHandle(), {timeout: 10000});
+    likeOut.after = {pressed: await like.getAttribute('aria-pressed'), count: (await like.locator('.stream-like-text').innerText()).trim()};
+  });
+
+  // Move to trash: cancel the question first, then accept it.
+  await step('trash', async (trashOut) => {
+    const trashCard = card(slugs.trash);
+    const trash = async (accept) => {
+      const questions = [];
+      const answer = async (dialog) => {
+        questions.push(dialog.message());
+        if (accept) await dialog.accept(); else await dialog.dismiss();
+      };
+      page.once('dialog', answer);
+      await openMenu(trashCard);
+      await trashCard.getByRole('button', {name: 'Move to trash', exact: true}).click();
+      return questions;
+    };
+    const sent = [];
+    page.on('request', (request) => {
+      if (request.url().indexOf('/admin/stream-trash.php') !== -1) sent.push(request.method());
+    });
+    trashOut.cancelled = {questions: await trash(false)};
+    await page.waitForTimeout(500);
+    trashOut.cancelled.cardShown = await trashCard.count() === 1;
+    trashOut.cancelled.requests = sent.length;
+    trashOut.cancelled.url = page.url();
+    trashOut.accepted = {questions: await trash(true)};
+    await trashCard.waitFor({state: 'detached', timeout: 10000});
+    trashOut.accepted.requests = sent.slice(trashOut.cancelled.requests);
+    trashOut.accepted.cardShown = await trashCard.count() === 1;
+    trashOut.accepted.keepShown = await card(slugs.keep).count() === 1;
+    trashOut.accepted.announcement = await page.locator('[data-stream-trash-announcement]').textContent().catch(() => '');
+    trashOut.accepted.url = page.url();
+  });
+}
+
 (async () => {
   const context = await chromium.launchPersistentContext(profile, {
     headless: true,
@@ -94,18 +340,40 @@ async function pageState() {
   try {
     const page = context.pages()[0] || await context.newPage();
     page.on('pageerror', (error) => result.errors.push(String(error)));
+    if (phase === 'clear' || phase === 'private' || phase === 'stream') {
+      const cookies = JSON.parse(process.env.BMS_SW_COOKIES || '{}');
+      await context.addCookies(Object.entries(cookies).map(([name, value]) => ({name, value: String(value), url: base})));
+    }
+    if (phase === 'stream') {
+      await page.setViewportSize({width: 1440, height: 900});
+      await page.goto(base + '/', {waitUntil: 'load'});
+      result.steps.push('home');
+      result.stream = {};
+      await streamCard(page, result.stream);
+      return;
+    }
     await page.goto(base + '/', {waitUntil: 'load'});
     result.steps.push('home');
     result.worker = await page.evaluate(workerState);
     result.steps.push('worker ' + result.worker.state);
     if (phase === 'install') {
+      // What the worker's install stored: no page under its control has
+      // fetched a file yet.
+      result.precached = await page.evaluate(cachedAddresses);
+      result.steps.push('precached');
       // The page that registered the worker loaded its files before the
       // worker existed: open it again under the worker's control.
       await page.reload({waitUntil: 'load'});
       result.steps.push('reload');
     }
-    result.page = await page.evaluate(pageState);
-    result.steps.push('page');
+    if (phase === 'clear') {
+      result.clear = await clearCaches(page);
+    } else if (phase === 'private') {
+      result.visits = await privateVisits(page);
+    } else {
+      result.page = await page.evaluate(pageState);
+      result.steps.push('page');
+    }
   } catch (error) {
     result.errors.push(String(error && error.stack || error));
   } finally {

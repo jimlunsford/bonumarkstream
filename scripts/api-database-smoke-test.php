@@ -8,6 +8,14 @@
  * and checks core Remote API behavior without adding endpoints or changing
  * production data.
  *
+ * Over HTTP (Work 62C): each of the four route files under api/v1/ answers
+ * through its own handler, and index.php answers the four API routes before
+ * it checks that the site is installed. A Stream post made through the API
+ * with media stores the media's Markdown in its body, after the text or
+ * before it; media alone makes a post and nothing at all does not; gallery
+ * mode stores up to four photos as the post's gallery, in order, and refuses
+ * more photos, other media, no photo and an unknown display mode.
+ *
  * Required environment variables:
  *   BMS_DB_HOST
  *   BMS_DB_NAME
@@ -61,28 +69,17 @@ $scenarios = [
     'media_scope',
     'idempotency_replay',
     'idempotency_conflict',
+    'route_files',
+    'post_media',
 ];
 
 foreach ($scenarios as $name) {
     $env = array_merge($_ENV, getenv());
     $env['BMS_API_SMOKE_SCENARIO'] = $name;
-    $command = [PHP_BINARY, __FILE__];
-    $descriptors = [
-        0 => ['pipe', 'r'],
-        1 => ['pipe', 'w'],
-        2 => ['pipe', 'w'],
-    ];
-    $process = proc_open($command, $descriptors, $pipes, dirname(__DIR__), $env);
-    if (!is_resource($process)) {
-        fwrite(STDERR, "Could not start API smoke scenario: {$name}\n");
-        exit(1);
-    }
-    fclose($pipes[0]);
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $status = proc_close($process);
+    $run = bts_capture([PHP_BINARY, __FILE__], null, 600, $env, dirname(__DIR__));
+    $stdout = $run['stdout'];
+    $stderr = $run['stderr'];
+    $status = $run['status'];
     if ($status !== 0) {
         fwrite(STDERR, "Remote API database smoke scenario failed: {$name}\n");
         if ($stdout !== '') {
@@ -588,6 +585,14 @@ function bms_api_smoke_run_scenario(string $scenario): void
                 bms_api_idempotency_begin($tokenId, $key, 'hash-two');
             });
             return;
+
+        case 'route_files':
+            bms_api_smoke_verify_route_files((string)($GLOBALS['bms_api_smoke_temp_root'] ?? ''));
+            return;
+
+        case 'post_media':
+            bms_api_smoke_verify_post_media((string)($GLOBALS['bms_api_smoke_temp_root'] ?? ''));
+            return;
     }
 
     throw new RuntimeException('Unknown API smoke scenario: ' . $scenario);
@@ -600,26 +605,10 @@ function bms_api_smoke_verify_deployment_check(string $tempRoot): void
         throw new RuntimeException('The installed-site deployment-check fixture is missing.');
     }
 
-    $process = proc_open(
-        [PHP_BINARY, $script],
-        [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ],
-        $pipes,
-        $tempRoot,
-        array_merge($_ENV, getenv())
-    );
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start the installed-site deployment check.');
-    }
-    fclose($pipes[0]);
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $status = proc_close($process);
+    $run = bts_capture([PHP_BINARY, $script], null, 300, array_merge($_ENV, getenv()), $tempRoot);
+    $stdout = $run['stdout'];
+    $stderr = $run['stderr'];
+    $status = $run['status'];
 
     if ($status !== 0
         || !str_contains((string)$stdout, 'Deployment check passed.')
@@ -2105,6 +2094,261 @@ function bms_api_smoke_verify_activitypub_stage6_disabled(): void
             }
         }
     }
+}
+
+/**
+ * The four Remote API route files each answer through their own handler.
+ * index.php answers the four API routes before it checks that the site is
+ * installed: without the installed lock, the API routes answer JSON 503
+ * not_installed, while the home page and a public route lead to the
+ * installer.
+ */
+function bms_api_smoke_verify_route_files(string $root): void
+{
+    if ($root === '' || !is_file($root . '/index.php')) {
+        throw new RuntimeException('The temporary route-test installation is unavailable.');
+    }
+    $postId = bms_upsert_database_content([
+        'title' => 'Route post',
+        'slug' => 'route-post',
+        'status' => 'published',
+        'content_type' => 'stream',
+        'post_type' => 'stream',
+        'date' => '2026-07-28',
+        'description' => '',
+        'category' => 'Stream',
+        'tags' => [],
+        'body' => 'Read through the route file.',
+        'front_matter' => [],
+    ], 'published', 'route-post.md', 1);
+    $reader = bms_api_create_token('Route reader', ['status:read', 'stream:read'], null, 1);
+    $writer = bms_api_create_token('Route writer', ['status:read', 'stream:draft', 'media:upload'], null, 1);
+    $read = ['Accept: application/json', 'Authorization: Bearer ' . (string)$reader['plain_token']];
+    $write = ['Accept: application/json', 'Content-Type: application/json', 'Authorization: Bearer ' . (string)$writer['plain_token']];
+    $failures = [];
+    $server = BmsApiTestServer::start($root);
+    try {
+        // Each route file, requested at its own address.
+        $status = bms_api_smoke_http_request($server->base . '/api/v1/status.php', 'GET', ['Accept: application/json']);
+        if ($status['status'] !== 200 || json_decode($status['body'], true) !== ['ok' => true, 'api' => 'bonumark-stream', 'authenticated' => false]) {
+            $failures[] = 'api/v1/status.php answers the API status (' . bms_api_smoke_answer($status) . ')';
+        }
+        $list = bms_api_smoke_http_request($server->base . '/api/v1/stream/posts.php', 'GET', $read);
+        $listed = (array)json_decode($list['body'], true);
+        if ($list['status'] !== 200 || array_map('intval', array_column((array)($listed['posts'] ?? []), 'id')) !== [$postId] || ($list['headers']['x-bonumark-total'] ?? '') !== '1') {
+            $failures[] = 'api/v1/stream/posts.php lists the published Stream posts (' . bms_api_smoke_answer($list) . ')';
+        }
+        $created = bms_api_smoke_http_request($server->base . '/api/v1/stream/posts.php', 'POST', $write, (string)json_encode(['content' => 'Drafted through the route file.', 'status' => 'draft']));
+        $createdJson = (array)json_decode($created['body'], true);
+        $draft = (array)($createdJson['post'] ?? []);
+        $draftRow = bms_api_smoke_post_row((int)($draft['post_id'] ?? 0));
+        if ($created['status'] !== 201 || ($draftRow['status'] ?? '') !== 'draft' || trim((string)($draftRow['content_body'] ?? '')) !== 'Drafted through the route file.') {
+            $failures[] = 'api/v1/stream/posts.php saves a POSTed draft (' . bms_api_smoke_answer($created) . ')';
+        }
+        $upload = bms_api_smoke_http_request($server->base . '/api/v1/media.php', 'POST', $write, (string)json_encode(['filename' => 'route-photo.png', 'content_base64' => base64_encode(bms_api_smoke_png(1)), 'alt_text' => 'Route photo']));
+        $uploadJson = (array)json_decode($upload['body'], true);
+        $media = (array)($uploadJson['media'] ?? []);
+        if ($upload['status'] !== 201 || ($media['mime_type'] ?? '') !== 'image/png' || !is_array(bms_media_find((int)($media['media_id'] ?? 0)))) {
+            $failures[] = 'api/v1/media.php stores an uploaded photo in the media library (' . bms_api_smoke_answer($upload) . ')';
+        }
+        $import = bms_api_smoke_http_request($server->base . '/api/v1/media/import.php', 'POST', $write, '{}');
+        if ($import['status'] !== 422 || bms_api_smoke_error_code($import) !== 'media_import_url_required') {
+            $failures[] = 'api/v1/media/import.php asks for the address of the image to import (' . bms_api_smoke_answer($import) . ')';
+        }
+
+        // Without the installed lock, index.php leads the home page and a
+        // public route to the installer, and answers the API routes itself.
+        $lock = $root . '/_bonumark_stream/installed.lock';
+        if (!rename($lock, $lock . '.moved')) {
+            throw new RuntimeException('The installed lock could not be moved aside.');
+        }
+        try {
+            foreach (['/index.php', '/index.php?__bonumark_route=feed'] as $path) {
+                $public = bms_api_smoke_http_request($server->base . $path, 'GET', ['Accept: text/html']);
+                if ($public['status'] !== 302 || !str_ends_with((string)parse_url((string)($public['headers']['location'] ?? ''), PHP_URL_PATH), '/install.php')) {
+                    $failures[] = 'Before the site is installed, ' . $path . ' leads to the installer (' . bms_api_smoke_answer($public) . ')';
+                }
+            }
+            $requests = [
+                ['api_status', 'GET', ['Accept: application/json'], ''],
+                ['api_stream_posts', 'GET', $read, ''],
+                ['api_stream_posts', 'POST', $write, (string)json_encode(['content' => 'Sent before the site is installed.', 'status' => 'draft'])],
+                ['api_media', 'POST', $write, '{}'],
+                ['api_media_import', 'POST', $write, '{}'],
+            ];
+            foreach ($requests as [$route, $method, $headers, $body]) {
+                $answer = bms_api_smoke_http_request($server->base . '/index.php?__bonumark_route=' . $route, $method, $headers, $body);
+                if ($answer['status'] !== 503 || !str_starts_with(strtolower((string)($answer['headers']['content-type'] ?? '')), 'application/json') || bms_api_smoke_error_code($answer) !== 'not_installed') {
+                    $failures[] = 'Before the site is installed, index.php answers ' . $method . ' ' . $route . ' as the API does: JSON 503 not_installed (' . bms_api_smoke_answer($answer) . ')';
+                }
+            }
+        } finally {
+            rename($lock . '.moved', $lock);
+        }
+    } finally {
+        $server->stop();
+    }
+    if ($failures !== []) {
+        throw new RuntimeException("Remote API route checks failed:\n- " . implode("\n- ", $failures));
+    }
+}
+
+/**
+ * A Stream post made through the Remote API with media: the media's Markdown
+ * is part of the stored body, after the text or before it when asked; media
+ * alone is a post, nothing at all is not; and gallery mode stores up to four
+ * photos as the post's gallery, in the order given, and refuses more photos,
+ * other media, no photo and an unknown display mode.
+ */
+function bms_api_smoke_verify_post_media(string $root): void
+{
+    if ($root === '' || !is_file($root . '/index.php')) {
+        throw new RuntimeException('The temporary route-test installation is unavailable.');
+    }
+    // Room for every request below within one minute.
+    bms_api_smoke_set_setting('remote_posting_rate_limit_per_minute', '600');
+    $writer = bms_api_create_token('Media writer', ['status:read', 'stream:draft', 'media:upload'], null, 1);
+    $headers = ['Accept: application/json', 'Content-Type: application/json', 'Authorization: Bearer ' . (string)$writer['plain_token']];
+    $failures = [];
+    $server = BmsApiTestServer::start($root);
+    try {
+        $send = static function (string $path, array $payload) use ($server, $headers): array {
+            $response = bms_api_smoke_http_request($server->base . $path, 'POST', $headers, (string)json_encode($payload));
+            $response['json'] = (array)json_decode((string)$response['body'], true);
+            return $response;
+        };
+        $post = static fn(array $payload): array => $send('/api/v1/stream/posts.php', $payload + ['status' => 'draft']);
+        // What the database holds for the post an answer names: its body,
+        // without the line breaks around it, its gallery and featured media.
+        $stored = static function (array $response): array {
+            $row = bms_api_smoke_post_row((int)($response['json']['post']['post_id'] ?? 0));
+            if ($row === []) {
+                return ['body' => null, 'media_gallery' => null, 'featured_media' => null];
+            }
+            $page = bms_database_row_to_content_page($row);
+            return ['body' => trim((string)$page['body']), 'media_gallery' => $page['media_gallery'], 'featured_media' => $page['featured_media']];
+        };
+        $count = static fn(): int => (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts'))->fetchColumn();
+
+        // Five photos in the media library, and a PDF.
+        $photos = [];
+        for ($index = 1; $index <= 5; $index++) {
+            $upload = $send('/api/v1/media.php', ['filename' => 'harbor-' . $index . '.png', 'content_base64' => base64_encode(bms_api_smoke_png($index)), 'alt_text' => 'Harbor photo ' . $index]);
+            $photos[$index] = (array)($upload['json']['media'] ?? []);
+            if ($upload['status'] !== 201 || (int)($photos[$index]['media_id'] ?? 0) < 1 || (string)($photos[$index]['markdown'] ?? '') === '') {
+                throw new RuntimeException('A photo for the media posts was not uploaded (' . bms_api_smoke_answer($upload) . ')');
+            }
+        }
+        $pdfFile = (string)tempnam(sys_get_temp_dir(), 'bms-api-pdf-');
+        file_put_contents($pdfFile, "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n");
+        $pdf = bms_media_upload(['name' => 'harbor-notes.pdf', 'type' => 'application/pdf', 'tmp_name' => $pdfFile, 'error' => UPLOAD_ERR_OK, 'size' => (int)filesize($pdfFile)], 'Harbor notes', '', ['uploaded_by' => 1]);
+        @unlink($pdfFile);
+        $id = static fn(int $index): int => (int)$photos[$index]['media_id'];
+        $path = static fn(int $index): string => (string)$photos[$index]['public_path'];
+        $markdown = static fn(int $index): string => (string)$photos[$index]['markdown'];
+
+        // The media's Markdown is part of the stored body.
+        $text = $post(['content' => 'Low tide at the harbor.', 'media_ids' => [$id(1)]]);
+        if ($text['status'] !== 201 || $stored($text)['body'] !== "Low tide at the harbor.\n\n" . $markdown(1) || ($text['json']['post']['media_display'] ?? '') !== 'inline') {
+            $failures[] = 'A post with text and a photo stores the photo\'s Markdown after the text (' . bms_api_smoke_answer($text) . '; stored ' . json_encode($stored($text)['body']) . ')';
+        }
+        $before = $post(['content' => 'The photo comes first.', 'media_ids' => [$id(2)], 'media_position' => 'before']);
+        if ($before['status'] !== 201 || $stored($before)['body'] !== $markdown(2) . "\n\nThe photo comes first.") {
+            $failures[] = 'With media_position before, the stored body starts with the photo (' . bms_api_smoke_answer($before) . '; stored ' . json_encode($stored($before)['body']) . ')';
+        }
+        $captioned = $post(['content' => 'A photo with a caption.', 'media_items' => [['media_id' => $id(3), 'caption' => 'Taken at dawn.']]]);
+        if ($captioned['status'] !== 201 || $stored($captioned)['body'] !== "A photo with a caption.\n\n" . $markdown(3) . "\n\nTaken at dawn.") {
+            $failures[] = 'A photo\'s caption follows it in the stored body (' . bms_api_smoke_answer($captioned) . '; stored ' . json_encode($stored($captioned)['body']) . ')';
+        }
+        $uploaded = $post(['content' => 'Uploaded with the post.', 'media_uploads' => [['filename' => 'pier.png', 'content_base64' => base64_encode(bms_api_smoke_png(6)), 'alt_text' => 'The pier']]]);
+        $embedded = (array)($uploaded['json']['post']['embedded_media'][0] ?? []);
+        if ($uploaded['status'] !== 201 || ($embedded['source'] ?? '') !== 'uploaded' || !is_array(bms_media_find((int)($embedded['media_id'] ?? 0)))
+            || $stored($uploaded)['body'] !== "Uploaded with the post.\n\n![The pier](" . (string)($embedded['url'] ?? '') . ')') {
+            $failures[] = 'A photo uploaded with a post is stored in the media library and its Markdown in the post\'s body (' . bms_api_smoke_answer($uploaded) . '; stored ' . json_encode($stored($uploaded)['body']) . ')';
+        }
+
+        // Media alone is a post; nothing at all is not.
+        $alone = $post(['content' => '', 'media_ids' => [$id(4)]]);
+        if ($alone['status'] !== 201 || $stored($alone)['body'] !== $markdown(4)) {
+            $failures[] = 'A post of a photo alone is saved, its body the photo\'s Markdown (' . bms_api_smoke_answer($alone) . '; stored ' . json_encode($stored($alone)['body']) . ')';
+        }
+        $galleryAlone = $post(['media_display' => 'gallery', 'media_ids' => [$id(4), $id(5)]]);
+        if ($galleryAlone['status'] !== 201 || $stored($galleryAlone)['body'] !== '' || $stored($galleryAlone)['media_gallery'] !== [$path(4), $path(5)]) {
+            $failures[] = 'A gallery of photos alone is saved, with an empty body (' . bms_api_smoke_answer($galleryAlone) . ')';
+        }
+        $posts = $count();
+        $nothing = $post(['content' => " \n "]);
+        if ($nothing['status'] !== 422 || bms_api_smoke_error_code($nothing) !== 'content_required'
+            || ($nothing['json']['error']['message'] ?? '') !== 'Content or embedded media is required.' || $count() !== $posts) {
+            $failures[] = 'A post with neither text nor media is refused with "Content or embedded media is required." (' . bms_api_smoke_answer($nothing) . ')';
+        }
+
+        // Gallery mode.
+        $gallery = $post(['content' => 'Two photos from the walk.', 'media_display' => 'gallery', 'media_ids' => [$id(2), $id(1)]]);
+        $page = $stored($gallery);
+        if ($gallery['status'] !== 201 || ($gallery['json']['post']['media_display'] ?? '') !== 'gallery' || ($gallery['json']['post']['media_gallery'] ?? null) !== [$path(2), $path(1)]
+            || $page['body'] !== 'Two photos from the walk.' || $page['media_gallery'] !== [$path(2), $path(1)] || $page['featured_media'] !== $path(2)) {
+            $failures[] = 'In gallery mode, the post stores its photos as its gallery, in the order given, and its text alone as its body (' . bms_api_smoke_answer($gallery) . '; stored ' . json_encode($page['media_gallery']) . ')';
+        }
+        $four = $post(['content' => 'Four photos.', 'media_display' => 'gallery', 'media_ids' => [$id(1), $id(2), $id(3), $id(4)]]);
+        if ($four['status'] !== 201 || $stored($four)['media_gallery'] !== [$path(1), $path(2), $path(3), $path(4)]) {
+            $failures[] = 'A gallery holds four photos (' . bms_api_smoke_answer($four) . ')';
+        }
+        $posts = $count();
+        $refusals = [
+            'media_gallery_limit' => ['A gallery of five photos', ['content' => 'Five photos.', 'media_display' => 'gallery', 'media_ids' => [$id(1), $id(2), $id(3), $id(4), $id(5)]]],
+            'media_gallery_images_only' => ['A gallery with a PDF', ['content' => 'A photo and notes.', 'media_display' => 'gallery', 'media_ids' => [$id(1), (int)($pdf['id'] ?? 0)]]],
+            'media_gallery_required' => ['A gallery without a photo', ['content' => 'No photos.', 'media_display' => 'gallery']],
+            'invalid_media_display' => ['A display mode that is neither inline nor gallery', ['content' => 'A carousel.', 'media_display' => 'carousel', 'media_ids' => [$id(1)]]],
+        ];
+        foreach ($refusals as $code => [$label, $payload]) {
+            $refused = $post($payload);
+            if ($refused['status'] !== 422 || bms_api_smoke_error_code($refused) !== $code) {
+                $failures[] = $label . ' is refused with ' . $code . ' (' . bms_api_smoke_answer($refused) . ')';
+            }
+        }
+        if ($count() !== $posts) {
+            $failures[] = 'A refused gallery saves no post (' . ($count() - $posts) . ' saved)';
+        }
+    } finally {
+        $server->stop();
+    }
+    if ($failures !== []) {
+        throw new RuntimeException("Remote API media post checks failed:\n- " . implode("\n- ", $failures));
+    }
+}
+
+/** The posts table's row for $postId, or []. */
+function bms_api_smoke_post_row(int $postId): array
+{
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+    $stmt->execute(['id' => $postId]);
+    $row = $stmt->fetch();
+    return is_array($row) ? $row : [];
+}
+
+/** The error code of an API answer, or ''. */
+function bms_api_smoke_error_code(array $response): string
+{
+    $decoded = json_decode((string)($response['body'] ?? ''), true);
+    return is_array($decoded) ? (string)($decoded['error']['code'] ?? '') : '';
+}
+
+/** An HTTP answer, briefly, for a failure message. */
+function bms_api_smoke_answer(array $response): string
+{
+    $location = (string)($response['headers']['location'] ?? '');
+    return 'HTTP ' . (int)($response['status'] ?? 0) . ($location !== '' ? ' to ' . $location : '') . ': ' . substr(trim((string)($response['body'] ?? '')), 0, 300);
+}
+
+/** A small PNG photo whose color depends on $shade. */
+function bms_api_smoke_png(int $shade): string
+{
+    $image = imagecreatetruecolor(24, 16);
+    imagefilledrectangle($image, 0, 0, 23, 15, imagecolorallocate($image, (37 * $shade) % 256, 120, 180));
+    ob_start();
+    imagepng($image);
+    return (string)ob_get_clean();
 }
 
 function bms_api_smoke_public_post_count(): int

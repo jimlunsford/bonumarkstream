@@ -3,6 +3,30 @@
  * Admin content HTTP contract regression test against a disposable install
  * (scripts/fixtures/disposable-site.php).
  *
+ * Revisions (Work 62C): restoring a revision overwrites live content, so the
+ * last part drives the Revisions screens as a browser does. Saving a
+ * published post in the full editor keeps the text it replaced; Compare
+ * marks the lines the revision and the current post share and the lines each
+ * side alone has; requests that may not restore (no valid token, a
+ * commenter, a visitor, a revision that does not exist) change nothing;
+ * Restore Over Current puts the revision's text back on the same post, still
+ * published at the same address, keeps the text it replaced as a new
+ * revision first, and the public page shows the restored text; Restore as
+ * Draft makes a new draft and leaves the published post alone; Restore Over
+ * Current on a draft's revision restores that draft and leaves it a draft.
+ *
+ * Also: the Stream posts list has a hidden column header row, one list of
+ * records, and one Actions disclosure per record holding its forms, whose
+ * Publish, Pin to Stream, Unpin from Stream, Move to drafts and Move to
+ * Trash buttons change the post they name, and the Pinned filter opens the
+ * pinned posts. An Admin preview of a published post, beside its permalink,
+ * has no like button, comment count link, comments or site menu, says
+ * comments are off in preview, and its back link returns to the editor;
+ * with a theme that has no site-header layout, core's header reads Preview
+ * and shows no post count or menu button, also when asked to. The editor's
+ * photo gallery travels in order as hidden media_gallery[] fields, and a
+ * save keeps the order or stores a new one.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
@@ -36,6 +60,167 @@ function bms_content_test_status(PDO $pdo, string $prefix, string $slug): string
     $statement = $pdo->prepare("SELECT status FROM `{$prefix}posts` WHERE slug=?");
     $statement->execute([$slug]);
     return (string)$statement->fetchColumn();
+}
+
+const RR_ORIGINAL = "Harbor line stays.\n\nOriginal tide line.";
+const RR_EDITED = "Harbor line stays.\n\nEdited tide line.\n\nAdded lantern line.";
+const RR_REWRITE = 'Draft rewrite line.';
+
+/** The Stream posts with $slug, or a slug that starts with "$slug-revision-": id, status, slug, title, body, and file. */
+function rr_posts(string $site, string $slug): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $stmt = $pdo->prepare('SELECT id, status, slug, title, content_body, markdown_path FROM `' . $prefix . "posts` WHERE post_type = 'stream' AND (slug = ? OR slug LIKE ?) ORDER BY id");
+        $stmt->execute([$arguments['slug'], $arguments['slug'] . '-revision-%']);
+        bts_out($stmt->fetchAll(PDO::FETCH_ASSOC));
+        PHP, ['slug' => $slug]);
+}
+
+/** The revisions kept for $slug, oldest first. */
+function rr_revisions(string $site, string $slug): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $stmt = $pdo->prepare('SELECT id, post_id, status, slug, content_body FROM `' . $prefix . 'revisions` WHERE slug = ? ORDER BY id');
+        $stmt->execute([$arguments['slug']]);
+        bts_out($stmt->fetchAll(PDO::FETCH_ASSOC));
+        PHP, ['slug' => $slug]);
+}
+
+/** A body as the checks compare it: without the line breaks a save adds around it. */
+function rr_text(mixed $body): string
+{
+    return trim(str_replace("\r\n", "\n", (string)$body));
+}
+
+/** The lines of a Compare screen, as [kind, text] pairs, without blank lines. */
+function rr_diff(string $html): array
+{
+    preg_match_all('#<span class="diff-line (same|added|removed)">(.*?)</span>#s', $html, $matches, PREG_SET_ORDER);
+    $lines = [];
+    foreach ($matches as [, $kind, $text]) {
+        $text = trim(html_entity_decode(substr($text, 2), ENT_QUOTES, 'UTF-8'));
+        if ($text !== '') {
+            $lines[] = [$kind, $text];
+        }
+    }
+    return $lines;
+}
+
+/** Save a post through the full editor with a new body, as the editor form submits it. */
+function rr_editor_save(string $site, array &$cookies, string $type, string $file, string $body): array
+{
+    $path = '/admin/edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    $editor = bts_request($site, $path, $cookies);
+    if ($editor['status'] !== 200) {
+        throw new RuntimeException('The editor did not open ' . $file . ' (HTTP ' . $editor['status'] . ').');
+    }
+    $fields = bts_form_fields($editor['body'], 'name="body_markdown"');
+    $fields['body_markdown'] = $body;
+    $fields['stream_submit_action'] = 'save';
+    return bts_request($site, $path, $cookies, $fields);
+}
+
+/**
+ * Submit a restore form of Revisions -> View Content for $revisionId, with the
+ * token that screen carries: 'current' is Restore Over Current, 'draft' is
+ * Restore as Draft. $postedId posts another id with that token.
+ */
+function rr_restore(string $site, array &$cookies, int $revisionId, string $mode, ?string $postedId = null): array
+{
+    $screen = bts_request($site, '/admin/revisions.php?view=' . $revisionId, $cookies);
+    $form = ['csrf_token' => bts_token($screen['body']), 'revision_id' => $postedId ?? (string)$revisionId];
+    if ($mode === 'current') {
+        $form['restore_mode'] = 'current';
+    }
+    return bts_request($site, '/admin/restore-revision.php', $cookies, $form);
+}
+
+/** The flash messages a screen shows. */
+function rr_flash(string $html): string
+{
+    preg_match_all('#<div class="flash notice[^"]*"[^>]*>.*?</div></div>#s', $html, $matches);
+    return trim(preg_replace('/\s+/', ' ', strip_tags(implode(' ', $matches[0]))) ?? '');
+}
+
+/** A page as a DOM, to read its records, menus and forms. */
+function cm_xpath(string $html): DOMXPath
+{
+    $document = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    return new DOMXPath($document);
+}
+
+/** A node's text, its white space collapsed; '' for no node. */
+function cm_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
+}
+
+/** An XPath condition: the element has the class $class. */
+function cm_class(string $class): string
+{
+    return 'contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")';
+}
+
+/**
+ * The records of the Stream posts list, keyed by the value of their
+ * checkbox: how many Actions disclosures each has, the disclosure's name,
+ * every form in it keyed by its button's label with the fields a browser
+ * submits, and how many forms the record has outside the disclosure.
+ */
+function cm_menus(string $html): array
+{
+    $xpath = cm_xpath($html);
+    $records = [];
+    foreach ($xpath->query('//*[@role="list"][@aria-label="Stream posts"]/*[@role="listitem"]') as $record) {
+        $menus = $xpath->query('.//details[summary]', $record);
+        $menu = $menus->item(0);
+        $forms = [];
+        foreach ($menu === null ? [] : $xpath->query('.//form', $menu) as $form) {
+            $fields = [];
+            foreach ($xpath->query('.//input[@type="hidden"][@name]', $form) as $input) {
+                $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+            }
+            $forms[cm_text($xpath->query('.//button[@type="submit"]', $form)->item(0))] = ['action' => $form->getAttribute('action'), 'fields' => $fields];
+        }
+        $records[(string)$xpath->evaluate('string(.//input[@name="selected[]"]/@value)', $record)] = [
+            'menus' => $menus->length,
+            'summary' => $menu === null ? '' : cm_text($xpath->query('./summary', $menu)->item(0)),
+            'forms' => $forms,
+            'outside' => $xpath->query('.//form[not(ancestor::details)]', $record)->length,
+        ];
+    }
+    return $records;
+}
+
+/** Press the button $label in the Actions menu of record $value on $html, as a browser submits its form. */
+function cm_press(string $site, array &$cookies, string $html, string $value, string $label): array
+{
+    $form = cm_menus($html)[$value]['forms'][$label] ?? null;
+    if ($form === null) {
+        return ['status' => 0, 'headers' => [], 'body' => '', 'location' => ''];
+    }
+    return bts_request($site, (string)parse_url((string)$form['action'], PHP_URL_PATH), $cookies, $form['fields']);
+}
+
+/** A ZIP of $files (name => bytes), as the theme installer accepts it. */
+function cm_zip(array $files): string
+{
+    $path = bts_temp_file('theme-zip', '.zip');
+    $zip = new ZipArchive();
+    if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        throw new RuntimeException('Could not build a test ZIP.');
+    }
+    foreach ($files as $name => $bytes) {
+        $zip->addFromString($name, $bytes);
+    }
+    $zip->close();
+    $bytes = (string)file_get_contents($path);
+    @unlink($path);
+    return $bytes;
 }
 
 $site = bts_site_start([
@@ -252,5 +437,368 @@ foreach (['0' => $firstSlugs, '99999' => $secondSlugs] as $page => $slugs) {
     bts_expect(bms_content_test_record_slugs($response['body']) === $slugs, 'Out-of-range page ' . $page . ' clamps to an existing result page');
 }
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Content workflows introduce no migrations');
+
+
+// Revisions: restore and compare overwrite live content (Work 62C).
+$state = null;
+
+// A published post, then one save in the full editor.
+bts_section('Saving keeps a revision', static function () use ($site, &$owner, &$state): void {
+    $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+    $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+    bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key,
+        'stream_body' => RR_ORIGINAL, 'stream_title' => 'Harbor Fixture', 'stream_slug' => 'harbor-fixture', 'stream_submit_action' => 'publish']);
+    $posts = rr_posts($site, 'harbor-fixture');
+    bts_expect(count($posts) === 1 && $posts[0]['status'] === 'published' && rr_text($posts[0]['content_body']) === RR_ORIGINAL, 'The composer publishes the post');
+    $state = ['post' => (int)$posts[0]['id'], 'file' => basename((string)$posts[0]['markdown_path']), 'title' => (string)$posts[0]['title']];
+
+    $saved = rr_editor_save($site, $owner, 'published', $state['file'], RR_EDITED);
+    bts_check($saved['status'] === 302, 'The editor saves the published post');
+    $posts = rr_posts($site, 'harbor-fixture');
+    bts_expect(count($posts) === 1 && (int)$posts[0]['id'] === $state['post'] && rr_text($posts[0]['content_body']) === RR_EDITED, 'The published post holds the edited text');
+    $revisions = rr_revisions($site, 'harbor-fixture');
+    bts_expect(count($revisions) === 1, 'The save kept one revision (' . count($revisions) . ' kept)');
+    bts_check(rr_text($revisions[0]['content_body']) === RR_ORIGINAL && (int)$revisions[0]['post_id'] === $state['post'] && $revisions[0]['status'] === 'published',
+        'The revision holds the text the save replaced, for the same published post');
+    $state['first'] = (int)$revisions[0]['id'];
+
+    $view = bts_request($site, '/admin/revisions.php?view=' . $state['first'], $owner);
+    bts_check($view['status'] === 200 && preg_match('#<textarea class="revision-source-view" readonly>([^<]*)</textarea>#', $view['body'], $textarea) === 1
+        && rr_text(html_entity_decode($textarea[1], ENT_QUOTES, 'UTF-8')) === RR_ORIGINAL, 'View Content shows the revision text');
+    $list = bts_request($site, '/admin/revisions.php?slug=harbor-fixture', $owner);
+    bts_check($list['status'] === 200 && str_contains($list['body'], 'compare-revision.php?id=' . $state['first']), 'Revisions lists the revision with a Compare link');
+});
+
+bts_expect(isset($state['first']), 'The post and its revision are ready');
+
+bts_section('Compare', static function () use ($site, &$owner, $state): void {
+    $compare = bts_request($site, '/admin/compare-revision.php?id=' . $state['first'], $owner);
+    bts_expect($compare['status'] === 200, 'Compare opens the revision');
+    bts_check_same(rr_diff($compare['body']), [['same', 'Harbor line stays.'], ['removed', 'Original tide line.'], ['added', 'Edited tide line.'], ['added', 'Added lantern line.']],
+        'Compare of the revision with the current post');
+    bts_check(str_contains($compare['body'], 'compared to database published record') && !str_contains($compare['body'], 'One side of the comparison is missing.'),
+        'Compare reads the current published record');
+    $missing = bts_request($site, '/admin/compare-revision.php?id=999999', $owner);
+    bts_check($missing['status'] === 404 && str_contains($missing['body'], 'Revision not found'), 'Compare answers 404 for a revision that does not exist');
+});
+
+bts_section('Requests that may not restore change nothing', static function () use ($site, &$owner, &$guest, &$sessions, $state): void {
+    $before = [rr_posts($site, 'harbor-fixture'), rr_revisions($site, 'harbor-fixture')];
+    $refused = bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => 'not-the-token', 'revision_id' => (string)$state['first'], 'restore_mode' => 'current']);
+    bts_check($refused['status'] === 403, 'A restore without a valid token is refused (HTTP ' . $refused['status'] . ')');
+
+    $reader = $sessions['commenter'];
+    $readerToken = bts_token(bts_request($site, '/account.php', $reader)['body']);
+    $refused = bts_request($site, '/admin/restore-revision.php', $reader, ['csrf_token' => $readerToken, 'revision_id' => (string)$state['first'], 'restore_mode' => 'current']);
+    bts_check($refused['status'] === 403, 'A commenter cannot restore a revision, even with a token of their own (HTTP ' . $refused['status'] . ')');
+    $refused = bts_request($site, '/admin/compare-revision.php?id=' . $state['first'], $reader);
+    bts_check($refused['status'] === 403 && !str_contains($refused['body'], 'Original tide line.'), 'A commenter cannot open Compare (HTTP ' . $refused['status'] . ')');
+
+    $refused = bts_request($site, '/admin/restore-revision.php', $guest, ['revision_id' => (string)$state['first'], 'restore_mode' => 'current']);
+    bts_check($refused['status'] === 302 && str_contains($refused['location'], '/admin/login.php'), 'A visitor is sent to sign in');
+
+    $missing = rr_restore($site, $owner, $state['first'], 'current', '999999');
+    $revisions = bts_request($site, '/admin/revisions.php', $owner);
+    bts_check($missing['status'] === 302 && str_contains($missing['location'], '/admin/revisions.php') && str_contains(rr_flash($revisions['body']), 'Revision not found.'),
+        'Restoring a revision that does not exist returns to Revisions and says so');
+
+    bts_check([rr_posts($site, 'harbor-fixture'), rr_revisions($site, 'harbor-fixture')] === $before, 'None of these requests changed the post or its revisions');
+});
+
+bts_section('Restore Over Current', static function () use ($site, &$owner, &$guest, &$state): void {
+    $restored = rr_restore($site, $owner, $state['first'], 'current');
+    bts_expect($restored['status'] === 302, 'Restore Over Current answers with a redirect (HTTP ' . $restored['status'] . ')');
+    bts_check(str_contains($restored['location'], '/admin/edit.php?type=published&file=' . rawurlencode($state['file'])), 'It opens the published post in the editor');
+
+    $posts = rr_posts($site, 'harbor-fixture');
+    bts_check(count($posts) === 1 && (int)$posts[0]['id'] === $state['post'] && $posts[0]['status'] === 'published' && basename((string)$posts[0]['markdown_path']) === $state['file'],
+        'The same post stays published at the same address, with no second copy');
+    bts_check(rr_text($posts[0]['content_body'] ?? '') === RR_ORIGINAL, 'The post holds the revision text again');
+    $revisions = rr_revisions($site, 'harbor-fixture');
+    $kept = end($revisions) ?: [];
+    bts_check(count($revisions) === 2 && rr_text($kept['content_body'] ?? '') === RR_EDITED && (int)($kept['post_id'] ?? 0) === $state['post'] && ($kept['status'] ?? '') === 'published',
+        'The text it replaced is kept as a new revision of the same post');
+    $state['second'] = (int)($kept['id'] ?? 0);
+
+    $editor = bts_request($site, $restored['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored over the current published stream post: “' . $state['title'] . '”.'), 'The owner is told what was restored');
+    $public = bts_request($site, '/stream/harbor-fixture/', $guest);
+    bts_check($public['status'] === 200 && str_contains($public['body'], 'Original tide line.') && !str_contains($public['body'], 'Edited tide line.'),
+        'The public page shows the restored text');
+
+    $compare = bts_request($site, '/admin/compare-revision.php?id=' . $state['second'], $owner);
+    bts_check_same(rr_diff($compare['body']), [['same', 'Harbor line stays.'], ['removed', 'Edited tide line.'], ['removed', 'Added lantern line.'], ['added', 'Original tide line.']],
+        'Compare of the kept text with the restored post');
+});
+
+bts_section('Restore as Draft, and over a draft', static function () use ($site, &$owner, &$guest, $state): void {
+    bts_expect(($state['second'] ?? 0) > 0, 'The text Restore Over Current replaced is kept');
+    $restored = rr_restore($site, $owner, $state['second'], 'draft');
+    bts_expect($restored['status'] === 302, 'Restore as Draft answers with a redirect (HTTP ' . $restored['status'] . ')');
+    $posts = rr_posts($site, 'harbor-fixture');
+    $draft = array_values(array_filter($posts, static fn(array $post): bool => $post['status'] === 'draft'))[0] ?? [];
+    bts_expect(count($posts) === 2 && $draft !== [], 'Restore as Draft adds one draft');
+    bts_check(str_starts_with((string)$draft['slug'], 'harbor-fixture-revision-') && rr_text($draft['content_body']) === RR_EDITED,
+        'The draft holds the revision text under a slug of its own');
+    $draftFile = basename((string)$draft['markdown_path']);
+    bts_check(str_contains($restored['location'], '/admin/edit.php?type=draft&file=' . rawurlencode($draftFile)), 'It opens the new draft in the editor');
+    $editor = bts_request($site, $restored['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored as a new draft: “' . $state['title'] . '”. Review it before publishing.'), 'The owner is told a draft was made');
+    $published = array_values(array_filter($posts, static fn(array $post): bool => $post['status'] === 'published'))[0] ?? [];
+    bts_check((int)($published['id'] ?? 0) === $state['post'] && rr_text($published['content_body'] ?? '') === RR_ORIGINAL, 'The published post is left alone');
+    $public = bts_request($site, '/stream/harbor-fixture/', $guest);
+    bts_check(str_contains($public['body'], 'Original tide line.') && !str_contains($public['body'], 'Edited tide line.'), 'The public page still shows the published text');
+
+    // Rewrite the draft, then restore its revision over it.
+    rr_editor_save($site, $owner, 'draft', $draftFile, RR_REWRITE);
+    $draftRevisions = rr_revisions($site, (string)$draft['slug']);
+    $draftRevision = end($draftRevisions) ?: [];
+    bts_expect(($draftRevision['status'] ?? '') === 'draft' && rr_text($draftRevision['content_body'] ?? '') === RR_EDITED, 'Saving the draft keeps its text as a draft revision');
+    $over = rr_restore($site, $owner, (int)$draftRevision['id'], 'current');
+    bts_check($over['status'] === 302 && str_contains($over['location'], '/admin/edit.php?type=draft&file=' . rawurlencode($draftFile)), 'Restore Over Current opens the draft in the editor');
+    $editor = bts_request($site, $over['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored over the current draft: “' . $state['title'] . '”.'), 'The owner is told the draft was restored');
+    $posts = rr_posts($site, 'harbor-fixture');
+    $after = array_values(array_filter($posts, static fn(array $post): bool => (int)$post['id'] === (int)$draft['id']))[0] ?? [];
+    bts_check(count($posts) === 2 && ($after['status'] ?? '') === 'draft' && rr_text($after['content_body'] ?? '') === RR_EDITED, 'The same draft holds the revision text and stays a draft');
+    $published = array_values(array_filter($posts, static fn(array $post): bool => $post['status'] === 'published'))[0] ?? [];
+    bts_check(rr_text($published['content_body'] ?? '') === RR_ORIGINAL, 'The published post is still left alone');
+    $kept = rr_revisions($site, (string)$draft['slug']);
+    bts_check(rr_text((end($kept) ?: [])['content_body'] ?? '') === RR_REWRITE, 'The draft text it replaced is kept as a revision');
+});
+
+
+// Record menus (Work 62C): the Stream posts list, and the Actions menu of
+// each record, whose buttons change the post they name.
+bts_section('Record list and Actions menus', static function () use ($site, &$owner, $pdo, $prefix, $ownerId): void {
+    foreach ([['menu-draft', 'drafts', 'Menu draft fixture', '2026-03-01 08:00:00'], ['menu-live', 'published', 'Menu live fixture', '2026-03-02 08:00:00']] as [$slug, $section, $title, $date]) {
+        bms_upsert_database_content(['slug' => $slug, 'title' => $title, 'description' => '', 'body' => 'Menu fixture body.', 'date' => substr($date, 0, 10), 'stream_created_at' => $date], $section, $slug . '.md', $ownerId);
+        $pdo->prepare("UPDATE `{$prefix}posts` SET created_at=?, published_at=CASE WHEN status='published' THEN ? ELSE NULL END WHERE slug=?")->execute([$date, $date, $slug]);
+    }
+    $path = '/admin/content.php?q=' . rawurlencode('Menu fixture body');
+    $list = bts_request($site, $path, $owner);
+    $xpath = cm_xpath($list['body']);
+
+    $header = $xpath->query('//*[@role="list"][@aria-label="Stream posts"]/preceding-sibling::*[1]')->item(0);
+    $columns = $header === null ? [] : array_map(static fn(DOMNode $column): string => cm_text($column), iterator_to_array($xpath->query('./span', $header)));
+    bts_check($header instanceof DOMElement && $header->getAttribute('aria-hidden') === 'true' && $columns === ['', 'Post', 'Status', 'Date', 'Actions'],
+        'Above the records, a column header row reads Post | Status | Date | Actions, hidden from assistive technology (' . implode(' | ', $columns) . ')');
+    $records = $xpath->query('//*[@role="list"][@aria-label="Stream posts"]');
+    $holder = $records->item(0);
+    $items = $holder === null ? [] : array_map(static fn(DOMNode $item): string => (string)$xpath->evaluate('string(.//input[@name="selected[]"]/@value)', $item), iterator_to_array($xpath->query('./*[@role="listitem"]', $holder)));
+    bts_check($records->length === 1 && $items === ['published|menu-live.md', 'draft|menu-draft.md'] && $xpath->query('//input[@name="selected[]"]')->length === 2,
+        'The records form one list named Stream posts, one list item per post (' . implode(', ', $items) . ')');
+
+    $menus = cm_menus($list['body']);
+    foreach (['published|menu-live.md' => 'Menu live fixture', 'draft|menu-draft.md' => 'Menu draft fixture'] as $value => $title) {
+        $record = (array)($menus[$value] ?? []);
+        bts_check(($record['menus'] ?? 0) === 1 && ($record['summary'] ?? '') === 'Actions for ' . $title && ($record['outside'] ?? -1) === 0,
+            'A record has one Actions disclosure, named for its post, which holds every form of the record (' . ($record['summary'] ?? 'none') . ')');
+    }
+    $labels = static fn(array $menus, string $value): array => array_keys((array)($menus[$value]['forms'] ?? []));
+    bts_check($labels($menus, 'draft|menu-draft.md') === ['Publish', 'Move to Trash'], 'A draft\'s Actions menu offers Publish and Move to Trash (' . implode(', ', $labels($menus, 'draft|menu-draft.md')) . ')');
+    bts_check($labels($menus, 'published|menu-live.md') === ['Pin to Stream', 'Move to drafts', 'Move to Trash'],
+        'A published post\'s Actions menu offers Pin to Stream, Move to drafts and Move to Trash (' . implode(', ', $labels($menus, 'published|menu-live.md')) . ')');
+
+    $post = static function (string $slug) use ($pdo, $prefix): array {
+        $statement = $pdo->prepare("SELECT status, is_pinned FROM `{$prefix}posts` WHERE slug=?");
+        $statement->execute([$slug]);
+        return (array)$statement->fetch(PDO::FETCH_ASSOC);
+    };
+    $press = static function (string $value, string $label) use ($site, &$owner, $path): array {
+        return cm_press($site, $owner, bts_request($site, $path, $owner)['body'], $value, $label);
+    };
+
+    $response = $press('published|menu-live.md', 'Pin to Stream');
+    bts_check($response['status'] === 302 && (int)($post('menu-live')['is_pinned'] ?? 0) === 1, 'Pin to Stream pins the post');
+    $list = bts_request($site, $path, $owner);
+    bts_check($labels(cm_menus($list['body']), 'published|menu-live.md') === ['Unpin from Stream', 'Move to drafts', 'Move to Trash'],
+        'A pinned post\'s Actions menu offers Unpin from Stream in place of Pin to Stream');
+    $pinnedCount = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE post_type='stream' AND status='published' AND is_pinned=1")->fetchColumn();
+    $tab = array_values(array_filter(bts_links(bts_landmark($list['body'], 'content-filter')), static fn(array $link): bool => str_starts_with($link['label'], 'Pinned')))[0] ?? [];
+    $pinnedView = bts_request($site, (string)($tab['href'] ?? '/admin/content.php?status=none'), $owner);
+    $pinnedSlugs = bms_content_test_record_slugs($pinnedView['body']);
+    $stillPinned = array_filter($pinnedSlugs, static fn(string $slug): bool => (int)($post($slug)['is_pinned'] ?? 0) === 1);
+    bts_check(preg_replace('/\s+/', ' ', (string)($tab['label'] ?? '')) === 'Pinned ' . $pinnedCount && in_array('menu-live', $pinnedSlugs, true) && count($stillPinned) === count($pinnedSlugs),
+        'The Pinned filter counts the pinned posts and opens the list of them (' . ($tab['label'] ?? 'no Pinned filter') . ': ' . implode(', ', $pinnedSlugs) . ')');
+    $response = $press('published|menu-live.md', 'Unpin from Stream');
+    bts_check($response['status'] === 302 && (int)($post('menu-live')['is_pinned'] ?? 1) === 0, 'Unpin from Stream unpins the post');
+
+    $response = $press('published|menu-live.md', 'Move to drafts');
+    bts_check($response['status'] === 302 && ($post('menu-live')['status'] ?? '') === 'draft', 'Move to drafts returns the published post to Drafts');
+    $response = $press('draft|menu-draft.md', 'Publish');
+    bts_check($response['status'] === 302 && ($post('menu-draft')['status'] ?? '') === 'published', 'Publish publishes the draft');
+    $response = $press('published|menu-draft.md', 'Move to Trash');
+    bts_check($response['status'] === 302 && ($post('menu-draft')['status'] ?? '') === 'trash' && ($post('menu-live')['status'] ?? '') === 'draft',
+        'Move to Trash moves only that post to Trash');
+});
+
+
+// Preview mode (Work 62C): an Admin preview draws the post as its permalink
+// does, without the visitor's controls: no like button, no comment count
+// link, no comments and no site menu, and its back link returns to the
+// editor.
+bts_section('Preview mode', static function () use ($site, &$owner, &$guest, $pdo, $prefix, $ownerId): void {
+    // The public menu is on, as the owner turns it on in Navigation.
+    bms_set_setting('primary_navigation_enabled', '1');
+    bms_upsert_database_content(['slug' => 'preview-fixture', 'title' => 'Preview fixture', 'description' => '', 'body' => 'Preview fixture body.', 'date' => '2026-03-03', 'stream_created_at' => '2026-03-03 08:00:00'], 'published', 'preview-fixture.md', $ownerId);
+    $pdo->exec("UPDATE `{$prefix}posts` SET created_at='2026-03-03 08:00:00', published_at='2026-03-03 08:00:00' WHERE slug='preview-fixture'");
+    $postId = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='preview-fixture'")->fetchColumn();
+    $commenterId = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username='commenter'")->fetchColumn();
+    $pdo->prepare("INSERT INTO `{$prefix}comments` (post_slug,post_id,user_id,body,status,created_at,updated_at,approved_at) VALUES ('preview-fixture',?,?,'An approved preview comment.','approved',UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+        ->execute([$postId, $commenterId]);
+    $thread = bts_request($site, '/comments.php?slug=preview-fixture', $guest);
+    bts_expect(str_contains($thread['body'], 'An approved preview comment.'), 'The post has an approved public comment');
+
+    $editor = '/admin/edit.php?type=published&file=preview-fixture.md';
+    $pages = ['live' => bts_request($site, '/stream/preview-fixture/', $owner), 'preview' => bts_request($site, '/admin/preview.php?type=published&file=preview-fixture.md', $owner)];
+    bts_expect($pages['live']['status'] === 200 && $pages['preview']['status'] === 200, 'The permalink and the Admin preview of a published post open');
+    $seen = [];
+    foreach ($pages as $name => $response) {
+        $xpath = cm_xpath($response['body']);
+        $card = $xpath->query('//article[@data-stream-card]')->item(0);
+        $back = $card === null ? null : $xpath->query('.//a[' . cm_class('stream-meta-pill') . '][not(@data-public-comments)]', $card)->item(0);
+        $mount = $xpath->query('//*[@data-comments-mount]')->item(0);
+        $seen[$name] = [
+            'preview' => $card instanceof DOMElement ? $card->getAttribute('data-preview-mode') : 'no card',
+            'like' => $card === null ? -1 : $xpath->query('.//button[@data-stream-like][@data-like-slug="preview-fixture"]', $card)->length,
+            'count' => $card === null ? -1 : $xpath->query('.//a[@data-public-comments="preview-fixture"]', $card)->length,
+            'back' => [cm_text($back), $back instanceof DOMElement ? $back->getAttribute('href') : ''],
+            'mount' => $mount instanceof DOMElement ? $mount->getAttribute('data-comments-slug') . ': ' . cm_text($xpath->query('./p', $mount)->item(0)) : '',
+            'notice' => cm_text($xpath->query('//*[@id="comments"]//*[' . cm_class('comment-notice') . ']')->item(0)),
+            'form' => $xpath->query('//form[@data-comment-form]')->length,
+            'comment' => str_contains($response['body'], 'An approved preview comment.'),
+            'menu' => $xpath->query('//*[@data-stream-menu-toggle]')->length,
+            'nav' => $xpath->query('//nav[@id="site-primary-nav"]')->length,
+            'preview menu' => $xpath->query('//*[@data-preview-menu]')->length,
+        ];
+    }
+    [$live, $preview] = [$seen['live'], $seen['preview']];
+    bts_check($live['preview'] === '' && $preview['preview'] === '1', 'Only the preview marks its card as a preview (live: "' . $live['preview'] . '", preview: "' . $preview['preview'] . '")');
+    bts_check($live['like'] === 1 && $preview['like'] === 0, 'The permalink has the post\'s like button and the preview has none (' . $live['like'] . ' / ' . $preview['like'] . ')');
+    bts_check($live['count'] === 1 && $preview['count'] === 0, 'The permalink links its comment count to the comments and the preview has no such link (' . $live['count'] . ' / ' . $preview['count'] . ')');
+    bts_check($live['back'][0] === 'Back to stream' && !str_contains($live['back'][1], '/admin/'), 'The permalink\'s back link reads Back to stream (' . implode(' → ', $live['back']) . ')');
+    bts_check($preview['back'] === ['Back to editor', $editor], 'The preview\'s back link reads Back to editor and opens the post in the editor (' . implode(' → ', $preview['back']) . ')');
+    bts_check($live['mount'] === 'preview-fixture: Loading comments...' && $preview['mount'] === '', 'The permalink loads the post\'s comments and the preview does not (' . ($live['mount'] ?: 'none') . ' / ' . ($preview['mount'] ?: 'none') . ')');
+    bts_check($preview['notice'] === 'Comments are disabled in draft preview. Publish the post before using public comments.' && $preview['form'] === 0 && !$preview['comment'],
+        'The preview says comments are off in preview, shows no comment and no comment form (' . ($preview['notice'] ?: 'no notice') . ')');
+    bts_check($live['menu'] === 1 && $live['nav'] === 1 && $preview['menu'] === 0 && $preview['nav'] === 0 && $live['preview menu'] + $preview['preview menu'] === 0,
+        'The permalink\'s header has the menu button and the Primary menu, the preview\'s has neither (' . $live['menu'] . '+' . $live['nav'] . ' / ' . $preview['menu'] . '+' . $preview['nav'] . ')');
+});
+
+// The site header of a theme that declares no site-header layout: core's own
+// header, with a status chip, a post count and a menu button.
+bts_section('Preview header without a theme header layout', static function () use ($site, &$owner, $pdo, $prefix): void {
+    bms_set_setting('primary_navigation_enabled', '1');
+    if (!class_exists('ZipArchive')) {
+        bts_skip('The header of a theme without a site-header layout', 'ZipArchive is unavailable to build the theme package.');
+        return;
+    }
+    $install = bts_request($site, '/admin/theme-install.php', $owner);
+    $package = cm_zip([
+        'plain-header/theme.json' => json_encode(['name' => 'Plain Header Fixture', 'slug' => 'plain-header', 'version' => '1.0.0', 'author' => 'Bonumark test',
+            'description' => 'A theme without layouts for the Admin content runtime test.', 'screenshot' => '', 'assets' => ['css' => ['assets/css/theme.css'], 'images' => [], 'fonts' => []]], JSON_UNESCAPED_SLASHES),
+        'plain-header/assets/css/theme.css' => "body { color: #000; }\n",
+    ]);
+    $upload = bts_request($site, '/admin/theme-install.php', $owner, ['csrf_token' => bts_token($install['body']), 'activate_theme' => '1'], ['files' => ['theme_zip' => ['plain-header.zip', 'application/zip', $package]]]);
+    $active = (string)$pdo->query("SELECT setting_value FROM `{$prefix}settings` WHERE setting_key='active_public_theme'")->fetchColumn();
+    bts_expect($upload['status'] === 302 && $active === 'plain-header', 'A theme without layouts installs and is active (' . ($active ?: 'none') . ')');
+
+    $published = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE post_type='stream' AND status='published'")->fetchColumn();
+    $header = static function (string $html): array {
+        $xpath = cm_xpath($html);
+        $element = $xpath->query('//header[' . cm_class('public-site-header') . ']')->item(0);
+        return [
+            'classes' => $element instanceof DOMElement ? $element->getAttribute('class') : '',
+            'status' => cm_text($element === null ? null : $xpath->query('.//*[' . cm_class('meta-chip-status') . ']', $element)->item(0)),
+            'count' => $element === null ? [] : array_map(static fn(DOMNode $chip): string => cm_text($chip), iterator_to_array($xpath->query('.//*[' . cm_class('meta-chip-count') . ']', $element))),
+            'menu' => $element === null ? -1 : $xpath->query('.//button[@data-stream-menu-toggle]', $element)->length,
+            'nav' => $element === null ? -1 : $xpath->query('.//nav[@id="site-primary-nav"]', $element)->length,
+            'preview menu' => $xpath->query('//*[@data-preview-menu]')->length,
+        ];
+    };
+    $live = $header(bts_request($site, '/stream/preview-fixture/', $owner)['body']);
+    $preview = $header(bts_request($site, '/admin/preview.php?type=published&file=preview-fixture.md', $owner)['body']);
+    bts_expect($live['classes'] !== '' && !str_contains($live['classes'], 'is-declarative-site-header'), 'The permalink draws core\'s own site header (' . $live['classes'] . ')');
+    bts_check($live['status'] === 'Live microblog' && $preview['status'] === 'Preview', 'The header\'s status chip reads Live microblog on the permalink and Preview in the preview (' . $live['status'] . ' / ' . $preview['status'] . ')');
+    bts_check($live['count'] === [$published . ' posts'] && $preview['count'] === [], 'The header counts the published posts on the permalink and shows no count in the preview (' . implode(', ', $live['count']) . ' / ' . (implode(', ', $preview['count']) ?: 'none') . ')');
+    bts_check($live['menu'] === 1 && $live['nav'] === 1 && $preview['menu'] === 0 && $preview['nav'] === 0 && $live['preview menu'] + $preview['preview menu'] === 0,
+        'The header has the menu button and the Primary menu on the permalink, and no menu in the preview (' . $live['menu'] . '+' . $live['nav'] . ' / ' . $preview['menu'] . '+' . $preview['nav'] . ')');
+
+    // The header template itself keeps the count and the menu button out of
+    // a preview, even when its caller asks for them.
+    $rendered = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
+        bts_out((string)bms_render_public_theme_template('header', ['preview_mode' => true, 'site_name' => 'Fixture', 'count_label' => '9 posts', 'show_count_chip' => true, 'show_public_menu' => true,
+            'navigation_html' => '<nav id="site-primary-nav" aria-label="Primary menu"><ul class="site-nav-list"><li><a href="/">Home</a></li></ul></nav>']));
+        PHP);
+    $template = $header($rendered);
+    bts_check($template['status'] === 'Preview' && $template['count'] === [] && $template['menu'] === 0,
+        'In a preview the header template shows no post count and no menu button, even when its caller asks for them (' . $template['status'] . '; ' . (implode(', ', $template['count']) ?: 'no count') . '; ' . $template['menu'] . ' menu buttons)');
+
+    $themes = bts_request($site, '/admin/theme.php', $owner);
+    bts_request($site, '/admin/theme.php', $owner, ['csrf_token' => bts_token($themes['body']), 'theme_action' => 'activate', 'slug' => 'default']);
+});
+
+
+// The editor's photo gallery (Work 62C): the gallery's photos travel, in
+// order, as the editor form's hidden media_gallery[] fields, so a save keeps
+// the order or stores a new one, the first photo leading.
+bts_section('Editor photo gallery', static function () use ($site, &$owner, $pdo, $prefix, $ownerId, $root): void {
+    $paths = [];
+    foreach (['first', 'second', 'third'] as $name) {
+        $paths[] = $path = 'media/2026/03/gallery-' . $name . '.png';
+        @mkdir(dirname($root . '/' . $path), 0700, true);
+        file_put_contents($root . '/' . $path, (string)base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII='));
+    }
+    bms_upsert_database_content(['slug' => 'gallery-fixture', 'title' => 'Gallery fixture', 'description' => '', 'body' => 'Gallery fixture body.', 'date' => '2026-03-04',
+        'stream_created_at' => '2026-03-04 08:00:00', 'featured_media' => $paths[0], 'media_gallery' => $paths], 'drafts', 'gallery-fixture.md', $ownerId);
+    $editorPath = '/admin/edit.php?type=draft&file=gallery-fixture.md';
+    $stored = static function () use ($pdo, $prefix): array {
+        $frontMatter = json_decode((string)$pdo->query("SELECT content_front_matter FROM `{$prefix}posts` WHERE slug='gallery-fixture'")->fetchColumn(), true);
+        return [(array)($frontMatter['media_gallery'] ?? []), (string)($frontMatter['featured_media'] ?? '')];
+    };
+    // The gallery as the editor shows it in its Media tools card: each photo
+    // with its picture and its Photo N caption, the count line, and the form
+    // fields that carry the gallery.
+    $gallery = static function (string $html): array {
+        $xpath = cm_xpath($html);
+        $tools = $xpath->query('//form[.//textarea[@name="body_markdown"]]//section[@aria-label="Media tools"]')->item(0);
+        $photos = $tools === null ? [] : iterator_to_array($xpath->query('.//*[img][span[starts-with(normalize-space(), "Photo ")]]', $tools));
+        $add = $tools === null ? null : $xpath->query('.//button[normalize-space(.)="Add Gallery Photo"]', $tools)->item(0);
+        return [
+            'photos' => array_map(static fn(DOMElement $photo): string => ltrim((string)$xpath->evaluate('string(./img/@src)', $photo), '/') . ' ' . cm_text($photo), $photos),
+            'count' => cm_text($tools === null ? null : $xpath->query('.//p[contains(normalize-space(), " of 4 photos")]', $tools)->item(0)),
+            'fields' => array_map(static fn(DOMElement $input): string => $input->getAttribute('value'), iterator_to_array($xpath->query('//form[.//textarea[@name="body_markdown"]]//input[@type="hidden"][@name="media_gallery[]"]'))),
+            'add' => $add instanceof DOMElement ? $add->getAttribute('data-media-picker-mode') : '',
+        ];
+    };
+    /** Save the editor form as a browser submits it, with the gallery fields $paths and the featured photo the gallery leaves. */
+    $save = static function (array $paths, ?string $featured = null) use ($site, &$owner, $editorPath): array {
+        $fields = bts_form_fields(bts_request($site, $editorPath, $owner)['body'], 'name="body_markdown"');
+        unset($fields['media_gallery[]']);
+        $fields['media_gallery'] = $paths;
+        if ($featured !== null) {
+            $fields['featured_media'] = $featured;
+        }
+        $fields['stream_submit_action'] = 'save';
+        return bts_request($site, $editorPath, $owner, $fields);
+    };
+
+    $editor = $gallery(bts_request($site, $editorPath, $owner)['body']);
+    bts_check($editor['photos'] === [$paths[0] . ' Photo 1', $paths[1] . ' Photo 2', $paths[2] . ' Photo 3'] && $editor['count'] === '3 of 4 photos',
+        'The editor\'s gallery shows the post\'s photos in order, three of four (' . implode(', ', $editor['photos']) . '; ' . $editor['count'] . ')');
+    bts_check($editor['fields'] === $paths, 'The editor form carries the gallery as hidden media_gallery[] fields, in order (' . implode(', ', $editor['fields']) . ')');
+    bts_check($editor['add'] === 'gallery', 'Add Gallery Photo asks the media picker for a gallery photo (' . ($editor['add'] ?: 'no such button') . ')');
+
+    $response = $save($editor['fields']);
+    bts_check($response['status'] === 302 && $stored() === [$paths, $paths[0]], 'Saving the editor as rendered keeps the gallery and its order (' . implode(', ', $stored()[0]) . ')');
+    $reordered = [$paths[2], $paths[0], $paths[1]];
+    $response = $save($reordered, $paths[2]);
+    bts_check($response['status'] === 302 && $stored() === [$reordered, $paths[2]], 'Saving a reordered gallery stores the new order, its first photo featured (' . implode(', ', $stored()[0]) . '; featured ' . $stored()[1] . ')');
+    $editor = $gallery(bts_request($site, $editorPath, $owner)['body']);
+    bts_check($editor['fields'] === $reordered && ($editor['photos'][0] ?? '') === $paths[2] . ' Photo 1', 'The editor opens the saved gallery in its new order (' . implode(', ', $editor['fields']) . ')');
+});
 
 bts_finish('Admin Content runtime regression');

@@ -5,6 +5,13 @@
  * Verifies rendered form contracts and database results. The dedicated Page
  * lifecycle suite separately covers identity preservation and failure rollback.
  *
+ * Also: the Pages list has a hidden column header row and one list of
+ * records, each with one named Actions disclosure holding its forms, whose
+ * Publish page, Move to Trash, Restore and Delete permanently buttons change
+ * the Page they name. The New, Draft and Published Page editors offer Page
+ * cards in Screen Controls, Page actions in the Publish card and the phone
+ * action bar, and preview guidance about the page.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
@@ -75,6 +82,101 @@ function bms_pages_test_h1(string $html): array
 {
     preg_match_all('/<h1\b[^>]*>(.*?)<\/h1>/s', $html, $matches);
     return array_map('bms_pages_test_text', $matches[1]);
+}
+
+/** A page as a DOM, to read its records, menus and forms. */
+function bms_pages_test_xpath(string $html): DOMXPath
+{
+    $document = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    return new DOMXPath($document);
+}
+
+/** A node's text, its white space collapsed; '' for no node. */
+function bms_pages_test_node_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
+}
+
+/**
+ * The records of the Pages list, keyed by title: how many Actions
+ * disclosures each has, the disclosure's accessible name, each form in it
+ * keyed by its button's label (its action, the fields a browser submits, and
+ * the text that describes the button), and how many forms the record has
+ * outside the disclosure.
+ */
+function bms_pages_test_menus(string $html): array
+{
+    $xpath = bms_pages_test_xpath($html);
+    $records = [];
+    foreach ($xpath->query('//*[@role="list"][@aria-label="Pages"]/*[@role="listitem"]') as $record) {
+        $menus = $xpath->query('.//details[summary]', $record);
+        $menu = $menus->item(0);
+        $forms = [];
+        foreach ($menu === null ? [] : $xpath->query('.//form', $menu) as $form) {
+            $fields = [];
+            foreach ($xpath->query('.//input[@type="hidden"][@name]', $form) as $input) {
+                $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+            }
+            $button = $xpath->query('.//button[@type="submit"]', $form)->item(0);
+            $described = $button instanceof DOMElement && $button->getAttribute('aria-describedby') !== ''
+                ? bms_pages_test_node_text($xpath->query('//*[@id="' . $button->getAttribute('aria-describedby') . '"]')->item(0)) : '';
+            $forms[bms_pages_test_node_text($button)] = ['action' => $form->getAttribute('action'), 'fields' => $fields, 'described' => $described];
+        }
+        $summary = $menu === null ? null : $xpath->query('./summary', $menu)->item(0);
+        $records[bms_pages_test_node_text($xpath->query('.//h2', $record)->item(0))] = [
+            'menus' => $menus->length,
+            'summary' => $summary instanceof DOMElement ? $summary->getAttribute('aria-label') : '',
+            'forms' => $forms,
+            'outside' => $xpath->query('.//form[not(ancestor::details)]', $record)->length,
+        ];
+    }
+    return $records;
+}
+
+/** Press the button $label in the Actions menu of the Page titled $title on $html, as a browser submits its form. */
+function bms_pages_test_press(string $site, array &$cookies, string $html, string $title, string $label): array
+{
+    $form = bms_pages_test_menus($html)[$title]['forms'][$label] ?? null;
+    if ($form === null) {
+        return ['status' => 0, 'headers' => [], 'body' => '', 'location' => ''];
+    }
+    return bts_request($site, (string)parse_url((string)$form['action'], PHP_URL_PATH), $cookies, $form['fields']);
+}
+
+/**
+ * What an editor screen offers: its Screen Controls card toggles (value =>
+ * label) and the cards they name, the Publish card's links, buttons and
+ * note, and the phone action bar, each button with the form it submits.
+ */
+function bms_pages_test_editor(string $html): array
+{
+    $xpath = bms_pages_test_xpath($html);
+    $toggles = [];
+    foreach ($xpath->query('//*[@data-screen-controls]//input[@type="checkbox"][@data-screen-card-toggle]') as $toggle) {
+        $value = $toggle->getAttribute('data-screen-card-toggle');
+        $card = $xpath->query('//*[@data-editor-card="' . $value . '"]');
+        $toggles[$value] = bms_pages_test_node_text($toggle->parentNode) . ' → ' . ($card->length === 1 ? bms_pages_test_node_text($xpath->query('.//h3', $card->item(0))->item(0)) : $card->length . ' cards');
+    }
+    $controls = static function (string $scope) use ($xpath): array {
+        $found = [];
+        foreach ($xpath->query($scope . '//*[self::button or self::a]') as $control) {
+            $form = $control->getAttribute('form');
+            $action = $form === '' ? '' : (string)$xpath->evaluate('string(//form[@id="' . $form . '"]/@action)');
+            $target = $control->nodeName === 'a' ? $control->getAttribute('href') : trim($form . ' ' . $action);
+            $found[] = bms_pages_test_node_text($control) . ($target === '' ? '' : ' → ' . $target);
+        }
+        return $found;
+    };
+    return [
+        'toggles' => $toggles,
+        'publish' => $controls('//*[@data-editor-card="publish"]'),
+        'note' => bms_pages_test_node_text($xpath->query('//*[@data-editor-card="publish"]//*[contains(concat(" ", normalize-space(@class), " "), " publish-card-note ")]')->item(0)),
+        'phone' => $controls('//nav[@data-editor-mobile-action-bar]'),
+    ];
 }
 
 $site = bts_site_start([
@@ -325,5 +427,80 @@ foreach (['/admin/pages.php', '/admin/page-new.php', '/admin/page-edit.php?type=
 }
 bts_expect($beforeSecurity === $snapshot(), 'Rejected Page requests leave database records and relationships unchanged');
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Pages interface introduces no migrations');
+
+// Record menus (Work 62C): the Pages list, and the Actions menu of each
+// record, whose buttons change the Page they name. Each button gets a Page
+// of its own.
+$menuPages = ['Menu fixture page draft' => 'pages/drafts', 'Menu fixture page public' => 'pages/published', 'Menu fixture page restore' => 'pages/drafts', 'Menu fixture page delete' => 'pages/drafts'];
+foreach ($menuPages as $title => $section) {
+    $slug = bms_slugify($title);
+    bms_upsert_database_content(['slug' => $slug, 'title' => $title, 'description' => '', 'body' => 'Menu fixture body.', 'date' => '2026-03-02'], $section, $slug . '.md', $ownerId);
+}
+foreach (['menu-fixture-page-restore', 'menu-fixture-page-delete'] as $slug) {
+    bts_request($site, '/admin/page-delete.php', $owner, ['csrf_token' => $token, 'type' => 'draft', 'file' => $slug . '.md']);
+}
+$menuPath = '/admin/pages.php?q=' . rawurlencode('Menu fixture page');
+foreach (['' => ['Page', 'Status', 'Date', 'Actions'], 'trash' => ['Page', 'Status', 'Deleted', 'Actions']] as $status => $columns) {
+    $xpath = bms_pages_test_xpath(bts_request($site, $menuPath . ($status === '' ? '' : '&status=' . $status), $owner)['body']);
+    $header = $xpath->query('//*[@role="list"][@aria-label="Pages"]/preceding-sibling::*[1]')->item(0);
+    $seen = $header === null ? [] : array_map(static fn(DOMNode $column): string => bms_pages_test_node_text($column), iterator_to_array($xpath->query('./span', $header)));
+    bts_check($header instanceof DOMElement && $header->getAttribute('aria-hidden') === 'true' && $seen === $columns,
+        ($status === '' ? 'Above the Pages' : 'Above the Pages in Trash') . ', a column header row reads ' . implode(' | ', $columns) . ', hidden from assistive technology (' . implode(' | ', $seen) . ')');
+    $lists = $xpath->query('//*[@role="list"][@aria-label="Pages"]');
+    $titles = $lists->length === 1 ? array_map(static fn(DOMNode $item): string => bms_pages_test_node_text($xpath->query('.//h2', $item)->item(0)), iterator_to_array($xpath->query('./*[@role="listitem"]', $lists->item(0)))) : [];
+    $wanted = $status === '' ? ['Menu fixture page draft', 'Menu fixture page public'] : ['Menu fixture page delete', 'Menu fixture page restore'];
+    sort($titles);
+    bts_check($titles === $wanted, ($status === '' ? 'The Pages' : 'The Pages in Trash') . ' form one list named Pages, one list item per Page (' . implode(', ', $titles) . ')');
+}
+$menuView = bts_request($site, $menuPath, $owner)['body'];
+$trashView = bts_request($site, $menuPath . '&status=trash', $owner)['body'];
+$menus = bms_pages_test_menus($menuView) + bms_pages_test_menus($trashView);
+$offered = [
+    'Menu fixture page draft' => ['a draft Page', ['Publish page', 'Move to Trash']],
+    'Menu fixture page public' => ['a published Page', ['Move to drafts', 'Move to Trash']],
+    'Menu fixture page restore' => ['a Page in Trash', ['Restore', 'Delete permanently']],
+];
+foreach ($offered as $title => [$kind, $labels]) {
+    $record = (array)($menus[$title] ?? []);
+    bts_check(($record['menus'] ?? 0) === 1 && ($record['summary'] ?? '') === 'Actions for ' . $title && ($record['outside'] ?? -1) === 0,
+        'A Page record has one Actions disclosure, named for its Page, which holds every form of the record (' . ($record['summary'] ?? 'none') . ')');
+    bts_check(array_keys((array)($record['forms'] ?? [])) === $labels, 'The Actions menu of ' . $kind . ' offers ' . implode(' and ', $labels) . ' (' . implode(', ', array_keys((array)($record['forms'] ?? []))) . ')');
+}
+bts_check(($menus['Menu fixture page delete']['forms']['Delete permanently']['described'] ?? '') === 'Permanently deletes this Page. This cannot be undone.',
+    'Delete permanently is described by its warning that it cannot be undone (' . ($menus['Menu fixture page delete']['forms']['Delete permanently']['described'] ?? 'none') . ')');
+$response = bms_pages_test_press($site, $owner, $menuView, 'Menu fixture page draft', 'Publish page');
+bts_check($response['status'] === 302 && ($row('menu-fixture-page-draft')['status'] ?? '') === 'published', 'Publish page publishes the draft Page');
+$response = bms_pages_test_press($site, $owner, $menuView, 'Menu fixture page public', 'Move to Trash');
+bts_check($response['status'] === 302 && $row('menu-fixture-page-public') === null && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}trash` WHERE slug='menu-fixture-page-public'")->fetchColumn() === 1,
+    'Move to Trash moves the Page to Trash');
+$response = bms_pages_test_press($site, $owner, $trashView, 'Menu fixture page restore', 'Restore');
+bts_check($response['status'] === 302 && ($row('menu-fixture-page-restore')['status'] ?? '') === 'draft', 'Restore returns the Page from Trash');
+$response = bms_pages_test_press($site, $owner, $trashView, 'Menu fixture page delete', 'Delete permanently');
+bts_check($response['status'] === 302 && $row('menu-fixture-page-delete') === null && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}trash` WHERE slug='menu-fixture-page-delete'")->fetchColumn() === 0
+    && ($row('menu-fixture-page-restore')['status'] ?? '') === 'draft', 'Delete permanently removes only that Page from Trash');
+
+// The Page editor speaks of Pages (Work 62C): its Screen Controls list the
+// Page cards, and its Publish card and phone action bar name Page actions.
+$pageEditors = [
+    'New' => ['/admin/page-new.php', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form'], '', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Options']],
+    'Draft' => ['/admin/page-edit.php?type=draft&file=alpha.md', ['Preview → /admin/preview.php?type=page-draft&file=alpha.md&frame=1', 'Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Move Draft Page to Trash → trash-post-action-form /admin/page-delete.php'],
+        'Preview uses the saved record. Save changes first when the page has unsaved edits.', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Options']],
+    'Published' => ['/admin/page-edit.php?type=published&file=charlie.md', ['Preview → /admin/preview.php?type=page-published&file=charlie.md&frame=1', 'View Page → /pages/charlie/', 'Save → stream-editor-form', 'Move Page to Drafts → unpublish-post-action-form /admin/page-unpublish.php', 'Move Page to Trash → trash-post-action-form /admin/page-delete.php'],
+        '', ['Save → stream-editor-form', 'View Page → /pages/charlie/', 'Options']],
+];
+foreach ($pageEditors as $kind => [$path, $publish, $note, $phone]) {
+    $html = bts_request($site, $path, $owner)['body'];
+    $editor = bms_pages_test_editor($html);
+    bts_check($editor['toggles'] === ['page-url' => 'Page URL → Page URL', 'page-settings' => 'Page Settings → Page Settings'],
+        $kind . ' Page editor\'s Screen Controls toggle the Page URL and Page Settings cards only (' . implode('; ', $editor['toggles']) . ')');
+    bts_check($editor['publish'] === $publish, $kind . ' Page editor\'s Publish card offers Page actions (' . implode('; ', $editor['publish']) . ')');
+    bts_check($editor['note'] === $note && !str_contains($html, 'when the post has unsaved edits'), $kind . ' Page editor\'s preview guidance speaks of the page (' . ($editor['note'] ?: 'none') . ')');
+    bts_check($editor['phone'] === $phone, $kind . ' Page editor\'s phone action bar offers ' . implode(', ', array_map(static fn(string $item): string => explode(' → ', $item)[0], $phone)) . ' (' . implode('; ', $editor['phone']) . ')');
+}
+$preview = bts_request($site, '/admin/preview.php?type=page-draft&file=alpha.md&frame=1', $owner);
+bts_check($preview['status'] === 200 && str_contains($preview['body'], 'Draft body A.'), 'The draft Page editor\'s Preview opens the saved Page');
+$streamEditor = bms_pages_test_editor(bts_request($site, '/admin/edit.php?type=draft&file=stream-draft.md', $owner)['body']);
+bts_check($streamEditor['note'] === 'Preview uses the saved record. Save changes first when the post has unsaved edits.' && array_keys($streamEditor['toggles']) === ['post-url', 'stream-post', 'media', 'location', 'revisions'],
+    'The Stream Post editor keeps its own cards and speaks of the post (' . implode(', ', array_keys($streamEditor['toggles'])) . '; ' . $streamEditor['note'] . ')');
 
 bts_finish('Admin Pages runtime regression');

@@ -6,6 +6,10 @@
  * Chrome deletes the commenter's account in the account editor
  * (scripts/admin-navigation-browser-test.cjs): the question comes first,
  * declining it keeps the account, and accepting it deletes the account.
+ * Chrome also writes in the Stream composer: Advanced options open from More
+ * options, and Save draft and Continue in full editor save drafts. Over HTTP
+ * it reads the composer as rendered and checks that no owner screen links the
+ * retired new-post route.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -30,6 +34,22 @@ function bms_navigation_test_active(string $html, string $label, string $current
     $active = array_values(array_filter($links, static fn(array $link): bool => isset($link['aria-current'])));
     bts_expect(count($active) === 1 && $active[0]['label'] === $label && $active[0]['aria-current'] === $current, $label . ' has the correct ' . $current . ' current state');
     bts_expect(!str_contains($nav, '<details') && !str_contains($nav, 'aria-expanded'), 'Primary navigation is flat native links without disclosure states');
+}
+
+/** An XPath over a rendered page, read as a browser reads it. */
+function bms_navigation_test_xpath(string $html): DOMXPath
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    return new DOMXPath($document);
+}
+
+/** A node's text as a reader sees it, spaces collapsed; '' for no node. */
+function bms_navigation_test_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
 }
 
 $site = bts_site_start([
@@ -136,6 +156,21 @@ foreach (['content.php', 'pages.php', 'places.php', 'analytics.php'] as $route) 
 }
 bts_expect((bool)array_filter($contentLinks, static fn(array $link): bool => str_contains($link['href'], '?compose=1#stream-composer')), 'Frontend composer remains a secondary Content destination');
 bts_expect(!(bool)array_filter(bts_links($pages['content.php'], 'primary-button'), static fn(array $link): bool => str_contains($link['href'], '?compose=1')), 'Content does not promote the frontend composer to a primary Admin action');
+bts_check_same(array_values(array_map(static fn(array $link): string => $link['label'] . ' -> ' . $link['href'], array_filter($contentLinks, static fn(array $link): bool => str_contains($link['href'], '?compose=1')))), ['Open Stream composer -> /?compose=1#stream-composer'], 'Content names the Stream composer as the place to write a post');
+// No owner screen offers New Stream Post or the retired new-post route; the
+// Stream composer is where a post is written.
+$retiredNewPost = [];
+foreach ($pages + ['welcome.php' => $welcome['body']] as $route => $html) {
+    foreach (bts_links($html) as $link) {
+        if (strcasecmp($link['label'], 'New Stream Post') === 0 || (string)parse_url($link['href'] ?? '', PHP_URL_PATH) === '/admin/new.php') {
+            $retiredNewPost[] = $route . ': ' . $link['label'] . ' -> ' . ($link['href'] ?? '');
+        }
+    }
+    if (preg_match('/<form\b[^>]*\baction="[^"]*\/admin\/new\.php/i', $html) === 1) {
+        $retiredNewPost[] = $route . ': a form sent to /admin/new.php';
+    }
+}
+bts_check_same($retiredNewPost, [], 'No owner screen links New Stream Post or the retired new-post route (' . count($pages + ['welcome.php' => '']) . ' screens)');
 foreach (['system-check.php', 'scheduled-tasks.php', 'export.php', 'import.php', 'upgrade.php', 'link-recovery.php', 'help.php'] as $route) {
     bts_expect(str_contains($pages['tools.php'], '/admin/' . $route), 'System landing preserves ' . $route);
 }
@@ -174,6 +209,26 @@ $public = bts_request($site, '/?compose=1', $sessions['owner']);
 bts_expect($public['status'] === 200 && !str_contains($public['body'], 'assets/admin-shell.css') && !str_contains($public['body'], 'settings-index-link'), 'Authenticated frontend composer remains isolated from Admin navigation/styles');
 preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $public['body'], $requestKey);
 bts_expect(isset($requestKey[1]), 'Frontend composer supplies its existing request guard');
+// The composer as rendered: beyond the post text and Post, its actions wait
+// in the More options menu, and Advanced options start hidden.
+$composer = bms_navigation_test_xpath($public['body']);
+$composerForm = $composer->query('//form[@id="stream-composer-form"]')->item(0);
+$moreMenu = $composerForm === null ? [] : iterator_to_array($composer->query('.//details[@data-stream-more-menu]//button', $composerForm), false);
+bts_check_same([
+    $composerForm === null ? [] : array_map('bms_navigation_test_text', iterator_to_array($composer->query('.//summary', $composerForm), false)),
+    array_map(static fn(DOMElement $button): string => bms_navigation_test_text($button) . ' [' . $button->getAttribute('type') . ' ' . ($button->hasAttribute('data-stream-action') ? $button->getAttribute('data-stream-action') : 'controls ' . $button->getAttribute('aria-controls') . ', expanded ' . $button->getAttribute('aria-expanded')) . ']', $moreMenu),
+], [['More options'], ['Save draft [submit draft]', 'Continue in full editor [submit continue]', 'Advanced options [button controls stream-compose-advanced-panel, expanded false]']], 'The composer keeps Save draft, Continue in full editor and Advanced options in its More options menu');
+$advancedPanel = $composerForm === null ? null : $composer->query('.//*[@id="stream-compose-advanced-panel"][@data-stream-advanced-panel]', $composerForm)->item(0);
+$robotsOptions = [];
+foreach ($advancedPanel === null ? [] : $composer->query('.//select[@name="stream_robots"]/option', $advancedPanel) as $option) {
+    $robotsOptions[$option->getAttribute('value')] = bms_navigation_test_text($option);
+}
+bts_check_same([
+    $advancedPanel !== null && $advancedPanel->hasAttribute('hidden'),
+    $advancedPanel === null ? [] : array_map(static fn(DOMElement $control): string => $control->getAttribute('name'), iterator_to_array($composer->query('.//input[@name] | .//select[@name] | .//textarea[@name]', $advancedPanel), false)),
+    $robotsOptions,
+], [true, ['stream_title', 'stream_slug', 'stream_description', 'stream_seo_title', 'stream_robots'], ['' => 'Use Stream setting', 'index,follow' => 'Index this post', 'noindex,follow' => 'Noindex this post']], 'Advanced options start hidden and hold the title, slug, description, search title and indexing fields');
+bts_check($composer->query('//*[contains(concat(" ", normalize-space(@class), " "), " stream-compose-secondary-actions ")] | //summary[normalize-space()="Advanced"]')->length === 0, 'The composer has no row of secondary actions and no always-visible Advanced control');
 $draft = bts_request($site, '/admin/quick-post.php', $sessions['owner'], [
     'csrf_token' => bts_token($public['body']), 'composer_request_key' => html_entity_decode($requestKey[1], ENT_QUOTES, 'UTF-8'),
     'stream_body' => 'Navigation fixture draft body.', 'stream_title' => 'Navigation fixture draft',
@@ -243,6 +298,28 @@ foreach (['decline', 'accept'] as $answer) {
     }
     bts_check(($result['violations'] ?? []) === [], 'Chrome reports no Content Security Policy violation while deleting (' . $answer . ')');
 }
+// The Stream composer in Chrome: Advanced options open from More options,
+// and Save draft and Continue in full editor save through the composer.
+$run = bts_command(['node', __DIR__ . '/admin-navigation-browser-test.cjs', $base, BTS_OWNER_PASSWORD, '2', 'commenter', 'composer', $browser], $browser . '/browser-composer.log', 120);
+$result = json_decode((string)@file_get_contents($browser . '/results-composer.json'), true) ?: [];
+if (!bts_check($run['status'] === 0 && isset($result['composer']['continue']), 'Chrome writes two posts in the Stream composer' . ($run['timed_out'] ? ' (stopped after 120 seconds)' : ''))) {
+    fwrite(STDOUT, (string)@file_get_contents($browser . '/browser-composer.log'));
+}
+$steps = (array)($result['composer'] ?? []);
+bts_check_same([$steps['start'] ?? null, $steps['menu'] ?? null, $steps['advanced'] ?? null], [
+    ['advanced' => false, 'menu' => false],
+    ['items' => ['Save draft', 'Continue in full editor', 'Advanced options'], 'advanced' => false],
+    ['advanced' => true, 'expanded' => 'true', 'menu' => false, 'focus' => 'stream_title'],
+], 'Chrome finds Advanced options hidden until they are chosen from More options');
+$composed = static function (string $slug) use ($pdo, $prefix): array {
+    $query = $pdo->prepare("SELECT status, content_body, content_front_matter FROM `{$prefix}posts` WHERE slug = ?");
+    $query->execute([$slug]);
+    return array_map(static fn(array $row): array => [$row['status'], trim((string)$row['content_body']), (string)((json_decode((string)$row['content_front_matter'], true) ?: [])['robots'] ?? '')], $query->fetchAll(PDO::FETCH_ASSOC));
+};
+bts_check_same($composed('composer-chrome-draft'), [['draft', 'Composer draft from Chrome.', 'noindex,follow']], 'Save draft saves a draft with the slug and indexing chosen in Advanced options');
+$continued = (string)($steps['continue']['url'] ?? '');
+bts_check_same([(string)parse_url($continued, PHP_URL_PATH) . '?' . (string)parse_url($continued, PHP_URL_QUERY), trim((string)($steps['continue']['body'] ?? '')), $composed('composer-chrome-continue')], ['/admin/edit.php?type=draft&file=composer-chrome-continue.md', 'Composer continue from Chrome.', [['draft', 'Composer continue from Chrome.', '']]], 'Continue in full editor saves a draft and opens it in the editor');
+bts_check(($result['violations'] ?? []) === [], 'Chrome reports no Content Security Policy violation in the composer');
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Navigation and publishing requests introduce no migrations');
 
 $invalidLogout = bts_request($site, '/admin/logout.php', $sessions['owner'], ['csrf_token' => 'invalid']);

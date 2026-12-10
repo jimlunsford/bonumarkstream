@@ -12,6 +12,20 @@
  * theme ZIP SVG refusal and visible validation errors, the config-only
  * Sendmail path with working message delivery, absolute verification links,
  * and Markdown output in a rendered post and Profile.
+ *
+ * Also checks: Install Theme where _bonumark_stream/themes is not writable
+ * by PHP (it says themes are deployed by hand there, its controls are
+ * disabled, and a theme ZIP posted anyway installs nothing; skipped when the
+ * test runs with permission to write to any folder); the private layout
+ * files of a theme ZIP (only the declared ones are installed, and a layout
+ * that does not pass validation refuses the theme with the reason); the
+ * public Profile lookups and the sitemap without the account email, the
+ * sitemap date of a Profile from its own last change, and the sitemap
+ * stylesheet's Profile type; and the legacy templates a theme without
+ * layouts gets: Home's notices, pinned posts and feed in that order in one
+ * Stream posts section, the Stream card's inner and main wrappers, the
+ * Profile hero section, and the same Profile head metadata as under the
+ * bundled theme.
  */
 declare(strict_types=1);
 
@@ -71,6 +85,111 @@ function bms_security_runtime_capture(string $path): string
 {
     clearstatcache(true, $path);
     return is_file($path) ? (string)file_get_contents($path) : '';
+}
+
+/** A page as a document for XPath. */
+function bms_security_runtime_xpath(string $html): DOMXPath
+{
+    $document = new DOMDocument('1.0', 'UTF-8');
+    $previous = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    return new DOMXPath($document);
+}
+
+/** An XPath test for an element with the class $class. */
+function bms_security_runtime_class(string $class): string
+{
+    return 'contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")';
+}
+
+/** A node's text, with white space collapsed; '' for no node. */
+function bms_security_runtime_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
+}
+
+/** The messages of an Admin page's notices of $type (success, warning, error). @return list<string> */
+function bms_security_runtime_notices(string $html, string $type): array
+{
+    $xpath = bms_security_runtime_xpath($html);
+    $messages = [];
+    foreach ($xpath->query('//div[' . bms_security_runtime_class('flash') . '][' . bms_security_runtime_class($type) . ']//div[' . bms_security_runtime_class('notice-copy') . ']/p') ?: [] as $message) {
+        $messages[] = bms_security_runtime_text($message);
+    }
+    return $messages;
+}
+
+/** The content of the head tag <meta $attribute="$name">; null when the head has none. */
+function bms_security_runtime_meta(DOMXPath $xpath, string $attribute, string $name): ?string
+{
+    $tag = $xpath->query('//head/meta[@' . $attribute . '="' . $name . '"]')->item(0);
+    return $tag instanceof DOMElement ? $tag->getAttribute('content') : null;
+}
+
+/** A PNG image of $width × $height. */
+function bms_security_runtime_png(int $width, int $height): string
+{
+    $image = imagecreatetruecolor($width, $height);
+    imagefilledrectangle($image, 0, 0, $width, $height, (int)imagecolorallocate($image, 30, 40, 60));
+    imagefilledellipse($image, intdiv($width, 2), intdiv($height, 2), intdiv($width, 3), intdiv($height, 2), (int)imagecolorallocate($image, 200, 180, 120));
+    ob_start();
+    imagepng($image);
+    return (string)ob_get_clean();
+}
+
+/** The files named $name under $directory, at any depth. @return list<string> */
+function bms_security_runtime_find(string $directory, string $name): array
+{
+    if (!is_dir($directory)) {
+        return [];
+    }
+    $found = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS)) as $file) {
+        if ($file->getFilename() === $name) {
+            $found[] = $file->getPathname();
+        }
+    }
+    return $found;
+}
+
+/**
+ * The Type the sitemap stylesheet shows for $loc: the xsl:choose of its Type
+ * column, each xsl:when test evaluated in order with XPath against a sitemap
+ * entry for $loc, as an XSLT processor does.
+ */
+function bms_security_runtime_sitemap_type(string $stylesheet, string $loc): string
+{
+    if (trim($stylesheet) === '') {
+        return '';
+    }
+    $xsl = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $loaded = $xsl->loadXML($stylesheet, LIBXML_NONET);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    if ($loaded !== true || !$xsl->documentElement instanceof DOMElement) {
+        return '';
+    }
+    $xslPath = new DOMXPath($xsl);
+    $xslPath->registerNamespace('xsl', 'http://www.w3.org/1999/XSL/Transform');
+    $choose = $xslPath->query('//*[@data-label="Type"]//xsl:choose')->item(0);
+    $namespace = (string)$xsl->documentElement->lookupNamespaceURI('sitemap');
+    if (!$choose instanceof DOMElement || $namespace === '') {
+        return '';
+    }
+    $entry = new DOMDocument();
+    $entry->loadXML('<urlset xmlns="' . htmlspecialchars($namespace, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '"><url><loc>' . htmlspecialchars($loc, ENT_XML1, 'UTF-8') . '</loc></url></urlset>');
+    $entryPath = new DOMXPath($entry);
+    $entryPath->registerNamespace('sitemap', $namespace);
+    $url = $entryPath->query('/sitemap:urlset/sitemap:url')->item(0);
+    foreach ($xslPath->query('./xsl:when | ./xsl:otherwise', $choose) ?: [] as $branch) {
+        if ($branch instanceof DOMElement && ($branch->localName === 'otherwise' || $entryPath->evaluate('boolean(' . $branch->getAttribute('test') . ')', $url) === true)) {
+            return trim($branch->textContent);
+        }
+    }
+    return '';
 }
 
 // Two fake Sendmail programs: the one config.php names, and one an Admin
@@ -158,6 +277,90 @@ $validZip = bms_security_runtime_zip([
 $csrf = bts_token($after['body']);
 $upload = bts_request($site, '/admin/theme-install.php', $owner, ['csrf_token' => $csrf], ['files' => ['theme_zip' => ['png-runtime.zip', 'application/zip', $validZip]]]);
 bts_check($upload['status'] === 302 && str_contains($upload['location'], 'theme.php') && is_file($root . '/assets/themes/png-runtime/assets/images/screenshot.png'), 'A PNG theme still installs through Admin');
+
+// Install Theme follows the hosting capability: where PHP cannot write
+// _bonumark_stream/themes, it says theme ZIPs are deployed by hand there,
+// disables its controls, and a theme ZIP posted anyway installs nothing.
+bts_section('Install Theme where _bonumark_stream/themes is not writable', static function () use ($site, $root, &$owner, $setting): void {
+    $themes = $root . '/_bonumark_stream/themes';
+    $mode = fileperms($themes) & 0777;
+    $active = $setting('active_public_theme');
+    chmod($themes, 0555);
+    clearstatcache(true, $themes);
+    $unwritable = !is_writable($themes);
+    $controls = ['//input[@id="theme_zip"]', '//input[@id="replace_existing"]', '//input[@id="activate_theme"]', '//form[.//input[@id="theme_zip"]]//button[@type="submit"]'];
+    try {
+        if ($unwritable) {
+            $page = bts_request($site, '/admin/theme-install.php', $owner);
+            $xpath = bms_security_runtime_xpath($page['body']);
+            $notice = $xpath->query('//section[h2[normalize-space()="Theme ZIP installation requires manual deployment here."]]')->item(0);
+            bts_check($page['status'] === 200 && str_contains(bms_security_runtime_text($notice), 'Admin theme ZIP installation is unavailable. _bonumark_stream/themes is not writable by PHP.'), 'Install Theme says theme ZIPs need manual deployment here, naming the folder PHP cannot write');
+            $disabled = array_map(static function (string $query) use ($xpath): bool {
+                $control = $xpath->query($query)->item(0);
+                return $control instanceof DOMElement && $control->hasAttribute('disabled');
+            }, $controls);
+            bts_check_same($disabled, [true, true, true, true], 'Whether the theme ZIP input, Update existing theme, Activate after install and Install Theme are disabled');
+            $zip = bms_security_runtime_zip([
+                'blocked-runtime/theme.json' => bms_security_runtime_theme_manifest('blocked-runtime', '', [], ['assets/css/theme.css']),
+                'blocked-runtime/assets/css/theme.css' => "body { color: #000; }\n",
+            ]);
+            $posted = bts_request($site, '/admin/theme-install.php', $owner, ['csrf_token' => bts_token($page['body']), 'activate_theme' => '1'], ['files' => ['theme_zip' => ['blocked-runtime.zip', 'application/zip', $zip]]]);
+            $warnings = bms_security_runtime_notices(bts_request($site, '/admin/theme-install.php', $owner)['body'], 'warning');
+            bts_check($posted['status'] === 302 && str_contains($posted['location'], 'theme-install.php') && count($warnings) === 1 && str_contains($warnings[0], '_bonumark_stream/themes is not writable by PHP.'), 'A theme ZIP posted anyway returns to Install Theme with the reason');
+            clearstatcache();
+            bts_check(!is_dir($themes . '/blocked-runtime') && !is_dir($root . '/assets/themes/blocked-runtime') && $setting('active_public_theme') === $active, 'A theme ZIP posted anyway is neither installed nor activated');
+        }
+    } finally {
+        chmod($themes, $mode);
+        clearstatcache(true, $themes);
+    }
+    if (!$unwritable) {
+        bts_skip('Install Theme where _bonumark_stream/themes is not writable', 'The test runs with permission to write to any folder, so the themes folder cannot be made unwritable.');
+        return;
+    }
+    $page = bts_request($site, '/admin/theme-install.php', $owner);
+    $xpath = bms_security_runtime_xpath($page['body']);
+    $enabled = array_map(static function (string $query) use ($xpath): bool {
+        $control = $xpath->query($query)->item(0);
+        return $control instanceof DOMElement && !$control->hasAttribute('disabled');
+    }, $controls);
+    bts_check(!str_contains($page['body'], 'Theme ZIP installation requires manual deployment here.') && $enabled === [true, true, true, true], 'Once PHP can write the folder again, Install Theme offers its controls');
+});
+
+// A theme ZIP may carry private JSON layouts: the installer validates them
+// and installs only the layout files theme.json declares, and refuses a
+// theme whose layout does not pass validation, with the reason.
+bts_section('Theme layouts installed through Admin', static function () use ($site, $root, &$owner): void {
+    $layout = static fn(array $components): string => (string)json_encode(['surface' => 'home', 'root' => ['type' => 'group', 'name' => 'fixture-home', 'children' => array_map(static fn(string $name): array => ['type' => 'component', 'name' => $name], $components)]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    $package = static function (string $slug, string $home) use ($layout): string {
+        $manifest = (array)json_decode(bms_security_runtime_theme_manifest($slug, '', [], ['assets/css/theme.css']), true);
+        $manifest['layout_schema'] = 1;
+        $manifest['layouts'] = ['home' => 'layouts/home.json'];
+        return bms_security_runtime_zip([
+            $slug . '/theme.json' => (string)json_encode($manifest, JSON_UNESCAPED_SLASHES),
+            $slug . '/assets/css/theme.css' => "body { color: #000; }\n",
+            $slug . '/layouts/home.json' => $home,
+            // A layout theme.json does not declare.
+            $slug . '/layouts/extra.json' => $layout(['home.feed', 'home.notices', 'home.composer', 'home.pinned-posts', 'home.pagination']),
+        ]);
+    };
+    $home = $layout(['home.notices', 'home.composer', 'home.pinned-posts', 'home.feed', 'home.pagination']);
+    $page = bts_request($site, '/admin/theme-install.php', $owner);
+    $upload = bts_request($site, '/admin/theme-install.php', $owner, ['csrf_token' => bts_token($page['body'])], ['files' => ['theme_zip' => ['layout-runtime.zip', 'application/zip', $package('layout-runtime', $home)]]]);
+    $private = $root . '/_bonumark_stream/themes/layout-runtime';
+    $public = $root . '/assets/themes/layout-runtime';
+    clearstatcache();
+    bts_check($upload['status'] === 302 && str_contains($upload['location'], 'theme.php') && is_file($private . '/theme.json') && bms_security_runtime_capture($private . '/layouts/home.json') === $home, 'A theme\'s declared layout is installed with its private files, as uploaded');
+    bts_check(!file_exists($private . '/layouts/extra.json') && bms_security_runtime_find($private, 'extra.json') === [] && bms_security_runtime_find($public, 'extra.json') === [] && !file_exists($public . '/layouts'), 'A layout file theme.json does not declare is not installed, privately or publicly');
+
+    // The same theme with a Home layout that lacks the feed.
+    $page = bts_request($site, '/admin/theme-install.php', $owner);
+    $upload = bts_request($site, '/admin/theme-install.php', $owner, ['csrf_token' => bts_token($page['body'])], ['files' => ['theme_zip' => ['layout-broken.zip', 'application/zip', $package('layout-broken', $layout(['home.notices', 'home.composer', 'home.pinned-posts', 'home.pagination']))]]]);
+    $errors = bms_security_runtime_notices(bts_request($site, '/admin/theme-install.php', $owner)['body'], 'error');
+    bts_check($upload['status'] === 302 && str_contains($upload['location'], 'theme-install.php') && $errors === ['Theme install failed. Theme layout did not pass validation: layouts/home.json: Layout is missing required component: home.feed.'], 'A theme whose layout does not pass validation is refused with the reason');
+    clearstatcache();
+    bts_check(!file_exists($root . '/_bonumark_stream/themes/layout-broken') && !file_exists($root . '/assets/themes/layout-broken'), 'The refused theme is not installed');
+});
 
 // L2: Admin cannot choose the Sendmail program; the config.php program
 // receives the complete message.
@@ -276,6 +479,140 @@ foreach (['Stream post' => '/index.php?__bonumark_route=stream&slug=escaping-fix
     bts_check($page['status'] === 200 && str_contains($page['body'], 'onmouseover=&quot;alert(1)'), $label . ' renders the code span as text');
     bts_check(!in_array('onmouseover', $names, true) && !str_contains($page['body'], 'data-stream-composer-endpoint="https://evil.example/'), $label . ' Markdown produces no injected attribute');
 }
+
+// Profiles in public: the Profile lookups and the sitemap read no account
+// email, the sitemap dates a Profile by its own last change, and the
+// sitemap stylesheet shows clean and profile.php Profile URLs as Profiles.
+bts_section('Profiles in the sitemap and the public Profile lookups', static function () use ($site, $base, $pdo, $prefix, $ownerId, $insertSetting): void {
+    $email = 'r-owner-' . bin2hex(random_bytes(5)) . '@example.test';
+    $pdo->prepare("UPDATE `{$prefix}users` SET email = ?, updated_at = '2025-01-02 03:04:05' WHERE id = ?")->execute([$email, $ownerId]);
+    $pdo->prepare("UPDATE `{$prefix}user_profiles` SET updated_at = '2026-03-04 05:06:07' WHERE user_id = ?")->execute([$ownerId]);
+    $insertSetting->execute(['sitemap_include_profiles', '1']);
+
+    $keys = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/sitemap.php';
+        $users = bms_sitemap_public_users();
+        bts_out([
+            'username' => array_keys((array)bms_find_public_user_by_username('owner')),
+            'id' => array_keys((array)bms_find_public_user_by_id((int)$arguments['id'])),
+            'sitemap' => $users === [] ? [] : array_values(array_unique(array_merge(...array_map('array_keys', $users)))),
+        ]);
+        PHP, ['id' => $ownerId]);
+    foreach (['username' => 'by username', 'id' => 'by id', 'sitemap' => 'for the sitemap'] as $lookup => $label) {
+        $columns = (array)($keys[$lookup] ?? []);
+        bts_check(in_array('username', $columns, true) && !in_array('email', $columns, true), 'The public Profile lookup ' . $label . ' reads no email');
+    }
+
+    $guest = [];
+    $profile = bts_request($site, '/profile/owner', $guest);
+    $sitemap = bts_request($site, '/sitemap.xml', $guest);
+    bts_check($profile['status'] === 200 && $sitemap['status'] === 200 && !str_contains($profile['body'], $email) && !str_contains($sitemap['body'], $email), 'Neither the public Profile nor the sitemap shows the owner\'s email address');
+
+    $document = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $document->loadXML(trim($sitemap['body']) !== '' ? $sitemap['body'] : '<urlset/>', LIBXML_NONET);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    $xpath = new DOMXPath($document);
+    $xpath->registerNamespace('sitemap', 'http://www.sitemaps.org/schemas/sitemap/0.9');
+    $lastmod = (string)$xpath->evaluate('string(//sitemap:url[sitemap:loc = "' . $base . '/profile/owner"]/sitemap:lastmod)');
+    fwrite(STDOUT, '  The sitemap dates ' . $base . '/profile/owner ' . ($lastmod !== '' ? $lastmod : 'not at all') . "\n");
+    bts_check($lastmod !== '' && strtotime($lastmod) === gmmktime(5, 6, 7, 3, 4, 2026), 'The sitemap dates a Profile by its own last change, not the account\'s');
+
+    $stylesheet = bts_request($site, '/sitemap.xsl', $guest);
+    $types = [];
+    foreach ([$base . '/profile/owner', $base . '/profile.php?id=' . $ownerId, $base . '/stream/escaping-fixture/', $base . '/'] as $loc) {
+        $types[] = bms_security_runtime_sitemap_type($stylesheet['body'], $loc);
+    }
+    bts_check_same($types, ['Profile', 'Profile', 'Post', 'Home'], 'The sitemap stylesheet\'s Type for a clean Profile URL, a profile.php URL, a post and Home');
+});
+
+// A theme without layouts gets core's legacy templates. Home lists the
+// notices, the pinned posts and the feed, in that order, in one Stream
+// posts section; each Stream card keeps its inner and main wrappers; the
+// Profile keeps its hero section; and the Profile head carries the same
+// metadata as under the bundled theme.
+bts_section('A theme without layouts', static function () use ($site, $root, $base, $pdo, $prefix, $ownerId, &$owner, $setting): void {
+    $declarative = bms_security_runtime_xpath(bts_request($site, '/', $owner)['body']);
+    bts_check($declarative->query('//*[@data-bms-layout="home"]')->length === 1, 'Under the bundled theme, Home is composed from its declared layout');
+
+    // A pinned post, and a cover for the Profile.
+    $pdo->prepare("INSERT INTO `{$prefix}posts` (author_id,title,slug,status,post_type,description,content_body,category,category_slug,date_published,created_at,updated_at,published_at,is_pinned,pinned_at) VALUES (?,?,?,?,?,?,?,?,?,UTC_DATE(),UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP(),1,UTC_TIMESTAMP())")
+        ->execute([$ownerId, 'Pinned fixture', 'pinned-fixture', 'published', 'stream', 'Pinned fixture', 'A pinned note.', 'Stream', 'stream']);
+    $cover = 'media/profile-covers/' . $ownerId . '/cover-fixture.png';
+    is_dir(dirname($root . '/' . $cover)) || mkdir(dirname($root . '/' . $cover), 0755, true);
+    file_put_contents($root . '/' . $cover, bms_security_runtime_png(900, 300));
+    $pdo->prepare("UPDATE `{$prefix}user_profiles` SET cover_image_path = ? WHERE user_id = ?")->execute([$cover, $ownerId]);
+    $name = (string)$pdo->query("SELECT display_name FROM `{$prefix}users` WHERE id = " . $ownerId)->fetchColumn();
+
+    $themes = bts_request($site, '/admin/theme.php', $owner);
+    $activated = bts_request($site, '/admin/theme.php', $owner, ['csrf_token' => bts_token($themes['body']), 'theme_action' => 'activate', 'slug' => 'png-runtime']);
+    bts_expect($activated['status'] === 302 && $setting('active_public_theme') === 'png-runtime', 'The theme without layouts is activated through Admin');
+
+    // Home: notices, pinned posts, then the feed.
+    $home = bts_request($site, '/', $owner);
+    $xpath = bms_security_runtime_xpath($home['body']);
+    $feeds = $xpath->query('//section[' . bms_security_runtime_class('stream-feed') . '][@aria-label="Stream posts"]');
+    bts_check($home['status'] === 200 && $xpath->query('//*[@data-bms-layout]')->length === 0 && $feeds->length === 1, 'Home under a theme without layouts is its legacy template: one Stream posts section, no declared layout');
+    $order = [];
+    foreach ($feeds->length === 1 ? $xpath->query('./*', $feeds->item(0)) : [] as $child) {
+        $kind = match (true) {
+            $xpath->evaluate('boolean(self::*[' . bms_security_runtime_class('stream-public-notices') . '])', $child) => 'notices',
+            $xpath->evaluate('boolean(self::section[' . bms_security_runtime_class('stream-pinned-posts') . '])', $child) => 'pinned posts',
+            $xpath->evaluate('boolean(self::article[@data-stream-card])', $child) => 'feed',
+            default => $child->nodeName,
+        };
+        if (end($order) !== $kind) {
+            $order[] = $kind;
+        }
+    }
+    bts_check_same($order, ['notices', 'pinned posts', 'feed'], 'The legacy Stream posts section, in order');
+    $feed = $feeds->length === 1 ? $feeds->item(0) : null;
+    $notices = $xpath->query('./*[' . bms_security_runtime_class('stream-public-notices') . ']//p', $feed);
+    $pinned = array_map(static fn(DOMNode $card): string => $card instanceof DOMElement ? $card->getAttribute('data-stream-url') : '', iterator_to_array($xpath->query('./section//article[@data-stream-card]', $feed)));
+    $listed = array_map(static fn(DOMNode $card): string => $card instanceof DOMElement ? $card->getAttribute('data-stream-url') : '', iterator_to_array($xpath->query('./article[@data-stream-card]', $feed)));
+    bts_check(str_starts_with(bms_security_runtime_text($notices->item(0)), 'Theme activated: Runtime Fixture png-runtime.') && count($pinned) === 1 && str_contains($pinned[0], 'pinned-fixture') && $listed !== [] && count(array_filter($listed, static fn(string $url): bool => str_contains($url, 'escaping-fixture'))) === 1 && count(array_filter($listed, static fn(string $url): bool => str_contains($url, 'pinned-fixture'))) === 0, 'The notice is the theme activation, the pinned post is listed once under Pinned, and the feed lists the others');
+
+    // Each Stream card: article > inner > avatar and main (header, body, actions).
+    $shells = [];
+    foreach ($xpath->query('//article[@data-stream-card]') ?: [] as $card) {
+        $inner = $xpath->query('./div[@class="stream-card-inner"]', $card);
+        $main = $inner->length === 1 ? $xpath->query('./div[@class="stream-card-main"]', $inner->item(0)) : null;
+        $shells[] = $inner->length === 1 && $xpath->query('./*', $inner->item(0))->length === 2
+            && $xpath->query('./*[1][self::div][' . bms_security_runtime_class('stream-card-avatar') . ']', $inner->item(0))->length === 1
+            && $main !== null && $main->length === 1
+            && $xpath->query('./div[' . bms_security_runtime_class('stream-card-headerline') . ']', $main->item(0))->length === 1
+            && $xpath->query('./div[' . bms_security_runtime_class('stream-card-content') . ']', $main->item(0))->length === 1
+            && $xpath->query('./div[' . bms_security_runtime_class('stream-card-meta') . ']', $main->item(0))->length >= 1;
+    }
+    bts_check(count($shells) >= 2 && !in_array(false, $shells, true), 'Each legacy Stream card wraps its avatar and its main column of header, body and actions in stream-card-inner');
+
+    // The Profile: the hero section around the picture and the identity.
+    $guest = [];
+    $profile = bts_request($site, '/profile/owner', $guest);
+    $xpath = bms_security_runtime_xpath($profile['body']);
+    $heroes = $xpath->query('//section[' . bms_security_runtime_class('profile-hero') . '][@aria-labelledby="profile-name"]');
+    $hero = $heroes->length === 1 ? $heroes->item(0) : null;
+    bts_check($profile['status'] === 200 && $xpath->query('//*[@data-bms-layout]')->length === 0 && $hero !== null && $xpath->query('./div[' . bms_security_runtime_class('profile-hero-avatar') . '][@aria-hidden="true"]', $hero)->length === 1 && bms_security_runtime_text($xpath->query('.//h1[@id="profile-name"]', $hero)->item(0)) === $name, 'The legacy Profile keeps its hero section, labelled by the name, around the picture and the identity');
+
+    // The Profile head, as under the bundled theme. URLs read relative to the site.
+    $description = bms_security_runtime_meta($xpath, 'name', 'description');
+    $canonical = $base . '/profile/owner';
+    $tags = [
+        'og:type' => bms_security_runtime_meta($xpath, 'property', 'og:type'), 'profile:username' => bms_security_runtime_meta($xpath, 'property', 'profile:username'),
+        'twitter:card' => bms_security_runtime_meta($xpath, 'name', 'twitter:card'), 'og:url' => bms_security_runtime_meta($xpath, 'property', 'og:url'),
+        'og:image' => bms_security_runtime_meta($xpath, 'property', 'og:image'), 'og:image:alt' => bms_security_runtime_meta($xpath, 'property', 'og:image:alt'), 'twitter:image:alt' => bms_security_runtime_meta($xpath, 'name', 'twitter:image:alt'),
+    ];
+    bts_check_same(array_map(static fn(?string $value): ?string => $value === null ? null : str_replace($base, '{site}', $value), $tags), [
+        'og:type' => 'profile', 'profile:username' => 'owner',
+        'twitter:card' => 'summary_large_image', 'og:url' => '{site}/profile/owner',
+        'og:image' => '{site}/' . $cover, 'og:image:alt' => $name . ' profile cover', 'twitter:image:alt' => $name . ' profile cover',
+    ], 'The Profile head under a theme without layouts');
+    bts_check((string)$description !== '' && bms_security_runtime_meta($xpath, 'property', 'og:description') === $description && bms_security_runtime_meta($xpath, 'name', 'twitter:description') === $description, 'Under a theme without layouts the Profile\'s description, Open Graph description and Twitter description agree');
+    $scripts = $xpath->query('//head/script[@type="application/ld+json"][@data-bonumark-profile-metadata]');
+    $data = $scripts->length === 1 ? json_decode((string)$scripts->item(0)->textContent, true) : null;
+    bts_check((string)$description !== '' && is_array($data) && ($data['@type'] ?? '') === 'ProfilePage' && ($data['@id'] ?? '') === $canonical && ($data['mainEntity']['@type'] ?? '') === 'Person' && ($data['mainEntity']['alternateName'] ?? '') === '@owner', 'The Profile head under a theme without layouts carries its ProfilePage data');
+});
 
 if (bts_failed() && is_file($root . '/http.log')) {
     fwrite(STDERR, "HTTP server log:\n" . substr((string)file_get_contents($root . '/http.log'), -4000) . "\n");

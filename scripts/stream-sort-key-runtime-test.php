@@ -28,6 +28,16 @@
  * The site runs in America/New_York with a published-time cutover, so
  * imported posts published before it are read on the site's clock.
  *
+ * The Stream's post actions (Work 62C), on a second site: the owner's card
+ * has a Post options menu with Quick edit, Open full editor, Pin to Stream
+ * and Move to trash, which a commenter and a visitor do not get; Quick edit
+ * changes the post's text alone, keeps the text it replaced as a revision
+ * and shows the new text in the card; Move to trash and Pin to Stream need
+ * the owner and the session's token, and say why when they refuse; Trash
+ * removes the card and Admin restores it; a pinned post's card offers
+ * Unpin from Stream; a draft cannot be pinned; the like button records a
+ * like.
+ *
  * BMS_STREAM_SORT_KEY_TEST_SOURCE optionally selects the application tree to
  * test. Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -384,6 +394,224 @@ bts_section('Stream order keys', static function () use ($source): void {
     } finally {
         @unlink($hook);
     }
+});
+
+/** The page $html as XPath, and the first Stream card of the post whose address names $slug, or null. */
+function sortkey_card(string $html, string $slug): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    $xpath = new DOMXPath($document);
+    foreach ($xpath->query('//article[@data-stream-card]') ?: [] as $card) {
+        if ($card instanceof DOMElement && str_contains($card->getAttribute('data-stream-url'), '/' . $slug . '/')) {
+            return [$xpath, $card];
+        }
+    }
+    return [$xpath, null];
+}
+
+/** The first element under $card that $query (relative XPath) finds, or null. */
+function sortkey_find(DOMXPath $xpath, ?DOMElement $card, string $query): ?DOMElement
+{
+    $found = $card === null ? null : $xpath->query($query, $card);
+    $node = $found ? $found->item(0) : null;
+    return $node instanceof DOMElement ? $node : null;
+}
+
+/** An element's text, with its white space collapsed. */
+function sortkey_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
+}
+
+/** The fields a form sends: its named inputs and text areas. */
+function sortkey_fields(DOMXPath $xpath, ?DOMElement $form): array
+{
+    $fields = [];
+    foreach ($form === null ? [] : ($xpath->query('.//input[@name] | .//textarea[@name]', $form) ?: []) as $field) {
+        if ($field instanceof DOMElement) {
+            $fields[$field->getAttribute('name')] = $field->tagName === 'textarea' ? $field->textContent : $field->getAttribute('value');
+        }
+    }
+    return $fields;
+}
+
+/** The first form inside $node that sends to an address ending in $path. */
+function sortkey_form_to(DOMXPath $xpath, ?DOMElement $node, string $path): ?DOMElement
+{
+    foreach ($node === null ? [] : ($xpath->query('.//form', $node) ?: []) as $form) {
+        if ($form instanceof DOMElement && str_ends_with((string)parse_url($form->getAttribute('action'), PHP_URL_PATH), $path)) {
+            return $form;
+        }
+    }
+    return null;
+}
+
+/** The posts row of $slug, every column. */
+function sortkey_row(string $site, string $slug): array
+{
+    return (array)bts_run($site, "\$stmt = \$pdo->prepare('SELECT * FROM `' . \$prefix . 'posts` WHERE slug = ? ORDER BY id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\nbts_out(\$stmt->fetch(PDO::FETCH_ASSOC) ?: []);", ['slug' => $slug]);
+}
+
+bts_section('The Stream\'s post actions', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'accounts' => ['reader' => 'commenter']]);
+    $owner = bts_login($site);
+    // Each refusal is tried on a post of its own (actions-refused-*), so
+    // that one that is not refused cannot change what the others find.
+    $refusedSlugs = ['actions-refused-1', 'actions-refused-2', 'actions-refused-3', 'actions-refused-4', 'actions-refused-5', 'actions-refused-6', 'actions-refused-7'];
+    foreach (array_merge(['actions-one', 'actions-two', 'actions-three', 'actions-draft'], $refusedSlugs) as $slug) {
+        sortkey_compose($site, $owner, $slug, 'Written for the actions: ' . $slug . '.', $slug === 'actions-draft' ? 'draft' : 'publish');
+    }
+    $file = static fn(string $slug): string => sortkey_file(sortkey_post($site, $slug));
+    $reader = bts_login($site, 'reader');
+    $visitor = [];
+
+    // The owner's card: a Post options menu with Quick edit, Open full
+    // editor, Pin to Stream and Move to trash. Its forms are found by the
+    // address they send to; what the Stream's script and styles make of
+    // the menu is measured in Chrome (service-worker-runtime-test.php).
+    [$xpath, $card] = sortkey_card(bts_request($site, '/', $owner)['body'], 'actions-one');
+    $menu = sortkey_find($xpath, $card, './/details[.//*[@role="group"]]');
+    $toggle = sortkey_find($xpath, $menu, './summary');
+    $popover = sortkey_find($xpath, $menu, './/*[@role="group"]');
+    $items = [];
+    foreach ($popover === null ? [] : ($xpath->query('.//a | .//button', $popover) ?: []) as $item) {
+        $items[] = sortkey_text($item);
+    }
+    bts_check($menu !== null && $toggle !== null && $popover !== null, 'The owner\'s card has a menu: a details element whose summary opens a group of actions');
+    bts_check($toggle !== null && $toggle->getAttribute('aria-label') === 'Post options' && str_contains(sortkey_text($toggle), 'Post options') && $popover !== null && $popover->getAttribute('aria-label') === 'Post options',
+        'The menu\'s button and its group of actions are named Post options');
+    bts_check($items === ['Quick edit', 'Open full editor', 'Pin to Stream', 'Move to trash'], 'The menu offers Quick edit, Open full editor, Pin to Stream and Move to trash (' . implode(', ', $items) . ')');
+    foreach ([$reader, $visitor] as $index => $cookies) {
+        [$otherXpath, $otherCard] = sortkey_card(bts_request($site, '/', $cookies)['body'], 'actions-one');
+        $found = sortkey_find($otherXpath, $otherCard, './/details[.//*[@role="group"]]') === null ? [] : ['menu'];
+        foreach (['Quick edit', 'Open full editor', 'Pin to Stream', 'Move to trash'] as $label) {
+            if (sortkey_find($otherXpath, $otherCard, './/*[self::a or self::button][normalize-space(.)="' . $label . '"]') !== null) {
+                $found[] = $label;
+            }
+        }
+        foreach (['/admin/stream-quick-edit.php' => 'Quick edit form', '/admin/pin.php' => 'pin form', '/admin/stream-trash.php' => 'trash form'] as $path => $name) {
+            if (sortkey_form_to($otherXpath, $otherCard, $path) !== null) {
+                $found[] = $name;
+            }
+        }
+        bts_check($otherCard !== null && $found === [], ($index === 0 ? 'A commenter' : 'A visitor') . ' sees the card without its menu or any of its actions' . ($found === [] ? '' : ' (' . implode(', ', $found) . ')'));
+    }
+
+    // Open full editor opens the post in the editor.
+    $editor = sortkey_find($xpath, $popover, './/a[normalize-space(.)="Open full editor"]');
+    $editorPage = bts_request($site, $editor === null ? '/admin/' : $editor->getAttribute('href'), $owner);
+    bts_check($editor !== null && $editorPage['status'] === 200 && str_contains(html_entity_decode($editorPage['body'], ENT_QUOTES, 'UTF-8'), 'Written for the actions: actions-one.') && str_contains($editorPage['body'], 'name="body_markdown"'),
+        'Open full editor opens the post in the editor (' . ($editor === null ? 'no link' : $editor->getAttribute('href')) . ', HTTP ' . $editorPage['status'] . ')');
+
+    // Quick edit: the card's form, sent as the Stream's script sends it,
+    // saves the new text alone and keeps the text it replaced as a revision.
+    $form = sortkey_form_to($xpath, $card, '/admin/stream-quick-edit.php');
+    $content = sortkey_find($xpath, $card, './/*[contains(concat(" ", normalize-space(@class), " "), " stream-card-content ")]');
+    $fields = sortkey_fields($xpath, $form);
+    bts_check($form !== null && $form->hasAttribute('hidden') && str_ends_with($form->getAttribute('action'), '/admin/stream-quick-edit.php') && ($fields['file'] ?? '') === $file('actions-one')
+        && trim((string)($fields['body'] ?? '')) === 'Written for the actions: actions-one.' && sortkey_text($content) === 'Written for the actions: actions-one.',
+        'The card holds its text and a hidden Quick edit form with that text');
+    $before = sortkey_row($site, 'actions-one');
+    $revisions = static fn(int $postId): array => (array)bts_run($site, "\$stmt = \$pdo->prepare('SELECT status, content_body FROM `' . \$prefix . 'revisions` WHERE post_id = ? ORDER BY id');\n\$stmt->execute([\$arguments['id']]);\nbts_out(\$stmt->fetchAll(PDO::FETCH_ASSOC));", ['id' => $postId]);
+    $revisionsBefore = $revisions((int)$before['id']);
+    $saved = bts_request($site, $form === null ? '/admin/stream-quick-edit.php' : $form->getAttribute('action'), $owner, ['body' => 'Edited with *Quick edit*.'] + $fields,
+        ['headers' => ['Accept: application/json', 'X-Requested-With: XMLHttpRequest']]);
+    $answer = (array)json_decode($saved['body'], true);
+    bts_check($saved['status'] === 200 && ($answer['ok'] ?? false) === true && ($answer['message'] ?? '') === 'Post updated.' && str_contains((string)($answer['body_html'] ?? ''), '<em>Quick edit</em>'),
+        'Quick edit saves the new text and answers with it as HTML (HTTP ' . $saved['status'] . ')');
+    $after = sortkey_row($site, 'actions-one');
+    $changed = array_keys(array_diff_assoc(array_map('strval', $after), array_map('strval', $before)));
+    sort($changed);
+    $unexpected = array_values(array_diff($changed, ['content_body', 'content_hash', 'updated_at', 'sort_time', 'sort_file', 'sort_tie', 'in_sitemap']));
+    bts_check(trim((string)$after['content_body']) === 'Edited with *Quick edit*.' && $unexpected === [], 'Quick edit changes the post\'s text alone: its title, address, status, dates and other fields stay (changed: ' . implode(', ', $changed) . ')');
+    $revisionsAfter = $revisions((int)$before['id']);
+    $kept = array_slice($revisionsAfter, count($revisionsBefore));
+    bts_check(count($kept) === 1 && ($kept[0]['status'] ?? '') === 'published' && trim((string)($kept[0]['content_body'] ?? '')) === 'Written for the actions: actions-one.',
+        'Quick edit keeps the text it replaced as a revision of the published post (' . bts_show($kept) . ')');
+    [$xpath, $card] = sortkey_card(bts_request($site, '/', $owner)['body'], 'actions-one');
+    bts_check(str_contains((string)$xpath->document->saveHTML(sortkey_find($xpath, $card, './/*[contains(concat(" ", normalize-space(@class), " "), " stream-card-content ")]') ?? $xpath->document), '<em>Quick edit</em>'), 'The Stream shows the edited text in the card');
+
+    // Move to trash: the card's form; only the owner, with the session's
+    // token, moves a post to Trash, and the post can be restored.
+    [$xpath, $card] = sortkey_card(bts_request($site, '/', $owner)['body'], 'actions-two');
+    $trashForm = sortkey_form_to($xpath, $card, '/admin/stream-trash.php');
+    $trashFields = sortkey_fields($xpath, $trashForm);
+    $submit = sortkey_find($xpath, $trashForm, './/button[@type="submit"]');
+    bts_check($trashForm !== null && sortkey_text($submit) === 'Move to trash'
+        && ($trashFields['file'] ?? '') === $file('actions-two') && ($trashFields['csrf_token'] ?? '') !== '' && ($trashFields['content_hash'] ?? '') !== '',
+        'Move to trash is a form for the post, with the session\'s token');
+    $json = ['headers' => ['Accept: application/json', 'X-Requested-With: XMLHttpRequest']];
+    $status = static fn(string $slug = 'actions-two'): string => (string)(sortkey_post($site, $slug)['status'] ?? '');
+    $ownerStream = bts_request($site, '/', $owner)['body'];
+    $readerToken = bts_token(bts_request($site, '/account.php', $reader)['body']);
+    $tokenMessage = 'Invalid request token. Reload the stream and try again.';
+    $refusals = [
+        'Signed out' => ['actions-refused-1', [], [], 401, 'Your session expired. Sign in again before moving this post to Trash.'],
+        'A commenter' => ['actions-refused-2', $reader, ['csrf_token' => $readerToken], 403, 'You do not have permission to move this post to Trash.'],
+        'Without a token' => ['actions-refused-3', $owner, ['csrf_token' => ''], 403, $tokenMessage],
+        'With another token' => ['actions-refused-4', $owner, ['csrf_token' => str_repeat('0', 64)], 403, $tokenMessage],
+    ];
+    foreach ($refusals as $who => [$slug, $cookies, $changed, $expected, $expectedMessage]) {
+        [$refusedXpath, $refusedCard] = sortkey_card($ownerStream, $slug);
+        $response = bts_request($site, '/admin/stream-trash.php', $cookies, $changed + sortkey_fields($refusedXpath, sortkey_form_to($refusedXpath, $refusedCard, '/admin/stream-trash.php')), $json);
+        $message = (string)(((array)json_decode($response['body'], true))['message'] ?? '');
+        bts_check($response['status'] === $expected && $message === $expectedMessage && $status($slug) === 'published', $who . ', Move to trash is refused, says why, and the post stays published (HTTP ' . $response['status'] . ': ' . $message . ')');
+    }
+    $moved = bts_request($site, '/admin/stream-trash.php', $owner, $trashFields, $json);
+    $movedAnswer = (array)json_decode($moved['body'], true);
+    bts_check($moved['status'] === 200 && ($movedAnswer['ok'] ?? false) === true && ($movedAnswer['message'] ?? '') === 'Post moved to Trash.' && $status() === 'trash',
+        'The owner moves the post to Trash (HTTP ' . $moved['status'] . ': ' . ($movedAnswer['message'] ?? '') . ')');
+    bts_check(sortkey_card(bts_request($site, '/', $visitor)['body'], 'actions-two')[1] === null, 'The Stream no longer shows the post');
+    $trashId = (int)bts_run($site, "\$stmt = \$pdo->prepare('SELECT t.id FROM `' . \$prefix . 'trash` t JOIN `' . \$prefix . 'posts` p ON p.id = t.post_id WHERE p.slug = ? ORDER BY t.id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\nbts_out((int)\$stmt->fetchColumn());", ['slug' => 'actions-two']);
+    sortkey_post_form($site, $owner, '/admin/content.php?status=trash', '/admin/restore.php', ['trash_id' => $trashId]);
+    bts_check($trashId > 0 && $status() === 'published' && sortkey_card(bts_request($site, '/', $visitor)['body'], 'actions-two')[1] !== null, 'Admin restores the post from Trash to the Stream');
+
+    // Pin to Stream: the card's form pins the post; signed out, without the
+    // session's token, or as a commenter it does not.
+    [$xpath, $card] = sortkey_card(bts_request($site, '/', $owner)['body'], 'actions-three');
+    $pinForm = sortkey_form_to($xpath, $card, '/admin/pin.php');
+    $pinFields = sortkey_fields($xpath, $pinForm);
+    bts_check($pinForm !== null && sortkey_text($pinForm) === 'Pin to Stream' && ($pinFields['action'] ?? '') === 'pin' && ($pinFields['file'] ?? '') === $file('actions-three'),
+        'Pin to Stream is a form that pins the post');
+    $pinned = static fn(string $slug): bool => (bool)bts_run($site, "\$stmt = \$pdo->prepare('SELECT is_pinned FROM `' . \$prefix . 'posts` WHERE slug = ? ORDER BY id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\nbts_out((int)\$stmt->fetchColumn() === 1);", ['slug' => $slug]);
+    $refused = [
+        'Signed out' => ['actions-refused-5', [], []],
+        'Without the session\'s token' => ['actions-refused-6', $owner, ['csrf_token' => str_repeat('0', 64)]],
+        'A commenter' => ['actions-refused-7', $reader, ['csrf_token' => $readerToken]],
+    ];
+    $signedOutPin = [];
+    foreach ($refused as $who => [$slug, $cookies, $changed]) {
+        $response = bts_request($site, '/admin/pin.php', $cookies, $changed + ['file' => $file($slug)] + $pinFields);
+        $signedOutPin = $who === 'Signed out' ? $response : $signedOutPin;
+        bts_check(!$pinned($slug) && ($response['status'] !== 302 || str_contains($response['location'], 'login.php')), $who . ', Pin to Stream leaves the post unpinned (HTTP ' . $response['status'] . ($response['location'] !== '' ? ' to ' . $response['location'] : '') . ')');
+    }
+    bts_check(str_contains((string)($signedOutPin['location'] ?? ''), '/admin/login.php'), 'Signed out, Pin to Stream leads to sign-in');
+    $pin = bts_request($site, '/admin/pin.php', $owner, $pinFields);
+    [$xpath, $card] = sortkey_card(bts_request($site, '/', $owner)['body'], 'actions-three');
+    $unpin = sortkey_form_to($xpath, $card, '/admin/pin.php');
+    bts_check($pin['status'] === 302 && $pinned('actions-three') && sortkey_text($unpin) === 'Unpin from Stream' && (sortkey_fields($xpath, $unpin)['action'] ?? '') === 'unpin',
+        'The owner pins the post, and its card then offers Unpin from Stream');
+    bts_request($site, '/admin/pin.php', $owner, sortkey_fields($xpath, $unpin));
+    bts_check(!$pinned('actions-three'), 'Unpin from Stream unpins it');
+    bts_request($site, '/admin/pin.php', $owner, ['file' => $file('actions-draft')] + $pinFields);
+    bts_check(!$pinned('actions-draft') && (sortkey_post($site, 'actions-draft')['status'] ?? '') === 'draft', 'A draft cannot be pinned');
+
+    // Like: the card's like button names the post and the address the
+    // Stream's script sends the like to.
+    [$xpath, $card] = sortkey_card(bts_request($site, '/', $visitor)['body'], 'actions-three');
+    $like = sortkey_find($xpath, $card, './/button[@data-like-endpoint]');
+    $endpoint = $like === null ? '' : $like->getAttribute('data-like-endpoint');
+    $liked = $endpoint === '' ? ['status' => 0, 'body' => ''] : bts_request($site, (string)parse_url($endpoint, PHP_URL_PATH), $visitor, ['slug' => $like->getAttribute('data-like-slug')], $json);
+    $likeAnswer = (array)json_decode($liked['body'], true);
+    [$xpath, $card] = sortkey_card(bts_request($site, '/', $visitor)['body'], 'actions-three');
+    $like = sortkey_find($xpath, $card, './/button[@data-like-endpoint]');
+    bts_check($liked['status'] === 200 && ($likeAnswer['ok'] ?? false) === true && $like !== null && $like->getAttribute('aria-pressed') === 'true' && $like->getAttribute('data-like-count') === '1',
+        'The like button\'s post and address record a like, and the card then shows it liked, with one like (HTTP ' . $liked['status'] . ', ' . $endpoint . ')');
+
+    bts_site_stop($site);
 });
 
 bts_finish('Stream order keys test');

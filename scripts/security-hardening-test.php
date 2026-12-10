@@ -213,16 +213,9 @@ function bms_sec_run_child(string $tree, string $check): array
 {
     global $root;
     $command = [PHP_BINARY, $root . '/scripts/security-hardening-test.php', '--child', $tree, $check];
-    $process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start a child check.');
-    }
-    fclose($pipes[0]);
-    $stdout = (string)stream_get_contents($pipes[1]);
-    $stderr = (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    proc_close($process);
+    $run = bts_capture($command);
+    $stdout = $run['stdout'];
+    $stderr = $run['stderr'];
     $decoded = json_decode(trim($stdout), true);
     if (!is_array($decoded)) {
         throw new RuntimeException('Child check ' . $check . ' returned no report. ' . trim($stdout . ' ' . $stderr));

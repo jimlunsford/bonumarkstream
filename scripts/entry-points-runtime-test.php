@@ -25,6 +25,12 @@
  * - scheduled tasks: web cron, Admin's runner and the CLI runner;
  * - the owner-run tools: run-migrations.php --check and deployment-check.php.
  *
+ * Every HTML answer is held to the page rules of scripts/fixtures/entry-points.php
+ * (Work 62C): it carries the Content Security Policy, and holds no inline
+ * script, event handler attribute or javascript: address, including a post
+ * whose Markdown holds such markup. On the fresh site that includes the
+ * installer's pages.
+ *
  *   BMS_ENTRY_POINTS_V087      a tree of v0.8.7 (commit 2e25085), required
  *   BMS_ENTRY_POINTS_SOURCE    the tree to check; this checkout by default
  *   BMS_ENTRY_POINTS_INCLUDES  optional folder: each request's loaded PHP
@@ -59,6 +65,8 @@ fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . "\nSource: " . $source . "\nv0.8.
 
 bts_section('A site installed by this source', static function () use ($source, $includes): void {
     $site = ep_site($source, 'fresh', $includes);
+    // The installer's pages and the Admin forms that add records are held to the page rules too.
+    ep_pages_begin($site);
     $owner = ep_install($site);
     ep_add_records($site, $owner);
     ep_crawl_site($site, $source, false);

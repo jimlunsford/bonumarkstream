@@ -11,6 +11,13 @@
  * each records exactly one Create, queued once to each accepted inbox, with
  * the post's photo in its content and attachments.
  *
+ * On those paths an earlier step of the publication happens to load the
+ * Markdown renderer too, so they alone cannot show that the handler loads
+ * what it needs. The last part does (Work 62C): in a process that has loaded
+ * only what the cron entry points load when they start, scheduler.php, it
+ * publishes a due post and dispatches its publication transition as the
+ * scheduler does, and the Create must carry the post rendered.
+ *
  * Nothing leaves the machine. Delivery is suspended, the documented state in
  * which publications are recorded and queued but no worker claims them.
  *
@@ -153,6 +160,30 @@ try {
     $response = bts_request($site, '/', $cookies);
     bts_check($response['status'] === 200, 'Public request: a logged-out visit to Home answers 200');
     schedfed_check('Public request', $postId, $mediaPath, $accepted);
+
+    fwrite(STDOUT, "\n== Only what the cron entry points load\n");
+    $postId = schedfed_due_post('scheduler-only', $mediaPath, $ownerId);
+    $only = (array)bts_run($site, <<<'PHP'
+        // What scripts/run-scheduled-tasks.php and the cron route load when they start.
+        require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+        $renderer = realpath(__DIR__ . '/_bonumark_stream/app/markdown.php');
+        $loaded = in_array($renderer, array_map('realpath', get_included_files()), true);
+        // Publish the due post and dispatch its transition, as bms_publish_due_scheduled_posts() does.
+        $select = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE id = ?');
+        $select->execute([$arguments['id']]);
+        $before = $select->fetch();
+        $pdo->prepare('UPDATE `' . $prefix . "posts` SET status = 'published', markdown_path = REPLACE(markdown_path, 'content/scheduled/', 'content/published/'), published_at = scheduled_at, date_published = DATE(scheduled_at), updated_at = UTC_TIMESTAMP() WHERE id = ? AND status = 'scheduled'")
+            ->execute([$arguments['id']]);
+        $select->execute([$arguments['id']]);
+        $after = $select->fetch();
+        bms_dispatch_publication_transition($before, $after, ['source' => 'scheduled_tasks']);
+        bts_out(['renderer_loaded_before' => $loaded]);
+        PHP, ['id' => $postId]);
+    if (($only['renderer_loaded_before'] ?? true) !== false) {
+        bts_skip('Only what the cron entry points load', 'scheduler.php now loads the Markdown renderer itself, so this cannot show that the handler loads it');
+    } else {
+        schedfed_check('Only what the cron entry points load', $postId, $mediaPath, $accepted);
+    }
 
     $logs = $cliOutput . (string)@file_get_contents($root . '/http.log');
     bts_check(!str_contains($logs, 'publication transition handler') && !str_contains($logs, 'Call to undefined function'), 'No publication transition handler failed on any entry point');

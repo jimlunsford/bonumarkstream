@@ -7,6 +7,9 @@
  * Diagnostic/capability doubles exist ONLY in the temporary copy. An unconditional
  * barrier stops the real upgrader immediately before backup/copy. No source
  * replacement or upgrade migrations can run. Archives and secrets are never logged.
+ * It also reads the Tools, System Check, Scheduled Tasks, Export, Import,
+ * Import Markdown, Upgrade, Analytics and Help screens as rendered: groups,
+ * steps, records, warnings and the actions each offers.
  */
 declare(strict_types=1);
 
@@ -35,9 +38,8 @@ function bms_system_test_session(array $cookies, string $code): void
 {
     $key = array_key_first($cookies);
     $script = 'ini_set("session.use_cookies", "0"); session_cache_limiter(""); session_name($argv[1]); session_id($argv[2]); session_start(); ' . $code . ' session_write_close();';
-    $process = proc_open([PHP_BINARY, '-d', 'opcache.enable=0', '-d', 'session.save_path=' . $GLOBALS['root'] . '/sessions', '-r', $script, $key, $cookies[$key]], [0 => ['pipe','r'], 1 => ['pipe','w'], 2 => ['pipe','w']], $pipes);
-    fclose($pipes[0]); $out = stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
-    if (proc_close($process) !== 0 || $out !== '') { throw new RuntimeException('Fixture session setup failed.'); }
+    $run = bts_capture([PHP_BINARY, '-d', 'opcache.enable=0', '-d', 'session.save_path=' . $GLOBALS['root'] . '/sessions', '-r', $script, $key, $cookies[$key]]);
+    if ($run['status'] !== 0 || $run['stdout'] !== '') { throw new RuntimeException('Fixture session setup failed.'); }
 }
 function bms_system_test_cbor(mixed $value): string
 {
@@ -61,6 +63,89 @@ function bms_system_test_car(): string
         $out .= bms_system_test_varint(strlen($block)) . $block;
     }
     return $out;
+}
+/**
+ * A rendered page read as a browser reads it: an XPath over the document and
+ * body, the content an Admin screen shows below the shared Admin navigation
+ * and notices (div.admin-page-body).
+ */
+function bms_system_test_screen(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    $xpath = new DOMXPath($document);
+    return ['xpath' => $xpath, 'body' => $xpath->query('//div[' . bms_system_test_class('admin-page-body') . ']')->item(0) ?? $document->documentElement];
+}
+/** An XPath test that the node has the class $class. */
+function bms_system_test_class(string $class): string
+{
+    return 'contains(concat(" ", normalize-space(@class), " "), " ' . $class . ' ")';
+}
+/** A node's text as a reader sees it, spaces collapsed; '' for no node. */
+function bms_system_test_text(?DOMNode $node): string
+{
+    return $node === null ? '' : trim((string)preg_replace('/\s+/u', ' ', $node->textContent));
+}
+/** The nodes $query finds, from $context or the screen's body, in document order. */
+function bms_system_test_nodes(array $screen, string $query, ?DOMNode $context = null): array
+{
+    return iterator_to_array($screen['xpath']->query($query, $context ?? $screen['body']), false);
+}
+/** The text of every node $query finds, from $context or the screen's body. */
+function bms_system_test_texts(array $screen, string $query, ?DOMNode $context = null): array
+{
+    return array_map('bms_system_test_text', bms_system_test_nodes($screen, $query, $context));
+}
+/** The section of the page body whose own heading reads $heading, or null. */
+function bms_system_test_section(array $screen, string $heading): ?DOMNode
+{
+    return bms_system_test_nodes($screen, './/section[./h2[normalize-space()="' . $heading . '"] or ./div/div/h2[normalize-space()="' . $heading . '"]]')[0] ?? null;
+}
+/** The message of every notice the page shows the owner. */
+function bms_system_test_flashes(array $screen): array
+{
+    return bms_system_test_texts($screen, '//div[' . bms_system_test_class('flash') . ']//div[' . bms_system_test_class('notice-copy') . ']/p');
+}
+/**
+ * The responsive records $query finds in $section: each cell's label (the
+ * label phones show, class $label) => its value, the cells in $skip left out.
+ */
+function bms_system_test_records(array $screen, ?DOMNode $section, string $query, string $label, array $skip = []): array
+{
+    $records = [];
+    foreach ($section === null ? [] : bms_system_test_nodes($screen, $query, $section) as $record) {
+        $cells = [];
+        foreach (bms_system_test_nodes($screen, './div', $record) as $cell) {
+            $name = bms_system_test_text(bms_system_test_nodes($screen, './span[' . bms_system_test_class($label) . ']', $cell)[0] ?? null);
+            if (!in_array($name, $skip, true)) {
+                $cells[$name] = trim(substr(bms_system_test_text($cell), strlen($name)));
+            }
+        }
+        $records[] = $cells;
+    }
+    return $records;
+}
+/**
+ * Whether the page links the stylesheet at $path, such as
+ * /assets/admin-operations.css, and the site serves it as CSS: the h=
+ * fingerprint of the link is the start of the SHA-256 of the file served.
+ */
+function bms_system_test_stylesheet(string $site, array $screen, string $path): bool
+{
+    foreach (bms_system_test_nodes($screen, '//link[@rel="stylesheet"][@href]') as $link) {
+        $href = $link->getAttribute('href');
+        if ((string)parse_url($href, PHP_URL_PATH) !== $path) {
+            continue;
+        }
+        parse_str((string)parse_url($href, PHP_URL_QUERY), $query);
+        $jar = [];
+        $css = bts_request($site, $href, $jar);
+        return $css['status'] === 200 && str_starts_with(bts_header($css, 'Content-Type'), 'text/css') && $css['body'] !== ''
+            && ($query['h'] ?? '') === substr(hash('sha256', $css['body']), 0, 16);
+    }
+    return false;
 }
 
 $site = bts_site_start([
@@ -157,6 +242,19 @@ $overview=$get('tools')['body'];
 foreach (['system-check','scheduled-tasks','export','import','import-markdown','upgrade','help','analytics','security','remote-posting'] as $route) {
     bts_expect(str_contains($overview,'/admin/'.$route.'.php'),'Overview retains '.$route.' destination');
 }
+// Tools as rendered: the Operations stylesheet, then its groups in order.
+$toolsScreen=bms_system_test_screen($overview);
+bts_check(bms_system_test_stylesheet($site,$toolsScreen,'/assets/admin-operations.css'),'Tools links the served Operations stylesheet');
+$toolsGroups=[];
+foreach(bms_system_test_nodes($toolsScreen,'./div/section[./h2]') as $section){
+    $toolsGroups[bms_system_test_text(bms_system_test_nodes($toolsScreen,'./h2',$section)[0])]=array_map(static fn(DOMElement $link):string=>bms_system_test_text(bms_system_test_nodes($toolsScreen,'.//strong',$link)[0]??$link).' -> '.$link->getAttribute('href'),bms_system_test_nodes($toolsScreen,'.//a[@href]',$section));
+}
+bts_check_same($toolsGroups,[
+    'Inspect and schedule'=>['System Check -> /admin/system-check.php','Scheduled Tasks -> /admin/scheduled-tasks.php'],
+    'Move data'=>['Export -> /admin/export.php','Import -> /admin/import.php','Import Markdown -> /admin/import-markdown.php'],
+    'Maintain software'=>['Upgrade -> /admin/upgrade.php','Recovery -> /admin/link-recovery.php','Help -> /admin/help.php'],
+    'Related settings'=>['Analytics -> /admin/analytics.php','Security -> /admin/security.php','Remote Posting -> /admin/remote-posting.php'],
+],'Tools groups data movement, software, diagnostics and related settings');
 // Render diagnostic states through the real page and a source-only diagnostic double.
 foreach ([
     'passing'=>[[['status'=>'pass','label'=>'Passing fixture','message'=>'Read-only result.']], 'Healthy', [1,0,0]],
@@ -171,6 +269,24 @@ foreach ([
     if (empty($checksData)) { bts_expect(!str_contains($html,'>Healthy<'),'Diagnostics '.$name.': no false Healthy'); }
     bts_expect(str_contains($get('tools')['body'],$label),'Overview reflects '.$name.' diagnostic source');
 }
+// System Check as rendered: failures, then warnings, then passes, and a
+// page that only reports.
+bms_system_test_state(['checks'=>[['status'=>'pass','label'=>'Pass fixture','message'=>'Passing.'],['status'=>'warning','label'=>'Warning fixture','message'=>'Warning.'],['status'=>'error','label'=>'Error fixture','message'=>'Failing.']]]);
+$checkScreen=bms_system_test_screen($get('system-check')['body']);
+$checkRows=static fn(array $screen):array=>array_map(static fn(DOMElement $row):array=>[bms_system_test_text(bms_system_test_nodes($screen,'./span',$row)[0]??null),bms_system_test_text(bms_system_test_nodes($screen,'./div/h3',$row)[0]??null),bms_system_test_text(bms_system_test_nodes($screen,'./div/p',$row)[0]??null)],bms_system_test_nodes($screen,'./div/section/div[@class="system-check-list"]/article[@class="system-check-row"]'));
+bts_check_same($checkRows($checkScreen),[['ERROR','Error fixture','Failing.'],['WARNING','Warning fixture','Warning.'],['PASS','Pass fixture','Passing.']],'System Check lists failures, then warnings, then passes');
+bts_check_same(bms_system_test_texts($checkScreen,'./div/section/h2'),['Hosting and application checks','Interpreting these checks'],'System Check sections');
+bts_check(str_starts_with(bms_system_test_texts($checkScreen,'./p',bms_system_test_section($checkScreen,'Interpreting these checks')??$checkScreen['body'])[0]??'','Checks report conditions and do not perform repairs.'),'System Check says checks report conditions and do not perform repairs');
+bts_check(bms_system_test_nodes($checkScreen,'.//form')===[],'System Check offers no action that changes the installation');
+// The real System Check reports the web-upgrade capability (a double here).
+$upgradeRow=static function(array $capability) use ($get,$checkRows):array{
+    bms_system_test_state(['capability'=>$capability]);
+    foreach($checkRows(bms_system_test_screen($get('system-check')['body'])) as [$status,$label,$message]){if($label==='Web-based software upgrades'){return [$status,$message];}}
+    return [];
+};
+bts_check_same($upgradeRow(['available'=>true,'status'=>'available','blocked'=>[]]),['PASS','Package-managed application files are writable by the web/PHP process. Admin ZIP software upgrades are available.'],'System Check reports available web-based upgrades');
+bts_check_same($upgradeRow(['available'=>false,'status'=>'unavailable','blocked'=>[['relative_path'=>'admin/synthetic-locked.php'],['relative_path'=>'admin/synthetic-second.php']]]),['WARN','Core operation is supported, but web-based software upgrades are unavailable because PHP cannot safely replace package-managed application files. First blocked path: admin/synthetic-locked.php (+1 more). Keep the application tree locked and run php scripts/deploy-update.php as the application owner when shell access is available; otherwise use the documented manual/hosting-layer deployment workflow.'],'System Check reports locked hosting as a warning with the owner-run upgrade command');
+bts_check_same($upgradeRow(['available'=>false,'status'=>'unknown','blocked'=>[]]),['WARN','Web-based software upgrade capability could not be determined because the installed release manifest is unavailable or invalid.'],'System Check reports an undetermined upgrade capability as a warning');
 bms_system_test_state(['checks'=>[]]);
 // Settings, timing sources and real publication on disposable content.
 foreach ([1,5,15,30,60,7] as $interval) {
@@ -193,13 +309,20 @@ bms_upsert_database_content($duePost,'scheduled','system-due.md',1);
 $set('scheduled_tasks_last_run_at',(string)time());$post('scheduled-tasks',['scheduled_tasks_action'=>'run_now']);
 bts_expect($pdo->query("SELECT status FROM `{$prefix}posts` WHERE slug='system-due'")->fetchColumn()==='published','Run Tasks Now publishes disposable due record');
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}scheduled_task_runs` WHERE source='manual' AND scheduled_posts_published=1")->fetchColumn()>0,'Manual result and published count recorded in history');
+$tasksScreen=bms_system_test_screen($get('scheduled-tasks')['body']);$runsSection=bms_system_test_section($tasksScreen,'Recent task runs');
+$runs=bms_system_test_records($tasksScreen,$runsSection,'.//div[@class="settings-record-list"]/article[@class="settings-history-record"]','settings-mobile-label',['When']);
+bts_check_same(array_map(static fn(array $run):array=>['Details'=>strtok($run['Details']??'','.').'.']+$run,$runs),[['Details'=>'Published 1 due scheduled post.','Source'=>'Manual run','Result'=>'COMPLETED','Published'=>'1']],'Recent task runs show the manual run as a record');
+bts_check_same([bms_system_test_texts($tasksScreen,'.//div[@class="settings-record-header settings-history-record"]/span',$runsSection??$tasksScreen['body']),bms_system_test_texts($tasksScreen,'./div//span[@class="static-pill draft"]',$runsSection??$tasksScreen['body'])],[['When','Source','Result','Published','Details'],['1 RUN']],'Recent task runs columns and count');
+bts_check(bms_system_test_nodes($tasksScreen,'.//table')===[],'Scheduled Tasks shows no table');
 // Force a safe runner failure without changing code, then restore the isolated path.
 $lock=$root.'/_bonumark_stream/tmp/scheduled-tasks.lock';if(is_file($lock)){unlink($lock);}mkdir($lock);
 $post('scheduled-tasks',['scheduled_tasks_action'=>'run_now']);$html=$get('scheduled-tasks')['body'];rmdir($lock);
 bts_expect(str_contains($html,'Could not create the scheduled-task lock file.'),'Manual runner failure is reported honestly');
 $keys=[];
+$webCron=static function(string $html):array{$screen=bms_system_test_screen($html);$section=bms_system_test_section($screen,'Protected web cron');return $section===null?[]:[bms_system_test_texts($screen,'./div/span',$section),bms_system_test_texts($screen,'.//button',$section)];};
+$webCronStates=['before'=>$webCron($get('scheduled-tasks')['body'])];
 for($i=0;$i<2;$i++) {
-    $post('scheduled-tasks',['scheduled_tasks_action'=>'generate_web_cron_key']);$html=$get('scheduled-tasks')['body'];
+    $post('scheduled-tasks',['scheduled_tasks_action'=>'generate_web_cron_key']);$html=$get('scheduled-tasks')['body'];$webCronStates[]=$webCron($html);
     preg_match('/id="web-cron-key"[^>]*value="([^"]+)"/',$html,$m);$key=$m[1]??'';
     bts_expect(strlen($key)===64 && password_verify($key,$setting('scheduled_tasks_web_cron_key_hash')),'Synthetic cron key generated and stored only as a hash');
     bts_expect(str_contains($html,'X-Bonumark-Cron-Key:') && str_contains($html,'interrupts'),'One-time reveal retains header command and rotation warning');
@@ -208,9 +331,26 @@ for($i=0;$i<2;$i++) {
 bts_expect($keys[0]!==$keys[1] && !password_verify($keys[0],$setting('scheduled_tasks_web_cron_key_hash')),'Rotation invalidates previous synthetic key');
 $post('scheduled-tasks',['scheduled_tasks_action'=>'disable_web_cron']);
 bts_expect($setting('scheduled_tasks_web_cron_enabled')==='0' && $setting('scheduled_tasks_web_cron_key_hash')==='','Disable removes cron key and enablement');unset($keys,$key,$html);
+$webCronStates['after']=$webCron($get('scheduled-tasks')['body']);
+bts_check_same($webCronStates,['before'=>[['DISABLED'],['Enable Web Cron and Generate Key']],0=>[['ENABLED'],['Generate New Web Cron Key','Disable Web Cron']],1=>[['ENABLED'],['Generate New Web Cron Key','Disable Web Cron']],'after'=>[['DISABLED'],['Enable Web Cron and Generate Key']]],'Protected web cron shows its state and actions');
 $exportPath=$root.'/admin/export.php';$originalExportSource=(string)file_get_contents($exportPath);
 $html=$get('export')['body'];
 bts_expect(!str_contains($html,'Static output unavailable') && preg_match_all('/<button\b[^>]*\sdisabled\b/', $html)===0,'Operational core renderer enables all five export controls');
+// Export as rendered: portable outputs apart from private database packages.
+$exportScreen=bms_system_test_screen($html);$exportGroups=[];$privateKinds=[];
+foreach(bms_system_test_nodes($exportScreen,'./div/section[.//form[@data-export-start]]') as $section){
+    $rows=[];
+    foreach(bms_system_test_nodes($exportScreen,'.//form[@data-export-start]',$section) as $form){
+        $kind=(bms_system_test_nodes($exportScreen,'.//input[@name="export_kind"]',$form)[0]??null)?->getAttribute('value')??'';
+        $rows[]=[bms_system_test_text(bms_system_test_nodes($exportScreen,'.//h3',$form)[0]??null),$kind,bms_system_test_text(bms_system_test_nodes($exportScreen,'.//button',$form)[0]??null)];
+        if(bms_system_test_texts($exportScreen,'.//h3/span',$form)===['Private']){$privateKinds[]=$kind;}
+    }
+    $exportGroups[]=[bms_system_test_text(bms_system_test_nodes($exportScreen,'./h2',$section)[0]??null),bms_system_test_texts($exportScreen,'./div[@class="system-warning"]/strong',$section),$rows];
+}
+bts_check_same($exportGroups,[
+    ['Portable content and public-facing outputs',[],[['Markdown','markdown','Export Markdown'],['Static Site','static','Export Static Site'],['Media','media','Export Media']]],
+    ['Private database packages',['Sensitive account and security data'],[['Database Private','database','Export Database'],['Full package Private','full','Export Full package']]],
+],'Export keeps portable outputs apart from private database packages');
 // Remove actual dependencies only in this disposable installation. A partially
 // loaded renderer must not make the screen disagree with the POST handler.
 $rendererPath=$root.'/_bonumark_stream/app/renderer.php';
@@ -249,6 +389,8 @@ foreach (['markdown','static','media','database','full'] as $kind) {
     }
     if($kind==='full'){bts_expect($zip->locateName('markdown/manifest.json')!==false && $zip->locateName('media/synthetic.txt')!==false,'Full export retains content and media');}
     if(in_array($kind,['database','full'],true)){bts_expect(str_contains((string)$zip->getFromName($entry),'password_hash'),'Private export includes synthetic account data and must remain private');}
+    $accountData=false;for($i=0;$i<$zip->numFiles && !$accountData;$i++){$accountData=str_contains((string)$zip->getFromIndex($i),'password_hash');}
+    bts_check($accountData===in_array($kind,$privateKinds,true),'Export '.$kind.': account data only in a package the screen marks Private');
     $zip->close();unlink($path);unset($response);
     bts_expect(glob($root.'/_bonumark_stream/tmp/exports/*.zip')===[],'Export '.$kind.': temporary output removed');
 }
@@ -268,7 +410,13 @@ $sources=[
     'twitter.zip'=>bms_system_test_zip(['data/tweets.js'=>'window.YTD.tweets.part0 = '.json_encode([['tweet'=>['id_str'=>'123456','full_text'=>'Synthetic tweet #test','created_at'=>'Fri Jan 02 10:00:00 +0000 2026']]])]),
     'fixture.car'=>bms_system_test_car(),
 ];
+// Import as rendered: the steps, and which of them writes.
+$importSteps=static function(string $html):array{$screen=bms_system_test_screen($html);return array_map(static fn(DOMElement $h2):array=>[bms_system_test_text($h2),bms_system_test_text(bms_system_test_nodes($screen,'../../span[@class="operation-risk-label is-safe" or @class="operation-risk-label is-sensitive" or @class="operation-risk-label"]',$h2)[0]??null)],bms_system_test_nodes($screen,'.//h2'));};
+$importScreen=bms_system_test_screen($get('import')['body']);
+bts_check_same(bms_system_test_texts($importScreen,'./div/ol[@aria-label="Import stages"]/li'),['Upload','Review preview','Confirm import'],'Import names its three stages');
+bts_check_same($importSteps($get('import')['body']),[['1. Upload and create preview','No content written'],['Import formats','Reference']],'Import starts with the preview step, which writes no content');
 foreach($sources as $name=>$bytes){$before=$countPosts();$response=$stage($name,$bytes);
+    if($name==='fixture.md'){bts_check_same($importSteps($response['body']),[['1. Upload and create preview','No content written'],['2. Review 1 prepared item(s)',''],['3. Confirm the database import','Writes database'],['Import formats','Reference']],'A preview adds the review step and the database import confirmation');}
     bts_expect($response['status']===200 && str_contains($response['body'],'name="preview_token"'),'Import '.$name.': real parser creates preview');
     bts_expect($countPosts()===$before,'Import '.$name.': preview makes no content commit');
     bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_previews` WHERE state='ready'")->fetchColumn()===1 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}import_preview_items`")->fetchColumn()>0,'Import '.$name.': private preview storage inspected');
@@ -300,6 +448,8 @@ foreach(['remote','skip','import'] as $policy){$response=$stage('media.json',jso
     if($policy==='import'){bts_expect(str_contains($get('content')['body'],'Some media could not be imported'),'Partial media failure is reported after content import');}
 }
 // Direct private-folder import has no fabricated preview.
+$folderScreen=bms_system_test_screen($get('import-markdown')['body']);
+bts_check_same([bms_system_test_texts($folderScreen,'./div/p[@class="system-intro"]'),bms_system_test_texts($folderScreen,'./div/div[@class="system-warning"]/strong'),array_map(static fn(DOMElement $link):string=>bms_system_test_text($link).' -> '.$link->getAttribute('href'),bms_system_test_nodes($folderScreen,'./div/div[@class="system-warning"]//a')),bms_system_test_texts($folderScreen,'./div/section/h2'),bms_system_test_texts($folderScreen,'.//button')],[['Advanced migration from private Markdown folders directly into database records.'],['This operation writes immediately.'],['Import -> /admin/import.php'],['Import private folders'],['Import Markdown Folders']],'Import Markdown is the advanced folder migration that writes immediately');
 $folder=$root.'/_bonumark_stream/content/drafts';if(!is_dir($folder)){mkdir($folder,0700,true);}
 file_put_contents($folder.'/folder-fixture.md',str_replace(['system-markdown','Synthetic body.'],['folder-fixture','Folder first body.'],$markdown));$set('database_first_import_complete','0');
 $post('import-markdown',[]);bts_expect(trim((string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE slug='folder-fixture'")->fetchColumn())==='Folder first body.','Markdown folders normal import writes disposable record');
@@ -312,12 +462,30 @@ $manifest=[];foreach($packageEntries as $path=>$bytes){$manifest[]=['path'=>$pat
 $packageEntries['_bonumark_stream/RELEASE-MANIFEST.json']=json_encode(['name'=>'bonumark-stream','version'=>'99.0.0','files'=>$manifest]);
 $package=bms_system_test_zip($packageEntries);
 $uploadUpgrade=static function(string $bytes, string $name='synthetic-release.zip') use ($site,&$owner,$token):array{return bts_request($site,'/admin/upgrade.php',$owner,['csrf_token'=>$token],['files'=>['upgrade_zip'=>[$name,'application/octet-stream',$bytes]],'timeout'=>20]);};
-bts_expect(str_contains($get('upgrade')['body'],'Not uploaded'),'Upgrade initial state has no pending package');
+$html=$get('upgrade')['body'];bts_expect(str_contains($html,'Not uploaded'),'Upgrade initial state has no pending package');
+// Upgrade as rendered: its steps with their risk labels, the history records.
+$upgradeSteps=static function(string $html):array{$screen=bms_system_test_screen($html);return array_map(static fn(DOMElement $section):array=>[bms_system_test_text(bms_system_test_nodes($screen,'./div/div/h2',$section)[0]??null),bms_system_test_text(bms_system_test_nodes($screen,'./div/span',$section)[0]??null)],bms_system_test_nodes($screen,'./div/div[@class="system-upgrade-flow"]/div[@class="operations-workflow-main"]/section'));};
+$upgradeHistory=static function(string $html):array{$screen=bms_system_test_screen($html);$section=bms_system_test_nodes($screen,'./div/div/section[@class="system-section operations-workflow-history"]')[0]??null;$records=[];
+    foreach($section===null?[]:bms_system_test_nodes($screen,'./div[@class="operations-record-list"]/article[@class="operations-record operations-upgrade-record"]',$section) as $record){$records[]=[implode(' ',bms_system_test_texts($screen,'./div[@class="operations-record-cell is-version-change"]/strong/span',$record)),bms_system_test_texts($screen,'./div/span[@class="operations-mobile-label"]',$record),bms_system_test_texts($screen,'./div/span[contains(@class,"static-pill")]',$record)];}
+    sort($records);
+    return $section===null?[]:[bms_system_test_texts($screen,'./div/div/h2',$section),bms_system_test_texts($screen,'./div[@class="operations-record-heading"]/span',$section),bms_system_test_texts($screen,'./div[@class="operations-record-header operations-upgrade-record"]/span',$section),$records,bms_system_test_texts($screen,'./div[@class="operations-empty-state"]/h3',$section)];};
+$upgradeScreen=bms_system_test_screen($html);
+bts_check_same($upgradeSteps($html),[['1. Upload and check a trusted release ZIP','Precheck only']],'Upgrade starts with the package check, without a final confirmation');
+bts_check_same([array_map(static fn(DOMElement $control):string=>$control->getAttribute('name'),bms_system_test_nodes($upgradeScreen,'.//form[@class="operations-workflow-main upgrade-form"]//input')),bms_system_test_texts($upgradeScreen,'.//form[@class="operations-workflow-main upgrade-form"]//button')],[['csrf_token','upgrade_zip'],['Upload and Check Package']],'Upgrade package check form');
+bts_check_same($upgradeHistory($html),[['Recent upgrade attempts'],['0 RECORDS'],[],[],['No upgrade history returned.']],'Upgrade history starts empty and says so');
+bts_check(bms_system_test_nodes($upgradeScreen,'.//table')===[],'Upgrade shows no table');
 $response=$uploadUpgrade('not a zip');bts_expect($response['status']===302 && str_contains($get('upgrade')['body'],'Could not open the uploaded ZIP package.'),'Invalid package fails precheck and says why');
 $olderEntries=['_bonumark_stream/VERSION'=>"0.4.0\n",'VERSION'=>"0.4.0\n",'_bonumark_stream/PACKAGE.json'=>json_encode(['name'=>'bonumark-stream','version'=>'0.4.0']),'admin/index.php'=>"<?php // Synthetic, never installed.\n"];$olderManifest=[];foreach($olderEntries as $path=>$bytes){$olderManifest[]=['path'=>$path,'sha256'=>hash('sha256',$bytes)];}
 $olderEntries['_bonumark_stream/RELEASE-MANIFEST.json']=json_encode(['name'=>'bonumark-stream','version'=>'0.4.0','files'=>$olderManifest]);
 $response=$uploadUpgrade(bms_system_test_zip($olderEntries));bts_expect($response['status']===302 && str_contains($get('upgrade')['body'],'This package is not newer than the installed version.'),'An older package is refused with the reason');
 $response=$uploadUpgrade($package);bts_expect($response['status']===200 && str_contains($response['body'],'99.0.0') && str_contains($response['body'],'9999_system_fixture'),'Valid manifest package and pending migration display');
+$precheckScreen=bms_system_test_screen($response['body']);$checkPanel=bms_system_test_nodes($precheckScreen,'.//section[@class="system-section upgrade-check-panel"]')[0]??null;
+$precheckCards=static function(array $screen):array{$cards=[];foreach(bms_system_test_nodes($screen,'.//div[@class="upgrade-status-grid"]/div') as $card){$cards[bms_system_test_text(bms_system_test_nodes($screen,'./span',$card)[0]??null)]=bms_system_test_text(bms_system_test_nodes($screen,'./strong',$card)[0]??null);}return $cards;};
+bts_check_same($upgradeSteps($response['body']),[['1. Upload and check a trusted release ZIP','Precheck only'],['2. Review and authorize the upgrade','Final confirmation']],'A checked package adds the final confirmation step');
+$cards=$precheckCards($precheckScreen);unset($cards['Public output']);
+bts_check_same($cards,['Current version'=>'v'.trim((string)file_get_contents($root.'/_bonumark_stream/VERSION')),'Uploaded version'=>'v99.0.0','Backup folder'=>'Writable','Software write access'=>'Ready','Migration status'=>'1 pending'],'The checked package shows versions, backup folder, write access and migrations');
+bts_check_same([bms_system_test_texts($precheckScreen,'./p[@class="system-warning"]',$checkPanel??$precheckScreen['body']),array_map(static fn(DOMElement $button):string=>bms_system_test_text($button).($button->hasAttribute('disabled')?' (disabled)':''),bms_system_test_nodes($precheckScreen,'./form[@id="upgrade-confirm-form"]/button',$checkPanel??$precheckScreen['body']))],[['Run Upgrade replaces package-managed software and may run database migrations. Cancel Package only discards this pending upload; it does not roll back an installed upgrade.'],['Run Upgrade','Cancel Package']],'The final confirmation says what Run Upgrade replaces and offers Run Upgrade or Cancel Package');
+bts_check(bms_system_test_nodes($precheckScreen,'.//table')===[],'Upgrade with a checked package shows no table');
 bts_expect(str_contains($response['body'],'Backup folder') && str_contains($response['body'],'Writable') && str_contains($response['body'],'does not verify an external database backup'),'Backup readiness language reflects directory capability only');
 bts_expect(!str_contains($response['body'],'/tmp/upgrades/pending/') && !str_contains($response['body'],'"zip_path"'),'Private pending package paths are not exposed');
 $post('upgrade',['cancel_upgrade'=>'1']);bts_expect(!str_contains($get('upgrade')['body'],'name="confirm_upgrade"') && glob($root.'/_bonumark_stream/tmp/upgrades/pending/*.zip')===[],'Cancel Package removes staged archive without replacement');
@@ -325,7 +493,13 @@ $post('upgrade',['confirm_upgrade'=>'1']);bts_expect(str_contains($get('upgrade'
 bms_system_test_state(['checks'=>[],'capability'=>['available'=>false,'status'=>'unavailable','blocked'=>[['relative_path'=>'admin/synthetic-locked.php']]]]);
 $response=$uploadUpgrade($package);$html=$response['body'];
 bts_expect(preg_match('/name="confirm_upgrade"[^>]*disabled/',$html)===1 && str_contains($html,'Keep those permissions locked'),'Locked hosting disables Run Upgrade and retains manual guidance');
-$post('upgrade',['confirm_upgrade'=>'1']);bts_expect(!file_exists($root.'/_bonumark_stream/data/install-barrier.txt') && str_contains($get('upgrade')['body'],'cannot safely replace'),'Forced POST still hits existing server-side capability guard');
+$lockedScreen=bms_system_test_screen($html);$capabilitySection=bms_system_test_section($lockedScreen,'Web-based software upgrades are unavailable on this installation.');
+bts_check_same($capabilitySection===null?[]:[bms_system_test_texts($lockedScreen,'.//code',$capabilitySection),bms_system_test_texts($lockedScreen,'./div/span',$capabilitySection)],[['php scripts/deploy-update.php /path/to/release.zip','admin/synthetic-locked.php'],['Web upgrade unavailable']],'Upgrade hands locked hosting to the owner-run upgrade command and names the first blocked path');
+bts_check_same([$precheckCards($lockedScreen)['Software write access']??'',bms_system_test_texts($lockedScreen,'.//details[@class="upgrade-details upgrade-precheck-details"]//p[strong="Automatic-upgrade blocker:"]'),array_map(static fn(DOMElement $button):string=>bms_system_test_text($button).($button->hasAttribute('disabled')?' (disabled)':''),bms_system_test_nodes($lockedScreen,'.//form[@id="upgrade-confirm-form"]/button'))],['Manual required',['Automatic-upgrade blocker: admin/synthetic-locked.php'],['Run Upgrade (disabled)','Cancel Package']],'Upgrade precheck on locked hosting names the blocker and disables Run Upgrade');
+$post('upgrade',['confirm_upgrade'=>'1']);$forced=$get('upgrade')['body'];bts_expect(!file_exists($root.'/_bonumark_stream/data/install-barrier.txt') && str_contains($forced,'cannot safely replace'),'Forced POST still hits existing server-side capability guard');
+bts_check_same(bms_system_test_flashes(bms_system_test_screen($forced)),['This PHP process cannot safely replace package-managed application files. First blocked path: admin/synthetic-locked.php. If this is the web/PHP-FPM process, keep the application tree locked and use php scripts/deploy-update.php as the application owner.'],'A forced Run Upgrade on locked hosting is refused with the owner-run command');
+bms_system_test_state(['checks'=>[]]);$available=bms_system_test_screen($get('upgrade')['body']);
+bts_check(bms_system_test_section($available,'Web-based software upgrades are unavailable on this installation.')===null && bms_system_test_texts($available,'./div/dl/div[dt="Web upgrade"]/dd')===['Write access available'],'Upgrade shows no owner-run hand-off when web upgrades are available');
 bms_system_test_state(['checks'=>[]]);$response=$uploadUpgrade($package);
 bms_system_test_session($owner,'$_SESSION["pending_upgrade"]["backup_ready"] = false;');$html=$get('upgrade')['body'];
 bts_expect(preg_match('/name="confirm_upgrade"[^>]*disabled/',$html)===1 && str_contains($html,'blocked until the backup folder is writable'),'Backup-unavailable UI preserves disabled guard');
@@ -365,6 +539,22 @@ $pdo->exec("INSERT INTO `{$prefix}upgrade_history` (from_version,to_version,stat
 $history=$get('upgrade')['body'];
 bts_expect(str_contains($history,'<span class="static-pill generated">COMPLETE</span>'),'Upgrade history shows a finished upgrade with the success pill');
 bts_expect(str_contains($history,'<span class="static-pill warning">RECOVERY_REQUIRED</span>'),'Upgrade history shows an upgrade awaiting recovery with the warning pill');
+bts_check_same($upgradeHistory($history),[['Recent upgrade attempts'],['2 RECORDS'],['Version change','Status','Ran'],[['v0.8.2 → v0.8.3',['Version change','Status','Ran'],['COMPLETE']],['v0.8.3 → v0.8.4',['Version change','Status','Ran'],['RECOVERY_REQUIRED']]],[]],'Upgrade history lists each attempt as a version change record');
+bts_check(bms_system_test_nodes(bms_system_test_screen($history),'.//table')===[],'Upgrade history shows no table');
+// Analytics as rendered: deleting aggregate data needs the typed confirmation.
+$pdo->exec("INSERT INTO `{$prefix}analytics_daily` (report_date,page_path,page_views,updated_at) VALUES (UTC_DATE(),'/system-fixture/',3,UTC_TIMESTAMP())");
+$analyticsRows=static fn():int=>(int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}analytics_daily`")->fetchColumn();
+$analyticsScreen=bms_system_test_screen($get('analytics')['body']);$dangerZone=bms_system_test_nodes($analyticsScreen,'.//form[@class="panel operations-danger-zone analytics-danger-zone"]')[0]??null;
+bts_check_same($dangerZone===null?[]:[bms_system_test_texts($analyticsScreen,'./h2 | ./label | ./button',$dangerZone),array_map(static fn(DOMElement $input):string=>$input->getAttribute('name'),bms_system_test_nodes($analyticsScreen,'.//input',$dangerZone))],[['Delete all aggregate analytics','Type CLEAR ANALYTICS DATA to confirm','Clear All Analytics Data'],['csrf_token','analytics_action','clear_confirmation']],'Analytics keeps clearing data in its danger zone');
+$fields=[];foreach($dangerZone===null?[]:bms_system_test_nodes($analyticsScreen,'.//input',$dangerZone) as $input){$fields[$input->getAttribute('name')]=$input->getAttribute('value');}
+$response=bts_request($site,'/admin/analytics.php',$owner,['clear_confirmation'=>'clear analytics']+$fields);
+bts_check($response['status']===302 && $analyticsRows()===1 && bms_system_test_flashes(bms_system_test_screen($get('analytics')['body']))===['Analytics data was not cleared. Type CLEAR ANALYTICS DATA to confirm.'],'Analytics keeps its data without the exact confirmation and says why');
+$response=bts_request($site,'/admin/analytics.php',$owner,['clear_confirmation'=>'CLEAR ANALYTICS DATA']+$fields);
+bts_check($response['status']===302 && $analyticsRows()===0 && bms_system_test_flashes(bms_system_test_screen($get('analytics')['body']))===['Cleared 1 aggregate analytics row.'],'Analytics clears its aggregate data with the exact confirmation');
+// Help as rendered: the product reference, grouped.
+$helpScreen=bms_system_test_screen($get('help')['body']);$helpGroups=[];
+foreach(bms_system_test_nodes($helpScreen,'./div/div/section') as $section){$helpGroups[bms_system_test_text(bms_system_test_nodes($helpScreen,'./div/div/h2',$section)[0]??null)]=bms_system_test_texts($helpScreen,'.//article/h3',$section);}
+bts_check_same([bms_system_test_texts($helpScreen,'./div/p[@class="system-intro"]'),$helpGroups],[['Bonumark Stream product reference. Use System Check to inspect the current installation.'],['Publishing model'=>['Stream Posts','Database-first content','Dynamic rendering','Static Site Export'],'Discovery and public features'=>['RSS','XML Sitemap','Local Places','Media'],'Operations and recovery'=>['Import','Export','Scheduled Tasks','Upgrade'],'Go to the screen that owns the problem.'=>['Hosting or permissions','Accounts or remote access','Data movement']]],'Help is the grouped product reference');
 $public=bts_request($site,'/',$guest);bts_expect($public['status']===200 && !str_contains($public['body'],'admin-operations.css'),'Public frontend is unaffected by System presentation');
 // Optional Chrome acceptance reuses only this disposable fixture and its
 // unconditional upgrade barrier. Reports contain no sessions or ZIP bytes.

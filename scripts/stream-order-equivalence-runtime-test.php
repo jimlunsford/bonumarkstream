@@ -25,6 +25,14 @@
  * bms_render_xml_sitemap() over those records, and the Admin -> Content
  * filtering and sorting as it was.
  *
+ * Pinned posts (Work 62C): Home lists them first, the most recently pinned
+ * first and, of two pinned at the same moment, the one added later; a
+ * pinned post saved again keeps its pin and the time it was pinned, and one
+ * moved back to drafts loses both, staying unpinned when it is published
+ * again. Local Places, on a second site: a post published at a place shows
+ * the place's name and city on Home, its page, the archive and search, and
+ * no public page, feed or sitemap gives the place's coordinates.
+ *
  * BMS_EQUIVALENCE_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. BMS_EQUIVALENCE_REPORT
  * optionally names a directory that receives every list fetched over HTTP,
@@ -464,6 +472,11 @@ bts_section('Stream order equivalence', static function () use ($source, $report
 
     bts_check($archivePages >= 5, 'The archive spans several pages (' . ($archivePages + 1) . ')');
     bts_check(count($actual['home']) > EQUIVALENCE_PER_PAGE, 'Home shows its pinned posts above the first page (' . count($actual['home']) . ' cards)');
+    // The order of the pinned posts, from the fixture's pinned times: the
+    // most recently pinned first, then of two pinned at the same moment the
+    // one added later.
+    $pinnedFirst = array_map(static fn(string $url): string => basename(rtrim($url, '/')), array_slice($actual['home'], 0, 3));
+    bts_check($pinnedFirst === ['june-nine', 'gap-after', 'fallback-mid'], 'Home lists its pinned posts first, the most recently pinned first, and of two pinned at the same moment the one added later (' . implode(', ', $pinnedFirst) . ')');
     foreach ($expected as $name => $list) {
         $ok = bts_check(($actual[$name] ?? null) === $list, $name . ' lists the same ' . count($list) . ' posts in the same order');
         if (!$ok) {
@@ -521,6 +534,39 @@ bts_section('Stream order equivalence', static function () use ($source, $report
         bts_skip('sitemap index', 'the tested source has no sitemap index.');
     }
 
+    // A pinned post saved again keeps its pin and the time it was pinned;
+    // moved back to drafts, it loses both, and published again it stays
+    // unpinned.
+    $pin = static function (string $slug) use ($site): array {
+        $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'stream'], 'id DESC');
+        return ['status' => (string)($row['status'] ?? ''), 'is_pinned' => (int)($row['is_pinned'] ?? -1), 'pinned_at' => $row['pinned_at'] ?? null, 'body' => trim((string)($row['content_body'] ?? ''))];
+    };
+    $editor = '/admin/edit.php?type=published&file=june-nine.md';
+    $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
+    bts_request($site, $editor, $owner, ['body_markdown' => 'June nine, saved again.', 'stream_submit_action' => 'save'] + $fields);
+    $saved = $pin('june-nine');
+    bts_check($saved === ['status' => 'published', 'is_pinned' => 1, 'pinned_at' => '2024-07-03 10:00:00', 'body' => 'June nine, saved again.'],
+        'A pinned post saved again in the editor stays pinned, from the time it was pinned (' . bts_show($saved) . ')');
+    $content = bts_request($site, '/admin/content.php', $owner)['body'];
+    bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => bts_token($content), 'file' => 'gap-after.md']);
+    $drafted = $pin('gap-after');
+    bts_check($drafted['status'] === 'draft' && $drafted['is_pinned'] === 0 && $drafted['pinned_at'] === null, 'A pinned post moved back to drafts is no longer pinned (' . bts_show($drafted) . ')');
+    $draftEditor = '/admin/edit.php?type=draft&file=gap-after.md';
+    $fields = bts_form_fields(bts_request($site, $draftEditor, $owner)['body'], 'name="body_markdown"');
+    bts_request($site, $draftEditor, $owner, ['stream_submit_action' => 'publish'] + $fields);
+    $republished = $pin('gap-after');
+    $visitor = [];
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . bts_request($site, '/', $visitor)['body']);
+    libxml_clear_errors();
+    $pinnedCards = [];
+    foreach ((new DOMXPath($document))->query('//article[@data-stream-card][contains(concat(" ", normalize-space(@class), " "), " stream-card-pinned ")]') ?: [] as $card) {
+        $pinnedCards[] = $card instanceof DOMElement ? basename(rtrim($card->getAttribute('data-stream-url'), '/')) : '';
+    }
+    bts_check($republished['status'] === 'published' && $republished['is_pinned'] === 0 && $republished['pinned_at'] === null && $pinnedCards !== [] && !in_array('gap-after', $pinnedCards, true),
+        'Published again, it stays unpinned: Home does not list it among its pinned posts (' . bts_show($republished) . ', pinned on Home: ' . implode(', ', $pinnedCards) . ')');
+
     if ($reportDirectory !== '') {
         if (!is_dir($reportDirectory)) {
             mkdir($reportDirectory, 0700, true);
@@ -529,6 +575,36 @@ bts_section('Stream order equivalence', static function () use ($source, $report
     }
     bts_site_stop($site);
     @unlink($hook);
+});
+
+bts_section('A place\'s coordinates stay off public pages', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    // A place, shown by its name and city, and a post published there.
+    $placeId = (int)bts_run($site, <<<'PHP'
+        $pdo->exec('INSERT INTO `' . $prefix . "places` (name, category, area_label, locality, region, country, latitude, longitude, default_display_mode, created_at, updated_at) VALUES ('Harbor Lookout', 'park', 'Old Harbor', 'Port Townsend', 'Washington', 'United States', 48.1170417, -122.7604473, 'exact', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+        bts_out((int)$pdo->lastInsertId());
+        PHP);
+    $composer = bts_request($site, '/admin/stream-composer.php', $owner)['body'];
+    $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+    bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer), 'composer_request_key' => $key, 'stream_body' => 'Watching the ferries come in.',
+        'stream_submit_action' => 'publish', 'stream_slug' => 'at-the-lookout', 'location_control_present' => '1', 'location_place_id' => (string)$placeId, 'location_display_mode' => 'exact']);
+
+    $visitor = [];
+    $home = bts_request($site, '/', $visitor)['body'];
+    $post = (string)(equivalence_card_urls($home)[0] ?? '/');
+    $pages = ['Home' => $home];
+    foreach (['the post\'s page' => equivalence_path($post), 'the archive' => '/stream/', 'search' => '/search.php?q=ferries', 'the site\'s feed' => '/feed.xml', 'the Stream\'s feed' => '/stream/feed.xml', 'the sitemap' => '/sitemap.xml'] as $name => $path) {
+        $pages[$name] = bts_request($site, $path, $visitor)['body'];
+    }
+    foreach (['Home', 'the post\'s page', 'the archive', 'search'] as $name) {
+        $text = preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($pages[$name]), ENT_QUOTES, 'UTF-8'));
+        bts_check(str_contains((string)$text, 'Harbor Lookout Port Townsend, Washington') || str_contains((string)$text, 'Harbor LookoutPort Townsend, Washington'), ucfirst($name) . ' shows where the post was published: the place\'s name and city');
+    }
+    foreach ($pages as $name => $body) {
+        bts_check($body !== '' && preg_match('/48[.,]1[12]|122[.,]76/', $body) !== 1, ucfirst($name) . ' does not give the place\'s coordinates');
+    }
+    bts_site_stop($site);
 });
 
 bts_finish('Stream order equivalence test');

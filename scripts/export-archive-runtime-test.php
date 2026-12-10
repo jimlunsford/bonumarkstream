@@ -6,6 +6,9 @@
  * --archive-only runs the same content assertions against an unchanged baseline.
  * BMS_EXPORT_TEST_SOURCE optionally selects that baseline; never use an installed tree.
  * BMS_EXPORT_TEST_REPORT writes manifests/assertions only, never archive or SQL bytes.
+ * With the public menu and its account links on, it checks that the live menu
+ * keeps them and the owner's Static Site Export leaves them out, and that the
+ * export builder puts the render state back after each static phase.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -224,9 +227,7 @@ $seedNotice = static function () use ($root, &$owner): void {
     if (!preg_match('/^[A-Za-z0-9,-]+$/', $sessionId)) { throw new RuntimeException('Missing synthetic session.'); }
     $script = $root . '/seed-notice.php';
     file_put_contents($script, '<?php session_save_path(' . var_export($root . '/sessions', true) . '); session_id(' . var_export($sessionId, true) . '); session_start(); $_SESSION["flash"][] = ["type"=>"error","message"=>"PRIVATE SESSION NOTICE"]; session_write_close();');
-    $child = proc_open([PHP_BINARY, $script], [0 => ['pipe', 'r'], 1 => ['file', $root . '/seed.log', 'a'], 2 => ['file', $root . '/seed.log', 'a']], $pipes);
-    fclose($pipes[0]);
-    if (proc_close($child) !== 0) { throw new RuntimeException('Could not seed private flash.'); }
+    if (bts_command([PHP_BINARY, $script], $root . '/seed.log', 60)['status'] !== 0) { throw new RuntimeException('Could not seed private flash.'); }
     unlink($script);
 };
 foreach (['markdown', 'media', 'database', 'static', 'full'] as $kind) {
@@ -323,6 +324,91 @@ if (!$archiveOnly) {
     bms_export_check($dynamic['status'] === 200 && str_contains($dynamic['body'], 'data-stream-quick-edit-form') && str_contains($dynamic['body'], 'PRIVATE SESSION NOTICE'), 'Normal authenticated dynamic rendering retains editing and private notices');
     $dynamic = bts_request($site, '/index.php?__bonumark_route=page&slug=public-page', $owner);
     bms_export_check($dynamic['status'] === 200 && str_contains($dynamic['body'], 'Edit Page'), 'Normal authenticated dynamic Page retains editing');
+
+    // With the public menu and its account links on, the live site shows each
+    // visitor their account links; the Static Site Export, made by the owner,
+    // shows the menu without them.
+    $menu = static function (string $html): array {
+        $document = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+        libxml_clear_errors();
+        $links = [];
+        foreach ((new DOMXPath($document))->query('//nav[@id="site-primary-nav"]//a') as $link) {
+            $links[] = trim((string)preg_replace('/\s+/u', ' ', $link->textContent)) . ' -> ' . $link->getAttribute('href');
+        }
+        return $links;
+    };
+    $navigation = bts_request($site, '/admin/navigation.php', $owner);
+    $navigation = bts_request($site, '/admin/navigation.php', $owner, ['csrf_token' => bts_token($navigation['body']), 'nav_action' => 'add_custom', 'custom_label' => 'Exported link', 'custom_url' => '/pages/public-page/', 'custom_target' => '_self', 'primary_navigation_enabled' => '1', 'public_navigation_account_links_enabled' => '1']);
+    bms_export_check($navigation['status'] === 302 && $pdo->query("SELECT setting_value FROM `{$prefix}settings` WHERE setting_key='public_navigation_account_links_enabled'")->fetchColumn() === '1', 'Navigation turns on the public menu with account links');
+    $liveOwner = $menu(bts_request($site, '/', $owner)['body']);
+    $liveGuest = $menu(bts_request($site, '/', $guest)['body']);
+    bts_check_same([$liveOwner, $liveGuest], [['Home -> /', 'Exported link -> /pages/public-page/', 'Profile -> /profile/owner', 'Dashboard -> /admin/'], ['Home -> /', 'Exported link -> /pages/public-page/', 'Profile -> /profile/owner', 'Sign in -> /account.php']], 'The live menu shows the owner and a guest their account links');
+    $response = $post('static');
+    file_put_contents($root . '/navigation.zip', $response['body']);
+    $archive = new ZipArchive();
+    $staticMenus = [];
+    if ($archive->open($root . '/navigation.zip', ZipArchive::CHECKCONS) === true) {
+        for ($i = 0; $i < $archive->numFiles; $i++) {
+            if (str_ends_with((string)$archive->getNameIndex($i), '.html')) {
+                $staticMenus[json_encode($menu((string)$archive->getFromIndex($i)))][] = $archive->getNameIndex($i);
+            }
+        }
+        $archive->close();
+    }
+    unlink($root . '/navigation.zip');
+    $clean('static navigation');
+    bts_check_same(array_map('json_decode', array_keys($staticMenus)), [['Home -> /', 'Exported link -> /pages/public-page/', 'Profile -> /profile/owner']], 'Every page of the owner\'s Static Site Export shows the menu without account links (' . count($staticMenus[array_key_first($staticMenus) ?? ''] ?? []) . ' pages)');
+    // The export builder renders with the static state on and puts back the
+    // state it found, when a phase stops early and when it fails.
+    $renderState = bts_run($site, <<<'PHP'
+require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
+require_once __DIR__ . '/_bonumark_stream/app/export-builder.php';
+$menu = static function (): array {
+    preg_match('/<nav\b[^>]*id="site-primary-nav"[^>]*>(.*?)<\/nav>/s', bms_render_public_header('page'), $nav);
+    preg_match_all('/<a\b[^>]*>(.*?)<\/a>/s', $nav[1] ?? '', $links);
+    return array_map(static fn(string $label): string => trim(html_entity_decode(strip_tags($label), ENT_QUOTES, 'UTF-8')), $links[1]);
+};
+$directory = __DIR__ . '/_bonumark_stream/tmp/render-state';
+@mkdir($directory, 0700, true);
+$phase = static function (callable $timeUp, bool $previous) use ($directory): array {
+    bms_set_static_site_export_rendering($previous);
+    $zip = BMS_ZipWriter::open($directory . '/export.zip', $directory . '/central.bin', []);
+    $cursor = [];
+    try {
+        $finished = bms_export_static_phase('static_posts', $cursor, $zip, $directory, $timeUp);
+        $outcome = $finished ? 'finished' : 'stopped';
+    } catch (RuntimeException $e) {
+        $outcome = $e->getMessage();
+    }
+    $zip->close();
+    $after = bms_static_site_export_rendering();
+    bms_set_static_site_export_rendering(false);
+    return [$outcome, $after];
+};
+$during = [];
+$result = ['before' => $menu()];
+$result['stops'] = $phase(static function () use (&$during, $menu): bool { $during = [bms_static_site_export_rendering(), $menu()]; return true; }, false);
+$result['during'] = $during;
+$result['finishes'] = $phase(static fn(): bool => false, false);
+$result['fails'] = $phase(static function (): bool { throw new RuntimeException('Synthetic stop'); }, false);
+$result['nested'] = $phase(static fn(): bool => true, true);
+$result['after'] = $menu();
+array_map('unlink', glob($directory . '/*') ?: []);
+rmdir($directory);
+bts_out($result);
+PHP);
+    bts_check_same($renderState, [
+        'before' => ['Home', 'Exported link', 'Profile', 'Sign in'],
+        'stops' => ['stopped', false],
+        'during' => [true, ['Home', 'Exported link', 'Profile']],
+        'finishes' => ['finished', false],
+        'fails' => ['Synthetic stop', false],
+        'nested' => ['stopped', true],
+        'after' => ['Home', 'Exported link', 'Profile', 'Sign in'],
+    ], 'Static rendering leaves account links out of the menu and puts the render state back after a phase stops, finishes, fails or runs nested');
     foreach (['tools', 'system-check', 'scheduled-tasks', 'export', 'import', 'import-markdown', 'upgrade', 'help'] as $route) {
         $response = bts_request($site, '/admin/' . $route . '.php', $owner);
         bms_export_check($response['status'] === 200, 'System route remains available: ' . $route);

@@ -192,14 +192,8 @@ bts_section('Admin → Import, Admin → Upgrade, and the scheduler', static fun
     tempfiles_reset($site, $outside);
 
     $planted = tempfiles_plant_all($site, $outside);
-    $run = proc_open([PHP_BINARY, bts_site($site)['root'] . '/scripts/run-scheduled-tasks.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, bts_site($site)['root']);
-    fclose($pipes[0]);
-    $output = (string)stream_get_contents($pipes[1]);
-    $errors = (string)stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $status = proc_close($run);
-    bts_check($status === 0, 'The scheduled tasks run from server cron (' . trim($output . ' ' . $errors) . ')');
+    $run = bts_capture([PHP_BINARY, bts_site($site)['root'] . '/scripts/run-scheduled-tasks.php'], null, 120, null, bts_site($site)['root']);
+    bts_check($run['status'] === 0, 'The scheduled tasks run from server cron (' . trim($run['stdout'] . ' ' . $run['stderr']) . ')');
     tempfiles_check($site, $outside, $planted, 'Running the scheduled tasks');
     $history = (string)bts_pdo()->query('SELECT details FROM `' . bts_site($site)['prefix'] . 'scheduled_task_runs` ORDER BY id DESC LIMIT 1')->fetchColumn();
     bts_check(str_contains($history, 'abandoned temporary'), 'Scheduled Tasks history reports the removal (' . $history . ')');

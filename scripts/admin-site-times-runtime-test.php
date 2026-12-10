@@ -11,6 +11,15 @@
  * the site's clock) must read on the same clock. Upgrade history's Ran must
  * name the time the upgrade's backup folder is named with.
  *
+ * In each timezone (Work 62C): an invite's expiry entered on Registration
+ * is stored in UTC and shown back as entered; inside a web request the
+ * application's database session is on UTC and PHP on the site's clock; a
+ * post published now stores the instant in UTC, and its Stream card shows
+ * it on the site's clock. The CI database servers already run in UTC, and
+ * the test cannot change a server's global time zone, so the database
+ * session is checked by its time zone setting rather than by a server
+ * clock outside UTC.
+ *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -46,6 +55,11 @@ $root = bts_site($site)['root'];
 file_put_contents($root . '/times-probe.php', "<?php\nrequire __DIR__ . '/_bonumark_stream/app/database.php';\n"
     . "\$instant = (int)(\$_GET['t'] ?? 0);\n"
     . "echo json_encode(['folder' => date('Ymd-His', \$instant), 'ran' => bms_format_stored_datetime(gmdate('Y-m-d H:i:s', \$instant))]);\n");
+// Answers, inside a web request, the time zone of the application's own
+// database session, how far its NOW() is from UTC, and PHP's timezone.
+file_put_contents($root . '/clock-probe.php', "<?php\nrequire __DIR__ . '/_bonumark_stream/app/database.php';\n"
+    . "\$row = bms_db()->query('SELECT @@session.time_zone AS zone, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) AS ahead')->fetch(PDO::FETCH_ASSOC);\n"
+    . "echo json_encode(['database' => (string)\$row['zone'], 'ahead' => (int)\$row['ahead'], 'php' => date_default_timezone_get()]);\n");
 require $root . '/_bonumark_stream/app/database.php';
 $pdo = bms_db();
 $ownerId = (int)bts_row($site, 'users', "username = 'owner'")['id'];
@@ -121,6 +135,42 @@ foreach ($sites as $zone => [$expected, $folder]) {
     $remote = bms_times_test_text(bts_request($site, '/admin/remote-posting.php', $owner)['body']);
     $expires = 'Jan 2, 2031 11:59 PM ' . $zone;
     bts_expect(str_contains($remote, 'Last used: ' . $expected) && str_contains($remote, 'Expires: ' . $expires), $zone . ': Remote Posting shows Last used and Expires on the same clock');
+
+    // An invite's expiry is entered on the site's clock, stored in UTC,
+    // and shown back as entered.
+    $registration = bts_request($site, '/admin/registration.php', $owner)['body'];
+    $inviteLabel = 'Invite entered in ' . $zone;
+    $invite = bts_form_fields($registration, 'value="create_invite"');
+    bts_request($site, '/admin/registration.php', $owner, ['label' => $inviteLabel, 'max_uses' => '1', 'expires_at' => '2031-01-02T23:30'] + $invite);
+    $storedExpiry = (string)(bts_row($site, 'registration_invites', 'label = ?', [$inviteLabel])['expires_at'] ?? '');
+    $utcExpiry = (new DateTimeImmutable('2031-01-02 23:30:00', new DateTimeZone($zone)))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    bts_check(str_contains(bms_times_test_text($registration), 'Site timezone: ' . $zone . '.') && $storedExpiry === $utcExpiry,
+        $zone . ': An invite expiring at 11:30 PM on Jan 2, 2031 on the site\'s clock is stored as ' . $utcExpiry . ' UTC (' . $storedExpiry . ')');
+    preg_match('#<article\b[^>]*registration-invite-record[^>]*>(?:(?!</article>).)*?' . preg_quote(htmlspecialchars($inviteLabel, ENT_QUOTES, 'UTF-8'), '#') . '.*?</article>#s', bts_request($site, '/admin/registration.php', $owner)['body'], $inviteRecord);
+    bts_check(str_contains(bms_times_test_text($inviteRecord[0] ?? ''), 'Expiration Jan 2, 2031 11:30 PM ' . $zone), $zone . ': Registration shows that expiry back as entered, on the site\'s clock');
+
+    // Inside a web request the application's database session reads UTC
+    // and PHP reads the site's clock.
+    $clock = json_decode(bts_request($site, '/clock-probe.php', $owner)['body'], true);
+    bts_check($clock === ['database' => '+00:00', 'ahead' => 0, 'php' => $zone],
+        $zone . ': In a web request, the database session is on UTC (time zone +00:00, NOW() equals UTC_TIMESTAMP()) and PHP is on the site\'s clock (' . bts_show($clock) . ')');
+
+    // A post published now stores the instant in UTC, and its Stream card
+    // labels it on the site's clock.
+    $slug = 'times-' . strtolower(str_replace('/', '-', $zone));
+    $composer = bts_request($site, '/admin/stream-composer.php', $owner)['body'];
+    $composerKey = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer, $keyMatch) === 1 ? html_entity_decode($keyMatch[1], ENT_QUOTES, 'UTF-8') : '';
+    $before = time();
+    bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer), 'composer_request_key' => $composerKey, 'stream_body' => 'Published in ' . $zone . '.', 'stream_submit_action' => 'publish', 'stream_slug' => $slug]);
+    $after = time();
+    $published = (string)(bts_row($site, 'posts', 'slug = ?', [$slug])['published_at'] ?? '');
+    $publishedAt = $published === '' ? null : new DateTimeImmutable($published, new DateTimeZone('UTC'));
+    bts_check($publishedAt !== null && $publishedAt->getTimestamp() >= $before - 1 && $publishedAt->getTimestamp() <= $after + 1,
+        $zone . ': A post published now stores the instant on the UTC clock (' . $published . ', published between ' . gmdate('H:i:s', $before) . ' and ' . gmdate('H:i:s', $after) . ' UTC)');
+    $label = $publishedAt === null ? '' : $publishedAt->setTimezone(new DateTimeZone($zone))->format('M j, Y g:i A');
+    $visitor = [];
+    preg_match('#<article\b[^>]*data-stream-url="[^"]*/' . preg_quote($slug, '#') . '/"[^>]*>.*?<time\b[^>]*>([^<]*)</time>#s', bts_request($site, '/', $visitor)['body'], $cardTime);
+    bts_check($label !== '' && html_entity_decode($cardTime[1] ?? '', ENT_QUOTES, 'UTF-8') === $label, $zone . ': Its Stream card shows the time on the site\'s clock, ' . $label . ' (' . ($cardTime[1] ?? 'no time') . ')');
 
     // Upgrade history's Ran names the time the upgrade's backup folder
     // was named with: inside a web request both read the site's clock.
