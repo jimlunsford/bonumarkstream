@@ -192,12 +192,8 @@ if ($rootVersion !== '' && !str_contains($serviceWorkerSource, "bonumark-stream-
     bm_smoke_fail($failures, 'Service-worker cache identity does not contain the current version.');
 }
 
-$installerSource = @file_get_contents($root . '/install.php') ?: '';
 $upgradeSourceEarly = @file_get_contents($root . '/admin/upgrade.php') ?: '';
 $upgraderSource = @file_get_contents($root . '/_bonumark_stream/app/upgrader.php') ?: '';
-if (!str_contains($installerSource, "\$pdo->exec(\"SET time_zone = '+00:00'\");")) {
-    bm_smoke_fail($failures, 'Fresh installer database connection must force a UTC session before schema and seed writes.');
-}
 
 // An upgrade that stops before it changed any file says so. Only a failed
 // first copy (a full disk or an I/O error) leads there, which no test can

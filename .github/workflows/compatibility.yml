@@ -169,10 +169,15 @@ jobs:
           - php: '8.3'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS'
-          # The newest PHP versions, each with one of the two servers.
+          # The newest PHP versions, each with one of the two servers. The
+          # MariaDB server's own time zone is UTC+05:45, used by no test
+          # site, so a time written in the server's zone instead of UTC
+          # shows; BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it
+          # fail if the server is on UTC after all.
           - php: '8.4'
             database_image: 'mariadb:11.4'
-            database_label: 'MariaDB current LTS'
+            database_label: 'MariaDB current LTS, server at UTC+05:45'
+            database_time_zone: '<+0545>-5:45'
           - php: '8.5'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
@@ -191,6 +196,7 @@ jobs:
           MARIADB_PASSWORD: bonumark_ci_password
           MARIADB_ROOT_PASSWORD: bonumark_root_password
           MARIADB_ROOT_HOST: '%'
+          TZ: ${{ matrix.database_time_zone || 'UTC' }}
         ports:
           - 3306:3306
         options: >-
@@ -207,6 +213,7 @@ jobs:
       BMS_DB_USER: bonumark
       BMS_DB_PASS: bonumark_ci_password
       BMS_DB_DANGER_RESET: '1'
+      BMS_TEST_DATABASE_OFF_UTC: ${{ matrix.database_time_zone && '1' || '' }}
     defaults:
       run:
         # Each step runs in the test tree that the first step below builds,
