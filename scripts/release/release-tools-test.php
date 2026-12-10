@@ -706,5 +706,46 @@ $filters(static function (string $tree): void {
 [$code, $output] = rtt_tool('path-filter.php', ['--tree', $repository, '--base', $base]);
 rtt_check($code === 2 && str_contains($output, 'Usage:'), 'path-filter.php without --branch prints its usage', $output);
 
+// ---------------------------------------------------------------------------
+// Work 62D: scripts/release/rehearse.php
+// ---------------------------------------------------------------------------
+
+fwrite(STDOUT, "\nscripts/release/rehearse.php\n");
+$repository = rtt_fixture('rehearse');
+$start = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
+// Run as outside GitHub Actions, wherever this test runs.
+$rehearse = static function (string $tool, array $arguments, string $cwd): array {
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['env', '-u', 'GITHUB_ACTIONS', PHP_BINARY, $tool], $arguments), $cwd);
+    return [$code, $stdout . $stderr];
+};
+[$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', [], $repository);
+rtt_check($code === 2 && str_contains($output, 'Outside GitHub Actions, name a disposable clone with --tree'),
+    'rehearse.php outside GitHub Actions, without --tree, commits nowhere and says why', $output);
+[$code, $output] = $rehearse($repository . '/scripts/release/rehearse.php', ['--tree', $repository], $repository);
+rtt_check($code === 1 && str_contains($output, 'This is the repository the tool runs from'),
+    'rehearse.php refuses to commit in the checkout it runs from, outside GitHub Actions', $output);
+file_put_contents($repository . '/README.md', "\n", FILE_APPEND);
+[$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', ['--tree', $repository], $repository);
+rtt_check($code === 1 && str_contains($output, 'has changes or untracked files') && rtt_changed($repository) === ['README.md'],
+    'rehearse.php refuses a checkout with a change, and changes nothing', $output);
+rtt_git($repository, ['checkout', '--', 'README.md']);
+$expected = bmr_next_patch_version($repository);
+[$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', ['--tree', $repository], $repository);
+$head = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
+rtt_check($code === 0 && bmr_tree_version($repository) === $expected && trim(rtt_git($repository, ['rev-parse', 'HEAD^'])) === $start
+    && str_starts_with(trim(rtt_git($repository, ['log', '-1', '--format=%s'])), 'Strict path rehearsal v' . $expected . ' of ' . $start)
+    && rtt_changed($repository) === [] && str_contains($output, 'Nothing is pushed'),
+    'rehearse.php commits the next patch version, v' . $expected . ', on top of the commit, and leaves nothing uncommitted', $output);
+$written = static fn(string $relative): string => (string)@file_get_contents($repository . '/' . $relative);
+rtt_check(str_contains($written('CHANGELOG.md'), '## ' . $expected . ' - Strict path rehearsal')
+    && str_contains($written('_bonumark_stream/CHANGELOG.md'), '## ' . $expected . ' - Strict path rehearsal')
+    && str_contains($written('docs/releases/v' . $expected . '.md'), '# Bonumark Stream v' . $expected . ': Strict path rehearsal')
+    && str_contains($written('docs/UPGRADING.md'), 'Bonumark Stream v' . $expected . ' is a strict path rehearsal build'),
+    'Its stand-in write-ups name the rehearsal: both changelog headings, the build notes, and the upgrade guide');
+[$code, $output] = rtt_tool('manifest.php', ['--check', $repository]);
+rtt_check($code === 0, 'The release manifest of the rehearsal commit matches its files', $output);
+rtt_check(!str_contains((string)file_get_contents(bmr_root() . '/scripts/release/rehearse.php'), "'push'"),
+    'rehearse.php never runs git push: no git command it runs names push');
+
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);

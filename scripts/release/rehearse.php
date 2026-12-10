@@ -1,0 +1,129 @@
+<?php
+/**
+ * Make the commit of a strict-path rehearsal: a test packaging commit in the
+ * checkout the CI workflow runs in, which is never pushed or delivered.
+ *
+ *   php scripts/release/rehearse.php [--tree TREE]
+ *
+ * The strict release steps of .github/workflows/compatibility.yml run only
+ * for a change that prepares a package (scripts/release/strict-path.php). A
+ * manual run of the workflow with its rehearse_strict input runs this tool
+ * in each database job first, so that every strict step runs, in the runner
+ * only, as it does on a packaging branch:
+ *
+ * - bump.php moves every version marker to the next patch version after the
+ *   ledger's last build, or after the tree's own version where that is
+ *   later, as the test package of scripts/release/upgrade-from.php does;
+ * - the write-ups the strict checks read get stand-ins that say they are a
+ *   rehearsal: the headings of the two CHANGELOG.md files, the text under
+ *   the upgrade guide's heading for the build, and docs/releases/vVERSION.md;
+ * - manifest.php writes the release manifest again;
+ * - the change is committed in TREE, by a fixed author.
+ *
+ * Nothing is pushed: the tool runs no git push, and the workflow's token may
+ * only read the repository. A rehearsal uploads no artifact. The version
+ * number stays free: a commit that leaves the runner is never made.
+ *
+ * TREE is the checkout of the current folder, and must be a Git checkout
+ * with no change and no untracked file. Outside GitHub Actions, name a
+ * disposable clone with --tree: the tool refuses to commit in this
+ * repository's own checkout there.
+ *
+ * Exit codes: 0 done, 1 refused, 2 usage.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    if (!headers_sent()) {
+        http_response_code(403);
+        header('Content-Type: text/plain; charset=UTF-8');
+    }
+    exit('CLI only.');
+}
+
+require __DIR__ . '/lib.php';
+
+const BMR_REHEARSE_USAGE = 'Usage: php scripts/release/rehearse.php [--tree TREE]';
+/** The name every stand-in write-up gives the rehearsal build. */
+const BMR_REHEARSAL_NAME = 'Strict path rehearsal';
+
+$arguments = array_slice($argv, 1);
+$tree = '';
+while ($arguments !== []) {
+    $argument = (string)array_shift($arguments);
+    if ($argument === '--tree' && $arguments !== []) {
+        $tree = (string)array_shift($arguments);
+    } elseif (str_starts_with($argument, '--tree=')) {
+        $tree = substr($argument, strlen('--tree='));
+    } else {
+        bmr_fail(BMR_REHEARSE_USAGE, 2);
+    }
+}
+
+$inActions = getenv('GITHUB_ACTIONS') === 'true';
+if ($tree === '') {
+    if (!$inActions) {
+        bmr_fail('A rehearsal commits in the checkout it runs in. Outside GitHub Actions, name a disposable clone with --tree.' . "\n" . BMR_REHEARSE_USAGE, 2);
+    }
+    $tree = (string)getcwd();
+}
+$tree = rtrim((string)realpath($tree), '/');
+if ($tree === '' || !bmr_is_git_checkout($tree)) {
+    bmr_fail('Not a Git checkout: ' . $tree, 2);
+}
+if (!$inActions && $tree === rtrim((string)realpath(bmr_root()), '/')) {
+    bmr_fail('This is the repository the tool runs from. Outside GitHub Actions, rehearse in a disposable clone, named with --tree.');
+}
+if (trim(bmr_git($tree, ['status', '--porcelain', '--untracked-files=all'])) !== '') {
+    bmr_fail('The checkout has changes or untracked files. A rehearsal starts from a commit as it is.');
+}
+
+$commit = trim(bmr_git($tree, ['rev-parse', 'HEAD']));
+$from = bmr_tree_version($tree);
+$version = bmr_next_patch_version($tree);
+
+[$code, $stdout, $stderr] = bmr_run([PHP_BINARY, $tree . '/scripts/release/bump.php', '--tree', $tree, $version], $tree);
+if ($code !== 0) {
+    bmr_fail('bump.php could not move the version to ' . $version . ":\n" . trim($stderr . "\n" . $stdout));
+}
+
+// The stand-in write-ups: a heading in each changelog, above the newest
+// entry, and the build notes.
+$note = '**A rehearsal of the strict release steps in CI, never pushed or delivered.** Made by `scripts/release/rehearse.php` from ' . $commit . '.';
+foreach (['CHANGELOG.md', '_bonumark_stream/CHANGELOG.md'] as $changelog) {
+    $text = (string)file_get_contents($tree . '/' . $changelog);
+    $at = preg_match('/^## /m', $text, $match, PREG_OFFSET_CAPTURE) === 1 ? (int)$match[0][1] : strlen($text);
+    $entry = '## ' . $version . ' - ' . BMR_REHEARSAL_NAME . "\n\n" . $note . "\n\n";
+    file_put_contents($tree . '/' . $changelog, substr($text, 0, $at) . $entry . substr($text, $at));
+}
+// The text under the upgrade guide's heading for the build, which bump.php
+// moved, names it.
+$guide = (string)file_get_contents($tree . '/docs/UPGRADING.md');
+if (preg_match('/^## v' . preg_quote($version, '/') . ' development build\R\R/m', $guide, $match, PREG_OFFSET_CAPTURE) !== 1) {
+    bmr_fail('docs/UPGRADING.md has no "## v' . $version . ' development build" heading after bump.php.');
+}
+$at = (int)$match[0][1] + strlen($match[0][0]);
+file_put_contents($tree . '/docs/UPGRADING.md', substr($guide, 0, $at) . 'Bonumark Stream v' . $version . ' is a ' . strtolower(BMR_REHEARSAL_NAME) . ' build. ' . $note . "\n\n" . substr($guide, $at));
+$notes = $tree . '/docs/releases/v' . $version . '.md';
+if (is_file($notes)) {
+    bmr_fail('docs/releases/v' . $version . '.md already exists, so ' . $version . ' is not free for a rehearsal.');
+}
+file_put_contents($notes, '# Bonumark Stream v' . $version . ': ' . BMR_REHEARSAL_NAME . "\n\n" . $note . "\n");
+// The manifest lists only files Git tracks.
+bmr_git($tree, ['add', '--', 'docs/releases/v' . $version . '.md']);
+
+[$code, $stdout, $stderr] = bmr_run([PHP_BINARY, $tree . '/scripts/release/manifest.php', $tree], $tree);
+if ($code !== 0) {
+    bmr_fail('manifest.php could not write the release manifest:' . "\n" . trim($stderr . "\n" . $stdout));
+}
+
+bmr_git($tree, ['add', '--all']);
+bmr_git($tree, ['-c', 'user.name=Bonumark strict path rehearsal', '-c', 'user.email=rehearsal@example.invalid', '-c', 'commit.gpgsign=false',
+    'commit', '--quiet', '--no-verify', '--message', 'Strict path rehearsal v' . $version . ' of ' . $commit . ': never pushed or delivered']);
+$made = trim(bmr_git($tree, ['rev-parse', 'HEAD']));
+$changed = array_values(array_filter(explode("\n", bmr_git($tree, ['diff', '--name-only', $commit, $made]))));
+
+fwrite(STDOUT, 'Rehearsal: v' . $from . ' -> v' . $version . ' in commit ' . $made . ' of ' . $commit . ', in this checkout only.' . "\n"
+    . 'Changed: ' . implode(', ', $changed) . "\n"
+    . 'Nothing is pushed, nothing is uploaded, and v' . $version . ' stays free.' . "\n");
+exit(0);

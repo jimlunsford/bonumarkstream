@@ -398,6 +398,19 @@ function bmr_ledger_last_version(array $builds): string
 }
 
 /**
+ * The version of a test package or a rehearsal of $tree, a version no
+ * delivered build has: the next patch version after the ledger's last
+ * build, or after the tree's own version where that is later.
+ */
+function bmr_next_patch_version(string $tree): string
+{
+    $last = bmr_ledger_last_version(bmr_ledger_builds($tree . '/' . BMR_LEDGER));
+    $current = bmr_tree_version($tree);
+    [$major, $minor, $patch] = array_map('intval', explode('.', bmr_version_compare($current, $last) > 0 ? $current : $last));
+    return $major . '.' . $minor . '.' . ($patch + 1);
+}
+
+/**
  * The time a manifest is generated, in its one format: UTC with
  * microseconds, as 2026-11-30T16:33:57.574199+00:00.
  */

@@ -7,6 +7,14 @@ on:
       - 'release/**'
   pull_request:
   workflow_dispatch:
+    inputs:
+      rehearse_strict:
+        # Every database job bumps a test version in its runner with
+        # scripts/release/rehearse.php, so the strict release steps run as
+        # on a packaging branch. Nothing is pushed or uploaded.
+        description: Rehearse the strict release steps with a test version made in each runner; nothing is pushed or uploaded
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -234,6 +242,15 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
+
+      - name: Rehearse a release with a test version, in this runner only
+        if: ${{ inputs.rehearse_strict }}
+        working-directory: ${{ github.workspace }}
+        # A commit of the checkout that bumps the next patch version, with
+        # stand-in write-ups: the strict release steps below then run. The
+        # commit is never pushed; this job's token can only read, and a
+        # rehearsal uploads nothing.
+        run: php scripts/release/rehearse.php
 
       - name: Build the release package and the test tree
         working-directory: ${{ github.workspace }}
@@ -512,7 +529,7 @@ jobs:
           php scripts/admin-revocation-runtime-test.php
 
       - name: Retain synthetic revocation browser evidence
-        if: always()
+        if: always() && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: revocation-browser-${{ strategy.job-index }}
@@ -528,7 +545,7 @@ jobs:
         run: php scripts/admin-system-runtime-test.php
 
       - name: Retain synthetic System browser evidence
-        if: always() && matrix.system_chrome
+        if: always() && matrix.system_chrome && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: system-browser-evidence-${{ strategy.job-index }}
@@ -567,7 +584,7 @@ jobs:
           php scripts/page-creation-runtime-test.php
 
       - name: Retain synthetic Page creation browser evidence
-        if: always()
+        if: always() && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: page-creation-browser-${{ strategy.job-index }}
@@ -594,7 +611,7 @@ jobs:
           php scripts/stepped-operations-runtime-test.php
 
       - name: Retain synthetic stepped export and import browser evidence
-        if: always()
+        if: always() && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: stepped-operations-browser-${{ strategy.job-index }}
@@ -635,7 +652,7 @@ jobs:
           php scripts/palette-runtime-test.php
 
       - name: Retain synthetic palette browser evidence
-        if: always()
+        if: always() && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: palette-browser-${{ strategy.job-index }}
@@ -652,7 +669,7 @@ jobs:
           php scripts/admin-css-runtime-test.php
 
       - name: Retain dead Admin CSS browser results
-        if: always() && matrix.browser_css
+        if: always() && matrix.browser_css && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: admin-css-browser
@@ -672,7 +689,7 @@ jobs:
           php scripts/theme-css-runtime-test.php
 
       - name: Retain dead theme CSS browser results
-        if: always() && matrix.browser_css
+        if: always() && matrix.browser_css && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: theme-css-browser
@@ -692,7 +709,7 @@ jobs:
           php scripts/service-worker-runtime-test.php
 
       - name: Retain service worker browser results
-        if: always()
+        if: always() && !inputs.rehearse_strict
         uses: actions/upload-artifact@v4
         with:
           name: service-worker-browser-${{ strategy.job-index }}
@@ -955,7 +972,7 @@ jobs:
         run: sha256sum "$BMS_PACKAGE_ZIP"
 
       - name: Upload release-candidate package
-        if: ${{ matrix.release_candidate && env.BMS_STRICT == '1' }}
+        if: ${{ matrix.release_candidate && env.BMS_STRICT == '1' && !inputs.rehearse_strict }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BMS_PACKAGE_NAME }}

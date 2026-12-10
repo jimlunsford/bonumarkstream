@@ -273,10 +273,7 @@ function bmu_test_package(string $revision): string
         bmr_fail('Could not clone this repository to build a test package: ' . trim($stderr));
     }
     bmr_git($clone, ['checkout', '--quiet', '--detach', $commit]);
-    $last = bmr_ledger_last_version(bmr_ledger_builds($clone . '/' . BMR_LEDGER));
-    $current = bmr_tree_version($clone);
-    [$major, $minor, $patch] = array_map('intval', explode('.', bmr_version_compare($current, $last) > 0 ? $current : $last));
-    $version = $major . '.' . $minor . '.' . ($patch + 1);
+    $version = bmr_next_patch_version($clone);
     [$code, $stdout, $stderr] = bmr_run([PHP_BINARY, $clone . '/scripts/release/bump.php', $version], $clone);
     if ($code !== 0) {
         bmr_fail('bump.php could not move the test package to v' . $version . ":\n" . trim($stderr . "\n" . $stdout));

@@ -75,6 +75,8 @@ A build is the release ZIP of one exact commit. This is the one checklist for ma
 
 `BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and the GitHub releases that carry it. Where a build is installed is private and stays out of the repository. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
 
+To see the strict release steps pass before a packaging branch exists, run the Compatibility workflow by hand with **rehearse_strict** on: each database job commits a test version in its runner and runs every strict step, and nothing is pushed or uploaded. See [Compatibility](docs/COMPATIBILITY.md#continuous-compatibility-matrix).
+
 Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, from `main`:
 
 1. **Manual:** the owner's go to prepare the build.
