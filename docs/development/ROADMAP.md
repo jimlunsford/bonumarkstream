@@ -111,6 +111,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 4. **65+: revisions.** Decided.
    - Pages keep revisions.
    - The Full export carries the revision files older versions left behind.
+   - Editor Recovery gives the same result with PHP's JIT on; CI checks it.
 5. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
 6. **65+: duplicated logic.** Decided.
    - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
