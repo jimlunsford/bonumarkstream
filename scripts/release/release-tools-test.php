@@ -692,7 +692,7 @@ $filters(static function (string $tree): void {
 }, false, 'Each of the 4 paths the change touches is a repository-only document',
     'a document added, removed, or renamed among repository-only paths skips the database jobs');
 $filters(static function (string $tree): void {
-    rename($tree . '/docs/HISTORY.md', $tree . '/docs/development/HISTORY.md');
+    rename($tree . '/docs/INSTALL.md', $tree . '/docs/development/INSTALL.md');
 }, true, '1 of the 2 paths the change touches is not a repository-only document',
     'a packaged document moved to a repository-only path counts by both paths, and runs every job');
 $filters($append('CLAUDE.md'), true, 'release/v9.9.9-development-build is a release/ branch',

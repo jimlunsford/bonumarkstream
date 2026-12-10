@@ -283,6 +283,8 @@ Project documentation is included under `docs/`:
 - [Theming](docs/THEMING.md)
 - [Declarative Layouts](docs/DECLARATIVE-LAYOUTS.md)
 - [Admin UI Guidelines](docs/ADMIN-UI-GUIDELINES.md)
+- [Dashboard state contract](docs/ADMIN-DASHBOARD.md)
+- [Page lifecycle contract](docs/PAGE-LIFECYCLE.md)
 - [Remote Posting API](docs/REMOTE-POSTING.md)
 - [API reference](docs/API.md)
 - [Remote Posting clients](docs/REMOTE-POSTING-CLIENTS.md)

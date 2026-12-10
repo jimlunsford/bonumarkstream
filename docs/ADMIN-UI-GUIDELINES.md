@@ -164,6 +164,19 @@ Destructive actions require the level of friction appropriate to the risk. Depen
 - capability checks
 - server-side validation that does not depend on JavaScript
 
+### Review page before a destructive action
+
+An explicit confirmation screen follows the review flow that revoking an API token in Settings → Remote posting and an invite code in Settings → Registration use:
+
+- The list's **Revoke** link opens a server-rendered review page with a GET request that carries the record's ID, such as `remote-posting.php?revoke_token=ID`. Opening the review changes nothing.
+- The review reloads the current record and applies the list's own eligibility rule: an API token only while it is active, an invite only while its stored status is active. It names the record by its name or label and its masked hint, never the secret.
+- A record that is missing or no longer eligible shows an unavailable message and a link back to the list, with no destructive form.
+- The final form posts the existing action name, the record's ID, and the CSRF token to the existing endpoint, so an authorized, CSRF-valid POST behaves the same with or without the review. The ID travels in the form, not in session state.
+- **Cancel** is a link back to the list and sends no POST.
+- The review needs no JavaScript, inline handler, or Content Security Policy exception, and works with JavaScript off. Existing `data-confirm` prompts, such as the Media bulk action's, are separate and unchanged.
+
+`scripts/admin-revocation-runtime-test.php` checks both reviews in Chrome at 1440, 390, and 320 pixels, with JavaScript on and off.
+
 Do not use color alone to communicate risk or status.
 
 ## Notices and states
