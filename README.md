@@ -245,7 +245,7 @@ Bonumark Stream includes:
 - A one-time setup key, read from the private folder, before the installer accepts any settings
 - Authenticated and capability-checked Admin routes
 - CSRF protection for mutating Admin actions and public comments
-- Rate-limited public likes and comments
+- Rate-limited public likes, comments, and search
 - Sign-in throttling per username and network, with no lockout of a username by itself
 - Sessions that end when the account's password changes or the owner signs out other devices
 - One account per email address, with password-confirmed, verified email changes

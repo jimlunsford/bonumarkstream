@@ -538,7 +538,7 @@ Error codes, by HTTP status:
 | `422` | `invalid_order`, `invalid_orderby` | That query parameter has an unsupported value. |
 | `422` | `invalid_modified_after` | `modified_after` is not a valid date or ISO-8601 timestamp. |
 | `428` | `publish_confirmation_required` | A published request needs explicit confirmation. |
-| `429` | `rate_limited` | The IP address or token hit the configured rate limit. |
+| `429` | `rate_limited` | The IP address or token hit the configured rate limit. While a site's upgrade waits for its database migration, every request with a token gets this answer. |
 | `500` | `idempotency_failed` | The idempotency key could not be checked or recorded. |
 | `500` | `idempotency_response_invalid` | The response stored for a repeated idempotency key could not be read. |
 | `500` | `media_temp_failed` | A base64 image upload could not be written to a temporary file. |

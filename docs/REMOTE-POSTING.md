@@ -14,7 +14,7 @@ Included now:
 - Token creation and revocation screen
 - API authentication helper
 - API audit log table
-- API rate limiting table
+- API rate limits, kept in the table every rate limit shares
 - API idempotency table
 - `GET /api/v1/status`
 - `GET /api/v1/stream/posts`
