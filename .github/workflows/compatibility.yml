@@ -467,6 +467,10 @@ jobs:
         if: always()
         run: php scripts/attempt-pruning-runtime-test.php
 
+      - name: Run rate limits HTTP regression test
+        if: always()
+        run: php scripts/throttle-runtime-test.php
+
       - name: Run sign-in return HTTP regression test
         if: always()
         run: php scripts/login-return-runtime-test.php

@@ -37,10 +37,9 @@
  * are refused, and the share target refuses a client that shares too often.
  * The way back to a signed-out share carries nothing but pending=1, and
  * what is shared is read from a POST's body only, never from an address.
- * The rate-limit state is kept on the server, one entry per client, named by
- * a hash of the client's address and the site's secret; it keeps the 1000
- * clients that shared most recently, and a request reads and writes it under
- * an exclusive lock.
+ * The limit keeps its hits in the shared rate limit store on the server,
+ * under a hash of the client's address made with the site's salt, never
+ * under the address, and hits past their five minutes are removed.
  *
  * App icons without an image library (Work 62C): on a server that has
  * neither GD nor Imagick, the manifest's app icon and the page's Apple touch
@@ -266,38 +265,6 @@ function bsw_share(string $site, array &$cookies, array $form, array $headers = 
     return bts_request($site, '/admin/share-target.php', $cookies, $form, ['headers' => $headers] + $options);
 }
 
-/** Start a share as a raw request and return its connection, to read the answer later. */
-function bsw_raw_share(string $site, array $cookies, array $form)
-{
-    $address = bts_site($site)['address'];
-    $socket = stream_socket_client('tcp://' . $address, $number, $message, 5);
-    if ($socket === false) {
-        throw new RuntimeException('Cannot connect to the site: ' . $message);
-    }
-    $body = http_build_query($form);
-    $cookie = implode('; ', array_map(static fn(string $name, string $value): string => $name . '=' . $value, array_keys($cookies), $cookies));
-    fwrite($socket, "POST /admin/share-target.php HTTP/1.0\r\nHost: {$address}\r\nCookie: {$cookie}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
-        . 'Content-Length: ' . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
-    stream_set_blocking($socket, false);
-    return $socket;
-}
-
-/** What a raw request's connection answers within $seconds, until it closes: '' when nothing came. */
-function bsw_raw_answer($socket, float $seconds): string
-{
-    $deadline = microtime(true) + $seconds;
-    $answer = '';
-    while (!feof($socket) && ($left = $deadline - microtime(true)) > 0) {
-        $read = [$socket];
-        $write = null;
-        $except = null;
-        if (stream_select($read, $write, $except, (int)$left, (int)(($left - (int)$left) * 1000000)) > 0) {
-            $answer .= (string)fread($socket, 65536);
-        }
-    }
-    return $answer;
-}
-
 /** What the Stream composer on $html holds, decoded, and whether it says the shared content is ready. */
 function bsw_composer(string $html): array
 {
@@ -316,7 +283,11 @@ bts_section('Mobile share target', static function () use ($source): void {
     $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1', 'pwa_share_target_enabled' => '1'], 'accounts' => ['reader' => 'commenter']]);
     $info = bts_site($site);
     $posts = static fn(): int => (int)bts_run($site, "bts_out((int)\$pdo->query('SELECT COUNT(*) FROM `' . \$prefix . 'posts`')->fetchColumn());");
-    $limits = $info['root'] . '/_bonumark_stream/tmp/share-target-rate-limits.json';
+    // The share target's hits in the shared store, by client key.
+    $state = static fn(string $site): array => (array)bts_run($site, <<<'PHP'
+        $stmt = $pdo->query('SELECT key_one, COUNT(*) FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target' GROUP BY key_one");
+        bts_out($stmt->fetchAll(PDO::FETCH_KEY_PAIR));
+        PHP);
     $shared = ['title' => 'Field notes', 'text' => 'Low tide at dawn.', 'url' => 'https://example.com/tide'];
     $expected = "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide";
 
@@ -400,7 +371,10 @@ bts_section('Mobile share target', static function () use ($source): void {
     bts_run($site, "bms_set_setting('pwa_share_target_enabled', '1');\nbts_out(true);");
 
     // A client that shares too often: 30 shares in five minutes, then no more.
-    @unlink($limits);
+    bts_run($site, <<<'PHP'
+        $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+        bts_out(true);
+        PHP);
     $taken = 0;
     for ($attempt = 1; $attempt <= 31; $attempt++) {
         $share = bsw_share($site, $owner, $shared);
@@ -412,62 +386,40 @@ bts_section('Mobile share target', static function () use ($source): void {
     bts_check($taken === 30 && !str_ends_with($share['location'], '/?bms-shared=1') && str_contains(bsw_flash($home['body']), 'Too many mobile share attempts.'),
         'The share target takes 30 shares from one client in five minutes, then refuses the next and says why (' . $taken . ' taken)');
 
-    // The state is kept on the server, one entry per client, named by a hash
-    // of the client's address and the site's secret.
-    $state = static function () use ($limits): array {
-        clearstatcache();
-        return (array)json_decode((string)@file_get_contents($limits), true);
-    };
-    $clients = array_keys($state());
-    $client = (string)($clients[0] ?? '');
-    bts_check(count($clients) === 1 && preg_match('/^[a-f0-9]{64}$/D', $client) === 1 && count((array)($state()[$client] ?? [])) === 31
-        && !in_array($client, [hash('sha256', '127.0.0.1'), hash('sha256', '127.0.0.1|share-target|')], true) && !str_contains((string)@file_get_contents($limits), '127.0.0.1'),
+    // The hits are kept on the server, under a hash of the client's address
+    // made with the site's salt.
+    $clients = $state($site);
+    $client = (string)(array_key_first($clients) ?? '');
+    $stored = (string)bts_run($site, <<<'PHP'
+        bts_out(json_encode($pdo->query('SELECT * FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'")->fetchAll()));
+        PHP);
+    bts_check(count($clients) === 1 && preg_match('/^[a-f0-9]{64}$/D', $client) === 1 && (int)($clients[$client] ?? 0) === 31
+        && !in_array($client, [hash('sha256', '127.0.0.1'), hash('sha256', '127.0.0.1|share-target|')], true) && !str_contains($stored, '127.0.0.1'),
         'The server keeps the client\'s 31 attempts under a hash, never under its address');
     $other = bsw_share($site, $owner, $shared, [], ['bind' => '127.0.0.2']);
     bts_request($site, '/?bms-shared=1', $owner);
-    bts_check(str_ends_with($other['location'], '/?bms-shared=1') && count($state()) === 2, 'A share from another client is taken and counted on its own (' . count($state()) . ' clients)');
+    bts_check(str_ends_with($other['location'], '/?bms-shared=1') && count($state($site)) === 2, 'A share from another client is taken and counted on its own (' . count($state($site)) . ' clients)');
     $second = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1', 'pwa_share_target_enabled' => '1']]);
     $secondOwner = bts_login($second);
     bsw_share($second, $secondOwner, $shared);
-    $secondClients = array_keys((array)json_decode((string)@file_get_contents(bts_site($second)['root'] . '/_bonumark_stream/tmp/share-target-rate-limits.json'), true));
+    $secondClients = array_keys($state($second));
     bts_site_stop($second);
-    bts_check(count($secondClients) === 1 && $secondClients[0] !== $client, 'Another site, with its own secret, names the same client by another hash');
+    bts_check(count($secondClients) === 1 && $secondClients[0] !== $client, 'Another site, with its own salt, names the same client by another hash');
 
-    // The state stays bounded: past 1000 clients in five minutes, the 1000
-    // that shared most recently are kept, and entries older than five
-    // minutes are dropped.
-    $now = time();
-    $seeded = [];
-    for ($index = 0; $index < 1100; $index++) {
-        $seeded[hash('sha256', 'bsw-client-' . $index)] = [$now - 250 + $index * 0.2];
-    }
-    for ($index = 0; $index < 5; $index++) {
-        $seeded[hash('sha256', 'bsw-expired-' . $index)] = [$now - 400];
-    }
-    file_put_contents($limits, json_encode($seeded));
-    $share = bsw_share($site, $owner, $shared);
+    // Hits past their five minutes are removed by a later hit.
+    bts_run($site, <<<'PHP'
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "throttle_hits` (bucket, key_one, hit_at, expires_at) VALUES ('share_target', :key, UTC_TIMESTAMP() - INTERVAL 400 SECOND, UTC_TIMESTAMP() - INTERVAL 100 SECOND)");
+        for ($index = 0; $index < 5; $index++) {
+            $insert->execute(['key' => hash('sha256', 'bsw-expired-' . $index)]);
+        }
+        bts_out(true);
+        PHP);
+    bts_check(count($state($site)) === 7, 'Five hits past their five minutes are in place');
+    $share = bsw_share($site, $owner, $shared, [], ['bind' => '127.0.0.3']);
     bts_request($site, '/?bms-shared=1', $owner);
-    $after = $state();
-    $kept = count(array_intersect_key($after, array_slice($seeded, 100, 1000, true)));
-    $gone = count(array_intersect_key($after, array_slice($seeded, 0, 100, true) + array_slice($seeded, 1100, 5, true)));
-    bts_check(str_ends_with($share['location'], '/?bms-shared=1') && count($after) === 1001 && $kept === 1000 && $gone === 0 && isset($after[$client]),
-        'With 1100 clients in the last five minutes, the state keeps the 1000 most recent and the client that shared (' . count($after) . ' entries, ' . $kept . ' of the most recent, ' . $gone . ' older)');
-
-    // A request reads and writes the state under an exclusive lock: a share
-    // waits while the lock is held elsewhere.
-    $handle = fopen($limits, 'c+');
-    $locked = $handle !== false && flock($handle, LOCK_EX);
-    $waiting = bsw_raw_share($site, $owner, $shared);
-    $early = bsw_raw_answer($waiting, 3.0);
-    if ($handle !== false) {
-        flock($handle, LOCK_UN);
-        fclose($handle);
-    }
-    $late = bsw_raw_answer($waiting, 30.0);
-    fclose($waiting);
-    bts_request($site, '/?bms-shared=1', $owner);
-    bts_check($locked && $early === '' && preg_match('#^HTTP/1\.[01] 302\b#', $late) === 1 && str_contains($late, '/?bms-shared=1'),
-        'A share waits while the rate-limit state is locked, and is taken once the lock is released (' . bts_show(strtok($early !== '' ? $early : $late, "\r\n")) . ($early !== '' ? ' before the release' : '') . ')');
+    $after = $state($site);
+    bts_check(str_ends_with($share['location'], '/?bms-shared=1') && count($after) === 3 && (int)($after[$client] ?? 0) === 31,
+        'The next share removes them and keeps the hits still counted (' . count($after) . ' clients)');
     bts_check($posts() === 0, 'Still no share was published or saved as a post');
 });
 

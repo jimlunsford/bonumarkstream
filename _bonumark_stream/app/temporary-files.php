@@ -17,7 +17,10 @@
  * pending upgrade is installed or canceled within a visit, and an export in
  * steps is abandoned after an hour without a step, so nothing that old is
  * still in use. Preview files that earlier versions wrote are never used
- * again. While an upgrade waits for recovery, its package and folders stay.
+ * again, and neither are the rate limit files earlier versions kept in tmp/:
+ * rate limits now share one database table (see throttle.php), so those are
+ * removed whatever their age. While an upgrade waits for recovery, its
+ * package and folders stay.
  * Only the names Bonumark gives these files are removed, symbolic links are
  * never followed, and upgrade backups and the import folder are never
  * touched. Nothing in media/ is ever removed: a held media file whose record
@@ -33,14 +36,15 @@ function bms_temporary_files_max_age(): int
 }
 
 /**
- * Remove abandoned import previews, upgrade packages, and export leftovers.
+ * Remove abandoned import previews, upgrade packages, export leftovers, and
+ * the rate limit files of earlier versions.
  *
- * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int}
+ * @return array{import_previews:int,import_files:int,upgrade_files:int,export_files:int,rate_limit_files:int}
  */
 function bms_sweep_stale_temporary_files(?int $now = null): array
 {
     $cutoff = ($now ?? time()) - bms_temporary_files_max_age();
-    $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0];
+    $removed = ['import_previews' => 0, 'import_files' => 0, 'upgrade_files' => 0, 'export_files' => 0, 'rate_limit_files' => 0];
 
     // Import previews in the database, then the preview files earlier
     // versions wrote, then the staged files no remaining preview uses.
@@ -106,6 +110,14 @@ function bms_sweep_stale_temporary_files(?int $now = null): array
         }
     }
 
+    // The sign-in, registration and mobile share rate limit files earlier
+    // versions kept. Nothing reads them any more.
+    foreach (bms_temporary_files_entries(bms_root_path('tmp'), '/^(?:login-attempts|registration-attempts|share-target-rate-limits)\.json$/') as $path) {
+        if (is_file($path) && @unlink($path)) {
+            $removed['rate_limit_files']++;
+        }
+    }
+
     return $removed;
 }
 
@@ -115,7 +127,7 @@ function bms_temporary_files_sweep_message(array $removed): string
     $total = array_sum(array_map('intval', $removed));
     return $total === 0
         ? 'No abandoned temporary files were found.'
-        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, and unfinished exports older than a day.';
+        : 'Removed ' . $total . ' abandoned temporary item' . ($total === 1 ? '' : 's') . ': import previews and staged files, upgrade packages, and unfinished exports older than a day, and the rate limit files of earlier versions.';
 }
 
 /**

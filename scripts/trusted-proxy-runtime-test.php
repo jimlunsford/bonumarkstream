@@ -9,7 +9,7 @@
  * proxies; entries to the left of the client's address are never used.
  * X-Forwarded-For from any address that is not a listed proxy is ignored.
  *
- * Checked four ways: the rules themselves; each rate limit's key; sign-in
+ * Checked four ways: the rules themselves; the key each rate limit stores; sign-in
  * over HTTP, on a site behind a listed proxy, a site with no proxies, and a
  * site whose listed proxy is not the one connecting; and the source, where
  * only bms_client_address() reads X-Forwarded-For, and it and bms_is_https()
@@ -95,53 +95,75 @@ bts_section('The client address follows the trusted proxy rules', static functio
 
 bts_section('Every rate limit counts the same client address', static function () use ($source): void {
     $site = bts_site_start(['source' => $source, 'config' => ['trusted_proxies' => ['192.0.2.10']]]);
-    $keys = [
-        'sign-in' => ['auth.php', 'bms_login_ip_hash'],
-        'comments' => ['comments.php', 'bms_comment_ip_hash'],
-        'registration' => ['registration.php', 'bms_registration_ip_hash'],
-        'verification resends' => ['registration.php', 'bms_registration_resend_ip_hash'],
-        'password reset' => ['password-recovery.php', 'bms_password_recovery_ip_hash'],
-        'Remote API' => ['api.php', 'bms_api_hash_ip'],
-        'Likes' => ['interactions.php', 'bms_stream_like_ip_hash'],
-        'mobile sharing' => ['pwa.php', 'bms_share_target_client_hash'],
+    // Each limit as the site calls it: its file, the call that records a
+    // hit, the hit's bucket in the shared store, and the place of the
+    // client's address among the hit's keys.
+    $limits = [
+        'sign-in' => ['auth.php', 'bms_login_throttle_reserve', ['visitor'], 'sign_in', 1],
+        'comments' => ['comments.php', 'bms_comment_throttle_reserve', [2, true], 'comment', 2],
+        'registration' => ['registration.php', 'bms_registration_throttle_reserve', ['visitor', 'visitor@example.com'], 'registration', 1],
+        'verification resends' => ['registration.php', 'bms_registration_resend_allowed', ['visitor'], 'verification_resend', 1],
+        'password reset' => ['password-recovery.php', 'bms_password_recovery_allowed', ['visitor'], 'password_reset', 1],
+        'Remote API' => ['api.php', 'bms_api_record_address_failure', [], 'api_address', 1],
+        'Likes' => ['interactions.php', 'bms_stream_like_enforce_rate_limit', [str_repeat('a', 64)], 'like', 1],
+        'mobile sharing' => ['pwa.php', 'bms_share_target_rate_limited', [], 'share_target', 1],
     ];
     $result = (array)bts_run($site, <<<'PHP'
         $out = [];
-        $as = static function (string $remote, ?string $forwarded, string $function): string {
+        // The key in $place of the hit the call records.
+        $as = static function (string $remote, ?string $forwarded, string $function, array $arguments, string $bucket, int $place): string {
             $_SERVER['REMOTE_ADDR'] = $remote;
             unset($_SERVER['HTTP_X_FORWARDED_FOR']);
             if ($forwarded !== null) {
                 $_SERVER['HTTP_X_FORWARDED_FOR'] = $forwarded;
             }
-            return (string)$function();
+            $before = (int)bms_db()->query('SELECT COALESCE(MAX(id), 0) FROM ' . bms_table('throttle_hits'))->fetchColumn();
+            $function(...$arguments);
+            $stmt = bms_db()->prepare('SELECT key_one, key_two, key_three FROM ' . bms_table('throttle_hits') . ' WHERE bucket = :bucket AND id > :id ORDER BY id DESC LIMIT 1');
+            $stmt->execute(['bucket' => $bucket, 'id' => $before]);
+            $row = $stmt->fetch(PDO::FETCH_NUM);
+            return is_array($row) ? (string)$row[$place - 1] : '';
         };
-        foreach ($arguments['keys'] as $label => [$file, $function]) {
+        foreach ($arguments['limits'] as $label => [$file, $function, $call, $bucket, $place]) {
             require_once bms_root_path('app/' . $file);
             $out[$label] = [
-                'proxied' => $as('192.0.2.10', '198.51.100.1', $function),
-                'direct' => $as('198.51.100.1', null, $function),
-                'unlisted_with_header' => $as('203.0.113.5', '198.51.100.1', $function),
-                'unlisted' => $as('203.0.113.5', null, $function),
+                'proxied' => $as('192.0.2.10', '198.51.100.1', $function, $call, $bucket, $place),
+                'direct' => $as('198.51.100.1', null, $function, $call, $bucket, $place),
+                'unlisted_with_header' => $as('203.0.113.5', '198.51.100.1', $function, $call, $bucket, $place),
+                'unlisted' => $as('203.0.113.5', null, $function, $call, $bucket, $place),
             ];
         }
         bts_out($out);
-        PHP, ['keys' => $keys]);
-    foreach (array_keys($keys) as $label) {
+        PHP, ['limits' => $limits]);
+    foreach (array_keys($limits) as $label) {
         $key = (array)($result[$label] ?? []);
         bts_check(($key['proxied'] ?? '') !== '' && ($key['proxied'] ?? '') === ($key['direct'] ?? ''), 'The ' . $label . ' limit counts a visitor behind a listed proxy by the visitor\'s address');
-        bts_check(($key['unlisted_with_header'] ?? '') === ($key['unlisted'] ?? '-') && ($key['unlisted'] ?? '') !== ($key['direct'] ?? ''), 'The ' . $label . ' limit ignores X-Forwarded-For from an address that is not a listed proxy');
+        bts_check(($key['unlisted'] ?? '') !== '' && ($key['unlisted_with_header'] ?? '') === ($key['unlisted'] ?? '-') && ($key['unlisted'] ?? '') !== ($key['direct'] ?? ''), 'The ' . $label . ' limit ignores X-Forwarded-For from an address that is not a listed proxy');
     }
+    $stored = (array)bts_run($site, <<<'PHP'
+        $stmt = bms_db()->query('SELECT key_one, key_two, key_three FROM ' . bms_table('throttle_hits'));
+        $keys = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_NUM) as $row) {
+            foreach ($row as $key) {
+                $keys[] = (string)$key;
+            }
+        }
+        bts_out($keys);
+        PHP);
+    $plain = array_filter($stored, static fn(string $key): bool => $key !== '' && preg_match('/^[a-f0-9]{64}$/', $key) !== 1);
+    bts_check($stored !== [] && $plain === [], 'Every key the limits stored is a hash, never an address or a name');
 });
 
-/** Record twelve failed sign-ins for the owner from $address, as the site itself records them. */
+/** Record twelve failed sign-ins for the owner from $address, in the keys the sign-in limit records them under. */
 function tp_seed_failures(string $site, string $address): void
 {
     bts_run($site, <<<'PHP'
         require_once bms_root_path('app/auth.php');
         $_SERVER['REMOTE_ADDR'] = (string)$arguments['address'];
         unset($_SERVER['HTTP_X_FORWARDED_FOR']);
+        $network = bms_login_network_address();
         for ($i = 0; $i < 12; $i++) {
-            bms_record_login_attempt('owner', false);
+            bms_throttle_record('sign_in', [$network, $network . "\0" . bms_normalize_username('owner')], 3600);
         }
         PHP, ['address' => $address]);
 }

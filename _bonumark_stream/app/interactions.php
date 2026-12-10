@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/public-interactions.php';
+require_once __DIR__ . '/throttle.php';
 
 function bms_stream_like_cookie_name(): string
 {
@@ -50,59 +51,26 @@ function bms_stream_like_visitor_hash(bool $create = false): string
     return bms_salted_hash('like-key', $key);
 }
 
-function bms_stream_like_ip_hash(): string
+/**
+ * Likes are limited per browser and per client address: at most 30 like
+ * requests in a minute that share either. A refused request is not counted.
+ * The requests are kept in the shared rate limit store; see throttle.php.
+ * Before migration 0039 has created its table, likes are not limited. Any
+ * other failure of the store fails the like request, as a failure of the
+ * attempt table did.
+ */
+function bms_stream_like_enforce_rate_limit(string $visitorHash): void
 {
-    return bms_salted_hash('like-address', bms_client_address());
-}
-
-function bms_stream_ensure_like_attempts_table(): void
-{
-    static $done = false;
-    if ($done || !bms_is_installed() || !bms_has_database_config()) {
-        return;
-    }
-
-    $sql = "CREATE TABLE IF NOT EXISTS `" . bms_table('stream_like_attempts') . "` (
-      `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-      `post_slug` VARCHAR(190) NOT NULL,
-      `visitor_hash` CHAR(64) NOT NULL,
-      `ip_hash` CHAR(64) NOT NULL,
-      `attempted_at` DATETIME NOT NULL,
-      PRIMARY KEY (`id`),
-      KEY `post_slug` (`post_slug`),
-      KEY `visitor_hash` (`visitor_hash`),
-      KEY `ip_hash` (`ip_hash`),
-      KEY `attempted_at` (`attempted_at`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
-
     try {
-        bms_db()->exec($sql);
-        $done = true;
-    } catch (Throwable $e) {
-        throw new RuntimeException('Stream like rate-limit table is not available. Run the Bonumark Stream upgrade.');
-    }
-}
-
-function bms_stream_like_enforce_rate_limit(string $slug, string $visitorHash): void
-{
-    bms_stream_ensure_like_attempts_table();
-    $ipHash = bms_stream_like_ip_hash();
-
-    try {
-        bms_db()->exec('DELETE FROM ' . bms_table('stream_like_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL 1 DAY)');
-
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('stream_like_attempts') . ' WHERE (visitor_hash = :visitor_hash OR ip_hash = :ip_hash) AND attempted_at >= (NOW() - INTERVAL 60 SECOND)');
-        $stmt->execute(['visitor_hash' => $visitorHash, 'ip_hash' => $ipHash]);
-        if ((int)$stmt->fetchColumn() >= 30) {
-            throw new RuntimeException('Too many like attempts. Try again in a moment.');
+        $take = bms_throttle_take('like', [bms_client_address(), $visitorHash], 30, 60, ['inclusive' => true]);
+    } catch (BmsThrottleUnavailableException $e) {
+        if ($e->tableMissing()) {
+            return;
         }
-
-        $insert = bms_db()->prepare('INSERT INTO ' . bms_table('stream_like_attempts') . ' (post_slug, visitor_hash, ip_hash, attempted_at) VALUES (:post_slug, :visitor_hash, :ip_hash, NOW())');
-        $insert->execute(['post_slug' => bms_slugify($slug), 'visitor_hash' => $visitorHash, 'ip_hash' => $ipHash]);
-    } catch (RuntimeException $e) {
         throw $e;
-    } catch (Throwable $e) {
-        // Likes should not fail just because the lightweight attempt log is unavailable.
+    }
+    if (!$take['allowed']) {
+        throw new RuntimeException('Too many like attempts. Try again in a moment.');
     }
 }
 
@@ -278,7 +246,7 @@ function bms_stream_register_like(string $slug): array
 
     // Liking is what gives a browser its like key and cookie.
     $visitorHash = bms_stream_like_visitor_hash(true);
-    bms_stream_like_enforce_rate_limit($slug, $visitorHash);
+    bms_stream_like_enforce_rate_limit($visitorHash);
 
     try {
         bms_stream_ensure_likes_table();

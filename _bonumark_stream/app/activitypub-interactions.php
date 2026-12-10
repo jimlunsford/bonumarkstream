@@ -9,6 +9,7 @@
  */
 
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/throttle.php';
 
 function bms_activitypub_stage5_activity_types(): array
 {
@@ -219,17 +220,27 @@ function bms_activitypub_actor_is_blocked(string $actorUri): bool
     return $stmt->fetchColumn() !== false;
 }
 
-function bms_activitypub_enforce_stage5_rate_limit(string $actorUri, string $type): void
+/**
+ * Take a place for one inbound activity from $actorUri under its limit: 30
+ * Create, Update or Delete activities of each type, and 120 of each other
+ * Stage 5 type, in ten minutes. The places are kept in the shared rate limit
+ * store; see throttle.php. The actor counts as the receipts table compared
+ * it, ignoring letter case.
+ *
+ * @return int The place's hit, which the inbox gives back when the activity
+ *     stores no new receipt; 0 for an activity type without a limit.
+ */
+function bms_activitypub_enforce_stage5_rate_limit(string $actorUri, string $type): int
 {
     if (!in_array($type, bms_activitypub_stage5_activity_types(), true)) {
-        return;
+        return 0;
     }
     $limit = in_array($type, ['Create', 'Update', 'Delete'], true) ? 30 : 120;
-    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE actor_uri = :actor_uri AND activity_type = :activity_type AND received_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 10 MINUTE)');
-    $stmt->execute(['actor_uri' => $actorUri, 'activity_type' => $type]);
-    if ((int)$stmt->fetchColumn() >= $limit) {
+    $take = bms_throttle_take('activitypub_activity', [bms_text_lower($actorUri) . "\0" . $type], $limit, 600, ['inclusive' => true]);
+    if (!$take['allowed']) {
         throw new BmsActivityPubSecurityException('The remote actor has exceeded the inbound activity rate limit.', 429);
     }
+    return (int)$take['id'];
 }
 
 function bms_activitypub_note_actor(array $note): string

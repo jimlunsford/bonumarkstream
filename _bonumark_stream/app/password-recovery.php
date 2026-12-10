@@ -14,12 +14,6 @@ function bms_password_recovery_ip_hash(): string
     return bms_salted_hash('password-recovery', bms_client_address() ?: 'unknown');
 }
 
-function bms_password_recovery_identifier_hash(string $identifier): string
-{
-    $identifier = strtolower(trim($identifier));
-    return hash('sha256', $identifier);
-}
-
 function bms_password_recovery_public_message(): string
 {
     return 'If an account matches that information, a password reset email has been sent.';
@@ -28,40 +22,27 @@ function bms_password_recovery_public_message(): string
 function bms_password_recovery_cleanup(): void
 {
     try {
-        bms_db()->exec('DELETE FROM ' . bms_table('password_reset_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL 24 HOUR)');
         bms_db()->exec('DELETE FROM ' . bms_table('password_reset_tokens') . ' WHERE (used_at IS NOT NULL AND used_at < (NOW() - INTERVAL 24 HOUR)) OR expires_at < (NOW() - INTERVAL 24 HOUR)');
     } catch (Throwable $e) {
         // Cleanup should never block account recovery.
     }
 }
 
-function bms_password_recovery_record_attempt(string $identifier, bool $mailSent): void
+/**
+ * Password reset requests are limited per client address and per username
+ * or email address entered: at most 5 in an hour that share either. Every
+ * request is counted, including one that is refused, and a refused request
+ * gets the same answer as any other, without an email. The requests are
+ * kept in the shared rate limit store; see throttle.php. When the store
+ * cannot be used, including before migration 0039 has created it, every
+ * request is refused that way.
+ */
+function bms_password_recovery_allowed(string $identifier): bool
 {
     try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('password_reset_attempts') . ' (identifier_hash, ip_hash, mail_sent, attempted_at) VALUES (:identifier_hash, :ip_hash, :mail_sent, NOW())');
-        $stmt->execute([
-            'identifier_hash' => bms_password_recovery_identifier_hash($identifier),
-            'ip_hash' => bms_password_recovery_ip_hash(),
-            'mail_sent' => $mailSent ? 1 : 0,
-        ]);
-    } catch (Throwable $e) {
-        // Rate-limit logging failures should not expose internals.
-    }
-}
-
-function bms_password_recovery_rate_limited(string $identifier): bool
-{
-    try {
-        $identifierHash = bms_password_recovery_identifier_hash($identifier);
-        $ipHash = bms_password_recovery_ip_hash();
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('password_reset_attempts') . ' WHERE attempted_at > (NOW() - INTERVAL 1 HOUR) AND (identifier_hash = :identifier_hash OR ip_hash = :ip_hash)');
-        $stmt->execute([
-            'identifier_hash' => $identifierHash,
-            'ip_hash' => $ipHash,
-        ]);
-        return (int)$stmt->fetchColumn() >= 5;
-    } catch (Throwable $e) {
-        return true;
+        return bms_throttle_take('password_reset', [bms_client_address() ?: 'unknown', strtolower(trim($identifier))], 5, 3600, ['keep_refused' => true])['allowed'];
+    } catch (BmsThrottleUnavailableException $e) {
+        return false;
     }
 }
 
@@ -151,12 +132,9 @@ function bms_password_recovery_request_reset(string $identifier): string
 
     bms_password_recovery_cleanup();
 
-    if (bms_password_recovery_rate_limited($identifier)) {
-        bms_password_recovery_record_attempt($identifier, false);
+    if (!bms_password_recovery_allowed($identifier)) {
         return bms_password_recovery_public_message();
     }
-
-    $mailSent = false;
 
     try {
         $user = bms_password_recovery_find_user($identifier);
@@ -165,13 +143,11 @@ function bms_password_recovery_request_reset(string $identifier): string
             $token = bms_password_recovery_token();
             bms_password_recovery_store_token((int)$user['id'], $token);
             bms_password_recovery_send_email($user, $token);
-            $mailSent = true;
         }
     } catch (Throwable $e) {
-        $mailSent = false;
+        // The answer is the same whether or not an email was sent.
     }
 
-    bms_password_recovery_record_attempt($identifier, $mailSent);
     return bms_password_recovery_public_message();
 }
 

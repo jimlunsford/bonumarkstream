@@ -26,6 +26,9 @@ require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
 
 const BMS_UP_MIGRATION = '0029_accounts_sessions_and_limits';
+// 0039 removes login_attempts, which 0029 indexes, so it runs after 0029
+// here too, as on every site.
+const BMS_UP_LATER_MIGRATION = '0039_throttle_hits';
 const BMS_UP_PASSWORD = 'Upgrade-Fixture-Pass-29';
 
 /** All rows of a table, keyed by id, limited to the listed columns. */
@@ -93,14 +96,15 @@ bms_database_require_supported($pdo);
 fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . ' / ' . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n");
 
 // A database complete through 0028: every earlier migration, recorded in
-// the ledger, exactly as the installer and upgrades leave it.
+// the ledger, exactly as the installer and upgrades leave it. The later
+// migrations that do not depend on 0029 have run too.
 $migrationFiles = glob($root . '/_bonumark_stream/migrations/*.php') ?: [];
 sort($migrationFiles);
 $pdo->exec('CREATE TABLE IF NOT EXISTS `' . $prefix . 'migrations` (migration VARCHAR(120) NOT NULL PRIMARY KEY, ran_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
 $ledger = $pdo->prepare('INSERT IGNORE INTO `' . $prefix . 'migrations` (migration, ran_at) VALUES (?, UTC_TIMESTAMP())');
 foreach ($migrationFiles as $file) {
     $name = basename($file, '.php');
-    if ($name === BMS_UP_MIGRATION) {
+    if ($name === BMS_UP_MIGRATION || $name === BMS_UP_LATER_MIGRATION) {
         continue;
     }
     foreach (bms_migration_statements($name, $file) as $statement) {
@@ -112,7 +116,7 @@ foreach ($migrationFiles as $file) {
 foreach (bms_migration_step_files() as $name => $file) {
     bms_run_migration_step($pdo, $prefix, $name, $file);
 }
-bts_check(!in_array('session_version', bms_up_columns('users'), true) && bms_pending_migration_names($pdo) === [BMS_UP_MIGRATION], 'The fixture starts complete through 0028 with only 0029 pending');
+bts_check(!in_array('session_version', bms_up_columns('users'), true) && bms_pending_migration_names($pdo) === [BMS_UP_MIGRATION, BMS_UP_LATER_MIGRATION], 'The fixture starts complete through 0028 with only 0029 and 0039 pending');
 
 // Seed data as earlier versions wrote it.
 $setting = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
@@ -192,7 +196,7 @@ bts_check($uniqueAt !== null && in_array('email_normalized', bms_up_columns('use
 $pdo->prepare('UPDATE `' . $prefix . "users` SET email_normalized = 'collision@example.test' WHERE username IN ('reader', 'blank-one')")->execute();
 
 $run = bms_up_migrations_runner($root);
-bts_check($run['code'] === 0 && str_contains($run['output'], BMS_UP_MIGRATION), 'The owner-run migration helper resumes and completes 0029');
+bts_check($run['code'] === 0 && str_contains($run['output'], BMS_UP_MIGRATION) && str_contains($run['output'], BMS_UP_LATER_MIGRATION), 'The owner-run migration helper resumes and completes 0029, then runs 0039');
 if ($run['code'] !== 0) {
     fwrite(STDOUT, $run['output'] . "\n");
 }
@@ -234,9 +238,10 @@ bts_check($claims === [
 bts_check(count(array_filter($state, static fn(array $row): bool => $row['pending_email'] !== null || $row['pending_email_token_hash'] !== null || $row['pending_email_expires_at'] !== null)) === 0, 'No email change is pending');
 $unique = bms_up_index('users', 'email_normalized');
 bts_check($unique !== [] && (int)$unique[0]['Non_unique'] === 0, 'The normalized email claim is uniquely indexed');
-foreach ([['login_attempts', 'ip_attempted'], ['login_attempts', 'username_ip_attempted'], ['comments', 'user_created'], ['comments', 'ip_created'], ['users', 'pending_email_token_hash']] as [$table, $index]) {
+foreach ([['comments', 'user_created'], ['comments', 'ip_created'], ['users', 'pending_email_token_hash'], ['throttle_hits', 'bucket_key_one']] as [$table, $index]) {
     bts_check(bms_up_index($table, $index) !== [], 'Index ' . $table . '.' . $index . ' exists');
 }
+bts_check($pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $prefix . 'login_attempts')))->fetch() === false, 'The sign-in attempts table that 0029 indexed is removed by 0039, its old attempt with it');
 
 // The upgraded site, through HTTP.
 bts_server_launch($site);

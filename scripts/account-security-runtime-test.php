@@ -154,6 +154,27 @@ function bms_acct_count(string $table, string $where, array $params = []): int
     return (int)$stmt->fetchColumn();
 }
 
+/**
+ * The sign-in attempts the throttle holds from $network: for $username, or
+ * for every username when it is null. Only failures unless $failuresOnly is
+ * false. The store keeps only salted hashes, so the keys are made as the
+ * site makes them.
+ */
+function bms_acct_sign_in_attempts(string $network, ?string $username = null, bool $failuresOnly = true): int
+{
+    global $site;
+    return (int)bts_run($site, <<<'PHP'
+        require_once bms_root_path('app/throttle.php');
+        $network = (string)$arguments['network'];
+        [$column, $key] = $arguments['username'] === null
+            ? ['key_one', bms_throttle_key('sign_in', 1, $network)]
+            : ['key_two', bms_throttle_key('sign_in', 2, $network . "\0" . bms_normalize_username((string)$arguments['username']))];
+        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('throttle_hits') . " WHERE bucket = 'sign_in' AND " . $column . ' = :key' . ($arguments['failures_only'] ? ' AND succeeded = 0' : ''));
+        $stmt->execute(['key' => $key]);
+        bts_out((int)$stmt->fetchColumn());
+        PHP, ['network' => $network, 'username' => $username, 'failures_only' => $failuresOnly]);
+}
+
 /** Post one comment as the session in $jar; returns the HTTP status. */
 function bms_acct_comment(array &$jar, string $ip, string $body): array
 {
@@ -240,7 +261,7 @@ bms_acct_section('throttle', 'Sign-in throttling', static function () use ($site
     for ($i = 7; $i < 12; $i++) {
         $guess($i);
     }
-    bts_check(bms_acct_count('login_attempts', "username = 'owner' AND success = 0") === 7, 'Guesses made during a delay are refused without being checked');
+    bts_check(bms_acct_sign_in_attempts($networkA, 'owner') === 7, 'Guesses made during a delay are refused without being checked');
 
     $owner = bms_acct_admin_login('owner', BMS_ACCT_PASSWORD, $networkB);
     bts_check($owner !== [] && bms_acct_admin_signed_in($owner, $networkB), 'Twelve failed sign-ins for the owner from one network do not block the correct password from another network');
@@ -266,10 +287,10 @@ bms_acct_section('throttle', 'Sign-in throttling', static function () use ($site
     $attempt('judy-wrong-5');
     usleep(2_100_000);
     $attempt('judy-wrong-6');
-    $recorded = bms_acct_count('login_attempts', "username = 'judy' AND success = 0");
+    $recorded = bms_acct_sign_in_attempts($networkC, 'judy');
     bts_check($recorded === 7, 'Failures after the free ones are accepted once each delay has passed (' . $recorded . ' recorded)');
     bts_check($attempt(BMS_ACCT_PASSWORD) === false, 'Right after seven failures, even the correct password waits for the next delay');
-    bts_check(bms_acct_count('login_attempts', "username = 'judy'") === 7, 'An attempt made during a delay is refused without being checked or recorded');
+    bts_check(bms_acct_sign_in_attempts($networkC, 'judy', false) === 7, 'An attempt made during a delay is refused without being checked or recorded');
     usleep(4_100_000);
     bts_check($attempt(BMS_ACCT_PASSWORD) === true, 'Once the doubled delay has passed, the correct password signs in');
 
@@ -604,11 +625,12 @@ bms_acct_section('sign-in-messages', 'Public sign-in reveals no account state', 
     $messages = [];
     $network = 60;
     foreach ($cases as $label => [$username, $password]) {
-        $before = bms_acct_count('login_attempts', 'username = ? AND success = 0', [$username]);
-        $result = $attempt($username, $password, '127.0.0.' . $network++);
+        $address = '127.0.0.' . $network++;
+        $before = bms_acct_sign_in_attempts($address, $username);
+        $result = $attempt($username, $password, $address);
         $messages[$label] = $result['notice'];
         bts_check($result['status'] === 200 && $result['notice'] !== '', 'Sign-in with ' . $label . ' fails');
-        bts_check(bms_acct_count('login_attempts', 'username = ? AND success = 0', [$username]) === $before + 1, 'Sign-in with ' . $label . ' counts as a failed attempt');
+        bts_check(bms_acct_sign_in_attempts($address, $username) === $before + 1, 'Sign-in with ' . $label . ' counts as a failed attempt');
         bts_check(preg_match('/pending|awaiting|waiting for|verify the account|inactive|that account/i', $result['notice']) !== 1, 'Sign-in with ' . $label . ' says nothing about the account\'s state');
     }
     bts_check(count(array_unique($messages)) === 1, 'Every failed sign-in shows the same message (' . implode(' | ', array_map(static fn(string $label, string $message): string => $label . ': ' . $message, array_keys($messages), $messages)) . ')');
@@ -621,8 +643,7 @@ bms_acct_section('sign-in-messages', 'Public sign-in reveals no account state', 
     // usernames keep each one under its own per-username limit.
     $ip = '127.0.0.70';
     $rotation = ['pendingnew', 'pendingowner', 'retired', 'ghost-one', 'ghost-two', 'ghost-three'];
-    $rotationList = "'" . implode("', '", $rotation) . "'";
-    $recordedBefore = bms_acct_count('login_attempts', "username IN ({$rotationList}) AND success = 0");
+    $recordedBefore = bms_acct_sign_in_attempts($ip);
     for ($i = 0; $i < 22; $i++) {
         if ($i === 20) {
             usleep(1200000);
@@ -631,7 +652,7 @@ bms_acct_section('sign-in-messages', 'Public sign-in reveals no account state', 
         }
         $attempt($rotation[$i % count($rotation)], BMS_ACCT_PASSWORD, $ip);
     }
-    bts_check(bms_acct_count('login_attempts', "username IN ({$rotationList}) AND success = 0") === $recordedBefore + 22, 'Every pending, inactive, and unknown attempt is recorded by the throttle');
+    bts_check(bms_acct_sign_in_attempts($ip) === $recordedBefore + 22, 'Every pending, inactive, and unknown attempt is recorded by the throttle');
     bts_check(bms_acct_account_login('grace', BMS_ACCT_PASSWORD, $ip) === [], 'After many pending, inactive, and unknown attempts, the network is slowed for every username');
     bts_check(bms_acct_account_login('grace', BMS_ACCT_PASSWORD, '127.0.0.71') !== [], 'The same account still signs in from another network');
 

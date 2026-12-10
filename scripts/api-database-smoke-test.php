@@ -1641,11 +1641,17 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     $rateCount = $pdo->prepare("SELECT COUNT(*) FROM " . bms_table('activitypub_inbox_receipts') . " WHERE actor_uri = :actor_uri AND activity_type = 'Create' AND received_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 10 MINUTE)");
     $rateCount->execute(['actor_uri' => $alphaUri]);
     $createCount = (int)$rateCount->fetchColumn();
-    $rateInsert = $pdo->prepare("INSERT INTO " . bms_table('activitypub_inbox_receipts') . " (activity_uri, activity_type, actor_uri, key_id, body_hash, signature_date, activity_json, status, result_code, received_at, processed_at) VALUES (:activity_uri, 'Create', :actor_uri, :key_id, :body_hash, UTC_TIMESTAMP(), '{}', 'ignored', 'rate_fixture', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+    // Each Create from alpha that stored a receipt holds its place under the
+    // limit, and the refused and failed ones gave theirs back, so exactly
+    // the rest of the 30 places are left.
     for ($index = $createCount; $index < 30; $index++) {
-        $rateInsert->execute(['activity_uri' => $alphaUri . '/activities/rate-' . $index, 'actor_uri' => $alphaUri, 'key_id' => (string)$actors['alpha']['key_id'], 'body_hash' => hash('sha256', 'rate-' . $index)]);
+        bms_activitypub_enforce_stage5_rate_limit($alphaUri, 'Create');
     }
     bms_api_smoke_expect_security_exception(429, static fn() => bms_activitypub_enforce_stage5_rate_limit($alphaUri, 'Create'));
+    bms_api_smoke_expect_security_exception(429, static fn() => bms_activitypub_enforce_stage5_rate_limit(strtoupper($alphaUri), 'Create'));
+    if (bms_activitypub_enforce_stage5_rate_limit($alphaUri, 'Like') < 1 || bms_activitypub_enforce_stage5_rate_limit($betaUri, 'Create') < 1 || bms_activitypub_enforce_stage5_rate_limit($alphaUri, 'Follow') !== 0) {
+        throw new RuntimeException('The inbound activity limit did not count each actor and type on its own.');
+    }
 
     $replayActivity = ['id' => $alphaUri . '/activities/replay-check', 'type' => 'Like', 'actor' => $alphaUri, 'object' => $currentUri];
     $clock++;

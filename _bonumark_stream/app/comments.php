@@ -2,6 +2,7 @@
 require_once __DIR__ . '/profiles.php';
 require_once __DIR__ . '/activitypub-interactions.php';
 require_once __DIR__ . '/public-interactions.php';
+require_once __DIR__ . '/throttle.php';
 
 function bms_comments_enabled(): bool
 {
@@ -39,8 +40,10 @@ final class BmsCommentRateLimitException extends RuntimeException
 
 /**
  * Comment rate limits. Each rule allows at most `max` comments in the last
- * `window` seconds, per account or per network. Comments in every status
- * count, so spam moved to Trash still counts. The site owner is not limited.
+ * `window` seconds, per account or per network. Every comment saved counts,
+ * whatever happens to it later, so spam moved to Trash still counts. The
+ * site owner is not limited, and the owner's comments count toward their
+ * network's limits.
  *
  * @return list<array{scope:string,window:int,max:int}>
  */
@@ -54,23 +57,63 @@ function bms_comment_rate_limits(): array
     ];
 }
 
-function bms_comment_enforce_rate_limits(int $userId, string $ipHash): void
+/**
+ * Take a place for one comment under the comment limits, or refuse it with
+ * BmsCommentRateLimitException. The comment is recorded first, then counted
+ * with the comments before it, so comments sent at the same moment cannot
+ * all pass a limit. Returns the id of its hit, which
+ * bms_comment_throttle_release() removes if the comment is not saved after
+ * all. A comment by someone who is not limited is recorded without a check.
+ * The comments are kept in the shared rate limit store, under the account
+ * and the network; see throttle.php.
+ *
+ * When the store cannot be used, including before migration 0039 has
+ * created it, comments from limited accounts are refused with a general
+ * message, as when their count could not be read; the owner's go through.
+ */
+function bms_comment_throttle_reserve(int $userId, bool $limited): int
 {
-    foreach (bms_comment_rate_limits() as $rule) {
-        $window = (int)$rule['window'];
-        $column = $rule['scope'] === 'account' ? 'user_id' : 'ip_hash';
-        $stmt = bms_db()->prepare('SELECT COUNT(*) AS recent, TIMESTAMPDIFF(SECOND, MIN(created_at), NOW()) AS oldest_age FROM ' . bms_table('comments') . ' WHERE ' . $column . ' = :value AND created_at > (NOW() - INTERVAL ' . $window . ' SECOND)');
-        $stmt->execute(['value' => $rule['scope'] === 'account' ? $userId : $ipHash]);
-        $row = $stmt->fetch() ?: [];
-        if ((int)($row['recent'] ?? 0) < (int)$rule['max']) {
-            continue;
+    $rules = bms_comment_rate_limits();
+    $keys = [(string)$userId, bms_client_network_key(bms_client_address())];
+    $keep = max(array_map(static fn(array $rule): int => (int)$rule['window'], $rules));
+    try {
+        $id = bms_throttle_record('comment', $keys, $keep);
+        if (!$limited) {
+            return $id;
         }
-        $retryAfter = max(60, $window - (int)($row['oldest_age'] ?? 0));
-        $wait = $retryAfter < 3600
-            ? (int)ceil($retryAfter / 60) . ' minute' . ((int)ceil($retryAfter / 60) === 1 ? '' : 's')
-            : (int)ceil($retryAfter / 3600) . ' hour' . ((int)ceil($retryAfter / 3600) === 1 ? '' : 's');
-        throw new BmsCommentRateLimitException('You have posted several comments in a short time. Try again in about ' . $wait . '.', $retryAfter);
+        foreach ($rules as $rule) {
+            $window = (int)$rule['window'];
+            $ruleKeys = $rule['scope'] === 'account' ? [$keys[0], null] : [null, $keys[1]];
+            try {
+                $count = bms_throttle_count('comment', $ruleKeys, $window);
+            } catch (Throwable $e) {
+                bms_throttle_release_quietly($id);
+                throw $e;
+            }
+            if ($count['hits'] <= (int)$rule['max']) {
+                continue;
+            }
+            bms_throttle_release_quietly($id);
+            $retryAfter = max(60, $window - $count['oldest_age']);
+            $wait = $retryAfter < 3600
+                ? (int)ceil($retryAfter / 60) . ' minute' . ((int)ceil($retryAfter / 60) === 1 ? '' : 's')
+                : (int)ceil($retryAfter / 3600) . ' hour' . ((int)ceil($retryAfter / 3600) === 1 ? '' : 's');
+            throw new BmsCommentRateLimitException('You have posted several comments in a short time. Try again in about ' . $wait . '.', $retryAfter);
+        }
+        return $id;
+    } catch (BmsThrottleUnavailableException $e) {
+        if (!$limited) {
+            return 0;
+        }
+        bms_log_sanitized_exception('comment-throttle', $e);
+        throw new RuntimeException('Comment could not be saved. Check the form and try again.');
     }
+}
+
+/** Remove a comment's hit when the comment was not saved after all. */
+function bms_comment_throttle_release(int $id): void
+{
+    bms_throttle_release_quietly($id);
 }
 
 /** Optional: hold a commenter's comments for review until one is approved. */
@@ -164,24 +207,27 @@ function bms_create_comment(string $slug, string $body): array
         throw new RuntimeException('Comment is too long. Keep it under 5000 characters.');
     }
     $isModerator = bms_current_user_can('manage_comments');
-    if (!$isModerator) {
-        bms_comment_enforce_rate_limits((int)$user['id'], bms_comment_ip_hash());
+    $throttle = bms_comment_throttle_reserve((int)$user['id'], !$isModerator);
+    try {
+        $status = bms_comment_normalize_status((string)bms_setting_or_config('comments_default_status'));
+        if ($status === 'approved' && !$isModerator && bms_comment_hold_first_comment_enabled() && !bms_comment_author_has_approved_comment((int)$user['id'])) {
+            $status = 'pending';
+        }
+        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('comments') . ' (post_slug, post_id, user_id, parent_id, body, status, ip_hash, user_agent_hash, created_at, updated_at, approved_at) VALUES (:post_slug, :post_id, :user_id, NULL, :body, :status, :ip_hash, :user_agent_hash, NOW(), NOW(), :approved_at)');
+        $stmt->execute([
+            'post_slug' => bms_slugify($slug),
+            'post_id' => (int)($post['id'] ?? 0),
+            'user_id' => (int)$user['id'],
+            'body' => $body,
+            'status' => $status,
+            'ip_hash' => bms_comment_ip_hash(),
+            'user_agent_hash' => bms_comment_user_agent_hash(),
+            'approved_at' => $status === 'approved' ? gmdate('Y-m-d H:i:s') : null,
+        ]);
+    } catch (Throwable $e) {
+        bms_comment_throttle_release($throttle);
+        throw $e;
     }
-    $status = bms_comment_normalize_status((string)bms_setting_or_config('comments_default_status'));
-    if ($status === 'approved' && !$isModerator && bms_comment_hold_first_comment_enabled() && !bms_comment_author_has_approved_comment((int)$user['id'])) {
-        $status = 'pending';
-    }
-    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('comments') . ' (post_slug, post_id, user_id, parent_id, body, status, ip_hash, user_agent_hash, created_at, updated_at, approved_at) VALUES (:post_slug, :post_id, :user_id, NULL, :body, :status, :ip_hash, :user_agent_hash, NOW(), NOW(), :approved_at)');
-    $stmt->execute([
-        'post_slug' => bms_slugify($slug),
-        'post_id' => (int)($post['id'] ?? 0),
-        'user_id' => (int)$user['id'],
-        'body' => $body,
-        'status' => $status,
-        'ip_hash' => bms_comment_ip_hash(),
-        'user_agent_hash' => bms_comment_user_agent_hash(),
-        'approved_at' => $status === 'approved' ? gmdate('Y-m-d H:i:s') : null,
-    ]);
     return bms_find_comment_by_id((int)bms_db()->lastInsertId()) ?? [];
 }
 

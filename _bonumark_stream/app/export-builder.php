@@ -984,12 +984,11 @@ function bms_export_database_tables(): array
         return $tables;
     } catch (Throwable $e) {
         $fallback = [
-            'settings', 'users', 'posts', 'terms', 'post_terms', 'revisions', 'login_attempts',
+            'settings', 'users', 'posts', 'terms', 'post_terms', 'revisions',
             'upgrade_history', 'migrations', 'media', 'trash', 'autosaves', 'stream_likes',
-            'stream_like_attempts', 'comments', 'mail_test_deliveries', 'registration_invites',
-            'password_reset_tokens', 'password_reset_attempts', 'email_verification_attempts',
-            'api_tokens', 'api_audit_log', 'api_rate_limit_attempts', 'api_idempotency_keys',
-            'analytics_daily',
+            'comments', 'mail_test_deliveries', 'registration_invites',
+            'password_reset_tokens', 'api_tokens', 'api_audit_log', 'api_idempotency_keys',
+            'analytics_daily', 'throttle_hits',
         ];
         return array_map('bms_table', $fallback);
     }

@@ -3072,18 +3072,20 @@ function bms_salted_hash(string $purpose, string $value): string
         // remembered devices stored before they were bound to the browser
         // family and platform ('browser'), and stream_likes.visitor_hash
         // ('like-key').
-        'network', 'browser', 'like-key', 'like-address' => hash('sha256', $value . '|' . $salt),
-        // Stored: password_reset_tokens.requested_ip_hash ('password-recovery').
-        'password-recovery', 'registration', 'verification-resend', 'share-target' => hash('sha256', $value . '|' . $purpose . '|' . $salt),
+        'network', 'browser', 'like-key' => hash('sha256', $value . '|' . $salt),
+        // Stored: password_reset_tokens.requested_ip_hash.
+        'password-recovery' => hash('sha256', $value . '|password-recovery|' . $salt),
         // Stored: remember_tokens.user_agent_hash, of "family\0platform".
         'remembered-device' => hash('sha256', "remembered-device\0" . $value . "\0" . $salt),
-        'activitypub-discovery' => hash('sha256', 'bonumark-activitypub-discovery|' . $value . '|' . $salt),
         // Stored: api_audit_log.ip_hash, api_tokens.last_used_ip_hash and
         // api_audit_log.user_agent_hash.
         'api-address', 'api-browser' => hash_hmac('sha256', $value, $salt),
         // Stored: api_tokens.token_hash. Without a salt it has always been
         // made with its own key, so tokens created then keep working.
         'api-token' => hash_hmac('sha256', $value, $salt !== '' ? $salt : 'bonumark-stream-api'),
+        // The keys of rate limits, kept in throttle_hits for their window;
+        // see throttle.php.
+        'throttle' => hash_hmac('sha256', "throttle\0" . $value, $salt),
         default => throw new InvalidArgumentException('Unknown salted hash purpose: ' . $purpose),
     };
 }

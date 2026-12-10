@@ -561,89 +561,22 @@ function bms_share_target_take_pending_payload(): array
     return $payload;
 }
 
-function bms_share_target_rate_limit_path(): string
-{
-    return bms_root_path('tmp/share-target-rate-limits.json');
-}
-
-function bms_share_target_client_hash(): string
-{
-    return bms_salted_hash('share-target', bms_client_address() ?: 'unknown');
-}
-
+/**
+ * Shares to the mobile share target are limited per client address: at
+ * most 30 in five minutes. Every share is counted, including one that is
+ * refused. The shares are kept in the shared rate limit store; see
+ * throttle.php. When the store cannot be used, including before migration
+ * 0039 has created it, shares are refused, as when their state file could
+ * not be written.
+ */
 function bms_share_target_rate_limited(): bool
 {
-    $windowSeconds = 300;
-    $limit = 30;
-    $now = time();
-    $path = bms_share_target_rate_limit_path();
-    $directory = dirname($path);
-
-    if (!is_dir($directory) && !@mkdir($directory, 0755, true)) {
-        error_log('Bonumark Stream share target rate limit storage is unavailable.');
-        return true;
-    }
-
-    $handle = @fopen($path, 'c+');
-    if (!$handle) {
-        error_log('Bonumark Stream share target rate limit storage is unavailable.');
-        return true;
-    }
-
+    // Loaded here: every page that shows the site's theme loads this file.
+    require_once __DIR__ . '/throttle.php';
     try {
-        if (!flock($handle, LOCK_EX)) {
-            error_log('Bonumark Stream share target rate limit lock is unavailable.');
-            return true;
-        }
-
-        rewind($handle);
-        $raw = stream_get_contents($handle);
-        $stored = is_string($raw) && trim($raw) !== '' ? json_decode($raw, true) : [];
-        $stored = is_array($stored) ? $stored : [];
-        $cutoff = $now - $windowSeconds;
-        $clean = [];
-
-        foreach ($stored as $clientHash => $timestamps) {
-            if (!is_string($clientHash) || !preg_match('/^[a-f0-9]{64}$/', $clientHash) || !is_array($timestamps)) {
-                continue;
-            }
-            $timestamps = array_values(array_filter(
-                $timestamps,
-                static fn($timestamp): bool => is_numeric($timestamp) && (int)$timestamp > $cutoff
-            ));
-            if ($timestamps) {
-                $clean[$clientHash] = $timestamps;
-            }
-        }
-
-        // Keep the private throttle store bounded during distributed abuse.
-        // The state contains only salted client hashes and recent timestamps.
-        if (count($clean) > 1000) {
-            uasort($clean, static fn(array $left, array $right): int => max($right) <=> max($left));
-            $clean = array_slice($clean, 0, 1000, true);
-        }
-
-        $clientHash = bms_share_target_client_hash();
-        $attempts = $clean[$clientHash] ?? [];
-        $attempts[] = $now;
-        $clean[$clientHash] = $attempts;
-        $limited = count($attempts) > $limit;
-
-        $encoded = json_encode($clean, JSON_UNESCAPED_SLASHES);
-        if (!is_string($encoded)) {
-            error_log('Bonumark Stream could not encode share target rate limit state.');
-            return true;
-        }
-
-        rewind($handle);
-        if (!ftruncate($handle, 0) || fwrite($handle, $encoded) === false || !fflush($handle)) {
-            error_log('Bonumark Stream could not persist share target rate limit state.');
-            return true;
-        }
-
-        return $limited;
-    } finally {
-        @flock($handle, LOCK_UN);
-        fclose($handle);
+        return !bms_throttle_take('share_target', [bms_client_address() ?: 'unknown'], 30, 300, ['keep_refused' => true])['allowed'];
+    } catch (BmsThrottleUnavailableException $e) {
+        error_log('Bonumark Stream share target rate limit storage is unavailable.');
+        return true;
     }
 }

@@ -83,75 +83,38 @@ function bms_registration_mail_ready(): bool
         && trim((string)($settings['mail_from_email'] ?? '')) !== '';
 }
 
-function bms_registration_ip_hash(): string
+/**
+ * Registration attempts are limited per client address, username and email
+ * address: at most 8 failed attempts in an hour that share any of them. A
+ * refused attempt is not counted. The attempts are kept in the shared rate
+ * limit store; see throttle.php. When the store cannot be used, including
+ * before migration 0039 has created it, registration is refused, as it was
+ * when its attempt file could not be read.
+ *
+ * Returns the id of this attempt's hit, which counts as a failure until
+ * bms_registration_throttle_finish() records a success.
+ */
+function bms_registration_throttle_reserve(string $username, string $email): int
 {
-    return bms_salted_hash('registration', bms_client_address() ?: 'unknown');
-}
-
-function bms_registration_attempts_path(): string
-{
-    return bms_root_path('tmp/registration-attempts.json');
-}
-
-function bms_registration_attempts_load(): array
-{
-    $path = bms_registration_attempts_path();
-    if (!is_file($path)) {
-        return [];
+    $email = strtolower(trim($email));
+    try {
+        $take = bms_throttle_take('registration', [bms_client_address() ?: 'unknown', bms_normalize_username($username), $email !== '' ? $email : null], 8, 3600, ['failures_only' => true, 'inclusive' => true]);
+    } catch (BmsThrottleUnavailableException $e) {
+        $take = ['allowed' => false, 'id' => 0];
     }
-    $data = json_decode((string)file_get_contents($path), true);
-    return is_array($data) ? $data : [];
+    if (!$take['allowed']) {
+        throw new RuntimeException('Too many registration attempts. Try again later.');
+    }
+    return $take['id'];
 }
 
-function bms_registration_attempts_save(array $attempts): void
-{
-    $cutoff = time() - 86400;
-    $attempts = array_values(array_filter($attempts, static function ($attempt) use ($cutoff) {
-        return is_array($attempt) && (int)($attempt['time'] ?? 0) >= $cutoff;
-    }));
-    bms_write_file(bms_registration_attempts_path(), json_encode($attempts, JSON_PRETTY_PRINT));
-}
-
-function bms_registration_record_attempt(string $username, string $email, bool $success): void
+/** Record that a registration attempt succeeded. A failure is already counted. */
+function bms_registration_throttle_finish(int $id): void
 {
     try {
-        $attempts = bms_registration_attempts_load();
-        $attempts[] = [
-            'username' => bms_normalize_username($username),
-            'email_hash' => $email !== '' ? hash('sha256', strtolower(trim($email))) : '',
-            'ip_hash' => bms_registration_ip_hash(),
-            'success' => $success,
-            'time' => time(),
-        ];
-        bms_registration_attempts_save($attempts);
+        bms_throttle_settle($id, true);
     } catch (Throwable $e) {
-        // Registration throttling should not expose filesystem errors.
-    }
-}
-
-function bms_registration_rate_limited(string $username, string $email): bool
-{
-    try {
-        $cutoff = time() - 3600;
-        $username = bms_normalize_username($username);
-        $emailHash = $email !== '' ? hash('sha256', strtolower(trim($email))) : '';
-        $ipHash = bms_registration_ip_hash();
-        $count = 0;
-
-        foreach (bms_registration_attempts_load() as $attempt) {
-            if (!is_array($attempt) || (int)($attempt['time'] ?? 0) < $cutoff) {
-                continue;
-            }
-            if (!empty($attempt['success'])) {
-                continue;
-            }
-            if (($attempt['username'] ?? '') === $username || ($attempt['ip_hash'] ?? '') === $ipHash || ($emailHash !== '' && ($attempt['email_hash'] ?? '') === $emailHash)) {
-                $count++;
-            }
-        }
-        return $count >= 8;
-    } catch (Throwable $e) {
-        return true;
+        // The attempt stays counted as a failure until its hour passes.
     }
 }
 
@@ -178,51 +141,19 @@ function bms_registration_verification_url(string $token): string
     return bms_site_url('account.php?action=verify&token=' . rawurlencode($token));
 }
 
-function bms_registration_resend_identifier_hash(string $identifier): string
-{
-    return bms_salted_hash('verification-resend', strtolower(trim($identifier)));
-}
-
-function bms_registration_resend_ip_hash(): string
-{
-    return bms_salted_hash('verification-resend', bms_client_address() ?: 'unknown');
-}
-
-/** Remove verification resend attempts older than a day, as password reset attempts are. */
-function bms_registration_resend_cleanup(): void
+/**
+ * Verification email requests are limited per client address and per
+ * username or email address entered: at most 6 in 30 minutes that share
+ * either. A refused request is not counted. The requests are kept in the
+ * shared rate limit store; see throttle.php. When the store cannot be used,
+ * including before migration 0039 has created it, requests are not limited.
+ */
+function bms_registration_resend_allowed(string $identifier): bool
 {
     try {
-        bms_db()->exec('DELETE FROM ' . bms_table('email_verification_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL 24 HOUR)');
-    } catch (Throwable $e) {
-        // Cleanup should never block a verification email.
-    }
-}
-
-function bms_registration_resend_rate_limited(string $identifier): bool
-{
-    try {
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('email_verification_attempts') . ' WHERE attempted_at > (NOW() - INTERVAL 30 MINUTE) AND (identifier_hash = :identifier_hash OR ip_hash = :ip_hash)');
-        $stmt->execute([
-            'identifier_hash' => bms_registration_resend_identifier_hash($identifier),
-            'ip_hash' => bms_registration_resend_ip_hash(),
-        ]);
-        return (int)$stmt->fetchColumn() >= 6;
-    } catch (Throwable $e) {
-        return false;
-    }
-}
-
-function bms_registration_record_resend_attempt(string $identifier, bool $mailSent): void
-{
-    try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('email_verification_attempts') . ' (identifier_hash, ip_hash, mail_sent, attempted_at) VALUES (:identifier_hash, :ip_hash, :mail_sent, NOW())');
-        $stmt->execute([
-            'identifier_hash' => bms_registration_resend_identifier_hash($identifier),
-            'ip_hash' => bms_registration_resend_ip_hash(),
-            'mail_sent' => $mailSent ? 1 : 0,
-        ]);
-    } catch (Throwable $e) {
-        // Verification resend logging should not expose storage failures.
+        return bms_throttle_take('verification_resend', [bms_client_address() ?: 'unknown', strtolower(trim($identifier))], 6, 1800)['allowed'];
+    } catch (BmsThrottleUnavailableException $e) {
+        return true;
     }
 }
 
@@ -467,69 +398,63 @@ function bms_registration_create_public_account(string $username, string $displa
 
     bms_registration_validate_honeypot($honeypot);
 
-    if (bms_registration_rate_limited($username, $email)) {
-        throw new RuntimeException('Too many registration attempts. Try again later.');
+    // The attempt counts as a failure unless it succeeds.
+    $throttle = bms_registration_throttle_reserve($username, $email);
+
+    if ($password !== $confirmPassword) {
+        throw new RuntimeException('Password and confirmation do not match.');
     }
 
-    try {
-        if ($password !== $confirmPassword) {
-            throw new RuntimeException('Password and confirmation do not match.');
-        }
+    $username = bms_normalize_username($username);
+    $displayName = trim($displayName);
+    $email = strtolower(trim($email));
+    $invite = null;
 
-        $username = bms_normalize_username($username);
-        $displayName = trim($displayName);
-        $email = strtolower(trim($email));
-        $invite = null;
-
-        if (bms_registration_invite_required() || trim($inviteCode) !== '') {
-            $invite = bms_registration_validate_invite_code($inviteCode);
-        }
-
-        $role = 'commenter';
-        $requiresVerification = bms_registration_require_email_verification();
-        $requiresApproval = bms_registration_account_requires_admin_approval($role);
-
-        if ($requiresVerification && $email === '') {
-            throw new RuntimeException('Email is required so the account can be verified.');
-        }
-
-        if ($requiresVerification && !bms_registration_mail_ready()) {
-            throw new RuntimeException('Registration requires email verification, but mail is not configured yet.');
-        }
-
-        $status = ($requiresVerification || $requiresApproval) ? 'pending' : 'active';
-        $markEmailVerified = !$requiresVerification;
-        $user = bms_create_user($username, $displayName, $email, $role, $password, $status, $markEmailVerified);
-        $token = '';
-        $mailError = '';
-
-        if ($invite) {
-            bms_registration_mark_invite_used($invite);
-        }
-
-        if ($requiresVerification) {
-            $token = bms_registration_verification_token();
-            bms_registration_store_verification_token((int)$user['id'], $token);
-            $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
-            try {
-                bms_registration_send_verification_email($user, $token);
-            } catch (Throwable $e) {
-                $mailError = $e->getMessage();
-            }
-        }
-
-        bms_registration_record_attempt($username, $email, true);
-
-        return [
-            'user' => $user,
-            'requires_verification' => $requiresVerification,
-            'requires_approval' => $requiresApproval,
-            'mail_error' => $mailError,
-        ];
-    } catch (Throwable $e) {
-        bms_registration_record_attempt($username, $email, false);
-        throw $e;
+    if (bms_registration_invite_required() || trim($inviteCode) !== '') {
+        $invite = bms_registration_validate_invite_code($inviteCode);
     }
+
+    $role = 'commenter';
+    $requiresVerification = bms_registration_require_email_verification();
+    $requiresApproval = bms_registration_account_requires_admin_approval($role);
+
+    if ($requiresVerification && $email === '') {
+        throw new RuntimeException('Email is required so the account can be verified.');
+    }
+
+    if ($requiresVerification && !bms_registration_mail_ready()) {
+        throw new RuntimeException('Registration requires email verification, but mail is not configured yet.');
+    }
+
+    $status = ($requiresVerification || $requiresApproval) ? 'pending' : 'active';
+    $markEmailVerified = !$requiresVerification;
+    $user = bms_create_user($username, $displayName, $email, $role, $password, $status, $markEmailVerified);
+    $token = '';
+    $mailError = '';
+
+    if ($invite) {
+        bms_registration_mark_invite_used($invite);
+    }
+
+    if ($requiresVerification) {
+        $token = bms_registration_verification_token();
+        bms_registration_store_verification_token((int)$user['id'], $token);
+        $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
+        try {
+            bms_registration_send_verification_email($user, $token);
+        } catch (Throwable $e) {
+            $mailError = $e->getMessage();
+        }
+    }
+
+    bms_registration_throttle_finish($throttle);
+
+    return [
+        'user' => $user,
+        'requires_verification' => $requiresVerification,
+        'requires_approval' => $requiresApproval,
+        'mail_error' => $mailError,
+    ];
 }
 
 function bms_registration_resend_verification(string $usernameOrEmail): string
@@ -547,33 +472,25 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
         throw new RuntimeException('Enter the username or email address for the pending account.');
     }
 
-    bms_registration_resend_cleanup();
-
-    if (bms_registration_resend_rate_limited($needle)) {
+    if (!bms_registration_resend_allowed($needle)) {
         throw new RuntimeException('Too many verification email requests. Try again later.');
     }
 
-    $mailSent = false;
-    try {
-        $username = bms_normalize_username($needle);
-        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('users') . ' WHERE status = :status AND (username = :username OR email = :email) ORDER BY CASE WHEN username = :username_rank THEN 0 ELSE 1 END ASC, id ASC LIMIT 1');
-        $stmt->execute([
-            'status' => 'pending',
-            'username' => $username,
-            'email' => strtolower($needle),
-            'username_rank' => $username,
-        ]);
-        $user = $stmt->fetch();
+    $username = bms_normalize_username($needle);
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('users') . ' WHERE status = :status AND (username = :username OR email = :email) ORDER BY CASE WHEN username = :username_rank THEN 0 ELSE 1 END ASC, id ASC LIMIT 1');
+    $stmt->execute([
+        'status' => 'pending',
+        'username' => $username,
+        'email' => strtolower($needle),
+        'username_rank' => $username,
+    ]);
+    $user = $stmt->fetch();
 
-        if (is_array($user) && trim((string)($user['email_verified_at'] ?? '')) === '') {
-            $token = bms_registration_verification_token();
-            bms_registration_store_verification_token((int)$user['id'], $token);
-            $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
-            bms_registration_send_verification_email($user, $token);
-            $mailSent = true;
-        }
-    } finally {
-        bms_registration_record_resend_attempt($needle, $mailSent);
+    if (is_array($user) && trim((string)($user['email_verified_at'] ?? '')) === '') {
+        $token = bms_registration_verification_token();
+        bms_registration_store_verification_token((int)$user['id'], $token);
+        $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
+        bms_registration_send_verification_email($user, $token);
     }
 
     return bms_registration_resend_generic_message();
