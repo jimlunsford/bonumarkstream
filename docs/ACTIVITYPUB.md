@@ -24,7 +24,7 @@ The first federated publication of a Stream Post sends `Create`. A material edit
 
 Published image posts include ActivityStreams image attachments. Bonumark preserves the image order and sends the stored media alt text as the attachment name when alt text is available. Remote delivery does not expose private media or turn remote media into local Media Library records.
 
-v0.8.3 does not implement followers-only or private federation, direct messages, or another private-post visibility model. Federated Bonumark Stream Posts are public posts.
+Bonumark Stream does not implement followers-only or private federation, direct messages, or another private-post visibility model. Federated Bonumark Stream Posts are public posts.
 
 ### Posts followers never received
 
@@ -111,7 +111,23 @@ Admin queue operations provide:
 - permanent cancellation that retains the delivery row and reconciles its parent event or owner action;
 - retired-actor isolation so ordinary work cannot restart after Actor Delete.
 
-Remote cache cleanup clears blocked content and may remove only active objects that have been expired for at least 30 days, are no longer from an accepted Following relationship, and have no owner interaction or reply-target reference. Deleted and blocked identities, actor rows, receipts, relationships, interactions, and tombstones are retained when required for security, Undo, audit, or non-resurrection semantics.
+### Remote cache cleanup
+
+**Clean Remote Cache Safely**, in Admin → Settings → ActivityPub, runs one cleanup pass. It changes only cached remote objects, in two phases within one transaction: it first clears blocked content, then deletes expired objects nothing protects.
+
+| Record or condition | What cleanup does |
+| --- | --- |
+| Blocked object that still has HTML, text, or metadata | Clears its HTML, text, and metadata, and keeps its identity and other fields. A blocked object that is already cleared is left as it is and keeps its `updated_at`. |
+| Active object of an actor with an actor block | Marks it blocked and clears it the same way. Cleanup matches actor blocks, not domain strings; domain blocking is handled by the blocking operation. |
+| Expired active object | Deleted only when its `expires_at` is more than 30 days past (`expires_at < UTC_TIMESTAMP() - INTERVAL 30 DAY`), not merely after its short fetch-cache expiry, and only when no row below protects it. |
+| Object of a remote actor with an accepted Following | Never deleted. Other Following states give no protection. |
+| Object that an owner interaction targets | Never deleted, whatever the interaction's state, an undone one included. |
+| Object that a reply target references | Never deleted. |
+| Object of an actor with an actor block | Never deleted, also while it is still active because clearing has not reached it yet. |
+| Deleted-object tombstone | Neither cleared nor deleted, also when its actor is blocked. |
+| Remote actors and relationships | Never deleted or rewritten. |
+
+Each phase selects at most 200 objects, in object ID order, so a large cache takes more than one pass. The final update and delete check each selected object again against its current state: a block, accepted Following, owner interaction, or reply target committed after the selection still protects the object. The Admin message counts the objects actually cleared and deleted. Cleanup runs in its own transaction, or in a savepoint when a transaction is already open; any error, a database concurrency error included, rolls the whole pass back, reports no counts, and shows that the change could not be completed.
 
 ## Signing keys
 
@@ -154,17 +170,17 @@ Do not give the web process ownership of package-managed application code. Only 
 
 Before enabling ActivityPub:
 
-1. Open **Admin > System Check** and resolve every ActivityPub requirement failure.
+1. Open **Admin → System Check** and resolve every ActivityPub requirement failure.
 2. Confirm the canonical site URL is the permanent root-level HTTPS identity you intend to federate.
 3. Confirm domain-root WebFinger reaches this Bonumark installation.
 4. Configure dependable server cron or protected web cron.
-5. Open **Admin > ActivityPub**, provision the signing key, review the key health result, and then enable ActivityPub.
+5. Open **Admin → Settings → ActivityPub**, provision the signing key, review the key health result, and then enable ActivityPub.
 
 Changing the canonical domain after federation begins is not an automatic migration. Do not move or retire the actor identity without a separate migration plan.
 
 ## Troubleshooting
 
-Start with **Admin > System Check** and **Admin > ActivityPub**.
+Start with **Admin → System Check** and **Admin → Settings → ActivityPub**.
 
 1. Confirm the canonical URL is HTTPS and has no path, query, fragment, or credentials.
 2. Confirm domain-root WebFinger reaches Bonumark.
@@ -185,7 +201,7 @@ Misskey.io accepted a correctly formed Update delivery during acceptance testing
 
 NodeInfo is intentionally not implemented. Its common usage and user-count fields are designed around social-server deployments and could misrepresent Bonumark's single-owner publishing model or leak private participation data. WebFinger and ActivityPub actor discovery provide the interoperability Bonumark currently needs. A future NodeInfo implementation requires a concrete consumer need and a privacy-safe single-owner reporting contract.
 
-## Deliberately unsupported in v0.8.3
+## Deliberately unsupported
 
 - NodeInfo;
 - automatic domain migration;

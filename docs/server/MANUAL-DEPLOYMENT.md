@@ -115,6 +115,10 @@ The same boundary applies without shell access:
 
 If the target release has pending database migrations and the hosting account has no CLI/terminal access, do not treat a file-only manual overlay as complete. Use the host's supported shell/console migration path or a staging/deployment method that can execute the owner-run migration helper. The normal in-app upgrader remains the appropriate path on hosts where PHP is intentionally allowed to replace package-managed software.
 
+## Reload PHP after replacing files
+
+The web server's PHP keeps the code it has compiled in its opcode cache (OPcache), and files replaced outside it, by a file copy or the owner-run helpers, do not clear that cache. If the server's PHP does not check file times (`opcache.validate_timestamps=0`), reload or restart PHP (PHP-FPM) once the files and migrations are in place, so it runs the new code; until then, pages can run the earlier release's code, or fail where they mix the two. With PHP's default, `opcache.validate_timestamps=1`, PHP reads changed files again by itself within `opcache.revalidate_freq` seconds, 2 by default.
+
 ## Verification
 
 From the live site root, SSH users can run the read-only deployment check. It verifies package/version/database state, reports pending migrations, and detects obsolete package-managed files as the current CLI identity; Admin → System Check remains authoritative for web/PHP permissions and HTTP protections:

@@ -67,25 +67,27 @@ Every job but the path filter, described below, first builds the release ZIP of 
 
 A release package holds no tests: `.gitattributes` export-ignores the tests, their fixtures, and the release tools. In `scripts/` the package keeps only the tools an owner runs: `deploy-update.php`, the owner-run upgrade; `deployment-check.php`, the check after a manual deployment, which the upgrade runs too; `run-migrations.php`, which checks and runs migrations; `run-scheduled-tasks.php`, the cron entry for scheduled tasks; and `.htaccess`, which refuses web requests for the folder. The password tool, `_bonumark_stream/tools/make-password-hash.php`, stays too. The package smoke test fails if any of them would leave the package, or if anything else in `scripts/` would be in it. An upgrade removes the tests an earlier package installed, as it removes any package file the new release no longer has; see [Upgrading](UPGRADING.md).
 
-Each matrix job then runs:
+Each database job then runs:
 
-- PHP syntax checks
-- JavaScript syntax checks
-- JSON validation
+- the checks of the ledger and of the newest delivered build's migrations, described below
+- PHP syntax checks, JavaScript syntax checks, and JSON validation
 - Markdown relative-link validation
-- public interaction, composer mount, Admin UI, public semantics, timestamp (RSS/sitemap), and Unicode metadata regression tests, including the no-mbstring fallback
-- the security hardening regression test, including the table-driven outbound address guard test, on both PHP versions
-- the clean-package smoke test
-- all ActivityPub Stages 1 through 7 and Stage 6.5 regression suites
-- the Admin comments helper test
-- the disposable database smoke test covering both current fresh-install schema creation and historical supported-upgrade migration replay
-- the migration-recovery smoke test
-- the disposable Remote Posting API database smoke test
-- the security hardening HTTP regression test
+- the Node tests of public interactions, the composer mount, and the Stream endpoint
+- the tests that need no database, which the PHP 8.4 and 8.5 lint jobs run too (listed below), apart from the password hash tool test
+- the package smoke test, in the test tree and in the repository checkout; on the strict path, the strict smoke test and the release manifest check instead
+- every ActivityPub suite: foundation, read-only identity, security, Stage 5 interactions, Stage 6 owner participation, Stage 6.5 frontend federation, remote cache cleanup with its two negative controls, and inbox lookup limits
+- the disposable database smoke test, covering both current fresh-install schema creation and historical supported-upgrade migration replay, and the migration-recovery smoke test
+- the upgrade tests of the accounts migration and of migrations 0030 through 0037
+- HTTP regression tests, each against a disposable site, of security hardening; sign-in, accounts, sessions, remembered devices, and their limits; trusted proxies and forwarded HTTPS; the installer; finishing an upgrade and its backups; the Admin areas; export and import; the importers; the federation of scheduled, imported, and earlier posts; public pages, feeds, and notices; routing on the built-in PHP server, Apache, and Nginx; Links and Editor Recovery; abandoned temporary files; the content folders; the default settings of a fresh install; and the Remote Posting API, including its database smoke test
+- browser tests in Chrome of revocation confirmation, Admin navigation, Page creation, inline handlers, script loading, stepped export and import, the editor (round trip, the Markdown corpus, browser copies, server autosave, Editor Recovery against earlier editors, and fidelity), palette consistency, and the service worker. System's Chrome acceptance runs in the two PHP 8.3 jobs, and the dead Admin CSS and dead theme CSS regressions in the PHP 8.3/MySQL 8.4 job
+- the entry points test, on a fresh site and on a site upgraded from v0.8.7
+- the upgrades from v0.8.3 and v0.8.7 to a test package of the commit; on the strict path, the upgrades from every public release in the supported range, and from the last delivered build, to the release package instead
+
+The workflow names every step.
 
 The first job, the path filter, runs `scripts/release/path-filter.php`, which compares the change with its base and prints each path it touches and the decision. When every path is a repository-only document, a Markdown file that `.gitattributes` export-ignores such as the roadmap, the database jobs are skipped, and the path filter and the PHP 8.4 and 8.5 lint jobs run alone; GitHub counts a skipped job as passed. Any other change runs every job: application code, tests, release tools, `BUILDS.json`, `.gitattributes`, and the workflow itself. A `release/**` branch, a manual run, and a change the script cannot compare with its base run every job too.
 
-Two more jobs run on PHP 8.4 and PHP 8.5 without a database and answer in about a minute. Every PHP file must lint without a deprecation notice, and the tests above that need no database (Admin UI, public semantics, timestamp, Unicode metadata including the no-mbstring fallback, security hardening, account security, content portability, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments helper test, and the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives) must pass without printing one. The database jobs on PHP 8.4 and 8.5 run the full suite as well.
+Two more jobs run on PHP 8.4 and PHP 8.5 without a database and answer in about a minute. Every PHP file must lint without a deprecation notice, and the tests that need no database must pass without printing one: ActivityPub Admin UI, public semantics, timestamp (RSS/sitemap), Unicode metadata including the no-mbstring fallback, security hardening including the table-driven outbound address guard test, the Markdown renderer corpus, account security, content portability, Admin flash exceptions, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments helper test, the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives, palette consistency, Admin CSS, theme CSS, JavaScript cleanup, include closure, unreferenced functions, `function_exists` guards, default settings, the release tools test, and the password hash tool test, whose terminal check must run there rather than be skipped. The database jobs on PHP 8.4 and 8.5 run the full suite as well.
 
 Tests that need an earlier version's source get it from a commit each database job fetches: the upgrade tests of migrations 0036 and 0037, the export between sites test, which imports a Full export made before exported creation times carried their UTC offset, and the Editor Recovery tests, which run the editors of earlier builds. None of them skips a section for want of its source. A job that does not run System's Chrome acceptance names the jobs that do.
 
@@ -146,7 +148,7 @@ errors. For a non-collision identity mismatch, a bounded one-second
 PHP CLI servers can omit them from the HTTP server log. That diagnostic never
 executes application code and its child is reaped. It does not terminate port owners.
 
-Every compatibility job runs:
+Each database job runs:
 
 - `php scripts/api-test-server-test.php`, deterministic collision, ownership,
   exhaustion, invalid launch, router failure, silent responder, assertion-failure

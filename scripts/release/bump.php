@@ -288,7 +288,7 @@ if (!str_contains($after('CHANGELOG.md'), '## ' . $new . ' - ')) {
     $writeUps[] = 'CHANGELOG.md: the "## ' . $new . ' - <name>" entry.';
 }
 if (!str_contains($after('_bonumark_stream/CHANGELOG.md'), '## ' . $new . ' - ')) {
-    $writeUps[] = '_bonumark_stream/CHANGELOG.md: the detailed "## ' . $new . ' - <name>" entry.';
+    $writeUps[] = '_bonumark_stream/CHANGELOG.md: the "## ' . $new . ' - <name>" entry.';
 }
 if (!is_file($tree . '/docs/releases/v' . $new . '.md')) {
     $writeUps[] = 'docs/releases/v' . $new . '.md: the build notes, titled "# Bonumark Stream v' . $new . ': <name>". Stage the new file with git add.';

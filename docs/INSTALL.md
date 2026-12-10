@@ -188,7 +188,7 @@ The installer runs before `config.php` exists, so it cannot use `trusted_proxies
 
 After installation, open **Admin → Settings → Reading** to confirm the installable app and mobile share settings.
 
-When PWA support is enabled, Bonumark Stream exposes `manifest.php`, a conservative service worker, and install icons. A favicon selected in Admin → Site Identity becomes the installed-app icon source. Servers with GD or Imagick receive generated versioned 192 × 192 and 512 × 512 PNG icons. Servers without those extensions use the selected favicon directly with its real image type and dimensions. Use a square 512 × 512 PNG for best results. The bundled Bonumark B remains the fallback only when no usable favicon is selected. Supported browsers may show an install option from the browser menu.
+When PWA support is enabled, Bonumark Stream exposes `manifest.php`, a conservative service worker, and install icons. A favicon selected in Admin → Settings → Site identity becomes the installed-app icon source. Servers with GD or Imagick receive generated versioned 192 × 192 and 512 × 512 PNG icons. Servers without those extensions use the selected favicon directly with its real image type and dimensions. Use a square 512 × 512 PNG for best results. The bundled Bonumark B remains the fallback only when no usable favicon is selected. Supported browsers may show an install option from the browser menu.
 
 When mobile share target support is enabled, supported browsers can share text and URLs into Bonumark Stream. Shared content enters through the secure share-target route, requires login, then redirects to the public stream with the composer prefilled so the user can review it and choose Post, Schedule, Save draft, or Continue in full editor.
 
@@ -200,7 +200,7 @@ Bonumark Stream supports app-friendly login persistence through a Remember this 
 
 ## Pinned posts
 
-After publishing a stream post, open the front-end three-dot **Post options** menu and choose **Pin to Stream**. The same compact, left-aligned menu holds the front-end Edit action. Pinning is also available from the back-end editor Publish card and **Admin → Stream Posts**. Use the same action to unpin it. Multiple pinned posts are ordered by their most recent pin time and appear above the normal homepage timeline.
+After publishing a stream post, open the front-end three-dot **Post options** menu and choose **Pin to Stream**. The same compact, left-aligned menu holds the front-end Edit action. Pinning is also available from the back-end editor Publish card and **Admin → Content → Stream posts**. Use the same action to unpin it. Multiple pinned posts are ordered by their most recent pin time and appear above the normal homepage timeline.
 
 Pins do not change a post’s original publish date or its place in RSS, sitemap, search, archives, or static exports. Scheduled posts cannot be pinned until they publish. Moving a pinned post to draft, scheduled, or trash removes it from the public pinned area.
 
@@ -214,9 +214,9 @@ Open **Admin → System → Scheduled tasks** after install. Server cron is the 
 
 ActivityPub is disabled by default. Before enabling it, confirm **Admin → System Check** reports a canonical root-level HTTPS URL, domain-root WebFinger routing, OpenSSL, cURL, a protected signing-key secret, and dependable server cron or protected web cron. Reverse proxies must forward the signed federation and digest headers listed in [ACTIVITYPUB.md](ACTIVITYPUB.md). Subdirectory installs require hosting-level domain-root WebFinger mapping and are not automatically accepted. Keep package-managed application code read-only to PHP and grant write access only to the normal Bonumark runtime paths.
 
-After every requirement passes, open **Admin → ActivityPub**, provision the signing key, verify key health, and then enable federation. WebFinger advertises the single owner actor. Normal publishing can then send Create, Update, and Delete activities after local commits, and accepted remote relationships can appear in the private chronological Following experience.
+After every requirement passes, open **Admin → Settings → ActivityPub**, provision the signing key, verify key health, and then enable federation. WebFinger advertises the single owner actor. Normal publishing can then send Create, Update, and Delete activities after local commits, and accepted remote relationships can appear in the private chronological Following experience.
 
-Pause and delivery suspension are reversible maintenance controls. Permanent federation deactivation is not reversible: it sends Actor Delete, permanently retires the current actor URI, removes it from WebFinger, and prevents it from being enabled again. Bonumark v0.8.3 does not create a replacement actor identity.
+Pause and delivery suspension are reversible maintenance controls. Permanent federation deactivation is not reversible: it sends Actor Delete, permanently retires the current actor URI, removes it from WebFinger, and prevents it from being enabled again. Bonumark does not create a replacement actor identity.
 
 ## Locked-down deployments
 

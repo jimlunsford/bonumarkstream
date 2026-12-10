@@ -15,7 +15,7 @@ Bonumark Stream is a self-hosted PHP/MySQL microblog CMS designed to run across 
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a suspected security vulnerability. Use GitHub private vulnerability reporting for the Bonumark Stream repository. Repository maintainers should enable that GitHub setting before publishing the release. Include a clear reproduction path, affected version, impact, and any safe mitigation you identified.
+Do not open a public issue for a suspected security vulnerability. Use [GitHub private vulnerability reporting](https://github.com/jimlunsford/bonumarkstream/security/advisories/new) for the Bonumark Stream repository. Include a clear reproduction path, affected version, impact, and any safe mitigation you identified.
 
 ## Security model
 

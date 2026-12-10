@@ -11,7 +11,7 @@ Supported importer families:
 - Twitter/X archive import
 - WordPress WXR import
 
-Importers create database-first content records. Markdown import remains an ownership and portability path, not runtime fallback storage. Historical importer development notes belong in `docs/HISTORY.md`.
+Importers create database-first content records. Markdown import remains an ownership and portability path, not runtime fallback storage. Historical importer development notes are kept in the repository, in [`docs/development/history/HISTORY.md`](https://github.com/jimlunsford/bonumarkstream/blob/main/docs/development/history/HISTORY.md).
 
 ## Preview, then import in steps
 
