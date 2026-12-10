@@ -56,13 +56,14 @@ $expect = static function (bool $condition, string $label) use (&$failures, &$ch
  */
 function bms_palette_shipped_files(string $root): array
 {
-    $skip = ['.git', 'node_modules', ...array_map(static fn(string $path): string => rtrim($path, '/'), bm_export_ignored_paths($root) ?? []),
+    $ignored = bm_export_ignored_paths($root) ?? [];
+    $skip = ['.git', 'node_modules',
         '_bonumark_stream/config.php', '_bonumark_stream/installed.lock', '_bonumark_stream/setup-key.php', '_bonumark_stream/data',
         '_bonumark_stream/tmp', '_bonumark_stream/backups', '_bonumark_stream/import-staging', '_bonumark_stream/content', 'media'];
     $files = [];
-    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($root, $skip): bool {
+    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($root, $skip, $ignored): bool {
         $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1));
-        return !$file->isLink() && !in_array($relative, $skip, true);
+        return !$file->isLink() && !in_array($relative, $skip, true) && !bm_export_ignored($relative . ($file->isDir() ? '/' : ''), $ignored);
     }));
     foreach ($iterator as $file) {
         $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($root) + 1));

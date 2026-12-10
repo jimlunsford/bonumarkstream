@@ -35,7 +35,7 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 
 ## Package smoke test
 
-`scripts/smoke-test.php` checks a source tree or a release package. It is not for an installed site; use Admin > System Check there.
+`scripts/smoke-test.php` checks a source tree or a release package. It is not for an installed site; use Admin > System Check there. A release package holds no tests, so the test checks one in its test tree, below.
 
 In a repository checkout, run it with `--source-tree` from the checkout root:
 
@@ -43,7 +43,7 @@ In a repository checkout, run it with `--source-tree` from the checkout root:
 php scripts/smoke-test.php --source-tree
 ```
 
-With `--source-tree`, the test skips the `.git/` folder. It checks every other file in the checkout, untracked files included, so a local file such as test output or an editor backup can fail it. To check only the tracked files, run it on a copy of them, as CI also does:
+With `--source-tree`, the test skips the `.git/` folder. It checks every other file in the checkout, untracked files included, so a local file such as test output or an editor backup can fail it. To check only the tracked files, run it on a copy of them:
 
 ```bash
 clean="$(mktemp -d)"
@@ -55,7 +55,13 @@ Stage new files with `git add` first so they are copied.
 
 Without `--source-tree`, the test also checks every file against `_bonumark_stream/RELEASE-MANIFEST.json`. The manifest is written only for a build, by `scripts/release/bump.php` and `scripts/release/manifest.php` (see [Building a release](#building-a-release)), so in a development checkout that check fails by design. `php scripts/release/manifest.php --check` says whether the manifest still matches the tracked files.
 
-In an extracted release package, run `php scripts/smoke-test.php` from the package root. Release packages must pass that strict check.
+A release package holds no tests: `.gitattributes` export-ignores them, with their fixtures and the release tools, and in `scripts/` a package keeps only the tools an owner runs. To check the package of a commit, build its test tree outside the repository:
+
+```bash
+php scripts/release/test-tree.php --commit <commit> <package folder> <test tree>
+```
+
+It builds the ZIP with `scripts/release/build.sh`, extracts it in the package folder, and copies the extracted package with the commit's repository-only files added into the test tree, a folder that must be new or empty. Run `php scripts/smoke-test.php`, without the flag, from the test tree's root, and `php scripts/release/manifest.php --check <extracted package root>`. Release packages must pass that strict check. CI runs every suite in such a test tree.
 
 ## Runtime tests
 
@@ -68,6 +74,8 @@ The database tests need `BMS_DB_HOST`, `BMS_DB_NAME`, `BMS_DB_USER`, `BMS_DB_PAS
 A build is the release ZIP of one exact commit. This is the one checklist for making one. The scripts in `scripts/release/` do the mechanical steps; the steps marked **Manual** are the write-ups, the owner's approvals, and the delivery.
 
 `BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and the GitHub releases that carry it. Where a build is installed is private and stays out of the repository. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
+
+To see the strict release steps pass before a packaging branch exists, run the Compatibility workflow by hand with **rehearse_strict** on: each database job commits a test version in its runner and runs every strict step, and nothing is pushed or uploaded. See [Compatibility](docs/COMPATIBILITY.md#continuous-compatibility-matrix).
 
 Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, from `main`:
 
@@ -89,7 +97,7 @@ Build and check the ZIP, in a folder outside the repository. No ZIP is ever comm
 8. `scripts/release/build.sh <build commit> <folder>` builds the ZIP from the commit with `git archive`, twice, fails if the two differ, and prints its SHA-256 and size.
 9. `scripts/release/build.sh <commit> <folder>`, with the build commit of the ledger's last entry, rebuilds the last delivered build. Its SHA-256 must be the ledger's.
 10. `php scripts/release/upgrade-from.php --path=both --to <new ZIP> --supported --last` takes every public release in the supported upgrade range and the ledger's last build before the new one, each with the SHA-256 and size the ledger records, and installs each in a disposable site with its own installer. It gives each site posts and other records through its own Admin, upgrades it to the new ZIP with its own owner-run helper and, in another site, with its own Admin → Upgrade, and checks that the upgrade completes on the first attempt with no error shown, that no migration is pending, that the records survive, and that every entry point answers without a PHP error. A release it cannot run, one whose GitHub release has no ZIP to check or one that needs a newer PHP than the one running the tool, is skipped, and the output says which and why. It needs the `BMS_DB_*` settings the database tests use, and network access to fetch a build commit or a release ZIP that is not at hand. The strict release steps in CI run the same command on the package they build.
-11. In the new ZIP, extracted, `php scripts/smoke-test.php` passes from the package root, and so does `php scripts/release/manifest.php --check <package root>`.
+11. `php scripts/release/test-tree.php --commit <build commit> <folder> <test tree>` builds the ZIP again, extracts it, and adds the tests beside it. `php scripts/smoke-test.php` passes from the test tree's root, and so does `php scripts/release/manifest.php --check <extracted package root>`.
 
 Deliver and record it:
 

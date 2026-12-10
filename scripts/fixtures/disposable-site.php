@@ -884,11 +884,14 @@ function bts_free_address(): string
  * each with the owner's password), install (false to leave the database
  * empty for installer tests), php_ini (extra -d settings for the server),
  * environment (extra environment variables for the server), request_hook (a
- * PHP file the router includes at the start of every request). PHP's
- * built-in server applies auto_prepend_file only to the files a router
- * passes through, and the router's own shutdown functions run before such a
- * file, so a hook that inspects a page uses request_hook for clean routes
- * and php_ini auto_prepend_file for files such as admin/*.php. id (s and 8
+ * PHP file the router includes at the start of every request). Up to PHP
+ * 8.3, PHP's built-in server applies auto_prepend_file only to the files a
+ * router passes through, and the router's own shutdown functions run before
+ * such a file, so a hook that inspects a page uses request_hook for clean
+ * routes and php_ini auto_prepend_file for files such as admin/*.php. PHP
+ * 8.4 and later apply auto_prepend_file to the router as well; the server
+ * gets a php_ini auto_prepend_file in a wrapper that runs it only after the
+ * router has passed a file through, once, as PHP 8.3 does. id (s and 8
  * hex digits) and address (127.0.0.1:port) fix the table prefix, folder and
  * port, so two trees can be served at the same address one after the other.
  * With both, the folder is in the system's temporary folder, not the run's,
@@ -967,7 +970,17 @@ function bts_site_start(array $options = []): string
 
     $ini = ['session.save_path=' . $root . '/sessions', 'upload_max_filesize=64M', 'post_max_size=64M'];
     foreach ((array)($options['php_ini'] ?? []) as $setting) {
-        $ini[] = (string)$setting;
+        $setting = (string)$setting;
+        if (str_starts_with($setting, 'auto_prepend_file=')) {
+            // The hook runs for the file the router passes through, not for the router.
+            $wrapper = $docroot . '-prepend.php';
+            bts_track('path', $wrapper);
+            file_put_contents($wrapper, "<?php\n// Disposable test prepend: the hook, for the file the router passed through.\n"
+                . "if (defined('BTS_ROUTER_PASSED')) {\n    require " . var_export(substr($setting, strlen('auto_prepend_file=')), true) . ";\n}\n");
+            $GLOBALS['bts_sites'][$id]['prepend'] = $wrapper;
+            $setting = 'auto_prepend_file=' . $wrapper;
+        }
+        $ini[] = $setting;
     }
     $command = [PHP_BINARY];
     foreach ($ini as $setting) {
@@ -1097,6 +1110,7 @@ function bts_router_source(string $root, string $requestHook = '', string $path 
             return true;
         }
         if ($relative !== '' && (is_file($root . '/' . $relative) || is_file($root . '/' . rtrim($relative, '/') . '/index.php'))) {
+            define('BTS_ROUTER_PASSED', true);
             return false;
         }
         foreach ($rules as [$pattern, $target]) {
@@ -1114,6 +1128,7 @@ function bts_router_source(string $root, string $requestHook = '', string $path 
             require $root . '/index.php';
             return true;
         }
+        define('BTS_ROUTER_PASSED', true);
         return false;
         PHP;
 }
@@ -1135,9 +1150,11 @@ function bts_site_stop(string $id): void
     bts_server_stop($id);
     unset($GLOBALS['bts_sites'][$id]);
     bts_release_tables($site['prefix']);
-    if (isset($site['router'])) {
-        @unlink($site['router']);
-        bts_untrack('path', $site['router']);
+    foreach (['router', 'prepend'] as $file) {
+        if (isset($site[$file])) {
+            @unlink($site[$file]);
+            bts_untrack('path', $site[$file]);
+        }
     }
     if (getenv('BMS_TEST_SITE_KEEP') === '1') {
         fwrite(STDOUT, 'Kept ' . $site['root'] . "\n");

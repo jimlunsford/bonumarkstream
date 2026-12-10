@@ -25,7 +25,7 @@ Bonumark Stream is a self-hosted, single-owner PHP/MySQL microblog CMS. Owner: J
 - A built ZIP is not a public release. Tags, GitHub releases, and the "Latest" marker require Jim's explicit go.
 - Development builds are marked unreleased in `_bonumark_stream/CHANGELOG.md` and `docs/releases/vX.Y.Z.md`. Every build also gets an entry in the root `CHANGELOG.md`, marked as an unreleased development build until Jim approves public release.
 - Version markers and the manifest are written by `scripts/release/bump.php` and `scripts/release/manifest.php`. A bump moves every marker together: `VERSION`, `_bonumark_stream/VERSION`, `_bonumark_stream/PACKAGE.json`, `_bonumark_stream/RELEASE-MANIFEST.json`, cache/asset version metadata, and the docs that state the current version.
-- `RELEASE-MANIFEST.json` lists every file in the release package with its SHA-256. Repository-only paths are export-ignored and not listed; `.gitattributes` export-ignore is the one list of them (`CLAUDE.md`, `BUILDS.json`, `.github/`, `docs/development/`, `scripts/release/`, `.gitattributes`). Any added, removed, or changed packaged file needs the manifest regenerated, or the strict package checks fail. The strict release steps run on `release/*` branches and whenever `VERSION` or the manifest changes.
+- `RELEASE-MANIFEST.json` lists every file in the release package with its SHA-256. Repository-only paths are export-ignored and not listed; the one list of them is the `export-ignore` entries in `.gitattributes`. Any added, removed, or changed packaged file needs the manifest regenerated, or the strict package checks fail. The strict release steps run on `release/*` branches and whenever `VERSION` or the manifest changes.
 - A ZIP must be built from an exact commit. Every delivered build goes into `BUILDS.json` with `scripts/release/ledger.php --add` (commit, SHA-256, size, date). Where a build is installed is private and stays out of the repository. The ledger is append-only.
 
 ## Work cycle
@@ -39,7 +39,7 @@ Bonumark Stream is a self-hosted, single-owner PHP/MySQL microblog CMS. Owner: J
 ## Verification before delivering
 
 - Run the relevant `scripts/` tests, and the full suite for any build. The commands are in `.github/workflows/compatibility.yml`.
-- All six CI jobs (two PHP-next lint jobs, and four database jobs: PHP 8.1 and 8.3 × MySQL and MariaDB) must pass on the PR head.
+- Every CI job that runs must pass on the PR head. There are nine: the path filter, two PHP-next lint jobs (8.4 and 8.5), and six database jobs (PHP 8.1 and 8.3 × MySQL and MariaDB, PHP 8.4 × MariaDB, PHP 8.5 × MySQL). A PR that changes only repository-only documents (Markdown files `.gitattributes` export-ignores, such as the roadmap) runs the path filter and the lint jobs only.
 - For builds, check version markers, PHP syntax, JSON validity, the release manifest, package integrity, migrations, and the upgrade from the previous build in a disposable install.
 - For UI changes, check desktop (1440×900) and phone (390×844) with screenshots. Contrast meets WCAG AA.
 - Report what passed, what failed, and anything you could not verify, marked NOT VERIFIED. Never claim acceptance you didn't test.

@@ -53,7 +53,10 @@
  *   package where the upgrader asks the owner to, so the report shows
  *   whether the recovery completes;
  * - the site holds NEW's version and every package-managed file of NEW's
- *   manifest, as NEW's bms_package_managed_software_path() defines them;
+ *   manifest, as NEW's bms_package_managed_software_path() defines them,
+ *   and no package-managed file of the source's package that NEW does not
+ *   hold, such as the tests in scripts/ that earlier releases held;
+ *   how many of those the upgrade backup keeps is reported;
  * - php scripts/run-migrations.php --check finds no pending migration;
  * - every post, Page and copy in Trash is still there with its text, every
  *   Stream Post stores its place in the Stream order, and a title that the
@@ -270,10 +273,7 @@ function bmu_test_package(string $revision): string
         bmr_fail('Could not clone this repository to build a test package: ' . trim($stderr));
     }
     bmr_git($clone, ['checkout', '--quiet', '--detach', $commit]);
-    $last = bmr_ledger_last_version(bmr_ledger_builds($clone . '/' . BMR_LEDGER));
-    $current = bmr_tree_version($clone);
-    [$major, $minor, $patch] = array_map('intval', explode('.', bmr_version_compare($current, $last) > 0 ? $current : $last));
-    $version = $major . '.' . $minor . '.' . ($patch + 1);
+    $version = bmr_next_patch_version($clone);
     [$code, $stdout, $stderr] = bmr_run([PHP_BINARY, $clone . '/scripts/release/bump.php', $version], $clone);
     if ($code !== 0) {
         bmr_fail('bump.php could not move the test package to v' . $version . ":\n" . trim($stderr . "\n" . $stdout));
@@ -495,11 +495,16 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
     bts_section('A site installed from v' . $previous['version'] . ' and upgraded to v' . $new['version'] . ' with ' . $how, static function () use ($previous, $new, $upgrader): void {
         $label = 'v' . $previous['version'] . '-' . $upgrader;
         $site = ep_site($previous['root'], $label, '');
+        // The site runs the earlier release until the upgrade: on PHP 8.4 and
+        // later, the deprecations of that release's own code are noted, not
+        // failed (ep_split_earlier_deprecations()).
+        $site['earlier'] = $previous['version'];
         $root = bts_site($site['id'])['root'];
         bts_check(trim((string)file_get_contents($root . '/VERSION')) === $previous['version'], 'The site runs v' . $previous['version'] . ' before the upgrade');
         $owner = ep_install($site, true);
         bmu_add_records($site, $owner);
         $before = bmu_state($site);
+        ep_check_no_errors($site, 'v' . $previous['version'] . ' with its records, before the upgrade,');
 
         if ($upgrader === 'helper') {
             // The source's own owner-run helper installs the new package, as
@@ -512,12 +517,14 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
             $started = microtime(true);
             [$code, $stdout, $stderr] = ep_cli($site, $arguments);
             fwrite(STDOUT, '  ' . str_replace("\n", "\n  ", trim($stdout . "\n" . $stderr)) . "\n");
-            $diagnostics = ep_php_diagnostics($stdout . "\n" . $stderr);
+            [$diagnostics, $excused] = ep_split_earlier_deprecations($site, ep_php_diagnostics($stdout . "\n" . $stderr));
+            ep_report_excused($site, 'v' . $previous['version'] . "'s owner-run helper", $excused);
             bts_check($completed($code, $stdout) && str_contains($stdout, 'Version: v' . $previous['version'] . ' -> v' . $new['version']),
                 'v' . $previous['version'] . "'s scripts/deploy-update.php upgrades the site to v" . $new['version'] . ' on the first attempt (exit ' . $code . ', ' . number_format(microtime(true) - $started, 1) . ' s)');
             bts_check($code === 0 && str_contains($stdout, 'Deployment check passed.') && !str_contains($stdout . $stderr, 'FAIL:'),
                 'Its closing deployment check finishes the upgrade and passes, so the owner is shown no error');
-            bts_check($diagnostics === [], 'The upgrade prints no PHP error, warning, notice or deprecation' . ($diagnostics === [] ? '' : ":\n    " . implode("\n    ", $diagnostics)));
+            bts_check($diagnostics === [], 'The upgrade prints no PHP error, warning, notice or deprecation' . ($excused === [] ? '' : ' but those of v' . $previous['version'] . "'s own code, noted above")
+                . ($diagnostics === [] ? '' : ":\n    " . implode("\n    ", $diagnostics)));
             if (!$completed($code, $stdout) && preg_match(BMU_RETRY, $stdout . $stderr) === 1) {
                 // The upgrader kept the new files and asks for the same package
                 // again. Run the retry it asks for, once, to report whether the
@@ -561,6 +568,8 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
                 ep_check_no_errors($site, 'The retry');
             }
         }
+        // From here the site runs the new release, and nothing is excused.
+        $site['earlier'] = '';
         bmu_restart_with_new_rules($site);
 
         // The site now holds the new package: its version and every
@@ -586,6 +595,34 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
             'The site holds v' . $new['version'] . ' and all ' . count($managed) . ' package-managed files of its manifest; the other '
             . (count($paths) - count($managed)) . ' are runtime folders the site keeps'
             . ($different === [] ? '' : ': ' . count($different) . ' missing or different' . (count($different) > 20 ? ', such as ' : ': ') . implode(', ', array_slice($different, 0, 20))));
+
+        // A file the earlier package held and the new one does not, such as
+        // a test in scripts/ of a release that still shipped its tests, is
+        // gone from the site's package-managed folders. Where the upgrader
+        // keeps one in its backup's _removed-software/ is reported.
+        $listed = array_fill_keys($paths, true);
+        $retired = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($previous['root'], FilesystemIterator::SKIP_DOTS)) as $item) {
+            $relative = str_replace('\\', '/', substr($item->getPathname(), strlen($previous['root']) + 1));
+            if ($item->isFile() && $relative !== BMR_MANIFEST && !isset($listed[$relative])) {
+                $retired[] = $relative;
+            }
+        }
+        [$filterCode, $filtered, $filterErrors] = bmr_run([PHP_BINARY, '-d', 'display_errors=stderr', '-r',
+            'require $argv[1]; echo json_encode(array_values(array_filter(json_decode(stream_get_contents(STDIN), true), "bms_package_managed_software_path")));',
+            $new['root'] . '/_bonumark_stream/app/functions.php'], null, (string)json_encode($retired));
+        $retired = json_decode($filtered, true);
+        if ($filterCode !== 0 || !is_array($retired)) {
+            bmr_fail('Could not ask v' . $new['version'] . "'s bms_package_managed_software_path() which of v" . $previous['version'] . "'s files are package-managed: " . trim($filterErrors . $filtered));
+        }
+        sort($retired, SORT_STRING);
+        $left = array_values(array_filter($retired, static fn(string $relative): bool => file_exists($root . '/' . $relative)));
+        $tests = array_values(array_filter($retired, static fn(string $relative): bool => str_starts_with($relative, 'scripts/')));
+        $backedUp = array_values(array_filter($retired, static fn(string $relative): bool => glob($root . '/_bonumark_stream/backups/upgrades/*/_removed-software/' . $relative) !== []));
+        bts_check($left === [],
+            'The ' . count($retired) . ' package-managed files of v' . $previous['version'] . "'s package that v" . $new['version'] . ' does not hold, '
+            . count($tests) . ' of them in scripts/, are gone from the site; the upgrade backup keeps ' . count($backedUp) . ' of them in _removed-software/'
+            . ($left === [] ? '' : ': ' . count($left) . ' remain' . (count($left) > 20 ? ', such as ' : ': ') . implode(', ', array_slice($left, 0, 20))));
 
         [$code, $stdout, $stderr] = ep_cli($site, ['scripts/run-migrations.php', '--check']);
         bts_check($code === 0 && str_contains($stdout, 'Pending migrations: 0') && str_contains($stdout, 'Database migration state is current.') && !str_contains($stdout, 'Recovery state:')

@@ -569,5 +569,183 @@ rtt_check($code === 0 && str_contains($output, 'each of the ' . $migrationCount 
 [$code, $output] = rtt_tool('delivered-migrations.php', ['--tree', $repository, '--bogus']);
 rtt_check($code === 2 && str_contains($output, 'Usage:'), 'delivered-migrations.php with an unknown argument prints its usage', $output);
 
+// ---------------------------------------------------------------------------
+// Work 62D: scripts/release/test-tree.php, the release package CI builds
+// and the test tree its tests run in.
+// ---------------------------------------------------------------------------
+/**
+ * Every file under $root, relative and sorted.
+ *
+ * @return list<string>
+ */
+function rtt_files(string $root): array
+{
+    $files = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)) as $item) {
+        $files[] = substr($item->getPathname(), strlen($root) + 1);
+    }
+    sort($files, SORT_STRING);
+    return $files;
+}
+
+$repository = rtt_fixture('test-tree');
+$git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
+// A repository-only file that is executable in the commit keeps its mode.
+$git(['update-index', '--chmod=+x', 'scripts/release/build.sh']);
+$git(['commit', '-q', '-m', 'Make build.sh executable']);
+$commit = $git(['rev-parse', 'HEAD']);
+$committed = array_values(array_filter(explode("\0", $git(['ls-files', '-z']))));
+sort($committed, SORT_STRING);
+$work = bmr_temp_dir('test-tree-work');
+$environment = $work . '/github_env';
+[$code, $output] = rtt_tool('test-tree.php', ['--tree', $repository, '--github-env', $environment, $work . '/package', $work . '/tree']);
+$name = 'bonumark-stream-v' . $version;
+$packageRoot = $work . '/package/extracted/' . $name;
+$zip = new ZipArchive();
+$entries = $zip->open($work . '/package/' . $name . '.zip') === true ? $zip->numFiles : -1;
+rtt_check($code === 0 && $entries > 0 && str_contains($output, 'Commit:    ' . $commit) && str_contains($output, $entries . ' ZIP entries') && is_dir($packageRoot),
+    'test-tree.php builds the ZIP of the commit with build.sh, counts its entries, and extracts its one folder', 'exit ' . $code . ': ' . $output);
+$packaged = rtt_files($packageRoot);
+$repositoryOnly = array_values(array_filter($committed, static fn(string $path): bool => bm_export_ignored($path, bm_export_ignored_paths($repository) ?? [])));
+rtt_check($packaged === array_values(array_diff($committed, $repositoryOnly)) && !in_array('.gitattributes', $packaged, true) && !in_array('CLAUDE.md', $packaged, true),
+    'test-tree.php: the extracted package holds the commit\'s files except the repository-only ones (' . count($packaged) . ' files)', implode(', ', array_slice(array_merge(array_diff($packaged, $committed), array_intersect($packaged, $repositoryOnly)), 0, 10)));
+rtt_check(rtt_files($work . '/tree') === $committed && $repositoryOnly !== []
+    && file_get_contents($work . '/tree/CLAUDE.md') === file_get_contents($repository . '/CLAUDE.md')
+    && file_get_contents($work . '/tree/index.php') === file_get_contents($packageRoot . '/index.php'),
+    'test-tree.php: the test tree is the package with the ' . count($repositoryOnly) . ' repository-only files added, every file of the commit with its bytes');
+rtt_check((fileperms($work . '/tree/scripts/release/build.sh') & 0777) === 0755 && (fileperms($work . '/tree/CLAUDE.md') & 0777) === 0644,
+    'test-tree.php: a repository-only file keeps its mode in the commit');
+rtt_check((string)@file_get_contents($environment) === 'BMS_PACKAGE_NAME=' . $name . "\nBMS_PACKAGE_ZIP=" . realpath($work) . '/package/' . $name . ".zip\nBMS_PACKAGE_ROOT=" . realpath($packageRoot) . "\nBMS_TEST_TREE=" . realpath($work . '/tree') . "\n",
+    'test-tree.php writes the package\'s name, ZIP, extracted folder and the test tree for the steps that follow', (string)@file_get_contents($environment));
+// Refusals. Nothing is built.
+foreach ([
+    'a test tree inside the repository' => [[$work . '/package-2', $repository . '/tree'], 'is inside the repository'],
+    'a package folder inside the repository' => [[$repository . '/package', $work . '/tree-2'], 'is inside the repository'],
+    'a test tree that already holds files' => [[$work . '/package-3', $work . '/tree'], 'already holds files'],
+    'a package folder inside the test tree' => [[$work . '/tree-3/package', $work . '/tree-3'], 'neither inside the other'],
+    'one folder' => [[$work . '/package-4'], 'Usage:'],
+] as $label => [$folders, $message]) {
+    [$code, $output] = rtt_tool('test-tree.php', array_merge(['--tree', $repository], $folders));
+    rtt_check($code === 2 && str_contains($output, $message) && !is_dir($work . '/tree-2') && !is_dir($work . '/tree-3'), 'test-tree.php refuses ' . $label, 'exit ' . $code . ': ' . $output);
+}
+// A file that git archive leaves out but .gitattributes does not name, as a
+// line in another folder's .gitattributes would: the test tree would not
+// be the commit, so nothing runs on it.
+file_put_contents($repository . '/docs/.gitattributes', "/INSTALL.md export-ignore\n");
+$git(['add', 'docs/.gitattributes']);
+$git(['commit', '-q', '-m', 'Leave a file out of the package elsewhere']);
+[$code, $output] = rtt_tool('test-tree.php', ['--tree', $repository, $work . '/package-5', $work . '/tree-5']);
+rtt_check($code === 1 && str_contains($output, 'the commit has docs/INSTALL.md, which is neither packaged nor repository-only'),
+    'test-tree.php fails when the package and the repository-only files are not the commit', 'exit ' . $code . ': ' . $output);
+
+// ---------------------------------------------------------------------------
+// Work 62D: scripts/release/path-filter.php, against fixture diffs. The
+// database jobs are skipped only for a change to repository-only documents.
+// ---------------------------------------------------------------------------
+$repository = rtt_fixture('path-filter');
+$git = static fn(array $arguments): string => trim(rtt_git($repository, $arguments));
+$base = $git(['rev-parse', 'HEAD']);
+/**
+ * Commit $change on the fixture's base, run path-filter.php against the
+ * base, and check what it decides and writes for the jobs that need it.
+ */
+$filters = static function (callable $change, bool $database, string $reason, string $label, array $arguments = []) use ($repository, $git, $base): void {
+    $git(['reset', '-q', '--hard', $base]);
+    $change($repository);
+    $git(['add', '-A']);
+    if (trim(rtt_git($repository, ['status', '--porcelain'])) !== '') {
+        $git(['commit', '-q', '-m', 'A change']);
+    }
+    $output = bmr_temp_dir('test-path-filter-output') . '/github_output';
+    [$code, $printed] = rtt_tool('path-filter.php', array_merge(['--tree', $repository, '--github-output', $output, '--base', $base, '--branch', 'work/62-next'], $arguments));
+    rtt_check($code === 0 && str_contains($printed, $database ? 'Decision: every job runs' : 'Decision: the database jobs are skipped.') && str_contains($printed, $reason)
+        && (string)@file_get_contents($output) === 'database=' . ($database ? 'true' : 'false') . "\n",
+        'path-filter.php: ' . $label, 'exit ' . $code . ': ' . $printed . "\nwrote: " . (string)@file_get_contents($output));
+};
+$append = static fn(string ...$paths): callable => static function (string $tree) use ($paths): void {
+    foreach ($paths as $path) {
+        file_put_contents($tree . '/' . $path, "\nA change.\n", FILE_APPEND);
+    }
+};
+$filters($append('CLAUDE.md', 'docs/development/ROADMAP.md'), false, 'Each of the 2 paths the change touches is a repository-only document',
+    'a change to repository-only documents only (CLAUDE.md and the roadmap) skips the database jobs');
+$filters($append('index.php'), true, 'the one path the change touches is not a repository-only document',
+    'a change to application code runs every job');
+$filters($append('docs/development/ROADMAP.md', 'index.php'), true, '1 of the 2 paths the change touches is not a repository-only document',
+    'a change to a document and to code runs every job');
+$filters($append('.github/workflows/compatibility.yml'), true, 'the one path the change touches is not a repository-only document',
+    'a change to the workflow runs every job');
+$filters($append('.github/workflows/compatibility.yml', 'CLAUDE.md'), true, '1 of the 2 paths the change touches is not a repository-only document',
+    'a change to the workflow and a document runs every job');
+$filters($append('docs/INSTALL.md'), true, 'the one path the change touches is not a repository-only document',
+    'a change to packaged documentation runs every job: the package changes');
+$filters($append('scripts/release/lib.php'), true, 'the one path the change touches is not a repository-only document',
+    'a change to a repository-only file the jobs run, a release tool, runs every job');
+$filters($append('BUILDS.json'), true, 'the one path the change touches is not a repository-only document',
+    'a change to BUILDS.json runs every job, the ledger check included');
+$filters($append('.gitattributes'), true, 'the one path the change touches is not a repository-only document',
+    'a change to .gitattributes, the list the filter reads, runs every job');
+$filters(static function (string $tree): void {
+    file_put_contents($tree . '/docs/development/notes.md', "# Notes\n");
+    unlink($tree . '/docs/development/history/next-release-core.md');
+    rename($tree . '/CLAUDE.md', $tree . '/docs/development/CLAUDE.md');
+}, false, 'Each of the 4 paths the change touches is a repository-only document',
+    'a document added, removed, or renamed among repository-only paths skips the database jobs');
+$filters(static function (string $tree): void {
+    rename($tree . '/docs/HISTORY.md', $tree . '/docs/development/HISTORY.md');
+}, true, '1 of the 2 paths the change touches is not a repository-only document',
+    'a packaged document moved to a repository-only path counts by both paths, and runs every job');
+$filters($append('CLAUDE.md'), true, 'release/v9.9.9-development-build is a release/ branch',
+    'a change to documents only on a release/ branch runs every job, as the strict release steps run there', ['--branch', 'release/v9.9.9-development-build']);
+$filters($append('CLAUDE.md'), true, 'this is a manual run',
+    'a manual run runs every job, whatever the change', ['--event', 'workflow_dispatch']);
+$filters($append('CLAUDE.md'), true, 'names no commit here',
+    'a base that names no commit, such as the zeros of a push that creates a branch, runs every job', ['--base', str_repeat('0', 40)]);
+$filters(static function (string $tree): void {
+}, true, 'the change touches no path', 'a change that touches no path runs every job');
+[$code, $output] = rtt_tool('path-filter.php', ['--tree', $repository, '--base', $base]);
+rtt_check($code === 2 && str_contains($output, 'Usage:'), 'path-filter.php without --branch prints its usage', $output);
+
+// ---------------------------------------------------------------------------
+// Work 62D: scripts/release/rehearse.php
+// ---------------------------------------------------------------------------
+
+fwrite(STDOUT, "\nscripts/release/rehearse.php\n");
+$repository = rtt_fixture('rehearse');
+$start = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
+// Run as outside GitHub Actions, wherever this test runs.
+$rehearse = static function (string $tool, array $arguments, string $cwd): array {
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['env', '-u', 'GITHUB_ACTIONS', PHP_BINARY, $tool], $arguments), $cwd);
+    return [$code, $stdout . $stderr];
+};
+[$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', [], $repository);
+rtt_check($code === 2 && str_contains($output, 'Outside GitHub Actions, name a disposable clone with --tree'),
+    'rehearse.php outside GitHub Actions, without --tree, commits nowhere and says why', $output);
+[$code, $output] = $rehearse($repository . '/scripts/release/rehearse.php', ['--tree', $repository], $repository);
+rtt_check($code === 1 && str_contains($output, 'This is the repository the tool runs from'),
+    'rehearse.php refuses to commit in the checkout it runs from, outside GitHub Actions', $output);
+file_put_contents($repository . '/README.md', "\n", FILE_APPEND);
+[$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', ['--tree', $repository], $repository);
+rtt_check($code === 1 && str_contains($output, 'has changes or untracked files') && rtt_changed($repository) === ['README.md'],
+    'rehearse.php refuses a checkout with a change, and changes nothing', $output);
+rtt_git($repository, ['checkout', '--', 'README.md']);
+$expected = bmr_next_patch_version($repository);
+[$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', ['--tree', $repository], $repository);
+$head = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
+rtt_check($code === 0 && bmr_tree_version($repository) === $expected && trim(rtt_git($repository, ['rev-parse', 'HEAD^'])) === $start
+    && str_starts_with(trim(rtt_git($repository, ['log', '-1', '--format=%s'])), 'Strict path rehearsal v' . $expected . ' of ' . $start)
+    && rtt_changed($repository) === [] && str_contains($output, 'Nothing is pushed'),
+    'rehearse.php commits the next patch version, v' . $expected . ', on top of the commit, and leaves nothing uncommitted', $output);
+$written = static fn(string $relative): string => (string)@file_get_contents($repository . '/' . $relative);
+rtt_check(str_contains($written('CHANGELOG.md'), '## ' . $expected . ' - Strict path rehearsal')
+    && str_contains($written('_bonumark_stream/CHANGELOG.md'), '## ' . $expected . ' - Strict path rehearsal')
+    && str_contains($written('docs/releases/v' . $expected . '.md'), '# Bonumark Stream v' . $expected . ': Strict path rehearsal')
+    && str_contains($written('docs/UPGRADING.md'), 'Bonumark Stream v' . $expected . ' is a strict path rehearsal build'),
+    'Its stand-in write-ups name the rehearsal: both changelog headings, the build notes, and the upgrade guide');
+[$code, $output] = rtt_tool('manifest.php', ['--check', $repository]);
+rtt_check($code === 0, 'The release manifest of the rehearsal commit matches its files', $output);
+rtt_check(!str_contains((string)file_get_contents(bmr_root() . '/scripts/release/rehearse.php'), "'push'"),
+    'rehearse.php never runs git push: no git command it runs names push');
+
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);

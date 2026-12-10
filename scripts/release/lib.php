@@ -304,14 +304,15 @@ function bmr_package_differences(array $a, array $b): array
 
 /**
  * Build $commit of the Git checkout $tree with scripts/release/build.sh
- * into a temporary folder.
+ * into $output, or into a temporary folder that is removed when the process
+ * exits.
  *
  * @return array{ok:bool,error:string,zip:string,name:string,version:string,sha256:string,size:int}
  */
-function bmr_build(string $tree, string $commit): array
+function bmr_build(string $tree, string $commit, ?string $output = null): array
 {
     $result = ['ok' => false, 'error' => '', 'zip' => '', 'name' => '', 'version' => '', 'sha256' => '', 'size' => 0];
-    [$code, $stdout, $stderr] = bmr_run(['bash', bmr_root() . '/scripts/release/build.sh', '-C', $tree, $commit, bmr_temp_dir('build')]);
+    [$code, $stdout, $stderr] = bmr_run(['bash', bmr_root() . '/scripts/release/build.sh', '-C', $tree, $commit, $output ?? bmr_temp_dir('build')]);
     $fields = [];
     foreach (explode("\n", $stdout) as $line) {
         if (preg_match('/^(Commit|Version|ZIP|SHA-256|Size):\s+(.+)$/', $line, $match) === 1) {
@@ -394,6 +395,19 @@ function bmr_ledger_last_version(array $builds): string
         }
     }
     return $last;
+}
+
+/**
+ * The version of a test package or a rehearsal of $tree, a version no
+ * delivered build has: the next patch version after the ledger's last
+ * build, or after the tree's own version where that is later.
+ */
+function bmr_next_patch_version(string $tree): string
+{
+    $last = bmr_ledger_last_version(bmr_ledger_builds($tree . '/' . BMR_LEDGER));
+    $current = bmr_tree_version($tree);
+    [$major, $minor, $patch] = array_map('intval', explode('.', bmr_version_compare($current, $last) > 0 ? $current : $last));
+    return $major . '.' . $minor . '.' . ($patch + 1);
 }
 
 /**

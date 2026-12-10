@@ -280,7 +280,8 @@ async function streamCard(page, out) {
       contentVisible: await content.isVisible(),
       menuOpen: await menuOf(edit).evaluate((element) => element.open),
       text: await textarea.inputValue(),
-      focused: await textarea.evaluate((element) => document.activeElement === element),
+      // The script focuses the text after showing the form, in a timeout.
+      focused: await page.waitForFunction((element) => document.activeElement === element, await textarea.elementHandle(), {timeout: 3000}).then(() => true, () => false),
     };
     await textarea.fill('Saved from the card in Chrome.');
     await form.getByRole('button', {name: 'Save', exact: true}).click();

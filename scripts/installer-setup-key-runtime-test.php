@@ -35,6 +35,14 @@
  *   blocked, and installs with it;
  * - the owner's email is verified at the time of the install in UTC, though
  *   the site's time zone is America/Phoenix;
+ * - every time the installer writes with the database's clock, the
+ *   owner's created and updated times, each setting's and each migration's,
+ *   is the time of the install in UTC: its connection uses a UTC session.
+ *   That shows only on a database server whose own time zone is not UTC,
+ *   where a session left in the server's zone writes the server's local
+ *   time. CI runs one database job with such a server and sets
+ *   BMS_TEST_DATABASE_OFF_UTC=1 there, which fails the test if the server
+ *   is on UTC after all; on a server on UTC the test says it cannot tell;
  * - in a subfolder, every installer link, redirect, stylesheet, and session
  *   cookie stays inside the subfolder, and the owner is signed in after
  *   installing;
@@ -98,6 +106,22 @@ function bms_installer_lines(string $path): int
 {
     clearstatcache(true, $path);
     return is_file($path) ? count(array_filter(explode("\n", (string)file_get_contents($path)))) : 0;
+}
+
+/**
+ * The database server's own offset from UTC in seconds, as a session that
+ * keeps the server's time zone sees it.
+ */
+function bms_installer_server_offset(): int
+{
+    $pdo = new PDO('mysql:host=' . getenv('BMS_DB_HOST') . ';dbname=' . getenv('BMS_DB_NAME') . ';charset=utf8mb4', (string)getenv('BMS_DB_USER'), (string)getenv('BMS_DB_PASS'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    return (int)$pdo->query('SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW())')->fetchColumn();
+}
+
+/** An offset from UTC in seconds as UTC+hh:mm or UTC-hh:mm. */
+function bms_installer_offset_label(int $seconds): string
+{
+    return 'UTC' . ($seconds < 0 ? '-' : '+') . sprintf('%02d:%02d', intdiv(abs($seconds), 3600), intdiv(abs($seconds) % 3600, 60));
 }
 
 /** Run PHP code with an installed copy's database.php loaded; returns what it prints. */
@@ -400,7 +424,10 @@ try {
                 $tag . 'Without that confirmation setup is refused and nothing is written');
             $setupForm['private_storage_verified'] = '1';
         }
+        $utcNow = static fn(): int => (int)strtotime((string)bts_pdo()->query("SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s')")->fetchColumn() . ' UTC');
+        $installStarted = $utcNow();
         $installed = bts_http($base . $p . '/install.php?step=setup', $visitor, $setupForm);
+        $installEnded = $utcNow();
         @unlink($probeUnavailable);
         bts_check($installed['status'] === 302 && rtrim($installed['location'], '/') === $p . '/admin', $tag . 'Installation completes with the key' . (isset($setupForm['private_storage_verified']) ? ' and the confirmation' : '') . ' and leads to ' . $p . '/admin');
         clearstatcache();
@@ -411,6 +438,25 @@ try {
         $verifiedAt = bts_pdo()->query("SELECT DATE_FORMAT(email_verified_at, '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s') FROM `{$tablePrefix}users` WHERE username = 'owner'")->fetch(PDO::FETCH_NUM) ?: ['', ''];
         bts_check($verifiedAt[0] !== '' && abs((int)strtotime($verifiedAt[0] . ' UTC') - (int)strtotime($verifiedAt[1] . ' UTC')) <= 300,
             $tag . 'The owner\'s email is verified at the time of the install in UTC, in a site set to America/Phoenix (' . $verifiedAt[0] . ', UTC now ' . $verifiedAt[1] . ')');
+        // The installer's writes with the database's clock, NOW(), against the
+        // database's UTC clock read just before and after the install.
+        $written = bts_pdo()->query("SELECT 'the owner created_at', DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') FROM `{$tablePrefix}users` WHERE username = 'owner'"
+            . " UNION ALL SELECT 'the owner updated_at', DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') FROM `{$tablePrefix}users` WHERE username = 'owner'"
+            . " UNION ALL SELECT CONCAT('settings updated_at of ', setting_key), DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') FROM `{$tablePrefix}settings`"
+            . " UNION ALL SELECT CONCAT('migrations ran_at of ', migration), DATE_FORMAT(ran_at, '%Y-%m-%d %H:%i:%s') FROM `{$tablePrefix}migrations`")->fetchAll(PDO::FETCH_NUM);
+        $outside = array_values(array_filter($written, static function (array $row) use ($installStarted, $installEnded): bool {
+            $time = strtotime((string)$row[1] . ' UTC');
+            return $time === false || $time < $installStarted - 2 || $time > $installEnded + 2;
+        }));
+        $serverOffset = bms_installer_server_offset();
+        bts_check(count($written) > 10 && $outside === [],
+            $tag . 'The installer writes the ' . count($written) . ' times it takes from the database\'s clock in UTC, between ' . gmdate('H:i:s', $installStarted) . ' and ' . gmdate('H:i:s', $installEnded)
+            . ' UTC, on a database server at ' . bms_installer_offset_label($serverOffset) . ($outside === [] ? '' : ': ' . implode(', ', array_map(static fn(array $row): string => $row[0] . ' is ' . $row[1], array_slice($outside, 0, 5)))));
+        if ((string)getenv('BMS_TEST_DATABASE_OFF_UTC') === '1') {
+            bts_check($serverOffset !== 0, $tag . 'This job\'s database server is not on UTC (BMS_TEST_DATABASE_OFF_UTC=1), so the check above can tell a UTC session from the server\'s own: it is at ' . bms_installer_offset_label($serverOffset));
+        } elseif ($serverOffset === 0) {
+            fwrite(STDOUT, 'NOTE ' . $tag . 'This database server is on UTC, where a session left in the server\'s time zone writes UTC too, so the check above cannot tell them apart. CI\'s database job whose server is not on UTC runs it with BMS_TEST_DATABASE_OFF_UTC=1.' . "\n");
+        }
         bts_check(!is_file($appDir . '/_bonumark_stream/setup-key.php') && !is_file($attemptsPath), $tag . 'Installation deletes the setup key and its attempt record');
         bts_check(bts_http($base . $p . '/admin/', $visitor)['status'] === 200, $tag . 'The new owner is signed in to Admin');
 

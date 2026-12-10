@@ -94,7 +94,7 @@ function bms_sec_repository_only_boundary(string $tree): array
         }
         $checks = ['.gitattributes is in the form the release tools read' => true, '.gitattributes export-ignores itself' => in_array('.gitattributes', $paths, true)];
         foreach ($paths as $path) {
-            $checks['/' . $path . ', which .gitattributes export-ignores, is in this repository tree'] = file_exists($tree . '/' . rtrim($path, '/'));
+            $checks['/' . $path . ', which .gitattributes export-ignores, is in this repository tree'] = bm_export_ignored_present($tree, $path);
         }
         return $checks;
     }

@@ -73,8 +73,12 @@ function br_package(string $source, string $work, string $version): string
     mkdir($root, 0700, true);
     bts_copy_tree($source, $root);
     // The paths the source's .gitattributes export-ignores, as git archive.
-    foreach (bm_export_ignored_paths($source) ?? [] as $repositoryOnly) {
-        str_ends_with($repositoryOnly, '/') ? bts_remove_tree($root . '/' . rtrim($repositoryOnly, '/')) : @unlink($root . '/' . $repositoryOnly);
+    $ignored = bm_export_ignored_paths($source) ?? [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
+        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($item->getPathname(), strlen($root) + 1));
+        if (bm_export_ignored($relative . ($item->isDir() && !$item->isLink() ? '/' : ''), $ignored)) {
+            $item->isDir() && !$item->isLink() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+        }
     }
     @mkdir($root . '/media', 0700);
     foreach (['media/.htaccess', 'media/.gitkeep'] as $packaged) {

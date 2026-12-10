@@ -541,16 +541,25 @@ try {
     bts_check($listed['code'] === 0 && str_contains($listed['output'], 'Package-managed file integrity: PASS') && !str_contains($listed['output'], '.github') && !str_contains($listed['output'], 'CLAUDE.md'),
         'The deployment check skips manifest entries for repository files the release does not manage');
 
+    // The site was copied from this tree, tests included. The packages it
+    // upgraded to leave the tests out, as release packages do, so the
+    // upgrades removed them as obsolete package files.
+    bts_check(!file_exists($root . '/scripts/smoke-test.php') && is_file($root . '/scripts/deploy-update.php'),
+        'The upgrades removed the tests the site had, which the packages do not hold, and kept the owner tools');
+
     // The package smoke test is for a release tree, not an installed site:
-    // either installed.lock or config.php marks one.
+    // either installed.lock or config.php marks one. A site installed from
+    // a checkout has it, so this tree's copy runs from inside the site.
     $smokeRefusal = 'Bonumark package smoke test is for a clean source/release tree, not an installed site. Use Admin > System Check for live installation diagnostics.';
+    copy($source . '/scripts/smoke-test.php', $root . '/scripts/smoke-test.php');
     $smoke = bms_finish_cli([$root . '/scripts/smoke-test.php'], $root);
+    unlink($root . '/scripts/smoke-test.php');
     bts_check($smoke['code'] === 2 && trim($smoke['output']) === $smokeRefusal, 'The package smoke test refuses to run in an installed site, with exit code 2, and points to Admin > System Check');
     $marked = [];
     foreach (['installed.lock', 'config.php'] as $marker) {
         @mkdir($work . '/smoke-' . $marker . '/scripts', 0755, true);
         @mkdir($work . '/smoke-' . $marker . '/_bonumark_stream', 0755, true);
-        copy($root . '/scripts/smoke-test.php', $work . '/smoke-' . $marker . '/scripts/smoke-test.php');
+        copy($source . '/scripts/smoke-test.php', $work . '/smoke-' . $marker . '/scripts/smoke-test.php');
         file_put_contents($work . '/smoke-' . $marker . '/_bonumark_stream/' . $marker, $marker === 'config.php' ? "<?php\nreturn [];\n" : '');
         $run = bms_finish_cli([$work . '/smoke-' . $marker . '/scripts/smoke-test.php'], $work . '/smoke-' . $marker);
         $marked[] = $marker . ': ' . $run['code'] . ' ' . (trim($run['output']) === $smokeRefusal ? 'refused' : 'ran');

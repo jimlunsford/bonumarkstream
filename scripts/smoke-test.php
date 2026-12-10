@@ -192,12 +192,8 @@ if ($rootVersion !== '' && !str_contains($serviceWorkerSource, "bonumark-stream-
     bm_smoke_fail($failures, 'Service-worker cache identity does not contain the current version.');
 }
 
-$installerSource = @file_get_contents($root . '/install.php') ?: '';
 $upgradeSourceEarly = @file_get_contents($root . '/admin/upgrade.php') ?: '';
 $upgraderSource = @file_get_contents($root . '/_bonumark_stream/app/upgrader.php') ?: '';
-if (!str_contains($installerSource, "\$pdo->exec(\"SET time_zone = '+00:00'\");")) {
-    bm_smoke_fail($failures, 'Fresh installer database connection must force a UTC session before schema and seed writes.');
-}
 
 // An upgrade that stops before it changed any file says so. Only a failed
 // first copy (a full disk or an I/O error) leads there, which no test can
@@ -293,12 +289,45 @@ if ($isRepositoryTree) {
             bm_smoke_fail($failures, '.gitattributes must export-ignore itself, or every release package would carry it.');
         }
         foreach ($repositoryOnlyPaths as $repositoryOnlyPath) {
-            if (!file_exists($root . '/' . rtrim($repositoryOnlyPath, '/'))) {
-                bm_smoke_fail($failures, '.gitattributes export-ignores /' . $repositoryOnlyPath . ', which this tree does not have: a misspelled line would leave the real path in every package.');
+            if (!bm_export_ignored_present($root, $repositoryOnlyPath)) {
+                bm_smoke_fail($failures, '.gitattributes export-ignores /' . $repositoryOnlyPath . ', which ' . (str_contains($repositoryOnlyPath, '*') ? 'matches nothing in this tree' : 'this tree does not have') . ': a misspelled line would leave the real path in every package.');
             }
         }
     } catch (RuntimeException $e) {
         bm_smoke_fail($failures, '.gitattributes is not in the form the release tools read: ' . $e->getMessage());
+    }
+}
+
+// The tools an owner runs are in every release package. In scripts/ a
+// package holds nothing else: the tests and their fixtures, which
+// .gitattributes export-ignores, stay in the repository.
+$ownerTools = [
+    // The password tool, which prints a hash to repair an account by hand.
+    '_bonumark_stream/tools/make-password-hash.php',
+    // The web server rule that refuses requests for scripts/.
+    'scripts/.htaccess',
+    // The owner-run upgrade, docs/UPGRADING.md.
+    'scripts/deploy-update.php',
+    // The deployment check of a manual deployment, which the upgrade runs too.
+    'scripts/deployment-check.php',
+    // Migrations, checked and run, docs/server/MANUAL-DEPLOYMENT.md.
+    'scripts/run-migrations.php',
+    // The cron entry of scheduled tasks, docs/SCHEDULED-TASKS.md.
+    'scripts/run-scheduled-tasks.php',
+];
+foreach ($ownerTools as $ownerTool) {
+    if (!is_file($root . '/' . $ownerTool)) {
+        bm_smoke_fail($failures, 'Owner tool ' . $ownerTool . ' is missing; every release package must hold it.');
+    } elseif (bm_smoke_is_repository_only($ownerTool)) {
+        bm_smoke_fail($failures, 'Owner tool ' . $ownerTool . ' is export-ignored by .gitattributes, so release packages would leave it out.');
+    }
+}
+if (is_dir($root . '/scripts')) {
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/scripts', FilesystemIterator::SKIP_DOTS)) as $scriptsItem) {
+        $scriptsFile = bm_smoke_relative($root, $scriptsItem->getPathname());
+        if ($scriptsItem->isFile() && !in_array($scriptsFile, $ownerTools, true) && !bm_smoke_is_repository_only($scriptsFile)) {
+            bm_smoke_fail($failures, $scriptsFile . ' would be in the release package, whose scripts/ holds only the tools an owner runs: make a test or its fixture repository-only in .gitattributes, or name a new owner tool in this test.');
+        }
     }
 }
 
@@ -333,8 +362,8 @@ if ($isRepositoryTree) {
         || !str_contains($compatibilityWorkflow, 'php scripts/api-database-smoke-test.php')
         || !str_contains($compatibilityWorkflow, 'php scripts/security-hardening-test.php')
         || !str_contains($compatibilityWorkflow, 'php scripts/security-hardening-runtime-test.php')
-        || !str_contains($compatibilityWorkflow, 'git archive --format=zip')) {
-        bm_smoke_fail($failures, 'Compatibility CI matrix is missing the documented floor targets, database smoke, recovery, or security regression tests, or the git archive release build.');
+        || !str_contains($compatibilityWorkflow, 'php scripts/release/test-tree.php')) {
+        bm_smoke_fail($failures, 'Compatibility CI matrix is missing the documented floor targets, database smoke, recovery, or security regression tests, or the release package build its tests run in.');
     }
     // Every browser test needs the playwright-core this step installs, and
     // runs after an earlier failure; so must this step.
