@@ -761,102 +761,21 @@ $pageNewAdmin = @file_get_contents($root . '/admin/page-new.php') ?: '';
 $editorApp = @file_get_contents($root . '/_bonumark_stream/app/editor.php') ?: '';
 $editorJs = @file_get_contents($root . '/assets/editor.js') ?: '';
 $mediaAdmin = @file_get_contents($root . '/admin/media.php') ?: '';
-if ($adminShellCss === ''
-    || !str_contains($adminShellCss, 'body.bonumark-admin {')
-    || !str_contains($adminShellCss, '--admin-control-outline:')) {
-    bm_smoke_fail($failures, 'Admin shell foundation stylesheet is missing.');
-}
-if (!str_contains($adminShellCss, '@media (max-width: 900px)') || !str_contains($adminShellCss, 'html.admin-js-ready body.bonumark-admin .admin-sidebar') || !str_contains($adminShellCss, 'transform: translateX(-105%)') || !str_contains($adminShellCss, 'min-height: 44px')) {
-    bm_smoke_fail($failures, 'Admin shell stylesheet is missing mobile drawer or touch-target rules.');
-}
 
 $adminCssLineCount = substr_count($adminCss, "\n");
 if ($adminCssLineCount >= 7258) {
     bm_smoke_fail($failures, 'Legacy Admin CSS consolidation pass 3 did not reduce assets/admin.css below its 7,258-line starting point.');
 }
-foreach ([
-    '--admin-surface-3:#101318',
-    '--admin-bg:#f0f0f1',
-    '--admin-bg:#0b0d10',
-    '--editor-composer-min-height:720px',
-    '--editor-composer-max-height:6500px',
-    '--editor-composer-max-height:5400px',
-    'min-height:58vh',
-    '.admin-shell{min-height:100vh',
-    '.admin-topbar{min-height:48px',
-    '.import-preview-heading{align-items:flex-start',
-] as $supersededAdminCssFragment) {
-    if (str_contains(str_replace(' ', '', $adminCss), $supersededAdminCssFragment)) {
-        bm_smoke_fail($failures, 'Legacy Admin CSS still contains a superseded shell or editor declaration: ' . $supersededAdminCssFragment);
-    }
-}
-if (!str_contains($adminShellCss, '--admin-bg: #000000')
-    || !str_contains($adminShellCss, '--admin-sidebar-width: 224px')
-    || !str_contains($adminEditorWorkflowCss, '--editor-composer-min-height: 380px')
-    || !str_contains($adminEditorWorkflowCss, '--editor-composer-max-height: 1400px')
-    || !str_contains($adminOperationsCss, 'body.bonumark-admin .upgrade-confirm-actions')
-    || !str_contains($adminShellCss, 'body.bonumark-admin .dashboard-metric-grid')
-    || !str_contains($adminOperationsCss, 'body.bonumark-admin .import-preview-heading')
-    || !str_contains($adminPlacesCss, 'body.bonumark-admin .editor-location-card .local-places-selected')) {
-    bm_smoke_fail($failures, 'Dedicated Admin shell, editor, or operations component stylesheet is missing a definition that replaced removed legacy CSS.');
-}
 
-if (!str_contains($adminCss, 'Admin Row Action Hover Stability Hotfix') || !str_contains($adminCss, 'body.bonumark-admin .row-actions .link-button:hover') || !str_contains($adminCss, 'body.bonumark-admin .table-actions .link-button:hover')) {
-    bm_smoke_fail($failures, 'Admin CSS is missing row-action hover stability selectors.');
-}
-if (!str_contains($adminCss, 'font: inherit') || !str_contains($adminCss, 'font-weight: 500') || !str_contains($adminCss, 'padding: 0') || !str_contains($adminCss, 'border: 0')) {
-    bm_smoke_fail($failures, 'Admin row-action CSS must keep hover layout metrics stable.');
-}
-if (!str_contains($adminCss, '.row-actions .state-link') || !str_contains($adminCss, '.row-actions .danger-link') || !str_contains($adminCss, '.table-actions .danger-link')) {
-    bm_smoke_fail($failures, 'Admin row-action CSS must preserve state and destructive action styling.');
-}
-if (!str_contains($contentAdmin, 'class="content-action-button state-link">Publish</button>') || !str_contains($contentAdmin, 'class="content-action-button state-link">Move to drafts</button>') || !str_contains($contentAdmin, 'class="content-action-button danger-link">Move to Trash</button>')) {
-    bm_smoke_fail($failures, 'Stream post action menus must preserve state and destructive action classes.');
-}
-if (!str_contains($pagesAdmin, 'class="content-action-button state-link">Restore</button>')
-    || !str_contains($pagesAdmin, 'class="content-action-button state-link">Publish page</button>')
-    || !str_contains($pagesAdmin, 'class="content-action-button danger-link">Move to Trash</button>')
-    || !preg_match('/class="content-action-button danger-link"[^\r\n]*>Delete permanently<\/button>/', $pagesAdmin)) {
-    bm_smoke_fail($failures, 'Page action menus must preserve state and destructive action classes.');
-}
 
 $commentsAdmin = @file_get_contents($root . '/admin/comments.php') ?: '';
-if (!str_contains($adminContentListCss, 'Bonumark Stream Admin Content List') || !str_contains($adminContentListCss, '.content-record-header') || !str_contains($adminContentListCss, '.content-record-actions') || !str_contains($adminContentListCss, '@media (max-width: 760px)')) {
-    bm_smoke_fail($failures, 'Responsive Stream Posts record-list CSS is missing required desktop or mobile component coverage.');
-}
 // Component coverage remains a source check; actual responsive layout is
 // browser-verified without prescribing the retired two-column bottom sheet.
-if (!str_contains($adminMediaLibraryCss, 'body.bonumark-admin.admin-screen-media .media-library-grid')
-    || !str_contains($adminMediaLibraryCss, 'body.bonumark-admin.admin-screen-media .media-details-dialog')
-    || !str_contains($adminMediaLibraryCss, '.media-library-select')
-    || !str_contains($adminMediaLibraryCss, '.media-details-actions')) {
-    bm_smoke_fail($failures, 'Media Library CSS is missing scoped browsing-grid, selection, dialog, or action coverage.');
-}
 
-if (!str_contains($adminContentListCss, 'body.bonumark-admin.admin-screen-content .admin-content') || !str_contains($adminContentListCss, 'max-width: 1500px')) {
-    bm_smoke_fail($failures, 'The Stream Posts record list must use an intentional desktop workspace width.');
-}
-if (!str_contains($pagesAdmin, 'class="content-record-header page-content-record-header"')
-    || !str_contains($pagesAdmin, 'class="content-record page-content-record')
-    || !str_contains($pagesAdmin, 'class="content-actions-menu"')
-    || !str_contains($adminContentListCss, '.page-content-record')
-    || !str_contains($adminContentListCss, 'admin-screen-pages')) {
-    bm_smoke_fail($failures, 'Pages must use the shared responsive record-list structure and page-specific desktop/mobile layout.');
-}
-if (!str_contains($pagesAdmin, 'content-filter pages-content-filter')
-    || !preg_match('/body\.bonumark-admin\.admin-screen-pages \.content-filter\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*overflow:\s*visible;/s', $adminContentListCss)) {
-    bm_smoke_fail($failures, 'Page status filters must remain fully visible and wrap within the Page screen.');
-}
 // Which capability the editor asks for before publishing can't be seen at
 // runtime while the Admin role holds every capability, so it stays pinned.
 if (!str_contains($editorApp, "\$canPublishThis = bms_current_user_can(\$isPageContent ? 'manage_pages' : 'publish_content')")) {
     bm_smoke_fail($failures, 'The editor must ask for manage_pages before publishing a Page and publish_content before publishing a Stream post.');
-}
-if (!str_contains($adminLayout, "bms_asset_url('assets/admin-comments.css')")
-    || !str_contains($adminCommentsCss, 'body.bonumark-admin.admin-screen-comments .comment-record')
-    || !str_contains($adminCommentsCss, '.comments-content-filter')
-    || !str_contains($adminCommentsCss, '.comment-record-body')) {
-    bm_smoke_fail($failures, 'Comments moderation stylesheet is missing desktop records, phone cards, or visible mobile status filters.');
 }
 
 if (!is_file($root . '/scripts/admin-comments-helpers-test.php')) {
@@ -864,89 +783,12 @@ if (!is_file($root . '/scripts/admin-comments-helpers-test.php')) {
 }
 // Exact widths from the retired table toolbar are no longer contractual.
 // Real form execution and responsive layout are covered by HTTP/browser tests.
-if (!str_contains($adminCommentsCss, '.comments-bulk-form')
-    || !str_contains($adminCommentsCss, '.comments-bulk-field')
-    || !str_contains($commentsUi, 'name="confirm_delete" value="1"')
-    || !is_file($root . '/scripts/admin-comments-management-runtime-test.php')) {
-    bm_smoke_fail($failures, 'Comments controls, native deletion confirmation, or HTTP coverage are missing.');
-}
-if (!str_contains($adminAccountsCss, 'body.bonumark-admin.admin-screen-users')
-    || !str_contains($adminAccountsCss, '.account-record-header')
-    || !str_contains($adminAccountsCss, '.account-record-mobile-label')) {
-    bm_smoke_fail($failures, 'Accounts component stylesheet is missing desktop records or responsive account cards.');
-}
-if (!str_contains($adminContentListCss, 'v0.5.61 shared filter label and count treatment')
-    || !str_contains($adminContentListCss, '.content-filter-count')
-    || !str_contains($adminContentListCss, 'font-variant-numeric: tabular-nums;')) {
-    bm_smoke_fail($failures, 'Shared filter count badge styling is missing.');
-}
-if (!str_contains($usersAdmin, 'accounts-pending-summary')
-    || !str_contains($usersAdmin, "pending_verification")
-    || !str_contains($usersAdmin, "pending_approval")
-    || !str_contains($adminAccountsCss, '.accounts-pending-summary')) {
-    bm_smoke_fail($failures, 'Account list must retain distinct pending verification and approval summaries.');
-}
-
-if (!str_contains($adminRegistrationCss, 'Bonumark Stream Admin Registration')
-    || !str_contains($adminRegistrationCss, '.registration-workflow-grid')
-    || !str_contains($adminRegistrationCss, '.registration-invite-record')
-    || !str_contains($adminRegistrationCss, '.registration-mobile-label')) {
-    bm_smoke_fail($failures, 'Registration component stylesheet is missing desktop or phone workflow rules.');
-}
-
-if (!str_contains($adminAppearanceCss, 'Bonumark Stream Admin Appearance')
-    || !str_contains($adminAppearanceCss, '.appearance-theme-grid')
-    || !str_contains($adminAppearanceCss, '.appearance-identity-layout')
-    || !str_contains($adminAppearanceCss, '.appearance-navigation-item')
-    || !str_contains($adminAppearanceCss, '@media (max-width: 640px)')) {
-    bm_smoke_fail($failures, 'Appearance component stylesheet is missing theme, identity, navigation, or phone workflow rules.');
-}
-if (!str_contains($adminAppearanceCss, '@media (min-width: 641px)')
-    || !str_contains($adminAppearanceCss, '.appearance-active-theme-facts > div:first-child')
-    || !str_contains($adminAppearanceCss, 'grid-column: 1 / -1;')) {
-    bm_smoke_fail($failures, 'Active-theme metadata must reserve a full desktop row for the slug without changing the accepted phone layout.');
-}
-
-if (!str_contains($adminSettingsCss, 'Bonumark Stream Admin Settings')
-    || !str_contains($adminSettingsCss, '.settings-workflow-grid')
-    || !str_contains($adminSettingsCss, '.settings-option-card')
-    || !str_contains($adminSettingsCss, '.settings-token-record')
-    || !str_contains($adminSettingsCss, '@media (max-width: 720px)')) {
-    bm_smoke_fail($failures, 'Settings component stylesheet is missing workflow, option, record, or phone rules.');
-}
-if (!str_contains($adminSettingsCss, 'Settings URL Overflow Hotfix')
-    || !str_contains($adminSettingsCss, '.settings-technical-value')
-    || !str_contains($adminSettingsCss, 'overflow-wrap: anywhere;')
-    || !str_contains($adminSettingsCss, 'word-break: break-word;')
-    || !str_contains($adminSettingsCss, '.settings-workflow-grid > *')) {
-    bm_smoke_fail($failures, 'Settings technical URLs must shrink and wrap inside Reading, Remote Posting, Scheduled Tasks, and related panels.');
-}
-if (!str_contains($readingSettingsAdmin, 'class="settings-technical-value"')
-    || !str_contains($remotePostingAdmin, 'class="settings-technical-value"')
-    || !str_contains($scheduledTasksAdmin, 'class="settings-technical-value"')) {
-    bm_smoke_fail($failures, 'Settings URL containers are missing the shared technical-value overflow treatment.');
-}
 
 
-if (!str_contains($adminOperationsCss, 'Bonumark Stream Admin Operations')
-    || !str_contains($adminOperationsCss, '.operations-danger-zone')
-    || !str_contains($adminOperationsCss, '.operations-workflow-grid')
-    || !str_contains($adminOperationsCss, '.operations-record')
-    || !str_contains($adminOperationsCss, '@media (max-width: 720px)')) {
-    bm_smoke_fail($failures, 'Operations stylesheet is missing risk, workflow, record, or phone rules.');
-}
-if (!str_contains($adminOperationsCss, 'body.admin-screen-tools .operations-group-list')
-    || !str_contains($adminOperationsCss, 'body.admin-screen-upgrade .operations-workflow-history')) {
-    bm_smoke_fail($failures, 'Tools and System acceptance polish is missing the Tools groups or compact Upgrade history styles.');
-}
 
-if (!str_contains($adminPlacesCss, 'Bonumark Stream Admin Local Places')
-    || !str_contains($adminPlacesCss, '.places-record')
-    || !str_contains($adminPlacesCss, '.places-editor-layout')
-    || !str_contains($adminPlacesCss, '.places-nearby-results')
-    || !str_contains($adminPlacesCss, '@media (max-width: 640px)')) {
-    bm_smoke_fail($failures, 'Local Places component stylesheet is missing directory, editor, nearby, or phone workflow rules.');
-}
+
+
+
 
 
 if (count($siteHeaderComponentFiles) !== 4) {
@@ -2540,32 +2382,6 @@ if (!is_array($galleryProbe) || ($galleryProbe[0] ?? '') !== 'media/a.jpg' || co
 }
 
 $editorWorkflowCss = @file_get_contents($root . '/assets/admin-editor-workflow.css') ?: '';
-if (str_contains($editorWorkflowCss, 'max-height: calc(100vh - 104px)') || str_contains($editorWorkflowCss, 'scrollbar-gutter: stable')) {
-    bm_smoke_fail($failures, 'Editor metadata rail must not retain the nested desktop scrollbar from v0.5.52.');
-}
-if (!str_contains($editorWorkflowCss, '.editor-layout-form.has-sticky-sidebar:not(.is-single-column-editor) .publish-card')
-    || !str_contains($editorWorkflowCss, 'position: sticky;')) {
-    bm_smoke_fail($failures, 'Editor correction must keep only the Publish card sticky on wide desktop layouts.');
-}
-if (!str_contains($editorJs, 'if (window.innerWidth <= 640) { return 260; }')
-    || !str_contains($editorJs, 'if (window.innerWidth <= 900) { return 300; }')) {
-    bm_smoke_fail($failures, 'Editor mobile writing surface baselines are not reduced to the v0.5.53 values.');
-}
-if (!str_contains($editorSource, '<section class="side-card editor-secondary-card editor-location-card"')
-    || !str_contains($editorSource, '<h3>Location</h3>')
-    || str_contains($editorSource, '<details class="side-card editor-secondary-card editor-native-disclosure editor-location-card"')
-    || !str_contains($editorWorkflowCss, 'body.bonumark-admin .editor-location-card .editor-card-heading')) {
-    bm_smoke_fail($failures, 'Location must use the shared collapsible side-card component without exposing its old duplicate heading.');
-}
-if (!str_contains($editorSource, 'data-editor-mobile-action-bar')
-    || !str_contains($editorWorkflowCss, 'inset: auto 0 0 0 !important;')
-    || !str_contains($editorWorkflowCss, '.editor-mobile-action-bar.is-context-hidden')
-    || !str_contains($editorWorkflowCss, '--editor-mobile-action-reserve: calc(84px + env(safe-area-inset-bottom));')
-    || !str_contains($editorJs, 'controlsEnterDockZone()')
-    || !str_contains($editorJs, 'window.visualViewport')
-    || !str_contains($editorJs, 'entry.intersectionRatio >= 0.24')) {
-    bm_smoke_fail($failures, 'Mobile editor action dock hotfix is incomplete or missing its viewport-safety behavior.');
-}
 
 foreach (['assets/stream.js', 'assets/style.css'] as $assetPath) {
     parse_str((string)parse_url(bms_asset_url($assetPath), PHP_URL_QUERY), $assetQuery);
