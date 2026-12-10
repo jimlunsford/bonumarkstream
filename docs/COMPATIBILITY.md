@@ -56,8 +56,8 @@ The repository workflow under `.github/workflows/compatibility.yml` exercises th
 | --- | --- | --- |
 | 8.1 | MySQL 8.0 | Documented PHP/database floor |
 | 8.1 | MariaDB 10.6 | Documented PHP/database floor |
-| 8.3 | MySQL 8.4 | Newer MySQL LTS reference |
-| 8.3 | MariaDB 11.4 | Newer MariaDB LTS reference |
+| 8.3 | MySQL 8.4 | Newer MySQL LTS reference; also System's Chrome acceptance and the dead CSS browser regressions |
+| 8.3 | MariaDB 11.4 | Newer MariaDB LTS reference; also System's Chrome acceptance |
 | 8.4 | MariaDB 11.4 | Newer PHP, with the MariaDB LTS reference on a server whose own time zone is UTC+05:45 |
 | 8.5 | MySQL 8.4 | Newest PHP, with the MySQL LTS reference |
 
@@ -82,6 +82,8 @@ Each matrix job then runs:
 The first job, the path filter, runs `scripts/release/path-filter.php`, which compares the change with its base and prints each path it touches and the decision. When every path is a repository-only document, a Markdown file that `.gitattributes` export-ignores such as the roadmap, the database jobs are skipped, and the path filter and the PHP 8.4 and 8.5 lint jobs run alone; GitHub counts a skipped job as passed. Any other change runs every job: application code, tests, release tools, `BUILDS.json`, `.gitattributes`, and the workflow itself. A `release/**` branch, a manual run, and a change the script cannot compare with its base run every job too.
 
 Two more jobs run on PHP 8.4 and PHP 8.5 without a database and answer in about a minute. Every PHP file must lint without a deprecation notice, and the tests above that need no database (Admin UI, public semantics, timestamp, Unicode metadata including the no-mbstring fallback, security hardening, account security, content portability, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments helper test, and the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives) must pass without printing one. The database jobs on PHP 8.4 and 8.5 run the full suite as well.
+
+Tests that need an earlier version's source get it from a commit each database job fetches: the upgrade tests of migrations 0036 and 0037, the export between sites test, which imports a Full export made before exported creation times carried their UTC offset, and the Editor Recovery tests, which run the editors of earlier builds. None of them skips a section for want of its source. A job that does not run System's Chrome acceptance names the jobs that do.
 
 The PHP 8.4 job's database server keeps its clock in UTC+05:45, a time zone no test site uses, and the job sets `BMS_TEST_DATABASE_OFF_UTC=1`. There, `scripts/installer-setup-key-runtime-test.php` checks that every time the installer takes from the database's clock is written in UTC, so an installer that left its database session in the server's time zone fails, and the test fails if that server is on UTC after all. On a server on UTC the check cannot tell the two apart, and the test prints a note that says so.
 

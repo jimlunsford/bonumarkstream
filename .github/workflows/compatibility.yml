@@ -158,17 +158,20 @@ jobs:
           - php: '8.1'
             database_image: 'mariadb:10.6'
             database_label: 'MariaDB 10.6 floor'
-          # The dead CSS browser regressions run here only, and a
-          # release-candidate package is uploaded from here on the strict
-          # path.
+          # System's Chrome acceptance runs in the two PHP 8.3 jobs, one for
+          # each server. The dead CSS browser regressions, which take about
+          # ten minutes, run in the MySQL one only, and a release-candidate
+          # package is uploaded from it on the strict path.
           - php: '8.3'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
+            system_chrome: true
             browser_css: true
             release_candidate: true
           - php: '8.3'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS'
+            system_chrome: true
           # The newest PHP versions, each with one of the two servers. The
           # MariaDB server's own time zone is UTC+05:45, used by no test
           # site, so a time written in the server's zone instead of UTC
@@ -291,6 +294,11 @@ jobs:
           # saved to it, and then to this source.
           prepare 0ea797cfa79fd6aed5cbedb63f83bbd83a053790 "$RUNNER_TEMP/bonumark-stream-0ea797c"
           echo "BMS_TRASH_TEXT_TEST_BASE=$RUNNER_TEMP/bonumark-stream-0ea797c" >> "$GITHUB_ENV"
+          # 0f232c7, on Work 53's branch, the commit before Work 53 gave
+          # exported creation times their UTC offset. The export between
+          # sites test imports its Full export, written without offsets.
+          prepare 0f232c77269e8bb8db7ecd6663d6595bc8a528f0 "$RUNNER_TEMP/bonumark-stream-0f232c7"
+          echo "BMS_SITES_TEST_PREVIOUS_SOURCE=$RUNNER_TEMP/bonumark-stream-0f232c7" >> "$GITHUB_ENV"
           # The builds whose editor Editor Recovery's PHP port follows:
           # v0.8.7 (2e25085), and v0.8.5 (52607fd), v0.5.42 (800ee4d) and
           # v0.5.0 (237c12a), which hold every editor script of v0.5.0 to
@@ -512,17 +520,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run System interface HTTP regression test
+      - name: Run System interface HTTP regression test${{ matrix.system_chrome && ', with Chrome acceptance' || '; Chrome acceptance runs in the PHP 8.3 jobs' }}
         if: always()
         env:
-          BMS_SYSTEM_BROWSER_REPORT: ${{ matrix.php == '8.3' && matrix.database_image == 'mysql:8.4' && format('{0}/bms-system-browser', runner.temp) || '' }}
+          BMS_SYSTEM_BROWSER_REPORT: ${{ matrix.system_chrome && format('{0}/bms-system-browser', runner.temp) || '' }}
+          BMS_SYSTEM_BROWSER_ELSEWHERE: ${{ !matrix.system_chrome && 'it runs in the PHP 8.3 jobs, MySQL current LTS and MariaDB current LTS, not in this one' || '' }}
         run: php scripts/admin-system-runtime-test.php
 
       - name: Retain synthetic System browser evidence
-        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
+        if: always() && matrix.system_chrome
         uses: actions/upload-artifact@v4
         with:
-          name: system-browser-evidence
+          name: system-browser-evidence-${{ strategy.job-index }}
           path: |
             ${{ runner.temp }}/bms-system-browser/evidence/browser-results.json
             ${{ runner.temp }}/bms-system-browser/screenshots/*.png
@@ -634,7 +643,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Run dead Admin CSS browser regression
+      - name: Run dead Admin CSS browser regression (PHP 8.3 / MySQL current LTS job only)
         if: always() && matrix.browser_css
         env:
           BMS_ADMIN_CSS_REPORT: ${{ runner.temp }}/bms-admin-css
@@ -654,7 +663,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Run dead theme CSS browser regression
+      - name: Run dead theme CSS browser regression (PHP 8.3 / MySQL current LTS job only)
         if: always() && matrix.browser_css
         env:
           BMS_THEME_CSS_REPORT: ${{ runner.temp }}/bms-theme-css

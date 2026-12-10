@@ -570,7 +570,8 @@ if($browserReport!==''){
     if($browser['status']!==0){throw new RuntimeException('Chrome acceptance failed.');}
     if(hash_file('sha256',$root.'/VERSION')!==$baselineVersion || (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn()!==$migrationCount){throw new RuntimeException('Browser verification altered software or migrations.');}
 }else{
-    bts_skip('Chrome acceptance of System', 'BMS_SYSTEM_BROWSER_REPORT is unset.');
+    // BMS_SYSTEM_BROWSER_ELSEWHERE names where it runs instead, as CI does.
+    bts_skip('Chrome acceptance of System', (string)getenv('BMS_SYSTEM_BROWSER_ELSEWHERE') ?: 'BMS_SYSTEM_BROWSER_REPORT is unset.');
 }
 
 bts_finish('System runtime regression');
