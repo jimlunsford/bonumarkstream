@@ -11,7 +11,37 @@ on:
 permissions:
   contents: read
 
+env:
+  # What a change is compared with: the pull request's base, the branch's
+  # previous head for a push, or the default branch for a push that creates
+  # a branch and for a manual run.
+  BMS_BASE_REVISION: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.event.repository.default_branch }}
+  BMS_BRANCH: ${{ github.head_ref || github.ref_name }}
+
 jobs:
+  # Whether the database jobs run. They are skipped for a change that
+  # touches only repository-only documents, Markdown files .gitattributes
+  # export-ignores, such as the roadmap; everything else runs them, the
+  # workflow included. See scripts/release/path-filter.php.
+  path-filter:
+    name: Path filter
+    runs-on: ubuntu-latest
+    outputs:
+      database: ${{ steps.filter.outputs.database }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Decide whether the database jobs run
+        id: filter
+        run: php scripts/release/path-filter.php --fetch --event "$GITHUB_EVENT_NAME" --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
+
   # PHP 8.4 and 8.5: every PHP file must lint without a deprecation, and the
   # tests that need no database must pass without printing one. Full
   # database jobs on these versions come later.
@@ -113,6 +143,8 @@ jobs:
 
   php-database-matrix:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
+    needs: path-filter
+    if: needs.path-filter.outputs.database == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -190,12 +222,6 @@ jobs:
 
       - name: Decide whether the strict release steps run
         working-directory: ${{ github.workspace }}
-        env:
-          # The commit this change is compared with: the pull request's base,
-          # the branch's previous head for a push, or the default branch for
-          # a push that creates a branch and for a manual run.
-          BMS_BASE_REVISION: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.event.repository.default_branch }}
-          BMS_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           # Strict on a release/ branch, and on any branch whose change
           # touches VERSION or the release manifest. Writes BMS_STRICT and

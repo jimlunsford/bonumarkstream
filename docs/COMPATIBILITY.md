@@ -59,7 +59,7 @@ The repository workflow under `.github/workflows/compatibility.yml` exercises th
 | 8.3 | MySQL 8.4 | Newer MySQL LTS reference |
 | 8.3 | MariaDB 11.4 | Newer MariaDB LTS reference |
 
-Every job first builds the release ZIP of the commit with `scripts/release/test-tree.php`, which runs `scripts/release/build.sh` and extracts the ZIP into a clean folder, and then makes a test tree: the extracted package with the commit's repository-only files added. Every step runs in the test tree unless it names the checkout, so every suite tests the package's own files. `.gitattributes` is the one list of the repository-only paths: the paths it marks `export-ignore`, `.gitattributes` itself included. Release ZIPs are built with `git archive`, which leaves those paths out. The release manifest never lists them, and the strict package smoke test fails if a release package holds a file its manifest does not list.
+Every job but the path filter, described below, first builds the release ZIP of the commit with `scripts/release/test-tree.php`, which runs `scripts/release/build.sh` and extracts the ZIP into a clean folder, and then makes a test tree: the extracted package with the commit's repository-only files added. Every step runs in the test tree unless it names the checkout, so every suite tests the package's own files. `.gitattributes` is the one list of the repository-only paths: the paths it marks `export-ignore`, `.gitattributes` itself included. Release ZIPs are built with `git archive`, which leaves those paths out. The release manifest never lists them, and the strict package smoke test fails if a release package holds a file its manifest does not list.
 
 Each matrix job then runs:
 
@@ -76,6 +76,8 @@ Each matrix job then runs:
 - the migration-recovery smoke test
 - the disposable Remote Posting API database smoke test
 - the security hardening HTTP regression test
+
+The first job, the path filter, runs `scripts/release/path-filter.php`, which compares the change with its base and prints each path it touches and the decision. When every path is a repository-only document, a Markdown file that `.gitattributes` export-ignores such as the roadmap, the database jobs are skipped, and the path filter and the PHP 8.4 and 8.5 lint jobs run alone; GitHub counts a skipped job as passed. Any other change runs every job: application code, tests, release tools, `BUILDS.json`, `.gitattributes`, and the workflow itself. A `release/**` branch, a manual run, and a change the script cannot compare with its base run every job too.
 
 A separate job runs on PHP 8.4 and PHP 8.5 without a database. Every PHP file must lint without a deprecation notice, and the tests above that need no database (Admin UI, public semantics, timestamp, Unicode metadata including the no-mbstring fallback, security hardening, account security, content portability, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments helper test, and the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives) must pass without printing one. Database jobs on PHP 8.4 and 8.5 are not part of the workflow yet.
 
