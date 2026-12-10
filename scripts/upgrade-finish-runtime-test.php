@@ -768,6 +768,8 @@ PHP);
     if ($isRoot) {
         $refused = bms_finish_cli([$ownerHelper, '--check', $probe['zip']], $recoveryRoot);
         bts_check($refused['code'] === 1 && trim($refused['output']) === $rootRefusal, 'Run by the root user, the owner-run helper stops without --allow-root');
+    } else {
+        bts_skip('Run by the root user, the owner-run helper stops without --allow-root', 'the test does not run as root here; the check above makes the helper see a root user instead');
     }
     $unattended = bms_finish_cli(array_merge([$ownerHelper], $allowRoot, [$probe['zip']]), $recoveryRoot);
     bts_check($unattended['code'] === 1 && str_contains($unattended['output'], "Privilege escalation: NONE\n") && str_ends_with(trim($unattended['output']), 'Non-interactive execution requires --yes after you review the plan.'),

@@ -800,6 +800,9 @@ bts_section('The public Profile', static function () use ($site, $base, &$owner,
             bts_check($picture instanceof DOMElement && $picture->getAttribute('class') === 'profile-photo-picture' && $source instanceof DOMElement && $source->getAttribute('sizes') === $photoSizes && profile_widths($modern) === $modernWidths && profile_candidates_serve($site, $modern, 'image/webp'), 'A photo ' . $width . ' wide offers WebP candidates ' . implode(', ', $modernWidths) . ' before its image');
         }
     }
+    if (!$webp) {
+        bts_skip('The photos\' WebP picture sources', 'GD has no WebP support here.');
+    }
 
     // The head: Open Graph, Twitter and profile tags, and ProfilePage data.
     $canonical = $base . '/profile/owner';
