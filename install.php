@@ -378,7 +378,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
         $site = [
             'site_name' => trim((string)($_POST['site_name'] ?? 'Bonumark Stream')),
-            'site_tagline' => trim((string)($_POST['site_tagline'] ?? 'A self-hosted microblog stream for owning short-form publishing.')),
+            'site_tagline' => trim((string)($_POST['site_tagline'] ?? bms_default_settings()['site_tagline'])),
             'author_name' => trim((string)($_POST['display_name'] ?? 'Admin')),
             'timezone' => trim((string)($_POST['timezone'] ?? 'UTC')),
             'base_path' => bm_detect_base_path_from_request(),
@@ -527,7 +527,7 @@ if ($step === 'setup') {
       <input type="hidden" name="install_token" value="<?= htmlspecialchars(bm_install_token(), ENT_QUOTES, 'UTF-8') ?>">
       <h2>Site</h2>
       <?php bm_field('site_name', 'Site Name', (string)($posted['site_name'] ?? 'Bonumark Stream')); ?>
-      <?php bm_field('site_tagline', 'Tagline', (string)($posted['site_tagline'] ?? 'A self-hosted microblog stream for owning short-form publishing.'), 'text', '', false); ?>
+      <?php bm_field('site_tagline', 'Tagline', (string)($posted['site_tagline'] ?? bms_default_settings()['site_tagline']), 'text', '', false); ?>
       <?php bm_timezone_select('timezone', 'Timezone', (string)($posted['timezone'] ?? date_default_timezone_get()), 'Choose the timezone Bonumark Stream should use for dates and timestamps.'); ?>
       <?php bm_readonly_info('Detected Site URL', bm_detect_base_url_from_request(), 'Bonumark Stream detects this from the URL used to run the installer so most users do not have to type it manually.'); ?>
       <?php bm_readonly_info('Detected Base Path', bm_detect_base_path_from_request() !== '' ? bm_detect_base_path_from_request() : '/', 'Root installs use /. Subfolder installs are detected automatically.'); ?>

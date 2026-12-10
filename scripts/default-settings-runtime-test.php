@@ -39,8 +39,8 @@ const DS_OWNER = ['username' => 'owner', 'display_name' => 'Default Settings Own
 // Times the migrations write, which differ from one run to the next.
 const DS_TIMES = ['stream_published_at_utc_cutover'];
 
-/** Install the site through its installer, step by step, as a browser does. */
-function ds_install(string $id): void
+/** Install the site through its installer, step by step, as a browser does, and return the setup step's form. */
+function ds_install(string $id): string
 {
     $root = bts_site($id)['root'];
     $cookies = [];
@@ -62,6 +62,7 @@ function ds_install(string $id): void
     if ($setup['status'] !== 302 || !is_file($root . '/_bonumark_stream/installed.lock')) {
         throw new RuntimeException('The installer did not install the site (HTTP ' . $setup['status'] . ').');
     }
+    return (string)$form['body'];
 }
 
 /** The settings rows of the site's tables. */
@@ -96,7 +97,7 @@ fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . "\nSource: " . $source . "\n");
 
 bts_section('A site installed by its installer', static function () use ($source): void {
     $site = bts_site_start(['source' => $source, 'install' => false]);
-    ds_install($site);
+    $setupForm = ds_install($site);
     $installed = ds_rows($site);
 
     // A second site with only the migrations run: the rows they store.
@@ -125,6 +126,11 @@ bts_section('A site installed by its installer', static function () use ($source
     bts_check($entered === ['author_name' => DS_OWNER['display_name'], 'mail_from_email' => DS_OWNER['email'], 'mail_from_name' => DS_SITE['site_name'],
         'site_admin_email' => DS_OWNER['email'], 'site_name' => DS_SITE['site_name'], 'site_tagline' => DS_SITE['site_tagline'], 'timezone' => DS_SITE['timezone']],
         'The settings hold the values entered in the installer');
+    // Work 63: the installer offers the default tagline, and PACKAGE.json names the same one.
+    $offered = preg_match('/<input [^>]*name="site_tagline" value="([^"]*)"/', $setupForm, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : null;
+    $packageTagline = json_decode((string)@file_get_contents($source . '/_bonumark_stream/PACKAGE.json'), true)['tagline'] ?? null;
+    bts_check($offered === $data['settings']['site_tagline'] && $packageTagline === $offered,
+        'The installer offers the default tagline, ' . var_export($offered, true) . ', and PACKAGE.json names the same one');
     $fromDefaults = array_diff_key($data['settings'], array_flip(['site_name', 'site_tagline', 'timezone', 'author_name', 'base_path', 'base_url', 'mail_from_name', 'mail_from_email']));
     $differences = ds_differences(array_map('strval', $fromDefaults), array_intersect_key($installed, $fromDefaults));
     bts_check($differences === [], 'The other ' . count($fromDefaults) . ' settings of bms_default_settings() are stored with their defaults' . ($differences === [] ? '' : ":\n    " . implode("\n    ", $differences)));
