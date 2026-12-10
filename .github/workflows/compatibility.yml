@@ -43,8 +43,10 @@ jobs:
         run: php scripts/release/path-filter.php --fetch --event "$GITHUB_EVENT_NAME" --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
 
   # PHP 8.4 and 8.5: every PHP file must lint without a deprecation, and the
-  # tests that need no database must pass without printing one. Full
-  # database jobs on these versions come later.
+  # tests that need no database must pass without printing one. These jobs
+  # answer in about a minute, and they are the only jobs that run for a
+  # change to repository-only documents. The database jobs below run the
+  # full suite on these versions too.
   php-next-lint:
     name: PHP ${{ matrix.php }} / lint and database-free tests
     runs-on: ubuntu-latest
@@ -156,12 +158,24 @@ jobs:
           - php: '8.1'
             database_image: 'mariadb:10.6'
             database_label: 'MariaDB 10.6 floor'
+          # The dead CSS browser regressions run here only, and a
+          # release-candidate package is uploaded from here on the strict
+          # path.
           - php: '8.3'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
+            browser_css: true
+            release_candidate: true
           - php: '8.3'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS'
+          # The newest PHP versions, each with one of the two servers.
+          - php: '8.4'
+            database_image: 'mariadb:11.4'
+            database_label: 'MariaDB current LTS'
+          - php: '8.5'
+            database_image: 'mysql:8.4'
+            database_label: 'MySQL current LTS'
 
     services:
       database:
@@ -614,7 +628,7 @@ jobs:
           retention-days: 14
 
       - name: Run dead Admin CSS browser regression
-        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
+        if: always() && matrix.browser_css
         env:
           BMS_ADMIN_CSS_REPORT: ${{ runner.temp }}/bms-admin-css
         run: |
@@ -622,7 +636,7 @@ jobs:
           php scripts/admin-css-runtime-test.php
 
       - name: Retain dead Admin CSS browser results
-        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
+        if: always() && matrix.browser_css
         uses: actions/upload-artifact@v4
         with:
           name: admin-css-browser
@@ -634,7 +648,7 @@ jobs:
           retention-days: 14
 
       - name: Run dead theme CSS browser regression
-        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
+        if: always() && matrix.browser_css
         env:
           BMS_THEME_CSS_REPORT: ${{ runner.temp }}/bms-theme-css
         run: |
@@ -642,7 +656,7 @@ jobs:
           php scripts/theme-css-runtime-test.php
 
       - name: Retain dead theme CSS browser results
-        if: always() && matrix.php == '8.3' && matrix.database_image == 'mysql:8.4'
+        if: always() && matrix.browser_css
         uses: actions/upload-artifact@v4
         with:
           name: theme-css-browser
@@ -925,7 +939,7 @@ jobs:
         run: sha256sum "$BMS_PACKAGE_ZIP"
 
       - name: Upload release-candidate package
-        if: ${{ matrix.php == '8.3' && matrix.database_image == 'mysql:8.4' && env.BMS_STRICT == '1' }}
+        if: ${{ matrix.release_candidate && env.BMS_STRICT == '1' }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BMS_PACKAGE_NAME }}

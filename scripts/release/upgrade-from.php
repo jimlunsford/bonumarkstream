@@ -495,11 +495,16 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
     bts_section('A site installed from v' . $previous['version'] . ' and upgraded to v' . $new['version'] . ' with ' . $how, static function () use ($previous, $new, $upgrader): void {
         $label = 'v' . $previous['version'] . '-' . $upgrader;
         $site = ep_site($previous['root'], $label, '');
+        // The site runs the earlier release until the upgrade: on PHP 8.4 and
+        // later, the deprecations of that release's own code are noted, not
+        // failed (ep_split_earlier_deprecations()).
+        $site['earlier'] = $previous['version'];
         $root = bts_site($site['id'])['root'];
         bts_check(trim((string)file_get_contents($root . '/VERSION')) === $previous['version'], 'The site runs v' . $previous['version'] . ' before the upgrade');
         $owner = ep_install($site, true);
         bmu_add_records($site, $owner);
         $before = bmu_state($site);
+        ep_check_no_errors($site, 'v' . $previous['version'] . ' with its records, before the upgrade,');
 
         if ($upgrader === 'helper') {
             // The source's own owner-run helper installs the new package, as
@@ -512,12 +517,14 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
             $started = microtime(true);
             [$code, $stdout, $stderr] = ep_cli($site, $arguments);
             fwrite(STDOUT, '  ' . str_replace("\n", "\n  ", trim($stdout . "\n" . $stderr)) . "\n");
-            $diagnostics = ep_php_diagnostics($stdout . "\n" . $stderr);
+            [$diagnostics, $excused] = ep_split_earlier_deprecations($site, ep_php_diagnostics($stdout . "\n" . $stderr));
+            ep_report_excused($site, 'v' . $previous['version'] . "'s owner-run helper", $excused);
             bts_check($completed($code, $stdout) && str_contains($stdout, 'Version: v' . $previous['version'] . ' -> v' . $new['version']),
                 'v' . $previous['version'] . "'s scripts/deploy-update.php upgrades the site to v" . $new['version'] . ' on the first attempt (exit ' . $code . ', ' . number_format(microtime(true) - $started, 1) . ' s)');
             bts_check($code === 0 && str_contains($stdout, 'Deployment check passed.') && !str_contains($stdout . $stderr, 'FAIL:'),
                 'Its closing deployment check finishes the upgrade and passes, so the owner is shown no error');
-            bts_check($diagnostics === [], 'The upgrade prints no PHP error, warning, notice or deprecation' . ($diagnostics === [] ? '' : ":\n    " . implode("\n    ", $diagnostics)));
+            bts_check($diagnostics === [], 'The upgrade prints no PHP error, warning, notice or deprecation' . ($excused === [] ? '' : ' but those of v' . $previous['version'] . "'s own code, noted above")
+                . ($diagnostics === [] ? '' : ":\n    " . implode("\n    ", $diagnostics)));
             if (!$completed($code, $stdout) && preg_match(BMU_RETRY, $stdout . $stderr) === 1) {
                 // The upgrader kept the new files and asks for the same package
                 // again. Run the retry it asks for, once, to report whether the
@@ -561,6 +568,8 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
                 ep_check_no_errors($site, 'The retry');
             }
         }
+        // From here the site runs the new release, and nothing is excused.
+        $site['earlier'] = '';
         bmu_restart_with_new_rules($site);
 
         // The site now holds the new package: its version and every

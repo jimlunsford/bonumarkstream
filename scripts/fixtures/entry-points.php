@@ -12,6 +12,10 @@
  * runs the owner's CLI tools; ep_activitypub_on() turns ActivityPub on, as a
  * site behind an HTTPS proxy has it. Every check is a bts_check().
  *
+ * A site that runs an earlier release before its upgrade names it in its
+ * 'earlier' entry: on PHP 8.4 and later, the deprecations of that release's
+ * own code are reported, not failed (ep_split_earlier_deprecations()).
+ *
  * Every HTML answer of a crawl is also held to the page rules (Work 62C):
  * it carries the Content Security Policy, and its markup holds no inline
  * script, no event handler attribute and no javascript: address. See
@@ -244,12 +248,63 @@ function ep_errors(array $site): array
     return $lines;
 }
 
+/**
+ * The newest release whose own code PHP 8.4 and later report deprecations
+ * for. v0.8.7 and earlier releases call what PHP 8.5 deprecates, such as
+ * curl_close() and imagedestroy(), and read the $http_response_header
+ * variable, which PHP 8.5 reports each time it compiles functions.php; this
+ * release's code does none of that.
+ */
+const EP_LAST_RELEASE_WITH_DEPRECATIONS = '0.8.7';
+
+/**
+ * Split a site's PHP diagnostics into those that fail and the deprecations
+ * excused: on PHP 8.4 and later, while the site still runs an earlier
+ * release up to EP_LAST_RELEASE_WITH_DEPRECATIONS (its 'earlier' entry),
+ * that release's deprecations are excused, since nothing can change its
+ * code. An error, warning or notice always fails, and once the site runs
+ * this release ('earlier' empty), so does every deprecation.
+ *
+ * @return array{0: list<string>, 1: list<string>}
+ */
+function ep_split_earlier_deprecations(array $site, array $diagnostics): array
+{
+    $earlier = (string)($site['earlier'] ?? '');
+    if (PHP_VERSION_ID < 80400 || $earlier === '' || version_compare($earlier, EP_LAST_RELEASE_WITH_DEPRECATIONS, '>')) {
+        return [array_values($diagnostics), []];
+    }
+    $failing = [];
+    $excused = [];
+    foreach ($diagnostics as $line) {
+        if (preg_match('/^(?:\[[^\]]+\] )?(?:PHP )?Deprecated:/i', ltrim($line)) === 1) {
+            $excused[] = $line;
+        } else {
+            $failing[] = $line;
+        }
+    }
+    return [$failing, $excused];
+}
+
+/** Report the deprecations ep_split_earlier_deprecations() excused, each message once. */
+function ep_report_excused(array $site, string $what, array $excused): void
+{
+    if ($excused === []) {
+        return;
+    }
+    $messages = array_values(array_unique(array_map(static fn(string $line): string => trim((string)preg_replace('/^\[[^\]]+\] /', '', trim($line))), $excused)));
+    fwrite(STDOUT, '  NOTE ' . $site['label'] . ': ' . $what . ' logs ' . count($excused) . ' deprecation' . (count($excused) === 1 ? '' : 's') . ' of v' . $site['earlier']
+        . "'s own code on PHP " . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . ', which that release cannot change, and which the site no longer runs once it is upgraded:' . "\n    "
+        . implode("\n    ", array_slice($messages, 0, 10)) . (count($messages) > 10 ? "\n    and " . (count($messages) - 10) . ' more' : '') . "\n");
+}
+
 function ep_check_no_errors(array $site, string $what): void
 {
     $logged = ep_errors($site);
-    $errors = $logged['php'];
+    [$errors, $excused] = ep_split_earlier_deprecations($site, $logged['php']);
     bts_check($errors === [], $site['label'] . ': ' . $what . ' logs no PHP error, warning, notice or deprecation'
+        . ($excused === [] ? '' : ' but those of v' . $site['earlier'] . "'s own code, noted below")
         . ($errors === [] ? '' : " (" . count($errors) . "):\n    " . implode("\n    ", array_slice($errors, 0, 40))));
+    ep_report_excused($site, $what, $excused);
     foreach ($logged['application'] as $line) {
         fwrite(STDOUT, '  logged by Bonumark: ' . $line . "\n");
     }

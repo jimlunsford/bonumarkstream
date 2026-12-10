@@ -78,8 +78,13 @@ bts_section('A site installed by this source', static function () use ($source, 
 
 bts_section('A site installed by v0.8.7 and upgraded to this source', static function () use ($source, $v087, $includes): void {
     $site = ep_site($v087, 'upgraded', $includes);
+    // The site runs v0.8.7 until this source is copied over it: on PHP 8.4
+    // and later, the deprecations of v0.8.7's own code are noted, not failed
+    // (ep_split_earlier_deprecations()).
+    $site['earlier'] = '0.8.7';
     $owner = ep_install($site);
     ep_add_records($site, $owner);
+    $site['earlier'] = '';
     $root = bts_site($site['id'])['root'];
     bts_copy_tree($source, $root);
     [$code, $stdout, $stderr] = ep_cli($site, ['scripts/run-migrations.php', '--run', '--confirm-backup', '--from-version=0.8.7']);
