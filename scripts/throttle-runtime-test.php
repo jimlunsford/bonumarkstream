@@ -224,6 +224,12 @@ bts_section('Sign-in on the account page trips where it always has', static func
     $address = '127.0.0.31';
     $wrong = '';
     for ($attempt = 0; $attempt < 5; $attempt++) {
+        if ($attempt === 4) {
+            // Attempts are stored to the second, as they always were: the
+            // fifth starts just after a second begins, so the next attempt
+            // follows it within the one-second delay.
+            usleep((int)((1 - fmod(microtime(true), 1)) * 1_000_000) + 20_000);
+        }
         $response = th_account($site, $jar, $address, 'login', ['username' => 'writer', 'password' => 'not-the-password-' . $attempt]);
         $wrong = $wrong === '' ? th_flash($response['body']) : $wrong;
     }
