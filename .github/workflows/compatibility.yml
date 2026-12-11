@@ -126,6 +126,8 @@ jobs:
           run_test scripts/markdown-renderer-corpus-test.php
           run_test scripts/account-security-test.php
           run_test scripts/salted-hash-test.php
+          run_test scripts/secrets-test.php
+          run_test scripts/outbound-request-test.php
           run_test scripts/content-portability-test.php
           run_test scripts/admin-flash-exception-test.php
           run_test scripts/admin-error-messages-test.php
@@ -341,7 +343,8 @@ jobs:
           # v0.8.7 (2e25085), and v0.8.5 (52607fd), v0.5.42 (800ee4d) and
           # v0.5.0 (237c12a), which hold every editor script of v0.5.0 to
           # v0.8.5. The differential test runs each build's editor in Chrome
-          # against the port.
+          # against the port. The likes table test runs each build's own
+          # installer.
           builds_root="$RUNNER_TEMP/bonumark-stream-builds"
           rm -rf "$builds_root"
           for build in v0.8.7:2e25085412ccd0e58c1f90eb0117fccd57a56cc9 v0.8.5:52607fd8d332af544250b936744bd09c4cd23f07 \
@@ -377,6 +380,8 @@ jobs:
           php scripts/markdown-renderer-corpus-test.php
           php scripts/account-security-test.php
           php scripts/salted-hash-test.php
+          php scripts/secrets-test.php
+          php scripts/outbound-request-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
           php scripts/admin-error-messages-test.php
@@ -450,6 +455,10 @@ jobs:
       - name: Run security hardening HTTP regression test
         if: always()
         run: php scripts/security-hardening-runtime-test.php
+
+      - name: Run ZIP entries regression test
+        if: always()
+        run: php scripts/zip-entries-runtime-test.php
 
       - name: Run accounts, sessions, and abuse limits HTTP regression test
         if: always()
@@ -528,6 +537,10 @@ jobs:
       - name: Run Settings detail HTTP regression test
         if: always()
         run: php scripts/admin-settings-detail-runtime-test.php
+
+      - name: Run Theme Settings test
+        if: always()
+        run: php scripts/theme-settings-runtime-test.php
 
       - name: Run refused Admin actions HTTP regression test
         if: always()
@@ -743,6 +756,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Run pending share test
+        if: always()
+        run: php scripts/share-target-pending-runtime-test.php
+
       - name: Run Media library HTTP regression test
         if: always()
         run: php scripts/admin-media-runtime-test.php
@@ -947,6 +964,18 @@ jobs:
         if: always()
         run: php scripts/api-allow-header-runtime-test.php
 
+      - name: Run API media temporary files test
+        if: always()
+        run: php scripts/api-media-temp-runtime-test.php
+
+      - name: Run API idempotency test
+        if: always()
+        run: php scripts/api-idempotency-runtime-test.php
+
+      - name: Run pending account counts test
+        if: always()
+        run: php scripts/user-pending-counts-runtime-test.php
+
       - name: Run public notices HTTP regression test
         if: always()
         run: php scripts/public-notices-runtime-test.php
@@ -958,6 +987,14 @@ jobs:
       - name: Run like cookie HTTP regression test
         if: always()
         run: php scripts/like-cookie-runtime-test.php
+
+      - name: Run likes table test
+        if: always()
+        run: php scripts/likes-table-runtime-test.php
+
+      - name: Run mail relay upgrade test
+        if: always()
+        run: php scripts/mail-relay-upgrade-test.php
 
       - name: Run public sessions HTTP regression test
         if: always()

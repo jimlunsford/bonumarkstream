@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/markdown.php';
-require_once __DIR__ . '/network-guard.php';
+require_once __DIR__ . '/outbound-request.php';
 
 
 function bms_link_preview_first_url(string $text): string
@@ -44,99 +44,47 @@ function bms_link_preview_trim_text(string $value, int $limit = 180): string
     return $value;
 }
 
-function bms_link_preview_ip_is_public(string $ip): bool
+/**
+ * The HTML of the page at $url, for its preview: at most $limit bytes, read
+ * through bms_outbound_request() over http or https on the standard ports,
+ * within 5 seconds. A redirect is not followed. $transport and $resolver
+ * stand in for cURL and DNS, as bms_outbound_request() describes.
+ */
+function bms_link_preview_fetch_html(string $url, int $limit = 262144, ?callable $transport = null, ?callable $resolver = null): string
 {
-    return bms_network_ip_is_public($ip);
-}
-
-/** @return list<string> */
-function bms_link_preview_public_host_ips(string $host): array
-{
-    return bms_network_public_host_ips($host);
-}
-
-/** @return array{scheme:string,host:string,port:int,ips:list<string>}|null */
-function bms_link_preview_fetch_target(string $url): ?array
-{
-    $parts = parse_url($url);
-    if (!is_array($parts)) {
-        return null;
-    }
-    $scheme = strtolower((string)($parts['scheme'] ?? ''));
-    $host = strtolower(trim((string)($parts['host'] ?? ''), " \t\n\r\0\x0B[]"));
-    if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
-        return null;
-    }
-    $port = isset($parts['port']) ? (int)$parts['port'] : ($scheme === 'https' ? 443 : 80);
-    if (!in_array($port, [80, 443], true)) {
-        return null;
-    }
-    $ips = bms_link_preview_public_host_ips($host);
-    if ($ips === []) {
-        return null;
-    }
-    return ['scheme' => $scheme, 'host' => $host, 'port' => $port, 'ips' => $ips];
-}
-
-function bms_link_preview_fetch_html(string $url, int $limit = 262144): string
-{
-    $target = bms_link_preview_fetch_target($url);
-    if ($target === null) {
-        throw new RuntimeException('That URL cannot be previewed safely.');
-    }
-    if (!function_exists('curl_init')) {
-        throw new RuntimeException('Safe link previews require the PHP cURL extension. Ask the host to enable cURL.');
+    try {
+        $response = bms_outbound_request($url, [
+            'schemes' => ['http', 'https'],
+            'ports' => [80, 443],
+            'fragment' => true,
+            'user_agent' => 'Bonumark Stream Link Preview',
+            'headers' => ['Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1'],
+            'connect_timeout' => 3,
+            'timeout' => 5,
+            'max_bytes' => $limit,
+            'oversize' => 'truncate',
+            'max_redirects' => 0,
+            'return_redirect' => true,
+            'transport' => $transport,
+            'resolver' => $resolver,
+        ]);
+    } catch (BmsOutboundRequestException $e) {
+        // A page that stopped part way still has a preview in what came.
+        $response = $e->partial();
+        if ((string)($response['body'] ?? '') === '') {
+            throw new RuntimeException(match ($e->reason()) {
+                'url', 'scheme', 'host', 'credentials', 'fragment', 'port', 'local_name', 'unresolved', 'not_public' => 'That URL cannot be previewed safely.',
+                'curl' => 'Safe link previews require the PHP cURL extension. Ask the host to enable cURL.',
+                'init' => 'Could not start the preview request.',
+                'connected_address' => 'Preview request connected to an unsafe address.',
+                default => 'Preview request failed.',
+            }, 0, $e);
+        }
     }
 
-    $buffer = '';
-    $host = $target['host'];
-    $port = (int)$target['port'];
-    $resolved = array_values(array_unique($target['ips']));
-    $ch = curl_init($url);
-    if (!$ch) {
-        throw new RuntimeException('Could not start the preview request.');
-    }
-
-    $curlOptions = [
-        CURLOPT_RETURNTRANSFER => false,
-        CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_CONNECTTIMEOUT => 3,
-        CURLOPT_TIMEOUT => 5,
-        CURLOPT_USERAGENT => 'Bonumark Stream Link Preview',
-        CURLOPT_HTTPHEADER => ['Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1'],
-        CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$buffer, $limit): int {
-            $remaining = $limit - strlen($buffer);
-            if ($remaining <= 0) {
-                return 0;
-            }
-            $buffer .= substr($chunk, 0, $remaining);
-            return strlen($chunk);
-        },
-    ];
-    if (defined('CURLOPT_PROTOCOLS')) {
-        $curlOptions[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
-    }
-    if (defined('CURLOPT_REDIR_PROTOCOLS')) {
-        $curlOptions[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
-    }
-    if ($resolved !== [] && defined('CURLOPT_RESOLVE')) {
-        $curlOptions[CURLOPT_RESOLVE] = [$host . ':' . $port . ':' . $resolved[0]];
-    }
-
-    curl_setopt_array($ch, $curlOptions);
-    curl_exec($ch);
-    $error = curl_error($ch);
-    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-    $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-    $primaryIp = defined('CURLINFO_PRIMARY_IP') ? (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP) : '';
-    unset($ch);
-
-    if ($primaryIp !== '' && (!bms_link_preview_ip_is_public($primaryIp) || !in_array($primaryIp, $resolved, true))) {
-        throw new RuntimeException('Preview request connected to an unsafe address.');
-    }
-    if ($error !== '' && $buffer === '') {
-        throw new RuntimeException('Preview request failed.');
-    }
+    $buffer = (string)($response['body'] ?? '');
+    $status = (int)($response['status'] ?? 0);
+    $type = (string)($response['content_type'] ?? '');
     if ($status >= 400 && $buffer === '') {
         throw new RuntimeException('Preview request returned an error.');
     }

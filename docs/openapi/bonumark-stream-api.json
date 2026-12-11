@@ -161,10 +161,24 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "409": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "413": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "description": "Too large: payload_too_large (the request body), media_too_large (an uploaded image), content_too_large (the post is longer than 5,000 characters, counting the Markdown of any embedded media), or post_too_large (the post's document).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "422": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -384,7 +398,14 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "422": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "description": "Refused upload: media_file_required (a request that is not JSON, such as a multipart upload, has no file), media_filename_required (a JSON upload has no filename), media_content_required, placeholder_media_rejected, alt_text_invalid, or media_upload_invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1001,7 +1022,7 @@
           "media_file": {
             "type": "string",
             "format": "binary",
-            "description": "Image file to upload. JPG, PNG, GIF, or WebP depending on the site media rules."
+            "description": "Image file to upload. JPG, PNG, GIF, or WebP depending on the site media rules. The field may also be named file, media, or image; a request without a file is refused with media_file_required."
           },
           "alt_text": {
             "type": "string",

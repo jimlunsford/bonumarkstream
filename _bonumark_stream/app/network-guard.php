@@ -4,8 +4,8 @@
  * Shared outbound destination guard.
  *
  * Every server-side fetch of an untrusted URL (link previews, remote media
- * imports, and ActivityPub federation) accepts only public unicast
- * destinations. The decision uses the explicit CIDR denylists below. It does
+ * imports, and ActivityPub federation) goes through outbound-request.php,
+ * which accepts only public unicast destinations. The decision uses the explicit CIDR denylists below. It does
  * not depend on PHP filter flags, whose coverage differs between PHP versions.
  *
  * IPv6 forms that carry an IPv4 destination (IPv4-mapped ::ffff:0:0/96, NAT64
@@ -179,22 +179,29 @@ function bms_network_host_is_local_name(string $host): bool
 }
 
 /**
- * Resolve a host to its addresses and return them only when every address is
- * public. Returns [] for local names, unresolvable hosts, or any non-public
- * address. The caller pins the connection to the returned addresses.
+ * Resolve a host to its addresses and keep them only when every address is
+ * public. Returns the addresses, in the order DNS gave them, and '' as the
+ * problem; or no addresses and the problem: 'local_name' for a name that
+ * always means the local machine or network, 'unresolved' for a host with
+ * no address, or 'not_public' when any address is not public. An IP address
+ * is its own only address. $resolver, given the host, returns its addresses
+ * in place of DNS. The caller pins the connection to the addresses returned.
  *
- * @return list<string>
+ * @return array{addresses:list<string>,problem:string}
  */
-function bms_network_public_host_ips(string $host): array
+function bms_network_resolve_public_host(string $host, ?callable $resolver = null): array
 {
     $host = strtolower(rtrim(trim($host, " \t\n\r\0\x0B[]"), '.'));
     if (bms_network_host_is_local_name($host)) {
-        return [];
+        return ['addresses' => [], 'problem' => 'local_name'];
     }
 
     $ips = [];
     if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
         $ips[] = $host;
+    } elseif ($resolver !== null) {
+        $resolved = $resolver($host);
+        $ips = is_array($resolved) ? $resolved : [];
     } else {
         if (function_exists('dns_get_record')) {
             $records = @dns_get_record($host, DNS_A + DNS_AAAA);
@@ -217,11 +224,19 @@ function bms_network_public_host_ips(string $host): array
     }
 
     $public = [];
-    foreach (array_unique($ips) as $ip) {
-        if (!bms_network_ip_is_public((string)$ip)) {
-            return [];
+    foreach ($ips as $ip) {
+        $ip = trim(is_scalar($ip) ? (string)$ip : '');
+        if ($ip !== '') {
+            $public[$ip] = true;
         }
-        $public[] = (string)$ip;
     }
-    return array_values(array_unique($public));
+    if ($public === []) {
+        return ['addresses' => [], 'problem' => 'unresolved'];
+    }
+    foreach (array_keys($public) as $ip) {
+        if (!bms_network_ip_is_public((string)$ip)) {
+            return ['addresses' => [], 'problem' => 'not_public'];
+        }
+    }
+    return ['addresses' => array_map('strval', array_keys($public)), 'problem' => ''];
 }

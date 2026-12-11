@@ -1,0 +1,408 @@
+<?php
+/**
+ * A share sent while signed out reaches the composer after sign-in (Work 64B).
+ *
+ * The mobile share target starts no session for a sender who is signed
+ * out. Their share waits in pending_shares (migration 0040) behind a
+ * one-time token, which the sign-in page carries back to the share target.
+ * Over HTTP, on a disposable site, the test checks:
+ *
+ * - that a signed-out share leads to sign-in and sets no cookie; that the
+ *   share is kept, cleaned, under the hash of its token, for 15 minutes;
+ *   that the sign-in page says a share is waiting; and that once the owner
+ *   has signed in, the share fills the composer once, under a notice that
+ *   says it was sent while signed out, and its record is gone;
+ * - that a share opens only in a session that signed in after it was sent:
+ *   an owner who was already signed in, and a remembered device that signs
+ *   back in, get nothing from it and are told why, and it is gone; and that
+ *   a remembered device's own share still reaches the composer;
+ * - that at most 200 shares wait at once: with 200 waiting, a signed-out
+ *   share is not kept and its sender is asked to sign in first, a share past
+ *   its time does not count, and a signed-in owner's share is not held;
+ * - that a share waits 15 minutes and is taken once: a share past its time,
+ *   a used token and a token of another form fill nothing and say why,
+ *   shares past their time are deleted by the next share, of two takes of
+ *   one token only the first gets the share, and a commenter who signs in
+ *   takes nothing;
+ * - what a share keeps: a title, text and web address of at most 300,
+ *   10,000 and 2,048 characters, a web address only when it is http or
+ *   https, and text without control characters; and that it fills the
+ *   composer after sign-in as it does when sent signed in;
+ * - that a signed-out sender who is refused sees why, on a page that sets no
+ *   cookie: a share with nothing in it, the share target turned off, too
+ *   many shares from one client, and a share that cannot be kept; that a
+ *   share that cannot be read after sign-in says so; and that a share from
+ *   another site is refused as before;
+ * - that a signed-in owner's share reaches the composer as before, with no
+ *   record kept, and that no share is published or saved as a post.
+ *
+ * Runs against a disposable install (scripts/fixtures/disposable-site.php).
+ * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
+ * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
+ * removed. Application files and the loopback HTTP server are temporary.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$pdo = bts_pdo();
+fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . ' / ' . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n");
+
+$site = bts_site_start([
+    'config' => ['site_name' => 'Pending Share Fixture', 'site_tagline' => 'Shares', 'pwa_enabled' => '1', 'pwa_share_target_enabled' => '1'],
+    'accounts' => ['reader' => 'commenter'],
+]);
+$prefix = bts_site($site)['prefix'];
+$table = $prefix . 'pending_shares';
+$shared = ['title' => 'Field notes', 'text' => 'Low tide at dawn.', 'url' => 'https://example.com/tide'];
+
+$context = [
+    'site' => $site,
+    'pdo' => $pdo,
+    'prefix' => $prefix,
+    'table' => $table,
+    'shared' => $shared,
+    /** Share $form to the share target as a phone's share sheet sends it: a POST with no token. */
+    'share' => static function (array &$cookies, array $form, array $headers = [], array $options = []) use ($site): array {
+        return bts_request($site, '/admin/share-target.php', $cookies, $form, ['headers' => $headers] + $options);
+    },
+    /** The shares that wait, with their lifetime and how far their time of making is from now, in seconds. */
+    'rows' => static function () use ($pdo, $table): array {
+        return $pdo->query('SELECT *, TIMESTAMPDIFF(SECOND, created_at, expires_at) AS lifetime, TIMESTAMPDIFF(SECOND, created_at, UTC_TIMESTAMP()) AS age, CHAR_LENGTH(title) AS title_chars, CHAR_LENGTH(body_text) AS text_chars, CHAR_LENGTH(url) AS url_chars FROM `' . $table . '` ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    },
+    /**
+     * The token in the way back from sign-in that $response leads to,
+     * /admin/login.php?return_to=/admin/share-target.php?pending=<token>, or
+     * '' when it leads anywhere else or carries anything more.
+     */
+    'token' => static function (array $response): string {
+        if ($response['status'] !== 302 || parse_url($response['location'], PHP_URL_PATH) !== '/admin/login.php') {
+            return '';
+        }
+        parse_str((string)parse_url($response['location'], PHP_URL_QUERY), $query);
+        $back = is_string($query['return_to'] ?? null) ? $query['return_to'] : '';
+        parse_str((string)parse_url($back, PHP_URL_QUERY), $inner);
+        $token = is_string($inner['pending'] ?? null) ? $inner['pending'] : '';
+        return array_keys($query) === ['return_to'] && parse_url($back, PHP_URL_PATH) === '/admin/share-target.php' && array_keys($inner) === ['pending'] && preg_match('/^[a-f0-9]{64}$/D', $token) === 1 ? $token : '';
+    },
+    /** Sign in as $username through the sign-in page that returns to $token's share. */
+    'signIn' => static function (string $token, string $username = 'owner') use ($site): array {
+        return bts_sign_in($site, $username, BTS_OWNER_PASSWORD, ['path' => '/admin/login.php?return_to=' . rawurlencode('/admin/share-target.php?pending=' . $token)]);
+    },
+    /**
+     * What the Stream composer on $html holds, decoded; whether it says the
+     * shared content is ready; and whether it says, above the composer's form
+     * and to the text box, that its text came from a share sent while signed
+     * out.
+     */
+    'composer' => static function (string $html): array {
+        $body = preg_match('#<textarea[^>]*\bname="stream_body"[^>]*>(.*?)</textarea>#s', $html, $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : null;
+        $notice = '<p id="stream-compose-shared-notice" class="stream-compose-notice is-warning stream-notice stream-notice-info">This text came from a share sent while signed out. Check it before you post.</p>';
+        $above = preg_match('#<section id="stream-composer"[^>]*>\s*' . preg_quote($notice, '#') . '\s*<form id="stream-composer-form"#', $html) === 1
+            && preg_match('#<textarea[^>]*\baria-describedby="stream-compose-shared-notice #', $html) === 1;
+        return ['body' => $body, 'ready' => str_contains($html, 'Shared content is ready. Edit it, then hit Post.'), 'notice' => $above, 'any_notice' => str_contains($html, 'came from a share sent while signed out')];
+    },
+    /** The notices a public page shows, as text. */
+    'flash' => static function (string $html): string {
+        preg_match_all('#<(?:div|p)\b[^>]*class="[^"]*(?:flash|notice)[^"]*"[^>]*>(.*?)</(?:div|p)>#s', $html, $matches);
+        return trim(preg_replace('/\s+/', ' ', strip_tags(implode(' ', $matches[1]))) ?? '');
+    },
+    /** Whether $response is the page that refuses a signed-out share with $message and HTTP $status, setting no cookie. */
+    'refused' => static function (array $response, int $status, string $message): bool {
+        return $response['status'] === $status
+            && str_contains($response['body'], '<title>Share not received</title>')
+            && str_contains($response['body'], '<div class="flash error" role="alert">' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</div>')
+            && bts_set_cookies($response) === [];
+    },
+    'posts' => static function () use ($pdo, $prefix): int {
+        return (int)$pdo->query('SELECT COUNT(*) FROM `' . $prefix . 'posts`')->fetchColumn();
+    },
+];
+$postsBefore = $context['posts']();
+$noLonger = 'What was shared is no longer waiting: a share waits 15 minutes for sign-in, and reaches the composer once. Share it again.';
+
+bts_section('A share sent while signed out waits for sign-in', static function () use ($context, $noLonger): void {
+    ['site' => $site, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'signIn' => $signIn, 'composer' => $composer, 'flash' => $flash] = $context;
+    $phone = [];
+    $sent = $share($phone, $shared);
+    $token = $tokenOf($sent);
+    bts_check($token !== '', 'A signed-out share leads to sign-in, with a one-time token in the way back (' . $sent['location'] . ')');
+    $location = urldecode(urldecode($sent['location']));
+    bts_check(!str_contains($location, 'Field notes') && !str_contains($location, 'Low tide') && !str_contains($location, 'example.com'), 'The way back carries nothing that was shared');
+    bts_check(bts_set_cookies($sent) === [] && $phone === [], 'The share sets no cookie, so no session is started');
+
+    $held = $rows();
+    bts_check(count($held) === 1 && hash_equals($held[0]['token_hash'], hash('sha256', $token)) && $held[0]['title'] === 'Field notes' && $held[0]['body_text'] === 'Low tide at dawn.' && $held[0]['url'] === 'https://example.com/tide',
+        'The share is kept, under the hash of its token');
+    bts_check(!str_contains((string)json_encode($held), $token), 'The token itself is stored nowhere');
+    bts_check((int)($held[0]['lifetime'] ?? 0) === 900 && abs((int)($held[0]['age'] ?? 999)) <= 60, 'It is kept for 15 minutes from when it was sent (' . ($held[0]['lifetime'] ?? '?') . ' seconds)');
+
+    $login = bts_request($site, '/admin/login.php?return_to=' . rawurlencode('/admin/share-target.php?pending=' . $token), $phone);
+    bts_check($login['status'] === 200 && str_contains($login['body'], '<div class="flash" role="status">Sign in to finish sharing.') && bts_set_cookies($login) === [],
+        'The sign-in page says a share is waiting, and sets no cookie');
+    $plain = bts_request($site, '/admin/login.php', $phone);
+    $other = bts_request($site, '/admin/login.php?return_to=' . rawurlencode('/admin/share-target.php?pending=1'), $phone);
+    bts_check($plain['status'] === 200 && !str_contains($plain['body'], 'Sign in to finish sharing.') && !str_contains($other['body'], 'Sign in to finish sharing.'), 'Without a share to return to, it says nothing of one');
+
+    $signedIn = $signIn($token);
+    $owner = $signedIn['cookies'];
+    bts_check($signedIn['response']['status'] === 302 && $signedIn['response']['location'] === '/admin/share-target.php?pending=' . $token, 'Signing in returns to the share (' . $signedIn['response']['location'] . ')');
+    $back = bts_request($site, $signedIn['response']['location'], $owner);
+    bts_check($back['status'] === 302 && str_ends_with($back['location'], '/?bms-shared=1') && $rows() === [], 'The share target takes the share, deletes it, and opens the composer (' . $back['location'] . ')');
+    $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
+    bts_check($filled['body'] === "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide" && $filled['ready'], 'The composer holds what was shared, and says it is ready');
+    bts_check($filled['notice'], 'Above the composer, a notice says the text came from a share sent while signed out, and the text box refers to it');
+    $after = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
+    bts_check($after['body'] === '' && !$after['any_notice'], 'It fills the composer once, and the notice goes with it');
+    $again = bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+    $home = bts_request($site, '/', $owner);
+    bts_check($again['status'] === 302 && !str_contains($again['location'], 'bms-shared') && str_contains($flash($home['body']), $noLonger), 'The token cannot be used again, and the owner is told why');
+    bts_check($composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'] === '', 'Nothing reaches the composer from a used token');
+});
+
+bts_section('A share waits 15 minutes and is taken once', static function () use ($context, $noLonger): void {
+    ['site' => $site, 'pdo' => $pdo, 'table' => $table, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'signIn' => $signIn, 'composer' => $composer, 'flash' => $flash] = $context;
+    $owner = bts_login($site);
+    $phone = [];
+
+    $token = $tokenOf($share($phone, $shared));
+    $pdo->exec('UPDATE `' . $table . '` SET created_at = UTC_TIMESTAMP() - INTERVAL 901 SECOND, expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND');
+    $late = bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+    $home = bts_request($site, '/', $owner);
+    bts_check($token !== '' && $late['status'] === 302 && !str_contains($late['location'], 'bms-shared') && str_contains($flash($home['body']), $noLonger) && $rows() === [],
+        'A share past its 15 minutes fills nothing, the owner is told why, and it is deleted');
+
+    $insert = $pdo->prepare('INSERT INTO `' . $table . '` (token_hash, title, body_text, url, created_at, expires_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP() - INTERVAL 1000 SECOND, UTC_TIMESTAMP() - INTERVAL 100 SECOND)');
+    for ($index = 0; $index < 3; $index++) {
+        $insert->execute([hash('sha256', 'expired-' . $index), 'Old', 'Past its time.', '']);
+    }
+    $token = $tokenOf($share($phone, $shared));
+    $left = $rows();
+    bts_check(count($left) === 1 && hash_equals($left[0]['token_hash'], hash('sha256', $token)), 'The next share deletes the shares past their time (' . count($left) . ' left)');
+
+    foreach (['1', strtoupper($token), substr($token, 0, 63), $token . '0', $token . "\n"] as $wrong) {
+        $refused = bts_request($site, '/admin/share-target.php?pending=' . rawurlencode($wrong), $owner);
+        bts_request($site, '/', $owner);
+        bts_check($refused['status'] === 302 && !str_contains($refused['location'], 'bms-shared') && count($rows()) === 1, 'A token of another form (' . bts_show(strlen($wrong) > 12 ? substr($wrong, 0, 6) . '…' . strlen($wrong) : $wrong) . ') takes nothing');
+    }
+
+    $reader = $signIn($token, 'reader')['cookies'];
+    $commenter = bts_request($site, '/admin/share-target.php?pending=' . $token, $reader);
+    bts_check($commenter['status'] === 403 && count($rows()) === 1, 'A commenter who signs in with the token is refused and takes nothing (HTTP ' . $commenter['status'] . ')');
+    $signedIn = $signIn($token);
+    $taken = bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
+    bts_check(str_ends_with($taken['location'], '/?bms-shared=1') && $composer(bts_request($site, '/?bms-shared=1', $signedIn['cookies'])['body'])['ready'] && $rows() === [], 'The owner then signs in and takes it');
+
+    $twice = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/pwa.php';
+        $token = bms_share_target_hold(['title' => 'Twice', 'text' => 'Taken once.', 'url' => '']);
+        bts_out([bms_share_target_take_held($token, time()), bms_share_target_take_held($token, time())]);
+        PHP);
+    bts_check($twice === [['share' => ['title' => 'Twice', 'text' => 'Taken once.', 'url' => ''], 'signed_in_before' => false], ['share' => [], 'signed_in_before' => false]] && $rows() === [],
+        'Of two takes of one token, the first gets the share and the second nothing');
+});
+
+bts_section('A share opens only in a session that signed in after it was sent', static function () use ($context, $noLonger): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'signIn' => $signIn, 'composer' => $composer, 'flash' => $flash] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $notOpened = 'What was shared was not opened: it was sent while signed out, after this browser signed in. Share it again.';
+
+    // Signed in a second or more before the share is sent.
+    $owner = bts_login($site);
+    $remembered = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true]);
+    sleep(1);
+    $phone = [];
+    $token = $tokenOf($share($phone, $shared));
+    $opened = bts_request($site, '/admin/share-target.php?pending=' . $token, $owner);
+    $home = bts_request($site, '/', $owner);
+    bts_check($token !== '' && $opened['status'] === 302 && !str_contains($opened['location'], 'bms-shared') && $composer($home['body'])['body'] === '' && str_contains($flash($home['body']), $notOpened),
+        'An owner who was already signed in when the share was sent gets nothing from it, and is told why (' . $flash($home['body']) . ')');
+    bts_check($rows() === [], 'The share is gone, taken once all the same');
+    $later = $signIn($token);
+    bts_request($site, $later['response']['location'], $later['cookies']);
+    bts_check(str_contains($flash(bts_request($site, '/', $later['cookies'])['body']), $noLonger), 'Signing in again afterwards finds nothing waiting');
+
+    // A remembered device whose session has ended signs back in on its own.
+    $device = ['bms_remember' => (string)($remembered['bms_remember'] ?? '')];
+    $token = $tokenOf($share($phone, $shared));
+    $back = bts_request($site, '/admin/share-target.php?pending=' . $token, $device);
+    $home = bts_request($site, '/', $device);
+    bts_check($token !== '' && $back['status'] === 302 && !str_contains($back['location'], 'bms-shared') && str_contains($flash($home['body']), $notOpened) && $composer($home['body'])['body'] === '' && $rows() === [],
+        'A remembered device that signs back in with the link counts from when it was remembered: it gets nothing, and is told why');
+
+    $device = ['bms_remember' => (string)($device['bms_remember'] ?? '')];
+    $own = $share($device, $shared);
+    $filled = $composer(bts_request($site, '/?bms-shared=1', $device)['body']);
+    bts_check(str_ends_with($own['location'], '/?bms-shared=1') && $filled['ready'] && !$filled['any_notice'] && $rows() === [], 'A remembered device\'s own share signs it back in and reaches the composer, with no record kept');
+
+    $unknown = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/pwa.php';
+        $token = bms_share_target_hold(['title' => 'Unknown', 'text' => 'No sign-in time.', 'url' => '']);
+        bts_out(bms_share_target_take_held($token, 0));
+        PHP);
+    bts_check($unknown === ['share' => [], 'signed_in_before' => true] && $rows() === [], 'A session whose sign-in time is not known, as one from before the upgrade, gets nothing from a share');
+});
+
+bts_section('At most 200 shares wait at once', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'table' => $table, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'signIn' => $signIn, 'composer' => $composer, 'refused' => $refused] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $pdo->exec('DELETE FROM `' . $table . '`');
+    $waiting = static fn(): int => (int)$pdo->query('SELECT COUNT(*) FROM `' . $table . '` WHERE expires_at > UTC_TIMESTAMP()')->fetchColumn();
+    $insert = $pdo->prepare('INSERT INTO `' . $table . '` (token_hash, title, body_text, url, created_at, expires_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL 600 SECOND)');
+    for ($index = 1; $index <= 199; $index++) {
+        $insert->execute([hash('sha256', 'waiting-' . $index), 'Waiting', 'Share ' . $index . '.', '']);
+    }
+    $phone = [];
+    $token = $tokenOf($share($phone, $shared));
+    bts_check($token !== '' && $waiting() === 200, 'With 199 shares waiting, a share is kept, the 200th (' . $waiting() . ' waiting)');
+
+    $log = bts_site($site)['root'] . '/http.log';
+    $logBefore = strlen((string)@file_get_contents($log));
+    $full = $share($phone, $shared);
+    bts_check($refused($full, 503, 'What you shared could not be kept while you sign in. Sign in first, then share it again.') && $waiting() === 200 && count($rows()) === 200,
+        'With 200 waiting, the next share is not kept, and its sender is asked to sign in first (HTTP ' . $full['status'] . ', ' . count($rows()) . ' kept)');
+    bts_check(!str_contains(substr((string)@file_get_contents($log), $logBefore), 'error [share-target]'), 'A share refused at the limit is not logged as an error');
+
+    $pdo->exec('UPDATE `' . $table . "` SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE token_hash = '" . hash('sha256', 'waiting-1') . "'");
+    $next = $tokenOf($share($phone, $shared));
+    bts_check($next !== '' && $waiting() === 200 && count($rows()) === 200, 'A share past its time does not count: the next share takes its place, and it is deleted (' . $waiting() . ' waiting)');
+    bts_check($refused($share($phone, $shared), 503, 'What you shared could not be kept while you sign in. Sign in first, then share it again.') && $waiting() === 200, 'Full again, the next is not kept');
+
+    $owner = bts_login($site);
+    $sent = $share($owner, $shared);
+    bts_check(str_ends_with($sent['location'], '/?bms-shared=1') && $composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['ready'] && $waiting() === 200,
+        'A signed-in owner\'s share is not held, so it reaches the composer all the same');
+
+    $signedIn = $signIn($next);
+    bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
+    $filled = $composer(bts_request($site, '/?bms-shared=1', $signedIn['cookies'])['body']);
+    bts_check($filled['ready'] && $filled['notice'] && $waiting() === 199, 'A share kept at the limit is taken after sign-in like any other, which frees its place');
+    bts_check($tokenOf($share($phone, $shared)) !== '' && $waiting() === 200, 'The place it freed takes the next share');
+    $pdo->exec('DELETE FROM `' . $table . '`');
+});
+
+bts_section('What a share keeps', static function () use ($context): void {
+    ['site' => $site, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'signIn' => $signIn, 'composer' => $composer] = $context;
+    $phone = [];
+    $long = ['title' => str_repeat('🌊', 400), 'text' => str_repeat('😀', 12000), 'url' => 'https://example.com/' . str_repeat('a', 3000)];
+    $token = $tokenOf($share($phone, $long));
+    $held = $rows()[0] ?? [];
+    $title = str_repeat('🌊', 300);
+    $text = str_repeat('😀', 10000);
+    $url = 'https://example.com/' . str_repeat('a', 2028);
+    bts_check($token !== '' && ($held['title'] ?? '') === $title && ($held['body_text'] ?? '') === $text && ($held['url'] ?? '') === $url,
+        'A long share keeps 300 characters of title, 10,000 of text and 2,048 of web address (' . ($held['title_chars'] ?? '?') . ', ' . ($held['text_chars'] ?? '?') . ', ' . ($held['url_chars'] ?? '?') . ')');
+    // A web address is ASCII, one byte a character: FILTER_VALIDATE_URL
+    // takes no other.
+    bts_check(strlen((string)($held['title'] ?? '')) + strlen((string)($held['body_text'] ?? '')) + strlen((string)($held['url'] ?? '')) === 1200 + 40000 + 2048, 'Its record holds 43,248 bytes of shared text, the most a share can hold');
+    $signedIn = $signIn($token);
+    $owner = $signedIn['cookies'];
+    bts_request($site, $signedIn['response']['location'], $owner);
+    bts_check($composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'] === $title . "\n\n" . $text . "\n\n" . $url, 'It reaches the composer as it was kept');
+
+    $phone = [];
+    $token = $tokenOf($share($phone, ['title' => 'Fish &amp; chips', 'text' => "Low tide\x07 at dawn.\r\nSecond line.", 'url' => 'ftp://example.com/tide']));
+    $held = $rows()[0] ?? [];
+    bts_check($token !== '' && ($held['title'] ?? '') === 'Fish & chips' && ($held['body_text'] ?? '') === "Low tide at dawn.\nSecond line." && ($held['url'] ?? null) === '',
+        'Text is kept without control characters, and a web address only when it is http or https');
+    $signedIn = $signIn($token);
+    bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
+    bts_check($rows() === [], 'Taking it deletes it');
+
+    // What is shared is cleaned once on its way in and once on its way to
+    // the composer, as a signed-in owner's share is, so a share that names
+    // an entity in its text reaches the composer the same either way.
+    $named = ['title' => 'Fish &amp;amp;amp; chips', 'text' => 'Tide tables use &amp;lt;br&amp;gt; and &amp;amp;nbsp;.', 'url' => ''];
+    $phone = [];
+    $signedIn = $signIn($tokenOf($share($phone, $named)));
+    bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
+    $afterSignIn = $composer(bts_request($site, '/?bms-shared=1', $signedIn['cookies'])['body'])['body'];
+    $owner = bts_login($site);
+    $share($owner, $named);
+    $whileSignedIn = $composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['body'];
+    bts_check($afterSignIn === "Fish &amp; chips\n\nTide tables use <br> and &nbsp;." && $afterSignIn === $whileSignedIn,
+        'A share fills the composer after sign-in as it does when sent signed in (' . bts_show($afterSignIn) . ', ' . bts_show($whileSignedIn) . ')');
+
+    $phone = [];
+    $address = '/admin/share-target.php?' . http_build_query(['title' => 'From the address', 'text' => 'Not a share.']);
+    $fromAddress = bts_request($site, $address, $phone, ['url' => 'https://example.com/only']);
+    $held = $rows()[0] ?? [];
+    bts_check($tokenOf($fromAddress) !== '' && ($held['title'] ?? null) === '' && ($held['body_text'] ?? null) === '' && ($held['url'] ?? '') === 'https://example.com/only', 'Only the POST body is read, never the address');
+    $signedIn = $signIn($tokenOf($fromAddress));
+    bts_request($site, $signedIn['response']['location'], $signedIn['cookies']);
+});
+
+bts_section('A signed-out sender who is refused sees why', static function () use ($context): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'table' => $table, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'token' => $tokenOf, 'composer' => $composer, 'flash' => $flash, 'refused' => $refused] = $context;
+    $phone = [];
+
+    $empty = $share($phone, ['title' => ' ', 'text' => '', 'url' => 'not an address']);
+    bts_check($refused($empty, 400, 'No shared text or URL was received. Use the front composer to write a normal stream post.') && $rows() === [], 'A share with nothing in it is refused on a page that says why (HTTP ' . $empty['status'] . ')');
+    bts_check(preg_match('/<script|\sstyle=|\son[a-z]+\s*=/i', $empty['body']) !== 1 && str_contains($empty['body'], '<a href="/">Back to Pending Share Fixture</a>') && str_contains($empty['body'], '<a href="/admin/login.php">Log in</a>'),
+        'The page has no script, inline style or event handler, and links to the site and to sign-in');
+
+    bts_run($site, "bms_set_setting('pwa_share_target_enabled', '0');\nbts_out(true);");
+    $off = $share($phone, $shared);
+    bts_run($site, "bms_set_setting('pwa_share_target_enabled', '1');\nbts_out(true);");
+    bts_check($refused($off, 403, 'Mobile share target is disabled in Stream settings.') && $rows() === [], 'With the share target off, a share is refused on a page that says why (HTTP ' . $off['status'] . ')');
+
+    $foreign = $share($phone, $shared, ['Origin: https://elsewhere.example']);
+    $crossSite = $share($phone, $shared, ['Sec-Fetch-Site: cross-site']);
+    bts_check($foreign['status'] === 403 && $crossSite['status'] === 403 && str_contains($foreign['body'], 'Invalid share request origin.') && bts_set_cookies($foreign) === [] && $rows() === [],
+        'A share from another site is refused as before, and nothing is kept');
+
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $kept = 0;
+    $sent = [];
+    for ($attempt = 1; $attempt <= 31; $attempt++) {
+        $sent = $share($phone, $shared);
+        if ($tokenOf($sent) !== '') {
+            $kept++;
+        }
+    }
+    bts_check($kept === 30 && $refused($sent, 429, 'Too many mobile share attempts. Try again in a few minutes.') && count($rows()) === 30,
+        'Thirty shares from one client in five minutes are kept, and the next is refused on a page that says why (' . $kept . ' kept, HTTP ' . $sent['status'] . ')');
+    $waiting = $tokenOf($share($phone, $shared, [], ['bind' => '127.0.0.2']));
+    bts_check($waiting !== '', 'A share from another client is kept');
+
+    $log = bts_site($site)['root'] . '/http.log';
+    $logBefore = strlen((string)@file_get_contents($log));
+    $pdo->exec('RENAME TABLE `' . $table . '` TO `' . $table . '_away`');
+    try {
+        $unkept = $share($phone, $shared, [], ['bind' => '127.0.0.3']);
+        bts_check($refused($unkept, 503, 'What you shared could not be kept while you sign in. Sign in first, then share it again.'), 'A share that cannot be kept is refused on a page that says to sign in first (HTTP ' . $unkept['status'] . ')');
+        $owner = bts_login($site);
+        $signedIn = $share($owner, $shared, [], ['bind' => '127.0.0.3']);
+        bts_check(str_ends_with($signedIn['location'], '/?bms-shared=1') && $composer(bts_request($site, '/?bms-shared=1', $owner)['body'])['ready'], 'Signed in, a share reaches the composer all the same');
+        $unread = bts_request($site, '/admin/share-target.php?pending=' . $waiting, $owner);
+        $home = bts_request($site, '/', $owner);
+        bts_check($unread['status'] === 302 && !str_contains($unread['location'], 'bms-shared') && str_contains($flash($home['body']), 'What was shared could not be read. Share it again.') && $composer($home['body'])['body'] === '',
+            'A share that cannot be read after sign-in fills nothing, and the Stream says so (' . $flash($home['body']) . ')');
+        $logged = substr((string)@file_get_contents($log), $logBefore);
+        // The log names the table without its prefix, which it redacts.
+        bts_check(substr_count($logged, 'Bonumark Stream admin error [share-target]: SQLSTATE[42S02]') === 2, 'The log gives the database\'s reason for both');
+    } finally {
+        $pdo->exec('DROP TABLE IF EXISTS `' . $table . '`');
+        $pdo->exec('RENAME TABLE `' . $table . '_away` TO `' . $table . '`');
+    }
+});
+
+bts_section('A signed-in owner\'s share', static function () use ($context, $postsBefore): void {
+    ['site' => $site, 'pdo' => $pdo, 'prefix' => $prefix, 'shared' => $shared, 'share' => $share, 'rows' => $rows, 'composer' => $composer, 'posts' => $posts] = $context;
+    $pdo->exec('DELETE FROM `' . $prefix . "throttle_hits` WHERE bucket = 'share_target'");
+    $before = count($rows());
+    $owner = bts_login($site);
+    $sent = $share($owner, $shared);
+    bts_check($sent['status'] === 302 && str_ends_with($sent['location'], '/?bms-shared=1') && count($rows()) === $before, 'A signed-in owner\'s share opens the composer, and no record is kept (' . $sent['location'] . ')');
+    $filled = $composer(bts_request($site, '/?bms-shared=1', $owner)['body']);
+    bts_check($filled['body'] === "Field notes\n\nLow tide at dawn.\n\nhttps://example.com/tide" && $filled['ready'] && !$filled['any_notice'], 'The composer holds what was shared, with no notice of a share sent while signed out');
+    bts_check($posts() === $postsBefore, 'No share was published or saved as a post');
+});
+
+bts_finish('Pending share test');

@@ -3,12 +3,13 @@
 /**
  * Network and signature boundary for ActivityPub.
  *
- * No caller may fetch an untrusted federation URL without passing through the
- * validation and pinned-address transport in this file.
+ * No caller may fetch an untrusted federation URL except through
+ * bms_activitypub_http_request(), which fetches through the shared
+ * outbound-request.php with federation's limits.
  */
 
 require_once __DIR__ . '/database.php';
-require_once __DIR__ . '/network-guard.php';
+require_once __DIR__ . '/outbound-request.php';
 
 final class BmsActivityPubSecurityException extends RuntimeException
 {
@@ -57,46 +58,46 @@ function bms_activitypub_ip_is_public(string $ip): bool
     return bms_network_ip_is_public($ip);
 }
 
-function bms_activitypub_resolve_public_host(string $host, ?callable $resolver = null): array
+/**
+ * What bms_outbound_request() accepts for federation: HTTPS on any port,
+ * within 3 seconds to connect and 10 in all, as Bonumark-Stream-ActivityPub;
+ * a redirect only to an absolute HTTPS URL or a path from the root.
+ */
+function bms_activitypub_outbound_options(bool $allowFragment = false): array
 {
-    $host = strtolower(rtrim(trim($host), '.'));
-    if (bms_network_host_is_local_name($host)) {
-        throw new BmsActivityPubSecurityException('The remote host is not public.', 400);
-    }
+    return [
+        'schemes' => ['https'],
+        'ports' => null,
+        'fragment' => $allowFragment,
+        'user_agent' => 'Bonumark-Stream-ActivityPub/0.7',
+        'connect_timeout' => 3,
+        'timeout' => 10,
+        'oversize' => 'fail',
+        'relative_redirects' => false,
+    ];
+}
 
-    if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
-        $addresses = [trim($host, '[]')];
-    } elseif ($resolver !== null) {
-        $addresses = $resolver($host);
-    } else {
-        $addresses = [];
-        $records = function_exists('dns_get_record') ? @dns_get_record($host, DNS_A | DNS_AAAA) : false;
-        if (is_array($records)) {
-            foreach ($records as $record) {
-                $address = trim((string)($record['ip'] ?? $record['ipv6'] ?? ''));
-                if ($address !== '') {
-                    $addresses[] = $address;
-                }
-            }
-        }
-        if ($addresses === [] && function_exists('gethostbynamel')) {
-            $fallback = @gethostbynamel($host);
-            if (is_array($fallback)) {
-                $addresses = $fallback;
-            }
-        }
-    }
-    if (!is_array($addresses) || $addresses === []) {
-        throw new BmsActivityPubSecurityException('The remote host could not be resolved.', 502);
-    }
-    $addresses = array_values(array_unique(array_map(static fn(mixed $ip): string => trim((string)$ip), $addresses)));
-    foreach ($addresses as $address) {
-        if (!bms_activitypub_ip_is_public($address)) {
-            throw new BmsActivityPubSecurityException('The remote host resolved to a non-public address.', 400);
-        }
-    }
-    sort($addresses, SORT_STRING);
-    return $addresses;
+/** The federation error, with its HTTP status, for a refused or failed outbound request. */
+function bms_activitypub_outbound_exception(BmsOutboundRequestException $e): BmsActivityPubSecurityException
+{
+    $reason = $e->curlReason();
+    [$message, $status] = match ($e->reason()) {
+        'url' => ['The remote URL is invalid.', 400],
+        'scheme', 'host', 'credentials', 'fragment' => ['Federation URLs must use public HTTPS without credentials.', 400],
+        'port' => ['The remote URL port is invalid.', 400],
+        'local_name' => ['The remote host is not public.', 400],
+        'unresolved' => ['The remote host could not be resolved.', 502],
+        'not_public' => ['The remote host resolved to a non-public address.', 400],
+        'curl' => ['Secure federation HTTP requires PHP cURL.', 503],
+        'init' => ['The remote request could not be initialized.', 502],
+        'connected_address' => ['The connected address did not match the validated public destination.', 502],
+        'redirect_limit' => ['The remote server exceeded the redirect limit.', 502],
+        'redirect_location' => ['The remote redirect is invalid.', 502],
+        'redirect_form' => ['Only absolute HTTPS or root-relative redirects are accepted.', 502],
+        'response' => ['The remote transport returned an invalid response.', 502],
+        default => ['The remote request failed within the transport limits.' . ($reason !== '' ? ' ' . $reason . '.' : ''), 502],
+    };
+    return new BmsActivityPubSecurityException($message, $status, '', $e->getPrevious() ?? $e);
 }
 
 /**
@@ -106,162 +107,52 @@ function bms_activitypub_resolve_public_host(string $host, ?callable $resolver =
  */
 function bms_activitypub_validate_remote_url_syntax(string $url, bool $allowFragment = false): array
 {
-    $url = trim($url);
-    if ($url === '' || strlen($url) > 2048 || preg_match('/[\x00-\x20\x7f]/', $url) === 1) {
-        throw new BmsActivityPubSecurityException('The remote URL is invalid.', 400);
+    try {
+        $target = bms_outbound_url($url, bms_activitypub_outbound_options($allowFragment));
+    } catch (BmsOutboundRequestException $e) {
+        throw bms_activitypub_outbound_exception($e);
     }
-    $parts = parse_url($url);
-    if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
-        || trim((string)($parts['host'] ?? '')) === '' || isset($parts['user']) || isset($parts['pass'])
-        || (!$allowFragment && isset($parts['fragment']))) {
-        throw new BmsActivityPubSecurityException('Federation URLs must use public HTTPS without credentials.', 400);
-    }
-    $host = strtolower(rtrim((string)$parts['host'], '.'));
-    $port = isset($parts['port']) ? (int)$parts['port'] : 443;
-    if ($port < 1 || $port > 65535) {
-        throw new BmsActivityPubSecurityException('The remote URL port is invalid.', 400);
-    }
-    return [
-        'url' => $url,
-        'host' => $host,
-        'port' => $port,
-        'path' => (string)($parts['path'] ?? '/'),
-    ];
+    return ['url' => $target['url'], 'host' => $target['host'], 'port' => $target['port'], 'path' => $target['path']];
 }
 
 function bms_activitypub_validate_remote_url(string $url, ?callable $resolver = null, bool $allowFragment = false): array
 {
-    $target = bms_activitypub_validate_remote_url_syntax($url, $allowFragment);
-    $addresses = bms_activitypub_resolve_public_host($target['host'], $resolver);
+    try {
+        $target = bms_outbound_target($url, bms_activitypub_outbound_options($allowFragment), $resolver);
+    } catch (BmsOutboundRequestException $e) {
+        throw bms_activitypub_outbound_exception($e);
+    }
     return [
         'url' => $target['url'],
         'host' => $target['host'],
         'port' => $target['port'],
-        'addresses' => $addresses,
+        'addresses' => $target['addresses'],
         'path' => $target['path'],
     ];
 }
 
-function bms_activitypub_resolve_redirect_url(string $fromUrl, string $location): string
-{
-    $location = trim($location);
-    if ($location === '' || preg_match('/[\r\n]/', $location) === 1) {
-        throw new BmsActivityPubSecurityException('The remote redirect is invalid.', 502);
-    }
-    if (preg_match('#^https://#i', $location) === 1) {
-        return $location;
-    }
-    if (!str_starts_with($location, '/')) {
-        throw new BmsActivityPubSecurityException('Only absolute HTTPS or root-relative redirects are accepted.', 502);
-    }
-    $parts = parse_url($fromUrl);
-    if (!is_array($parts)) {
-        throw new BmsActivityPubSecurityException('The redirect origin is invalid.', 502);
-    }
-    $authority = (string)$parts['host'];
-    if (isset($parts['port']) && (int)$parts['port'] !== 443) {
-        $authority .= ':' . (int)$parts['port'];
-    }
-    return 'https://' . $authority . $location;
-}
-
-function bms_activitypub_curl_transport(array $target, array $request): array
-{
-    if (!function_exists('curl_init')) {
-        throw new BmsActivityPubSecurityException('Secure federation HTTP requires PHP cURL.', 503);
-    }
-    $method = strtoupper((string)($request['method'] ?? 'GET'));
-    $body = (string)($request['body'] ?? '');
-    $maxBytes = max(1024, (int)($request['max_bytes'] ?? bms_activitypub_remote_document_max_bytes()));
-    $headers = is_array($request['headers'] ?? null) ? $request['headers'] : [];
-    $responseHeaders = [];
-    $responseBody = '';
-    $headerBytes = 0;
-    $address = (string)$target['addresses'][0];
-    $resolveAddress = str_contains($address, ':') ? '[' . $address . ']' : $address;
-
-    $curl = curl_init((string)$target['url']);
-    if ($curl === false) {
-        throw new BmsActivityPubSecurityException('The remote request could not be initialized.', 502);
-    }
-    curl_setopt_array($curl, [
-        CURLOPT_CUSTOMREQUEST => $method,
-        CURLOPT_HTTPHEADER => array_values(array_map('strval', $headers)),
-        CURLOPT_RETURNTRANSFER => false,
-        CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_CONNECTTIMEOUT => 3,
-        CURLOPT_TIMEOUT => 10,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-        CURLOPT_USERAGENT => 'Bonumark-Stream-ActivityPub/0.7',
-        CURLOPT_RESOLVE => [(string)$target['host'] . ':' . (int)$target['port'] . ':' . $resolveAddress],
-        CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$responseHeaders, &$headerBytes): int {
-            $headerBytes += strlen($line);
-            if ($headerBytes > 65536) {
-                return 0;
-            }
-            $trimmed = trim($line);
-            if ($trimmed !== '' && str_contains($trimmed, ':')) {
-                [$name, $value] = explode(':', $trimmed, 2);
-                $responseHeaders[strtolower(trim($name))][] = trim($value);
-            }
-            return strlen($line);
-        },
-        CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$responseBody, $maxBytes): int {
-            if (strlen($responseBody) + strlen($chunk) > $maxBytes) {
-                return 0;
-            }
-            $responseBody .= $chunk;
-            return strlen($chunk);
-        },
-    ]);
-    if ($method !== 'GET' && $body !== '') {
-        curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
-    }
-    $ok = curl_exec($curl);
-    $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-    $primaryIp = (string)curl_getinfo($curl, CURLINFO_PRIMARY_IP);
-    $errno = curl_errno($curl);
-    $error = curl_error($curl);
-    unset($curl);
-    if ($ok === false) {
-        // cURL's own error text can name local files, such as a missing CA
-        // bundle. The message carries cURL's general description of the
-        // error; the full text stays with the exception for the error log.
-        $reason = $errno > 0 ? trim((string)curl_strerror($errno)) : '';
-        throw new BmsActivityPubSecurityException('The remote request failed within the transport limits.' . ($reason !== '' ? ' ' . rtrim($reason, '.') . '.' : ''), 502, '', $error !== '' ? new RuntimeException($error) : null);
-    }
-    if (!bms_activitypub_ip_is_public($primaryIp) || !in_array(trim($primaryIp, '[]'), array_map(static fn(string $ip): string => trim($ip, '[]'), $target['addresses']), true)) {
-        throw new BmsActivityPubSecurityException('The connected address did not match the validated public destination.', 502);
-    }
-    return ['status' => $status, 'headers' => $responseHeaders, 'body' => $responseBody, 'primary_ip' => $primaryIp];
-}
-
+/**
+ * A federation request through bms_outbound_request(). $options: method,
+ * body, headers, max_bytes (at least 1,024; default
+ * bms_activitypub_remote_document_max_bytes()) and max_redirects (at most
+ * 3; default 2 for GET, 0 otherwise). $transport and $resolver stand in for
+ * cURL and DNS.
+ */
 function bms_activitypub_http_request(string $url, array $options = [], ?callable $transport = null, ?callable $resolver = null): array
 {
-    $transport ??= 'bms_activitypub_curl_transport';
     $method = strtoupper((string)($options['method'] ?? 'GET'));
-    $maxRedirects = max(0, min(3, (int)($options['max_redirects'] ?? ($method === 'GET' ? 2 : 0))));
-    $current = $url;
-    for ($redirects = 0; ; $redirects++) {
-        $target = bms_activitypub_validate_remote_url($current, $resolver, false);
-        $response = $transport($target, $options + ['method' => $method]);
-        if (!is_array($response)) {
-            throw new BmsActivityPubSecurityException('The remote transport returned an invalid response.', 502);
-        }
-        $status = (int)($response['status'] ?? 0);
-        if ($status < 300 || $status > 399) {
-            $response['url'] = $current;
-            return $response;
-        }
-        if ($redirects >= $maxRedirects) {
-            throw new BmsActivityPubSecurityException('The remote server exceeded the redirect limit.', 502);
-        }
-        $locations = $response['headers']['location'] ?? [];
-        $location = is_array($locations) ? (string)end($locations) : (string)$locations;
-        $current = bms_activitypub_resolve_redirect_url($current, $location);
-        // Validation occurs again before the next transport call.
+    try {
+        return bms_outbound_request($url, [
+            'method' => $method,
+            'body' => (string)($options['body'] ?? ''),
+            'headers' => is_array($options['headers'] ?? null) ? $options['headers'] : [],
+            'max_bytes' => max(1024, (int)($options['max_bytes'] ?? bms_activitypub_remote_document_max_bytes())),
+            'max_redirects' => max(0, min(3, (int)($options['max_redirects'] ?? ($method === 'GET' ? 2 : 0)))),
+            'transport' => $transport,
+            'resolver' => $resolver,
+        ] + bms_activitypub_outbound_options());
+    } catch (BmsOutboundRequestException $e) {
+        throw bms_activitypub_outbound_exception($e);
     }
 }
 

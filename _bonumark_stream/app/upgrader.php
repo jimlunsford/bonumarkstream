@@ -13,76 +13,32 @@ if (!function_exists('bms_db')) {
     require_once __DIR__ . '/database.php';
 }
 require_once __DIR__ . '/server-rules.php';
+require_once __DIR__ . '/zip-entries.php';
 
-function bms_upgrade_zip_entry_is_symlink(ZipArchive $zip, int $index): bool
-{
-    if (!method_exists($zip, 'getExternalAttributesIndex')) {
-        return false;
-    }
-
-    $opsys = 0;
-    $attr = 0;
-    if (!$zip->getExternalAttributesIndex($index, $opsys, $attr)) {
-        return false;
-    }
-
-    if (defined('ZipArchive::OPSYS_UNIX') && $opsys === ZipArchive::OPSYS_UNIX) {
-        $mode = ($attr >> 16) & 0170000;
-        return $mode === 0120000;
-    }
-
-    return false;
-}
-
+/**
+ * Extract an upgrade package with the shared ZIP checks (zip-entries.php):
+ * at most 700 entries, 10 MiB an entry and 50 MiB in all, names of at most
+ * 240 characters and 12 folders deep.
+ */
 function bms_upgrade_safe_extract(ZipArchive $zip, string $destination): void
 {
-    $maxFiles = 700;
-    $maxTotalBytes = 50 * 1024 * 1024;
-    $maxSingleBytes = 10 * 1024 * 1024;
-    $totalBytes = 0;
-
-    if ($zip->numFiles < 1 || $zip->numFiles > $maxFiles) {
-        throw new RuntimeException('Upgrade package has an unsafe number of files.');
-    }
-
-    for ($i = 0; $i < $zip->numFiles; $i++) {
-        $name = (string)$zip->getNameIndex($i);
-        $normalized = str_replace('\\', '/', $name);
-        $stat = $zip->statIndex($i) ?: [];
-        $size = (int)($stat['size'] ?? 0);
-        $depth = substr_count(trim($normalized, '/'), '/');
-
-        if ($normalized === '' || str_contains($normalized, "\0") || str_starts_with($normalized, '/') || preg_match('#(^|/)\.\.(/|$)#', $normalized) || preg_match('#^[A-Za-z]:#', $normalized)) {
-            throw new RuntimeException('Unsafe ZIP package path detected.');
-        }
-        if (strlen($normalized) > 240 || $depth > 12) {
-            throw new RuntimeException('Upgrade package contains paths that are too deep or too long.');
-        }
-        if (bms_upgrade_zip_entry_is_symlink($zip, $i)) {
-            throw new RuntimeException('Upgrade package contains a symbolic link, which is not allowed.');
-        }
-        if ($size > $maxSingleBytes) {
-            throw new RuntimeException('Upgrade package contains a file larger than the allowed limit.');
-        }
-        $totalBytes += $size;
-        if ($totalBytes > $maxTotalBytes) {
-            throw new RuntimeException('Upgrade package expands beyond the allowed size limit.');
-        }
-    }
-
-    if (!$zip->extractTo($destination)) {
-        throw new RuntimeException('Could not extract the upgrade package.');
-    }
-
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($destination, FilesystemIterator::SKIP_DOTS),
-        RecursiveIteratorIterator::SELF_FIRST
-    );
-    foreach ($iterator as $item) {
-        if ($item->isLink()) {
-            throw new RuntimeException('Upgrade package extracted a symbolic link, which is not allowed.');
-        }
-    }
+    bms_zip_safe_extract($zip, $destination, [
+        'max_entries' => 700,
+        'max_entry_bytes' => 10 * 1024 * 1024,
+        'max_total_bytes' => 50 * 1024 * 1024,
+        'max_name_length' => 240,
+        'max_depth' => 12,
+        'messages' => [
+            'count' => 'Upgrade package has an unsafe number of files.',
+            'name' => 'Unsafe ZIP package path detected.',
+            'path' => 'Upgrade package contains paths that are too deep or too long.',
+            'link' => 'Upgrade package contains a symbolic link, which is not allowed.',
+            'entry_size' => 'Upgrade package contains a file larger than the allowed limit.',
+            'total_size' => 'Upgrade package expands beyond the allowed size limit.',
+            'extract' => 'Could not extract the upgrade package.',
+            'extracted_link' => 'Upgrade package extracted a symbolic link, which is not allowed.',
+        ],
+    ]);
 }
 
 function bms_upgrade_find_package_root(string $directory): string

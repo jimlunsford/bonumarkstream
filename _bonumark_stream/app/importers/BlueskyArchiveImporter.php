@@ -124,12 +124,15 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         try {
             $carEntries = [];
             for ($i = 0; $i < $zip->numFiles; $i++) {
-                $entry = $this->normalizeArchiveName((string)$zip->getNameIndex($i));
-                if ($entry === '' || str_ends_with($entry, '/')) {
+                $name = (string)$zip->getNameIndex($i);
+                $entry = bms_zip_entry_name($name);
+                if ($entry === '') {
+                    if ($this->normalizeArchiveName($name) !== '') {
+                        $result->addWarning('Skipped unsafe archive path: ' . $this->normalizeArchiveName($name) . '.');
+                    }
                     continue;
                 }
-                if ($this->isUnsafeArchiveName($entry)) {
-                    $result->addWarning('Skipped unsafe archive path: ' . $entry . '.');
+                if (str_ends_with($entry, '/')) {
                     continue;
                 }
                 if ($this->isCarEntry($entry)) {
@@ -223,11 +226,6 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         return trim($name, '/');
     }
 
-    private function isUnsafeArchiveName(string $name): bool
-    {
-        return $name === '' || str_starts_with($name, '/') || str_contains($name, '../') || str_contains($name, '..\\') || preg_match('/^[A-Za-z]:/', $name) === 1;
-    }
-
     private function isCarEntry(string $entry): bool
     {
         return str_ends_with(strtolower($this->normalizeArchiveName($entry)), '.car');
@@ -244,27 +242,14 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         return (string)$entries[0];
     }
 
+    /** The entry named $entry, read into memory up to $maxBytes (bms_zip_read_entry()). */
     private function readZipEntry(ZipArchive $zip, string $entry, int $maxBytes): string
     {
-        $stat = $zip->statName($entry);
-        $size = is_array($stat) ? (int)($stat['size'] ?? 0) : 0;
-        if ($size > $maxBytes) {
-            throw new RuntimeException('Archive file is too large to parse safely: ' . $entry . '.');
+        try {
+            return bms_zip_read_entry($zip, $entry, $maxBytes);
+        } catch (BmsZipEntryException $e) {
+            throw new RuntimeException(($e->reason() === 'declared_size' ? 'Archive file is too large to parse safely: ' : 'Archive file exceeded the safe read limit: ') . $entry . '.');
         }
-        $stream = $zip->getStream($entry);
-        if (!$stream) {
-            return '';
-        }
-        $data = '';
-        while (!feof($stream)) {
-            $data .= (string)fread($stream, 8192);
-            if (strlen($data) > $maxBytes) {
-                fclose($stream);
-                throw new RuntimeException('Archive file exceeded the safe read limit: ' . $entry . '.');
-            }
-        }
-        fclose($stream);
-        return $data;
     }
 
     /** @return array{valid:bool,records:list<mixed>} */

@@ -14,6 +14,8 @@ $canPublish = !empty($data['can_publish']);
 $schedulePanelId = 'stream-compose-schedule-panel';
 $scheduleInputId = 'stream_scheduled_at_front';
 $flashes = is_array($data['flashes'] ?? null) ? $data['flashes'] : [];
+$sharedNotice = trim((string)($data['shared_notice'] ?? ''));
+$sharedNoticeId = 'stream-compose-shared-notice';
 $locationPickerHtml = (string)($data['location_picker_html'] ?? '');
 $sectionLabel = trim((string)($data['section_label'] ?? '')) ?: 'Create a Stream Post';
 $textareaLabel = trim((string)($data['textarea_label'] ?? '')) ?: 'Write a stream post';
@@ -22,10 +24,13 @@ $primaryReadyLabel = (string)($data['submit_label'] ?? ($canPublish ? 'Post' : '
 $primaryBusyLabel = (string)($data['busy_label'] ?? ($canPublish ? 'Posting...' : 'Saving...'));
 ?>
 <section id="stream-composer" class="stream-compose" aria-label="<?= htmlspecialchars($sectionLabel, ENT_QUOTES, 'UTF-8') ?>">
+  <?php if ($sharedNotice !== ''): ?>
+    <p id="<?= $sharedNoticeId ?>" class="stream-compose-notice is-warning stream-notice stream-notice-info"><?= htmlspecialchars($sharedNotice, ENT_QUOTES, 'UTF-8') ?></p>
+  <?php endif; ?>
   <form id="stream-composer-form" class="stream-compose-form" method="post" action="<?= htmlspecialchars((string)($data['action_url'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" enctype="multipart/form-data" data-stream-form data-stream-scheduled-runner-url="<?= htmlspecialchars((string)($data['scheduled_runner_url'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
     <div class="stream-compose-inner">
       <label for="<?= htmlspecialchars($textareaId, ENT_QUOTES, 'UTF-8') ?>" class="screen-reader-text"><?= htmlspecialchars($textareaLabel, ENT_QUOTES, 'UTF-8') ?></label>
-      <textarea id="<?= htmlspecialchars($textareaId, ENT_QUOTES, 'UTF-8') ?>" name="stream_body" class="stream-compose-textarea" rows="3" maxlength="5000" placeholder="<?= htmlspecialchars((string)($data['placeholder'] ?? 'What is happening?'), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="<?= htmlspecialchars($helpId . ' ' . $previewId, ENT_QUOTES, 'UTF-8') ?>" data-stream-body><?= htmlspecialchars((string)($data['body_value'] ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>
+      <textarea id="<?= htmlspecialchars($textareaId, ENT_QUOTES, 'UTF-8') ?>" name="stream_body" class="stream-compose-textarea" rows="3" maxlength="5000" placeholder="<?= htmlspecialchars((string)($data['placeholder'] ?? 'What is happening?'), ENT_QUOTES, 'UTF-8') ?>" aria-describedby="<?= htmlspecialchars(($sharedNotice !== '' ? $sharedNoticeId . ' ' : '') . $helpId . ' ' . $previewId, ENT_QUOTES, 'UTF-8') ?>" data-stream-body><?= htmlspecialchars((string)($data['body_value'] ?? ''), ENT_QUOTES, 'UTF-8') ?></textarea>
 
       <?php if ($canPublish): ?>
         <div id="<?= htmlspecialchars($schedulePanelId, ENT_QUOTES, 'UTF-8') ?>" class="stream-compose-schedule-panel" data-stream-schedule-panel hidden>

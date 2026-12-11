@@ -99,34 +99,6 @@ function bms_stream_like_label(int $count): string
     return number_format(max(0, $count)) . ' ' . ($count === 1 ? 'like' : 'likes');
 }
 
-function bms_stream_ensure_likes_table(): void
-{
-    static $done = false;
-    if ($done || !bms_is_installed() || !bms_has_database_config()) {
-        return;
-    }
-
-    $sql = "CREATE TABLE IF NOT EXISTS `" . bms_table('stream_likes') . "` (
-      `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-      `post_id` BIGINT UNSIGNED NOT NULL,
-      `post_slug` VARCHAR(190) NOT NULL,
-      `visitor_hash` CHAR(64) NOT NULL,
-      `created_at` DATETIME NOT NULL,
-      PRIMARY KEY (`id`),
-      UNIQUE KEY `post_visitor` (`post_id`, `visitor_hash`),
-      KEY `post_id` (`post_id`),
-      KEY `post_slug` (`post_slug`),
-      KEY `created_at` (`created_at`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
-
-    try {
-        bms_db()->exec($sql);
-        $done = true;
-    } catch (Throwable $e) {
-        throw new RuntimeException('Stream likes table is not available. Run the Bonumark Stream upgrade.');
-    }
-}
-
 function bms_stream_post_record_by_slug(string $slug): ?array
 {
     if (!bms_is_installed() || !bms_has_database_config()) {
@@ -165,7 +137,6 @@ function bms_stream_visitor_liked_slug(string $slug): bool
     }
 
     try {
-        bms_stream_ensure_likes_table();
         $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('stream_likes') . ' WHERE post_id = :post_id AND visitor_hash = :visitor_hash LIMIT 1');
         $stmt->execute([
             'post_id' => (int)$post['id'],
@@ -193,7 +164,6 @@ function bms_stream_like_status_for_slugs(array $slugs): array
     }
 
     try {
-        bms_stream_ensure_likes_table();
         $placeholders = [];
         $params = ['status' => 'published', 'post_type' => 'stream'];
         foreach ($cleanSlugs as $index => $slug) {
@@ -268,7 +238,6 @@ function bms_stream_register_like(string $slug): array
     bms_stream_like_enforce_rate_limit($visitorHash);
 
     try {
-        bms_stream_ensure_likes_table();
         $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('stream_likes') . ' (post_id, post_slug, visitor_hash, created_at) VALUES (:post_id, :post_slug, :visitor_hash, NOW())');
         $stmt->execute([
             'post_id' => (int)$post['id'],
@@ -276,7 +245,9 @@ function bms_stream_register_like(string $slug): array
             'visitor_hash' => $visitorHash,
         ]);
     } catch (Throwable $e) {
-        throw new RuntimeException('Like could not be saved. Run the Bonumark Stream upgrade, then try again.');
+        // The table comes from migration 0001; a like never creates it. The
+        // database's reason goes to the log with this one.
+        throw new RuntimeException('Like could not be saved.', 0, $e);
     }
 
     $status = bms_stream_like_status_for_slugs([(string)$post['slug']]);

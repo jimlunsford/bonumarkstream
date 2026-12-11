@@ -11,9 +11,13 @@ $activePackage = bms_active_public_theme_slug();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
 
-    $postedPackage = bms_theme_slug((string)($_POST['active_public_theme'] ?? $activePackage));
-    if (!isset($packages[$postedPackage])) {
-        $postedPackage = 'default';
+    // The page shows the active theme's settings and saves only those. A
+    // form for another theme, such as one opened before Themes activated a
+    // different theme, saves nothing: Themes chooses the active theme.
+    $postedPackage = is_string($_POST['active_public_theme'] ?? null) ? bms_theme_slug_or_empty($_POST['active_public_theme']) : '';
+    if ($postedPackage !== $activePackage || !isset($packages[$postedPackage])) {
+        bms_flash('Theme settings were not saved because they were for a theme that is not active. This page shows the active theme\'s settings; to change themes, use Themes.', 'error');
+        bms_redirect(bms_admin_url('theme-settings.php'));
     }
 
     $selectedHealth = is_array($packages[$postedPackage]['health'] ?? null) ? $packages[$postedPackage]['health'] : bms_public_theme_package_health($packages[$postedPackage]);
@@ -35,8 +39,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         bms_admin_flash_exception($e, 'Could not save theme settings. Please try again.');
     }
-
-    $activePackage = $postedPackage;
 }
 
 $activeTheme = $packages[$activePackage] ?? $packages['default'];

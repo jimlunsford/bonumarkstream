@@ -15,7 +15,14 @@
  * precached, and none is in the worker's cache after a visitor's first
  * visit. The install stores exactly the five files every public page loads
  * (style.css, shared.js, stream.js, local-places.js and pwa.js) and no app
- * icon (Work 62C).
+ * icon (Work 62C). Those two checks count what the worker's cache holds at
+ * the plain addresses the install fetches, its scope and a file's path
+ * (Work 64B): once the worker is active, it also caches what a page or
+ * Chrome itself fetches through it, such as the app icon the manifest names,
+ * at the versioned address it was fetched from, at whatever moment Chrome
+ * fetches it. With the manifest answering 3 seconds late, so that Chrome
+ * fetches the icon through the active worker, the checks still pass; a
+ * worker whose install list names an app icon fails both.
  *
  * What the worker caches as the owner works (Work 62C): with the owner's
  * pages under the worker, it caches only static files under assets/, never
@@ -35,8 +42,10 @@
  * commenter, a share from another site, a share with nothing in it, a
  * request that is not a share, and a share while the share target is off
  * are refused, and the share target refuses a client that shares too often.
- * The way back to a signed-out share carries nothing but pending=1, and
- * what is shared is read from a POST's body only, never from an address.
+ * The way back to a signed-out share carries nothing but its one-time
+ * token (pending=<token>; see scripts/share-target-pending-runtime-test.php
+ * for the share that waits for sign-in), and what is shared is read from a
+ * POST's body only, never from an address.
  * The limit keeps its hits in the shared rate limit store on the server,
  * under a hash of the client's address made with the site's salt, never
  * under the address, and hits past their five minutes are removed.
@@ -123,6 +132,46 @@ function bsw_paths(array $addresses): array
     return $paths;
 }
 
+/**
+ * What the worker's install stored, from the addresses its cache held as
+ * soon as it was active ($base is the worker's scope, without its last
+ * slash). The install stores each file it lists at a plain address: the
+ * scope and the file's path, with no query. Once active, the worker also
+ * caches a file a page or Chrome fetches through it at the address it was
+ * fetched from, which for every file a page or the manifest names carries a
+ * version, so only the plain addresses count. Returns the paths stored at
+ * plain addresses (paths), sorted; the other addresses (others); the app
+ * icons among the paths (icons); and whether the paths are exactly the five
+ * files every public page loads (exact).
+ */
+function bsw_install_stored(array $addresses, string $base): array
+{
+    $paths = [];
+    $others = [];
+    foreach ($addresses as $address) {
+        $address = (string)$address;
+        $path = ltrim((string)parse_url($address, PHP_URL_PATH), '/');
+        if ($path !== '' && $address === $base . '/' . $path) {
+            $paths[$path] = true;
+        } else {
+            $others[] = $address;
+        }
+    }
+    $paths = array_keys($paths);
+    sort($paths);
+    $icons = array_values(array_filter($paths, static fn(string $path): bool => str_starts_with($path, 'assets/icons/') || str_contains($path, 'icon')));
+    return ['paths' => $paths, 'others' => $others, 'icons' => $icons,
+        'exact' => $paths === ['assets/local-places.js', 'assets/pwa.js', 'assets/shared.js', 'assets/stream.js', 'assets/style.css']];
+}
+
+/** Check what bsw_install_stored() found: exactly the five files, and no app icon. */
+function bsw_check_install(array $stored): void
+{
+    $others = $stored['others'] === [] ? '' : '; also cached by then, fetched through the worker: ' . implode(', ', array_map(static fn(string $address): string => preg_replace('#^https?://[^/]+#', '', $address) ?? $address, $stored['others']));
+    bts_check($stored['exact'], 'On a first visit, the worker\'s install stores exactly style.css, shared.js, stream.js, local-places.js and pwa.js (' . implode(', ', $stored['paths']) . $others . ')');
+    bts_check($stored['paths'] !== [] && $stored['icons'] === [], 'The worker\'s install stores no app icon' . ($stored['icons'] === [] ? '' : ': ' . implode(', ', $stored['icons'])));
+}
+
 /** The page's record of a manifest icon of a size, or []. */
 function bsw_icon(array $results, string $sizes): array
 {
@@ -177,14 +226,11 @@ bts_section('Service worker', static function () use ($source, $report, $profile
 
     $install = bsw_browser('install', $site, $report, $profile);
     bts_check(($install['worker']['state'] ?? '') === 'activated', 'The service worker installs and activates (' . ($install['worker']['state'] ?? 'no result') . ')');
-    // What the install stores, before any page under the worker fetched a
-    // file: exactly the files every public page loads, and no app icon, whose
-    // address the manifest versions and Site Identity can replace.
-    $precached = bsw_paths((array)($install['precached'] ?? []));
-    bts_check($precached === ['assets/local-places.js', 'assets/pwa.js', 'assets/shared.js', 'assets/stream.js', 'assets/style.css'],
-        'On a first visit, the worker\'s install stores exactly style.css, shared.js, stream.js, local-places.js and pwa.js (' . implode(', ', $precached) . ')');
-    $precachedIcons = array_values(array_filter($precached, static fn(string $path): bool => str_starts_with($path, 'assets/icons/') || str_contains($path, 'icon')));
-    bts_check($precached !== [] && $precachedIcons === [], 'The worker\'s install stores no app icon' . ($precachedIcons === [] ? '' : ': ' . implode(', ', $precachedIcons)));
+    // What the install stores: exactly the files every public page loads,
+    // and no app icon, whose address the manifest versions and Site Identity
+    // can replace.
+    $stored = bsw_install_stored((array)($install['precached'] ?? []), bts_site($site)['base']);
+    bsw_check_install($stored);
     bts_check(($install['page']['controlled'] ?? false) === true, 'The service worker controls the page once it is active');
     $cached = [];
     foreach ((array)($install['page']['cached'] ?? []) as $url) {
@@ -259,6 +305,48 @@ bts_section('Service worker', static function () use ($source, $report, $profile
     bts_check(($after['other'] ?? false) === true, "A cache that is not Bonumark's is kept");
 });
 
+bts_section('The install checks and when Chrome fetches the app icon', static function () use ($source, $report, $browser): void {
+    if (!$browser) {
+        return; // the failed check above says why
+    }
+    $site = bts_site_start(['source' => $source, 'config' => ['pwa_enabled' => '1']]);
+    $info = bts_site($site);
+    // Run the install phase in a new Chrome profile, keeping its log and
+    // results in a folder of its own.
+    $install = static function (string $folder, array $extra = []) use ($site, $report): array {
+        $profile = sys_get_temp_dir() . '/bms-service-worker-profile-' . bin2hex(random_bytes(4));
+        @mkdir($report . '/' . $folder, 0700, true);
+        $results = bsw_browser('install', $site, $report . '/' . $folder, $profile, [], $extra);
+        bts_remove_tree($profile);
+        return $results;
+    };
+
+    // Chrome fetches the manifest's app icons after it reads the manifest.
+    // With the manifest answering 3 seconds late, the worker is active by
+    // then, and it caches the icon at the versioned address the manifest
+    // names. The install phase waits for that before it reads the cache.
+    $manifest = $info['root'] . '/manifest.php';
+    $original = (string)file_get_contents($manifest);
+    file_put_contents($manifest, preg_replace('/^<\?php\n/', "<?php\nusleep(3000000);\n", $original, 1));
+    $late = $install('manifest-late', ['BMS_SW_INSTALL_WAIT' => '/assets/icons/bonumark-icon-192.png?']);
+    $stored = bsw_install_stored((array)($late['precached'] ?? []), $info['base']);
+    $icon = array_values(array_filter($stored['others'], static fn(string $address): bool => str_contains($address, '/assets/icons/bonumark-icon-192.png?')));
+    bts_check(($late['worker']['state'] ?? '') === 'activated' && ($late['awaited'] ?? false) === true && $icon !== [],
+        'With the manifest 3 seconds late, the worker\'s cache holds the 192x192 app icon Chrome fetched through it, at its versioned address, when the install is read (' . implode(', ', $icon) . ')');
+    bsw_check_install($stored);
+    file_put_contents($manifest, $original);
+
+    // A worker whose install list names an app icon fails both checks.
+    $worker = $info['root'] . '/sw.js';
+    $listed = str_replace("  'assets/pwa.js'\n];", "  'assets/pwa.js',\n  'assets/icons/bonumark-icon-192.png'\n];", (string)file_get_contents($worker));
+    bts_check(str_contains($listed, "'assets/icons/bonumark-icon-192.png'\n];") && file_put_contents($worker, $listed) !== false, 'The worker\'s install list names the 192x192 app icon');
+    $iconListed = $install('icon-listed');
+    $stored = bsw_install_stored((array)($iconListed['precached'] ?? []), $info['base']);
+    bts_check(($iconListed['worker']['state'] ?? '') === 'activated' && !$stored['exact'] && $stored['icons'] === ['assets/icons/bonumark-icon-192.png'],
+        'Then the install checks fail: the install stores ' . implode(', ', $stored['paths']));
+    bts_site_stop($site);
+});
+
 /** Share $form to the share target from a phone: a POST with no token, sent as the share sheet sends it. */
 function bsw_share(string $site, array &$cookies, array $form, array $headers = [], array $options = []): array
 {
@@ -301,15 +389,18 @@ bts_section('Mobile share target', static function () use ($source): void {
     // A share from a signed-out phone leads to sign-in, which returns to the share.
     $phone = [];
     $share = bsw_share($site, $phone, $shared);
-    bts_check($share['status'] === 302 && str_contains(urldecode($share['location']), '/admin/login.php?return_to=/admin/share-target.php?pending=1'),
+    bts_check($share['status'] === 302 && str_contains(urldecode($share['location']), '/admin/login.php?return_to=/admin/share-target.php?pending='),
         'A signed-out share leads to sign-in, to return to the share (' . $share['location'] . ')');
     parse_str((string)parse_url($share['location'], PHP_URL_QUERY), $query);
+    $back = (string)($query['return_to'] ?? '');
     $carried = array_values(array_filter($shared, static fn(string $value): bool => str_contains(urldecode(urldecode($share['location'])), $value)));
-    bts_check(parse_url($share['location'], PHP_URL_PATH) === '/admin/login.php' && array_keys($query) === ['return_to'] && ($query['return_to'] ?? '') === '/admin/share-target.php?pending=1' && $carried === [],
-        'The way back to a signed-out share is exactly /admin/share-target.php?pending=1, with nothing that was shared (' . bts_show($query) . ')');
-    $login = bts_request($site, '/admin/login.php?return_to=' . rawurlencode('/admin/share-target.php?pending=1'), $phone);
+    bts_check(parse_url($share['location'], PHP_URL_PATH) === '/admin/login.php' && array_keys($query) === ['return_to'] && preg_match('#^/admin/share-target\.php\?pending=[a-f0-9]{64}$#D', $back) === 1 && $carried === [],
+        'The way back to a signed-out share is exactly /admin/share-target.php?pending= and a one-time token, with nothing that was shared (' . bts_show($query) . ')');
+    $login = bts_request($site, '/admin/login.php?return_to=' . rawurlencode($back), $phone);
     $signIn = bts_request($site, '/admin/login.php', $phone, array_merge(bts_form_fields($login['body'], 'name="password"'), ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD]));
-    bts_check($signIn['status'] === 302 && str_contains($signIn['location'], '/admin/share-target.php?pending=1'), 'Signing in returns to the share (' . $signIn['location'] . ')');
+    bts_check($signIn['status'] === 302 && $signIn['location'] === $back, 'Signing in returns to the share (' . $signIn['location'] . ')');
+    $taken = bts_request($site, $back, $phone);
+    bts_check($taken['status'] === 302 && str_ends_with($taken['location'], '/?bms-shared=1') && bsw_composer(bts_request($site, '/?bms-shared=1', $phone)['body'])['ready'], 'The share then opens the Stream composer');
 
     // A signed-in owner's share opens the Stream composer with it, once.
     $owner = bts_login($site);
@@ -347,7 +438,7 @@ bts_section('Mobile share target', static function () use ($source): void {
     bts_check($getShare['status'] === 405, 'A GET with title, text and url in its address is not a share (HTTP ' . $getShare['status'] . ')');
     $pendingGet = bts_request($site, '/admin/share-target.php?pending=1&' . http_build_query($shared), $owner);
     $home = bts_request($site, '/', $owner);
-    bts_check($pendingGet['status'] === 302 && !str_contains($pendingGet['location'], 'bms-shared') && str_contains(bsw_flash($home['body']), 'No shared text or URL was received.'),
+    bts_check($pendingGet['status'] === 302 && !str_contains($pendingGet['location'], 'bms-shared') && str_contains(bsw_flash($home['body']), 'What was shared is no longer waiting'),
         'The return to a share takes nothing from title, text and url in its address');
     $postAddress = bts_request($site, $address, $owner, []);
     $home = bts_request($site, '/', $owner);

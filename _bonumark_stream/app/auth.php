@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/secrets.php';
 require_once __DIR__ . '/server-rules.php';
 require_once __DIR__ . '/throttle.php';
 
@@ -479,7 +480,8 @@ function bms_restore_remembered_login(): bool
         }
 
         session_regenerate_id(true);
-        bms_bind_login_session($user);
+        // The device signs back in with the sign-in it was remembered with.
+        bms_bind_login_session($user, bms_remembered_signed_in_at($row));
 
         $newValidator = bin2hex(random_bytes(32));
         $expires = time() + (bms_remember_login_days() * 86400);
@@ -499,7 +501,7 @@ function bms_restore_remembered_login(): bool
 
 function bms_clear_login_session(): void
 {
-    unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version']);
+    unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version'], $_SESSION['bms_signed_in_at']);
 }
 
 /**
@@ -512,11 +514,46 @@ function bms_user_session_version(array $user): int
     return max(1, (int)($user['session_version'] ?? 1));
 }
 
-function bms_bind_login_session(array $user): void
+/**
+ * Sign this session in as $user. $signedInAt is when the sign-in happened
+ * (bms_session_signed_in_at()): now, unless a remembered device resumes the
+ * sign-in it was remembered with (bms_restore_remembered_login()).
+ */
+function bms_bind_login_session(array $user, ?int $signedInAt = null): void
 {
     $_SESSION['bms_logged_in'] = true;
     $_SESSION['bms_user_id'] = (int)$user['id'];
     $_SESSION['bms_session_version'] = bms_user_session_version($user);
+    $_SESSION['bms_signed_in_at'] = $signedInAt ?? time();
+}
+
+/**
+ * When this session signed in, as a Unix time: when its account's password
+ * was checked, or, for a remembered device that signed back in, when the
+ * device was remembered. 0 when it is not known, as for a session that
+ * signed in before sessions kept the time. A share sent while signed out
+ * opens only in a session that signed in after it was sent
+ * (bms_share_target_take_held()).
+ */
+function bms_session_signed_in_at(): int
+{
+    return max(0, (int)($_SESSION['bms_signed_in_at'] ?? 0));
+}
+
+/**
+ * When the remembered device of $row, a remember_tokens row, signed in: when
+ * it was remembered, as a Unix time. 0 when that is not known, or reads as
+ * later than now, as a time an earlier version wrote in the database
+ * server's own time zone can.
+ */
+function bms_remembered_signed_in_at(array $row): int
+{
+    $created = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)($row['created_at'] ?? ''), new DateTimeZone('UTC'));
+    if ($created === false) {
+        return 0;
+    }
+    $time = $created->getTimestamp();
+    return $time > time() ? 0 : $time;
 }
 
 function bms_session_version_matches(array $user): bool
@@ -861,12 +898,17 @@ function bms_user_status_label(string $status): string
     return $options[$status] ?? 'Active';
 }
 
+/**
+ * Pending accounts: those waiting for email verification, whose
+ * email_verified_at is NULL, and those waiting for an admin's approval.
+ * email_verified_at is a DATETIME, so it is compared only with NULL.
+ */
 function bms_user_pending_counts(): array
 {
     try {
         $sql = "SELECT
-            SUM(CASE WHEN status = 'pending' AND (email_verified_at IS NULL OR email_verified_at = '') THEN 1 ELSE 0 END) AS pending_verification,
-            SUM(CASE WHEN status = 'pending' AND email_verified_at IS NOT NULL AND email_verified_at <> '' THEN 1 ELSE 0 END) AS pending_approval
+            SUM(CASE WHEN status = 'pending' AND email_verified_at IS NULL THEN 1 ELSE 0 END) AS pending_verification,
+            SUM(CASE WHEN status = 'pending' AND email_verified_at IS NOT NULL THEN 1 ELSE 0 END) AS pending_approval
             FROM " . bms_table('users');
         $stmt = bms_db()->query($sql);
         $row = $stmt->fetch();
@@ -1773,17 +1815,13 @@ function bms_verify_csrf(string $form = ''): void
 const BMS_FORM_TOKEN_LIFETIME = 7200;
 
 /**
- * The key that signs form tokens, derived from config.php's security_salt,
- * or '' when the salt is missing or too short to keep a token from being
- * forged. The installer writes a 64-character salt.
+ * The key that signs form tokens, derived from config.php's security_salt
+ * (secrets.php), or '' when the salt is missing or too short to keep a token
+ * from being forged. The installer writes a 64-character salt.
  */
 function bms_form_token_key(): string
 {
-    $salt = trim(bms_security_salt());
-    if (strlen($salt) < 32 || $salt === 'replace-during-install') {
-        return '';
-    }
-    return hash_hmac('sha256', 'bonumark-stream form token', $salt, true);
+    return bms_secret_key('form-token');
 }
 
 function bms_form_token_signature(string $form, int $issued, string $key): string

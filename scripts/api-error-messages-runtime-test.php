@@ -9,6 +9,12 @@
  * must answer the API's general 500, with no SQL in the body, and the
  * error log must keep the detail.
  *
+ * A media upload without a file answers media_file_required, unless it
+ * is JSON, whose image is in the body: a JSON upload without a file name
+ * answers media_filename_required. A post longer than 5,000 characters
+ * answers content_too_large with a message that fits it, whether or not
+ * it embeds media (Work 64B).
+ *
  * The import downloads nothing: one line of the temporary application's
  * api.php is replaced so that, while a marker file exists, the "download"
  * is a copy of a local PNG. The URL is a public IP address, which passes
@@ -55,7 +61,7 @@ file_put_contents($apiPath, str_replace($download, "        \$download = is_file
 require $root . '/_bonumark_stream/app/api.php';
 $pdo = bms_db();
 $ownerId = (int)bts_row($site, 'users', "username = 'owner'")['id'];
-$created = bms_api_create_token('API errors probe', ['status:read', 'media:upload'], null, $ownerId);
+$created = bms_api_create_token('API errors probe', ['status:read', 'media:upload', 'stream:draft'], null, $ownerId);
 $token = (string)($created['plain_token'] ?? '');
 
 bts_expect(bts_site_answers($site) && strlen($token) > 30, 'Isolated loopback server starts and a media token exists');
@@ -104,5 +110,40 @@ $general($uploadResponse, 'Media upload with a database error');
 $general($importResponse, 'Media import with a database error');
 $logged('A media request with a database error');
 bts_expect($mediaRows() === $rows, 'Neither request stored a media row');
+
+// A media upload without a file: multipart with no file part, with an empty file field (which
+// PHP reports as no file), and a form. A JSON upload carries its image in the body instead.
+$request = static function (array $options, string $path) use ($site, $token): array {
+    $cookies = [];
+    $options['headers'] = array_merge((array)($options['headers'] ?? []), ['Authorization: Bearer ' . $token]);
+    $response = bts_request($site, $path, $cookies, $options['form'] ?? null, $options);
+    return $response + ['json' => json_decode($response['body'], true)];
+};
+$refused = static function (array $response, int $status, string $code, string $message, string $label): void {
+    $error = is_array($response['json']['error'] ?? null) ? $response['json']['error'] : [];
+    bts_check($response['status'] === $status && ($error['code'] ?? '') === $code && ($error['message'] ?? '') === $message, $label . ': HTTP ' . $status . ' ' . $code . ', "' . $message . '" (' . $response['status'] . ' ' . (string)($error['code'] ?? '') . ', "' . (string)($error['message'] ?? '') . '")');
+};
+$boundary = 'bts-' . bin2hex(random_bytes(8));
+$rows = $mediaRows();
+$refused($request(['body' => "--{$boundary}\r\nContent-Disposition: form-data; name=\"alt_text\"\r\n\r\nProbe image\r\n--{$boundary}--\r\n", 'headers' => ['Content-Type: multipart/form-data; boundary=' . $boundary]], '/api/v1/media.php'), 422, 'media_file_required', 'Image upload file is required.', 'Multipart upload with no file');
+$refused($request(['form' => ['alt_text' => 'Probe image'], 'files' => ['media_file' => ['', 'application/octet-stream', '']]], '/api/v1/media.php'), 422, 'media_file_required', 'Image upload file is required.', 'Multipart upload with its file field left empty');
+$refused($request(['form' => ['alt_text' => 'Probe image']], '/api/v1/media.php'), 422, 'media_file_required', 'Image upload file is required.', 'Form with no file');
+$refused($post('/api/v1/media.php', ['content_base64' => base64_encode($png), 'alt_text' => 'Probe image']), 422, 'media_filename_required', 'Media filename is required for JSON uploads.', 'JSON upload with no file name');
+foreach (['media_file', 'file', 'media', 'image'] as $field) {
+    $response = $request(['form' => ['alt_text' => 'Probe image'], 'files' => [$field => ['probe.png', 'image/png', $png]]], '/api/v1/media.php');
+    bts_check($response['status'] === 201 && !empty($response['json']['ok']), 'A multipart upload in the field ' . $field . ' is stored (HTTP ' . $response['status'] . ')');
+}
+bts_check($mediaRows() === $rows + 4, 'Only the four uploads with a file were stored');
+
+// A post longer than 5,000 characters, with and without embedded media.
+$tooLong = 'Remote posts must be 5,000 characters or fewer, including any embedded media.';
+$posts = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts`")->fetchColumn();
+$before = $posts();
+$response = $post('/api/v1/stream/posts.php', ['content' => str_repeat('a', 5000)]);
+bts_check($response['status'] === 201 && !empty($response['json']['ok']), 'A post of 5,000 characters is created (HTTP ' . $response['status'] . ')');
+$refused($post('/api/v1/stream/posts.php', ['content' => str_repeat('a', 5001)]), 413, 'content_too_large', $tooLong, 'A post of 5,001 characters without media');
+$mediaId = (int)$pdo->query("SELECT MAX(id) FROM `{$prefix}media`")->fetchColumn();
+$refused($post('/api/v1/stream/posts.php', ['content' => str_repeat('a', 4990), 'media_id' => $mediaId]), 413, 'content_too_large', $tooLong, 'A post whose embedded media takes it past 5,000 characters');
+bts_check($posts() === $before + 1, 'Neither post over the limit was created');
 
 bts_finish('Remote API errors runtime regression');

@@ -575,46 +575,65 @@ function bms_api_request_hash(array $payload, string $method = '', string $route
     return hash('sha256', json_encode($hashPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 }
 
+/**
+ * Start a request that carries an idempotency key. Returns the stored
+ * answer of an earlier request with the same key and content, to send
+ * again, or null when there is none and this request has recorded the key
+ * as processing: from then on the record is this request's own, to store
+ * its answer in (bms_api_idempotency_store()) or, if it fails before it
+ * creates anything, to release (bms_api_idempotency_release()). A key
+ * another request holds, still processing or for other content, is
+ * refused with 409 and its record is left as it is, also when that request
+ * records the key between this one's look and its own record.
+ */
 function bms_api_idempotency_begin(int $tokenId, string $key, string $requestHash): ?array
 {
     if ($key === '') {
         return null;
     }
     try {
-        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
-        $stmt->execute([
-            'token_id' => $tokenId,
-            'idempotency_key' => $key,
-        ]);
-        $existing = $stmt->fetch();
-        if (is_array($existing)) {
-            if (!hash_equals((string)($existing['request_hash'] ?? ''), $requestHash)) {
-                throw new BMS_Api_Exception('Idempotency key was already used for a different request.', 409, 'idempotency_key_conflict');
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
+            $stmt->execute([
+                'token_id' => $tokenId,
+                'idempotency_key' => $key,
+            ]);
+            $existing = $stmt->fetch();
+            $stmt->closeCursor();
+            if (is_array($existing)) {
+                if (!hash_equals((string)($existing['request_hash'] ?? ''), $requestHash)) {
+                    throw new BMS_Api_Exception('Idempotency key was already used for a different request.', 409, 'idempotency_key_conflict');
+                }
+                $responseJson = (string)($existing['response_json'] ?? '');
+                if ($responseJson === '') {
+                    throw new BMS_Api_Exception('Idempotency key is already processing. Retry after the first request completes.', 409, 'idempotency_key_processing');
+                }
+                $payload = json_decode($responseJson, true);
+                if (!is_array($payload)) {
+                    throw new BMS_Api_Exception('Stored idempotency response could not be read.', 500, 'idempotency_response_invalid');
+                }
+                return [
+                    'status' => max(200, min(599, (int)($existing['response_status'] ?? 200))),
+                    'payload' => $payload,
+                ];
             }
-            $responseJson = (string)($existing['response_json'] ?? '');
-            if ($responseJson === '') {
-                throw new BMS_Api_Exception('Idempotency key is already processing. Retry after the first request completes.', 409, 'idempotency_key_processing');
-            }
-            $payload = json_decode($responseJson, true);
-            if (!is_array($payload)) {
-                throw new BMS_Api_Exception('Stored idempotency response could not be read.', 500, 'idempotency_response_invalid');
-            }
-            return [
-                'status' => max(200, min(599, (int)($existing['response_status'] ?? 200))),
-                'payload' => $payload,
-            ];
-        }
 
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('api_idempotency_keys') . ' (token_id, idempotency_key, request_hash, response_status, response_json, created_at, last_used_at, expires_at) VALUES (:token_id, :idempotency_key, :request_hash, 0, \'\', NOW(), NOW(), DATE_ADD(NOW(), INTERVAL 24 HOUR))');
-        $stmt->execute([
-            'token_id' => $tokenId,
-            'idempotency_key' => $key,
-            'request_hash' => $requestHash,
-        ]);
-        if (random_int(1, 20) === 1) {
-            bms_db()->exec('DELETE FROM ' . bms_table('api_idempotency_keys') . ' WHERE expires_at < NOW()');
+            // IGNORE: when another request recorded the key after the look above, its record
+            // stays as it is and this request looks again, to answer as that record says.
+            $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('api_idempotency_keys') . ' (token_id, idempotency_key, request_hash, response_status, response_json, created_at, last_used_at, expires_at) VALUES (:token_id, :idempotency_key, :request_hash, 0, \'\', NOW(), NOW(), DATE_ADD(NOW(), INTERVAL 24 HOUR))');
+            $stmt->execute([
+                'token_id' => $tokenId,
+                'idempotency_key' => $key,
+                'request_hash' => $requestHash,
+            ]);
+            if ($stmt->rowCount() === 1) {
+                if (random_int(1, 20) === 1) {
+                    bms_db()->exec('DELETE FROM ' . bms_table('api_idempotency_keys') . ' WHERE expires_at < NOW()');
+                }
+                return null;
+            }
         }
-        return null;
+        throw new BMS_Api_Exception('Could not process the idempotency key.', 500, 'idempotency_failed');
     } catch (BMS_Api_Exception $e) {
         throw $e;
     } catch (Throwable $e) {
@@ -767,6 +786,31 @@ function bms_api_media_response(array $media): array
     ];
 }
 
+/**
+ * A temporary file for an upload this request received, in the system's
+ * temporary folder, or '' when none could be made. It is removed when the
+ * request ends, however it ends: after the answer, after an error that
+ * stops the script, or when the client has gone away.
+ * bms_api_remove_temp_file() removes it as soon as it is no longer needed.
+ */
+function bms_api_temp_file(): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'bms-api-media-');
+    if ($path === false) {
+        return '';
+    }
+    register_shutdown_function('bms_api_remove_temp_file', $path);
+    return $path;
+}
+
+/** Remove a file of bms_api_temp_file(), if it is still there. */
+function bms_api_remove_temp_file(string $path): void
+{
+    if ($path !== '' && is_file($path)) {
+        @unlink($path);
+    }
+}
+
 function bms_api_uploaded_file_from_json_payload(array $payload): array
 {
     $filename = bms_api_string_field($payload, ['filename', 'name', 'original_filename'], 255);
@@ -792,8 +836,9 @@ function bms_api_uploaded_file_from_json_payload(array $payload): array
     if (strlen($binary) > $limitBytes) {
         throw new BMS_Api_Exception('Media file is too large. Keep uploads under ' . bms_media_human_size($limitBytes) . '.', 413, 'media_too_large');
     }
-    $tmp = tempnam(sys_get_temp_dir(), 'bms-api-media-');
-    if ($tmp === false || file_put_contents($tmp, $binary) === false) {
+    $tmp = bms_api_temp_file();
+    if ($tmp === '' || file_put_contents($tmp, $binary) === false) {
+        bms_api_remove_temp_file($tmp);
         throw new BMS_Api_Exception('Could not prepare the media upload.', 500, 'media_temp_failed');
     }
     return [
@@ -806,10 +851,16 @@ function bms_api_uploaded_file_from_json_payload(array $payload): array
     ];
 }
 
+/**
+ * The file of a media upload: a multipart upload's file, or with $payload,
+ * a JSON upload's (bms_api_uploaded_file_from_json_payload()). A request
+ * without either, such as a multipart upload with no file or with its file
+ * field left empty, is refused with media_file_required.
+ */
 function bms_api_uploaded_file_from_request(?array $payload = null): array
 {
     foreach (['media_file', 'file', 'media', 'image'] as $key) {
-        if (isset($_FILES[$key]) && is_array($_FILES[$key])) {
+        if (isset($_FILES[$key]) && is_array($_FILES[$key]) && ($_FILES[$key]['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_NO_FILE) {
             return $_FILES[$key];
         }
     }
@@ -1127,9 +1178,7 @@ function bms_api_embedded_media(array $payload, array $token): array
                 $embedded[] = $media;
             }
         } finally {
-            if ($tmp !== '' && is_file($tmp)) {
-                @unlink($tmp);
-            }
+            bms_api_remove_temp_file($tmp);
         }
     }
 
@@ -1519,7 +1568,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     }
     $bodyLength = function_exists('mb_strlen') ? mb_strlen($body) : strlen($body);
     if ($bodyLength > 5000) {
-        throw new BMS_Api_Exception('Remote posts with embedded media must be 5,000 characters or fewer.', 413, 'content_too_large');
+        throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
     }
 
     $now = date('Y-m-d H:i:s');
@@ -1639,7 +1688,8 @@ function bms_api_handle_media_endpoint(): never
         }
 
         $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? ''));
-        if (str_contains($contentType, 'application/json')) {
+        $isJson = str_contains($contentType, 'application/json');
+        if ($isJson) {
             $payload = bms_api_read_json_body(max(2097152, (int)ceil(bms_current_media_upload_limit_bytes() * 1.6)));
         } else {
             $payload = [
@@ -1650,9 +1700,15 @@ function bms_api_handle_media_endpoint(): never
         }
         $requestId = bms_api_request_id_from_payload($payload);
         $token = bms_api_authenticate(['media:upload']);
-        $file = bms_api_uploaded_file_from_request($payload);
+        // Only a JSON request carries its image in the body; any other needs a file.
+        $file = bms_api_uploaded_file_from_request($isJson ? $payload : null);
         $tmpFile = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
-        $media = bms_api_create_remote_media($payload, $token, $file);
+        try {
+            $media = bms_api_create_remote_media($payload, $token, $file);
+        } finally {
+            // Stored in the media library or refused: the upload's own copy goes now.
+            bms_api_remove_temp_file($tmpFile);
+        }
         $response = [
             'ok' => true,
             'media' => $media,
@@ -1660,15 +1716,13 @@ function bms_api_handle_media_endpoint(): never
         bms_api_record_audit((int)($token['id'] ?? 0), 'remote_media_uploaded', true, 201, 'Remote media uploaded: ' . (string)($media['filename'] ?? ''), $requestId);
         bms_api_json_response($response, 201);
     } catch (Throwable $e) {
+        // bms_api_error_response() ends the request, so no finally block would run after it.
+        bms_api_remove_temp_file($tmpFile);
         $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
         if ($e instanceof BMS_Api_Exception && !in_array($e->apiCode, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
             bms_api_record_audit($tokenId > 0 ? $tokenId : null, 'remote_media_error', false, $e->statusCode, $e->apiCode, $requestId);
         }
         bms_api_error_response($e);
-    } finally {
-        if ($tmpFile !== '' && is_file($tmpFile)) {
-            @unlink($tmpFile);
-        }
     }
 }
 
@@ -1753,6 +1807,8 @@ function bms_api_handle_stream_posts_endpoint(): never
     $idempotencyKey = '';
     $requestHash = '';
     $targetStatus = 'draft';
+    // Whether this request may release its idempotency record when it fails.
+    $releaseIdempotency = false;
 
     try {
         if (!bms_is_installed()) {
@@ -1789,8 +1845,13 @@ function bms_api_handle_stream_posts_endpoint(): never
             bms_api_record_audit($tokenId, 'idempotency_replay', true, (int)$stored['status'], 'Idempotency replay returned stored response.', $requestId);
             bms_api_json_response($stored['payload'], (int)$stored['status']);
         }
+        // The key's record is this request's own from here. If the request fails before its post
+        // exists, it releases the record, so that a retry can create the post.
+        $releaseIdempotency = $idempotencyKey !== '';
 
         $post = bms_api_create_remote_stream_post($payload, $token, $targetStatus);
+        // The post exists: a retry must get this request's answer, never a second post.
+        $releaseIdempotency = false;
         $statusCode = 201;
         $event = $targetStatus === 'published' ? 'remote_post_published' : ($targetStatus === 'scheduled' ? 'remote_post_scheduled' : 'remote_draft_created');
         $message = $targetStatus === 'published'
@@ -1809,7 +1870,8 @@ function bms_api_handle_stream_posts_endpoint(): never
         bms_api_json_response($response, $statusCode);
     } catch (Throwable $e) {
         $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
-        if ($tokenId > 0 && $idempotencyKey !== '' && $requestHash !== '') {
+        // Only a record this request made: a 409 or a failed look leaves another request's alone.
+        if ($releaseIdempotency && $tokenId > 0) {
             bms_api_idempotency_release($tokenId, $idempotencyKey, $requestHash);
         }
         if ($e instanceof BMS_Api_Exception) {

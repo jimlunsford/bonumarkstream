@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/secrets.php';
 
 function bms_mail_defaults(): array
 {
@@ -32,11 +33,11 @@ function bms_mail_sendmail_path(): string
 }
 
 /**
- * The SMTP password is stored encrypted, the same way ActivityPub signing keys
- * are: AES-256-GCM with a key derived from the installation security salt in
- * config.php. The settings value carries a prefix, so a password an earlier
- * version saved without encryption still works; it is encrypted the next time
- * it is read. Exports never include it.
+ * The SMTP password is stored sealed (secrets.php), the same way ActivityPub
+ * signing keys are: AES-256-GCM with a key derived from the installation
+ * security salt in config.php. The settings value carries a prefix, so a
+ * password an earlier version saved without encryption still works; it is
+ * encrypted the next time it is read. Exports never include it.
  */
 function bms_mail_secret_prefix(): string
 {
@@ -45,14 +46,14 @@ function bms_mail_secret_prefix(): string
 
 function bms_mail_secret_key(): string
 {
-    $salt = trim(bms_security_salt());
-    if (strlen($salt) < 32) {
+    $key = bms_secret_key('smtp-password');
+    if ($key === '') {
         throw new RuntimeException('Bonumark Stream stores the SMTP password only when _bonumark_stream/config.php has a security_salt of at least 32 characters.');
     }
     if (!function_exists('openssl_encrypt') || !function_exists('openssl_decrypt')) {
         throw new RuntimeException('Bonumark Stream needs the PHP OpenSSL extension to store the SMTP password.');
     }
-    return hash_hkdf('sha256', $salt, 32, 'bonumark-stream-smtp-password-v1');
+    return $key;
 }
 
 function bms_mail_secret_storage_available(): bool
@@ -76,23 +77,11 @@ function bms_mail_encrypt_secret(string $plain): string
         return '';
     }
     $key = bms_mail_secret_key();
-    $iv = random_bytes(12);
-    $tag = '';
-    $ciphertext = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, 'bonumark-stream-smtp-password-v1', 16);
-    if (!is_string($ciphertext) || strlen($tag) !== 16) {
-        throw new RuntimeException('The SMTP password could not be encrypted.');
+    try {
+        return bms_mail_secret_prefix() . bms_secret_seal($plain, $key, 'bonumark-stream-smtp-password-v1');
+    } catch (BmsSecretException $e) {
+        throw new RuntimeException($e->reason() === 'encode' ? 'The encrypted SMTP password could not be encoded.' : 'The SMTP password could not be encrypted.');
     }
-    $payload = json_encode([
-        'version' => 1,
-        'cipher' => 'aes-256-gcm',
-        'iv' => base64_encode($iv),
-        'tag' => base64_encode($tag),
-        'ciphertext' => base64_encode($ciphertext),
-    ], JSON_UNESCAPED_SLASHES);
-    if (!is_string($payload)) {
-        throw new RuntimeException('The encrypted SMTP password could not be encoded.');
-    }
-    return bms_mail_secret_prefix() . $payload;
 }
 
 /** The plain SMTP password for a stored value. A value without the prefix is returned as it is. */
@@ -101,21 +90,16 @@ function bms_mail_decrypt_secret(string $stored): string
     if (!bms_mail_is_encrypted_secret($stored)) {
         return $stored;
     }
-    $decoded = json_decode(substr($stored, strlen(bms_mail_secret_prefix())), true);
-    if (!is_array($decoded) || (int)($decoded['version'] ?? 0) !== 1 || (string)($decoded['cipher'] ?? '') !== 'aes-256-gcm') {
-        throw new RuntimeException('The saved SMTP password has an unknown format.');
+    try {
+        return bms_secret_open(substr($stored, strlen(bms_mail_secret_prefix())), static fn(): string => bms_mail_secret_key(), 'bonumark-stream-smtp-password-v1');
+    } catch (BmsSecretException $e) {
+        throw new RuntimeException(match ($e->reason()) {
+            'format' => 'The saved SMTP password has an unknown format.',
+            'damaged' => 'The saved SMTP password is damaged.',
+            'openssl' => 'Bonumark Stream needs the PHP OpenSSL extension to store the SMTP password.',
+            default => 'The saved SMTP password could not be decrypted with this installation\'s security salt.',
+        });
     }
-    $iv = base64_decode((string)($decoded['iv'] ?? ''), true);
-    $tag = base64_decode((string)($decoded['tag'] ?? ''), true);
-    $ciphertext = base64_decode((string)($decoded['ciphertext'] ?? ''), true);
-    if (!is_string($iv) || strlen($iv) !== 12 || !is_string($tag) || strlen($tag) !== 16 || !is_string($ciphertext)) {
-        throw new RuntimeException('The saved SMTP password is damaged.');
-    }
-    $plain = openssl_decrypt($ciphertext, 'aes-256-gcm', bms_mail_secret_key(), OPENSSL_RAW_DATA, $iv, $tag, 'bonumark-stream-smtp-password-v1');
-    if (!is_string($plain)) {
-        throw new RuntimeException('The saved SMTP password could not be decrypted with this installation\'s security salt.');
-    }
-    return $plain;
 }
 
 /** The SMTP password exactly as stored in settings, or '' when none is saved there. */

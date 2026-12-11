@@ -470,7 +470,7 @@ function bms_share_target_clean_text(string $value, int $limit): string
 
 function bms_share_target_clean_url(string $url): string
 {
-    $url = bms_share_target_clean_text($url, 2048);
+    $url = bms_share_target_clean_text($url, bms_share_target_limits()['url']);
     if ($url === '') {
         return '';
     }
@@ -480,10 +480,17 @@ function bms_share_target_clean_url(string $url): string
     return filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
 }
 
+/** The most characters a share keeps of its title, its text, and its web address. */
+function bms_share_target_limits(): array
+{
+    return ['title' => 300, 'text' => 10000, 'url' => 2048];
+}
+
 function bms_share_target_payload_from_array(array $source): array
 {
-    $title = bms_share_target_clean_text((string)($source['title'] ?? ''), 300);
-    $text = bms_share_target_clean_text((string)($source['text'] ?? ''), 10000);
+    $limits = bms_share_target_limits();
+    $title = bms_share_target_clean_text((string)($source['title'] ?? ''), $limits['title']);
+    $text = bms_share_target_clean_text((string)($source['text'] ?? ''), $limits['text']);
     $url = bms_share_target_clean_url((string)($source['url'] ?? ''));
     return [
         'title' => $title,
@@ -519,14 +526,28 @@ function bms_share_target_body_from_payload(array $payload): string
     return trim(implode("\n\n", $parts));
 }
 
-function bms_share_target_store_pending(array $payload): void
+/**
+ * Keep $payload in the session for the composer. $sentSignedOut marks a
+ * share sent while signed out, which waited for this session to sign in:
+ * the composer says where its text came from
+ * (bms_share_target_pending_sent_signed_out()).
+ */
+function bms_share_target_store_pending(array $payload, bool $sentSignedOut = false): void
 {
     $_SESSION['bms_share_target_pending'] = [
         'title' => (string)($payload['title'] ?? ''),
         'text' => (string)($payload['text'] ?? ''),
         'url' => (string)($payload['url'] ?? ''),
         'created_at' => time(),
+        'sent_signed_out' => $sentSignedOut,
     ];
+}
+
+/** Whether the share waiting in the session for the composer was sent while signed out. */
+function bms_share_target_pending_sent_signed_out(): bool
+{
+    $payload = $_SESSION['bms_share_target_pending'] ?? [];
+    return is_array($payload) && ($payload['sent_signed_out'] ?? false) === true;
 }
 
 function bms_share_target_pending_payload(): array
@@ -535,7 +556,7 @@ function bms_share_target_pending_payload(): array
     if (!is_array($payload)) {
         return [];
     }
-    if ((int)($payload['created_at'] ?? 0) < time() - 900) {
+    if ((int)($payload['created_at'] ?? 0) < time() - bms_share_target_wait_seconds()) {
         unset($_SESSION['bms_share_target_pending']);
         return [];
     }
@@ -559,6 +580,216 @@ function bms_share_target_take_pending_payload(): array
         bms_share_target_clear_pending();
     }
     return $payload;
+}
+
+/** How long a share waits to reach the composer: 15 minutes. */
+function bms_share_target_wait_seconds(): int
+{
+    return 900;
+}
+
+/**
+ * How many shares sent while signed out may wait for sign-in at once, across
+ * the site: 200. A share that waited past its time does not count.
+ */
+function bms_share_target_wait_limit(): int
+{
+    return 200;
+}
+
+/*
+ * A share sent while signed out waits for its sender to sign in.
+ *
+ * The share target starts no session for a sender who is signed out, so
+ * their share cannot wait in one. It waits in pending_shares (migration
+ * 0040) instead, behind a one-time token: bms_share_target_hold() stores it
+ * and returns the token, the sign-in page carries the token back in the
+ * address it returns to, share-target.php?pending=<token>, and once the
+ * sender has signed in, bms_share_target_take_held() takes the share and
+ * deletes it. A share waits bms_share_target_wait_seconds() and is taken
+ * once, and it reaches the composer only in a session that signed in after
+ * it was sent. At most bms_share_target_wait_limit() shares wait at once;
+ * a share sent while that many wait is not kept, and its sender is asked to
+ * sign in first. A row holds only what the share target accepts, cleaned by
+ * bms_share_target_payload_from_array(): a title of up to 300 characters,
+ * text of up to 10,000, and a web address of up to 2,048
+ * (bms_share_target_limits()). It is kept and taken as it is, so the
+ * composer gets what a signed-in sender's share gives it. The table keeps
+ * the SHA-256 hash of the token, never the token, as for the other one-time
+ * tokens Bonumark sends. Each share request deletes the shares that have
+ * waited past their time.
+ */
+
+/**
+ * Keep $payload, a share bms_share_target_payload_from_array() cleaned, for
+ * a sender who is signed out, and return the token that takes it back after
+ * sign-in: 64 hexadecimal characters. Returns '' when the share is not
+ * kept because bms_share_target_wait_limit() shares already wait. Throws
+ * when a value is not text or is longer than bms_share_target_limits(), and
+ * when the share cannot be kept, such as before migration 0040 has created
+ * its table.
+ */
+function bms_share_target_hold(array $payload): string
+{
+    require_once __DIR__ . '/database.php';
+    foreach (bms_share_target_limits() as $field => $limit) {
+        $value = $payload[$field] ?? '';
+        if (!is_string($value) || bms_text_length($value) > $limit) {
+            throw new InvalidArgumentException('A share\'s ' . $field . ' must be text of at most ' . $limit . ' characters.');
+        }
+        $payload[$field] = $value;
+    }
+    bms_share_target_prune_held();
+    $pdo = bms_db();
+    $token = bin2hex(random_bytes(32));
+    // When the share was sent, by the clock that also times sign-in
+    // (bms_session_signed_in_at()), so the two compare without the database
+    // server's clock in between.
+    $sent = time();
+    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('pending_shares') . ' (token_hash, title, body_text, url, created_at, expires_at) VALUES (:token_hash, :title, :body_text, :url, :created_at, :expires_at)');
+    $stmt->execute([
+        'token_hash' => hash('sha256', $token),
+        'title' => $payload['title'],
+        'body_text' => $payload['text'],
+        'url' => $payload['url'],
+        'created_at' => gmdate('Y-m-d H:i:s', $sent),
+        'expires_at' => gmdate('Y-m-d H:i:s', $sent + bms_share_target_wait_seconds()),
+    ]);
+    $id = (int)$pdo->lastInsertId();
+    // The share is kept first and the shares that wait counted after, as
+    // bms_throttle_take() records a hit before it counts the hits: of shares
+    // sent at the same moment, none takes a place past the limit.
+    $waiting = (int)$pdo->query('SELECT COUNT(*) FROM ' . bms_table('pending_shares') . ' WHERE expires_at > UTC_TIMESTAMP()')->fetchColumn();
+    if ($waiting > bms_share_target_wait_limit()) {
+        $pdo->prepare('DELETE FROM ' . bms_table('pending_shares') . ' WHERE id = :id')->execute(['id' => $id]);
+        return '';
+    }
+    return $token;
+}
+
+/** Whether $token has the form bms_share_target_hold() gives a token. */
+function bms_share_target_is_hold_token(string $token): bool
+{
+    return preg_match('/^[a-f0-9]{64}$/D', $token) === 1;
+}
+
+/**
+ * Take the share $token holds for a session that signed in at $signedInAt,
+ * a Unix time (bms_session_signed_in_at()). A share is taken once, whatever
+ * comes of it: it is deleted as it is read. It reaches the composer only
+ * when the session signed in after the share was sent, as the sign-in the
+ * share waited for does. A session that was already signed in gets nothing
+ * from it.
+ *
+ * Returns ['share' => the title, text and web address, 'signed_in_before'
+ * => false] when the share is taken; ['share' => [], 'signed_in_before' =>
+ * true] when the session signed in before the share was sent; and
+ * ['share' => [], 'signed_in_before' => false] when the token holds no
+ * share, as when its share was already taken or waited past its time.
+ * Throws when the table cannot be read.
+ */
+function bms_share_target_take_held(string $token, int $signedInAt): array
+{
+    require_once __DIR__ . '/database.php';
+    $none = ['share' => [], 'signed_in_before' => false];
+    bms_share_target_prune_held();
+    if (!bms_share_target_is_hold_token($token)) {
+        return $none;
+    }
+    $pdo = bms_db();
+    $stmt = $pdo->prepare('SELECT id, title, body_text, url, created_at FROM ' . bms_table('pending_shares') . ' WHERE token_hash = :token_hash AND expires_at > UTC_TIMESTAMP() LIMIT 1');
+    $stmt->execute(['token_hash' => hash('sha256', $token)]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt->closeCursor();
+    if (!is_array($row)) {
+        return $none;
+    }
+    // Of two requests with the same token, only the one whose delete
+    // removes the row takes the share.
+    $delete = $pdo->prepare('DELETE FROM ' . bms_table('pending_shares') . ' WHERE id = :id');
+    $delete->execute(['id' => (int)$row['id']]);
+    if ($delete->rowCount() !== 1) {
+        return $none;
+    }
+    $sent = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)$row['created_at'], new DateTimeZone('UTC'));
+    if ($sent === false || $signedInAt < $sent->getTimestamp()) {
+        return ['share' => [], 'signed_in_before' => true];
+    }
+    return ['share' => ['title' => (string)$row['title'], 'text' => (string)$row['body_text'], 'url' => (string)$row['url']], 'signed_in_before' => false];
+}
+
+/**
+ * Whether $returnTo is the way back to a held share,
+ * share-target.php?pending=<token>, so the sign-in page can say what
+ * signing in is for.
+ */
+function bms_share_target_return_is_held(string $returnTo): bool
+{
+    $path = parse_url($returnTo, PHP_URL_PATH);
+    parse_str((string)parse_url($returnTo, PHP_URL_QUERY), $query);
+    return $path === bms_admin_url('share-target.php') && bms_share_target_is_hold_token(is_string($query['pending'] ?? null) ? $query['pending'] : '');
+}
+
+/**
+ * Delete up to $limit shares that waited past their time. Holding and
+ * taking a share call this, and it never fails the request: a share left
+ * behind is deleted by a later request. The ids are read first and deleted
+ * by id, as bms_throttle_prune() does.
+ */
+function bms_share_target_prune_held(int $limit = 100): int
+{
+    require_once __DIR__ . '/database.php';
+    try {
+        $pdo = bms_db();
+        $stmt = $pdo->query('SELECT id FROM ' . bms_table('pending_shares') . ' WHERE expires_at <= UTC_TIMESTAMP() ORDER BY expires_at ASC LIMIT ' . max(1, $limit));
+        $ids = array_map('intval', $stmt ? ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+        if ($ids === []) {
+            return 0;
+        }
+        return (int)$pdo->exec('DELETE FROM ' . bms_table('pending_shares') . ' WHERE id IN (' . implode(',', $ids) . ') AND expires_at <= UTC_TIMESTAMP()');
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
+/**
+ * Refuse a share and say why. A sender who is signed in is sent to the
+ * Stream, which shows $message as a $type notice, as before. A sender who is
+ * signed out has no session to carry a notice, and gets none, so the answer
+ * is a page of its own with $message and HTTP $status.
+ */
+function bms_share_target_refuse(string $message, string $type, int $status, bool $signedIn): never
+{
+    if ($signedIn) {
+        bms_flash($message, $type);
+        bms_redirect(bms_url_path());
+    }
+    $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+    $site = trim((string)bms_setting_or_config('site_name')) ?: 'the site';
+    http_response_code($status);
+    header('Content-Type: text/html; charset=utf-8');
+    ?>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Share not received</title>
+  <link rel="stylesheet" href="<?= $escape(bms_asset_url('assets/style.css')) ?>">
+  <link rel="stylesheet" href="<?= $escape(bms_asset_url('assets/admin.css')) ?>">
+  <link rel="stylesheet" href="<?= $escape(bms_asset_url('assets/admin-shell.css')) ?>">
+</head>
+<body class="bonumark-admin-login">
+  <main class="admin-wrap narrow">
+    <h1>Share not received</h1>
+    <div class="flash error" role="alert"><?= $escape($message) ?></div>
+    <p class="meta"><a href="<?= $escape(bms_url_path()) ?>">Back to <?= $escape($site) ?></a> &middot; <a href="<?= $escape(bms_admin_url('login.php')) ?>">Log in</a></p>
+  </main>
+</body>
+</html>
+<?php
+    exit;
 }
 
 /**
