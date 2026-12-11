@@ -268,7 +268,7 @@ This does not automatically create or update a post. Use the returned `markdown`
 - Tokens are stored as hashes.
 - Tokens can be revoked.
 - API activity is logged.
-- Rate limiting is enforced.
+- Rate limiting is enforced. A request over the limit gets HTTP 429 with `Retry-After`.
 - Direct publishing is disabled by default.
 - Publish confirmation is required by default.
 - Remote image upload and URL import are disabled by default.

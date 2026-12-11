@@ -11,12 +11,15 @@ class BMS_Api_Exception extends RuntimeException
 {
     public int $statusCode;
     public string $apiCode;
+    /** For a 429: whole seconds until a request is taken again. */
+    public int $retryAfter;
 
-    public function __construct(string $message, int $statusCode = 400, string $apiCode = 'api_error', ?Throwable $previous = null)
+    public function __construct(string $message, int $statusCode = 400, string $apiCode = 'api_error', ?Throwable $previous = null, int $retryAfter = 0)
     {
         parent::__construct($message, $statusCode, $previous);
         $this->statusCode = $statusCode;
         $this->apiCode = $apiCode;
+        $this->retryAfter = $retryAfter;
     }
 }
 
@@ -245,13 +248,17 @@ function bms_api_header_value(string $name): string
     return '';
 }
 
-function bms_api_json_response(array $payload, int $status = 200): never
+/** @param array<string,string> $headers Further response headers, by name. */
+function bms_api_json_response(array $payload, int $status = 200, array $headers = []): never
 {
     if (!headers_sent()) {
         bms_send_security_headers();
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
+        foreach ($headers as $name => $value) {
+            header($name . ': ' . $value);
+        }
     }
     if (bms_api_request_method() !== 'HEAD') {
         echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
@@ -264,7 +271,8 @@ function bms_api_json_response(array $payload, int $status = 200): never
  * The answer to a failed API request. A BMS_Api_Exception carries a message
  * Bonumark wrote for the client. Anything else, such as a database error,
  * gets the general 500. The error log keeps the detail of every general 500
- * and the cause of every other 5xx.
+ * and the cause of every other 5xx. Every 429 carries Retry-After: whole
+ * seconds until a request is taken again, at least 1.
  */
 function bms_api_error_response(Throwable $e): never
 {
@@ -274,13 +282,17 @@ function bms_api_error_response(Throwable $e): never
     if (!$e instanceof BMS_Api_Exception || $status >= 500) {
         bms_log_sanitized_exception('api', $e);
     }
+    $headers = [];
+    if ($status === 429) {
+        $headers['Retry-After'] = (string)max(1, $e instanceof BMS_Api_Exception && $e->retryAfter > 0 ? $e->retryAfter : 60);
+    }
     bms_api_json_response([
         'ok' => false,
         'error' => [
             'code' => $code,
             'message' => $message,
         ],
-    ], $status);
+    ], $status, $headers);
 }
 
 /**
@@ -295,10 +307,12 @@ function bms_api_error_response(Throwable $e): never
  *   refuses.
  *
  * The requests are kept in the shared rate limit store; see throttle.php.
- * The route counts as the database compared it, ignoring letter case. When
+ * The route counts as the database compared it, ignoring letter case. A
+ * refused request gets 429 with Retry-After: the seconds until enough of
+ * the requests counted have left the minute for a request to be taken. When
  * the store cannot be used, including before migration 0039 has created it,
  * every request with a token is refused with 429, as when the attempt table
- * could not be read.
+ * could not be read, and Retry-After is the minute itself.
  *
  * @return list<string> The keys of $identifier on this request's route.
  */
@@ -319,16 +333,21 @@ function bms_api_record_address_failure(): void
 
 /**
  * Take a place under the API limit for $bucket and $identifier. Returns the
- * hit's id, or 0 when the request is refused.
+ * hit's id. A refused request is recorded in the audit log under $tokenId
+ * with $auditMessage and answered with the API's 429.
  */
-function bms_api_rate_take(string $bucket, string $identifier, bool $keepRefused): int
+function bms_api_rate_take(string $bucket, string $identifier, bool $keepRefused, ?int $tokenId, string $auditMessage): int
 {
     try {
         $take = bms_throttle_take($bucket, bms_api_rate_keys($identifier), bms_api_rate_limit_per_minute(), 60, ['keep_refused' => $keepRefused]);
     } catch (BmsThrottleUnavailableException $e) {
-        return 0;
+        $take = ['allowed' => false, 'id' => 0, 'retry_after' => 60];
     }
-    return $take['allowed'] ? max(1, $take['id']) : 0;
+    if ($take['allowed']) {
+        return max(1, $take['id']);
+    }
+    bms_api_record_audit($tokenId, 'rate_limited', false, 429, $auditMessage);
+    throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited', null, max(1, (int)$take['retry_after']));
 }
 
 function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $statusCode, string $message = '', string $requestId = ''): void
@@ -402,11 +421,7 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
     }
 
     // The place this request takes while its token is checked.
-    $addressHit = bms_api_rate_take('api_address', bms_client_address() ?: 'unknown', false);
-    if ($addressHit === 0) {
-        bms_api_record_audit(null, 'rate_limited', false, 429, 'IP rate limit exceeded.');
-        throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited');
-    }
+    $addressHit = bms_api_rate_take('api_address', bms_client_address() ?: 'unknown', false, null, 'IP rate limit exceeded.');
 
     $lookedUp = false;
     try {
@@ -424,10 +439,7 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
     }
     bms_throttle_release_quietly($addressHit);
 
-    if (bms_api_rate_take('api_token', (string)(int)($token['id'] ?? 0), true) === 0) {
-        bms_api_record_audit((int)$token['id'], 'rate_limited', false, 429, 'Token rate limit exceeded.');
-        throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited');
-    }
+    bms_api_rate_take('api_token', (string)(int)($token['id'] ?? 0), true, (int)$token['id'], 'Token rate limit exceeded.');
 
     $scopes = bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []);
     foreach ($requiredScopes as $scope) {

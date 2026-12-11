@@ -13,7 +13,8 @@
  *   a checkout of an earlier commit to see the same answers there. Where
  *   Work 64A changed an answer, a tree with the shared store is checked for
  *   the new one and an earlier tree for the old: a like over the limit gets
- *   HTTP 429 with Retry-After, where it got HTTP 422. Mobile
+ *   HTTP 429 with Retry-After, where it got HTTP 422, and every Remote API
+ *   429 carries Retry-After. Mobile
  *   sharing, ActivityPub lookups and inbound ActivityPub activities trip in
  *   service-worker-runtime-test.php, activitypub-inbox-limits-test.php and
  *   api-database-smoke-test.php.
@@ -349,7 +350,12 @@ bts_section('Likes trip where they always have', static function () use ($site, 
     bts_check(th_like($site, $other, '127.0.0.39')['status'] === 200, 'Another address is taken');
 });
 
-bts_section('The Remote API trips where it always has', static function () use ($site): void {
+bts_section('The Remote API trips where it always has', static function () use ($site, $hasStore): void {
+    // Before Work 64A an API 429 had no Retry-After; now every one has it,
+    // in whole seconds of at most the minute the limit counts.
+    $waits = static fn(array $response): bool => $hasStore
+        ? ctype_digit(bts_header($response, 'Retry-After')) && (int)bts_header($response, 'Retry-After') >= 1 && (int)bts_header($response, 'Retry-After') <= 60
+        : bts_header($response, 'Retry-After') === '';
     $tokens = th_tokens($site);
     $statuses = [];
     for ($request = 1; $request <= 5; $request++) {
@@ -357,15 +363,17 @@ bts_section('The Remote API trips where it always has', static function () use (
     }
     $refused = th_api($site, $tokens['first'], '127.0.0.40');
     bts_check($statuses === [200, 200, 200, 200, 200], 'A token makes the five requests a minute the setting allows (' . bts_show($statuses) . ')');
-    bts_check($refused['status'] === 429 && str_contains($refused['body'], 'API rate limit exceeded.') && bts_header($refused, 'Retry-After') === '', 'The sixth gets HTTP 429: API rate limit exceeded., without Retry-After');
-    bts_check(th_api($site, $tokens['first'], '127.0.0.41')['status'] === 429, 'The token stays limited from another address');
+    bts_check($refused['status'] === 429 && str_contains($refused['body'], 'API rate limit exceeded.') && $waits($refused) && (!$hasStore || (int)bts_header($refused, 'Retry-After') >= 40),
+        'The sixth gets HTTP 429: API rate limit exceeded., ' . ($hasStore ? 'with Retry-After ' . bts_header($refused, 'Retry-After') : 'without Retry-After'));
+    $elsewhere = th_api($site, $tokens['first'], '127.0.0.41');
+    bts_check($elsewhere['status'] === 429 && $waits($elsewhere), 'The token stays limited from another address');
     $failed = [];
     for ($request = 1; $request <= 5; $request++) {
         $failed[] = th_api($site, 'bms_not_a_token_' . $request, '127.0.0.42')['status'];
     }
     bts_check($failed === [401, 401, 401, 401, 401], 'Five requests with a token that is not valid each get HTTP 401 (' . bts_show($failed) . ')');
     $blocked = th_api($site, $tokens['second'], '127.0.0.42');
-    bts_check($blocked['status'] === 429 && str_contains($blocked['body'], 'API rate limit exceeded.'), 'Then a valid token from that address gets HTTP 429');
+    bts_check($blocked['status'] === 429 && str_contains($blocked['body'], 'API rate limit exceeded.') && $waits($blocked), 'Then a valid token from that address gets HTTP 429' . ($hasStore ? ', with Retry-After ' . bts_header($blocked, 'Retry-After') : ''));
     bts_check(th_api($site, $tokens['second'], '127.0.0.43')['status'] === 200, 'The same token from another address is taken');
     $jar = [];
     $unsigned = bts_request($site, '/api/v1/status.php', $jar, null, ['bind' => '127.0.0.42']);
@@ -394,6 +402,28 @@ if (!$hasStore) {
                 bms_throttle_take('store_kept', ['alpha'], 3, 60, ['keep_refused' => true]);
             }
             $out['refused_kept'] = $count('store_kept');
+            // A refused request learns when a request is taken again. Hits
+            // are stored to the second: start just after a second begins, so
+            // the checks below run within it.
+            usleep((int)((1 - fmod(microtime(true), 1)) * 1_000_000) + 20_000);
+            $made = static function (string $bucket, array $ages) use ($pdo, $prefix): void {
+                foreach ($ages as $age) {
+                    $pdo->exec('INSERT INTO `' . $prefix . 'throttle_hits` (bucket, key_one, hit_at, expires_at) VALUES (' . $pdo->quote($bucket) . ', ' . $pdo->quote(bms_throttle_key($bucket, 1, 'alpha')) . ', UTC_TIMESTAMP() - INTERVAL ' . (int)$age . ' SECOND, UTC_TIMESTAMP() + INTERVAL 1 HOUR)');
+                }
+            };
+            // Whether a request would be taken after $seconds more: the hits
+            // still counted then leave a place for it.
+            $takenAfter = static function (string $bucket, int $seconds) use ($pdo, $prefix): bool {
+                $pdo->exec('UPDATE `' . $prefix . 'throttle_hits` SET hit_at = hit_at - INTERVAL ' . $seconds . ' SECOND WHERE bucket = ' . $pdo->quote($bucket));
+                $taken = bms_throttle_count($bucket, ['alpha'], 60)['hits'] <= 2;
+                $pdo->exec('UPDATE `' . $prefix . 'throttle_hits` SET hit_at = hit_at + INTERVAL ' . $seconds . ' SECOND WHERE bucket = ' . $pdo->quote($bucket));
+                return $taken;
+            };
+            foreach (['removed' => [], 'kept' => ['keep_refused' => true]] as $kind => $options) {
+                $made('store_wait_' . $kind, $kind === 'removed' ? [50, 40, 30] : [50, 40, 30, 20, 10]);
+                $wait = bms_throttle_take('store_wait_' . $kind, ['alpha'], 3, 60, $options)['retry_after'];
+                $out['wait_' . $kind] = [$wait, $takenAfter('store_wait_' . $kind, $wait - 1), $takenAfter('store_wait_' . $kind, $wait)];
+            }
             // Settled successes do not count where only failures do.
             for ($i = 0; $i < 3; $i++) {
                 bms_throttle_settle(bms_throttle_take('store_settled', ['alpha'], 2, 60, ['failures_only' => true])['id'], true);
@@ -433,6 +463,8 @@ if (!$hasStore) {
         bts_check(($result['refused_removed'] ?? 0) === 3, 'A refused hit is removed');
         bts_check(($result['retry_after'] ?? 0) >= 58 && ($result['retry_after'] ?? 0) <= 60, 'A refused request learns when the oldest hit leaves the window (' . ($result['retry_after'] ?? '-') . ' seconds)');
         bts_check(($result['refused_kept'] ?? 0) === 4, 'A limit that counts refused requests keeps their hits');
+        bts_check(($result['wait_removed'] ?? []) === [10, false, true], 'With hits 50, 40 and 30 seconds old under a limit of 3 a minute, a refused request waits 10 seconds, until the oldest leaves, and not a second less (' . bts_show($result['wait_removed'] ?? []) . ')');
+        bts_check(($result['wait_kept'] ?? []) === [40, false, true], 'Where refused requests count, with hits 50, 40, 30, 20 and 10 seconds old, it waits 40 seconds, until four have left, and not a second less (' . bts_show($result['wait_kept'] ?? []) . ')');
         bts_check(($result['successes'] ?? false) === true, 'Hits settled as successes leave a limit that counts failures');
         bts_check(($result['place'] ?? -1) === 0 && ($result['first_place'] ?? 0) === 1 && ($result['other_bucket'] ?? -1) === 0, 'A key counts only in its own place, and only for its own limit');
         bts_check(($result['union'] ?? 0) === 1 && ($result['union_some'] ?? 0) === 1, 'A hit that shares several keys with a request counts once');
@@ -615,7 +647,8 @@ bts_section('Hits no limit reads are removed as hits are recorded', static funct
         $share = th_share($site, $owner);
         $home = bts_request($site, '/', $owner);
         bts_check($share['status'] === 302 && !str_ends_with($share['location'], '/?bms-shared=1') && str_contains(th_flash($home['body']), 'Too many mobile share attempts.'), 'A mobile share is refused and says so');
-        bts_check(th_api($site, $tokens['first'], '127.0.0.64')['status'] === 429, 'A Remote API request with a token gets HTTP 429');
+        $api = th_api($site, $tokens['first'], '127.0.0.64');
+        bts_check($api['status'] === 429 && bts_header($api, 'Retry-After') === '60', 'A Remote API request with a token gets HTTP 429 with Retry-After: 60 (' . bts_header($api, 'Retry-After') . ')');
         $federation = (array)bts_run($site, <<<'PHP'
             require_once bms_root_path('app/activitypub-inbox.php');
             $out = [];

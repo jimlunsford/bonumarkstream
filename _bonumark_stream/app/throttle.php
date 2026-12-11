@@ -140,6 +140,28 @@ function bms_throttle_record(string $bucket, array $values, int $keepSeconds, bo
  */
 function bms_throttle_count(string $bucket, array $values, int $windowSeconds, array $options = []): array
 {
+    $matched = bms_throttle_matched($bucket, $values, $windowSeconds, $options);
+    if ($matched['sql'] === '') {
+        return ['hits' => 0, 'oldest_age' => 0];
+    }
+    return bms_throttle_db(static function (PDO $pdo) use ($matched): array {
+        $stmt = $pdo->prepare('SELECT COUNT(*) AS hits, COALESCE(TIMESTAMPDIFF(SECOND, MIN(hit_at), UTC_TIMESTAMP()), 0) AS oldest_age FROM (' . $matched['sql'] . ') matched');
+        $stmt->execute($matched['params']);
+        $row = $stmt->fetch() ?: [];
+        return ['hits' => (int)($row['hits'] ?? 0), 'oldest_age' => max(0, (int)($row['oldest_age'] ?? 0))];
+    });
+}
+
+/**
+ * The query of the hits bms_throttle_count() counts, with its parameters:
+ * each hit's id and time, or sql '' when no place is compared.
+ *
+ * @param list<?string> $values
+ * @param array{failures_only?:bool,inclusive?:bool} $options
+ * @return array{sql:string,params:array<string,string>}
+ */
+function bms_throttle_matched(string $bucket, array $values, int $windowSeconds, array $options): array
+{
     $keys = bms_throttle_keys($bucket, $values);
     $window = max(1, $windowSeconds);
     $comparison = !empty($options['inclusive']) ? '>=' : '>';
@@ -154,15 +176,27 @@ function bms_throttle_count(string $bucket, array $values, int $windowSeconds, a
         $params['bucket' . $index] = $bucket;
         $params['key' . $index] = $keys[$index];
     }
-    if ($selects === []) {
-        return ['hits' => 0, 'oldest_age' => 0];
+    // UNION, not UNION ALL: a hit that shares several keys counts once.
+    return ['sql' => implode(' UNION ', $selects), 'params' => $params];
+}
+
+/**
+ * The age in seconds of the $nth oldest hit bms_throttle_count() counts
+ * with the same arguments, or 0 when it counts fewer.
+ *
+ * @param list<?string> $values
+ * @param array{failures_only?:bool,inclusive?:bool} $options
+ */
+function bms_throttle_age_of(string $bucket, array $values, int $windowSeconds, array $options, int $nth): int
+{
+    $matched = bms_throttle_matched($bucket, $values, $windowSeconds, $options);
+    if ($matched['sql'] === '' || $nth < 1) {
+        return 0;
     }
-    return bms_throttle_db(static function (PDO $pdo) use ($selects, $params): array {
-        // UNION, not UNION ALL: a hit that shares several keys counts once.
-        $stmt = $pdo->prepare('SELECT COUNT(*) AS hits, COALESCE(TIMESTAMPDIFF(SECOND, MIN(hit_at), UTC_TIMESTAMP()), 0) AS oldest_age FROM (' . implode(' UNION ', $selects) . ') matched');
-        $stmt->execute($params);
-        $row = $stmt->fetch() ?: [];
-        return ['hits' => (int)($row['hits'] ?? 0), 'oldest_age' => max(0, (int)($row['oldest_age'] ?? 0))];
+    return bms_throttle_db(static function (PDO $pdo) use ($matched, $nth): int {
+        $stmt = $pdo->prepare('SELECT TIMESTAMPDIFF(SECOND, hit_at, UTC_TIMESTAMP()) AS age FROM (' . $matched['sql'] . ') matched ORDER BY hit_at ASC, id ASC LIMIT 1 OFFSET ' . ($nth - 1));
+        $stmt->execute($matched['params']);
+        return max(0, (int)($stmt->fetchColumn() ?: 0));
     });
 }
 
@@ -231,7 +265,8 @@ function bms_throttle_release_quietly(int $id): void
  * request's hit, then count it with the hits recorded before it. Over the
  * limit the request is refused and its hit removed, unless keep_refused is
  * set because the limit counts refused requests too. retry_after is the
- * time until the oldest hit counted leaves the window.
+ * time, in whole seconds and at least 1, until enough of the hits counted
+ * have left the window for a request to be taken again.
  *
  * Options: keep_seconds (how long the hit is kept; the window by default),
  * keep_refused, and bms_throttle_count()'s failures_only and inclusive.
@@ -256,10 +291,19 @@ function bms_throttle_take(string $bucket, array $values, int $limit, int $windo
         bms_throttle_release_quietly($id);
         $id = 0;
     }
-    // A hit is counted until it is older than the window, or, for an
-    // inclusive window, until it is a second older than that.
+    // A request is taken again once at most $limit - 1 of the hits still
+    // counted remain: once the nth oldest of them has left the window. A hit
+    // is counted until it is older than the window, or, for an inclusive
+    // window, until it is a second older than that.
+    $remaining = $count['hits'] - ($id === 0 ? 1 : 0);
+    $leaving = max(1, $remaining - $limit + 1);
+    try {
+        $age = $leaving === 1 ? $count['oldest_age'] : bms_throttle_age_of($bucket, $values, $windowSeconds, $options, $leaving);
+    } catch (Throwable $e) {
+        $age = $count['oldest_age'];
+    }
     $leaves = max(1, $windowSeconds) + (!empty($options['inclusive']) ? 1 : 0);
-    return ['allowed' => false, 'id' => $id, 'hits' => $count['hits'], 'retry_after' => max(1, $leaves - $count['oldest_age'])];
+    return ['allowed' => false, 'id' => $id, 'hits' => $count['hits'], 'retry_after' => max(1, $leaves - $age)];
 }
 
 /**
