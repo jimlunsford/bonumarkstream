@@ -1064,7 +1064,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             foreach ($mediaResult['warnings'] as $warning) {
                 $summary['details'][] = $warning;
             }
-            if (preg_match('/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
+            if (preg_match('/!\[[^\]]*\]\((' . bms_markdown_address_pattern() . '|[^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
                 $mediaPath = bms_import_local_url_to_media_path((string)$mediaMatch[1]);
                 $galleryMedia = $mediaPath !== '' ? $mediaPath : (string)$mediaMatch[1];
             } elseif ($mediaPolicy === 'skip') {

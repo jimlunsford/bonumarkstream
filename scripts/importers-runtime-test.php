@@ -105,6 +105,13 @@
  * a copied image gets, and shows a library image named by an address on
  * another site as the library file, alone and inside a link.
  *
+ * Addresses with parentheses (Work 65A). In a Generic JSON Markdown body,
+ * an image or link whose address holds balanced parentheses is read whole:
+ * each media choice copies, removes, or keeps the whole image, each link
+ * keeps its whole address, and a gallery image that could not be copied
+ * keeps its whole address. The public page shows each image and link with
+ * its whole address.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -870,6 +877,59 @@ bts_section('Linked images (Work 65A)', static function () use ($source): void {
     $alone = preg_replace('#^<p>(<img [^>]*>)</p>$#', '$1', $parts[0] ?? '');
     $linked = preg_replace('#^<p><a href="https://example\.com/">(<img [^>]*>)</a></p>$#', '$1', $parts[1] ?? '');
     bts_check(count($parts) === 2 && $alone === $linked && str_contains($alone, 'srcset="') && str_contains($alone, 'sizes="') && str_contains($alone, 'width="1600" height="900"') && !str_contains($alone, 'elsewhere.example'), 'A library image inside a link shows the library file with the srcset, sizes, width, height, and loading an image gets: ' . bts_show($html));
+    bts_site_stop($site);
+});
+
+bts_section('Addresses with parentheses (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $root = bts_site($site)['root'];
+    // The one download double, in the temporary application only: each
+    // remote image is a 640 by 480 PNG, but an address with "unreachable" in
+    // it fails, as a download that cannot reach its host does.
+    $image = imagecreatetruecolor(640, 480);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
+    $path = $root . '/_bonumark_stream/app/import-media.php';
+    $code = (string)file_get_contents($path);
+    $download = '$download = bms_import_download_remote_image($url);';
+    if (substr_count($code, $download) !== 1) {
+        throw new RuntimeException('Cannot instrument the remote image download.');
+    }
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { if (str_contains($url, \'unreachable\')) { throw new RuntimeException(\'The image could not be downloaded.\'); } $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => \'download.png\']; })($url);', $code));
+    $owner = bts_login($site);
+
+    // Markdown whose image and link addresses hold parentheses, with a
+    // gallery image that cannot be downloaded, imported with each choice.
+    $markdown = "![Chart (2024)](https://remote.example/chart_(2024).png \"Chart\") and [![Map](https://remote.example/map_(world).png)](https://example.com/maps_(world)) and [notes](https://example.com/notes_(draft)) end.";
+    $gallery = ['https://remote.example/unreachable_(1).png'];
+    foreach (['import', 'skip', 'remote'] as $index => $policy) {
+        $record = ['title' => 'Parentheses ' . $policy, 'slug' => 'parentheses-' . $policy, 'markdown' => $markdown, 'media_gallery' => $gallery, 'date' => '2024-07-0' . ($index + 1) . 'T10:00:00Z', 'status' => 'published'];
+        importers_import($site, $owner, 'parentheses-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [$record]]), ['media_policy' => $policy]);
+    }
+    $slugs = ['parentheses-import', 'parentheses-skip', 'parentheses-remote'];
+    $bodies = importers_bodies($site, $slugs);
+    $stmt = bts_pdo()->prepare('SELECT slug, content_front_matter FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug IN (?, ?, ?)');
+    $stmt->execute($slugs);
+    $galleries = array_map(static fn(?string $json): array => (array)((json_decode((string)$json, true) ?: [])['media_gallery'] ?? []), array_column($stmt->fetchAll(PDO::FETCH_ASSOC), 'content_front_matter', 'slug'));
+
+    // Import media into Media copies each image whole, and each link keeps
+    // its whole address; the gallery image that failed keeps its address.
+    $stored = (string)($bodies['parentheses-import'] ?? '');
+    bts_check(preg_match('#^!\[Chart \(2024\)\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(https://example\.com/maps_\(world\)\) and \[notes\]\(https://example\.com/notes_\(draft\)\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address holds parentheses, and each link keeps its whole address: ' . bts_show($stored));
+    bts_check(($galleries['parentheses-import'] ?? null) === $gallery, 'A gallery image that could not be copied keeps its whole address: ' . bts_show($galleries['parentheses-import'] ?? null));
+
+    // Remove remote media references removes each image whole.
+    $stored = (string)($bodies['parentheses-skip'] ?? '');
+    $expected = 'and [Map](https://example.com/maps_(world)) and [notes](https://example.com/notes_(draft)) end.';
+    bts_check($stored === $expected && ($galleries['parentheses-skip'] ?? null) === [], 'Remove remote media references removes each such image whole, and the links keep their addresses: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+
+    // Leave remote media URLs keeps them, and the public page shows each
+    // image and link with its whole address, escaped once.
+    $stored = (string)($bodies['parentheses-remote'] ?? '');
+    bts_check($stored === $markdown && ($galleries['parentheses-remote'] ?? null) === $gallery, 'Leave remote media URLs keeps them as written: ' . bts_show($stored));
+    $visitor = [];
+    $page = (string)bts_request($site, '/stream/parentheses-remote/', $visitor)['body'];
+    bts_check(str_contains($page, '<img src="https://remote.example/chart_(2024).png" alt="Chart (2024)"') && str_contains($page, '<a href="https://example.com/maps_(world)"><img src="https://remote.example/map_(world).png" alt="Map"') && str_contains($page, '<a href="https://example.com/notes_(draft)">notes</a> end.'), 'The public page shows each image and link with its whole address');
     bts_site_stop($site);
 });
 

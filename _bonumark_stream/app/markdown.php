@@ -522,6 +522,28 @@ function bms_markdown_one_line(string $value): string
 }
 
 /**
+ * The pattern of a link's or an image's address, as CommonMark reads one: no
+ * white space, and parentheses only in balanced pairs, nested up to 32 deep,
+ * so [Foo](https://example.com/Foo_(bar)) links the whole address. The other
+ * characters are read in possessive runs, so an address of any length takes
+ * one step per pair of parentheses. The editor builds the same pattern
+ * (MD_ADDRESS in assets/editor.js).
+ */
+function bms_markdown_address_pattern(): string
+{
+    static $pattern = '';
+    if ($pattern === '') {
+        $inside = '[^\s()]*+';
+        for ($depth = 1; $depth < 32; $depth++) {
+            $inside = '[^\s()]*+(?:\(' . $inside . '\)[^\s()]*+)*+';
+        }
+        // The look-ahead keeps an empty address, as in [text](), from matching.
+        $pattern = '(?=[^\s)])[^\s()]*+(?:\(' . $inside . '\)[^\s()]*+)*+';
+    }
+    return $pattern;
+}
+
+/**
  * Inline text as written, from the text the inline rules escaped
  * (htmlspecialchars() with ENT_NOQUOTES): for a value that is escaped again
  * where it is used, such as an attribute, so it is escaped once.
@@ -553,10 +575,13 @@ function bms_markdown_unescape(string $value): string
  *   those it removed left out.
  * It returns the text to put in its place, or null to keep it.
  *
- * $url is the pattern of an address; [^)\s]+ by default.
+ * An address with balanced parentheses is read as the public page reads it
+ * (bms_markdown_address_pattern()); $url is the pattern of any other
+ * address, [^)\s]+ by default.
  */
 function bms_markdown_rewrite_references(string $body, callable $rewrite, string $url = '[^)\s]+'): string
 {
+    $url = bms_markdown_address_pattern() . '|' . $url;
     $title = '((?:\s+"[^"]*")?)';
     // Alt text and a link's label stay in their paragraph, as on the public
     // page: they never run across a blank line. Text is read in possessive
@@ -631,7 +656,11 @@ function bms_inline_markdown(string $text): string
 
     $text = htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8');
 
-    $text = preg_replace_callback('/!\[([^\]]*)\]\((<[^>]+>|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', function ($m) use (&$placeholders, $nonce) {
+    // An address may hold balanced parentheses. Where they do not balance,
+    // the address ends at its first ")", the reading kept from before. Should
+    // PCRE give up on an address, that reading is used for the whole text.
+    $address = bms_markdown_address_pattern();
+    $renderImage = function ($m) use (&$placeholders, $nonce) {
         // Placeholders are never accepted inside an image URL, alt, or title.
         if (bms_markdown_contains_placeholder((string)$m[0])) {
             return (string)$m[0];
@@ -646,12 +675,15 @@ function bms_inline_markdown(string $text): string
         // each shows as written.
         $placeholders[$key] = bms_markdown_image_html($src, bms_markdown_unescape(bms_markdown_one_line((string)$m[1])), isset($m[3]) ? bms_markdown_unescape(bms_markdown_one_line((string)$m[3])) : '');
         return $key;
-    }, $text) ?? $text;
+    };
+    $text = preg_replace_callback('/!\[([^\]]*)\]\((<[^>]+>|' . $address . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $renderImage, $text)
+        ?? preg_replace_callback('/!\[([^\]]*)\]\((<[^>]+>|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $renderImage, $text)
+        ?? $text;
 
     // Links and media links are stored as placeholders too, so emphasis never
     // reaches an address or a title. Emphasis applies to the label alone,
     // before the code spans and images inside it are filled in.
-    $text = preg_replace_callback('/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', function ($m) use (&$placeholders, $nonce) {
+    $renderLink = function ($m) use (&$placeholders, $nonce) {
         // Placeholders are never accepted inside a link URL or title. The
         // label may hold one, because it is element content, not an attribute.
         if (bms_markdown_contains_placeholder((string)$m[2]) || bms_markdown_contains_placeholder((string)($m[3] ?? ''))) {
@@ -671,7 +703,10 @@ function bms_inline_markdown(string $text): string
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
         $placeholders[$key] = $html;
         return $key;
-    }, $text) ?? $text;
+    };
+    $text = preg_replace_callback('/\[([^\]]+)\]\((' . $address . '|[^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
+        ?? preg_replace_callback('/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
+        ?? $text;
 
     $text = bms_autolink_plain_urls($text, $placeholders, $nonce);
 

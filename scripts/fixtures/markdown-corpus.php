@@ -138,6 +138,15 @@ function corpus_cases(): array
             ['a', 'the', ' x', '[the notes](', '[the x notes]('],
             ['p', 'last line', '!', 'last line', 'last line!'],
         ]],
+        // Work 65A: an address with balanced parentheses keeps its ")": links,
+        // a nested address with a title, an image, an image inside a link,
+        // and a link inside parentheses.
+        ['link-parentheses', "See [Foo page](https://example.com/wiki/Foo_(bar)) and [nested](https://example.com/a(b(c))d \"Nested (title)\") here.\n\n![Chart (2024)](https://example.com/chart_(2024).png \"Chart\") and [![Map](https://example.com/map_(world).png)](https://example.com/maps_(world)) after.\n\n(See [the notes](https://example.com/notes_(draft)).) End of parentheses.", [
+            ['a', 'Foo', ' x', '[Foo page](', '[Foo x page]('],
+            ['p', 'here.', '!', 'here.', 'here.!'],
+            ['p', 'after.', ' Edited.', 'after.', 'after. Edited.'],
+            ['p', 'End of parentheses.', ' Edited.', 'End of parentheses.', 'End of parentheses. Edited.'],
+        ]],
         ['inline-links', "Intro with a [titled link](https://example.com/docs \"Docs title\") and ![A diagram](/media/diagram.png \"Diagram title\"), a [plain link](https://example.com/plain), an [empty title](https://example.com/e \"\"), ![](/media/no-alt.png) and a [**bold label**](/local/path#frag). End of inline.", [
             ['p', 'End of inline.', ' Edited.', 'End of inline.', 'End of inline. Edited.'],
             ['a', 'plain', 'er', '[plain link](', '[plainer link]('],

@@ -135,7 +135,7 @@ echo 'Hello';
 
 - A link is the label in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The title becomes the link's tooltip.
 - The label can hold emphasis, code, and an image, but not `]`.
-- The address cannot hold a space or a `)`: write them as `%20`, `%28`, and `%29`. In `[Foo](https://example.com/Foo_(bar))`, the address stops at the first `)`.
+- The address cannot hold a space: write it as `%20`. It can hold parentheses in pairs, nested up to 32 deep: `[Foo](https://example.com/Foo_(bar))` links `https://example.com/Foo_(bar)`. Where a `(` is left open, the address ends at the first `)`: write a parenthesis without its pair as `%28` or `%29`.
 - A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string. The player takes the place of the label and the title.
 
 ### Bare addresses
@@ -151,7 +151,7 @@ echo 'Hello';
 ![A harbor at dusk](/media/2026/01/harbor.jpg "Evening")
 ```
 
-- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. The address ends at the first `)`.
+- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. An address without spaces can hold parentheses in pairs, as a link's can: `![Chart](/media/chart_(2024).png)`. Otherwise the address ends at the first `)`.
 - When the image's file name is the name of a file in the site's media library, the image shows that file, wherever its address points.
 - Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.
 - An `<img>` tag in the text becomes an image too. Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`. Its `alt` and `title` are kept, and a missing or empty `alt` becomes "Imported image". An `<img>` tag without an address is removed.

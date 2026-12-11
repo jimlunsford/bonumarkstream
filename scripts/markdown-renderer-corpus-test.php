@@ -70,6 +70,17 @@
  *   65A touches is checked with quotes, <, >, &, an entity typed as text,
  *   and javascript: and data: as text; javascript: and data: addresses
  *   still point nowhere.
+ * - Item 4, parentheses: an address with balanced parentheses, nested up
+ *   to 32 deep, is read whole in links, images, images inside links, and
+ *   media links; one with a parenthesis left open, or nested deeper, ends
+ *   at its first ")", as before. The corpus cases link-parentheses and
+ *   inline-unsafe must render 7afeee0's HTML with each address whole and
+ *   no ")" left over. Further inputs check titles, nesting, escaping, and
+ *   javascript: and data: addresses, addresses of 50,000 characters and of
+ *   20,000 pairs, and that where PCRE gives up, each address ends at its
+ *   first ")". Node.js checks that MD_ADDRESS in assets/editor.js reads the
+ *   same address as bms_markdown_address_pattern() from 6,000 generated
+ *   inputs and from pairs 31 to 33 deep.
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -153,6 +164,15 @@ $work65a = [
         'title="Q&amp;amp;A &amp;lt;draft&amp;gt; &#039;one&#039;"' => 'title="Q&amp;A &lt;draft&gt; &#039;one&#039;"',
         'alt="a &amp;amp;amp; b"' => 'alt="a &amp;amp; b"',
         'title="x &amp;gt; y"' => 'title="x &gt; y"',
+    ],
+    // Item 4: an address with balanced parentheses keeps its ")".
+    'inline-unsafe' => ['<a href="#">script link</a>) stays safe' => '<a href="#">script link</a> stays safe'],
+    'link-parentheses' => [
+        '<a href="https://example.com/wiki/Foo_(bar">Foo page</a>)' => '<a href="https://example.com/wiki/Foo_(bar)">Foo page</a>',
+        '<a href="https://example.com/a(b(c">nested</a>)d "Nested (title)")' => '<a href="https://example.com/a(b(c))d" title="Nested (title)">nested</a>',
+        '<img src="https://example.com/chart_(2024" alt="Chart (2024)" loading="lazy" decoding="async">.png "Chart")' => '<img src="https://example.com/chart_(2024).png" alt="Chart (2024)" loading="lazy" decoding="async" title="Chart">',
+        '<a href="https://example.com/maps_(world"><img src="https://example.com/map_(world" alt="Map" loading="lazy" decoding="async">.png)</a>)' => '<a href="https://example.com/maps_(world)"><img src="https://example.com/map_(world).png" alt="Map" loading="lazy" decoding="async"></a>',
+        '<a href="https://example.com/notes_(draft">the notes</a>).)' => '<a href="https://example.com/notes_(draft)">the notes</a>.)',
     ],
 ];
 
@@ -370,6 +390,58 @@ foreach ([
     renderer_check($html === $expected, 'Escaped once: ' . $markdown . ' points nowhere (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
 }
 
+// Work 65A, item 4: an address with balanced parentheses, nested up to 32
+// deep, is read whole, as CommonMark reads it, in links, images, images
+// inside links, and media links. One with a parenthesis left open, or
+// nested deeper, ends at its first ")", as before. [Markdown, the HTML it
+// must render.]
+$deep = static fn(int $depth): string => str_repeat('(', $depth) . 'x' . str_repeat(')', $depth);
+$parens = [
+    'A link' => ['[Foo](https://example.com/wiki/Foo_(bar))', '<p><a href="https://example.com/wiki/Foo_(bar)">Foo</a></p>'],
+    'A link with a title' => ['[t](https://example.com/a_(b) "T (t)")', '<p><a href="https://example.com/a_(b)" title="T (t)">t</a></p>'],
+    'Nested pairs' => ['[n](https://example.com/a(b(c))d)', '<p><a href="https://example.com/a(b(c))d">n</a></p>'],
+    'Pairs side by side' => ['[p](https://example.com/(a)(b)c)', '<p><a href="https://example.com/(a)(b)c">p</a></p>'],
+    'An empty pair' => ['[e](https://example.com/a())', '<p><a href="https://example.com/a()">e</a></p>'],
+    'An image' => ['![Img](/media/a_(1).png)', '<p><img src="/media/a_(1).png" alt="Img" loading="lazy" decoding="async"></p>'],
+    'An image with a title' => ['![Img](/media/a_(1).png "T (t)")', '<p><img src="/media/a_(1).png" alt="Img" loading="lazy" decoding="async" title="T (t)"></p>'],
+    'An image inside a link' => ['[![Img](/media/a_(1).png)](https://example.com/b_(2))', '<p><a href="https://example.com/b_(2)"><img src="/media/a_(1).png" alt="Img" loading="lazy" decoding="async"></a></p>'],
+    'An audio link' => ['[Episode](/media/show_(1).mp3)', '<p><audio controls preload="metadata" src="/media/show_(1).mp3"></audio></p>'],
+    'Two links on a line' => ['[a](/x_(1)) and [b](/y_(2))', '<p><a href="/x_(1)">a</a> and <a href="/y_(2)">b</a></p>'],
+    'A link inside parentheses' => ['(see [docs](https://example.com/a_(b)))', '<p>(see <a href="https://example.com/a_(b)">docs</a>)</p>'],
+    'A link inside parentheses, its address plain' => ['(see [docs](https://example.com/))', '<p>(see <a href="https://example.com/">docs</a>)</p>'],
+    'A parenthesis left open ends at the first )' => ['[open](https://example.com/a(b) more', '<p><a href="https://example.com/a(b">open</a> more</p>'],
+    'An image with a parenthesis left open ends at the first )' => ['![open](/media/a(b.png) more', '<p><img src="/media/a(b.png" alt="open" loading="lazy" decoding="async"> more</p>'],
+    'Pairs 32 deep are read whole' => ['[d](/' . $deep(32) . ')', '<p><a href="/' . $deep(32) . '">d</a></p>'],
+    'Pairs 33 deep end at the first )' => ['[d](/' . $deep(33) . ')', '<p><a href="/' . str_repeat('(', 33) . 'x">d</a>' . str_repeat(')', 33) . '</p>'],
+    'A space still ends an address' => ['[a](/x (y))', '<p>[a](/x (y))</p>'],
+    'An empty address is no link' => ['[a]()', '<p>[a]()</p>'],
+    'A javascript: address with a pair points nowhere, and leaves no )' => ['[x](javascript:alert(1)) after', '<p><a href="#">x</a> after</p>'],
+    'A javascript: image with a pair is left out whole' => ['![x](javascript:alert(1)) after', '<p> after</p>'],
+    'A data: address with a pair points nowhere' => ['[x](data:text/html,(x)) after', '<p><a href="#">x</a> after</p>'],
+    'Escaped once: quotes and & in an address with a pair' => ['[a](https://example.com/a_(b)?q="x"&r=1 "t")', '<p><a href="https://example.com/a_(b)?q=&quot;x&quot;&amp;r=1" title="t">a</a></p>'],
+    'Escaped once: < and > in an address with a pair' => ['[a](https://example.com/a_(<b>))', '<p><a href="https://example.com/a_(&lt;b&gt;)">a</a></p>'],
+    'Escaped once: an entity typed in an address with a pair shows as typed' => ['![a](https://example.com/a_(&amp;).png)', '<p><img src="https://example.com/a_(&amp;amp;).png" alt="a" loading="lazy" decoding="async"></p>'],
+    'Emphasis characters in an address with a pair' => ['[u](https://example.com/a_(b_c)*d*)', '<p><a href="https://example.com/a_(b_c)*d*">u</a></p>'],
+];
+foreach ($parens as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Parentheses: ' . $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+// Long addresses, with and without pairs, are read whole: the address is
+// read in runs, not one character at a time.
+$long = 'https://example.com/' . str_repeat('a', 50000) . '_(b)';
+$pairs = 'https://example.com/' . str_repeat('(x)', 20000);
+$html = bms_markdown_to_html('[a](' . $long . ') and ![i](' . $pairs . ') and [c](https://example.com/c_(d))', false);
+renderer_check($html === '<p><a href="' . $long . '">a</a> and <img src="' . $pairs . '" alt="i" loading="lazy" decoding="async"> and <a href="https://example.com/c_(d)">c</a></p>', 'Parentheses: a 50,000-character address and one with 20,000 pairs are read whole, and the link after them too');
+// Where PCRE gives up on an address, the text is read as before: each
+// address ends at its first ")".
+$markdown = '[a](https://example.com/' . str_repeat('(x)', 400) . ') and ![i](/m/' . str_repeat('(y)', 400) . '.png) end';
+$limit = ini_get('pcre.backtrack_limit');
+ini_set('pcre.backtrack_limit', '100');
+$html = bms_markdown_to_html($markdown, false);
+ini_set('pcre.backtrack_limit', (string)$limit);
+renderer_check($html === '<p><a href="https://example.com/(x">a</a>' . str_repeat('(x)', 399) . ') and <img src="/m/(y" alt="i" loading="lazy" decoding="async">' . str_repeat('(y)', 399) . '.png) end</p>', 'Parentheses: where PCRE gives up, each address ends at its first ")", as before');
+
 // Work 59C (M15): the editor's copy of bms_clean_url(), mdCleanUrl() in
 // assets/editor.js, must answer as the server does for every URL.
 
@@ -400,6 +472,36 @@ function renderer_editor_clean_urls(string $editor, array $urls): array
     $results = json_decode($output, true);
     if ($status !== 0 || !is_array($results) || count($results) !== count($urls)) {
         return ['error' => 'Node.js exited with ' . $status . ': ' . trim($errors)];
+    }
+    return ['results' => $results];
+}
+
+/**
+ * The address MD_ADDRESS in an editor.js reads at the start of each input,
+ * run by Node.js: for each input the address read, or null, or the error.
+ */
+function renderer_editor_addresses(string $editor, array $inputs): array
+{
+    $script = <<<'JS'
+        const fs = require('fs');
+        const vm = require('vm');
+        const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const source = fs.readFileSync(input.editor, 'utf8');
+        const found = source.match(/\n  const MD_ADDRESS = \(function \(\) \{\n[\s\S]*?\n  \}\)\(\);\n/);
+        if (!found) { throw new Error('MD_ADDRESS is missing from ' + input.editor); }
+        const context = {};
+        vm.runInNewContext(found[0] + '\nthis.address = MD_ADDRESS;', context);
+        const pattern = new RegExp('^(?:' + context.address + ')');
+        process.stdout.write(JSON.stringify(input.inputs.map((value) => { const match = pattern.exec(value); return match ? match[0] : null; })));
+        JS;
+    try {
+        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'inputs' => $inputs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 120);
+    } catch (RuntimeException $e) {
+        return ['error' => 'Node.js did not start'];
+    }
+    $results = json_decode($run['stdout'], true);
+    if ($run['status'] !== 0 || !is_array($results) || count($results) !== count($inputs)) {
+        return ['error' => 'Node.js exited with ' . $run['status'] . ': ' . trim($run['stderr'])];
     }
     return ['results' => $results];
 }
@@ -484,6 +586,42 @@ foreach (array_keys($pointed) as $url) {
 }
 renderer_check($serverPointed === $pointed, 'bms_clean_url() keeps tel: addresses and points ./ and ../ at #' . ($serverPointed === $pointed ? '' : ' (' . json_encode(array_diff_assoc($serverPointed, $pointed), JSON_UNESCAPED_SLASHES) . ')'));
 renderer_check($editorPointed === $pointed, 'mdCleanUrl() keeps tel: addresses and points ./ and ../ at #' . ($editorPointed === $pointed ? '' : ' (' . json_encode(array_diff_assoc(array_map('strval', $editorPointed), $pointed), JSON_UNESCAPED_SLASHES) . ')'));
+
+// Work 65A, item 4: the editor reads an address as the server does.
+// MD_ADDRESS in assets/editor.js and bms_markdown_address_pattern() must
+// read the same address at the start of each input: generated strings of
+// parentheses, white space, quotes, <, &, brackets, and other characters,
+// and pairs nested 31 to 33 deep.
+mt_srand(6504);
+$pieces = ['a', 'b', '/', '_', '.', '(', '(', ')', ')', '()', '(x)', ' ', "\t", "\n", "\r", "\x0B", "\f", '"', "'", '<', '>', '&', '&amp;', '[', ']', '!', '*', '\\', '%28', "\u{00E9}", "\u{00A0}", "\u{0085}", "\u{1F642}"];
+$inputs = [];
+for ($i = 0; $i < 6000; $i++) {
+    $value = '';
+    for ($j = mt_rand(1, 12); $j > 0; $j--) {
+        $value .= $pieces[mt_rand(0, count($pieces) - 1)];
+    }
+    $inputs[] = $value;
+}
+foreach ([31, 32, 33] as $depth) {
+    $inputs[] = 'h' . str_repeat('(', $depth) . 'x' . str_repeat(')', $depth) . ' "t")';
+    $inputs[] = 'h' . str_repeat('(', $depth) . 'x' . str_repeat(')', $depth - 1);
+}
+$addressRun = renderer_editor_addresses($source . '/assets/editor.js', $inputs);
+renderer_check(isset($addressRun['results']), 'Node.js runs MD_ADDRESS from assets/editor.js' . (isset($addressRun['error']) ? ' (' . $addressRun['error'] . ')' : ''));
+$differences = [];
+$read = 0;
+foreach ($inputs as $index => $value) {
+    $server = preg_match('/^(?:' . bms_markdown_address_pattern() . ')/', $value, $match) === 1 ? $match[0] : null;
+    $editor = array_key_exists($index, $addressRun['results'] ?? []) ? $addressRun['results'][$index] : false;
+    if ($server !== null && strpbrk($server, '()') !== false) {
+        $read++;
+    }
+    if ($editor !== $server) {
+        $differences[] = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ': server ' . json_encode($server, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', editor ' . json_encode($editor, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check(isset($addressRun['results']) && $differences === [] && $read > 500, 'MD_ADDRESS and bms_markdown_address_pattern() read the same address from ' . (count($inputs) - count($differences)) . ' of ' . count($inputs) . ' inputs, ' . $read . ' of them with parentheses'
+    . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);

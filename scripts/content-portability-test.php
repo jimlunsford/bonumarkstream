@@ -15,6 +15,10 @@
  * read within their paragraph, so a stray "[" or "![" in a long text leaves
  * every image after it found and every later paragraph in place.
  *
+ * Work 65A: an image or link whose address holds balanced parentheses is
+ * read whole, as the public page reads it, by the media choice, the
+ * preview, and the restore.
+ *
  * Every check is reported, so a run against an older tree shows exactly which
  * pieces are missing.
  */
@@ -262,6 +266,28 @@ bms_port_section('Linked images (Work 65A)', static function (): void {
     if (function_exists('bms_markdown_to_html')) {
         $html = bms_markdown_to_html($skipped['body'] . "\n\n" . $imported['body'], false);
         bms_port_check('The public page escapes the label and alt text once and links no javascript: or data: address', str_contains($html, '<a href="#">Remote &amp; &lt;r&gt; "q"</a>') && str_contains($html, 'alt="Remote &amp; &lt;r&gt; &quot;q&quot;"') && !str_contains($html, 'javascript:') && !str_contains($html, 'data:'));
+    }
+});
+
+bms_port_section('Addresses with parentheses (Work 65A)', static function (): void {
+    if (!function_exists('bms_markdown_address_pattern')) {
+        bms_port_check('An address with balanced parentheses is read whole, as the public page reads it', false);
+        return;
+    }
+    // An image or link whose address holds balanced parentheses is read
+    // whole, as the public page reads it; one with a parenthesis left open
+    // ends at its first ")", as before.
+    $remote = "![Chart (2024)](https://remote.example/chart_(2024).png \"Chart\") and [![Map](https://remote.example/map_(world).png)](https://example.com/maps_(world)) and ![Open](https://remote.example/open_(1.png) end";
+    $read = array_map(static fn(array $reference): array => [$reference['image'], $reference['url']], bms_markdown_references($remote));
+    bms_port_check('Images and links are read with their whole addresses', $read === [[true, 'https://remote.example/chart_(2024).png'], [true, 'https://remote.example/map_(world).png'], [false, 'https://example.com/maps_(world)'], [true, 'https://remote.example/open_(1.png']]);
+    bms_port_check('The preview counts each remote image by its whole address', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/chart_(2024).png', 'https://remote.example/map_(world).png', 'https://remote.example/open_(1.png']);
+    $cache = ['https://remote.example/chart_(2024).png' => '/media/2026/11/c.png', 'https://remote.example/map_(world).png' => '/media/2026/11/m.png', 'https://remote.example/open_(1.png' => '/media/2026/11/o.png'];
+    bms_port_check('Import media into Media points each image at its copy, and the link keeps its whole address', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart (2024)](/media/2026/11/c.png) and [![Map](/media/2026/11/m.png)](https://example.com/maps_(world)) and ![Open](/media/2026/11/o.png) end');
+    $noCache = [];
+    $skipped = bms_import_apply_media_policy_to_body($remote, 'skip', $noCache);
+    bms_port_check('Remove remote media references removes each image whole', $skipped['body'] === 'and [Map](https://example.com/maps_(world)) and  end' && $skipped['removed'] === 3);
+    if (function_exists('bms_markdown_to_html')) {
+        bms_port_check('The public page reads the same addresses', bms_markdown_to_html($remote, false) === '<p><img src="https://remote.example/chart_(2024).png" alt="Chart (2024)" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps_(world)"><img src="https://remote.example/map_(world).png" alt="Map" loading="lazy" decoding="async"></a> and <img src="https://remote.example/open_(1.png" alt="Open" loading="lazy" decoding="async"> end</p>');
     }
 });
 

@@ -196,6 +196,24 @@
   const MD_TABLE_DIVIDER = new RegExp('^' + MD_SPACE + '*\\|?' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*(\\|' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*)+\\|?' + MD_SPACE + '*$');
   const MD_BLOCK_TAGS = ['address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul'];
   const MD_TOKEN = /[\uE000-\uF8FF]/;
+  // A link's or an image's address, as the renderer reads one
+  // (bms_markdown_address_pattern()): no white space, and parentheses only
+  // in balanced pairs, nested up to 32 deep. Where they do not balance, the
+  // address ends at its first ")".
+  const MD_ADDRESS = (function () {
+    const plain = '[^ \\t\\n\\x0B\\f\\r()]*';
+    let inside = plain;
+    for (let depth = 1; depth < 32; depth++) {
+      inside = plain + '(?:\\(' + inside + '\\)' + plain + ')*';
+    }
+    return '(?=[^ \\t\\n\\x0B\\f\\r)])' + plain + '(?:\\(' + inside + '\\)' + plain + ')*';
+  })();
+  const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ADDRESS + '|[^\\r\\n)]+?)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  const MD_IMAGES = new RegExp(MD_IMAGE, 'g');
+  const MD_LINKS = new RegExp(MD_LINK, 'g');
+  const MD_IMAGE_WHOLE = new RegExp('^' + MD_IMAGE + '$');
+  const MD_LINK_WHOLE = new RegExp('^' + MD_LINK + '$');
   const MD_TOKEN_LIMIT = 0x18FF;
 
   // PHP's trim() and rtrim(), which leave other whitespace in place.
@@ -793,13 +811,13 @@
         const alt = mdAttributeValue(attributes, 'alt');
         return token(whole, image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), whole));
       });
-      value = value.replace(/!\[([^\]]*)\]\(([^\r\n)]+?)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)/g, function (whole, alt, src, title) {
+      value = value.replace(MD_IMAGES, function (whole, alt, src, title) {
         if (MD_TOKEN.test(whole)) { return whole; }
         const clean = mdCleanUrl(src);
         if (clean === '#') { return whole; }
         return token(whole, image(clean, mdOneLine(alt), mdOneLine(title || ''), whole));
       });
-      value = value.replace(/\[([^\]]+)\]\(([^ \t\n\x0B\f\r)]+)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)/g, function (whole, label, href, title) {
+      value = value.replace(MD_LINKS, function (whole, label, href, title) {
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
         const clean = mdCleanUrl(href);
         const written = source(whole);
@@ -1007,9 +1025,9 @@
 
   function mdLinkParts(written) {
     const value = written || '';
-    let match = value.match(/^!\[([^\]]*)\]\(([^\r\n)]+?)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)$/);
+    let match = value.match(MD_IMAGE_WHOLE);
     if (match) { return { target: match[2], title: match[3] }; }
-    match = value.match(/^\[([^\]]+)\]\(([^ \t\n\x0B\f\r)]+)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)$/);
+    match = value.match(MD_LINK_WHOLE);
     if (match) { return { target: match[2], title: match[3] }; }
     if (/^https?:\/\//i.test(value)) { return { target: value, title: undefined }; }
     if (/^<img\b/i.test(value)) { return { target: mdImageSourceFromAttributes(value), title: mdAttributeValue(value, 'title') || undefined }; }
