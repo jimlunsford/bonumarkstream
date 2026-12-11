@@ -862,12 +862,17 @@ function bms_user_status_label(string $status): string
     return $options[$status] ?? 'Active';
 }
 
+/**
+ * Pending accounts: those waiting for email verification, whose
+ * email_verified_at is NULL, and those waiting for an admin's approval.
+ * email_verified_at is a DATETIME, so it is compared only with NULL.
+ */
 function bms_user_pending_counts(): array
 {
     try {
         $sql = "SELECT
-            SUM(CASE WHEN status = 'pending' AND (email_verified_at IS NULL OR email_verified_at = '') THEN 1 ELSE 0 END) AS pending_verification,
-            SUM(CASE WHEN status = 'pending' AND email_verified_at IS NOT NULL AND email_verified_at <> '' THEN 1 ELSE 0 END) AS pending_approval
+            SUM(CASE WHEN status = 'pending' AND email_verified_at IS NULL THEN 1 ELSE 0 END) AS pending_verification,
+            SUM(CASE WHEN status = 'pending' AND email_verified_at IS NOT NULL THEN 1 ELSE 0 END) AS pending_approval
             FROM " . bms_table('users');
         $stmt = bms_db()->query($sql);
         $row = $stmt->fetch();

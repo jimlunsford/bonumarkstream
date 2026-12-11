@@ -963,6 +963,10 @@ jobs:
         if: always()
         run: php scripts/api-idempotency-runtime-test.php
 
+      - name: Run pending account counts test
+        if: always()
+        run: php scripts/user-pending-counts-runtime-test.php
+
       - name: Run public notices HTTP regression test
         if: always()
         run: php scripts/public-notices-runtime-test.php
