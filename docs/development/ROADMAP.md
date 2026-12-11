@@ -26,9 +26,9 @@ As of 2026-12-11:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–64A) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–64B) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: 64B, the rest of security hardening.
+- **Active Work:** none. Next: the 65+ block, starting with display fixes.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -60,15 +60,15 @@ As of 2026-12-11:
 | 62D | [#98](https://github.com/jimlunsford/bonumarkstream/pull/98) | CI and the release package: every suite runs in the extracted package; PHP 8.4 and 8.5 database jobs; the tests leave the release ZIP |
 | 63 | [#99](https://github.com/jimlunsford/bonumarkstream/pull/99) | Docs: stale statements fixed; statements about specific installs removed; a PHP reload note for command-line and manual upgrades; history archived; one write-up per build; the API's capabilities, 405 and 500 responses; a Markdown reference linked from Admin Help; the installer's default tagline |
 | 64A | [#100](https://github.com/jimlunsford/bonumarkstream/pull/100) | Rate limits share one database store (migration 0039); search has a rate limit; likes and the Remote API answer HTTP 429 with Retry-After; for password reset and registration, requests a limit refuses count against the network only; one hashing helper; System Check reports the security salt |
+| 64B | [#101](https://github.com/jimlunsford/bonumarkstream/pull/101) | One helper each for outbound requests, ZIP checks, and secrets; the API's media upload removes its temporary file; a media upload without a file answers `media_file_required`; a retried API request creates one post; a share sent while signed out reaches the composer after sign-in (migration 0040); pending account counts on MySQL; likes use the table from the migrations; Theme Settings saves the theme it shows |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. 64B, the rest of security hardening
-2. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
-3. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
-4. The closing audit
+1. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
+2. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
+3. The closing audit
 
 ### Gates
 
@@ -81,12 +81,7 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **64B: the rest of security hardening.** Decided. Details are tracked privately. 64A put every rate limit in one database store, limited search, and made one hashing helper.
-   - one copy of each remaining security-sensitive helper;
-   - like storage that no longer creates tables while serving requests;
-   - shares sent from a phone while signed out are kept until sign-in;
-   - pending-account counts are right on MySQL 8.
-2. **65+: display fixes.** Decided. A fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
+1. **65+: display fixes.** Decided. A fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
    - hard line breaks;
    - image alt text and titles escaped twice;
    - images inside links;
@@ -98,20 +93,20 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
    - a clear message when pinning a draft;
    - the place editor's hidden preview;
    - the photo viewer stops the page from scrolling.
-3. **65+: revisions.** Decided.
+2. **65+: revisions.** Decided.
    - Pages keep revisions.
    - The Full export carries the revision files older versions left behind.
    - Editor Recovery gives the same result with PHP's JIT on; CI checks it.
-4. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
-5. **65+: duplicated logic.** Decided.
+3. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
+4. **65+: duplicated logic.** Decided.
    - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
    - the editor and Stream scripts split, so visitors don't download editor code.
-6. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
-7. **Theme compatibility pass.** Decided. Its own repository and PR.
+5. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
+6. **Theme compatibility pass.** Decided. Its own repository and PR.
    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
    - nested-list styling.
-8. **The closing audit.** Decided.
+7. **The closing audit.** Decided.
 
 The order of the 65+ block was decided on 2026-12-07.
 
