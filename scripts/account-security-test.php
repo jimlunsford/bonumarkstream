@@ -137,8 +137,20 @@ bms_account_section('Session credential generation', static function (): void {
     $_SESSION = ['bms_logged_in' => true, 'bms_user_id' => 7];
     bms_account_check('A session without a version is rejected once credentials have changed', !bms_session_version_matches(['id' => 7, 'session_version' => 2]));
     $_SESSION = [];
+    $before = time();
     bms_bind_login_session(['id' => 9, 'session_version' => 5]);
-    bms_account_check('Signing in records the account and its generation', $_SESSION === ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5]);
+    $signedInAt = $_SESSION['bms_signed_in_at'] ?? null;
+    bms_account_check('Signing in records the account, its generation and when it signed in', array_diff_key($_SESSION, ['bms_signed_in_at' => true]) === ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5]
+        && is_int($signedInAt) && $signedInAt >= $before && $signedInAt <= time() && bms_session_signed_in_at() === $signedInAt);
+    bms_clear_login_session();
+    bms_account_check('Signing out forgets the account and when it signed in', $_SESSION === [] && bms_session_signed_in_at() === 0);
+    bms_bind_login_session(['id' => 9, 'session_version' => 5], 1767323045);
+    bms_account_check('A remembered device signs back in with the time it was remembered', bms_session_signed_in_at() === 1767323045);
+    $_SESSION = ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5];
+    bms_account_check('A session signed in before sessions kept the time reads as signed in at 0', bms_session_signed_in_at() === 0);
+    bms_account_check('A remembered device was remembered at its row\'s created_at, in UTC', bms_remembered_signed_in_at(['created_at' => '2026-01-02 03:04:05']) === gmmktime(3, 4, 5, 1, 2, 2026));
+    bms_account_check('A created_at later than now reads as 0', bms_remembered_signed_in_at(['created_at' => gmdate('Y-m-d H:i:s', time() + 3600)]) === 0);
+    bms_account_check('A created_at that does not read as a time reads as 0', bms_remembered_signed_in_at(['created_at' => '']) === 0 && bms_remembered_signed_in_at([]) === 0);
     bms_account_check('An account without the column reads as generation 1', bms_user_session_version(['id' => 9]) === 1);
     $_SESSION = [];
 });

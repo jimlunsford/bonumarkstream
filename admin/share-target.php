@@ -17,7 +17,8 @@ $pendingToken = $method === 'GET' && is_string($_GET['pending'] ?? null) ? $_GET
 // sent to the authenticated front composer. A signed-in sender's share waits
 // in their session. A signed-out sender has no session, and none is started:
 // their share waits in pending_shares behind a one-time token, which the
-// sign-in page carries back here (see bms_share_target_hold()). A refused
+// sign-in page carries back here (see bms_share_target_hold()), and it
+// opens only in a session that signed in after it was sent. A refused
 // sender is told why, on a page of its own when signed out.
 if ($method === 'POST') {
     if (!bms_request_origin_is_same_site_or_absent()) {
@@ -38,6 +39,11 @@ if ($method === 'POST') {
             $token = bms_share_target_hold($incoming);
         } catch (Throwable $e) {
             bms_log_sanitized_exception('share-target', $e);
+            $token = '';
+        }
+        // Not kept: it could not be, or as many shares as may wait already
+        // do (bms_share_target_wait_limit()).
+        if ($token === '') {
             bms_share_target_refuse('What you shared could not be kept while you sign in. Sign in first, then share it again.', 'error', 503, false);
         }
         bms_redirect(bms_admin_url('login.php?return_to=' . rawurlencode(bms_admin_url('share-target.php?pending=' . $token))));
@@ -53,19 +59,24 @@ bms_require_login();
 bms_require_capability('publish_content');
 
 if ($method !== 'POST') {
-    // The return from sign-in: the share the token holds, taken once.
+    // The return from sign-in: the share the token holds, taken once, for
+    // a session that signed in after it was sent.
     try {
-        $held = bms_share_target_take_held($pendingToken);
+        $taken = bms_share_target_take_held($pendingToken, bms_session_signed_in_at());
     } catch (Throwable $e) {
         bms_log_admin_exception('share-target', $e);
         bms_admin_flash_exception($e, 'What was shared could not be read. Share it again.');
         bms_redirect(bms_url_path());
     }
-    if (bms_share_target_payload_is_empty($held)) {
+    if ($taken['signed_in_before']) {
+        bms_flash('What was shared was not opened: it was sent while signed out, after this browser signed in. Share it again.', 'info');
+        bms_redirect(bms_url_path());
+    }
+    if (bms_share_target_payload_is_empty($taken['share'])) {
         bms_flash('What was shared is no longer waiting: a share waits 15 minutes for sign-in, and reaches the composer once. Share it again.', 'info');
         bms_redirect(bms_url_path());
     }
-    bms_share_target_store_pending($held);
+    bms_share_target_store_pending($taken['share'], true);
 }
 
 $payload = bms_share_target_pending_payload();

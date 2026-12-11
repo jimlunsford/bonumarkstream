@@ -526,14 +526,28 @@ function bms_share_target_body_from_payload(array $payload): string
     return trim(implode("\n\n", $parts));
 }
 
-function bms_share_target_store_pending(array $payload): void
+/**
+ * Keep $payload in the session for the composer. $sentSignedOut marks a
+ * share sent while signed out, which waited for this session to sign in:
+ * the composer says where its text came from
+ * (bms_share_target_pending_sent_signed_out()).
+ */
+function bms_share_target_store_pending(array $payload, bool $sentSignedOut = false): void
 {
     $_SESSION['bms_share_target_pending'] = [
         'title' => (string)($payload['title'] ?? ''),
         'text' => (string)($payload['text'] ?? ''),
         'url' => (string)($payload['url'] ?? ''),
         'created_at' => time(),
+        'sent_signed_out' => $sentSignedOut,
     ];
+}
+
+/** Whether the share waiting in the session for the composer was sent while signed out. */
+function bms_share_target_pending_sent_signed_out(): bool
+{
+    $payload = $_SESSION['bms_share_target_pending'] ?? [];
+    return is_array($payload) && ($payload['sent_signed_out'] ?? false) === true;
 }
 
 function bms_share_target_pending_payload(): array
@@ -574,6 +588,15 @@ function bms_share_target_wait_seconds(): int
     return 900;
 }
 
+/**
+ * How many shares sent while signed out may wait for sign-in at once, across
+ * the site: 200. A share that waited past its time does not count.
+ */
+function bms_share_target_wait_limit(): int
+{
+    return 200;
+}
+
 /*
  * A share sent while signed out waits for its sender to sign in.
  *
@@ -584,7 +607,10 @@ function bms_share_target_wait_seconds(): int
  * address it returns to, share-target.php?pending=<token>, and once the
  * sender has signed in, bms_share_target_take_held() takes the share and
  * deletes it. A share waits bms_share_target_wait_seconds() and is taken
- * once. A row holds only what the share target accepts, cleaned by
+ * once, and it reaches the composer only in a session that signed in after
+ * it was sent. At most bms_share_target_wait_limit() shares wait at once;
+ * a share sent while that many wait is not kept, and its sender is asked to
+ * sign in first. A row holds only what the share target accepts, cleaned by
  * bms_share_target_payload_from_array(): a title of up to 300 characters,
  * text of up to 10,000, and a web address of up to 2,048
  * (bms_share_target_limits()). It is kept and taken as it is, so the
@@ -597,9 +623,11 @@ function bms_share_target_wait_seconds(): int
 /**
  * Keep $payload, a share bms_share_target_payload_from_array() cleaned, for
  * a sender who is signed out, and return the token that takes it back after
- * sign-in: 64 hexadecimal characters. Throws when a value is not text or is
- * longer than bms_share_target_limits(), and when the share cannot be kept,
- * such as before migration 0040 has created its table.
+ * sign-in: 64 hexadecimal characters. Returns '' when the share is not
+ * kept because bms_share_target_wait_limit() shares already wait. Throws
+ * when a value is not text or is longer than bms_share_target_limits(), and
+ * when the share cannot be kept, such as before migration 0040 has created
+ * its table.
  */
 function bms_share_target_hold(array $payload): string
 {
@@ -611,15 +639,31 @@ function bms_share_target_hold(array $payload): string
         }
         $payload[$field] = $value;
     }
+    bms_share_target_prune_held();
+    $pdo = bms_db();
     $token = bin2hex(random_bytes(32));
-    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('pending_shares') . ' (token_hash, title, body_text, url, created_at, expires_at) VALUES (:token_hash, :title, :body_text, :url, UTC_TIMESTAMP(), UTC_TIMESTAMP() + INTERVAL ' . bms_share_target_wait_seconds() . ' SECOND)');
+    // When the share was sent, by the clock that also times sign-in
+    // (bms_session_signed_in_at()), so the two compare without the database
+    // server's clock in between.
+    $sent = time();
+    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('pending_shares') . ' (token_hash, title, body_text, url, created_at, expires_at) VALUES (:token_hash, :title, :body_text, :url, :created_at, :expires_at)');
     $stmt->execute([
         'token_hash' => hash('sha256', $token),
         'title' => $payload['title'],
         'body_text' => $payload['text'],
         'url' => $payload['url'],
+        'created_at' => gmdate('Y-m-d H:i:s', $sent),
+        'expires_at' => gmdate('Y-m-d H:i:s', $sent + bms_share_target_wait_seconds()),
     ]);
-    bms_share_target_prune_held();
+    $id = (int)$pdo->lastInsertId();
+    // The share is kept first and the shares that wait counted after, as
+    // bms_throttle_take() records a hit before it counts the hits: of shares
+    // sent at the same moment, none takes a place past the limit.
+    $waiting = (int)$pdo->query('SELECT COUNT(*) FROM ' . bms_table('pending_shares') . ' WHERE expires_at > UTC_TIMESTAMP()')->fetchColumn();
+    if ($waiting > bms_share_target_wait_limit()) {
+        $pdo->prepare('DELETE FROM ' . bms_table('pending_shares') . ' WHERE id = :id')->execute(['id' => $id]);
+        return '';
+    }
     return $token;
 }
 
@@ -630,33 +674,48 @@ function bms_share_target_is_hold_token(string $token): bool
 }
 
 /**
- * The share $token holds, taken once: it is deleted as it is read. Returns
- * [] when the token holds none, as when its share was already taken or
- * waited past its time. Throws when the table cannot be read.
+ * Take the share $token holds for a session that signed in at $signedInAt,
+ * a Unix time (bms_session_signed_in_at()). A share is taken once, whatever
+ * comes of it: it is deleted as it is read. It reaches the composer only
+ * when the session signed in after the share was sent, as the sign-in the
+ * share waited for does. A session that was already signed in gets nothing
+ * from it.
+ *
+ * Returns ['share' => the title, text and web address, 'signed_in_before'
+ * => false] when the share is taken; ['share' => [], 'signed_in_before' =>
+ * true] when the session signed in before the share was sent; and
+ * ['share' => [], 'signed_in_before' => false] when the token holds no
+ * share, as when its share was already taken or waited past its time.
+ * Throws when the table cannot be read.
  */
-function bms_share_target_take_held(string $token): array
+function bms_share_target_take_held(string $token, int $signedInAt): array
 {
     require_once __DIR__ . '/database.php';
+    $none = ['share' => [], 'signed_in_before' => false];
     bms_share_target_prune_held();
     if (!bms_share_target_is_hold_token($token)) {
-        return [];
+        return $none;
     }
     $pdo = bms_db();
-    $stmt = $pdo->prepare('SELECT id, title, body_text, url FROM ' . bms_table('pending_shares') . ' WHERE token_hash = :token_hash AND expires_at > UTC_TIMESTAMP() LIMIT 1');
+    $stmt = $pdo->prepare('SELECT id, title, body_text, url, created_at FROM ' . bms_table('pending_shares') . ' WHERE token_hash = :token_hash AND expires_at > UTC_TIMESTAMP() LIMIT 1');
     $stmt->execute(['token_hash' => hash('sha256', $token)]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     $stmt->closeCursor();
     if (!is_array($row)) {
-        return [];
+        return $none;
     }
     // Of two requests with the same token, only the one whose delete
     // removes the row takes the share.
     $delete = $pdo->prepare('DELETE FROM ' . bms_table('pending_shares') . ' WHERE id = :id');
     $delete->execute(['id' => (int)$row['id']]);
     if ($delete->rowCount() !== 1) {
-        return [];
+        return $none;
     }
-    return ['title' => (string)$row['title'], 'text' => (string)$row['body_text'], 'url' => (string)$row['url']];
+    $sent = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)$row['created_at'], new DateTimeZone('UTC'));
+    if ($sent === false || $signedInAt < $sent->getTimestamp()) {
+        return ['share' => [], 'signed_in_before' => true];
+    }
+    return ['share' => ['title' => (string)$row['title'], 'text' => (string)$row['body_text'], 'url' => (string)$row['url']], 'signed_in_before' => false];
 }
 
 /**

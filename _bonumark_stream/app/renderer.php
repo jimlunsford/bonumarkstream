@@ -193,6 +193,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     }
 
     $prefillBody = '';
+    $sharedSignedOut = bms_share_target_pending_sent_signed_out();
     $sharedPayload = bms_share_target_take_pending_payload();
     if (!empty($sharedPayload) && !bms_share_target_payload_is_empty($sharedPayload)) {
         $prefillBody = bms_share_target_body_from_payload($sharedPayload);
@@ -207,6 +208,10 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
     $recovery = bms_composer_recovery(bms_stream_safe_return_url($returnSource), (string)($overrides['reply_object_uri'] ?? ''));
     $requestKey = (string)($recovery['composer_request_key'] ?? '');
     if (!isset($_SESSION['bms_composer_requests'][$requestKey])) { $requestKey = bms_composer_request_key(); }
+    // A share sent while signed out says so above the text it fills in.
+    $sharedNotice = $sharedSignedOut && $prefillBody !== '' && !isset($recovery['stream_body'])
+        ? 'This text came from a share sent while signed out. Check it before you post.'
+        : '';
 
     $view = [
         'action_url' => bms_admin_url('quick-post.php'),
@@ -223,6 +228,7 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'scheduled_runner_url' => bms_admin_url('scheduled-runner.php'),
         'placeholder' => 'What is happening?',
         'body_value' => $recovery['stream_body'] ?? $prefillBody,
+        'shared_notice' => $sharedNotice,
         'request_key' => $requestKey,
         'recovery' => $recovery,
         'can_publish' => $canPublish,

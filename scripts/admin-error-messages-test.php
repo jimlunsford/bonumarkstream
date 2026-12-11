@@ -99,7 +99,7 @@ $listed = [
     ['admin/user-edit.php', '', 3, 'A record count that cannot be read shows 0.'],
     ['admin/mail.php', '', 1, 'Recording the failed test email is best effort; the outer catch reports the failure.'],
     ['admin/scheduled-runner.php', "'Scheduled task check failed.'", 1, 'The browser heartbeat ignores this response; the owner never sees it.'],
-    ['admin/share-target.php', "bms_share_target_refuse('What you shared could not be kept", 1, 'A share sent while signed out that cannot be kept: the sender, who is not signed in, sees a fixed message, and the log keeps the cause.'],
+    ['admin/share-target.php', "bms_log_sanitized_exception('share-target', \$e);\n            \$token = '';", 1, 'A share sent while signed out that cannot be kept: the log keeps the cause, and the sender, who is not signed in, sees the fixed message that follows the catch.'],
 ];
 $listedFound = array_fill(0, count($listed), 0);
 $helper = '/\bbms_admin_(flash_exception|exception_message)\s*\(/';
