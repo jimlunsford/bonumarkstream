@@ -992,6 +992,10 @@ jobs:
         if: always()
         run: php scripts/likes-table-runtime-test.php
 
+      - name: Run mail relay upgrade test
+        if: always()
+        run: php scripts/mail-relay-upgrade-test.php
+
       - name: Run public sessions HTTP regression test
         if: always()
         run: php scripts/public-sessions-runtime-test.php
