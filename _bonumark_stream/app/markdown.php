@@ -410,6 +410,10 @@ function bms_markdown_prioritize_first_image(string $html): string
     }, $html, 1) ?? $html;
 }
 
+/**
+ * An image's HTML. $alt and $title are plain text, escaped here once; $src
+ * may hold the HTML entities of escaped inline text.
+ */
 function bms_markdown_image_html(string $src, string $alt = '', string $title = ''): string
 {
     $rawSrc = html_entity_decode(trim($src), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -437,7 +441,7 @@ function bms_markdown_image_html(string $src, string $alt = '', string $title = 
     }
 
     if (function_exists('bms_media_image_attributes')) {
-        $attributes = bms_media_image_attributes($cleanSrc, html_entity_decode($altEscaped, ENT_QUOTES, 'UTF-8'), [
+        $attributes = bms_media_image_attributes($cleanSrc, $alt, [
             'loading' => 'lazy',
             'decoding' => 'async',
             'sizes' => '(max-width: 720px) calc(100vw - 2rem), min(100vw - 4rem, 900px)',
@@ -517,6 +521,16 @@ function bms_markdown_one_line(string $value): string
     return str_replace("\n", ' ', $value);
 }
 
+/**
+ * Inline text as written, from the text the inline rules escaped
+ * (htmlspecialchars() with ENT_NOQUOTES): for a value that is escaped again
+ * where it is used, such as an attribute, so it is escaped once.
+ */
+function bms_markdown_unescape(string $value): string
+{
+    return htmlspecialchars_decode($value, ENT_NOQUOTES);
+}
+
 function bms_inline_markdown(string $text): string
 {
     // Placeholder keys use a random per-call namespace and a marker character
@@ -545,7 +559,10 @@ function bms_inline_markdown(string $text): string
             $src = substr($src, 1, -1);
         }
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
-        $placeholders[$key] = bms_markdown_image_html($src, bms_markdown_one_line((string)$m[1]), isset($m[3]) ? bms_markdown_one_line((string)$m[3]) : '');
+        // The alt text and title were escaped with the rest of the text, and
+        // are escaped again as attributes: the first escaping is undone, so
+        // each shows as written.
+        $placeholders[$key] = bms_markdown_image_html($src, bms_markdown_unescape(bms_markdown_one_line((string)$m[1])), isset($m[3]) ? bms_markdown_unescape(bms_markdown_one_line((string)$m[3])) : '');
         return $key;
     }, $text) ?? $text;
 
@@ -566,7 +583,7 @@ function bms_inline_markdown(string $text): string
         } elseif ($type === 'video') {
             $html = '<video controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></video>';
         } else {
-            $title = isset($m[3]) ? ' title="' . htmlspecialchars(bms_markdown_one_line($m[3]), ENT_QUOTES, 'UTF-8') . '"' : '';
+            $title = isset($m[3]) ? ' title="' . htmlspecialchars(bms_markdown_unescape(bms_markdown_one_line($m[3])), ENT_QUOTES, 'UTF-8') . '"' : '';
             $html = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $title . '>' . strtr(bms_markdown_emphasis($label), $placeholders) . '</a>';
         }
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));

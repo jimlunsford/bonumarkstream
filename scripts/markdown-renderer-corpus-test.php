@@ -64,6 +64,12 @@
  *   images, bare links, and escaping; where a break falls inside a code
  *   span, an attribute, a title, or a link's text, it reads as a space, as
  *   before.
+ * - Item 2, escaping: an image's alt text and title and a link's title show
+ *   as written: & as &, not &amp;. The corpus case inline-escaping must
+ *   render 7afeee0's HTML with each of them escaped once. Each field Work
+ *   65A touches is checked with quotes, <, >, &, an entity typed as text,
+ *   and javascript: and data: as text; javascript: and data: addresses
+ *   still point nowhere.
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -139,6 +145,14 @@ $work65a = [
     'paragraph-breaks' => [
         'Break line one with <strong>bold across</strong> a break break line three' => "Break line one<br>\nwith <strong>bold<br>\nacross</strong> a break<br>\nbreak line three",
         'Quoted break next quoted line' => "Quoted break<br>\nnext quoted line",
+    ],
+    // Item 2: alt text and titles are escaped once.
+    'inline-escaping' => [
+        'alt="Tom &amp;amp; Jerry &quot;live&quot; &amp;lt;3"' => 'alt="Tom &amp; Jerry &quot;live&quot; &lt;3"',
+        'title="Cats &amp;amp; &amp;lt;mice&amp;gt; &#039;n&#039; more"' => 'title="Cats &amp; &lt;mice&gt; &#039;n&#039; more"',
+        'title="Q&amp;amp;A &amp;lt;draft&amp;gt; &#039;one&#039;"' => 'title="Q&amp;A &lt;draft&gt; &#039;one&#039;"',
+        'alt="a &amp;amp;amp; b"' => 'alt="a &amp;amp; b"',
+        'title="x &amp;gt; y"' => 'title="x &gt; y"',
     ],
 ];
 
@@ -299,6 +313,61 @@ $breaks = [
 foreach ($breaks as $label => [$markdown, $expected]) {
     $html = bms_markdown_to_html($markdown, false);
     renderer_check($html === $expected, 'Line breaks: ' . $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+
+// Work 65A: each field this Work touches, with quotes, <, >, &, an entity
+// typed as text, and javascript: and data: written as text, must show the
+// value as written: escaped exactly once. [field => [Markdown with {v} for
+// the value, the HTML it must render with {v} for the escaped value, the
+// characters the field cannot hold]]
+$escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+$fields = [
+    'An image\'s alt text' => ['![{v}](https://example.com/i.png)', '<p><img src="https://example.com/i.png" alt="{v}" loading="lazy" decoding="async"></p>', ']'],
+    'An image\'s title' => ['![i](https://example.com/i.png "{v}")', '<p><img src="https://example.com/i.png" alt="i" loading="lazy" decoding="async" title="{v}"></p>', '"'],
+    'A link\'s title' => ['[l](https://example.com/ "{v}")', '<p><a href="https://example.com/" title="{v}">l</a></p>', '"'],
+    'Text before a line break' => ["{v}  \nnext", "<p>{v}<br>\nnext</p>", ''],
+];
+$values = ['Tom & Jerry', '"double"', "'single'", '<b>bold</b>', 'a > b < c', '&amp; typed', '&lt;tag&gt;', 'javascript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4='];
+foreach ($fields as $field => [$markdown, $expected, $cannot]) {
+    $wrong = [];
+    $count = 0;
+    foreach ($values as $value) {
+        if ($cannot !== '' && strpbrk($value, $cannot) !== false) {
+            continue;
+        }
+        $count++;
+        $html = bms_markdown_to_html(str_replace('{v}', $value, $markdown), false);
+        // Element content keeps quotes as written; attributes escape them.
+        $shown = str_starts_with($field, 'Text') ? htmlspecialchars($value, ENT_NOQUOTES, 'UTF-8') : $escape($value);
+        if ($html !== str_replace('{v}', $shown, $expected)) {
+            $wrong[] = $value . ' => ' . $html;
+        }
+    }
+    renderer_check($wrong === [] && $count >= 6, 'Escaped once: ' . $field . ' shows each of ' . $count . ' values as written' . ($wrong === [] ? '' : ' (' . json_encode($wrong, JSON_UNESCAPED_SLASHES) . ')'));
+}
+// A raw image's attributes are HTML: an entity there is the character it
+// names, and the value is escaped once.
+foreach ([
+    'alt="Tom & Jerry" title="it\'s"' => 'alt="Tom &amp; Jerry" loading="lazy" decoding="async" title="it&#039;s"',
+    'alt="Tom &amp; Jerry &lt;b&gt;" title="&quot;q&quot;"' => 'alt="Tom &amp; Jerry &lt;b&gt;" loading="lazy" decoding="async" title="&quot;q&quot;"',
+    'alt="javascript:alert(1)" title="data:text/html,x"' => 'alt="javascript:alert(1)" loading="lazy" decoding="async" title="data:text/html,x"',
+] as $attributes => $expected) {
+    $html = bms_markdown_to_html('<img src="https://example.com/i.png" ' . $attributes . '>', false);
+    $expected = '<p><img src="https://example.com/i.png" ' . $expected . '></p>';
+    renderer_check($html === $expected, 'Escaped once: a raw image with ' . $attributes . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+// javascript: and data: addresses still point nowhere, and their alt text
+// and titles are escaped once.
+foreach ([
+    ['[a & b](javascript:alert "T & <t>")', '<p><a href="#" title="T &amp; &lt;t&gt;">a &amp; b</a></p>'],
+    ['[a & b](data:text/html;base64,PHNjcmlwdD4= "T & <t>")', '<p><a href="#" title="T &amp; &lt;t&gt;">a &amp; b</a></p>'],
+    ['![a & b](javascript:alert "T & <t>")', '<p></p>'],
+    ['![a & b](data:image/svg+xml;base64,PHN2Zz4= "T & <t>")', '<p></p>'],
+    ['<img src="javascript:alert(1)" alt="a & b">', '<p></p>'],
+    ['<img src="data:image/png;base64,AAAA" alt="a & b">', '<p></p>'],
+] as [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Escaped once: ' . $markdown . ' points nowhere (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
 }
 
 // Work 59C (M15): the editor's copy of bms_clean_url(), mdCleanUrl() in

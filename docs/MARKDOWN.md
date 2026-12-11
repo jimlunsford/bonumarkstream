@@ -170,8 +170,8 @@ A backslash in an address counts as `/`. Every other address is refused: a link 
 
 ## HTML and special characters
 
-- Text is shown as typed: `<`, `>`, and `&` are escaped, so an HTML tag appears as text. The exceptions are `<img>` tags (see [Images](#images)) and the imported HTML tidied below.
-- Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed: type the character itself. The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.
+- Text is shown as typed: `<`, `>`, and `&` are escaped, so an HTML tag appears as text. This holds for alt text and titles too: `![Q&A](/media/qa.png "Q&A <draft>")` shows `Q&A` and `Q&A <draft>`. The exceptions are `<img>` tags (see [Images](#images)) and the imported HTML tidied below.
+- Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed, in alt text and titles too: type the character itself. The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.
 - Quotation marks, apostrophes, and dashes are shown as typed. Nothing becomes a curly quote or a dash.
 - An HTML comment is shown as text.
 - Before the Markdown is read, imported HTML is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.

@@ -12,7 +12,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || process.env.BMS_DB_DANGER_RESET
   throw Error('A disposable loopback install is required.');
 }
 const {runs, forms, links} = JSON.parse(fs.readFileSync(path.join(out, 'cases.json'), 'utf8'));
-const result = {version: '', editors: {}, public_lists: {}, public_targets: {}, public_breaks: {}, saved: [], links: {}};
+const result = {version: '', editors: {}, public_lists: {}, public_targets: {}, public_breaks: {}, public_texts: {}, saved: [], links: {}};
 
 // Runs in the page: the outermost lists in the element selector names, or
 // in html, each as its kind, the number it starts at, and its items, each
@@ -81,6 +81,24 @@ const breaksIn = ({selector, html}) => {
     return child.tagName === 'BR' ? '|' : text(child);
   }).join('');
   return blocks.map((block) => text(block).replace(/\s+/g, ' ').replace(/ ?\| ?/g, '|').trim());
+};
+
+// Runs in the page: the alt text and title of each image, and the title of
+// each link, in the element selector names, or in html, as a reader gets
+// them, in document order (Work 65A).
+const textsIn = ({selector, html}) => {
+  let root = null;
+  if (typeof html === 'string') {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    root = template.content;
+  } else {
+    root = document.querySelector(selector);
+  }
+  if (!root) { return null; }
+  return Array.from(root.querySelectorAll('img, a[title]')).map((node) => node.tagName === 'IMG'
+    ? 'img ' + JSON.stringify(node.getAttribute('alt')) + (node.hasAttribute('title') ? ' ' + JSON.stringify(node.getAttribute('title')) : '')
+    : 'a ' + JSON.stringify(node.getAttribute('title')));
 };
 
 (async () => {
@@ -180,10 +198,16 @@ const breaksIn = ({selector, html}) => {
             pane: await page.evaluate(breaksIn, {selector: '#visual-editor'}),
             server: await page.evaluate(breaksIn, {html: run.html}),
           };
+          // Its alt text and titles, and the server's.
+          outcome.texts = {
+            pane: await page.evaluate(textsIn, {selector: '#visual-editor'}),
+            server: await page.evaluate(textsIn, {html: run.html}),
+          };
           outcome.none = await read();
           await mode('preview');
           outcome.targets.preview = await page.evaluate(targetsIn, {selector: '[data-editor-preview]'});
           outcome.breaks.preview = await page.evaluate(breaksIn, {selector: '[data-editor-preview]'});
+          outcome.texts.preview = await page.evaluate(textsIn, {selector: '[data-editor-preview]'});
           await show(run.markdown);
           await touch(run.edits[0]);
           outcome.touch = await read();
@@ -218,14 +242,17 @@ const breaksIn = ({selector, html}) => {
       const pane = await page.evaluate(listsIn, {selector: '#visual-editor'});
       const paneTargets = await page.evaluate(targetsIn, {selector: '#visual-editor'});
       const paneBreaks = await page.evaluate(breaksIn, {selector: '#visual-editor'});
+      const paneTexts = await page.evaluate(textsIn, {selector: '#visual-editor'});
       await mode('preview');
       const previewTargets = await page.evaluate(targetsIn, {selector: '[data-editor-preview]'});
       const previewBreaks = await page.evaluate(breaksIn, {selector: '[data-editor-preview]'});
+      const previewTexts = await page.evaluate(textsIn, {selector: '[data-editor-preview]'});
       await page.goto(base + publicUrl);
       const shown = await page.evaluate(listsIn, {selector: content});
       result.public_lists[type] = {slug, pane, public: shown};
       result.public_targets[type] = {slug, pane: paneTargets, preview: previewTargets, public: await page.evaluate(targetsIn, {selector: content})};
       result.public_breaks[type] = {slug, pane: paneBreaks, preview: previewBreaks, public: await page.evaluate(breaksIn, {selector: content})};
+      result.public_texts[type] = {slug, pane: paneTexts, preview: previewTexts, public: await page.evaluate(textsIn, {selector: content})};
     }
 
     // The real Admin forms, on whole-corpus bodies.

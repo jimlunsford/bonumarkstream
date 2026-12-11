@@ -131,6 +131,13 @@ function corpus_cases(): array
             ['blockquote p', 'next quoted line', ' edited', '> next quoted line', '> next quoted line edited'],
             ['blockquote pre', 'quoted code', '!', "> quoted code  \n", "> quoted code!\n"],
         ]],
+        // Work 65A: alt text and titles show each character as written:
+        // &, <, >, and quotes, and an entity typed as text.
+        ['inline-escaping', "![Tom & Jerry \"live\" <3](https://example.com/tom.png \"Cats & <mice> 'n' more\")\n\nSee [the notes](https://example.com/notes \"Q&A <draft> 'one'\") & more.\n\n![a &amp; b](https://example.com/amp.png \"x > y\") last line", [
+            ['p', '& more.', ' Edited.', '& more.', '& more. Edited.'],
+            ['a', 'the', ' x', '[the notes](', '[the x notes]('],
+            ['p', 'last line', '!', 'last line', 'last line!'],
+        ]],
         ['inline-links', "Intro with a [titled link](https://example.com/docs \"Docs title\") and ![A diagram](/media/diagram.png \"Diagram title\"), a [plain link](https://example.com/plain), an [empty title](https://example.com/e \"\"), ![](/media/no-alt.png) and a [**bold label**](/local/path#frag). End of inline.", [
             ['p', 'End of inline.', ' Edited.', 'End of inline.', 'End of inline. Edited.'],
             ['a', 'plain', 'er', '[plain link](', '[plainer link]('],
