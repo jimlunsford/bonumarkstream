@@ -384,6 +384,15 @@ if ($path === "/headers") {
     $result = $transport('http://pinned.example:' . $port . '/pinned', ['max_bytes' => 100000], 'pinned.example');
     $last = $requested()[$before] ?? '';
     bts_check($last === 'pinned.example:' . $port . ' /pinned' && $result[0] === 'connected_address', 'A host name connects to the address it was checked with, without a lookup: ' . bts_show($last));
+    // A host is checked without the dots that end it, and cURL looks the
+    // name up as the URL writes it: either way it is pinned.
+    foreach (['pinned.example.' => 'a final dot', 'Pinned.Example..' => 'two final dots and capitals'] as $written => $form) {
+        $url = 'http://' . $written . ':' . $port . '/dotted';
+        $before = count($requested());
+        $result = $transport($url, ['max_bytes' => 100000], bms_outbound_url($url, ['schemes' => ['http']])['host']);
+        $last = $requested()[$before] ?? '';
+        bts_check($last === $written . ':' . $port . ' /dotted' && $result[0] === 'connected_address', 'A host name written with ' . $form . ' connects to the address it was checked with, without a lookup: ' . bts_show($last));
+    }
 
     $before = count($requested());
     $result = $transport('http://' . $address . '/page', ['max_bytes' => 100000, 'schemes' => ['https']]);

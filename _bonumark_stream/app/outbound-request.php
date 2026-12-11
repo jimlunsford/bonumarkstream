@@ -216,9 +216,13 @@ function bms_outbound_curl_transport(array $target, array $request): array
     $truncated = false;
     $host = (string)($target['host'] ?? '');
     // A host name is pinned to the first address it resolved to; an IP
-    // address is its own.
+    // address is its own. The host is checked without the dots that may end
+    // it, and cURL looks a name up as the URL writes it, so the name is
+    // pinned without a final dot, with one, and as the URL writes it.
+    $pin = ':' . (int)($target['port'] ?? 443) . ':' . (str_contains($addresses[0], ':') ? '[' . $addresses[0] . ']' : $addresses[0]);
+    $names = array_unique([$host, $host . '.', strtolower((string)parse_url((string)($target['url'] ?? ''), PHP_URL_HOST))]);
     $resolve = filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false ? []
-        : [$host . ':' . (int)($target['port'] ?? 443) . ':' . (str_contains($addresses[0], ':') ? '[' . $addresses[0] . ']' : $addresses[0])];
+        : array_values(array_map(static fn(string $name): string => $name . $pin, array_filter($names, static fn(string $name): bool => $name !== '' && $name !== '.')));
 
     $curl = curl_init((string)($target['url'] ?? ''));
     if ($curl === false) {
