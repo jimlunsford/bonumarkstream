@@ -522,17 +522,37 @@ bms_sec_section('M1', static function (): void {
 
 // ---------------------------------------------------------------------------
 // M4: one outbound address guard with an explicit denylist on every fetcher.
+// Every fetcher requests through outbound-request.php (Work 64B), so each one
+// is driven from its own URL: an address the guard refuses is never requested.
 // ---------------------------------------------------------------------------
 bms_sec_section('M4', static function (): void {
+    // Whether $fetcher requests a URL whose host is $address. The transport
+    // stands in for cURL: it records the request, and answers none.
+    $requests = static function (string $fetcher, string $address): bool {
+        $host = str_contains($address, ':') && !str_starts_with($address, '[') ? '[' . $address . ']' : $address;
+        $requested = false;
+        $transport = static function (array $target, array $request) use (&$requested): array {
+            $requested = true;
+            throw new BmsOutboundRequestException('transfer');
+        };
+        try {
+            match ($fetcher) {
+                'link preview' => bms_link_preview_fetch_html('http://' . $host . '/', 262144, $transport),
+                'remote media import' => bms_import_download_remote_image('http://' . $host . '/image.png', $transport),
+                'ActivityPub' => bms_activitypub_http_request('https://' . $host . '/actor', [], $transport),
+            };
+        } catch (RuntimeException $e) {
+        }
+        return $requested;
+    };
     $guards = [
-        'link preview' => 'bms_link_preview_ip_is_public',
-        'remote media import' => 'bms_import_remote_image_ip_is_public',
+        'shared guard' => 'bms_network_ip_is_public',
         'ActivityPub' => 'bms_activitypub_ip_is_public',
     ];
-    if (function_exists('bms_network_ip_is_public')) {
-        $guards['shared guard'] = 'bms_network_ip_is_public';
+    foreach (['link preview', 'remote media import', 'ActivityPub'] as $fetcher) {
+        $guards[$fetcher . ' request'] = static fn(string $address): bool => $requests($fetcher, $address);
     }
-    bms_sec_check('M4', 'A shared outbound address guard exists', function_exists('bms_network_ip_is_public') && function_exists('bms_network_public_host_ips'));
+    bms_sec_check('M4', 'A shared outbound address guard exists', function_exists('bms_network_ip_is_public') && function_exists('bms_network_resolve_public_host') && function_exists('bms_outbound_request'));
 
     // This table is independent of the implementation's own denylist.
     $denied = [
@@ -576,13 +596,28 @@ bms_sec_section('M4', static function (): void {
 
     foreach (['localhost', 'printer.local', 'db.internal', 'nas.home.arpa', 'svc.localhost', 'fe80::1%eth0', '127.1', ''] as $notAddress) {
         foreach ($guards as $name => $guard) {
+            if (str_ends_with($name, ' request')) {
+                continue;
+            }
             bms_sec_check('M4', $name . ' refuses non-address input ' . json_encode($notAddress), $guard($notAddress) === false);
+        }
+    }
+    // As a URL's host, a local name is refused before any lookup.
+    foreach (['localhost', 'printer.local', 'db.internal', 'nas.home.arpa', 'svc.localhost', '127.1'] as $localName) {
+        foreach (['link preview', 'remote media import', 'ActivityPub'] as $fetcher) {
+            bms_sec_check('M4', $fetcher . ' does not request host ' . $localName, !$requests($fetcher, $localName));
         }
     }
 
     // URL-level entry points refuse the same destinations before any request.
     foreach (['http://[::ffff:127.0.0.1]/', 'http://[::ffff:169.254.169.254]/latest/meta-data/', 'http://100.64.0.1/', 'http://[64:ff9b::7f00:1]/', 'http://198.18.0.1/', 'http://[2002:7f00:1::1]/'] as $url) {
-        bms_sec_check('M4', 'Link preview refuses ' . $url, bms_link_preview_fetch_target($url) === null);
+        $refused = '';
+        try {
+            bms_link_preview_fetch_html($url);
+        } catch (RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+        bms_sec_check('M4', 'Link preview refuses ' . $url, $refused === 'That URL cannot be previewed safely.');
         bms_sec_check('M4', 'Remote media import refuses ' . $url, bms_import_remote_image_fetch_target($url . 'image.png') === null);
         $httpsUrl = 'https://' . substr($url, strlen('http://'));
         $refused = false;
@@ -601,7 +636,7 @@ bms_sec_section('M4', static function (): void {
     }
     bms_sec_check('M4', 'ActivityPub refuses a host when any resolved address is not public', $refused);
     bms_sec_check('M4', 'ActivityPub accepts a host that resolves only to public addresses', is_array(bms_activitypub_validate_remote_url('https://remote.example/actor', static fn(string $host): array => ['93.184.216.34', '2606:4700:4700::1111'])));
-    bms_sec_check('M4', 'The guard does not depend on FILTER_FLAG_GLOBAL_RANGE', !str_contains(bms_sec_file('_bonumark_stream/app/network-guard.php') . bms_sec_file('_bonumark_stream/app/activitypub-security.php'), 'FILTER_FLAG_GLOBAL_RANGE'));
+    bms_sec_check('M4', 'The guard does not depend on FILTER_FLAG_GLOBAL_RANGE', !str_contains(bms_sec_file('_bonumark_stream/app/network-guard.php') . bms_sec_file('_bonumark_stream/app/outbound-request.php') . bms_sec_file('_bonumark_stream/app/activitypub-security.php'), 'FILTER_FLAG_GLOBAL_RANGE'));
     fwrite(STDOUT, 'M4 runtime: PHP ' . PHP_VERSION . ', FILTER_FLAG_GLOBAL_RANGE ' . (defined('FILTER_FLAG_GLOBAL_RANGE') ? 'defined' : 'not defined') . "\n");
 });
 

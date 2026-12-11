@@ -849,9 +849,13 @@ if (!str_contains($activityPubDelivery, "delivery_type = 'publication'")
 $activityPubRoutes = @file_get_contents($root . '/_bonumark_stream/app/activitypub-routes.php') ?: '';
 $activityPubSecurity = @file_get_contents($root . '/_bonumark_stream/app/activitypub-security.php') ?: '';
 $activityPubInbox = @file_get_contents($root . '/_bonumark_stream/app/activitypub-inbox.php') ?: '';
+// Federation requests through the shared outbound-request.php (Work 64B).
+$outboundRequestSource = @file_get_contents($root . '/_bonumark_stream/app/outbound-request.php') ?: '';
 if (str_contains($activityPubRoutes, 'curl_')
-    || !str_contains($activityPubSecurity, 'CURLOPT_RESOLVE')
-    || !str_contains($activityPubSecurity, 'CURLOPT_FOLLOWLOCATION => false')
+    || str_contains($activityPubSecurity, 'curl_init')
+    || !str_contains($activityPubSecurity, "require_once __DIR__ . '/outbound-request.php';")
+    || !str_contains($outboundRequestSource, 'CURLOPT_RESOLVE')
+    || !str_contains($outboundRequestSource, 'CURLOPT_FOLLOWLOCATION => false')
     || !str_contains($activityPubSecurity, 'function bms_activitypub_prepare_rfc9421_http_signature')
     || !str_contains($activityPubSecurity, "'format' => 'rfc9421'")
     || !str_contains($activityPubInbox, "delivery_type = 'follower_response'")

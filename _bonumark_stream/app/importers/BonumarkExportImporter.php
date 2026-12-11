@@ -584,44 +584,22 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
     private function normalizeMediaRelative(string $path): string
     {
         $path = rawurldecode(str_replace('\\', '/', trim($path)));
-        $path = preg_replace('#/+#', '/', $path) ?? $path;
-        $path = ltrim($path, '/');
-        if ($path === '' || str_contains($path, "\0") || preg_match('#(^|/)\.\.(/|$)#', $path) === 1) {
-            return '';
-        }
-        return $path;
+        return bms_zip_entry_name(ltrim(preg_replace('#/+#', '/', $path) ?? $path, '/'));
     }
 
+    /** The entry named $entry, at most $maxBytes of it, or '' (bms_zip_read_entry()). */
     private function readZipEntry(ZipArchive $zip, string $entry, int $maxBytes): string
     {
-        $entry = $this->safeZipName($entry);
-        if ($entry === '') {
+        try {
+            return bms_zip_read_entry($zip, $entry, $maxBytes);
+        } catch (BmsZipEntryException $e) {
             return '';
         }
-        $stream = $zip->getStream($entry);
-        if (!$stream) {
-            return '';
-        }
-        $data = '';
-        while (!feof($stream)) {
-            $chunk = (string)fread($stream, 8192);
-            $data .= $chunk;
-            if (strlen($data) > $maxBytes) {
-                fclose($stream);
-                return '';
-            }
-        }
-        fclose($stream);
-        return $data;
     }
 
+    /** $name as an entry name (bms_zip_entry_name()), without a slash before it: '' when it is unsafe. */
     private function safeZipName(string $name): string
     {
-        $name = trim(str_replace('\\', '/', $name));
-        $name = ltrim($name, '/');
-        if ($name === '' || str_contains($name, "\0") || preg_match('#(^|/)\.\.(/|$)#', $name) === 1) {
-            return '';
-        }
-        return preg_replace('#/+#', '/', $name) ?? $name;
+        return bms_zip_entry_name(ltrim(trim(str_replace('\\', '/', $name)), '/'));
     }
 }

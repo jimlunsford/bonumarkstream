@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/secrets.php';
 require_once __DIR__ . '/activitypub-security.php';
 require_once __DIR__ . '/activitypub-serialization.php';
 require_once __DIR__ . '/activitypub-delivery.php';
@@ -203,7 +204,7 @@ function bms_activitypub_system_check_items(): array
         && function_exists('openssl_pkey_export')
         && function_exists('openssl_encrypt')
         && function_exists('openssl_decrypt');
-    $salt = trim(bms_security_salt());
+    $saltUsable = bms_secret_salt() !== '';
     $runner = bms_activitypub_scheduled_runner_capability();
     try {
         $owner = bms_activitypub_public_owner_user();
@@ -220,7 +221,7 @@ function bms_activitypub_system_check_items(): array
         ['label' => 'ActivityPub operational state', 'status' => $operationalState === 'active' && !$deliverySuspended ? 'pass' : 'warn', 'message' => $operationalState === 'paused' ? 'Federation is paused. Identity remains discoverable, but inbox processing, publication recording, and delivery are stopped.' : ($deliverySuspended ? 'Outbound federation delivery is suspended. Discovery, inbox processing, and durable local activity recording continue.' : 'Federation is active.')],
         ['label' => 'ActivityPub WebFinger routing', 'status' => !empty($routing['ok']) ? 'pass' : 'fail', 'message' => (string)$routing['message']],
         ['label' => 'ActivityPub owner identity', 'status' => is_array($owner) ? 'pass' : 'fail', 'message' => is_array($owner) ? 'The public Admin profile is available as the stable site actor.' : 'ActivityPub requires an active Admin account with a public Profile.'],
-        ['label' => 'ActivityPub cryptography', 'status' => $openssl && strlen($salt) >= 32 ? 'pass' : 'fail', 'message' => $openssl && strlen($salt) >= 32 ? 'OpenSSL and the installation secret are available for protected signing keys.' : 'ActivityPub requires OpenSSL and a high-entropy installation security salt.'],
+        ['label' => 'ActivityPub cryptography', 'status' => $openssl && $saltUsable ? 'pass' : 'fail', 'message' => $openssl && $saltUsable ? 'OpenSSL and the installation secret are available for protected signing keys.' : 'ActivityPub requires OpenSSL and a high-entropy installation security salt.'],
         ['label' => 'ActivityPub signing identity', 'status' => !empty($keyHealth['ok']) ? 'pass' : 'warn', 'message' => (string)$keyHealth['message']],
         ['label' => 'ActivityPub outbound HTTP', 'status' => function_exists('curl_init') ? 'pass' : 'fail', 'message' => function_exists('curl_init') ? 'PHP cURL is available for signed federation requests.' : 'ActivityPub requires PHP cURL for outbound federation requests.'],
         ['label' => 'ActivityPub request headers', 'status' => function_exists('getallheaders') || isset($_SERVER) ? 'pass' : 'warn', 'message' => 'Bonumark reads Signature, Signature-Input, Digest, Content-Digest, Authorization, Host, Content-Type, and Content-Length from the PHP request environment. Reverse proxies must forward them unchanged.'],
@@ -231,39 +232,26 @@ function bms_activitypub_system_check_items(): array
 
 function bms_activitypub_key_encryption_key(): string
 {
-    $salt = trim(bms_security_salt());
-    if (strlen($salt) < 32) {
+    $key = bms_secret_key('activitypub-key');
+    if ($key === '') {
         throw new RuntimeException('A high-entropy installation security salt is required to protect ActivityPub signing keys.');
     }
-    return hash_hkdf('sha256', $salt, 32, 'bonumark-stream-activitypub-private-key-v1');
+    return $key;
 }
 
+/** Seal a signing key's private half with $encryptionKey (secrets.php). */
 function bms_activitypub_encrypt_private_key_with_key(string $privateKey, string $encryptionKey): string
 {
-    if (!function_exists('openssl_encrypt')) {
-        throw new RuntimeException('OpenSSL encryption is unavailable.');
+    try {
+        return bms_secret_seal($privateKey, $encryptionKey, 'bonumark-stream-activitypub-key-v1');
+    } catch (BmsSecretException $e) {
+        throw match ($e->reason()) {
+            'openssl' => new RuntimeException('OpenSSL encryption is unavailable.'),
+            'key' => new InvalidArgumentException('ActivityPub private-key encryption requires a 32-byte key.'),
+            'encode' => new RuntimeException('The encrypted ActivityPub private key could not be encoded.'),
+            default => new RuntimeException('The ActivityPub private key could not be encrypted.'),
+        };
     }
-    $iv = random_bytes(12);
-    $tag = '';
-    $aad = 'bonumark-stream-activitypub-key-v1';
-    if (strlen($encryptionKey) !== 32) {
-        throw new InvalidArgumentException('ActivityPub private-key encryption requires a 32-byte key.');
-    }
-    $ciphertext = openssl_encrypt($privateKey, 'aes-256-gcm', $encryptionKey, OPENSSL_RAW_DATA, $iv, $tag, $aad, 16);
-    if (!is_string($ciphertext) || strlen($tag) !== 16) {
-        throw new RuntimeException('The ActivityPub private key could not be encrypted.');
-    }
-    $payload = json_encode([
-        'version' => 1,
-        'cipher' => 'aes-256-gcm',
-        'iv' => base64_encode($iv),
-        'tag' => base64_encode($tag),
-        'ciphertext' => base64_encode($ciphertext),
-    ], JSON_UNESCAPED_SLASHES);
-    if (!is_string($payload)) {
-        throw new RuntimeException('The encrypted ActivityPub private key could not be encoded.');
-    }
-    return $payload;
 }
 
 function bms_activitypub_encrypt_private_key(string $privateKey): string
@@ -271,29 +259,20 @@ function bms_activitypub_encrypt_private_key(string $privateKey): string
     return bms_activitypub_encrypt_private_key_with_key($privateKey, bms_activitypub_key_encryption_key());
 }
 
+/** Open a signing key's private half sealed with $encryptionKey (secrets.php). */
 function bms_activitypub_decrypt_private_key_with_key(string $payload, string $encryptionKey): string
 {
-    if (!function_exists('openssl_decrypt')) {
-        throw new RuntimeException('OpenSSL decryption is unavailable.');
+    try {
+        return bms_secret_open($payload, $encryptionKey, 'bonumark-stream-activitypub-key-v1');
+    } catch (BmsSecretException $e) {
+        throw match ($e->reason()) {
+            'openssl' => new RuntimeException('OpenSSL decryption is unavailable.'),
+            'format' => new RuntimeException('The encrypted ActivityPub private key format is invalid.'),
+            'damaged' => new RuntimeException('The encrypted ActivityPub private key payload is invalid.'),
+            'key' => new InvalidArgumentException('ActivityPub private-key decryption requires a 32-byte key.'),
+            default => new RuntimeException('The ActivityPub private key could not be decrypted.'),
+        };
     }
-    $decoded = json_decode($payload, true);
-    if (!is_array($decoded) || (int)($decoded['version'] ?? 0) !== 1 || (string)($decoded['cipher'] ?? '') !== 'aes-256-gcm') {
-        throw new RuntimeException('The encrypted ActivityPub private key format is invalid.');
-    }
-    $iv = base64_decode((string)($decoded['iv'] ?? ''), true);
-    $tag = base64_decode((string)($decoded['tag'] ?? ''), true);
-    $ciphertext = base64_decode((string)($decoded['ciphertext'] ?? ''), true);
-    if (!is_string($iv) || strlen($iv) !== 12 || !is_string($tag) || strlen($tag) !== 16 || !is_string($ciphertext)) {
-        throw new RuntimeException('The encrypted ActivityPub private key payload is invalid.');
-    }
-    if (strlen($encryptionKey) !== 32) {
-        throw new InvalidArgumentException('ActivityPub private-key decryption requires a 32-byte key.');
-    }
-    $privateKey = openssl_decrypt($ciphertext, 'aes-256-gcm', $encryptionKey, OPENSSL_RAW_DATA, $iv, $tag, 'bonumark-stream-activitypub-key-v1');
-    if (!is_string($privateKey) || $privateKey === '') {
-        throw new RuntimeException('The ActivityPub private key could not be decrypted.');
-    }
-    return $privateKey;
 }
 
 function bms_activitypub_decrypt_private_key(string $payload): string

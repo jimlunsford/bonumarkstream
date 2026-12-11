@@ -1,0 +1,435 @@
+<?php
+/**
+ * Outbound requests, unit test (Work 64B). Needs no database; the last
+ * section serves its own responses on a loopback address.
+ *
+ * Link previews, remote media imports and ActivityPub federation fetch
+ * through one helper, bms_outbound_request() in outbound-request.php. Each
+ * check runs through every fetcher it applies to, from the fetcher's own
+ * function, with a transport that stands in for cURL and records each
+ * request, and a resolver that stands in for DNS and records each lookup.
+ *
+ * - A URL is refused before any request, with the fetcher's own message,
+ *   when it is longer than 2,048 characters, holds a space or a control
+ *   character, has no host, names a user or a password, uses a scheme or a
+ *   port the fetcher does not, or carries a fragment where the fetcher takes
+ *   none; and before any lookup when its host names the local machine or
+ *   network. A host that resolves to no address, or to any address that is
+ *   not public, is refused before any request.
+ * - A request goes to the addresses the host resolved to, in their order,
+ *   with the fetcher's own limits: method, schemes, times, response size,
+ *   user agent, headers and redirects.
+ * - Redirects: each fetcher follows as many as before and only the forms it
+ *   followed before, and checks each new URL from the start before it
+ *   requests it.
+ * - Each way a request can be refused or fail reaches the fetcher's own
+ *   message; a link preview keeps what came before a page stopped.
+ * - cURL, against a loopback server: response headers stop at 64 KiB and
+ *   the body at the fetcher's size, a host name connects to the address it
+ *   was checked with, only the fetcher's schemes are spoken, and nothing is
+ *   returned from an address that is not public, not even part of a body.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+define('BMS_STATELESS_PROTOCOL_REQUEST', true);
+$root = dirname(__DIR__);
+require __DIR__ . '/fixtures/disposable-site.php';
+require_once $root . '/_bonumark_stream/app/functions.php';
+require_once $root . '/_bonumark_stream/app/link-preview.php';
+require_once $root . '/_bonumark_stream/app/import-media.php';
+require_once $root . '/_bonumark_stream/app/activitypub-security.php';
+
+/** DNS for the test: each host's addresses, in order. */
+const BOR_DNS = [
+    'public.example' => ['93.184.216.34', '2606:4700:4700::1111'],
+    'other.example' => ['198.41.0.4'],
+    'mixed.example' => ['93.184.216.34', '10.0.0.1'],
+    'mapped.example' => ['::ffff:127.0.0.1'],
+    'metadata.example' => ['169.254.169.254'],
+];
+
+/**
+ * A recording transport and resolver. The transport answers each request
+ * with the next of $responses, or with 200 and a small PNG when none is
+ * left; a response that is an exception is thrown.
+ */
+function bor_network(array $responses = []): array
+{
+    $log = (object)['requests' => [], 'lookups' => []];
+    $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true);
+    $transport = static function (array $target, array $request) use ($log, &$responses, $png): mixed {
+        $log->requests[] = ['target' => $target, 'request' => $request];
+        $response = array_shift($responses) ?? ['status' => 200, 'headers' => ['content-type' => ['image/png']], 'body' => $png, 'content_type' => 'image/png', 'primary_ip' => (string)($target['addresses'][0] ?? '')];
+        if ($response instanceof Throwable) {
+            throw $response;
+        }
+        return $response;
+    };
+    $resolver = static function (string $host) use ($log): array {
+        $log->lookups[] = $host;
+        return BOR_DNS[$host] ?? [];
+    };
+    return [$transport, $resolver, $log];
+}
+
+/** A redirect to $location. */
+function bor_redirect(string $location, int $status = 302): array
+{
+    return ['status' => $status, 'headers' => ['location' => [$location]], 'body' => '', 'content_type' => '', 'primary_ip' => ''];
+}
+
+/**
+ * The fetchers, each from its own function: what it requests with a
+ * transport and a resolver, returning '' or throwing its own exception.
+ */
+function bor_fetchers(): array
+{
+    return [
+        'link preview' => static function (string $url, callable $transport, callable $resolver): string {
+            bms_link_preview_fetch_html($url, 262144, $transport, $resolver);
+            return '';
+        },
+        'remote media import' => static function (string $url, callable $transport, callable $resolver): string {
+            $image = bms_import_download_remote_image($url, $transport, $resolver);
+            @unlink((string)$image['path']);
+            return '';
+        },
+        'ActivityPub' => static function (string $url, callable $transport, callable $resolver): string {
+            bms_activitypub_http_request($url, [], $transport, $resolver);
+            return '';
+        },
+    ];
+}
+
+/** The fetcher's message for a URL refused for $reason. */
+function bor_refusal(string $fetcher, string $reason): string
+{
+    return match ($fetcher) {
+        'link preview' => 'That URL cannot be previewed safely.',
+        'remote media import' => 'Remote image URL was rejected for safety.',
+        'ActivityPub' => match ($reason) {
+            'url' => 'The remote URL is invalid.',
+            'scheme', 'host', 'credentials', 'fragment' => 'Federation URLs must use public HTTPS without credentials.',
+            'port' => 'The remote URL port is invalid.',
+            'local_name' => 'The remote host is not public.',
+            'unresolved' => 'The remote host could not be resolved.',
+            'not_public' => 'The remote host resolved to a non-public address.',
+        },
+    };
+}
+
+/** Run $fetcher on $url; the message it threw, or '' when it returned. */
+function bor_attempt(callable $fetch, string $url, callable $transport, callable $resolver): string
+{
+    try {
+        $fetch($url, $transport, $resolver);
+        return '';
+    } catch (RuntimeException $e) {
+        return $e->getMessage();
+    }
+}
+
+bts_section('Every fetcher refuses a URL before any request', static function (): void {
+    $long = 'https://public.example/' . str_repeat('a', 2026);
+    // [URL, why it is refused (for each fetcher, where they differ), the fetchers that take it]
+    $cases = [
+        [$long, 'url', []],
+        ['https://public.example/' . str_repeat('a', 2025), '', ['link preview', 'remote media import', 'ActivityPub']],
+        ['https://public.example/a b', 'url', []],
+        ["https://public.example/a\tb", 'url', []],
+        ["https://public.example/a\x01b", 'url', []],
+        ["https://public.example/a\x7fb", 'url', []],
+        ["https://public.example/a\nb", 'url', []],
+        ['ftp://public.example/image.png', 'scheme', []],
+        ['file:///etc/hosts', 'scheme', []],
+        ['gopher://public.example/', 'scheme', []],
+        ['http://public.example/image.png', 'scheme', ['link preview', 'remote media import']],
+        ['https:/image.png', 'host', []],
+        ['https://user:secret@public.example/image.png', 'credentials', []],
+        ['https://user@public.example/image.png', 'credentials', []],
+        ['https://public.example/image.png#part', 'fragment', ['link preview', 'remote media import']],
+        ['https://public.example:8443/image.png', 'port', ['ActivityPub']],
+        ['http://public.example:8080/image.png', ['link preview' => 'port', 'remote media import' => 'port', 'ActivityPub' => 'scheme'], []],
+        ['https://public.example:0/image.png', 'port', []],
+        ['https://public.example:443/image.png', '', ['link preview', 'remote media import', 'ActivityPub']],
+        ['https://localhost/image.png', 'local_name', []],
+        ['https://LOCALHOST./image.png', 'local_name', []],
+        ['https://api.localhost/image.png', 'local_name', []],
+        ['https://printer.local/image.png', 'local_name', []],
+        ['https://db.internal/image.png', 'local_name', []],
+        ['https://nas.home.arpa/image.png', 'local_name', []],
+        ['https://nothing.example/image.png', 'unresolved', []],
+        ['https://mixed.example/image.png', 'not_public', []],
+        ['https://mapped.example/image.png', 'not_public', []],
+        ['https://metadata.example/image.png', 'not_public', []],
+        ['https://127.0.0.1/image.png', 'not_public', []],
+        ['https://10.1.2.3/image.png', 'not_public', []],
+        ['https://[::1]/image.png', 'not_public', []],
+        ['https://[::ffff:192.168.1.1]/image.png', 'not_public', []],
+        ['https://[fd00::1]/image.png', 'not_public', []],
+        ['https://0x7f000001/image.png', 'unresolved', []],
+        ['https://public.example/image.png', '', ['link preview', 'remote media import', 'ActivityPub']],
+        ['https://93.184.216.34/image.png', '', ['link preview', 'remote media import', 'ActivityPub']],
+    ];
+    foreach (bor_fetchers() as $fetcher => $fetch) {
+        foreach ($cases as [$url, $reason, $takes]) {
+            [$transport, $resolver, $log] = bor_network();
+            $message = bor_attempt($fetch, $url, $transport, $resolver);
+            $shown = bts_show(strlen($url) > 80 ? substr($url, 0, 40) . '... (' . strlen($url) . ' characters)' : $url);
+            if (in_array($fetcher, $takes, true)) {
+                bts_check($message === '' && count($log->requests) === 1, $fetcher . ' requests ' . $shown . ' (' . bts_show($message) . ')');
+                continue;
+            }
+            $reason = is_array($reason) ? $reason[$fetcher] : $reason;
+            $before = in_array($reason, ['url', 'scheme', 'host', 'credentials', 'fragment', 'port', 'local_name'], true);
+            bts_check($message === bor_refusal($fetcher, $reason) && $log->requests === [] && (!$before || $log->lookups === []),
+                $fetcher . ' refuses ' . $shown . ' before any ' . ($before ? 'lookup' : 'request') . ' (' . bts_show($message) . ')');
+        }
+    }
+
+    // The URL checks a remote media import makes before it downloads, and
+    // the federation checks that need no DNS.
+    bts_check(bms_import_remote_image_fetch_target('http://10.0.0.1/image.png') === null && bms_import_remote_image_fetch_target('https://localhost/image.png') === null
+        && bms_import_remote_image_fetch_target('https://93.184.216.34:8443/image.png') === null, 'An import refuses a URL it would not download');
+    bts_check(bms_import_remote_image_fetch_target('https://93.184.216.34/image.png') === ['scheme' => 'https', 'host' => '93.184.216.34', 'port' => 443, 'ips' => ['93.184.216.34']]
+        && bms_import_remote_image_fetch_target('http://[2606:4700:4700::1111]/i.png') === ['scheme' => 'http', 'host' => '2606:4700:4700::1111', 'port' => 80, 'ips' => ['2606:4700:4700::1111']], 'An import takes a public address, and says where it would download from');
+    foreach (['https://user@remote.example/actor' => 'Federation URLs must use public HTTPS without credentials.', 'https://remote.example/actor#main-key' => 'Federation URLs must use public HTTPS without credentials.', 'https://remote.example:0/' => 'The remote URL port is invalid.'] as $url => $expected) {
+        $message = '';
+        try {
+            bms_activitypub_validate_remote_url_syntax($url);
+        } catch (BmsActivityPubSecurityException $e) {
+            $message = $e->getMessage();
+        }
+        bts_check($message === $expected, 'Federation refuses ' . $url . ' without a lookup (' . bts_show($message) . ')');
+    }
+    bts_check(bms_activitypub_validate_remote_url_syntax('https://remote.example/actor#main-key', true)['host'] === 'remote.example', 'Federation takes a fragment where a key ID may carry one');
+});
+
+bts_section('A request goes to the checked addresses, with each fetcher\'s limits', static function (): void {
+    $expected = [
+        'link preview' => ['method' => 'GET', 'schemes' => ['http', 'https'], 'ports' => [80, 443], 'user_agent' => 'Bonumark Stream Link Preview', 'connect_timeout' => 3, 'timeout' => 5,
+            'max_bytes' => 262144, 'oversize' => 'truncate', 'max_redirects' => 0, 'headers' => ['Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1']],
+        'remote media import' => ['method' => 'GET', 'schemes' => ['http', 'https'], 'ports' => [80, 443], 'user_agent' => 'Bonumark Stream Importer', 'connect_timeout' => 5, 'timeout' => 20,
+            'max_bytes' => 8 * 1024 * 1024, 'oversize' => 'fail', 'max_redirects' => 3],
+        'ActivityPub' => ['method' => 'GET', 'schemes' => ['https'], 'ports' => null, 'user_agent' => 'Bonumark-Stream-ActivityPub/0.7', 'connect_timeout' => 3, 'timeout' => 10,
+            'max_bytes' => 1048576, 'oversize' => 'fail', 'max_redirects' => 2, 'headers' => []],
+    ];
+    bts_check(bms_import_remote_image_max_bytes() === 8 * 1024 * 1024 && bms_activitypub_remote_document_max_bytes() === 1048576, 'The import and federation size limits are 8 MiB and 1 MiB');
+    foreach (bor_fetchers() as $fetcher => $fetch) {
+        [$transport, $resolver, $log] = bor_network();
+        $message = bor_attempt($fetch, 'https://public.example/page.png', $transport, $resolver);
+        $sent = $log->requests[0] ?? ['target' => [], 'request' => []];
+        bts_check($message === '' && $log->lookups === ['public.example'], $fetcher . ' looks the host up once (' . bts_show($message) . ')');
+        bts_check(($sent['target']['addresses'] ?? null) === BOR_DNS['public.example'] && ($sent['target']['host'] ?? '') === 'public.example' && ($sent['target']['port'] ?? 0) === 443,
+            $fetcher . ' requests the addresses the host resolved to, in their order: ' . bts_show($sent['target']['addresses'] ?? null));
+        foreach ($expected[$fetcher] as $limit => $value) {
+            bts_check(($sent['request'][$limit] ?? null) === $value, $fetcher . ' requests with its own ' . $limit . ': ' . bts_show($sent['request'][$limit] ?? null));
+        }
+    }
+
+    // Federation's own requests keep their sizes, methods and redirects.
+    [$transport, $resolver, $log] = bor_network([['status' => 202, 'headers' => [], 'body' => '', 'content_type' => '', 'primary_ip' => '93.184.216.34']]);
+    bms_activitypub_http_request('https://public.example/inbox', ['method' => 'POST', 'body' => '{"type":"Note"}', 'headers' => ['Content-Type: application/activity+json'], 'max_bytes' => 262144], $transport, $resolver);
+    $sent = $log->requests[0]['request'] ?? [];
+    bts_check(($sent['method'] ?? '') === 'POST' && ($sent['body'] ?? '') === '{"type":"Note"}' && ($sent['headers'] ?? []) === ['Content-Type: application/activity+json']
+        && ($sent['max_bytes'] ?? 0) === 262144 && ($sent['max_redirects'] ?? -1) === 0, 'A federation delivery posts its body and headers, reads at most 256 KiB, and follows no redirect');
+    [$transport, $resolver, $log] = bor_network([['status' => 200, 'headers' => [], 'body' => '', 'content_type' => '', 'primary_ip' => '93.184.216.34']]);
+    bms_activitypub_http_request('https://public.example/', ['max_bytes' => 10, 'max_redirects' => 9], $transport, $resolver);
+    bts_check(($log->requests[0]['request']['max_bytes'] ?? 0) === 1024 && ($log->requests[0]['request']['max_redirects'] ?? 0) === 3, 'A federation request reads at least 1 KiB and follows at most 3 redirects');
+});
+
+bts_section('Redirects are followed as before, each to a URL checked again', static function (): void {
+    $fetchers = bor_fetchers();
+    $image = ['status' => 200, 'headers' => ['content-type' => ['image/png']], 'body' => "\x89PNG\r\n\x1a\nfixture", 'content_type' => 'image/png', 'primary_ip' => '93.184.216.34'];
+
+    // A remote media import follows three, in every form a browser does.
+    [$transport, $resolver, $log] = bor_network([bor_redirect('/b/2.png'), bor_redirect('3.png'), bor_redirect('//other.example/4.png'), $image]);
+    $downloaded = bms_import_download_remote_image('http://public.example/a/1.png', $transport, $resolver);
+    @unlink((string)$downloaded['path']);
+    $urls = array_map(static fn(array $sent): string => (string)$sent['target']['url'], $log->requests);
+    bts_check($urls === ['http://public.example/a/1.png', 'http://public.example/b/2.png', 'http://public.example/b/3.png', 'http://other.example/4.png'], 'An import follows a path, a relative path and a URL without a scheme: ' . bts_show($urls));
+    bts_check($log->lookups === ['public.example', 'public.example', 'public.example', 'other.example'], 'An import looks up each URL it is redirected to: ' . bts_show($log->lookups));
+    [$transport, $resolver, $log] = bor_network([bor_redirect('https://other.example/2.png', 301), bor_redirect('https://public.example/3.png', 307), bor_redirect('https://public.example/4.png', 308), bor_redirect('https://public.example/5.png')]);
+    bts_check(bor_attempt($fetchers['remote media import'], 'https://public.example/1.png', $transport, $resolver) === 'Remote image redirected too many times.' && count($log->requests) === 4, 'An import refuses a fourth redirect');
+    foreach (['https://10.0.0.1/2.png', 'https://localhost/2.png', 'https://mixed.example/2.png', 'ftp://public.example/2.png', 'https://public.example:8443/2.png', 'https://user@public.example/2.png', '', "/2.png\r\nX-Injected: 1", 'javascript:alert(1)'] as $location) {
+        [$transport, $resolver, $log] = bor_network([bor_redirect($location)]);
+        $message = bor_attempt($fetchers['remote media import'], 'https://public.example/1.png', $transport, $resolver);
+        bts_check($message === 'Remote image redirect target was rejected for safety.' && count($log->requests) === 1, 'An import does not follow a redirect to ' . bts_show($location) . ' (' . bts_show($message) . ')');
+    }
+
+    // A link preview follows none: the redirect is the page it reads.
+    [$transport, $resolver, $log] = bor_network([bor_redirect('https://10.0.0.1/')]);
+    bts_check(bms_link_preview_fetch_html('https://public.example/', 262144, $transport, $resolver) === '' && count($log->requests) === 1, 'A link preview reads a redirect without following it');
+
+    // Federation follows two, absolute HTTPS or from the root, for a GET.
+    [$transport, $resolver, $log] = bor_network([bor_redirect('/users/two'), bor_redirect('HTTPS://other.example/users/three'), ['status' => 200, 'headers' => [], 'body' => '{}', 'content_type' => 'application/activity+json', 'primary_ip' => '198.41.0.4']]);
+    $response = bms_activitypub_http_request('https://public.example/users/one', [], $transport, $resolver);
+    $urls = array_map(static fn(array $sent): string => (string)$sent['target']['url'], $log->requests);
+    bts_check($urls === ['https://public.example/users/one', 'https://public.example/users/two', 'HTTPS://other.example/users/three'] && ($response['url'] ?? '') === 'HTTPS://other.example/users/three', 'Federation follows a path from the root and an absolute HTTPS URL: ' . bts_show($urls));
+    [$transport, $resolver, $log] = bor_network([bor_redirect('/2'), bor_redirect('/3'), bor_redirect('/4')]);
+    bts_check(bor_attempt($fetchers['ActivityPub'], 'https://public.example/1', $transport, $resolver) === 'The remote server exceeded the redirect limit.' && count($log->requests) === 3, 'Federation refuses a third redirect');
+    [$transport, $resolver, $log] = bor_network([bor_redirect('/2')]);
+    $message = '';
+    try {
+        bms_activitypub_http_request('https://public.example/inbox', ['method' => 'POST', 'body' => '{}'], $transport, $resolver);
+    } catch (BmsActivityPubSecurityException $e) {
+        $message = $e->getMessage();
+    }
+    bts_check($message === 'The remote server exceeded the redirect limit.' && count($log->requests) === 1, 'Federation does not follow a redirect of a POST');
+    [$transport, $resolver, $log] = bor_network([bor_redirect('//other.example/x'), ['status' => 200, 'headers' => [], 'body' => '{}', 'content_type' => '', 'primary_ip' => '93.184.216.34']]);
+    bms_activitypub_http_request('https://public.example:8443/1', [], $transport, $resolver);
+    bts_check(($log->requests[1]['target']['url'] ?? '') === 'https://public.example:8443//other.example/x', 'Federation reads a redirect that starts with two slashes as a path on the same host, as before');
+    foreach (['users/two' => 'Only absolute HTTPS or root-relative redirects are accepted.', 'http://public.example/2' => 'Only absolute HTTPS or root-relative redirects are accepted.', 'https:public.example/2' => 'Only absolute HTTPS or root-relative redirects are accepted.',
+        '' => 'The remote redirect is invalid.', "/2\nX: 1" => 'The remote redirect is invalid.', 'https://10.0.0.1/2' => 'The remote host resolved to a non-public address.', 'https://localhost/2' => 'The remote host is not public.',
+        'https://user@public.example/2' => 'Federation URLs must use public HTTPS without credentials.'] as $location => $expected) {
+        [$transport, $resolver, $log] = bor_network([bor_redirect((string)$location)]);
+        $message = bor_attempt($fetchers['ActivityPub'], 'https://public.example/1', $transport, $resolver);
+        bts_check($message === $expected && count($log->requests) === 1, 'Federation does not follow a redirect to ' . bts_show((string)$location) . ' (' . bts_show($message) . ')');
+    }
+});
+
+bts_section('Each refusal and failure reaches the fetcher\'s own message', static function (): void {
+    $fetchers = bor_fetchers();
+    $messages = [
+        'curl' => ['Safe link previews require the PHP cURL extension. Ask the host to enable cURL.', 'Safe remote media imports require the PHP cURL extension. Ask the host to enable cURL.', 'Secure federation HTTP requires PHP cURL.'],
+        'init' => ['Could not start the preview request.', 'Could not initialize remote image download.', 'The remote request could not be initialized.'],
+        'connected_address' => ['Preview request connected to an unsafe address.', 'Remote image request connected to an unsafe address.', 'The connected address did not match the validated public destination.'],
+        'transfer' => ['Preview request failed.', 'Remote image download failed: Timeout was reached.', 'The remote request failed within the transport limits. Timeout was reached.'],
+        'too_large' => ['Preview request failed.', 'Remote image exceeds the import size limit.', 'The remote request failed within the transport limits.'],
+        'headers_too_large' => ['Preview request failed.', 'Remote image download failed.', 'The remote request failed within the transport limits.'],
+    ];
+    foreach ($messages as $reason => $expected) {
+        foreach (array_keys($fetchers) as $index => $fetcher) {
+            [$transport, $resolver] = bor_network([new BmsOutboundRequestException($reason, $reason === 'transfer' ? 'Timeout was reached' : '')]);
+            $message = bor_attempt($fetchers[$fetcher], 'https://public.example/image.png', $transport, $resolver);
+            bts_check($message === $expected[$index], $fetcher . ': ' . $reason . ' says ' . bts_show($message));
+        }
+    }
+    foreach (array_keys($fetchers) as $index => $fetcher) {
+        [$transport, $resolver] = bor_network(['not a response']);
+        $message = bor_attempt($fetchers[$fetcher], 'https://public.example/image.png', $transport, $resolver);
+        bts_check($message === ['Preview request failed.', 'Remote image download failed.', 'The remote transport returned an invalid response.'][$index], $fetcher . ': a response that is not one says ' . bts_show($message));
+    }
+
+    // A page that stopped part way still has a preview in what came.
+    [$transport, $resolver] = bor_network([new BmsOutboundRequestException('transfer', 'Timeout was reached', ['status' => 200, 'body' => '<title>Partial</title>', 'content_type' => 'text/html'])]);
+    bts_check(bms_link_preview_fetch_html('https://public.example/', 262144, $transport, $resolver) === '<title>Partial</title>', 'A link preview keeps what came before a page stopped');
+    foreach ([[404, 'text/html', '', 'Preview request returned an error.'], [200, 'application/pdf', '', 'That URL does not look like a web page.'], [200, 'text/html', '<title>Page</title>', '']] as [$status, $type, $body, $expected]) {
+        [$transport, $resolver] = bor_network([['status' => $status, 'headers' => [], 'body' => $body, 'content_type' => $type, 'primary_ip' => '93.184.216.34']]);
+        bts_check(bor_attempt($fetchers['link preview'], 'https://public.example/', $transport, $resolver) === $expected, 'A link preview of a ' . $status . ' ' . $type . ' response says ' . bts_show($expected));
+    }
+    foreach ([[404, 'image/png', 'x', 'Remote image returned HTTP 404.'], [200, 'image/png', '', 'Remote image was empty.'], [200, 'text/html', '<html>', 'Remote file is not a supported image type.']] as [$status, $type, $body, $expected]) {
+        [$transport, $resolver] = bor_network([['status' => $status, 'headers' => [], 'body' => $body, 'content_type' => $type, 'primary_ip' => '93.184.216.34']]);
+        bts_check(bor_attempt($fetchers['remote media import'], 'https://public.example/file', $transport, $resolver) === $expected, 'An import of a ' . $status . ' ' . $type . ' response says ' . bts_show($expected));
+    }
+    $before = glob(sys_get_temp_dir() . '/bms-import-media-*') ?: [];
+    [$transport, $resolver] = bor_network([['status' => 200, 'headers' => ['content-type' => ['image/webp; charset=binary']], 'body' => 'RIFF....WEBP', 'content_type' => '', 'primary_ip' => '93.184.216.34']]);
+    $image = bms_import_download_remote_image('https://public.example/photo?cid=bafy123', $transport, $resolver);
+    bts_check($image['mime'] === 'image/webp' && $image['filename'] === 'bluesky-bafy123.webp' && is_file($image['path']) && file_get_contents($image['path']) === 'RIFF....WEBP', 'An import takes the image type from its Content-Type header, and names it from its address');
+    @unlink($image['path']);
+    bts_check((glob(sys_get_temp_dir() . '/bms-import-media-*') ?: []) === $before, 'An import that is refused leaves no temporary file');
+});
+
+bts_section('cURL against a loopback server', static function (): void {
+    if (!function_exists('curl_init')) {
+        bts_skip('cURL', 'PHP has no cURL extension');
+        return;
+    }
+    $folder = bts_temp_dir('outbound');
+    $requests = $folder . '/requests.log';
+    file_put_contents($folder . '/router.php', '<?php
+$path = (string)parse_url((string)$_SERVER["REQUEST_URI"], PHP_URL_PATH);
+file_put_contents(' . var_export($requests, true) . ', ($_SERVER["HTTP_HOST"] ?? "") . " " . $path . "\n", FILE_APPEND);
+if ($path === "/headers") {
+    for ($i = 0; $i < 80; $i++) {
+        header("X-Filler-" . $i . ": " . str_repeat("h", 1000));
+    }
+    echo "ok";
+} elseif ($path === "/body") {
+    header("Content-Type: text/html");
+    echo str_repeat("b", 300000);
+} else {
+    header("Content-Type: text/html");
+    echo "<title>Loopback</title>";
+}
+');
+    $address = bts_serve([$folder . '/router.php'], $folder . '/server.log');
+    [, $port] = explode(':', $address);
+    $port = (int)$port;
+    $transport = static function (string $url, array $request, string $host = '127.0.0.1', array $addresses = ['127.0.0.1']) use ($port): array {
+        try {
+            $response = bms_outbound_curl_transport(['url' => $url, 'host' => $host, 'port' => $port, 'addresses' => $addresses], $request + ['schemes' => ['http'], 'connect_timeout' => 3, 'timeout' => 10]);
+            return ['returned', $response];
+        } catch (BmsOutboundRequestException $e) {
+            return [$e->reason(), $e->partial(), $e->curlReason()];
+        }
+    };
+    $requested = static fn(): array => is_file($requests) ? array_values(array_filter(explode("\n", (string)file_get_contents($requests)))) : [];
+
+    $result = $transport('http://' . $address . '/headers', ['max_bytes' => 1024]);
+    bts_check($result[0] === 'headers_too_large' && $result[1] === [], 'Response headers stop at 64 KiB: ' . bts_show($result[0]));
+    $result = $transport('http://' . $address . '/body', ['max_bytes' => 100000, 'oversize' => 'fail']);
+    bts_check($result[0] === 'too_large' && $result[1] === [], 'A body larger than the fetcher\'s size is refused: ' . bts_show($result[0]));
+    $result = $transport('http://' . $address . '/body', ['max_bytes' => 100000, 'oversize' => 'truncate']);
+    bts_check($result[0] === 'connected_address' && $result[1] === [], 'A body cut at the fetcher\'s size is still not returned from an address that is not public: ' . bts_show($result[0]));
+    $result = $transport('http://' . $address . '/page', ['max_bytes' => 100000]);
+    bts_check($result[0] === 'connected_address' && $result[1] === [], 'Nothing is returned from an address that is not public: ' . bts_show($result[0]));
+
+    $before = count($requested());
+    $result = $transport('http://pinned.example:' . $port . '/pinned', ['max_bytes' => 100000], 'pinned.example');
+    $last = $requested()[$before] ?? '';
+    bts_check($last === 'pinned.example:' . $port . ' /pinned' && $result[0] === 'connected_address', 'A host name connects to the address it was checked with, without a lookup: ' . bts_show($last));
+
+    $before = count($requested());
+    $result = $transport('http://' . $address . '/page', ['max_bytes' => 100000, 'schemes' => ['https']]);
+    bts_check($result[0] === 'transfer' && count($requested()) === $before && $result[1] === [], 'Only the fetcher\'s schemes are spoken: ' . bts_show($result[2] ?? ''));
+
+    $closed = bts_free_address();
+    $result = $transport('http://' . $closed . '/', ['max_bytes' => 100000]);
+    bts_check($result[0] === 'transfer' && ($result[2] ?? '') !== '' && $result[1] === [], 'A connection that fails is reported with cURL\'s general reason: ' . bts_show($result[2] ?? ''));
+
+    $result = $transport('http://' . $address . '/page', ['max_bytes' => 100000], '127.0.0.1', []);
+    bts_check($result[0] === 'unresolved', 'A target with no checked address is not requested');
+
+    // Every fetcher, given the server's own address, requests nothing.
+    $before = count($requested());
+    foreach (bor_fetchers() as $fetcher => $fetch) {
+        $message = '';
+        try {
+            $fetch('http://' . $address . '/page', 'bms_outbound_curl_transport', static fn(string $host): array => []);
+        } catch (RuntimeException $e) {
+            $message = $e->getMessage();
+        }
+        bts_check($message !== '', $fetcher . ' refuses the loopback server: ' . bts_show($message));
+    }
+    bts_check(count($requested()) === $before, 'The loopback server received no request from a fetcher');
+});
+
+bts_section('Only the shared helper requests what a post, an import or a remote server names', static function () use ($root): void {
+    // System Check's probe, bms_readonly_http_probe(), requests the site's
+    // own address, which may well be a local one, and nothing else.
+    $requests = [];
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/_bonumark_stream/app', FilesystemIterator::SKIP_DOTS));
+    foreach ($iterator as $file) {
+        if ($file->getExtension() !== 'php') {
+            continue;
+        }
+        foreach (file($file->getPathname()) ?: [] as $number => $line) {
+            if (preg_match('/\bcurl_init\(|\bcurl_exec\(|\bfile_get_contents\(\s*\$url|\bfopen\(\s*\$url/', $line) === 1) {
+                $requests[] = substr($file->getPathname(), strlen($root) + 1) . ':' . ($number + 1);
+            }
+        }
+    }
+    $others = array_filter($requests, static fn(string $at): bool => !str_starts_with($at, '_bonumark_stream/app/outbound-request.php:') && !str_starts_with($at, '_bonumark_stream/app/functions.php:'));
+    bts_check($others === [] && count($requests) >= 3, 'Only outbound-request.php, and System Check\'s probe of the site\'s own address, make requests (' . implode(', ', $requests) . ')');
+    $functions = (string)file_get_contents($root . '/_bonumark_stream/app/functions.php');
+    bts_check(substr_count($functions, 'bms_readonly_http_probe($') === 2 && str_contains($functions, "\$probeUrl = \$baseUrl . '/_bonumark_stream/VERSION';") && str_contains($functions, "\$url = \$baseUrl . '/api/v1/status';"),
+        'System Check\'s probe requests only the site\'s own address');
+});
+
+bts_finish('Outbound request test');

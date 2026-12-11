@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/themes.php';
+require_once __DIR__ . '/zip-entries.php';
 
 function bms_theme_installer_remove_directory(string $path): void
 {
@@ -20,26 +21,6 @@ function bms_theme_installer_remove_directory(string $path): void
         }
     }
     @rmdir($path);
-}
-
-function bms_theme_installer_zip_entry_is_symlink(ZipArchive $zip, int $index): bool
-{
-    if (!method_exists($zip, 'getExternalAttributesIndex')) {
-        return false;
-    }
-
-    $opsys = 0;
-    $attr = 0;
-    if (!$zip->getExternalAttributesIndex($index, $opsys, $attr)) {
-        return false;
-    }
-
-    if (defined('ZipArchive::OPSYS_UNIX') && $opsys === ZipArchive::OPSYS_UNIX) {
-        $mode = ($attr >> 16) & 0170000;
-        return $mode === 0120000;
-    }
-
-    return false;
 }
 
 function bms_theme_installer_is_allowed_file(string $relative): bool
@@ -73,66 +54,45 @@ function bms_theme_installer_is_svg_file(string $relative): bool
     return in_array(strtolower(pathinfo($relative, PATHINFO_EXTENSION)), ['svg', 'svgz'], true);
 }
 
+/**
+ * Extract a theme package with the shared ZIP checks (zip-entries.php): at
+ * most 250 entries, 5 MiB an entry and 15 MiB in all, names of at most 240
+ * characters and 10 folders deep; no SVG, and only the files a theme may
+ * hold, both before and after extraction.
+ */
 function bms_theme_installer_safe_extract(ZipArchive $zip, string $destination): void
 {
-    $maxFiles = 250;
-    $maxTotalBytes = 15 * 1024 * 1024;
-    $maxSingleBytes = 5 * 1024 * 1024;
-    $totalBytes = 0;
-
-    if ($zip->numFiles < 1 || $zip->numFiles > $maxFiles) {
-        throw new RuntimeException('Theme package has an unsafe number of files.');
-    }
-
-    for ($i = 0; $i < $zip->numFiles; $i++) {
-        $name = (string)$zip->getNameIndex($i);
-        $normalized = str_replace('\\', '/', $name);
-        $trimmed = trim($normalized, '/');
-        $stat = $zip->statIndex($i) ?: [];
-        $size = (int)($stat['size'] ?? 0);
-        $depth = substr_count($trimmed, '/');
-
-        if ($normalized === '' || str_contains($normalized, "\0") || str_starts_with($normalized, '/') || preg_match('#(^|/)\.\.(/|$)#', $normalized) || preg_match('#^[A-Za-z]:#', $normalized)) {
-            throw new RuntimeException('Unsafe ZIP path detected.');
+    bms_zip_safe_extract($zip, $destination, [
+        'max_entries' => 250,
+        'max_entry_bytes' => 5 * 1024 * 1024,
+        'max_total_bytes' => 15 * 1024 * 1024,
+        'max_name_length' => 240,
+        'max_depth' => 10,
+        'messages' => [
+            'count' => 'Theme package has an unsafe number of files.',
+            'name' => 'Unsafe ZIP path detected.',
+            'path' => 'Theme package contains paths that are too deep or too long.',
+            'link' => 'Theme package contains a symbolic link, which is not allowed.',
+            'entry_size' => 'Theme package contains a file larger than the allowed limit.',
+            'total_size' => 'Theme package expands beyond the allowed size limit.',
+            'extract' => 'Could not extract the theme package.',
+            'extracted_link' => 'Theme package extracted a symbolic link, which is not allowed.',
+        ],
+    ], static function (string $name): void {
+        if (str_ends_with($name, '/')) {
+            return;
         }
-        if (strlen($normalized) > 240 || $depth > 10) {
-            throw new RuntimeException('Theme package contains paths that are too deep or too long.');
+        if (bms_theme_installer_is_svg_file($name)) {
+            throw new RuntimeException(bms_theme_svg_not_allowed_message(trim($name, '/')));
         }
-        if (bms_theme_installer_zip_entry_is_symlink($zip, $i)) {
-            throw new RuntimeException('Theme package contains a symbolic link, which is not allowed.');
+        if (!bms_theme_installer_is_allowed_file($name)) {
+            throw new RuntimeException('Theme package contains a file type or path that is not allowed: ' . basename($name));
         }
-        if ($size > $maxSingleBytes) {
-            throw new RuntimeException('Theme package contains a file larger than the allowed limit.');
+    }, static function (string $relative): void {
+        if (!bms_theme_installer_is_allowed_file($relative)) {
+            throw new RuntimeException('Theme package extracted a file that is not allowed: ' . basename($relative));
         }
-        $totalBytes += $size;
-        if ($totalBytes > $maxTotalBytes) {
-            throw new RuntimeException('Theme package expands beyond the allowed size limit.');
-        }
-
-        if (!str_ends_with($normalized, '/') && bms_theme_installer_is_svg_file($normalized)) {
-            throw new RuntimeException(bms_theme_svg_not_allowed_message($trimmed));
-        }
-        if (!str_ends_with($normalized, '/') && !bms_theme_installer_is_allowed_file($normalized)) {
-            throw new RuntimeException('Theme package contains a file type or path that is not allowed: ' . basename($normalized));
-        }
-    }
-
-    if (!$zip->extractTo($destination)) {
-        throw new RuntimeException('Could not extract the theme package.');
-    }
-
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($destination, FilesystemIterator::SKIP_DOTS),
-        RecursiveIteratorIterator::SELF_FIRST
-    );
-    foreach ($iterator as $item) {
-        if ($item->isLink()) {
-            throw new RuntimeException('Theme package extracted a symbolic link, which is not allowed.');
-        }
-        if ($item->isFile() && !bms_theme_installer_is_allowed_file(substr(str_replace('\\', '/', $item->getPathname()), strlen(str_replace('\\', '/', $destination)) + 1))) {
-            throw new RuntimeException('Theme package extracted a file that is not allowed: ' . $item->getBasename());
-        }
-    }
+    });
 }
 
 function bms_theme_installer_find_manifest_candidates(string $extractRoot): array

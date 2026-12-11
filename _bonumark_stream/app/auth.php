@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/secrets.php';
 require_once __DIR__ . '/server-rules.php';
 require_once __DIR__ . '/throttle.php';
 
@@ -1773,17 +1774,13 @@ function bms_verify_csrf(string $form = ''): void
 const BMS_FORM_TOKEN_LIFETIME = 7200;
 
 /**
- * The key that signs form tokens, derived from config.php's security_salt,
- * or '' when the salt is missing or too short to keep a token from being
- * forged. The installer writes a 64-character salt.
+ * The key that signs form tokens, derived from config.php's security_salt
+ * (secrets.php), or '' when the salt is missing or too short to keep a token
+ * from being forged. The installer writes a 64-character salt.
  */
 function bms_form_token_key(): string
 {
-    $salt = trim(bms_security_salt());
-    if (strlen($salt) < 32 || $salt === 'replace-during-install') {
-        return '';
-    }
-    return hash_hmac('sha256', 'bonumark-stream form token', $salt, true);
+    return bms_secret_key('form-token');
 }
 
 function bms_form_token_signature(string $form, int $issued, string $key): string

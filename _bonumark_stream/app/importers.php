@@ -4,6 +4,7 @@ require_once __DIR__ . '/pages.php';
 require_once __DIR__ . '/import-media.php';
 require_once __DIR__ . '/import-preview.php';
 require_once __DIR__ . '/portability.php';
+require_once __DIR__ . '/zip-entries.php';
 require_once __DIR__ . '/importers/ImportItem.php';
 require_once __DIR__ . '/importers/ImportResult.php';
 require_once __DIR__ . '/importers/ImporterInterface.php';
@@ -297,19 +298,15 @@ function bms_import_open_media_archive(array $library): ?ZipArchive
 
 /**
  * Copy one ZIP entry into private import staging without reading it into
- * memory, and return its staged name. The entry must be in the export's
- * media folder: media/, or $root . 'media/' for an export inside a folder.
+ * memory (bms_zip_copy_entry()), and return its staged name. The entry must
+ * be in the export's media folder: media/, or $root . 'media/' for an export
+ * inside a folder.
  */
 function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string $token, int $maxBytes, string $root = ''): string
 {
-    $entry = ltrim(str_replace('\\', '/', $entry), '/');
-    if ($entry === '' || !str_starts_with($entry, $root . 'media/') || str_contains($entry, "\0") || preg_match('#(^|/)\.\.(/|$)#', $entry) === 1) {
+    $entry = bms_zip_entry_name($entry);
+    if ($entry === '' || !str_starts_with($entry, $root . 'media/')) {
         throw new RuntimeException('The export names a media file outside its media folder.');
-    }
-    $stat = $zip->statName($entry);
-    $size = is_array($stat) ? (int)($stat['size'] ?? 0) : -1;
-    if ($size < 1 || $size > $maxBytes) {
-        throw new RuntimeException('The export does not include a readable copy of ' . basename($entry) . '.');
     }
     $staged = substr(sha1($entry), 0, 12) . '-' . preg_replace('/[^a-z0-9._-]/i', '-', basename($entry));
     $destination = bms_import_staging_path($token, $staged);
@@ -317,23 +314,12 @@ function bms_import_extract_archive_entry(ZipArchive $zip, string $entry, string
     if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
         throw new RuntimeException('Could not create the private import staging folder.');
     }
-    $input = $zip->getStream($entry);
-    $output = $input ? fopen($destination, 'wb') : false;
-    if (!$input || !$output) {
-        if ($input) {
-            fclose($input);
-        }
-        throw new RuntimeException('Could not read ' . basename($entry) . ' from the export.');
-    }
     try {
-        $copied = stream_copy_to_stream($input, $output, $maxBytes + 1);
-    } finally {
-        fclose($input);
-        fclose($output);
-    }
-    if ($copied !== $size) {
-        @unlink($destination);
-        throw new RuntimeException('Could not read ' . basename($entry) . ' from the export.');
+        bms_zip_copy_entry($zip, $entry, $destination, $maxBytes);
+    } catch (BmsZipEntryException $e) {
+        throw new RuntimeException($e->reason() === 'declared_size'
+            ? 'The export does not include a readable copy of ' . basename($entry) . '.'
+            : 'Could not read ' . basename($entry) . ' from the export.');
     }
     @chmod($destination, 0600);
     return $staged;

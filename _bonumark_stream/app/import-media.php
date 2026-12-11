@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/media.php';
-require_once __DIR__ . '/network-guard.php';
+require_once __DIR__ . '/outbound-request.php';
 
 function bms_import_remote_image_max_bytes(): int
 {
@@ -39,15 +39,25 @@ function bms_import_is_remote_http_url(string $url): bool
     return in_array($scheme, ['http', 'https'], true) && $host !== '';
 }
 
-function bms_import_remote_image_ip_is_public(string $ip): bool
+/**
+ * What bms_outbound_request() accepts for a remote image: http or https on
+ * the standard ports, within 5 seconds to connect and 20 in all, at most
+ * bms_import_remote_image_max_bytes(), and up to 3 redirects.
+ */
+function bms_import_remote_image_request_options(): array
 {
-    return bms_network_ip_is_public($ip);
-}
-
-/** @return list<string> */
-function bms_import_remote_image_public_host_ips(string $host): array
-{
-    return bms_network_public_host_ips($host);
+    return [
+        'schemes' => ['http', 'https'],
+        'ports' => [80, 443],
+        'fragment' => true,
+        'user_agent' => 'Bonumark Stream Importer',
+        'connect_timeout' => 5,
+        'timeout' => 20,
+        'max_bytes' => bms_import_remote_image_max_bytes(),
+        'oversize' => 'fail',
+        'max_redirects' => 3,
+        'relative_redirects' => true,
+    ];
 }
 
 /** @return array{scheme:string,host:string,port:int,ips:list<string>}|null */
@@ -56,29 +66,12 @@ function bms_import_remote_image_fetch_target(string $url): ?array
     if (!bms_import_is_remote_http_url($url)) {
         return null;
     }
-
-    $parts = parse_url($url);
-    if (!is_array($parts)) {
+    try {
+        $target = bms_outbound_target($url, bms_import_remote_image_request_options());
+    } catch (BmsOutboundRequestException $e) {
         return null;
     }
-
-    $scheme = strtolower((string)($parts['scheme'] ?? ''));
-    $host = strtolower(trim((string)($parts['host'] ?? ''), " \t\n\r\0\x0B[]"));
-    if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
-        return null;
-    }
-
-    $port = isset($parts['port']) ? (int)$parts['port'] : ($scheme === 'https' ? 443 : 80);
-    if (!in_array($port, [80, 443], true)) {
-        return null;
-    }
-
-    $ips = bms_import_remote_image_public_host_ips($host);
-    if ($ips === []) {
-        return null;
-    }
-
-    return ['scheme' => $scheme, 'host' => $host, 'port' => $port, 'ips' => $ips];
+    return ['scheme' => $target['scheme'], 'host' => trim($target['host'], '[]'), 'port' => $target['port'], 'ips' => $target['addresses']];
 }
 
 function bms_import_remote_image_url_is_safe(string $url): bool
@@ -86,175 +79,45 @@ function bms_import_remote_image_url_is_safe(string $url): bool
     return bms_import_remote_image_fetch_target($url) !== null;
 }
 
-/** Resolve a remote Location header against the current URL. */
-function bms_import_absolute_redirect_url(string $location, string $baseUrl): string
+/**
+ * Download the image at $url into a temporary file. $transport and $resolver
+ * stand in for cURL and DNS, as bms_outbound_request() describes.
+ *
+ * @return array{path:string,mime:string,size:int,filename:string}
+ */
+function bms_import_download_remote_image(string $url, ?callable $transport = null, ?callable $resolver = null): array
 {
-    $location = trim($location);
-    if ($location === '') {
-        return '';
-    }
-
-    if (bms_import_is_remote_http_url($location)) {
-        return $location;
-    }
-
-    if (str_starts_with($location, '//')) {
-        $scheme = strtolower((string)(parse_url($baseUrl, PHP_URL_SCHEME) ?: 'https'));
-        return $scheme . ':' . $location;
-    }
-
-    $base = parse_url($baseUrl);
-    if (!is_array($base) || empty($base['scheme']) || empty($base['host'])) {
-        return '';
-    }
-
-    $scheme = strtolower((string)$base['scheme']);
-    $host = (string)$base['host'];
-    $port = isset($base['port']) ? ':' . (int)$base['port'] : '';
-
-    if (str_starts_with($location, '/')) {
-        return $scheme . '://' . $host . $port . $location;
-    }
-
-    $path = (string)($base['path'] ?? '/');
-    $directory = rtrim(str_replace('\\', '/', dirname($path)), '/');
-    if ($directory === '' || $directory === '.') {
-        $directory = '';
-    }
-
-    return $scheme . '://' . $host . $port . $directory . '/' . $location;
-}
-
-/** @return array{status:int,mime:string,location:string,data:string} */
-function bms_import_fetch_remote_image_once(string $url, int $maxBytes): array
-{
-    $target = bms_import_remote_image_fetch_target($url);
-    if ($target === null) {
+    if (!bms_import_is_remote_http_url($url)) {
         throw new RuntimeException('Remote image URL was rejected for safety.');
     }
-    if (!function_exists('curl_init')) {
-        throw new RuntimeException('Safe remote media imports require the PHP cURL extension. Ask the host to enable cURL.');
+    try {
+        $response = bms_outbound_request($url, ['transport' => $transport, 'resolver' => $resolver] + bms_import_remote_image_request_options());
+    } catch (BmsOutboundRequestException $e) {
+        $reason = $e->curlReason();
+        throw new RuntimeException(match ($e->reason()) {
+            'url', 'scheme', 'host', 'credentials', 'fragment', 'port', 'local_name', 'unresolved', 'not_public' => $e->redirects() > 0
+                ? 'Remote image redirect target was rejected for safety.'
+                : 'Remote image URL was rejected for safety.',
+            'redirect_location', 'redirect_form' => 'Remote image redirect target was rejected for safety.',
+            'redirect_limit' => 'Remote image redirected too many times.',
+            'curl' => 'Safe remote media imports require the PHP cURL extension. Ask the host to enable cURL.',
+            'init' => 'Could not initialize remote image download.',
+            'connected_address' => 'Remote image request connected to an unsafe address.',
+            'too_large' => 'Remote image exceeds the import size limit.',
+            default => $reason !== '' ? 'Remote image download failed: ' . $reason . '.' : 'Remote image download failed.',
+        }, 0, $e->getPrevious() ?? $e);
     }
 
-    $buffer = '';
-    $headers = [];
-    $tooLarge = false;
-    $host = $target['host'];
-    $port = (int)$target['port'];
-    $resolved = array_values(array_unique($target['ips']));
-    $ch = curl_init($url);
-    if (!$ch) {
-        throw new RuntimeException('Could not initialize remote image download.');
+    $status = (int)($response['status'] ?? 0);
+    if ($status > 0 && ($status < 200 || $status >= 300)) {
+        throw new RuntimeException('Remote image returned HTTP ' . $status . '.');
     }
-
-    $curlOptions = [
-        CURLOPT_RETURNTRANSFER => false,
-        CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT => 20,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_USERAGENT => 'Bonumark Stream Importer',
-        CURLOPT_HEADERFUNCTION => static function ($ch, string $header) use (&$headers): int {
-            $headers[] = trim($header);
-            return strlen($header);
-        },
-        CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$buffer, &$tooLarge, $maxBytes): int {
-            $buffer .= $chunk;
-            if (strlen($buffer) > $maxBytes) {
-                $tooLarge = true;
-                return 0;
-            }
-            return strlen($chunk);
-        },
-    ];
-    if (defined('CURLOPT_PROTOCOLS')) {
-        $curlOptions[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+    $finalUrl = (string)($response['url'] ?? $url);
+    $mime = strtolower(trim((string)($response['content_type'] ?? '')));
+    if ($mime === '') {
+        $mime = strtolower(trim((string)($response['headers']['content-type'][0] ?? '')));
     }
-    if (defined('CURLOPT_REDIR_PROTOCOLS')) {
-        $curlOptions[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
-    }
-    if ($resolved !== [] && defined('CURLOPT_RESOLVE')) {
-        $curlOptions[CURLOPT_RESOLVE] = [$host . ':' . $port . ':' . $resolved[0]];
-    }
-
-    curl_setopt_array($ch, $curlOptions);
-    curl_exec($ch);
-    $errno = curl_errno($ch);
-    $error = curl_error($ch);
-    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-    $mime = strtolower(trim((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)));
-    $primaryIp = defined('CURLINFO_PRIMARY_IP') ? (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP) : '';
-    unset($ch);
-
-    if ($primaryIp !== '' && (!bms_import_remote_image_ip_is_public($primaryIp) || !in_array($primaryIp, $resolved, true))) {
-        throw new RuntimeException('Remote image request connected to an unsafe address.');
-    }
-    if ($tooLarge) {
-        throw new RuntimeException('Remote image exceeds the import size limit.');
-    }
-    if ($error !== '') {
-        // cURL's own error text can name local files, such as a missing CA
-        // bundle. The message carries cURL's general description of the
-        // error; the full text stays with the exception for the error log.
-        $reason = $errno > 0 ? rtrim(trim((string)curl_strerror($errno)), '.') : '';
-        throw new RuntimeException($reason !== '' ? 'Remote image download failed: ' . $reason . '.' : 'Remote image download failed.', 0, new RuntimeException($error));
-    }
-
-    $location = '';
-    foreach ($headers as $header) {
-        if (stripos($header, 'Location:') === 0) {
-            $location = trim(substr($header, 9));
-        } elseif ($mime === '' && stripos($header, 'Content-Type:') === 0) {
-            $mime = strtolower(trim(substr($header, 13)));
-        }
-    }
-
-    return ['status' => $status, 'mime' => $mime, 'location' => $location, 'data' => $buffer];
-}
-
-function bms_import_download_remote_image(string $url): array
-{
-    if (!bms_import_remote_image_url_is_safe($url)) {
-        throw new RuntimeException('Remote image URL was rejected for safety.');
-    }
-
-    $maxBytes = bms_import_remote_image_max_bytes();
-    $mime = '';
-    $finalUrl = $url;
-    $data = '';
-    $redirects = 0;
-
-    while (true) {
-        if (!bms_import_remote_image_url_is_safe($finalUrl)) {
-            throw new RuntimeException('Remote image URL was rejected for safety.');
-        }
-
-        $response = bms_import_fetch_remote_image_once($finalUrl, $maxBytes);
-        $status = (int)$response['status'];
-        $mime = strtolower(trim((string)$response['mime']));
-
-        if ($status >= 300 && $status < 400) {
-            $redirects++;
-            if ($redirects > 3) {
-                throw new RuntimeException('Remote image redirected too many times.');
-            }
-            $nextUrl = bms_import_absolute_redirect_url((string)$response['location'], $finalUrl);
-            if ($nextUrl === '' || !bms_import_remote_image_url_is_safe($nextUrl)) {
-                throw new RuntimeException('Remote image redirect target was rejected for safety.');
-            }
-            $finalUrl = $nextUrl;
-            continue;
-        }
-
-        if ($status > 0 && ($status < 200 || $status >= 300)) {
-            throw new RuntimeException('Remote image returned HTTP ' . $status . '.');
-        }
-
-        $data = (string)$response['data'];
-        break;
-    }
-
+    $data = (string)($response['body'] ?? '');
     if ($data === '') {
         throw new RuntimeException('Remote image was empty.');
     }

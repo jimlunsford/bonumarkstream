@@ -126,6 +126,8 @@ jobs:
           run_test scripts/markdown-renderer-corpus-test.php
           run_test scripts/account-security-test.php
           run_test scripts/salted-hash-test.php
+          run_test scripts/secrets-test.php
+          run_test scripts/outbound-request-test.php
           run_test scripts/content-portability-test.php
           run_test scripts/admin-flash-exception-test.php
           run_test scripts/admin-error-messages-test.php
@@ -377,6 +379,8 @@ jobs:
           php scripts/markdown-renderer-corpus-test.php
           php scripts/account-security-test.php
           php scripts/salted-hash-test.php
+          php scripts/secrets-test.php
+          php scripts/outbound-request-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
           php scripts/admin-error-messages-test.php
@@ -450,6 +454,10 @@ jobs:
       - name: Run security hardening HTTP regression test
         if: always()
         run: php scripts/security-hardening-runtime-test.php
+
+      - name: Run ZIP entries regression test
+        if: always()
+        run: php scripts/zip-entries-runtime-test.php
 
       - name: Run accounts, sessions, and abuse limits HTTP regression test
         if: always()
