@@ -575,46 +575,65 @@ function bms_api_request_hash(array $payload, string $method = '', string $route
     return hash('sha256', json_encode($hashPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 }
 
+/**
+ * Start a request that carries an idempotency key. Returns the stored
+ * answer of an earlier request with the same key and content, to send
+ * again, or null when there is none and this request has recorded the key
+ * as processing: from then on the record is this request's own, to store
+ * its answer in (bms_api_idempotency_store()) or, if it fails before it
+ * creates anything, to release (bms_api_idempotency_release()). A key
+ * another request holds, still processing or for other content, is
+ * refused with 409 and its record is left as it is, also when that request
+ * records the key between this one's look and its own record.
+ */
 function bms_api_idempotency_begin(int $tokenId, string $key, string $requestHash): ?array
 {
     if ($key === '') {
         return null;
     }
     try {
-        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
-        $stmt->execute([
-            'token_id' => $tokenId,
-            'idempotency_key' => $key,
-        ]);
-        $existing = $stmt->fetch();
-        if (is_array($existing)) {
-            if (!hash_equals((string)($existing['request_hash'] ?? ''), $requestHash)) {
-                throw new BMS_Api_Exception('Idempotency key was already used for a different request.', 409, 'idempotency_key_conflict');
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
+            $stmt->execute([
+                'token_id' => $tokenId,
+                'idempotency_key' => $key,
+            ]);
+            $existing = $stmt->fetch();
+            $stmt->closeCursor();
+            if (is_array($existing)) {
+                if (!hash_equals((string)($existing['request_hash'] ?? ''), $requestHash)) {
+                    throw new BMS_Api_Exception('Idempotency key was already used for a different request.', 409, 'idempotency_key_conflict');
+                }
+                $responseJson = (string)($existing['response_json'] ?? '');
+                if ($responseJson === '') {
+                    throw new BMS_Api_Exception('Idempotency key is already processing. Retry after the first request completes.', 409, 'idempotency_key_processing');
+                }
+                $payload = json_decode($responseJson, true);
+                if (!is_array($payload)) {
+                    throw new BMS_Api_Exception('Stored idempotency response could not be read.', 500, 'idempotency_response_invalid');
+                }
+                return [
+                    'status' => max(200, min(599, (int)($existing['response_status'] ?? 200))),
+                    'payload' => $payload,
+                ];
             }
-            $responseJson = (string)($existing['response_json'] ?? '');
-            if ($responseJson === '') {
-                throw new BMS_Api_Exception('Idempotency key is already processing. Retry after the first request completes.', 409, 'idempotency_key_processing');
-            }
-            $payload = json_decode($responseJson, true);
-            if (!is_array($payload)) {
-                throw new BMS_Api_Exception('Stored idempotency response could not be read.', 500, 'idempotency_response_invalid');
-            }
-            return [
-                'status' => max(200, min(599, (int)($existing['response_status'] ?? 200))),
-                'payload' => $payload,
-            ];
-        }
 
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('api_idempotency_keys') . ' (token_id, idempotency_key, request_hash, response_status, response_json, created_at, last_used_at, expires_at) VALUES (:token_id, :idempotency_key, :request_hash, 0, \'\', NOW(), NOW(), DATE_ADD(NOW(), INTERVAL 24 HOUR))');
-        $stmt->execute([
-            'token_id' => $tokenId,
-            'idempotency_key' => $key,
-            'request_hash' => $requestHash,
-        ]);
-        if (random_int(1, 20) === 1) {
-            bms_db()->exec('DELETE FROM ' . bms_table('api_idempotency_keys') . ' WHERE expires_at < NOW()');
+            // IGNORE: when another request recorded the key after the look above, its record
+            // stays as it is and this request looks again, to answer as that record says.
+            $stmt = bms_db()->prepare('INSERT IGNORE INTO ' . bms_table('api_idempotency_keys') . ' (token_id, idempotency_key, request_hash, response_status, response_json, created_at, last_used_at, expires_at) VALUES (:token_id, :idempotency_key, :request_hash, 0, \'\', NOW(), NOW(), DATE_ADD(NOW(), INTERVAL 24 HOUR))');
+            $stmt->execute([
+                'token_id' => $tokenId,
+                'idempotency_key' => $key,
+                'request_hash' => $requestHash,
+            ]);
+            if ($stmt->rowCount() === 1) {
+                if (random_int(1, 20) === 1) {
+                    bms_db()->exec('DELETE FROM ' . bms_table('api_idempotency_keys') . ' WHERE expires_at < NOW()');
+                }
+                return null;
+            }
         }
-        return null;
+        throw new BMS_Api_Exception('Could not process the idempotency key.', 500, 'idempotency_failed');
     } catch (BMS_Api_Exception $e) {
         throw $e;
     } catch (Throwable $e) {
@@ -1788,6 +1807,8 @@ function bms_api_handle_stream_posts_endpoint(): never
     $idempotencyKey = '';
     $requestHash = '';
     $targetStatus = 'draft';
+    // Whether this request may release its idempotency record when it fails.
+    $releaseIdempotency = false;
 
     try {
         if (!bms_is_installed()) {
@@ -1824,8 +1845,13 @@ function bms_api_handle_stream_posts_endpoint(): never
             bms_api_record_audit($tokenId, 'idempotency_replay', true, (int)$stored['status'], 'Idempotency replay returned stored response.', $requestId);
             bms_api_json_response($stored['payload'], (int)$stored['status']);
         }
+        // The key's record is this request's own from here. If the request fails before its post
+        // exists, it releases the record, so that a retry can create the post.
+        $releaseIdempotency = $idempotencyKey !== '';
 
         $post = bms_api_create_remote_stream_post($payload, $token, $targetStatus);
+        // The post exists: a retry must get this request's answer, never a second post.
+        $releaseIdempotency = false;
         $statusCode = 201;
         $event = $targetStatus === 'published' ? 'remote_post_published' : ($targetStatus === 'scheduled' ? 'remote_post_scheduled' : 'remote_draft_created');
         $message = $targetStatus === 'published'
@@ -1844,7 +1870,8 @@ function bms_api_handle_stream_posts_endpoint(): never
         bms_api_json_response($response, $statusCode);
     } catch (Throwable $e) {
         $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
-        if ($tokenId > 0 && $idempotencyKey !== '' && $requestHash !== '') {
+        // Only a record this request made: a 409 or a failed look leaves another request's alone.
+        if ($releaseIdempotency && $tokenId > 0) {
             bms_api_idempotency_release($tokenId, $idempotencyKey, $requestHash);
         }
         if ($e instanceof BMS_Api_Exception) {

@@ -959,6 +959,10 @@ jobs:
         if: always()
         run: php scripts/api-media-temp-runtime-test.php
 
+      - name: Run API idempotency test
+        if: always()
+        run: php scripts/api-idempotency-runtime-test.php
+
       - name: Run public notices HTTP regression test
         if: always()
         run: php scripts/public-notices-runtime-test.php

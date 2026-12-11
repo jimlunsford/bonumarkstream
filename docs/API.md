@@ -71,6 +71,8 @@ or:
 
 If the same token repeats the same request with the same key, Bonumark Stream returns the stored response instead of creating a duplicate post. If the same key is reused for different request content, the API returns `409 idempotency_key_conflict`.
 
+While the first request with a key is still creating its post, a repeat of it gets `409 idempotency_key_processing`; send it again once the first request has answered to get the stored response. Requests sent at the same moment with one key create one post. A request that fails before it creates a post, such as one refused with `422`, does not keep its key, so the same request can be sent again.
+
 ## Status endpoint
 
 ```text
