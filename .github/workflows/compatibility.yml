@@ -538,6 +538,10 @@ jobs:
         if: always()
         run: php scripts/admin-settings-detail-runtime-test.php
 
+      - name: Run Theme Settings test
+        if: always()
+        run: php scripts/theme-settings-runtime-test.php
+
       - name: Run refused Admin actions HTTP regression test
         if: always()
         run: php scripts/admin-refused-actions-runtime-test.php
