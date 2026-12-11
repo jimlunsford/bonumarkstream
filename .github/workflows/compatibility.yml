@@ -343,7 +343,8 @@ jobs:
           # v0.8.7 (2e25085), and v0.8.5 (52607fd), v0.5.42 (800ee4d) and
           # v0.5.0 (237c12a), which hold every editor script of v0.5.0 to
           # v0.8.5. The differential test runs each build's editor in Chrome
-          # against the port.
+          # against the port. The likes table test runs each build's own
+          # installer.
           builds_root="$RUNNER_TEMP/bonumark-stream-builds"
           rm -rf "$builds_root"
           for build in v0.8.7:2e25085412ccd0e58c1f90eb0117fccd57a56cc9 v0.8.5:52607fd8d332af544250b936744bd09c4cd23f07 \
@@ -978,6 +979,10 @@ jobs:
       - name: Run like cookie HTTP regression test
         if: always()
         run: php scripts/like-cookie-runtime-test.php
+
+      - name: Run likes table test
+        if: always()
+        run: php scripts/likes-table-runtime-test.php
 
       - name: Run public sessions HTTP regression test
         if: always()
