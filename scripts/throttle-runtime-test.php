@@ -23,6 +23,9 @@
  *   places count as each limit needs; keys are stored as salted hashes; no
  *   hit is counted inside a database transaction.
  * - Requests made at once, by separate processes, never get past a limit.
+ * - A password reset request or a registration its limit refuses counts
+ *   against its client address only, not against the username or email
+ *   address it names.
  * - Search, a limit the shared store brought: 30 searches a minute per
  *   address, then HTTP 429 with Retry-After and a page asking the visitor to
  *   wait; the signed-in owner is not limited.
@@ -486,7 +489,7 @@ if (!$hasStore) {
         'a limit that removes refused hits' => ['code' => $take . "bts_out(bms_throttle_take('parallel_removed', ['same'], 10, 60)['allowed']);", 'workers' => 30, 'limit' => 10, 'bucket' => 'parallel_removed', 'kept' => false],
         'a limit that keeps refused hits' => ['code' => $take . "bts_out(bms_throttle_take('parallel_kept', ['same'], 10, 60, ['keep_refused' => true])['allowed']);", 'workers' => 30, 'limit' => 10, 'bucket' => 'parallel_kept', 'kept' => true],
         'password reset requests' => ['code' => $take . "require_once bms_root_path('app/password-recovery.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.7';\nbts_out(bms_password_recovery_allowed('same-account'));", 'workers' => 20, 'limit' => 5, 'bucket' => 'password_reset', 'kept' => true],
-        'registration' => ['code' => $take . "require_once bms_root_path('app/registration.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.8';\ntry { bms_registration_throttle_reserve('racer' . \$arguments['worker'], 'racer' . \$arguments['worker'] . '@example.test'); bts_out(true); } catch (RuntimeException \$e) { bts_out(false); }", 'workers' => 20, 'limit' => 8, 'bucket' => 'registration', 'kept' => false],
+        'registration' => ['code' => $take . "require_once bms_root_path('app/registration.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.8';\ntry { bms_registration_throttle_reserve('racer' . \$arguments['worker'], 'racer' . \$arguments['worker'] . '@example.test'); bts_out(true); } catch (RuntimeException \$e) { bts_out(false); }", 'workers' => 20, 'limit' => 8, 'bucket' => 'registration', 'kept' => true],
         'sign-in' => ['code' => $take . "require_once bms_root_path('app/auth.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.9';\n\$state = bms_login_throttle_reserve('racer');\nbms_login_throttle_finish(\$state['id'], false);\nbts_out(!\$state['limited']);", 'workers' => 20, 'limit' => 5, 'bucket' => 'sign_in', 'kept' => false],
     ];
     foreach (['at the same moment' => 0, 'a few milliseconds apart' => 3000] as $timing => $stagger) {
@@ -532,6 +535,78 @@ bts_section('Hits no limit reads are removed as hits are recorded', static funct
             PHP);
         bts_check(($result['first'] ?? 0) === 50, 'Recording a hit removes 100 hits past their time (' . ($result['first'] ?? '-') . ' of 150 left)');
         bts_check(($result['second'] ?? -1) === 0 && ($result['current'] ?? 0) === 1, 'The next removes the rest and keeps the hits a limit still reads');
+    });
+
+    bts_section('A refused password reset request or registration counts against its address only', static function () use ($site): void {
+        // The id of the newest hit so far.
+        $newest = static fn(): int => (int)bts_run($site, 'bts_out((int)$pdo->query(\'SELECT COALESCE(MAX(id), 0) FROM `\' . $prefix . \'throttle_hits`\')->fetchColumn());');
+        // Moves the hits of $bucket up to $id an hour and more into the past,
+        // as if that hour had passed for them alone.
+        $age = static function (string $bucket, int $id) use ($site): void {
+            bts_run($site, '$pdo->prepare(\'UPDATE `\' . $prefix . \'throttle_hits` SET hit_at = hit_at - INTERVAL 3700 SECOND WHERE bucket = ? AND id <= ?\')->execute([$arguments[\'bucket\'], $arguments[\'id\']]); bts_out(true);', ['bucket' => $bucket, 'id' => $id]);
+        };
+        // The hits $bucket counts in the hour for these keys.
+        $counted = static fn(string $bucket, array $values, array $options = []): int => (int)bts_run($site, "require_once bms_root_path('app/throttle.php');\nbts_out(bms_throttle_count(\$arguments['bucket'], \$arguments['values'], 3600, \$arguments['options'])['hits']);", ['bucket' => $bucket, 'values' => $values, 'options' => $options]);
+        bts_run($site, '$pdo->exec(\'DELETE FROM `\' . $prefix . "throttle_hits` WHERE bucket IN (\'password_reset\', \'registration\')"); bts_out(true);');
+
+        $reset = static function (string $address, string $identifier) use ($site): void {
+            $jar = [];
+            th_account($site, $jar, $address, 'forgot_password', ['username_or_email' => $identifier], '?action=forgot');
+        };
+        $before = th_mail_count();
+        for ($request = 1; $request <= 5; $request++) {
+            $reset('127.0.2.1', 'owner');
+        }
+        $taken = $newest();
+        for ($address = 1; $address <= 10; $address++) {
+            $reset('127.0.3.' . $address, 'owner');
+        }
+        bts_check(th_mail_count() === $before + 5, 'Five password reset requests for the owner send five emails, and ten more for the owner from ten other addresses send none (' . (th_mail_count() - $before) . ' sent)');
+        bts_check($counted('password_reset', [null, 'owner']) === 5 && $counted('password_reset', ['127.0.3.1']) === 1, 'The ten refused requests count against their addresses, not against the username they name');
+        $age('password_reset', $taken);
+        $reset('127.0.3.50', 'owner');
+        bts_check(th_mail_count() === $before + 6, 'Once the first five are an hour old, a request for the owner from another address sends its email');
+        for ($request = 1; $request <= 5; $request++) {
+            $reset('127.0.4.1', 'nobody-' . $request);
+        }
+        $taken = $newest();
+        for ($request = 1; $request <= 6; $request++) {
+            $reset('127.0.4.1', 'writer');
+        }
+        $age('password_reset', $taken);
+        $mails = th_mail_count();
+        $reset('127.0.4.1', 'writer');
+        bts_check(th_mail_count() === $mails, 'An address that keeps requesting stays refused once its first five requests are an hour old: the six it made since count against it');
+        $reset('127.0.4.2', 'writer');
+        bts_check(th_mail_count() === $mails + 1, 'The account it named gets its email when another address asks');
+
+        for ($attempt = 1; $attempt <= 8; $attempt++) {
+            th_register($site, '127.0.5.' . $attempt, 'contested2', false);
+        }
+        $failed = $newest();
+        $refused = [];
+        for ($address = 1; $address <= 10; $address++) {
+            $refused[] = str_contains(th_register($site, '127.0.6.' . $address, 'contested2')['body'], TH_REGISTRATION_REFUSED);
+        }
+        bts_check(array_unique($refused) === [true] && bts_row($site, 'users', 'username = ?', ['contested2']) === [], 'After eight failed registrations naming one username, ten more from ten other addresses are refused');
+        $failures = ['failures_only' => true, 'inclusive' => true];
+        bts_check($counted('registration', [null, 'contested2'], $failures) === 8 && $counted('registration', [null, null, 'contested2@example.test'], $failures) === 8 && $counted('registration', ['127.0.6.1'], $failures) === 1,
+            'The ten refused registrations count against their addresses, not against the username or email address they name');
+        $age('registration', $failed);
+        th_register($site, '127.0.6.50', 'contested2');
+        bts_check(bts_row($site, 'users', 'username = ?', ['contested2']) !== [], 'Once the eight failures are an hour old, the username registers from another address');
+        for ($attempt = 1; $attempt <= 8; $attempt++) {
+            th_register($site, '127.0.7.1', 'tries' . $attempt, false);
+        }
+        $failed = $newest();
+        for ($attempt = 1; $attempt <= 9; $attempt++) {
+            th_register($site, '127.0.7.1', 'keeps' . $attempt);
+        }
+        $age('registration', $failed);
+        $again = th_register($site, '127.0.7.1', 'finally');
+        bts_check(str_contains($again['body'], TH_REGISTRATION_REFUSED) && bts_row($site, 'users', 'username = ?', ['finally']) === [], 'An address that keeps trying stays refused once its eight failures are an hour old: the nine refused attempts it made since count against it');
+        th_register($site, '127.0.7.2', 'finally');
+        bts_check(bts_row($site, 'users', 'username = ?', ['finally']) !== [], 'The username it named registers from another address');
     });
 
     bts_section('Search has a rate limit', static function () use ($site): void {

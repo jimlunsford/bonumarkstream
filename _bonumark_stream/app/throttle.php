@@ -17,8 +17,8 @@
  * one gets it.
  * bms_throttle_take() does this for a limit of N hits in a window. A hit a
  * limit refuses is removed again, unless that limit counts refused requests
- * too. A hit can also be settled as a success, which the limits that count
- * only failures leave out.
+ * too, against all of its keys or only some. A hit can also be settled as a
+ * success, which the limits that count only failures leave out.
  *
  * Each hit keeps the time after which no limit reads it. Recording a hit
  * removes up to 100 hits past that time, so the table holds about the hits
@@ -261,6 +261,28 @@ function bms_throttle_release_quietly(int $id): void
 }
 
 /**
+ * Keep hit $id counted against the keys in $places (1 to 3) only: the
+ * others are emptied, and an empty place matches nothing.
+ *
+ * @param list<int> $places
+ */
+function bms_throttle_narrow(int $id, array $places): void
+{
+    $emptied = [];
+    foreach (['key_one', 'key_two', 'key_three'] as $index => $column) {
+        if (!in_array($index + 1, $places, true)) {
+            $emptied[] = $column . " = ''";
+        }
+    }
+    if ($id < 1 || $emptied === []) {
+        return;
+    }
+    bms_throttle_db(static function (PDO $pdo) use ($id, $emptied): void {
+        $pdo->prepare('UPDATE ' . bms_table('throttle_hits') . ' SET ' . implode(', ', $emptied) . ' WHERE id = :id')->execute(['id' => $id]);
+    });
+}
+
+/**
  * Take a place under a limit of $limit hits in $windowSeconds: record this
  * request's hit, then count it with the hits recorded before it. Over the
  * limit the request is refused and its hit removed, unless keep_refused is
@@ -269,10 +291,12 @@ function bms_throttle_release_quietly(int $id): void
  * have left the window for a request to be taken again.
  *
  * Options: keep_seconds (how long the hit is kept; the window by default),
- * keep_refused, and bms_throttle_count()'s failures_only and inclusive.
+ * keep_refused, refused_places (with keep_refused, the places, 1 to 3, of
+ * the keys a refused hit stays counted against; all of them by default),
+ * and bms_throttle_count()'s failures_only and inclusive.
  *
  * @param list<?string> $values
- * @param array{keep_seconds?:int,keep_refused?:bool,failures_only?:bool,inclusive?:bool} $options
+ * @param array{keep_seconds?:int,keep_refused?:bool,refused_places?:list<int>,failures_only?:bool,inclusive?:bool} $options
  * @return array{allowed:bool,id:int,hits:int,retry_after:int}
  */
 function bms_throttle_take(string $bucket, array $values, int $limit, int $windowSeconds, array $options = []): array
@@ -290,6 +314,12 @@ function bms_throttle_take(string $bucket, array $values, int $limit, int $windo
     if (empty($options['keep_refused'])) {
         bms_throttle_release_quietly($id);
         $id = 0;
+    } elseif (isset($options['refused_places'])) {
+        try {
+            bms_throttle_narrow($id, $options['refused_places']);
+        } catch (Throwable $e) {
+            // The refused hit stays counted against all of its keys.
+        }
     }
     // A request is taken again once at most $limit - 1 of the hits still
     // counted remain: once the nth oldest of them has left the window. A hit

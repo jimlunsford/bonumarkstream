@@ -85,11 +85,12 @@ function bms_registration_mail_ready(): bool
 
 /**
  * Registration attempts are limited per client address, username and email
- * address: at most 8 failed attempts in an hour that share any of them. A
- * refused attempt is not counted. The attempts are kept in the shared rate
- * limit store; see throttle.php. When the store cannot be used, including
- * before migration 0039 has created it, registration is refused, as it was
- * when its attempt file could not be read.
+ * address: at most 8 failed attempts in an hour that share any of them. An
+ * attempt this limit refuses counts as a failed attempt of the client
+ * address only. The attempts are kept in the shared rate limit store; see
+ * throttle.php. When the store cannot be used, including before migration
+ * 0039 has created it, registration is refused, as it was when its attempt
+ * file could not be read.
  *
  * Returns the id of this attempt's hit, which counts as a failure until
  * bms_registration_throttle_finish() records a success.
@@ -98,7 +99,7 @@ function bms_registration_throttle_reserve(string $username, string $email): int
 {
     $email = strtolower(trim($email));
     try {
-        $take = bms_throttle_take('registration', [bms_client_address() ?: 'unknown', bms_normalize_username($username), $email !== '' ? $email : null], 8, 3600, ['failures_only' => true, 'inclusive' => true]);
+        $take = bms_throttle_take('registration', [bms_client_address() ?: 'unknown', bms_normalize_username($username), $email !== '' ? $email : null], 8, 3600, ['failures_only' => true, 'inclusive' => true, 'keep_refused' => true, 'refused_places' => [1]]);
     } catch (BmsThrottleUnavailableException $e) {
         $take = ['allowed' => false, 'id' => 0];
     }

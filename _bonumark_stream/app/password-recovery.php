@@ -31,16 +31,16 @@ function bms_password_recovery_cleanup(): void
 /**
  * Password reset requests are limited per client address and per username
  * or email address entered: at most 5 in an hour that share either. Every
- * request is counted, including one that is refused, and a refused request
- * gets the same answer as any other, without an email. The requests are
- * kept in the shared rate limit store; see throttle.php. When the store
- * cannot be used, including before migration 0039 has created it, every
- * request is refused that way.
+ * request is counted: one the limit takes against both, one it refuses
+ * against the client address only. A refused request gets the same answer
+ * as any other, without an email. The requests are kept in the shared rate
+ * limit store; see throttle.php. When the store cannot be used, including
+ * before migration 0039 has created it, every request is refused that way.
  */
 function bms_password_recovery_allowed(string $identifier): bool
 {
     try {
-        return bms_throttle_take('password_reset', [bms_client_address() ?: 'unknown', strtolower(trim($identifier))], 5, 3600, ['keep_refused' => true])['allowed'];
+        return bms_throttle_take('password_reset', [bms_client_address() ?: 'unknown', strtolower(trim($identifier))], 5, 3600, ['keep_refused' => true, 'refused_places' => [1]])['allowed'];
     } catch (BmsThrottleUnavailableException $e) {
         return false;
     }
