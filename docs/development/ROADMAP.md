@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-10.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-11.
 
 ## How To Use This File
 
@@ -22,7 +22,7 @@ Other records:
 
 ## Current State
 
-As of 2026-12-10:
+As of 2026-12-11:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
@@ -59,7 +59,7 @@ As of 2026-12-10:
 | 62C | [#97](https://github.com/jimlunsford/bonumarkstream/pull/97) | Test coverage; behaviour tests in place of the smoke test's source-text checks |
 | 62D | [#98](https://github.com/jimlunsford/bonumarkstream/pull/98) | CI and the release package: every suite runs in the extracted package; PHP 8.4 and 8.5 database jobs; the tests leave the release ZIP |
 | 63 | [#99](https://github.com/jimlunsford/bonumarkstream/pull/99) | Docs: stale statements fixed; statements about specific installs removed; a PHP reload note for command-line and manual upgrades; history archived; one write-up per build; the API's capabilities, 405 and 500 responses; a Markdown reference linked from Admin Help; the installer's default tagline |
-| 64A | [#100](https://github.com/jimlunsford/bonumarkstream/pull/100) | Rate limits share one database store (migration 0039); search has a rate limit; one hashing helper; System Check reports the security salt |
+| 64A | [#100](https://github.com/jimlunsford/bonumarkstream/pull/100) | Rate limits share one database store (migration 0039); search has a rate limit; likes and the Remote API answer HTTP 429 with Retry-After; for password reset and registration, requests a limit refuses count against the network only; one hashing helper; System Check reports the security salt |
 
 ### Left Before The Build
 
