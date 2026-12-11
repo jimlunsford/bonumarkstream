@@ -30,6 +30,17 @@ Import first creates a private preview of every item in the file and writes noth
 
 An import sends nothing to ActivityPub followers when it runs. When ActivityPub is enabled, Import and Markdown Folders offer **Send imported posts to your fediverse followers**, off by default, for the Stream Posts the import publishes. Without it, those posts never federate, even when they are later edited, unpublished, or deleted; the editor can still send one later with **Send to Followers as New Post**. With it, each of them reaches followers as a new post. Imported drafts and scheduled posts federate when they are published, like any other post. See [ActivityPub](ACTIVITYPUB.md#imported-content).
 
+## Images inside links
+
+An image inside a link, as in `[![A harbor](https://example.com/harbor.jpg)](https://example.com/)`, is an image, and the link around it a link, as the public page reads them, each within its paragraph. Every import handles the image as it handles any image, and the link keeps its address and title:
+
+- **Import media into Media** copies the image into Media and points it at the copy.
+- **Remove remote media references** removes the image. A link it leaves without a label takes the image's alt text as its label, or its own address when the image has none: `[A harbor](https://example.com/)`.
+- **Leave remote media URLs** keeps both as written.
+- **A Bonumark export** counts the image and the file the link points at as used by the post, keeps the image's alt text for the file, and points both at the files the restore put back, under a new name when it gave one. Where a file is left out, the image or link that used it is removed; a link that goes keeps the images in its label.
+
+Posts imported before the upgrade keep what they were stored with.
+
 ## Photo gallery preservation
 
 Markdown, JSON, and Bonumark export imports preserve an ordered `media_gallery` list of up to four images. The first gallery item is also restored as `featured_media`. Media import policy is applied to each gallery item, and existing single-featured-image imports remain unchanged.
@@ -86,7 +97,7 @@ A JSON record's body is the first of `body`, `content`, `markdown`, `text`, `pos
 
 - **`markdown`** is Markdown and **`text`** is plain text. Both are stored as written: nothing in them is taken out as a tag, so `Vec<T>` and `I <3 this` stay, and the public page shows `<`, `>`, and `&` in them as written. The public page reads `text` as Markdown too, so a `*`, `_`, or backtick in it can make emphasis or code, a line that begins with `#`, `-`, `1.`, or `>` can make a heading, list, or quote, and a single line break shows as a space.
 - **The other fields may be HTML.** One with a block element, such as `<p>`, `<div>`, `<ul>`, or `<table>`, becomes Markdown blocks, as [HTML in imports](#html-in-imports) describes. Otherwise its tags are taken out, each `<br>` is a line break, and its entities are decoded. In these fields anything that begins with `<` and a letter is read as a tag, so `Vec<T>` loses `<T>`: put such text in `markdown` or `text`.
-- **Links and images in an HTML body become Markdown links and images**, with their titles, and a linked image stays linked. Each address is kept as the public page reads it: a space, parenthesis, or `|` in it is percent-encoded, as the editor's **Link** button writes a space or parenthesis. A link keeps only its text when the public page does not link its address, such as `javascript:` or `../`, or when its text has a `]`, which would end a Markdown link's text. An image is left out when the public page cannot show it, such as a `data:` image, or when its alt text has a `]`. A title with a double quote is left out. A link to an audio or video file shows as a player, as any Markdown link to one does. Images follow the import's media choice, except an image inside a link, which keeps its address.
+- **Links and images in an HTML body become Markdown links and images**, with their titles, and a linked image stays linked. Each address is kept as the public page reads it: a space, parenthesis, or `|` in it is percent-encoded, as the editor's **Link** button writes a space or parenthesis. A link keeps only its text when the public page does not link its address, such as `javascript:` or `../`, or when its text has a `]`, which would end a Markdown link's text. An image is left out when the public page cannot show it, such as a `data:` image, or when its alt text has a `]`. A title with a double quote is left out. A link to an audio or video file shows as a player, as any Markdown link to one does. Images follow the import's media choice, an image inside a link too, and the link keeps its address (see [Images inside links](#images-inside-links)).
 
 ## HTML in imports
 

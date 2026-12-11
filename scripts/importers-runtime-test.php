@@ -96,6 +96,15 @@
  * table cell is a space; one in a quote stays in the quote. The public
  * pages show each break.
  *
+ * Linked images (Work 65A). An image inside a link, in a Generic JSON HTML
+ * body, follows the media choice as an image does: Import media into Media
+ * copies it into Media with its alt text, Remove remote media references
+ * removes it and the link takes its alt text, or its address, as its label,
+ * and Leave remote media URLs keeps it. The link keeps its address and
+ * title. The public page gives a copied image inside a link the attributes
+ * a copied image gets, and shows a library image named by an address on
+ * another site as the library file, alone and inside a link.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -767,6 +776,100 @@ bts_section('Line breaks in imports (Work 65A)', static function () use ($source
             bts_check(str_contains($page, $needle), 'The public page of ' . $slug . ' shows ' . bts_show($needle));
         }
     }
+    bts_site_stop($site);
+});
+
+bts_section('Linked images (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $root = bts_site($site)['root'];
+    // The one download double, in the temporary application only: each
+    // remote image is a 640 by 480 PNG, named as its address names it.
+    $image = imagecreatetruecolor(640, 480);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
+    $path = $root . '/_bonumark_stream/app/import-media.php';
+    $code = (string)file_get_contents($path);
+    $download = '$download = bms_import_download_remote_image($url);';
+    if (substr_count($code, $download) !== 1) {
+        throw new RuntimeException('Cannot instrument the remote image download.');
+    }
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => basename((string)parse_url($url, PHP_URL_PATH))]; })($url);', $code));
+    $owner = bts_login($site);
+
+    // A linked image and an image, imported with each media choice, after a
+    // lead image, which the public page loads first.
+    $html = '<p><img src="https://remote.example/lead-{n}.png" alt="Lead"></p>'
+        . '<p>Before <a href="https://example.com/gallery" title="Gallery"><img src="https://remote.example/linked-{n}.png" alt="Linked harbor" title="Dusk"></a> after.</p>'
+        . '<p><img src="https://remote.example/plain-{n}.png" alt="Plain harbor"></p>'
+        . '<p><a href="https://example.com/empty"><img src="https://remote.example/unnamed-{n}.png" alt=""></a></p>';
+    $records = [];
+    foreach (['import', 'skip', 'remote'] as $index => $policy) {
+        $records[$policy] = ['title' => 'Linked ' . $policy, 'slug' => 'linked-' . $policy, 'body' => str_replace('{n}', (string)$index, $html), 'date' => '2024-06-0' . ($index + 1) . 'T10:00:00Z', 'status' => 'published'];
+        importers_import($site, $owner, 'linked-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [$records[$policy]]]), ['media_policy' => $policy]);
+    }
+    $bodies = importers_bodies($site, ['linked-import', 'linked-skip', 'linked-remote']);
+
+    // Import media into Media: both images are copied, and the link keeps
+    // its address and title.
+    $stored = (string)($bodies['linked-import'] ?? '');
+    $copied = preg_match('#^!\[Lead\]\(/media/[^)\s]+\.png\)\n\nBefore \[!\[Linked harbor\]\((/media/[^)\s]+\.png)\)\]\(https://example\.com/gallery "Gallery"\) after\.\n\n!\[Plain harbor\]\((/media/[^)\s]+\.png)\)\n\n\[!\[Imported media\]\((/media/[^)\s]+\.png)\)\]\(https://example\.com/empty\)$#', $stored, $media) === 1;
+    bts_check($copied, 'Import media into Media copies an image inside a link into Media, as it copies an image, and the link keeps its address and title: ' . bts_show($stored));
+    $library = (array)bts_run($site, <<<'PHP'
+        bts_out($pdo->query('SELECT public_path, alt_text FROM `' . $prefix . 'media` ORDER BY id ASC')->fetchAll(PDO::FETCH_ASSOC));
+        PHP);
+    $paths = array_column($library, 'alt_text', 'public_path');
+    bts_check($copied && ($paths[ltrim($media[1], '/')] ?? null) === 'Linked harbor' && ($paths[ltrim($media[2], '/')] ?? null) === 'Plain harbor' && ($paths[ltrim($media[3], '/')] ?? null) === 'Imported image' && count($library) === 4, 'Media holds the linked images with their alt text, as it holds the images (' . count($library) . ' items: ' . bts_show($paths) . ')');
+
+    // The public page gives the copied linked images what it gives the
+    // copied image: the library file, its width and height, lazy loading.
+    $visitor = [];
+    $page = (string)bts_request($site, '/stream/linked-import/', $visitor)['body'];
+    $shown = [];
+    if (preg_match_all('#(<a href="[^"]*"(?: title="[^"]*")?>)?(<img [^>]*>)#', $page, $found, PREG_SET_ORDER) > 0) {
+        foreach ($found as $tag) {
+            if (preg_match('# alt="(Linked harbor|Plain harbor|Imported media)"#', $tag[2], $alt) === 1 && preg_match('# src="/media/[^"]+\.png"#', $tag[2]) === 1) {
+                $shown[$alt[1]] = ['link' => $tag[1], 'img' => preg_replace('#\s(?:src|alt|title)="[^"]*"#', '', $tag[2])];
+            }
+        }
+    }
+    $plain = $shown['Plain harbor']['img'] ?? null;
+    bts_check($plain !== null && str_contains($plain, 'width="640" height="480"') && str_contains($plain, 'loading="lazy"') && str_contains($plain, 'decoding="async"'), 'The public page shows the copied image from Media with its width, height, and lazy loading: ' . bts_show($plain));
+    bts_check(($shown['Linked harbor']['img'] ?? '') === $plain && ($shown['Linked harbor']['link'] ?? '') === '<a href="https://example.com/gallery" title="Gallery">', 'The copied image inside a link has the same attributes, in its link: ' . bts_show($shown['Linked harbor'] ?? null));
+    bts_check(($shown['Imported media']['img'] ?? '') === $plain && ($shown['Imported media']['link'] ?? '') === '<a href="https://example.com/empty">', 'So does the copied image without alt text, in its link: ' . bts_show($shown['Imported media'] ?? null));
+
+    // Remove remote media references: the image goes, and a link keeps its
+    // address with the image's alt text, or its address, as its label.
+    $stored = (string)($bodies['linked-skip'] ?? '');
+    $expected = "Before [Linked harbor](https://example.com/gallery \"Gallery\") after.\n\n[https://example.com/empty](https://example.com/empty)";
+    bts_check($stored === $expected, 'Remove remote media references removes an image inside a link, as it removes an image, and keeps the link: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+    $page = (string)bts_request($site, '/stream/linked-skip/', $visitor)['body'];
+    bts_check(str_contains($page, '<p>Before <a href="https://example.com/gallery" title="Gallery">Linked harbor</a> after.</p>') && !str_contains($page, 'remote.example'), 'The public page shows the link, labeled with the alt text, and no remote image');
+
+    // Leave remote media URLs: nothing changes.
+    $stored = (string)($bodies['linked-remote'] ?? '');
+    $expected = "![Lead](https://remote.example/lead-2.png)\n\nBefore [![Linked harbor](https://remote.example/linked-2.png \"Dusk\")](https://example.com/gallery \"Gallery\") after.\n\n![Plain harbor](https://remote.example/plain-2.png)\n\n[![](https://remote.example/unnamed-2.png)](https://example.com/empty)";
+    bts_check($stored === $expected, 'Leave remote media URLs keeps the linked image and the image as written: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+
+    // A library image and the same image inside a link, named by an address
+    // on another site: the public page shows the library file for both, with
+    // the same width, height, sizes, responsive sizes, and loading.
+    $matched = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $file = __DIR__ . '/fixture-harbor.png';
+        $image = imagecreatetruecolor(1600, 900);
+        imagefill($image, 0, 0, (int)imagecolorallocate($image, 200, 90, 40));
+        imagepng($image, $file);
+        $media = bms_media_upload(['name' => 'harbor-library.png', 'type' => 'image/png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file)], 'Library harbor', '', ['uploaded_by' => $owner, 'generate_derivatives' => true]);
+        $name = basename((string)$media['public_path']);
+        bts_out(['name' => $name, 'html' => bms_markdown_to_html("![Harbor](https://elsewhere.example/" . $name . ")\n\n[![Harbor](https://elsewhere.example/" . $name . ")](https://example.com/)", false)]);
+        PHP);
+    $html = (string)($matched['html'] ?? '');
+    $parts = explode("\n", $html);
+    $alone = preg_replace('#^<p>(<img [^>]*>)</p>$#', '$1', $parts[0] ?? '');
+    $linked = preg_replace('#^<p><a href="https://example\.com/">(<img [^>]*>)</a></p>$#', '$1', $parts[1] ?? '');
+    bts_check(count($parts) === 2 && $alone === $linked && str_contains($alone, 'srcset="') && str_contains($alone, 'sizes="') && str_contains($alone, 'width="1600" height="900"') && !str_contains($alone, 'elsewhere.example'), 'A library image inside a link shows the library file with the srcset, sizes, width, height, and loading an image gets: ' . bts_show($html));
     bts_site_stop($site);
 });
 

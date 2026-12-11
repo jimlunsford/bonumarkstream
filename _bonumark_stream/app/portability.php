@@ -7,6 +7,7 @@
  * Profiles, the Local Places directory, or ActivityPub state. Server backups
  * of the database and files are the full recovery path.
  */
+require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/media.php';
 require_once __DIR__ . '/places.php';
 
@@ -384,21 +385,20 @@ function bms_portability_media_path_from_url(string $url): string
 }
 
 /**
- * Media paths a post uses: Markdown links and images in the body, plus the
- * featured media and gallery.
+ * Media paths a post uses: Markdown links and images in the body, an image
+ * inside a link and the link's address included, plus the featured media and
+ * gallery.
  *
  * @param list<string> $gallery
- * @return array<string,string> media path => alt text of its first image use
+ * @return array<string,string> media path => alt text of its first use, '' for a link
  */
 function bms_portability_referenced_media(string $body, array $gallery): array
 {
     $paths = [];
-    if (preg_match_all('/(!?)\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', $body, $matches, PREG_SET_ORDER)) {
-        foreach ($matches as $match) {
-            $path = bms_portability_media_path_from_url((string)$match[3]);
-            if ($path !== '' && !isset($paths[$path])) {
-                $paths[$path] = (string)$match[1] === '!' ? trim((string)$match[2]) : '';
-            }
+    foreach (bms_markdown_references($body) as $reference) {
+        $path = bms_portability_media_path_from_url($reference['url']);
+        if ($path !== '' && !isset($paths[$path])) {
+            $paths[$path] = $reference['image'] ? trim($reference['label']) : '';
         }
     }
     foreach ($gallery as $item) {
@@ -422,14 +422,16 @@ function bms_portability_rewrite_media_references(string $body, array $restored)
     if ($body === '' || $restored === []) {
         return $body;
     }
-    return preg_replace_callback('/(!?)\[([^\]]*)\]\(([^)\s]+)((?:\s+"[^"]*")?)\)/', static function (array $match) use ($restored): string {
-        $path = bms_portability_media_path_from_url((string)$match[3]);
+    // An image inside a link and the link's address are each pointed at
+    // their restored file (bms_markdown_rewrite_references()).
+    return bms_markdown_rewrite_references($body, static function (array $reference) use ($restored): ?string {
+        $path = bms_portability_media_path_from_url($reference['url']);
         if ($path === '' || !isset($restored[$path])) {
-            return (string)$match[0];
+            return null;
         }
         $url = bms_media_url($restored[$path]);
-        return $url === (string)$match[3] ? (string)$match[0] : $match[1] . '[' . $match[2] . '](' . $url . $match[4] . ')';
-    }, $body) ?? $body;
+        return $url === $reference['url'] ? null : ($reference['image'] ? '!' : '') . '[' . $reference['label'] . '](' . $url . $reference['title'] . ')';
+    });
 }
 
 /**

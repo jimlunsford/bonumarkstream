@@ -531,6 +531,88 @@ function bms_markdown_unescape(string $value): string
     return htmlspecialchars_decode($value, ENT_NOQUOTES);
 }
 
+/**
+ * Rewrites the Markdown images and links of $body, reading them as the
+ * public page does: an image inside a link's label, as in
+ * [![alt](/media/photo.jpg)](https://example.com/), is an image, and the
+ * link around it is a link whose label holds that image. Imports and
+ * exports use it to find the media a body uses.
+ *
+ * $rewrite gets each image and each link in the order they are written, an
+ * image inside a label before its link, as an array:
+ * - image: true for an image, false for a link;
+ * - whole: the image or link as written, with the images in a link's label
+ *   as $rewrite left them;
+ * - label: an image's alt text, or a link's label with its images as
+ *   $rewrite left them. A label that held only images and was left empty is
+ *   their alt text, or the link's address when they have none, so a link
+ *   keeps a label;
+ * - url: the address as written;
+ * - title: the title as written with the space before it, or '';
+ * - images: for a link, the images in its label as $rewrite left them,
+ *   those it removed left out.
+ * It returns the text to put in its place, or null to keep it.
+ *
+ * $url is the pattern of an address; [^)\s]+ by default.
+ */
+function bms_markdown_rewrite_references(string $body, callable $rewrite, string $url = '[^)\s]+'): string
+{
+    $title = '((?:\s+"[^"]*")?)';
+    // Alt text and a link's label stay in their paragraph, as on the public
+    // page: they never run across a blank line. Text is read in possessive
+    // runs, and each step is kept once taken, so a label of any length takes
+    // no stack (a stray "[" in a long text).
+    $line = '\n(?![ \t\r\x00\x0B]*\n)';
+    $alt = '(?:[^\]\n]++|' . $line . ')*+';
+    $image = '!\[(' . $alt . ')\]\((' . $url . ')' . $title . '\)';
+    // A link's label holds whole images, and text that is not a "]" and does
+    // not start one, so an image is never read as a link's label and address.
+    $label = '((?:[^\]!\n]++|' . $line . '|!(?!\[)|!\[' . $alt . '\]\((?:' . $url . ')(?:\s+"[^"]*")?\))*+)';
+    $images = static function (string $text) use ($image, $rewrite): array {
+        $kept = [];
+        $alts = [];
+        $text = preg_replace_callback('/' . $image . '/', static function (array $m) use ($rewrite, &$kept, &$alts): string {
+            $alts[] = trim((string)$m[1]);
+            $result = $rewrite(['image' => true, 'whole' => (string)$m[0], 'label' => (string)$m[1], 'url' => (string)$m[2], 'title' => (string)$m[3], 'images' => []]);
+            $result = $result ?? (string)$m[0];
+            if ($result !== '') {
+                $kept[] = $result;
+            }
+            return $result;
+        }, $text) ?? $text;
+        return [$text, $kept, $alts];
+    };
+    return preg_replace_callback('/' . $image . '|\[' . $label . '\]\((' . $url . ')' . $title . '\)/', static function (array $m) use ($rewrite, $images): string {
+        if (str_starts_with((string)$m[0], '!')) {
+            return $images((string)$m[0])[0];
+        }
+        [$written, $address, $titlePart] = [(string)$m[4], (string)$m[5], (string)($m[6] ?? '')];
+        [$text, $kept, $alts] = $images($written);
+        if (trim($text) === '' && trim($written) !== '') {
+            $named = trim(implode(' ', array_filter($alts, static fn(string $alt): bool => $alt !== '')));
+            $text = str_replace(["\r", "\n", '[', ']'], [' ', ' ', '', ''], $named !== '' ? $named : $address);
+        }
+        $whole = '[' . $text . '](' . $address . $titlePart . ')';
+        return $rewrite(['image' => false, 'whole' => $whole, 'label' => $text, 'url' => $address, 'title' => $titlePart, 'images' => $kept]) ?? $whole;
+    }, $body) ?? $body;
+}
+
+/**
+ * The Markdown images and links of $body, in the order they are written, as
+ * bms_markdown_rewrite_references() reads them.
+ *
+ * @return list<array{image:bool,whole:string,label:string,url:string,title:string,images:list<string>}>
+ */
+function bms_markdown_references(string $body, string $url = '[^)\s]+'): array
+{
+    $references = [];
+    bms_markdown_rewrite_references($body, static function (array $reference) use (&$references): ?string {
+        $references[] = $reference;
+        return null;
+    }, $url);
+    return $references;
+}
+
 function bms_inline_markdown(string $text): string
 {
     // Placeholder keys use a random per-call namespace and a marker character
