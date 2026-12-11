@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/throttle.php';
 require_once __DIR__ . '/activitypub-security.php';
 require_once __DIR__ . '/activitypub-serialization.php';
 require_once __DIR__ . '/activitypub-interactions.php';
@@ -255,41 +256,29 @@ function bms_activitypub_inbox_discovery_policy(): array
     ];
 }
 
-/**
- * The lookup records share the generic attempts table with the Remote
- * Posting API, under their own routes.
+/*
+ * The lookups and failed fetches are kept in the shared rate limit store;
+ * see throttle.php. A lookup is one hit with the client network in its first
+ * place and the actor's host in its second. A failed fetch is a hit keyed by
+ * the actor. While the store cannot be used, including before migration 0039
+ * has created it, a request that needs a fetch fails like any other inbox
+ * error, and requests from fresh cached actors go on as before.
  */
-function bms_activitypub_inbox_discovery_routes(): array
-{
-    return [
-        'network' => 'activitypub_discovery_network',
-        'host' => 'activitypub_discovery_host',
-        'failure' => 'activitypub_actor_fetch_failure',
-    ];
-}
-
-function bms_activitypub_inbox_discovery_hash(string $scope, string $value): string
-{
-    return hash('sha256', 'bonumark-activitypub-discovery|' . $scope . '|' . $value . '|' . (string)(bms_config()['security_salt'] ?? ''));
-}
-
 function bms_activitypub_actor_fetch_recently_failed(string $actorUri): bool
 {
     $policy = bms_activitypub_inbox_discovery_policy();
-    $stmt = bms_db()->prepare('SELECT 1 FROM ' . bms_table('api_rate_limit_attempts') . ' WHERE identifier_hash = :identifier_hash AND route = :route AND attempted_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . (int)$policy['failure_cache_seconds'] . ' SECOND) LIMIT 1');
-    $stmt->execute(['identifier_hash' => bms_activitypub_inbox_discovery_hash('actor', $actorUri), 'route' => bms_activitypub_inbox_discovery_routes()['failure']]);
-    return $stmt->fetchColumn() !== false;
+    return bms_throttle_count('activitypub_fetch_failure', [$actorUri], (int)$policy['failure_cache_seconds'])['hits'] > 0;
 }
 
 function bms_activitypub_record_actor_fetch_failure(string $actorUri): void
 {
-    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('api_rate_limit_attempts') . ' (identifier_hash, route, success, attempted_at) VALUES (:identifier_hash, :route, 0, UTC_TIMESTAMP())');
-    $stmt->execute(['identifier_hash' => bms_activitypub_inbox_discovery_hash('actor', $actorUri), 'route' => bms_activitypub_inbox_discovery_routes()['failure']]);
+    $policy = bms_activitypub_inbox_discovery_policy();
+    bms_throttle_record('activitypub_fetch_failure', [$actorUri], (int)$policy['failure_cache_seconds']);
 }
 
 /**
  * Reserve one actor fetch for the client network and for the actor's host,
- * or refuse it. Each reservation is written before it is counted, so two
+ * or refuse it. The reservation is written before it is counted, so two
  * requests running at once cannot both take the last place.
  *
  * @return list<int> The reservation IDs.
@@ -297,38 +286,28 @@ function bms_activitypub_record_actor_fetch_failure(string $actorUri): void
 function bms_activitypub_reserve_actor_discovery(string $actorUri, string $clientAddress): array
 {
     $policy = bms_activitypub_inbox_discovery_policy();
-    $routes = bms_activitypub_inbox_discovery_routes();
+    $network = bms_client_network_key($clientAddress);
     $host = strtolower(rtrim((string)parse_url($actorUri, PHP_URL_HOST), '.'));
-    $rules = [
-        [$routes['network'], bms_activitypub_inbox_discovery_hash('network', bms_client_network_key($clientAddress)), (int)$policy['network_failures']],
-        [$routes['host'], bms_activitypub_inbox_discovery_hash('host', $host), (int)$policy['host_failures']],
-    ];
-    $pdo = bms_db();
-    $table = bms_table('api_rate_limit_attempts');
-    $insert = $pdo->prepare('INSERT INTO ' . $table . ' (identifier_hash, route, success, attempted_at) VALUES (:identifier_hash, :route, 0, UTC_TIMESTAMP())');
-    $count = $pdo->prepare('SELECT COUNT(*) FROM ' . $table . ' WHERE identifier_hash = :identifier_hash AND route = :route AND success = 0 AND attempted_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . (int)$policy['window_seconds'] . ' SECOND)');
-    $reserved = [];
-    foreach ($rules as [$route, $identifier, $limit]) {
-        $insert->execute(['identifier_hash' => $identifier, 'route' => $route]);
-        $reserved[] = (int)$pdo->lastInsertId();
-        $count->execute(['identifier_hash' => $identifier, 'route' => $route]);
-        if ((int)$count->fetchColumn() > $limit) {
-            $pdo->exec('DELETE FROM ' . $table . ' WHERE id IN (' . implode(',', array_map('intval', $reserved)) . ')');
-            throw new BmsActivityPubSecurityException('Too many unverified remote actor lookups. Try again later.', 429);
+    $window = (int)$policy['window_seconds'];
+    $id = bms_throttle_record('activitypub_lookup', [$network, $host], $window);
+    try {
+        foreach ([[[$network, null], (int)$policy['network_failures']], [[null, $host], (int)$policy['host_failures']]] as [$values, $limit]) {
+            if (bms_throttle_count('activitypub_lookup', $values, $window, ['failures_only' => true])['hits'] > $limit) {
+                throw new BmsActivityPubSecurityException('Too many unverified remote actor lookups. Try again later.', 429);
+            }
         }
+    } catch (Throwable $e) {
+        bms_throttle_release_quietly($id);
+        throw $e;
     }
-    if (random_int(1, 50) === 1) {
-        $pdo->exec('DELETE FROM ' . $table . " WHERE route IN ('" . implode("', '", array_values($routes)) . "') AND attempted_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR)");
-    }
-    return $reserved;
+    return [$id];
 }
 
 /** An authenticated request's actor fetches no longer count against the limits. */
 function bms_activitypub_settle_actor_discovery(array $reservations): void
 {
-    $ids = array_values(array_filter(array_map('intval', $reservations), static fn(int $id): bool => $id > 0));
-    if ($ids !== []) {
-        bms_db()->exec('UPDATE ' . bms_table('api_rate_limit_attempts') . ' SET success = 1 WHERE id IN (' . implode(',', $ids) . ')');
+    foreach ($reservations as $id) {
+        bms_throttle_settle((int)$id, true);
     }
 }
 
@@ -784,7 +763,9 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     if (!$remoteActorWasCached) {
         $remoteActor = bms_activitypub_store_remote_actor($remoteActor);
     }
-    bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
+    // The activity's place under the inbound limit: given back below when
+    // no new receipt is stored for it.
+    $activityHit = bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
 
     $pdo = bms_db();
     $pdo->beginTransaction();
@@ -795,6 +776,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         $insert = bms_activitypub_insert_receipt($activity, $verification, $body);
         if (!empty($insert['duplicate'])) {
             $pdo->commit();
+            bms_throttle_release_quietly($activityHit);
             return ['status' => 'duplicate', 'result_code' => 'duplicate_activity', 'receipt_id' => (int)$insert['receipt']['id']];
         }
         $receiptId = (int)$insert['receipt']['id'];
@@ -807,6 +789,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
+        bms_throttle_release_quietly($activityHit);
         throw $e;
     }
 }

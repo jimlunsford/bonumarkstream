@@ -222,13 +222,9 @@ try {
     }
     bts_check($fetchesOf('://burst-') === $policy['network_failures'], 'A burst of 25 unauthenticated requests from one network fetches only ' . $policy['network_failures'] . ' actors (fetched ' . $fetchesOf('://burst-') . ')');
     bts_check($statuses($burst) === [404 => 10, 429 => 15], 'The rest of the burst is refused with HTTP 429');
-    if (function_exists('bms_activitypub_inbox_discovery_hash')) {
-        $rows = $pdo->prepare('SELECT COUNT(*) FROM ' . bms_table('api_rate_limit_attempts') . ' WHERE identifier_hash = :identifier_hash AND route = :route');
-        $rows->execute(['identifier_hash' => bms_activitypub_inbox_discovery_hash('network', '198.51.100.20'), 'route' => 'activitypub_discovery_network']);
-        bts_check((int)$rows->fetchColumn() === 10, 'Refused lookups leave no records behind');
-    } else {
-        bts_check(false, 'Refused lookups leave no records behind');
-    }
+    $rows = $pdo->prepare('SELECT COUNT(*) FROM ' . bms_table('throttle_hits') . " WHERE bucket = 'activitypub_lookup' AND key_one = :network");
+    $rows->execute(['network' => bms_throttle_key('activitypub_lookup', 1, '198.51.100.20')]);
+    bts_check((int)$rows->fetchColumn() === 10, 'Refused lookups leave no records behind');
 
     $sameNetwork = [];
     for ($index = 1; $index <= 14; $index++) {

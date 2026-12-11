@@ -3,6 +3,9 @@ require_once __DIR__ . '/_helpers.php';
 $data = ml_theme_data($bms_theme_data ?? []);
 $query = (string)($data['query'] ?? '');
 $resultCount = (int)($data['result_count'] ?? 0);
+// The search rate limit refused this search: items_html asks the visitor to
+// wait a moment.
+$limited = !empty($data['search_limited']);
 ml_open_document($data, [
     'fallback_title' => 'Search',
     'og_type' => 'website',
@@ -18,11 +21,13 @@ ml_open_document($data, [
             <input id="stream_search_q" type="search" name="q" value="<?= ml_h($query) ?>" placeholder="Search stream posts">
             <button type="submit">Search</button>
           </form>
-          <?php if ($query !== ''): ?>
+          <?php if ($query !== '' && !$limited): ?>
             <p class="meta"><?= ml_h((string)$resultCount) ?> result<?= $resultCount === 1 ? '' : 's' ?> for “<?= ml_h($query) ?>”.</p>
           <?php endif; ?>
         </section>
-        <?php if ($query !== ''): ?>
+        <?php if ($limited): ?>
+          <?= (string)($data['items_html'] ?? '') ?>
+        <?php elseif ($query !== ''): ?>
           <section class="stream-feed ledger-stream-feed" aria-label="Search results">
             <?= (string)($data['items_html'] ?? '') ?>
           </section>

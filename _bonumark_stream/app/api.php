@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/throttle.php';
 require_once __DIR__ . '/scheduler.php';
 require_once __DIR__ . '/media.php';
 require_once __DIR__ . '/import-media.php';
@@ -10,12 +11,15 @@ class BMS_Api_Exception extends RuntimeException
 {
     public int $statusCode;
     public string $apiCode;
+    /** For a 429: whole seconds until a request is taken again. */
+    public int $retryAfter;
 
-    public function __construct(string $message, int $statusCode = 400, string $apiCode = 'api_error', ?Throwable $previous = null)
+    public function __construct(string $message, int $statusCode = 400, string $apiCode = 'api_error', ?Throwable $previous = null, int $retryAfter = 0)
     {
         parent::__construct($message, $statusCode, $previous);
         $this->statusCode = $statusCode;
         $this->apiCode = $apiCode;
+        $this->retryAfter = $retryAfter;
     }
 }
 
@@ -164,11 +168,7 @@ function bms_api_scope_labels(array|string|null $scopes): string
 
 function bms_api_token_hash(string $token): string
 {
-    $salt = (string)(bms_config()['security_salt'] ?? '');
-    if ($salt === '') {
-        $salt = 'bonumark-stream-api';
-    }
-    return hash_hmac('sha256', $token, $salt);
+    return bms_salted_hash('api-token', $token);
 }
 
 function bms_api_generate_plain_token(): string
@@ -186,13 +186,12 @@ function bms_api_token_preview(string $token): array
 
 function bms_api_hash_ip(string $value = ''): string
 {
-    $ip = $value !== '' ? $value : (bms_client_address() ?: 'unknown');
-    return hash_hmac('sha256', $ip, (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('api-address', $value !== '' ? $value : (bms_client_address() ?: 'unknown'));
 }
 
 function bms_api_hash_user_agent(): string
 {
-    return hash_hmac('sha256', (string)($_SERVER['HTTP_USER_AGENT'] ?? ''), (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('api-browser', (string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
 }
 
 function bms_api_request_route(): string
@@ -249,13 +248,17 @@ function bms_api_header_value(string $name): string
     return '';
 }
 
-function bms_api_json_response(array $payload, int $status = 200): never
+/** @param array<string,string> $headers Further response headers, by name. */
+function bms_api_json_response(array $payload, int $status = 200, array $headers = []): never
 {
     if (!headers_sent()) {
         bms_send_security_headers();
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
+        foreach ($headers as $name => $value) {
+            header($name . ': ' . $value);
+        }
     }
     if (bms_api_request_method() !== 'HEAD') {
         echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
@@ -268,7 +271,8 @@ function bms_api_json_response(array $payload, int $status = 200): never
  * The answer to a failed API request. A BMS_Api_Exception carries a message
  * Bonumark wrote for the client. Anything else, such as a database error,
  * gets the general 500. The error log keeps the detail of every general 500
- * and the cause of every other 5xx.
+ * and the cause of every other 5xx. Every 429 carries Retry-After: whole
+ * seconds until a request is taken again, at least 1.
  */
 function bms_api_error_response(Throwable $e): never
 {
@@ -278,47 +282,72 @@ function bms_api_error_response(Throwable $e): never
     if (!$e instanceof BMS_Api_Exception || $status >= 500) {
         bms_log_sanitized_exception('api', $e);
     }
+    $headers = [];
+    if ($status === 429) {
+        $headers['Retry-After'] = (string)max(1, $e instanceof BMS_Api_Exception && $e->retryAfter > 0 ? $e->retryAfter : 60);
+    }
     bms_api_json_response([
         'ok' => false,
         'error' => [
             'code' => $code,
             'message' => $message,
         ],
-    ], $status);
+    ], $status, $headers);
 }
 
-function bms_api_record_rate_attempt(string $identifierHash, string $route, bool $success): void
+/**
+ * Remote API requests are limited per minute, to the number set in Remote
+ * Posting, separately for each route. Two limits apply:
+ *
+ * - Per client address: requests that fail authentication, without a token
+ *   or with one that is not valid. A request with a token takes a place
+ *   while its token is checked, and gives it back when the token is valid.
+ *   A request over this limit is refused and not counted.
+ * - Per token: every request with a valid token, including one this limit
+ *   refuses.
+ *
+ * The requests are kept in the shared rate limit store; see throttle.php.
+ * The route counts as the database compared it, ignoring letter case. A
+ * refused request gets 429 with Retry-After: the seconds until enough of
+ * the requests counted have left the minute for a request to be taken. When
+ * the store cannot be used, including before migration 0039 has created it,
+ * every request with a token is refused with 429, as when the attempt table
+ * could not be read, and Retry-After is the minute itself.
+ *
+ * @return list<string> The keys of $identifier on this request's route.
+ */
+function bms_api_rate_keys(string $identifier): array
+{
+    return [$identifier . "\0" . strtolower(substr(bms_api_request_route(), 0, 120))];
+}
+
+/** Record a request that failed authentication against its client address. */
+function bms_api_record_address_failure(): void
 {
     try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('api_rate_limit_attempts') . ' (identifier_hash, route, success, attempted_at) VALUES (:identifier_hash, :route, :success, NOW())');
-        $stmt->execute([
-            'identifier_hash' => $identifierHash,
-            'route' => substr($route, 0, 120),
-            'success' => $success ? 1 : 0,
-        ]);
-        if (random_int(1, 20) === 1) {
-            bms_db()->exec('DELETE FROM ' . bms_table('api_rate_limit_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL 1 DAY)');
-        }
+        bms_throttle_record('api_address', bms_api_rate_keys(bms_client_address() ?: 'unknown'), 60);
     } catch (Throwable $e) {
         // Rate-limit logging should not expose database details.
     }
 }
 
-function bms_api_rate_limited(string $identifierHash, string $route, ?int $limit = null, int $windowSeconds = 60): bool
+/**
+ * Take a place under the API limit for $bucket and $identifier. Returns the
+ * hit's id. A refused request is recorded in the audit log under $tokenId
+ * with $auditMessage and answered with the API's 429.
+ */
+function bms_api_rate_take(string $bucket, string $identifier, bool $keepRefused, ?int $tokenId, string $auditMessage): int
 {
-    $limit = $limit ?? bms_api_rate_limit_per_minute();
-    $limit = max(1, min(600, $limit));
-    $windowSeconds = max(10, min(3600, $windowSeconds));
     try {
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('api_rate_limit_attempts') . ' WHERE identifier_hash = :identifier_hash AND route = :route AND attempted_at > (NOW() - INTERVAL ' . $windowSeconds . ' SECOND)');
-        $stmt->execute([
-            'identifier_hash' => $identifierHash,
-            'route' => substr($route, 0, 120),
-        ]);
-        return (int)$stmt->fetchColumn() >= $limit;
-    } catch (Throwable $e) {
-        return true;
+        $take = bms_throttle_take($bucket, bms_api_rate_keys($identifier), bms_api_rate_limit_per_minute(), 60, ['keep_refused' => $keepRefused]);
+    } catch (BmsThrottleUnavailableException $e) {
+        $take = ['allowed' => false, 'id' => 0, 'retry_after' => 60];
     }
+    if ($take['allowed']) {
+        return max(1, $take['id']);
+    }
+    bms_api_record_audit($tokenId, 'rate_limited', false, 429, $auditMessage);
+    throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited', null, max(1, (int)$take['retry_after']));
 }
 
 function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $statusCode, string $message = '', string $requestId = ''): void
@@ -384,44 +413,42 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
     }
 
     $plainToken = bms_api_authorization_token();
-    $route = bms_api_request_route();
-    $ipKey = bms_api_hash_ip();
 
     if ($plainToken === '') {
-        bms_api_record_rate_attempt($ipKey, $route, false);
+        bms_api_record_address_failure();
         bms_api_record_audit(null, 'auth_missing', false, 401, 'Missing bearer token.');
         throw new BMS_Api_Exception('Missing bearer token.', 401, 'missing_bearer_token');
     }
 
-    if (bms_api_rate_limited($ipKey, $route, bms_api_rate_limit_per_minute(), 60)) {
-        bms_api_record_audit(null, 'rate_limited', false, 429, 'IP rate limit exceeded.');
-        throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited');
-    }
+    // The place this request takes while its token is checked.
+    $addressHit = bms_api_rate_take('api_address', bms_client_address() ?: 'unknown', false, null, 'IP rate limit exceeded.');
 
-    $token = bms_api_find_token_by_plain_token($plainToken);
+    $lookedUp = false;
+    try {
+        $token = bms_api_find_token_by_plain_token($plainToken);
+        $lookedUp = true;
+    } finally {
+        if (!$lookedUp) {
+            bms_throttle_release_quietly($addressHit);
+        }
+    }
     if (!$token) {
-        bms_api_record_rate_attempt($ipKey, $route, false);
+        // The place stays taken: this failure counts against the address.
         bms_api_record_audit(null, 'auth_failed', false, 401, 'Invalid bearer token.');
         throw new BMS_Api_Exception('Invalid bearer token.', 401, 'invalid_bearer_token');
     }
+    bms_throttle_release_quietly($addressHit);
 
-    $tokenKey = hash('sha256', 'token:' . (string)($token['id'] ?? 0));
-    if (bms_api_rate_limited($tokenKey, $route, bms_api_rate_limit_per_minute(), 60)) {
-        bms_api_record_rate_attempt($tokenKey, $route, false);
-        bms_api_record_audit((int)$token['id'], 'rate_limited', false, 429, 'Token rate limit exceeded.');
-        throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited');
-    }
+    bms_api_rate_take('api_token', (string)(int)($token['id'] ?? 0), true, (int)$token['id'], 'Token rate limit exceeded.');
 
     $scopes = bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []);
     foreach ($requiredScopes as $scope) {
         if (!in_array($scope, $scopes, true)) {
-            bms_api_record_rate_attempt($tokenKey, $route, false);
             bms_api_record_audit((int)$token['id'], 'scope_denied', false, 403, 'Missing scope: ' . $scope);
             throw new BMS_Api_Exception('Token does not have the required scope.', 403, 'missing_scope');
         }
     }
 
-    bms_api_record_rate_attempt($tokenKey, $route, true);
     bms_api_touch_token($token);
     $token['scopes'] = $scopes;
     return $token;

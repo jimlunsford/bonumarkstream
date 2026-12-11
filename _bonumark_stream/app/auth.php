@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/server-rules.php';
+require_once __DIR__ . '/throttle.php';
 
 if (!defined('BMS_STATELESS_PROTOCOL_REQUEST') || BMS_STATELESS_PROTOCOL_REQUEST !== true) {
     bms_resume_session();
@@ -290,7 +291,7 @@ function bms_remember_user_agent_binding(string $agent): array
 function bms_remember_user_agent_hash(): string
 {
     $binding = bms_remember_user_agent_binding((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
-    return hash('sha256', "remembered-device\0" . $binding['family'] . "\0" . $binding['platform'] . "\0" . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('remembered-device', $binding['family'] . "\0" . $binding['platform']);
 }
 
 /**
@@ -299,8 +300,7 @@ function bms_remember_user_agent_hash(): string
  */
 function bms_remember_legacy_user_agent_hash(): string
 {
-    $agent = (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown');
-    return hash('sha256', $agent . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
+    return bms_salted_hash('browser', (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown'));
 }
 
 function bms_set_remember_cookie(string $selector, string $validator, int $expires): void
@@ -656,11 +656,6 @@ function bms_login_network_address(): string
     return bms_client_network_key(bms_client_address());
 }
 
-function bms_login_ip_hash(): string
-{
-    return hash('sha256', bms_login_network_address() . '|' . (string)(bms_config()['security_salt'] ?? 'bonumark'));
-}
-
 /**
  * Sign-in throttling. Failures are counted per username and network, and per
  * network across all usernames, over a sliding window. Past the free
@@ -691,8 +686,9 @@ function bms_login_throttle_delay(int $failures, int $freeFailures, array $polic
 /**
  * Evaluate the throttle from the recorded attempts of one network. Each
  * attempt is ['username' => string, 'success' => bool, 'time' => int], in
- * the order recorded. A success resets that username's failures from this
- * network, never the network's own count.
+ * the order recorded; the username can be any key that names it, such as
+ * the stored key bms_login_throttle_reserve() reads. A success resets that
+ * username's failures from this network, never the network's own count.
  *
  * @param list<array{username:string,success:bool,time:int}> $attempts
  * @return array{limited:bool,retry_after:int,pair_failures:int,network_failures:int}
@@ -746,121 +742,80 @@ function bms_login_throttle_evaluate(array $attempts, string $username, int $now
     ];
 }
 
-function bms_login_fallback_path(): string
-{
-    return bms_root_path('tmp/login-attempts.json');
-}
-
-function bms_load_login_fallback_attempts(): array
-{
-    $path = bms_login_fallback_path();
-    if (!is_file($path)) {
-        return [];
-    }
-    $data = json_decode((string)file_get_contents($path), true);
-    return is_array($data) ? $data : [];
-}
-
-function bms_save_login_fallback_attempts(array $attempts): void
-{
-    $cutoff = time() - (int)bms_login_throttle_policy()['window_seconds'];
-    $attempts = array_values(array_filter($attempts, function ($attempt) use ($cutoff) {
-        return is_array($attempt) && (int)($attempt['time'] ?? 0) >= $cutoff;
-    }));
-    bms_write_file(bms_login_fallback_path(), json_encode($attempts, JSON_PRETTY_PRINT));
-}
-
-function bms_record_login_attempt_fallback(string $username, bool $success): void
-{
-    try {
-        $attempts = bms_load_login_fallback_attempts();
-        $attempts[] = [
-            'username' => bms_normalize_username($username),
-            'ip_hash' => bms_login_ip_hash(),
-            'success' => $success,
-            'time' => time(),
-        ];
-        bms_save_login_fallback_attempts($attempts);
-    } catch (Throwable $e) {
-        // Last-resort fallback logging should not reveal errors to attackers.
-    }
-}
-
-function bms_login_throttle_state_fallback(string $username): array
-{
-    try {
-        $ipHash = bms_login_ip_hash();
-        $attempts = [];
-        foreach (bms_load_login_fallback_attempts() as $attempt) {
-            if (is_array($attempt) && (string)($attempt['ip_hash'] ?? '') === $ipHash) {
-                $attempts[] = [
-                    'username' => (string)($attempt['username'] ?? ''),
-                    'success' => !empty($attempt['success']),
-                    'time' => (int)($attempt['time'] ?? 0),
-                ];
-            }
-        }
-        return bms_login_throttle_evaluate($attempts, bms_normalize_username($username), time());
-    } catch (Throwable $e) {
-        return ['limited' => true, 'retry_after' => 60, 'pair_failures' => 0, 'network_failures' => 0];
-    }
-}
-
 /**
- * Remove sign-in attempts older than a day, as password reset attempts are.
- * The throttle reads only its own window, so older rows serve nothing.
+ * Reserve this sign-in attempt in the throttle, then evaluate the throttle
+ * from the attempts of the same network recorded before it. The attempt is
+ * recorded first, as a failure until bms_login_throttle_finish() records
+ * how it ended, so attempts made at the same moment count each other and
+ * cannot all get past the free failures. A refused attempt is removed: it
+ * is not checked, and not counted. The attempts are kept in the shared rate
+ * limit store under the network and the username with the network; see
+ * throttle.php.
+ *
+ * Before migration 0039 has created the store's table, the attempt is let
+ * through without being recorded, so the owner can sign in and finish the
+ * upgrade. When the store fails in any other way, the attempt is refused
+ * for a minute.
+ *
+ * @return array{limited:bool,retry_after:int,pair_failures:int,network_failures:int,id:int}
  */
-function bms_login_attempts_cleanup(): void
+function bms_login_throttle_reserve(string $username): array
 {
-    $keepSeconds = max(86400, (int)bms_login_throttle_policy()['window_seconds']);
+    $policy = bms_login_throttle_policy();
+    $window = (int)$policy['window_seconds'];
+    $network = bms_login_network_address();
+    $pair = $network . "\0" . bms_normalize_username($username);
     try {
-        bms_db()->exec('DELETE FROM ' . bms_table('login_attempts') . ' WHERE attempted_at < (NOW() - INTERVAL ' . $keepSeconds . ' SECOND)');
-    } catch (Throwable $e) {
-        // Cleanup should never block signing in.
-    }
-}
-
-function bms_record_login_attempt(string $username, bool $success): void
-{
-    bms_login_attempts_cleanup();
-    try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('login_attempts') . ' (username, ip_hash, success, attempted_at) VALUES (:username, :ip_hash, :success, NOW())');
-        $stmt->execute([
-            'username' => bms_normalize_username($username),
-            'ip_hash' => bms_login_ip_hash(),
-            'success' => $success ? 1 : 0,
-        ]);
-    } catch (Throwable $e) {
-        bms_record_login_attempt_fallback($username, $success);
-    }
-}
-
-/** @return array{limited:bool,retry_after:int,pair_failures:int,network_failures:int} */
-function bms_login_throttle_state(string $username): array
-{
-    try {
-        $pdo = bms_db();
-        $window = (int)bms_login_throttle_policy()['window_seconds'];
-        $stmt = $pdo->prepare('SELECT username, success, UNIX_TIMESTAMP(attempted_at) AS attempted FROM ' . bms_table('login_attempts') . ' WHERE ip_hash = :ip_hash AND attempted_at > (NOW() - INTERVAL ' . $window . ' SECOND) ORDER BY attempted_at ASC, id ASC');
-        $stmt->execute(['ip_hash' => bms_login_ip_hash()]);
-        $attempts = [];
-        foreach ($stmt->fetchAll() ?: [] as $row) {
-            $attempts[] = [
-                'username' => (string)($row['username'] ?? ''),
-                'success' => (int)($row['success'] ?? 0) === 1,
-                'time' => (int)($row['attempted'] ?? 0),
-            ];
+        $id = bms_throttle_record('sign_in', [$network, $pair], $window);
+        try {
+            $hits = bms_throttle_hits('sign_in', $network, $window);
+        } catch (Throwable $e) {
+            bms_throttle_release_quietly($id);
+            throw $e;
         }
-        $now = (int)$pdo->query('SELECT UNIX_TIMESTAMP()')->fetchColumn();
-        return bms_login_throttle_evaluate($attempts, bms_normalize_username($username), $now);
-    } catch (Throwable $e) {
-        return bms_login_throttle_state_fallback($username);
+    } catch (BmsThrottleUnavailableException $e) {
+        if (!$e->tableMissing()) {
+            bms_log_sanitized_exception('sign-in-throttle', $e);
+        }
+        return [
+            'limited' => !$e->tableMissing(),
+            'retry_after' => $e->tableMissing() ? 0 : 60,
+            'pair_failures' => 0,
+            'network_failures' => 0,
+            'id' => 0,
+        ];
     }
+
+    // Each attempt is named by its stored username-and-network key, so the
+    // evaluation compares attempts of the same username without the name.
+    $pairKey = bms_throttle_key('sign_in', 2, $pair);
+    $now = time();
+    $attempts = [];
+    foreach ($hits as $hit) {
+        if ($hit['id'] !== $id) {
+            $attempts[] = ['username' => $hit['key_two'], 'success' => $hit['succeeded'], 'time' => $now - $hit['age']];
+        }
+    }
+    $state = bms_login_throttle_evaluate($attempts, $pairKey, $now, $policy);
+    if ($state['limited']) {
+        bms_throttle_release_quietly($id);
+        $id = 0;
+    }
+    return $state + ['id' => $id];
 }
 
-function bms_login_rate_limited(string $username): bool
+/** Record how a reserved sign-in attempt ended. A failure is already counted as one. */
+function bms_login_throttle_finish(int $id, bool $success): void
 {
-    return bms_login_throttle_state($username)['limited'];
+    if ($id < 1 || !$success) {
+        return;
+    }
+    try {
+        bms_throttle_settle($id, true);
+    } catch (Throwable $e) {
+        // The attempt stays counted as a failure until its window passes.
+        bms_log_sanitized_exception('sign-in-throttle', $e);
+    }
 }
 
 function bms_roles(): array
@@ -1708,7 +1663,8 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
 
     // Remembered devices are never throttled: they sign in through
     // bms_restore_remembered_login(), which does not consult this limit.
-    if (bms_login_rate_limited($username)) {
+    $throttle = bms_login_throttle_reserve($username);
+    if ($throttle['limited']) {
         return false;
     }
 
@@ -1725,7 +1681,7 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         } else {
             bms_revoke_current_remember_token();
         }
-        bms_record_login_attempt($username, true);
+        bms_login_throttle_finish($throttle['id'], true);
         return true;
     }
 
@@ -1735,7 +1691,7 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         // pending, or inactive username from an active one.
         password_hash($password, PASSWORD_DEFAULT);
     }
-    bms_record_login_attempt($username, false);
+    bms_login_throttle_finish($throttle['id'], false);
     return false;
 }
 
@@ -1823,7 +1779,7 @@ const BMS_FORM_TOKEN_LIFETIME = 7200;
  */
 function bms_form_token_key(): string
 {
-    $salt = trim((string)(bms_config()['security_salt'] ?? ''));
+    $salt = trim(bms_security_salt());
     if (strlen($salt) < 32 || $salt === 'replace-during-install') {
         return '';
     }

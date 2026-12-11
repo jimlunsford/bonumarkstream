@@ -286,8 +286,8 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
         'upgrade_history',
         'api_tokens',
         'api_audit_log',
-        'api_rate_limit_attempts',
         'api_idempotency_keys',
+        'throttle_hits',
         'remember_tokens',
         'scheduled_task_runs',
         'analytics_daily',
@@ -378,10 +378,18 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
     if (!is_array($emailClaimIndex) || (int)($emailClaimIndex['Non_unique'] ?? 1) !== 0) {
         throw new RuntimeException("{$label} account email claims are not uniquely indexed.");
     }
-    foreach ([['login_attempts', 'ip_attempted'], ['login_attempts', 'username_ip_attempted'], ['comments', 'user_created'], ['comments', 'ip_created']] as [$table, $index]) {
+    foreach ([['comments', 'user_created'], ['comments', 'ip_created'], ['throttle_hits', 'bucket_key_one'], ['throttle_hits', 'bucket_key_two'], ['throttle_hits', 'bucket_key_three'], ['throttle_hits', 'expires_at']] as [$table, $index]) {
         $indexStmt = $pdo->query("SHOW INDEX FROM `{$prefix}{$table}` WHERE Key_name = " . $pdo->quote($index));
         if ($indexStmt === false || !$indexStmt->fetch()) {
             throw new RuntimeException("{$label} expected {$table} index was not created: {$index}");
+        }
+    }
+    // Every rate limit keeps its hits in throttle_hits: the attempt tables
+    // of earlier versions are gone.
+    foreach (['login_attempts', 'password_reset_attempts', 'email_verification_attempts', 'api_rate_limit_attempts', 'stream_like_attempts'] as $table) {
+        $tableStmt = $pdo->query('SHOW TABLES LIKE ' . $pdo->quote(str_replace('_', '\\_', $prefix . $table)));
+        if ($tableStmt === false || $tableStmt->fetch() !== false) {
+            throw new RuntimeException("{$label} still has the attempt table {$table}.");
         }
     }
     $sendmailRow = $pdo->query("SELECT COUNT(*) FROM `{$prefix}settings` WHERE setting_key = 'mail_sendmail_path'");

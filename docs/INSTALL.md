@@ -120,7 +120,7 @@ Change it in `config.php` if the host's Sendmail-compatible program lives elsewh
 
 ## Behind a reverse proxy or load balancer
 
-Rate limits for sign-in, comments, registration, verification e-mails, password reset, the Remote API, Likes, mobile sharing, the setup key, and the ActivityPub inbox count requests by the visitor's address. Behind a reverse proxy, CDN, or load balancer, every request reaches the web server from the proxy, so unless the visitor's address is restored, all visitors share the proxy's limits.
+Rate limits for sign-in, comments, registration, verification e-mails, password reset, search, the Remote API, Likes, mobile sharing, the setup key, and the ActivityPub inbox count requests by the visitor's address. Behind a reverse proxy, CDN, or load balancer, every request reaches the web server from the proxy, so unless the visitor's address is restored, all visitors share the proxy's limits.
 
 **Preferred: let the web server restore the visitor's address.** PHP then sees each visitor's own address, and Bonumark needs no setting. List every proxy in front of the server, and use the header your proxy sets; most send `X-Forwarded-For`.
 

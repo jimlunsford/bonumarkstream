@@ -24,6 +24,8 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Mutating admin actions use CSRF protection.
 - Public comments use CSRF protection and are rate limited per account and per network. The owner can hold a new commenter's first comment for review.
 - Public likes are unauthenticated but rate-limited.
+- Search is rate limited per network. The signed-in owner is not limited.
+- Rate limits keep their hits in one database table, as salted hashes of the addresses, usernames, and email addresses they count by.
 - Sign-in attempts are throttled per username and network, and per network across usernames, with a delay that doubles after each further failure. A username is never locked by itself, so failures from one network do not block the account elsewhere. Remembered devices are not throttled.
 - Each signed-in session is bound to the account's credentials. Changing or resetting a password signs out every other session of that account, and Account offers Sign out all other devices. The session that makes the change stays signed in.
 - Each email address belongs to one account. Changing your own address needs your current password, and a new address takes effect only after its confirmation link is opened.
@@ -34,6 +36,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.
 - Remote Posting API tokens are scoped and stored as hashes.
 - The SMTP password is stored encrypted with a key derived from the installation security salt in `config.php`, and no export includes it.
+- System Check warns when the security salt in `config.php` is empty, shorter than the installer writes, or the `config.sample.php` placeholder. Bonumark never changes the salt.
 - Public sign-in shows the same message for an unknown, pending, or inactive account and a wrong password, and every attempt counts toward the throttle. Resetting your own password in Admin needs your current password.
 - An upgrade interrupted after its database migrations begin resumes only with the exact release ZIP that started it, unless the owner explicitly accepts a different package.
 

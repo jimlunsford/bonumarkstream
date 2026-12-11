@@ -573,7 +573,39 @@ function bms_handle_search_route(): void
     require_once __DIR__ . '/renderer.php';
     require_once __DIR__ . '/pages.php';
     $query = trim((string)($_GET['q'] ?? $_GET['s'] ?? ''));
+    $retryAfter = $query !== '' ? bms_search_rate_limit_retry_after() : 0;
+    if ($retryAfter > 0) {
+        http_response_code(429);
+        header('Retry-After: ' . $retryAfter);
+        echo bms_render_stream_search($query, 1, true);
+        return;
+    }
     echo bms_render_stream_search($query, bms_search_request_page_number());
+}
+
+/**
+ * Searches are limited per client address, an IPv6 /64 counting as one: at
+ * most 30 in a minute. A search reads the text of every published Stream
+ * Post, and a page of results, including one Load More fetches, is one
+ * search; the search page without a query is not. The signed-in owner is not
+ * limited. A refused search is not counted.
+ *
+ * Returns 0 when this search may run, or the seconds until it may. The
+ * searches are kept in the shared rate limit store; see throttle.php. When
+ * the store cannot be used, including before migration 0039 has created it,
+ * searches run without the limit.
+ */
+function bms_search_rate_limit_retry_after(): int
+{
+    if (bms_current_user_can('view_admin')) {
+        return 0;
+    }
+    try {
+        $take = bms_throttle_take('search', [bms_client_network_key(bms_client_address())], 30, 60);
+    } catch (BmsThrottleUnavailableException $e) {
+        return 0;
+    }
+    return $take['allowed'] ? 0 : $take['retry_after'];
 }
 
 function bms_dispatch_public_route(string $route): bool

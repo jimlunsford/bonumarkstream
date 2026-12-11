@@ -14,7 +14,7 @@ Included now:
 - Token creation and revocation screen
 - API authentication helper
 - API audit log table
-- API rate limiting table
+- API rate limits, kept in the table every rate limit shares
 - API idempotency table
 - `GET /api/v1/status`
 - `GET /api/v1/stream/posts`
@@ -268,7 +268,7 @@ This does not automatically create or update a post. Use the returned `markdown`
 - Tokens are stored as hashes.
 - Tokens can be revoked.
 - API activity is logged.
-- Rate limiting is enforced.
+- Rate limiting is enforced. A request over the limit gets HTTP 429 with `Retry-After`.
 - Direct publishing is disabled by default.
 - Publish confirmation is required by default.
 - Remote image upload and URL import are disabled by default.

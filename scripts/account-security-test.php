@@ -119,12 +119,13 @@ bms_account_section('Network key', static function (): void {
         $_SERVER['REMOTE_ADDR'] = $address;
         bms_account_check('Network key for ' . ($address === '' ? '(empty)' : $address) . ' is ' . $expected, bms_login_network_address() === $expected);
     }
+    $networkKey = static fn(): string => bms_throttle_key('sign_in', 1, bms_login_network_address());
     $_SERVER['REMOTE_ADDR'] = '2001:db8:1:2::10';
-    $first = bms_login_ip_hash();
+    $first = $networkKey();
     $_SERVER['REMOTE_ADDR'] = '2001:db8:1:2::20';
-    bms_account_check('Addresses in one IPv6 /64 share one throttle', $first === bms_login_ip_hash());
+    bms_account_check('Addresses in one IPv6 /64 share one throttle', $first === $networkKey());
     $_SERVER['REMOTE_ADDR'] = '2001:db8:1:3::10';
-    bms_account_check('Another IPv6 /64 has its own throttle', $first !== bms_login_ip_hash());
+    bms_account_check('Another IPv6 /64 has its own throttle', $first !== $networkKey());
 });
 
 bms_account_section('Session credential generation', static function (): void {
@@ -180,7 +181,7 @@ bms_account_section('Remembered device binding', static function (): void {
     bms_account_check('Two unknown clients have different bindings', $hashFor('ExampleReader/2.3.1 (Linux)') !== $hashFor('OtherReader/2.3.1 (Linux)'));
     bms_account_check('The binding hash differs from the whole-User-Agent hash it replaces', $hashFor('Bonumark Test') !== bms_remember_legacy_user_agent_hash());
     $_SERVER['HTTP_USER_AGENT'] = 'Bonumark Test';
-    bms_account_check('The whole-User-Agent hash is the one stored before the change', bms_remember_legacy_user_agent_hash() === hash('sha256', 'Bonumark Test|' . (string)($salt ?? 'bonumark')));
+    bms_account_check('The whole-User-Agent hash is the one stored before the change', bms_remember_legacy_user_agent_hash() === hash('sha256', 'Bonumark Test|' . (string)($salt ?? '')));
     unset($_SERVER['HTTP_USER_AGENT']);
 });
 

@@ -44,7 +44,7 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "429": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "$ref": "#/components/responses/RateLimited"
           },
           "500": {
             "description": "Server error with code server_error.",
@@ -173,7 +173,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "429": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "$ref": "#/components/responses/RateLimited"
           },
           "500": {
             "description": "Server error with code server_error, idempotency_failed, idempotency_response_invalid, or media_temp_failed.",
@@ -307,7 +307,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "429": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "$ref": "#/components/responses/RateLimited"
           },
           "500": {
             "description": "Server error with code server_error.",
@@ -387,7 +387,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "429": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "$ref": "#/components/responses/RateLimited"
           },
           "500": {
             "description": "Server error with code server_error or media_temp_failed.",
@@ -461,7 +461,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           },
           "429": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "$ref": "#/components/responses/RateLimited"
           },
           "500": {
             "description": "Server error with code server_error.",
@@ -506,6 +506,25 @@
             "description": "The methods the path serves, such as GET, HEAD.",
             "schema": {
               "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "The token or the client address has made as many requests in the last minute as the API rate limit allows: code rate_limited. While a site's upgrade waits for its database migration, every request with a token gets this answer. The Retry-After header gives the seconds to wait.",
+        "headers": {
+          "Retry-After": {
+            "description": "Whole seconds, at least 1, until a request is taken again. While the upgrade waits for its migration, 60.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
             }
           }
         },

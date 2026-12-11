@@ -980,18 +980,32 @@ function bms_render_public_content_page(array $page): string
  * bms_stream_search_sql(). Results keep the Stream order and page with the
  * archive's posts-per-page setting and Load More.
  */
-function bms_render_stream_search(string $query = '', int $pageNumber = 1): string
+/**
+ * The search page, with the results for $query when it is not empty. With
+ * $limited, the search does not run: the page asks the visitor to wait a
+ * moment and search again, with $query still in the search field.
+ */
+function bms_render_stream_search(string $query = '', int $pageNumber = 1, bool $limited = false): string
 {
     $siteNameRaw = (string)bms_setting_or_config('site_name');
     $query = trim($query);
+    $limited = $limited && $query !== '';
+    $searching = $query !== '' && !$limited;
     $results = ['total' => 0, 'page' => 1, 'total_pages' => 1, 'pages' => []];
-    if ($query !== '') {
+    if ($searching) {
         $results = bms_stream_query_paged(['statuses' => ['published'], 'search' => $query], bms_stream_posts_per_page(), $pageNumber);
     }
     $matches = $results['pages'];
     $pageNumber = $results['page'];
-    $items = $query !== '' ? bms_render_stream_cards($matches) : '';
-    if ($query !== '' && $items === '') {
+    $items = $searching ? bms_render_stream_cards($matches) : '';
+    if ($limited) {
+        $items = bms_render_public_theme_template('empty', [
+            'include_composer' => false,
+            'context' => 'search_limited',
+            'title' => 'Too many searches right now.',
+            'message' => 'Wait a moment, then search again.',
+        ]);
+    } elseif ($searching && $items === '') {
         $items = bms_render_public_theme_template('empty', [
             'include_composer' => false,
             'context' => 'search',
@@ -999,11 +1013,11 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1): stri
             'message' => 'Try a different search term.',
         ]);
     }
-    $pagination = $query !== '' && $results['total_pages'] > 1
+    $pagination = $searching && $results['total_pages'] > 1
         ? bms_render_public_theme_template('pagination', bms_search_pagination_view_data($query, $pageNumber, $results['total_pages']))
         : '';
 
-    $titleText = $query !== '' ? 'Search results for ' . $query . ($pageNumber > 1 ? ', Page ' . $pageNumber : '') . ' | ' . $siteNameRaw : 'Search | ' . $siteNameRaw;
+    $titleText = $searching ? 'Search results for ' . $query . ($pageNumber > 1 ? ', Page ' . $pageNumber : '') . ' | ' . $siteNameRaw : 'Search | ' . $siteNameRaw;
     $view = [
         'site_name' => $siteNameRaw,
         'title' => $titleText,
@@ -1020,6 +1034,9 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1): stri
         // The message of an action taken on a result, such as Pin, shows here.
         'notices_html' => bms_render_public_flash_notices(),
         'query' => $query,
+        // True when the search did not run because of the search rate limit:
+        // items_html then asks the visitor to wait a moment.
+        'search_limited' => $limited,
         'items_html' => $items,
         // The results on this page; result_count counts every match.
         'results' => $matches,
@@ -1029,6 +1046,10 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1): stri
         'pagination_html' => $pagination,
         'search_url' => bms_url_path('search.php'),
     ];
+    if ($limited) {
+        // The page's title names the search page, not results it has none of.
+        $view['seo_title_primary'] = 'Search';
+    }
 
     return bms_render_public_theme_template('search', $view);
 }

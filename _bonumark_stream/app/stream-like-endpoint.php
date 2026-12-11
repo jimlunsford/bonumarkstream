@@ -9,7 +9,8 @@ require_once __DIR__ . '/interactions.php';
 
 $__bms_like_boot_noise = ob_get_clean();
 
-function bms_stream_like_json(array $payload, int $status = 200): void
+/** @param array<string,string> $headers Further response headers, by name. */
+function bms_stream_like_json(array $payload, int $status = 200, array $headers = []): void
 {
     while (ob_get_level() > 0) {
         ob_end_clean();
@@ -20,6 +21,9 @@ function bms_stream_like_json(array $payload, int $status = 200): void
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header('Pragma: no-cache');
     header('X-Bonumark-Stream-Endpoint: likes');
+    foreach ($headers as $name => $value) {
+        header($name . ': ' . $value);
+    }
 
     echo json_encode($payload, JSON_UNESCAPED_SLASHES);
     exit;
@@ -76,6 +80,9 @@ try {
 
     $result = bms_stream_register_like($slug);
     bms_stream_like_json(['ok' => true, 'data' => $result]);
+} catch (BmsLikeRateLimitException $e) {
+    // A refusal, not a failure: it is answered, not logged.
+    bms_stream_like_json(['ok' => false, 'message' => BmsLikeRateLimitException::MESSAGE], 429, ['Retry-After' => (string)$e->retryAfterSeconds()]);
 } catch (Throwable $e) {
     bms_log_sanitized_exception('like-endpoint', $e);
     bms_stream_like_json(['ok' => false, 'message' => 'Could not process like request.'], 422);

@@ -149,7 +149,7 @@ Inbox checks that need neither the network nor the signer's key run first: Host,
 - An actor whose fetch failed is not fetched again for 10 minutes, whichever network names it.
 - A lookup whose request authenticates stops counting, so ordinary federation from new actors is not limited.
 
-A request refused by these limits receives HTTP 429, which federation servers retry later. The lookup records hold only salted hashes of the network, host, and actor, in the same attempts table the Remote Posting API uses. Records older than an hour are removed as new lookups are made.
+A request refused by these limits receives HTTP 429, which federation servers retry later. The lookup records hold only salted hashes of the network, host, and actor, in `throttle_hits`, the table every rate limit shares. Each is removed once its 10 minutes have passed, as new hits are recorded.
 
 ## Hosting requirements
 

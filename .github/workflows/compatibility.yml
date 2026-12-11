@@ -125,6 +125,7 @@ jobs:
           run_test scripts/security-hardening-test.php
           run_test scripts/markdown-renderer-corpus-test.php
           run_test scripts/account-security-test.php
+          run_test scripts/salted-hash-test.php
           run_test scripts/content-portability-test.php
           run_test scripts/admin-flash-exception-test.php
           run_test scripts/admin-error-messages-test.php
@@ -375,6 +376,7 @@ jobs:
           php scripts/security-hardening-test.php
           php scripts/markdown-renderer-corpus-test.php
           php scripts/account-security-test.php
+          php scripts/salted-hash-test.php
           php scripts/content-portability-test.php
           php scripts/admin-flash-exception-test.php
           php scripts/admin-error-messages-test.php
@@ -464,6 +466,10 @@ jobs:
       - name: Run attempt pruning HTTP regression test
         if: always()
         run: php scripts/attempt-pruning-runtime-test.php
+
+      - name: Run rate limits HTTP regression test
+        if: always()
+        run: php scripts/throttle-runtime-test.php
 
       - name: Run sign-in return HTTP regression test
         if: always()

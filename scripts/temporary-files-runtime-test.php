@@ -15,6 +15,10 @@
  * - upgrade backups, the import folder, and names Bonumark did not give,
  * - everything a symbolic link points at.
  *
+ * The files earlier versions kept rate limits in, tmp/login-attempts.json,
+ * tmp/registration-attempts.json and tmp/share-target-rate-limits.json, are
+ * removed whatever their age, and the installer's setup key file stays.
+ *
  * While an upgrade waits for recovery, its package and folders stay. Signing
  * out removes the session's import preview and its staged media at once, and
  * a real import continues normally after a sweep.
@@ -109,9 +113,20 @@ function tempfiles_plant_all(string $site, string $outside): array
     // A symbolic link to old files elsewhere, under a staging name.
     tempfiles_plant($outside, $old, true);
     @symlink($outside, $private . '/import-staging/' . str_repeat('7', 24));
+    // The files earlier versions kept rate limits in go whatever their age,
+    // where the shared rate limit store has replaced them. The installer's
+    // setup key limit, which works before the database exists, keeps its file.
+    $limitFiles = [];
+    if (is_file($private . '/app/throttle.php')) {
+        $limitFiles = ['tmp/login-attempts.json', 'tmp/registration-attempts.json', 'tmp/share-target-rate-limits.json'];
+        foreach ($limitFiles as $path) {
+            tempfiles_plant($private . '/' . $path, 60);
+        }
+        tempfiles_plant($private . '/tmp/setup-key-attempts.json', $old);
+    }
     return [
-        'remove' => array_keys($remove),
-        'keep' => array_merge(array_keys($keep), ['import-staging/previews/' . str_repeat('8', 32) . '.json', 'import-staging/' . str_repeat('7', 24)]),
+        'remove' => array_merge(array_keys($remove), $limitFiles),
+        'keep' => array_merge(array_keys($keep), ['import-staging/previews/' . str_repeat('8', 32) . '.json', 'import-staging/' . str_repeat('7', 24)], $limitFiles === [] ? [] : ['tmp/setup-key-attempts.json']),
     ];
 }
 
@@ -153,8 +168,8 @@ function tempfiles_check(string $site, string $outside, array $planted, string $
     bts_check($previews['previews'] === [str_repeat('a', 32) => [2, 1]] && $previews['orphans'] === 0, $label . ' removes the preview unused for two days with its item and media rows, and keeps the preview in use (' . json_encode($previews) . ')');
     $left = array_values(array_filter($planted['remove'], static fn(string $path): bool => file_exists($private . '/' . $path) || is_link($private . '/' . $path)));
     $gone = array_values(array_filter($planted['keep'], static fn(string $path): bool => !file_exists($private . '/' . $path) && !is_link($private . '/' . $path)));
-    bts_check($left === [], $label . ' removes abandoned previews, staged media, upgrade packages and folders, and unfinished exports' . ($left === [] ? '' : ' (left: ' . implode(', ', $left) . ')'));
-    bts_check($gone === [], $label . ' keeps fresh files, media a live preview uses, upgrade backups, the import folder, and other names' . ($gone === [] ? '' : ' (removed: ' . implode(', ', $gone) . ')'));
+    bts_check($left === [], $label . ' removes abandoned previews, staged media, upgrade packages and folders, unfinished exports, and the rate limit files of earlier versions' . ($left === [] ? '' : ' (left: ' . implode(', ', $left) . ')'));
+    bts_check($gone === [], $label . ' keeps fresh files, media a live preview uses, upgrade backups, the import folder, the setup key\'s limit file, and other names' . ($gone === [] ? '' : ' (removed: ' . implode(', ', $gone) . ')'));
     bts_check(is_file($outside . '/staged.bin'), $label . ' never follows a symbolic link');
 }
 
