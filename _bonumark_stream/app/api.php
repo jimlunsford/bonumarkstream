@@ -832,10 +832,16 @@ function bms_api_uploaded_file_from_json_payload(array $payload): array
     ];
 }
 
+/**
+ * The file of a media upload: a multipart upload's file, or with $payload,
+ * a JSON upload's (bms_api_uploaded_file_from_json_payload()). A request
+ * without either, such as a multipart upload with no file or with its file
+ * field left empty, is refused with media_file_required.
+ */
 function bms_api_uploaded_file_from_request(?array $payload = null): array
 {
     foreach (['media_file', 'file', 'media', 'image'] as $key) {
-        if (isset($_FILES[$key]) && is_array($_FILES[$key])) {
+        if (isset($_FILES[$key]) && is_array($_FILES[$key]) && ($_FILES[$key]['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_NO_FILE) {
             return $_FILES[$key];
         }
     }
@@ -1543,7 +1549,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     }
     $bodyLength = function_exists('mb_strlen') ? mb_strlen($body) : strlen($body);
     if ($bodyLength > 5000) {
-        throw new BMS_Api_Exception('Remote posts with embedded media must be 5,000 characters or fewer.', 413, 'content_too_large');
+        throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
     }
 
     $now = date('Y-m-d H:i:s');
@@ -1663,7 +1669,8 @@ function bms_api_handle_media_endpoint(): never
         }
 
         $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? ''));
-        if (str_contains($contentType, 'application/json')) {
+        $isJson = str_contains($contentType, 'application/json');
+        if ($isJson) {
             $payload = bms_api_read_json_body(max(2097152, (int)ceil(bms_current_media_upload_limit_bytes() * 1.6)));
         } else {
             $payload = [
@@ -1674,7 +1681,8 @@ function bms_api_handle_media_endpoint(): never
         }
         $requestId = bms_api_request_id_from_payload($payload);
         $token = bms_api_authenticate(['media:upload']);
-        $file = bms_api_uploaded_file_from_request($payload);
+        // Only a JSON request carries its image in the body; any other needs a file.
+        $file = bms_api_uploaded_file_from_request($isJson ? $payload : null);
         $tmpFile = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
         try {
             $media = bms_api_create_remote_media($payload, $token, $file);

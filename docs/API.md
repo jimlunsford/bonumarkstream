@@ -400,7 +400,7 @@ Multipart form request fields:
 
 | Field | Required | Purpose |
 | --- | --- | --- |
-| `media_file` | Yes | Image file upload. |
+| `media_file` | Yes | Image file upload. The field may also be named `file`, `media`, or `image`. A request without a file is refused with `media_file_required`. |
 | `alt_text` | No | Alt text or description. |
 | `caption` | No | Optional caption. |
 | `client_request_id` | No | Request ID shown in the audit log. |
@@ -513,7 +513,7 @@ Error codes, by HTTP status:
 | `409` | `idempotency_key_processing` | A matching idempotent request is still processing. |
 | `413` | `payload_too_large` | The request body is larger than the endpoint accepts. |
 | `413` | `media_too_large` | The uploaded media exceeded the configured upload limit. |
-| `413` | `content_too_large` | Content plus embedded media is longer than 5,000 characters. |
+| `413` | `content_too_large` | The post is longer than 5,000 characters, counting the Markdown of any embedded media. |
 | `413` | `post_too_large` | Generated post document exceeds the API size limit. |
 | `422` | `invalid_status` | Status must be `draft`, `published`, or `scheduled`; when reading posts, `published`. |
 | `422` | `invalid_scheduled_at` | The scheduled date/time is invalid or not in the future. |
@@ -525,7 +525,8 @@ Error codes, by HTTP status:
 | `422` | `media_gallery_images_only` | A gallery item is not an image. |
 | `422` | `invalid_media_reference` | A media reference has neither `media_id` nor `media_url`, or its URL is not a Bonumark media item. |
 | `422` | `media_reference_not_found` | The referenced media ID or URL was not found. |
-| `422` | `media_filename_required` | A JSON image upload has no file name, or a multipart upload has no file. |
+| `422` | `media_file_required` | A media upload that is not JSON, such as a multipart upload, has no file. |
+| `422` | `media_filename_required` | A JSON image upload has no file name. |
 | `422` | `media_content_required` | A JSON image upload has no base64 content. |
 | `422` | `placeholder_media_rejected` | The upload is a known 1x1 placeholder image. |
 | `422` | `alt_text_invalid` | The alt text failed validation. |
