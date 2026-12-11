@@ -8,8 +8,10 @@
 // The phases use one Chrome profile, so each finds what the one before left
 // in the worker's cache:
 //   install  open the home page, wait for the worker to install and activate,
-//            record what its install stored, open the page again under its
-//            control, and fetch the manifest's icons through it
+//            record the addresses in its cache (precached), open the page
+//            again under its control, and fetch the manifest's icons through
+//            it; with BMS_SW_INSTALL_WAIT set, first wait, at most 15 seconds,
+//            until the worker's cache holds an address that contains it
 //   edited   open the home page and fetch the icons again
 //   private  as the owner, whose session cookies BMS_SW_COOKIES holds: from
 //            the home page, fetch the addresses BMS_SW_VISITS names under
@@ -34,7 +36,8 @@
 // controls the page, the theme stylesheet the page links and the value of
 // --bms-sw-probe it applies, each manifest icon with the SHA-256 of the bytes
 // the page received, and the addresses in the worker's cache; the install
-// phase also writes the addresses its install stored (precached); the
+// phase also writes the addresses in the worker's cache as soon as it is
+// active (precached), and whether the address it waited for came (awaited); the
 // private phase writes each fetch and page with its status and whether the
 // worker controlled it, and the addresses in the worker's cache (visits); the
 // clear phase writes the link it followed and the probes before and after
@@ -80,6 +83,22 @@ async function cachedAddresses() {
     for (const request of await cache.keys()) cached.push(request.url);
   }
   return cached;
+}
+
+// Runs in the page: wait, at most timeout milliseconds, until a cache the
+// worker names holds an address that contains text; true when one does.
+async function awaitCached([text, timeout]) {
+  for (let waited = 0; ; waited += 250) {
+    for (const name of await caches.keys()) {
+      if (name.indexOf('bonumark-stream-static-') !== 0) continue;
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) {
+        if (request.url.indexOf(text) !== -1) return true;
+      }
+    }
+    if (waited >= timeout) return false;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
 }
 
 // The private phase, after the home page: fetch the addresses through the
@@ -358,8 +377,13 @@ async function streamCard(page, out) {
     result.worker = await page.evaluate(workerState);
     result.steps.push('worker ' + result.worker.state);
     if (phase === 'install') {
-      // What the worker's install stored: no page under its control has
-      // fetched a file yet.
+      // What the worker's cache holds as soon as it is active: what its
+      // install stored, and anything a page or Chrome itself fetched through
+      // it since it took control, such as the manifest's icons.
+      if (process.env.BMS_SW_INSTALL_WAIT) {
+        result.awaited = await page.evaluate(awaitCached, [process.env.BMS_SW_INSTALL_WAIT, 15000]);
+        result.steps.push('awaited');
+      }
       result.precached = await page.evaluate(cachedAddresses);
       result.steps.push('precached');
       // The page that registered the worker loaded its files before the
