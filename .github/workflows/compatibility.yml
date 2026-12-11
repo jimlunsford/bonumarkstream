@@ -955,6 +955,10 @@ jobs:
         if: always()
         run: php scripts/api-allow-header-runtime-test.php
 
+      - name: Run API media temporary files test
+        if: always()
+        run: php scripts/api-media-temp-runtime-test.php
+
       - name: Run public notices HTTP regression test
         if: always()
         run: php scripts/public-notices-runtime-test.php

@@ -767,6 +767,31 @@ function bms_api_media_response(array $media): array
     ];
 }
 
+/**
+ * A temporary file for an upload this request received, in the system's
+ * temporary folder, or '' when none could be made. It is removed when the
+ * request ends, however it ends: after the answer, after an error that
+ * stops the script, or when the client has gone away.
+ * bms_api_remove_temp_file() removes it as soon as it is no longer needed.
+ */
+function bms_api_temp_file(): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'bms-api-media-');
+    if ($path === false) {
+        return '';
+    }
+    register_shutdown_function('bms_api_remove_temp_file', $path);
+    return $path;
+}
+
+/** Remove a file of bms_api_temp_file(), if it is still there. */
+function bms_api_remove_temp_file(string $path): void
+{
+    if ($path !== '' && is_file($path)) {
+        @unlink($path);
+    }
+}
+
 function bms_api_uploaded_file_from_json_payload(array $payload): array
 {
     $filename = bms_api_string_field($payload, ['filename', 'name', 'original_filename'], 255);
@@ -792,8 +817,9 @@ function bms_api_uploaded_file_from_json_payload(array $payload): array
     if (strlen($binary) > $limitBytes) {
         throw new BMS_Api_Exception('Media file is too large. Keep uploads under ' . bms_media_human_size($limitBytes) . '.', 413, 'media_too_large');
     }
-    $tmp = tempnam(sys_get_temp_dir(), 'bms-api-media-');
-    if ($tmp === false || file_put_contents($tmp, $binary) === false) {
+    $tmp = bms_api_temp_file();
+    if ($tmp === '' || file_put_contents($tmp, $binary) === false) {
+        bms_api_remove_temp_file($tmp);
         throw new BMS_Api_Exception('Could not prepare the media upload.', 500, 'media_temp_failed');
     }
     return [
@@ -1127,9 +1153,7 @@ function bms_api_embedded_media(array $payload, array $token): array
                 $embedded[] = $media;
             }
         } finally {
-            if ($tmp !== '' && is_file($tmp)) {
-                @unlink($tmp);
-            }
+            bms_api_remove_temp_file($tmp);
         }
     }
 
@@ -1652,7 +1676,12 @@ function bms_api_handle_media_endpoint(): never
         $token = bms_api_authenticate(['media:upload']);
         $file = bms_api_uploaded_file_from_request($payload);
         $tmpFile = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
-        $media = bms_api_create_remote_media($payload, $token, $file);
+        try {
+            $media = bms_api_create_remote_media($payload, $token, $file);
+        } finally {
+            // Stored in the media library or refused: the upload's own copy goes now.
+            bms_api_remove_temp_file($tmpFile);
+        }
         $response = [
             'ok' => true,
             'media' => $media,
@@ -1660,15 +1689,13 @@ function bms_api_handle_media_endpoint(): never
         bms_api_record_audit((int)($token['id'] ?? 0), 'remote_media_uploaded', true, 201, 'Remote media uploaded: ' . (string)($media['filename'] ?? ''), $requestId);
         bms_api_json_response($response, 201);
     } catch (Throwable $e) {
+        // bms_api_error_response() ends the request, so no finally block would run after it.
+        bms_api_remove_temp_file($tmpFile);
         $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
         if ($e instanceof BMS_Api_Exception && !in_array($e->apiCode, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
             bms_api_record_audit($tokenId > 0 ? $tokenId : null, 'remote_media_error', false, $e->statusCode, $e->apiCode, $requestId);
         }
         bms_api_error_response($e);
-    } finally {
-        if ($tmpFile !== '' && is_file($tmpFile)) {
-            @unlink($tmpFile);
-        }
     }
 }
 
