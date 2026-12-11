@@ -112,6 +112,12 @@
  * keeps its whole address. The public page shows each image and link with
  * its whole address.
  *
+ * Addresses in angle brackets (Work 65A). In a Generic JSON Markdown body,
+ * an image or link whose address is in angle brackets, with spaces and
+ * parentheses, is read as the public page reads it: each media choice
+ * copies, removes, or keeps the image, and each link keeps its address as
+ * written. The public page shows each image and link.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -153,6 +159,25 @@ function importers_confirm(string $site, array &$cookies, array $preview, array 
         'import_action' => 'import',
         'preview_token' => html_entity_decode($match[1], ENT_QUOTES, 'UTF-8'),
     ] + $options + ['target_status' => 'original', 'duplicate_policy' => 'rename', 'media_policy' => 'remote', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0'], ['timeout' => 120]);
+}
+
+/**
+ * Replace the remote image download of a temporary application with a
+ * double: each remote image is a 640 by 480 PNG, but an address with
+ * "unreachable" in it fails, as a download that cannot reach its host does.
+ */
+function importers_download_double(string $root): void
+{
+    $image = imagecreatetruecolor(640, 480);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
+    $path = $root . '/_bonumark_stream/app/import-media.php';
+    $code = (string)file_get_contents($path);
+    $download = '$download = bms_import_download_remote_image($url);';
+    if (substr_count($code, $download) !== 1) {
+        throw new RuntimeException('Cannot instrument the remote image download.');
+    }
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { if (str_contains($url, \'unreachable\')) { throw new RuntimeException(\'The image could not be downloaded.\'); } $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => \'download.png\']; })($url);', $code));
 }
 
 /** Import one file through Admin → Import. */
@@ -882,20 +907,8 @@ bts_section('Linked images (Work 65A)', static function () use ($source): void {
 
 bts_section('Addresses with parentheses (Work 65A)', static function () use ($source): void {
     $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
-    $root = bts_site($site)['root'];
-    // The one download double, in the temporary application only: each
-    // remote image is a 640 by 480 PNG, but an address with "unreachable" in
-    // it fails, as a download that cannot reach its host does.
-    $image = imagecreatetruecolor(640, 480);
-    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
-    imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
-    $path = $root . '/_bonumark_stream/app/import-media.php';
-    $code = (string)file_get_contents($path);
-    $download = '$download = bms_import_download_remote_image($url);';
-    if (substr_count($code, $download) !== 1) {
-        throw new RuntimeException('Cannot instrument the remote image download.');
-    }
-    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { if (str_contains($url, \'unreachable\')) { throw new RuntimeException(\'The image could not be downloaded.\'); } $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => \'download.png\']; })($url);', $code));
+    // The one download double, in the temporary application only.
+    importers_download_double(bts_site($site)['root']);
     $owner = bts_login($site);
 
     // Markdown whose image and link addresses hold parentheses, with a
@@ -930,6 +943,40 @@ bts_section('Addresses with parentheses (Work 65A)', static function () use ($so
     $visitor = [];
     $page = (string)bts_request($site, '/stream/parentheses-remote/', $visitor)['body'];
     bts_check(str_contains($page, '<img src="https://remote.example/chart_(2024).png" alt="Chart (2024)"') && str_contains($page, '<a href="https://example.com/maps_(world)"><img src="https://remote.example/map_(world).png" alt="Map"') && str_contains($page, '<a href="https://example.com/notes_(draft)">notes</a> end.'), 'The public page shows each image and link with its whole address');
+    bts_site_stop($site);
+});
+
+bts_section('Addresses in angle brackets (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    importers_download_double(bts_site($site)['root']);
+    $owner = bts_login($site);
+
+    // Markdown whose image and link addresses are in angle brackets, with
+    // spaces and parentheses, imported with each choice.
+    $markdown = "![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>) and [notes](<https://example.com/notes (draft)>) end.";
+    foreach (['import', 'skip', 'remote'] as $index => $policy) {
+        $record = ['title' => 'Angle brackets ' . $policy, 'slug' => 'angle-' . $policy, 'markdown' => $markdown, 'date' => '2024-08-0' . ($index + 1) . 'T10:00:00Z', 'status' => 'published'];
+        importers_import($site, $owner, 'angle-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [$record]]), ['media_policy' => $policy]);
+    }
+    $bodies = importers_bodies($site, ['angle-import', 'angle-skip', 'angle-remote']);
+
+    // Import media into Media copies each image, and each link keeps its
+    // address as written.
+    $stored = (string)($bodies['angle-import'] ?? '');
+    bts_check(preg_match('#^!\[Chart\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(<https://example\.com/maps \(world\)>\) and \[notes\]\(<https://example\.com/notes \(draft\)>\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address is in angle brackets, and each link keeps its address as written: ' . bts_show($stored));
+
+    // Remove remote media references removes each image.
+    $stored = (string)($bodies['angle-skip'] ?? '');
+    $expected = 'and [Map](<https://example.com/maps (world)>) and [notes](<https://example.com/notes (draft)>) end.';
+    bts_check($stored === $expected, 'Remove remote media references removes each such image, and the links keep their addresses: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+
+    // Leave remote media URLs keeps them, and the public page shows each
+    // image and link.
+    $stored = (string)($bodies['angle-remote'] ?? '');
+    bts_check($stored === $markdown, 'Leave remote media URLs keeps them as written: ' . bts_show($stored));
+    $visitor = [];
+    $page = (string)bts_request($site, '/stream/angle-remote/', $visitor)['body'];
+    bts_check(str_contains($page, '<img src="https://remote.example/chart (2024).png" alt="Chart"') && str_contains($page, '<a href="https://example.com/maps (world)"><img src="https://remote.example/map.png" alt="Map"') && str_contains($page, '<a href="https://example.com/notes (draft)">notes</a> end.'), 'The public page shows each image and link');
     bts_site_stop($site);
 });
 

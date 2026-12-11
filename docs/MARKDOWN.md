@@ -32,7 +32,7 @@ Blank lines separate blocks. Bonumark reads each block from its first line and c
 - A heading can hold emphasis, code, and links.
 - Each heading gets an `id`, so a link can point at it: `[See above](#a-level-2-heading)`. The id is the heading's text as typed, lowercased, with each run of characters other than A–Z, a–z, and 0–9 turned into one `-`, and no `-` at either end; it is `section` when nothing is left. `## Café & Crème` gets the id `caf-cr-me`. Two headings with the same text get the same id, and the address of a link in a heading becomes part of its id.
 
-A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out. Blank lines before it do not change that. The API's `html` field keeps the heading, and the Profile's About text keeps a level-1 heading at its start.
+A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out. A first line of just `#`, or `#` and spaces, is left out the same way. Only that line is left out: the line after it is kept. Blank lines and spaces before it do not change that. The API's `html` field keeps the heading, and the Profile's About text keeps a level-1 heading at its start.
 
 ### Emphasis
 
@@ -135,14 +135,14 @@ echo 'Hello';
 
 - A link is the label in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The title becomes the link's tooltip.
 - The label can hold emphasis, code, and an image, but not `]`.
-- The address cannot hold a space: write it as `%20`. It can hold parentheses in pairs, nested up to 32 deep: `[Foo](https://example.com/Foo_(bar))` links `https://example.com/Foo_(bar)`. Where a `(` is left open, the address ends at the first `)`: write a parenthesis without its pair as `%28` or `%29`.
+- The address cannot hold a space: write it as `%20`, or put the address in angle brackets. It can hold parentheses in pairs, nested up to 32 deep: `[Foo](https://example.com/Foo_(bar))` links `https://example.com/Foo_(bar)`. Where a `(` is left open, the address ends at the first `)`: write a parenthesis without its pair as `%28` or `%29`.
+- An address in angle brackets, as in `[Draft](<https://example.com/my draft.html>)`, can hold spaces and parentheses, in pairs or not, but not `<`, `>`, or a line break. It can run on to the next line of its paragraph, where the new line reads as a space. The brackets are not part of the address.
 - A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string. The player takes the place of the label and the title.
 
 ### Bare addresses
 
 - Text that starts with `http://` or `https://`, in any letter case, becomes a link to itself. Other text, such as `www.example.com` or an email address, stays text: link an email address with `[label](mailto:name@example.com)`.
-- The address runs to the next space. A `.`, `,`, `;`, `:`, `!`, `?`, `)`, or `]` at its end is left out of it, unless that `)` or `]` closes one opened inside the address: `(see https://example.com/a_(b))` links `https://example.com/a_(b)`.
-- Quotation marks and angle brackets right after the address become part of it, so do not wrap an address in `<` and `>`.
+- The address runs to the next space, quotation mark (`"`), or angle bracket (`<` or `>`): `<https://example.com/>` links `https://example.com/`, and the brackets show as typed. A `.`, `,`, `;`, `:`, `!`, `?`, `)`, or `]` at its end is left out of it, unless that `)` or `]` closes one opened inside the address: `(see https://example.com/a_(b))` links `https://example.com/a_(b)`.
 - An address inside code is not linked.
 
 ### Images
@@ -151,7 +151,7 @@ echo 'Hello';
 ![A harbor at dusk](/media/2026/01/harbor.jpg "Evening")
 ```
 
-- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. An address without spaces can hold parentheses in pairs, as a link's can: `![Chart](/media/chart_(2024).png)`. Otherwise the address ends at the first `)`.
+- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. An address without spaces can hold parentheses in pairs, as a link's can: `![Chart](/media/chart_(2024).png)`. Otherwise the address ends at the first `)`. An address in angle brackets can hold spaces and parentheses, as a link's can: `![A harbor](</media/2026/01/harbor at dusk.jpg>)`.
 - When the image's file name is the name of a file in the site's media library, the image shows that file, wherever its address points.
 - Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.
 - An `<img>` tag in the text becomes an image too. Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`. Its `alt` and `title` are kept, and a missing or empty `alt` becomes "Imported image". An `<img>` tag without an address is removed.
@@ -183,4 +183,3 @@ A backslash in an address counts as `/`. Every other address is refused: a link 
 - Backslash escapes: the backslash is shown, and the character after it keeps its meaning.
 - A backslash at the end of a line as a line break: end the line with two spaces instead.
 - Indented code blocks: use a fence.
-- Addresses in angle brackets: write the address on its own.

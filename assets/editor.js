@@ -208,8 +208,21 @@
     }
     return '(?=[^ \\t\\n\\x0B\\f\\r)])' + plain + '(?:\\(' + inside + '\\)' + plain + ')*';
   })();
-  const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ADDRESS + '|[^\\r\\n)]+?)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
-  const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  // An address in angle brackets, as in [text](<address>)
+  // (bms_markdown_angle_pattern()): it can hold spaces and any parentheses,
+  // but not "<", ">", or a line break. It can run on to the next line of
+  // its paragraph, as on the public page, which joins the lines with a
+  // space: in a paragraph's text (mdParagraphText()), a new line after a
+  // character other than a space, or right after the "<", is such a line,
+  // and one after spaces is a line break.
+  const MD_ANGLE = '<\\n?(?:[^<>\\r\\n]|[^<>\\r\\n ]\\n)*>';
+  // A bare address (bms_autolink_plain_urls()): http:// or https://, up to
+  // a space, a quotation mark, an angle bracket, or an inline element.
+  const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
+  const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^\\r\\n)]+?)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
+  const MD_BARE_ADDRESSES = new RegExp(MD_BARE_ADDRESS, 'gi');
   const MD_IMAGES = new RegExp(MD_IMAGE, 'g');
   const MD_LINKS = new RegExp(MD_LINK, 'g');
   const MD_IMAGE_WHOLE = new RegExp('^' + MD_IMAGE + '$');
@@ -700,6 +713,12 @@
     return '#';
   }
 
+  // bms_markdown_angle_address(): an address as written, without the angle
+  // brackets of one written in them, a new line in it read as a space.
+  function mdAngleAddress(written) {
+    return MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1).replace(/\n/g, ' ') : written;
+  }
+
   // bms_media_type_from_url()
   function mdMediaType(url) {
     const path = String(url).split(/[?#]/)[0].toLowerCase();
@@ -813,13 +832,13 @@
       });
       value = value.replace(MD_IMAGES, function (whole, alt, src, title) {
         if (MD_TOKEN.test(whole)) { return whole; }
-        const clean = mdCleanUrl(src);
+        const clean = mdCleanUrl(mdAngleAddress(mdTrim(src)));
         if (clean === '#') { return whole; }
         return token(whole, image(clean, mdOneLine(alt), mdOneLine(title || ''), whole));
       });
       value = value.replace(MD_LINKS, function (whole, label, href, title) {
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
-        const clean = mdCleanUrl(href);
+        const clean = mdCleanUrl(mdAngleAddress(href));
         const written = source(whole);
         const type = mdMediaType(clean);
         if (type === 'audio' || type === 'video') {
@@ -827,7 +846,7 @@
         }
         return token(written, element('a', written, html(emphasis(mdOneLine(label), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(title)) : '')));
       });
-      value = value.replace(/\bhttps?:\/\/[^ \t\n\x0B\f\r<\uE000-\uF8FF]+/gi, function (whole) {
+      value = value.replace(MD_BARE_ADDRESSES, function (whole) {
         let url = whole;
         let trailing = '';
         while (url !== '' && /[.,;:!?)\]]$/.test(url)) {
@@ -1039,7 +1058,7 @@
   function mdTarget(node, attribute, written) {
     const current = node.getAttribute(attribute) || '';
     const parts = mdLinkParts(written);
-    if (parts && parts.target && mdCleanUrl(parts.target) === current) {
+    if (parts && parts.target && mdCleanUrl(mdAngleAddress(mdTrim(parts.target))) === current) {
       return parts.target;
     }
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');

@@ -12,12 +12,12 @@ function bms_import_remote_image_max_bytes(): int
 function bms_import_extract_remote_image_urls(string $body): array
 {
     $urls = [];
-    $matched = preg_match_all('/!\[[^\]]*\]\((' . bms_markdown_address_pattern() . '|[^)\s]+)(?:\s+"[^"]*")?\)/', $body, $matches);
+    $matched = preg_match_all('/!\[[^\]]*\]\((' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . '|[^)\s]+)(?:\s+"[^"]*")?\)/', $body, $matches);
     if ($matched === false || $matched === 0) {
         return [];
     }
     foreach ($matches[1] as $url) {
-        $url = trim((string)$url, " \t\n\r\0\x0B\"'");
+        $url = trim(bms_markdown_angle_address((string)$url), " \t\n\r\0\x0B\"'");
         if (bms_import_is_remote_http_url($url)) {
             $urls[] = $url;
         }

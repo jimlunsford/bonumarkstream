@@ -81,6 +81,20 @@
  *   first ")". Node.js checks that MD_ADDRESS in assets/editor.js reads the
  *   same address as bms_markdown_address_pattern() from 6,000 generated
  *   inputs and from pairs 31 to 33 deep.
+ * - Item 5, three rules made plain: an address in angle brackets, as in
+ *   [text](<address>), is read, spaces and parentheses included, in links,
+ *   images, images inside links, and media links, and can run on to the
+ *   next line of its paragraph, where the new line reads as a space; a
+ *   bare address ends before a quotation mark or an angle bracket, and one
+ *   that ends in & keeps it, shown once; on the public page, a lone # on
+ *   the first line hides only itself, not the line after it. The corpus
+ *   cases link-angle-brackets, link-angle-lines, bare-address-ends, and
+ *   leading-lone-hash must render 7afeee0's HTML with each of these.
+ *   Further inputs check titles, escaping with quotes, <, >, and &,
+ *   javascript: and data: addresses, and long addresses. Node.js checks
+ *   that MD_ANGLE and MD_BARE_ADDRESS in assets/editor.js read what the
+ *   server reads from 6,000 generated inputs each, MD_ANGLE in a
+ *   paragraph's text as the editor holds it.
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -174,6 +188,33 @@ $work65a = [
         '<a href="https://example.com/maps_(world"><img src="https://example.com/map_(world" alt="Map" loading="lazy" decoding="async">.png)</a>)' => '<a href="https://example.com/maps_(world)"><img src="https://example.com/map_(world).png" alt="Map" loading="lazy" decoding="async"></a>',
         '<a href="https://example.com/notes_(draft">the notes</a>).)' => '<a href="https://example.com/notes_(draft)">the notes</a>.)',
     ],
+    // Item 5: an address in angle brackets is read, spaces and parentheses
+    // included.
+    'link-angle-brackets' => [
+        'See [the draft](&lt;<a href="https://example.com/docs/my">https://example.com/docs/my</a> draft (v2)&gt; "Draft &amp; &lt;notes&gt;") and [Episode two](&lt;/media/episode two.mp3&gt;) here.' => 'See <a href="https://example.com/docs/my draft (v2)" title="Draft &amp; &lt;notes&gt;">the draft</a> and <audio controls preload="metadata" src="/media/episode two.mp3"></audio> here.',
+        '<p> and <a href="#">.png&gt;)</a> after.</p>' => '<p><img src="/media/2026/01/harbor at dusk.jpg" alt="A harbor &amp; a boat" loading="lazy" decoding="async" title="Evening (late)"> and <a href="https://example.com/maps"><img src="https://example.com/map (world).png" alt="Map" loading="lazy" decoding="async"></a> after.</p>',
+    ],
+    // Item 5: an address in angle brackets runs on to the next line of its
+    // paragraph, where the new line reads as a space; after a line break
+    // (item 1) it is text.
+    'link-angle-lines' => [
+        'A [split address](&lt;<a href="https://example.com/docs/split">https://example.com/docs/split</a> half.html&gt; "Split") and  here.' => 'A <a href="https://example.com/docs/split half.html" title="Split">split address</a> and <img src="/media/2026/01/split half.jpg" alt="a split image" loading="lazy" decoding="async"> here.',
+        '<a href="https://example.com/a">https://example.com/a</a> b.html&gt;) stays text.' => '<a href="https://example.com/a">https://example.com/a</a><br>' . "\n" . 'b.html&gt;) stays text.',
+    ],
+    // Item 5: a bare address ends before a quotation mark or an angle
+    // bracket, and one that ends in & keeps it, shown once.
+    'bare-address-ends' => [
+        '&lt;<a href="https://example.com/wrapped&amp;gt">https://example.com/wrapped&gt</a>;' => '&lt;<a href="https://example.com/wrapped">https://example.com/wrapped</a>&gt;',
+        '<a href="https://example.com/said&quot;hello&quot;">https://example.com/said"hello"</a>' => '<a href="https://example.com/said">https://example.com/said</a>"hello"',
+        '<a href="https://example.com/tag&lt;b&amp;gt">https://example.com/tag&lt;b&gt</a>;' => '<a href="https://example.com/tag">https://example.com/tag</a>&lt;b&gt;',
+        '<a href="https://example.com/q&amp;amp">https://example.com/q&amp</a>;' => '<a href="https://example.com/q&amp;">https://example.com/q&amp;</a>',
+    ],
+    // Item 5: on the public page, a lone # on the first line hides only
+    // itself; without the first H1 stripped, nothing changes.
+    'leading-lone-hash' => [
+        'public' => ['<p>Omega paragraph.</p>' => "<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>"],
+        'plain' => [],
+    ],
 ];
 
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
@@ -197,10 +238,12 @@ foreach ($runs as $run) {
     }
     if (isset($work65a[$id])) {
         foreach (['public', 'plain'] as $mode) {
+            // A case may name what changes in each mode apart.
+            $pieces = is_array($work65a[$id]['public'] ?? null) ? $work65a[$id][$mode] : $work65a[$id];
             $was = (string)($before[$id][$mode] ?? '');
-            $found = array_filter(array_keys($work65a[$id]), static fn(string $from): bool => substr_count($was, $from) === 1);
-            $expected = strtr($was, $work65a[$id]);
-            renderer_check(count($found) === count($work65a[$id]) && $now[$mode] === $expected, 'Corpus case ' . $id . ' (' . $mode . ') renders as at 7afeee0, but for what Work 65A changes' . ($now[$mode] === $expected ? '' : ' (' . json_encode($now[$mode], JSON_UNESCAPED_SLASHES) . ')'));
+            $found = array_filter(array_keys($pieces), static fn(string $from): bool => substr_count($was, $from) === 1);
+            $expected = strtr($was, $pieces);
+            renderer_check(count($found) === count($pieces) && $now[$mode] === $expected, 'Corpus case ' . $id . ' (' . $mode . ') renders as at 7afeee0, but for what Work 65A changes' . ($now[$mode] === $expected ? '' : ' (' . json_encode($now[$mode], JSON_UNESCAPED_SLASHES) . ')'));
         }
         continue;
     }
@@ -442,6 +485,93 @@ $html = bms_markdown_to_html($markdown, false);
 ini_set('pcre.backtrack_limit', (string)$limit);
 renderer_check($html === '<p><a href="https://example.com/(x">a</a>' . str_repeat('(x)', 399) . ') and <img src="/m/(y" alt="i" loading="lazy" decoding="async">' . str_repeat('(y)', 399) . '.png) end</p>', 'Parentheses: where PCRE gives up, each address ends at its first ")", as before');
 
+// Work 65A, item 5: an address in angle brackets is read, as CommonMark
+// reads [text](<address>): it can hold spaces and any parentheses, but not
+// "<", ">", or a line break. [Markdown, the HTML it must render.]
+$angles = [
+    'A link' => ['[a](<https://example.com/a b (c)>)', '<p><a href="https://example.com/a b (c)">a</a></p>'],
+    'A link with a title' => ['[t](<https://example.com/a b> "T (t)")', '<p><a href="https://example.com/a b" title="T (t)">t</a></p>'],
+    'An image' => ['![Img](</media/a b (1).png>)', '<p><img src="/media/a b (1).png" alt="Img" loading="lazy" decoding="async"></p>'],
+    'An image with a title' => ['![Img](</media/a b.png> "T (t)")', '<p><img src="/media/a b.png" alt="Img" loading="lazy" decoding="async" title="T (t)"></p>'],
+    'An image inside a link' => ['[![Img](</media/a b.png>)](<https://example.com/b c>)', '<p><a href="https://example.com/b c"><img src="/media/a b.png" alt="Img" loading="lazy" decoding="async"></a></p>'],
+    'An audio link' => ['[Episode](</media/my show (1).mp3>)', '<p><audio controls preload="metadata" src="/media/my show (1).mp3"></audio></p>'],
+    'A video link' => ['[Clip](</media/a clip.mp4> "Clip")', '<p><video controls preload="metadata" src="/media/a clip.mp4"></video></p>'],
+    'A parenthesis without its pair' => ['[a](<https://example.com/a(b>) after', '<p><a href="https://example.com/a(b">a</a> after</p>'],
+    'An image with a ) without its pair' => ['![a](</media/a)b.png>) after', '<p><img src="/media/a)b.png" alt="a" loading="lazy" decoding="async"> after</p>'],
+    'Spaces around the brackets and inside them' => ['[a](< https://example.com/ >) and ![b]( </media/b c.png> )', '<p><a href="https://example.com/">a</a> and <img src="/media/b c.png" alt="b" loading="lazy" decoding="async"></p>'],
+    'An empty address points nowhere, as before' => ['[a](<>) and ![b](<>) after', '<p><a href="#">a</a> and  after</p>'],
+    'A "<" inside is no angle address, as before' => ['[a](<x<y>)', '<p><a href="#">a</a></p>'],
+    'A line break inside is no address' => ["[a](<x  \ny>)", "<p>[a](&lt;x<br>\ny&gt;)</p>"],
+    'An address that runs on to the next line holds a space there' => ["[a](</x\ny>) and ![b](</m\nn.png>)", '<p><a href="/x y">a</a> and <img src="/m n.png" alt="b" loading="lazy" decoding="async"></p>'],
+    'Emphasis characters stay in the address' => ['[a](<https://example.com/*x* _y_>)', '<p><a href="https://example.com/*x* _y_">a</a></p>'],
+    'In code, it is code' => ['`[a](<x>)`', '<p><code>[a](&lt;x&gt;)</code></p>'],
+    'Code inside the brackets is no address, as before' => ['[a](<`x`>)', '<p>[a](&lt;<code>x</code>&gt;)</p>'],
+    'A javascript: address points nowhere' => ['[a](<javascript:alert(1)>) after', '<p><a href="#">a</a> after</p>'],
+    'A javascript: image is left out' => ['![a](<javascript:alert(1)>) after', '<p> after</p>'],
+    'A data: address points nowhere' => ['[a](<data:text/html,x>) after', '<p><a href="#">a</a> after</p>'],
+    'A data: image is left out' => ['![a](<data:image/png;base64,AAAA>) after', '<p> after</p>'],
+    'Escaped once: quotes and & in a link\'s address' => ['[a](<https://example.com/?q="x"&r=1> "t")', '<p><a href="https://example.com/?q=&quot;x&quot;&amp;r=1" title="t">a</a></p>'],
+    'Escaped once: an apostrophe in a link\'s address' => ["[a](<https://example.com/'s>)", '<p><a href="https://example.com/&#039;s">a</a></p>'],
+    'Escaped once: an entity typed in a link\'s address shows as typed' => ['[a](<https://example.com/&amp;>)', '<p><a href="https://example.com/&amp;amp;">a</a></p>'],
+    'Escaped once: quotes and & in an image\'s address' => ['![a](<https://example.com/?q="x"&r=1>)', '<p><img src="https://example.com/?q=&quot;x&quot;&amp;r=1" alt="a" loading="lazy" decoding="async"></p>'],
+    'Escaped once: an entity typed in an image\'s address shows as typed' => ['![a](<https://example.com/&amp;.png>)', '<p><img src="https://example.com/&amp;amp;.png" alt="a" loading="lazy" decoding="async"></p>'],
+];
+foreach ($angles as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Angle brackets: ' . $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+$long = 'https://example.com/' . str_repeat('a&', 100000) . ' (b';
+$html = bms_markdown_to_html('[a](<' . $long . '>) and ![i](<' . $long . '.png>) end', false);
+$shown = htmlspecialchars($long, ENT_QUOTES, 'UTF-8');
+renderer_check($html === '<p><a href="' . $shown . '">a</a> and <img src="' . $shown . '.png" alt="i" loading="lazy" decoding="async"> end</p>', 'Angle brackets: addresses of 300,000 characters, with 100,000 "&", are read whole');
+
+// Work 65A, item 5: a bare address ends before a space, a quotation mark,
+// or an angle bracket, and its address and text are each escaped once.
+$bare = [
+    'A quotation mark ends it' => ['x https://example.com/x"y" z', '<p>x <a href="https://example.com/x">https://example.com/x</a>"y" z</p>'],
+    'A "<" ends it' => ['x https://example.com/x<y> z', '<p>x <a href="https://example.com/x">https://example.com/x</a>&lt;y&gt; z</p>'],
+    'A ">" ends it' => ['x https://example.com/x> z', '<p>x <a href="https://example.com/x">https://example.com/x</a>&gt; z</p>'],
+    'An address in quotation marks' => ['x "https://example.com/q" z', '<p>x "<a href="https://example.com/q">https://example.com/q</a>" z</p>'],
+    'An address in angle brackets' => ['x <https://example.com/q> z', '<p>x &lt;<a href="https://example.com/q">https://example.com/q</a>&gt; z</p>'],
+    'An apostrophe stays part of it, as before' => ["x 'https://example.com/q' z", '<p>x \'<a href="https://example.com/q&#039;">https://example.com/q\'</a> z</p>'],
+    'A & at its end stays, shown once' => ['x https://example.com/a&b& z', '<p>x <a href="https://example.com/a&amp;b&amp;">https://example.com/a&amp;b&amp;</a> z</p>'],
+    'A full stop after a & is left out' => ['x https://example.com/a&. z', '<p>x <a href="https://example.com/a&amp;">https://example.com/a&amp;</a>. z</p>'],
+    'An entity typed shows as typed, its ; left out' => ['x https://example.com/&lt;b&gt; z', '<p>x <a href="https://example.com/&amp;lt;b&amp;gt">https://example.com/&amp;lt;b&amp;gt</a>; z</p>'],
+    'A quotation mark never reaches the address' => ['x https://x.example/"onmouseover="alert(1) z', '<p>x <a href="https://x.example/">https://x.example/</a>"onmouseover="alert(1) z</p>'],
+    'A tag after it shows as text' => ['x https://example.com/<script>alert(1)</script> z', '<p>x <a href="https://example.com/">https://example.com/</a>&lt;script&gt;alert(1)&lt;/script&gt; z</p>'],
+    'A ) closing a pair it opened stays, before a quotation mark' => ['x https://example.com/a_(b)" z', '<p>x <a href="https://example.com/a_(b)">https://example.com/a_(b)</a>" z</p>'],
+];
+foreach ($bare as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Bare addresses: ' . $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+$long = 'https://example.com/' . str_repeat('a&', 200000);
+$html = bms_markdown_to_html('x ' . $long . '"q" z', false);
+$shown = htmlspecialchars($long, ENT_QUOTES, 'UTF-8');
+renderer_check($html === '<p>x <a href="' . $shown . '">' . $shown . '</a>"q" z</p>', 'Bare addresses: an address of 400,000 characters, with 200,000 "&", is read whole');
+
+// Work 65A, item 5: on the public page, a lone # on the first line hides
+// only itself. [Markdown, the public HTML, the HTML without the first H1
+// stripped.]
+$leading = [
+    'A lone # before a line' => ["#\nNext\n\nPara", "<p>Next</p>\n<p>Para</p>", "<p># Next</p>\n<p>Para</p>"],
+    'A lone # before a blank line' => ["#\n\nPara", '<p>Para</p>', "<p>#</p>\n<p>Para</p>"],
+    'A # and a space' => ["# \nNext", '<p>Next</p>', '<p># Next</p>'],
+    'A # and a tab' => ["#\t\nNext", '<p>Next</p>', '<p># Next</p>'],
+    'A lone # after blank lines and spaces' => ["\n\n  #\nNext", '<p>Next</p>', '<p># Next</p>'],
+    'A lone # alone' => ['#', '', '<p>#</p>'],
+    'A lone # before a heading' => ["#\n# Title\nNext", "<h1 id=\"title\">Title</h1>\n<p>Next</p>", "<p>#</p>\n<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
+    'A lone # before a list' => ["#\n- item", '<ul><li>item</li></ul>', "<p>#</p>\n<ul><li>item</li></ul>"],
+    'A heading, as before' => ["# Title\nNext", '<p>Next</p>', "<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
+    'A heading after blank lines, as before' => ["\n\n# Title\n\nNext", '<p>Next</p>', "<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
+    '#Title is text, as before' => ["#Title\nNext", '<p>#Title Next</p>', '<p>#Title Next</p>'],
+    'A level-2 heading stays, as before' => ["## Two\nNext", "<h2 id=\"two\">Two</h2>\n<p>Next</p>", "<h2 id=\"two\">Two</h2>\n<p>Next</p>"],
+];
+foreach ($leading as $label => [$markdown, $public, $plain]) {
+    $now = [bms_markdown_to_html($markdown), bms_markdown_to_html($markdown, false)];
+    renderer_check($now === [$public, $plain], 'First line: ' . $label . ' (' . json_encode($now, JSON_UNESCAPED_SLASHES) . ')');
+}
+
 // Work 59C (M15): the editor's copy of bms_clean_url(), mdCleanUrl() in
 // assets/editor.js, must answer as the server does for every URL.
 
@@ -504,6 +634,43 @@ function renderer_editor_addresses(string $editor, array $inputs): array
         return ['error' => 'Node.js exited with ' . $run['status'] . ': ' . trim($run['stderr'])];
     }
     return ['results' => $results];
+}
+
+/**
+ * What MD_ANGLE and MD_BARE_ADDRESS in an editor.js read from each input,
+ * run by Node.js: MD_ANGLE at the start of each angle input, and the first
+ * bare address in each bare input; null where they read none.
+ */
+function renderer_editor_angle_and_bare(string $editor, array $angles, array $bare): array
+{
+    $script = <<<'JS'
+        const fs = require('fs');
+        const vm = require('vm');
+        const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const source = fs.readFileSync(input.editor, 'utf8');
+        const angle = source.match(/\n  const MD_ANGLE = '[^\n]*';\n/);
+        const bare = source.match(/\n  const MD_BARE_ADDRESS = '[^\n]*';\n/);
+        if (!angle || !bare) { throw new Error('MD_ANGLE or MD_BARE_ADDRESS is missing from ' + input.editor); }
+        const context = {};
+        vm.runInNewContext(angle[0] + bare[0] + '\nthis.angle = MD_ANGLE; this.bare = MD_BARE_ADDRESS;', context);
+        const read = (pattern, value) => { const match = pattern.exec(value); return match ? match[0] : null; };
+        const anglePattern = new RegExp('^(?:' + context.angle + ')');
+        const barePattern = new RegExp(context.bare, 'i');
+        process.stdout.write(JSON.stringify({
+            angles: input.angles.map((value) => read(anglePattern, value)),
+            bare: input.bare.map((value) => read(barePattern, value)),
+        }));
+        JS;
+    try {
+        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'angles' => $angles, 'bare' => $bare], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 120);
+    } catch (RuntimeException $e) {
+        return ['error' => 'Node.js did not start'];
+    }
+    $results = json_decode($run['stdout'], true);
+    if ($run['status'] !== 0 || !is_array($results) || count($results['angles'] ?? []) !== count($angles) || count($results['bare'] ?? []) !== count($bare)) {
+        return ['error' => 'Node.js exited with ' . $run['status'] . ': ' . trim($run['stderr'])];
+    }
+    return $results;
 }
 
 $urlCases = [
@@ -621,6 +788,95 @@ foreach ($inputs as $index => $value) {
     }
 }
 renderer_check(isset($addressRun['results']) && $differences === [] && $read > 500, 'MD_ADDRESS and bms_markdown_address_pattern() read the same address from ' . (count($inputs) - count($differences)) . ' of ' . count($inputs) . ' inputs, ' . $read . ' of them with parentheses'
+    . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
+
+// Work 65A, item 5: the editor reads an address in angle brackets, and
+// where a bare address ends, as the server does. Each generated input is
+// the lines of a paragraph. MD_ANGLE in assets/editor.js, at the start of
+// the paragraph's text as the editor holds it, must read the address the
+// pattern for escaped text reads at the start of the text the public page
+// reads, escaped: the same lines, joined with a space, or with a new line
+// after a line that ends in two or more spaces. In the editor's text a line
+// keeps those spaces and every line ends in a new line, so a new line in
+// what MD_ANGLE reads is a space on the public page. On one line,
+// MD_ANGLE must also read what bms_markdown_angle_pattern() reads, as
+// imports read a body. MD_BARE_ADDRESS must read the address the public
+// page links, in generated addresses whose end no rule trims.
+mt_srand(6505);
+$pieces = ['a', 'b', '/', '.', ' ', "\t", "\n", "\n", "  \n", " \n", "\r", '"', "'", '<', '>', '<x>', '&', '&amp;', '&lt;', '&gt;', '&quot;', '(', ')', '[', ']', '*', '_', '`', '\\', "\u{00E9}", "\u{65E5}", "\x1A"];
+$angleInputs = [];
+for ($i = 0; $i < 6000; $i++) {
+    $value = '<';
+    for ($j = mt_rand(0, 10); $j > 0; $j--) {
+        $value .= $pieces[mt_rand(0, count($pieces) - 1)];
+    }
+    $angleInputs[] = $value . (mt_rand(0, 1) === 1 ? '>' : '');
+}
+$tail = ['a', 'b', '/', '.', ',', ';', ':', '!', '?', '(', ')', '"', "'", '<', '>', '&', '&amp;', '&lt;', '&gt;', '&quot;', '%', '=', '#', ' ', "\t", '~', '-', '+', '@', '\\', "\u{00E9}", "\u{65E5}"];
+$bareInputs = [];
+for ($i = 0; $i < 6000; $i++) {
+    $value = 'https://e.example/';
+    for ($j = mt_rand(0, 10); $j > 0; $j--) {
+        $value .= $tail[mt_rand(0, count($tail) - 1)];
+    }
+    $bareInputs[] = $value;
+}
+// A paragraph's text as the editor holds it (mdParagraphText()): each line
+// trimmed, keeping two or more spaces it ends in when it is not the last,
+// and the lines joined with a new line.
+$editorText = static function (string $value): string {
+    $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $value));
+    $last = count($lines) - 1;
+    foreach ($lines as $index => $line) {
+        $lines[$index] = trim($line) . ($index < $last && preg_match('/ {2,}$/', $line, $spaces) === 1 ? $spaces[0] : '');
+    }
+    return implode("\n", $lines);
+};
+$editorReads = renderer_editor_angle_and_bare($source . '/assets/editor.js', array_map($editorText, $angleInputs), $bareInputs);
+renderer_check(isset($editorReads['angles']), 'Node.js runs MD_ANGLE and MD_BARE_ADDRESS from assets/editor.js' . (isset($editorReads['error']) ? ' (' . $editorReads['error'] . ')' : ''));
+$differences = [];
+$read = 0;
+$overLines = 0;
+$oneLine = 0;
+$paragraphs = 0;
+foreach ($angleInputs as $index => $value) {
+    $editor = array_key_exists($index, $editorReads['angles'] ?? []) ? $editorReads['angles'][$index] : false;
+    $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $value));
+    // A blank line ends a paragraph: such inputs are no paragraph's lines.
+    if (count(array_filter($lines, static fn(string $line): bool => trim($line) === '')) > 0) {
+        continue;
+    }
+    $paragraphs++;
+    $page = preg_match('/^(?:' . bms_markdown_angle_pattern(true) . ')/', htmlspecialchars(bms_markdown_paragraph_text($lines), ENT_NOQUOTES, 'UTF-8'), $match) === 1 ? htmlspecialchars_decode($match[0], ENT_NOQUOTES) : null;
+    $read += $page !== null ? 1 : 0;
+    $overLines += $page !== null && is_string($editor) && str_contains($editor, "\n") ? 1 : 0;
+    $shown = is_string($editor) ? str_replace("\n", ' ', $editor) : $editor;
+    $server = $page;
+    if (count($lines) === 1 && !str_contains($value, "\r")) {
+        $oneLine++;
+        $server = preg_match('/^(?:' . bms_markdown_angle_pattern() . ')/', $value, $match) === 1 ? $match[0] : null;
+    }
+    if ($shown !== $page || $server !== $page) {
+        $differences[] = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ': public page ' . json_encode($page, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', imports ' . json_encode($server, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', editor ' . json_encode($editor, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check(isset($editorReads['angles']) && $differences === [] && $paragraphs > 4000 && $read > 1000 && $overLines > 100, 'MD_ANGLE reads the address the public page reads from ' . ($paragraphs - count($differences)) . ' of ' . $paragraphs . ' paragraphs, ' . $read . ' of them in angle brackets, ' . $overLines . ' running on to the next line; and on one line, ' . $oneLine . ' inputs, what imports read'
+    . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
+$differences = [];
+$compared = 0;
+foreach ($bareInputs as $index => $value) {
+    $editor = array_key_exists($index, $editorReads['bare'] ?? []) ? $editorReads['bare'][$index] : false;
+    if (!is_string($editor) || preg_match('/[.,;:!?)\]]$/', $editor) === 1) {
+        continue;
+    }
+    $compared++;
+    $links = renderer_links(bms_markdown_to_html('x ' . $value . ' y', false));
+    $server = $links[0][2] ?? null;
+    if ($editor !== $server) {
+        $differences[] = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ': server ' . json_encode($server, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', editor ' . json_encode($editor, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check(isset($editorReads['bare']) && $differences === [] && $compared > 2000, 'MD_BARE_ADDRESS reads the address the public page links from ' . ($compared - count($differences)) . ' of ' . $compared . ' generated addresses'
     . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";

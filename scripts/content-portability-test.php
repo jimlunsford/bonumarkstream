@@ -19,6 +19,11 @@
  * read whole, as the public page reads it, by the media choice, the
  * preview, and the restore.
  *
+ * Work 65A: an image or link whose address is in angle brackets, as in
+ * ![alt](<address>), is read as the public page reads it, spaces and
+ * parentheses included, by the media choice, the preview, the files an
+ * export carries, and the restore.
+ *
  * Every check is reported, so a run against an older tree shows exactly which
  * pieces are missing.
  */
@@ -288,6 +293,32 @@ bms_port_section('Addresses with parentheses (Work 65A)', static function (): vo
     bms_port_check('Remove remote media references removes each image whole', $skipped['body'] === 'and [Map](https://example.com/maps_(world)) and  end' && $skipped['removed'] === 3);
     if (function_exists('bms_markdown_to_html')) {
         bms_port_check('The public page reads the same addresses', bms_markdown_to_html($remote, false) === '<p><img src="https://remote.example/chart_(2024).png" alt="Chart (2024)" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps_(world)"><img src="https://remote.example/map_(world).png" alt="Map" loading="lazy" decoding="async"></a> and <img src="https://remote.example/open_(1.png" alt="Open" loading="lazy" decoding="async"> end</p>');
+    }
+});
+
+bms_port_section('Addresses in angle brackets (Work 65A)', static function (): void {
+    if (!function_exists('bms_markdown_angle_pattern')) {
+        bms_port_check('An address in angle brackets is read, as the public page reads it', false);
+        return;
+    }
+    // An image or link whose address is in angle brackets is read as the
+    // public page reads it: the address without its brackets, spaces and
+    // parentheses included.
+    $remote = "![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end";
+    $read = array_map(static fn(array $reference): array => [$reference['image'], $reference['url']], bms_markdown_references($remote));
+    bms_port_check('Images and links are read with their addresses, without the brackets', $read === [[true, 'https://remote.example/chart (2024).png'], [true, 'https://remote.example/map.png'], [false, 'https://example.com/maps (world)'], [true, '/media/2026/11/a.jpg']]);
+    bms_port_check('The preview counts each remote image in angle brackets', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/chart (2024).png', 'https://remote.example/map.png']);
+    $cache = ['https://remote.example/chart (2024).png' => '/media/2026/11/c.png', 'https://remote.example/map.png' => '/media/2026/11/m.png'];
+    bms_port_check('Import media into Media points each remote image at its copy, and the link keeps its address as written', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart](/media/2026/11/c.png) and [![Map](/media/2026/11/m.png)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end');
+    $noCache = [];
+    $skipped = bms_import_apply_media_policy_to_body($remote, 'skip', $noCache);
+    bms_port_check('Remove remote media references removes each remote image in angle brackets', $skipped['body'] === 'and [Map](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end' && $skipped['removed'] === 2);
+    $body = "![A photo](</media/2026/11/a.jpg> \"T\") and [a file](</media/2026/11/b.pdf>) end";
+    bms_port_check('An export carries the files that addresses in angle brackets use', bms_portability_referenced_media($body, []) === ['media/2026/11/a.jpg' => 'A photo', 'media/2026/11/b.pdf' => '']);
+    bms_port_check('A restore points a moved file at its new path, and keeps a reference whose file kept its path as written', bms_portability_rewrite_media_references($body, ['media/2026/11/a.jpg' => 'media/2026/11/a-1.jpg', 'media/2026/11/b.pdf' => 'media/2026/11/b.pdf']) === "![A photo](/media/2026/11/a-1.jpg \"T\") and [a file](</media/2026/11/b.pdf>) end");
+    bms_port_check('A restore removes a left-out file in angle brackets', bms_import_remove_media_references($body, ['media/2026/11/a.jpg']) === 'and [a file](</media/2026/11/b.pdf>) end');
+    if (function_exists('bms_markdown_to_html')) {
+        bms_port_check('The public page reads the same addresses', bms_markdown_to_html("![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>)", false) === '<p><img src="https://remote.example/chart (2024).png" alt="Chart" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps (world)"><img src="https://remote.example/map.png" alt="Map" loading="lazy" decoding="async"></a></p>');
     }
 });
 

@@ -118,6 +118,18 @@
             "public": "<p>Alpha paragraph.</p>\n<p>See <a href=\"https://example.com/wiki/Foo_(bar\">Foo page</a>) and <a href=\"https://example.com/a(b(c\">nested</a>)d \"Nested (title)\") here.</p>\n<p><img src=\"https://example.com/chart_(2024\" alt=\"Chart (2024)\" loading=\"lazy\" decoding=\"async\">.png \"Chart\") and <a href=\"https://example.com/maps_(world\"><img src=\"https://example.com/map_(world\" alt=\"Map\" loading=\"lazy\" decoding=\"async\">.png)</a>) after.</p>\n<p>(See <a href=\"https://example.com/notes_(draft\">the notes</a>).) End of parentheses.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>See <a href=\"https://example.com/wiki/Foo_(bar\">Foo page</a>) and <a href=\"https://example.com/a(b(c\">nested</a>)d \"Nested (title)\") here.</p>\n<p><img src=\"https://example.com/chart_(2024\" alt=\"Chart (2024)\" loading=\"lazy\" decoding=\"async\">.png \"Chart\") and <a href=\"https://example.com/maps_(world\"><img src=\"https://example.com/map_(world\" alt=\"Map\" loading=\"lazy\" decoding=\"async\">.png)</a>) after.</p>\n<p>(See <a href=\"https://example.com/notes_(draft\">the notes</a>).) End of parentheses.</p>\n<p>Omega paragraph.</p>"
         },
+        "link-angle-brackets": {
+            "public": "<p>Alpha paragraph.</p>\n<p>See [the draft](&lt;<a href=\"https://example.com/docs/my\">https://example.com/docs/my</a> draft (v2)&gt; \"Draft &amp; &lt;notes&gt;\") and [Episode two](&lt;/media/episode two.mp3&gt;) here.</p>\n<p> and <a href=\"#\">.png&gt;)</a> after.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>See [the draft](&lt;<a href=\"https://example.com/docs/my\">https://example.com/docs/my</a> draft (v2)&gt; \"Draft &amp; &lt;notes&gt;\") and [Episode two](&lt;/media/episode two.mp3&gt;) here.</p>\n<p> and <a href=\"#\">.png&gt;)</a> after.</p>\n<p>Omega paragraph.</p>"
+        },
+        "link-angle-lines": {
+            "public": "<p>Alpha paragraph.</p>\n<p>A [split address](&lt;<a href=\"https://example.com/docs/split\">https://example.com/docs/split</a> half.html&gt; \"Split\") and  here.</p>\n<p>A [broken address](&lt;<a href=\"https://example.com/a\">https://example.com/a</a> b.html&gt;) stays text.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>A [split address](&lt;<a href=\"https://example.com/docs/split\">https://example.com/docs/split</a> half.html&gt; \"Split\") and  here.</p>\n<p>A [broken address](&lt;<a href=\"https://example.com/a\">https://example.com/a</a> b.html&gt;) stays text.</p>\n<p>Omega paragraph.</p>"
+        },
+        "bare-address-ends": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Wrapped &lt;<a href=\"https://example.com/wrapped&amp;gt\">https://example.com/wrapped&gt</a>; and <a href=\"https://example.com/said&quot;hello&quot;\">https://example.com/said\"hello\"</a> and <a href=\"https://example.com/tag&lt;b&amp;gt\">https://example.com/tag&lt;b&gt</a>; and <a href=\"https://example.com/q&amp;amp\">https://example.com/q&amp</a>; end of addresses.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Wrapped &lt;<a href=\"https://example.com/wrapped&amp;gt\">https://example.com/wrapped&gt</a>; and <a href=\"https://example.com/said&quot;hello&quot;\">https://example.com/said\"hello\"</a> and <a href=\"https://example.com/tag&lt;b&amp;gt\">https://example.com/tag&lt;b&gt</a>; and <a href=\"https://example.com/q&amp;amp\">https://example.com/q&amp</a>; end of addresses.</p>\n<p>Omega paragraph.</p>"
+        },
         "inline-links": {
             "public": "<p>Alpha paragraph.</p>\n<p>Intro with a <a href=\"https://example.com/docs\" title=\"Docs title\">titled link</a> and <img src=\"/media/diagram.png\" alt=\"A diagram\" loading=\"lazy\" decoding=\"async\" title=\"Diagram title\">, a <a href=\"https://example.com/plain\">plain link</a>, an <a href=\"https://example.com/e\" title=\"\">empty title</a>, <img src=\"/media/no-alt.png\" alt=\"\" loading=\"lazy\" decoding=\"async\"> and a <a href=\"/local/path#frag\"><strong>bold label</strong></a>. End of inline.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>Intro with a <a href=\"https://example.com/docs\" title=\"Docs title\">titled link</a> and <img src=\"/media/diagram.png\" alt=\"A diagram\" loading=\"lazy\" decoding=\"async\" title=\"Diagram title\">, a <a href=\"https://example.com/plain\">plain link</a>, an <a href=\"https://example.com/e\" title=\"\">empty title</a>, <img src=\"/media/no-alt.png\" alt=\"\" loading=\"lazy\" decoding=\"async\"> and a <a href=\"/local/path#frag\"><strong>bold label</strong></a>. End of inline.</p>\n<p>Omega paragraph.</p>"
@@ -181,6 +193,10 @@
         "leading-title": {
             "public": "<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>",
             "plain": "<h1 id=\"leading-title\">Leading title</h1>\n<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>"
+        },
+        "leading-lone-hash": {
+            "public": "<p>Omega paragraph.</p>",
+            "plain": "<p># Alpha paragraph.</p>\n<p>Omega paragraph.</p>"
         }
     }
 }

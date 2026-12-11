@@ -147,6 +147,25 @@ function corpus_cases(): array
             ['p', 'after.', ' Edited.', 'after.', 'after. Edited.'],
             ['p', 'End of parentheses.', ' Edited.', 'End of parentheses.', 'End of parentheses. Edited.'],
         ]],
+        // Work 65A: an address in angle brackets, with spaces and parentheses,
+        // in a link with a title, a media link, an image with a title, and an
+        // image inside a link.
+        ['link-angle-brackets', "See [the draft](<https://example.com/docs/my draft (v2)> \"Draft & <notes>\") and [Episode two](</media/episode two.mp3>) here.\n\n![A harbor & a boat](</media/2026/01/harbor at dusk.jpg> \"Evening (late)\") and [![Map](<https://example.com/map (world).png>)](<https://example.com/maps>) after.", [
+            ['a', 'the', ' x', '[the draft](', '[the x draft]('],
+            ['p', 'here.', '!', 'here.', 'here.!'],
+            ['p', 'after.', ' Edited.', 'after.', 'after. Edited.'],
+        ]],
+        // Work 65A: an address in angle brackets can run on to the next line
+        // of its paragraph, where the new line reads as a space; a line
+        // break inside it leaves the link as text.
+        ['link-angle-lines', "A [split address](<https://example.com/docs/split\nhalf.html> \"Split\") and ![a split image](</media/2026/01/split\nhalf.jpg>) here.\n\nA [broken address](<https://example.com/a  \nb.html>) stays text.", [
+            ['p', 'here.', '!', 'here.', 'here.!'],
+        ]],
+        // Work 65A: a bare address ends before a quotation mark or an angle
+        // bracket, and one that ends in & keeps it.
+        ['bare-address-ends', "Wrapped <https://example.com/wrapped> and https://example.com/said\"hello\" and https://example.com/tag<b> and https://example.com/q& end of addresses.", [
+            ['p', 'end of addresses.', ' Edited.', 'end of addresses.', 'end of addresses. Edited.'],
+        ]],
         ['inline-links', "Intro with a [titled link](https://example.com/docs \"Docs title\") and ![A diagram](/media/diagram.png \"Diagram title\"), a [plain link](https://example.com/plain), an [empty title](https://example.com/e \"\"), ![](/media/no-alt.png) and a [**bold label**](/local/path#frag). End of inline.", [
             ['p', 'End of inline.', ' Edited.', 'End of inline.', 'End of inline. Edited.'],
             ['a', 'plain', 'er', '[plain link](', '[plainer link]('],
@@ -190,6 +209,8 @@ function corpus_cases(): array
         ['adjacent-blocks', CORPUS_ALPHA . "\n- List right after\n## Heading right after\n> Quote right after\n```\ncode right after\n```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n" . CORPUS_OMEGA, [], true],
         ['spacing', "\n\n  " . CORPUS_ALPHA . "\n\n\n\nMiddle paragraph.   \n\t\n" . CORPUS_OMEGA . "\n\n\n", [], true],
         ['leading-title', "# Leading title\n\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
+        // Work 65A: a lone # on the first line; the line after it stays.
+        ['leading-lone-hash', "#\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
     ];
 }
 
