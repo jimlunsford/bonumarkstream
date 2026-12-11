@@ -95,6 +95,12 @@
  *   that MD_ANGLE and MD_BARE_ADDRESS in assets/editor.js read what the
  *   server reads from 6,000 generated inputs each, MD_ANGLE in a
  *   paragraph's text as the editor holds it.
+ * - Item 6, heading ids: they stay as they were, so links to a heading's
+ *   anchor keep working. An id is made from the heading as written, its
+ *   link addresses and titles included, whatever the heading shows. Every
+ *   corpus case must keep the headings and ids 7afeee0 gave it, with and
+ *   without the first H1, and headings with links, with each address and
+ *   title items 1 to 5 change, must keep the ids 213602e gave them.
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -570,6 +576,69 @@ $leading = [
 foreach ($leading as $label => [$markdown, $public, $plain]) {
     $now = [bms_markdown_to_html($markdown), bms_markdown_to_html($markdown, false)];
     renderer_check($now === [$public, $plain], 'First line: ' . $label . ' (' . json_encode($now, JSON_UNESCAPED_SLASHES) . ')');
+}
+
+// Work 65A, item 6: heading ids stay as they were, so links to a heading's
+// anchor keep working. An id is made from the heading as written, its link
+// addresses and titles included, whatever the heading shows; where an
+// address in angle brackets reads as a tag, it is left out, as before.
+/** The headings in an HTML fragment: [level, id, HTML inside]. */
+function renderer_headings(string $html): array
+{
+    preg_match_all('/<h([1-6]) id="([^"]*)">(.*?)<\/h\1>/s', $html, $found, PREG_SET_ORDER);
+    return array_map(static fn(array $heading): array => [(int)$heading[1], $heading[2], $heading[3]], $found);
+}
+$levelsAndIds = static fn(string $html): array => array_map(static fn(array $heading): array => [$heading[0], $heading[1]], renderer_headings($html));
+$changedIds = [];
+$headingCount = 0;
+$linkedCount = 0;
+foreach ($runs as $run) {
+    foreach (['public' => true, 'plain' => false] as $mode => $strip) {
+        $html = bms_markdown_to_html($run['markdown'], $strip);
+        if ($levelsAndIds($html) !== $levelsAndIds((string)($before[$run['id']][$mode] ?? ''))) {
+            $changedIds[] = $run['id'] . ' (' . $mode . ')';
+        }
+        if (!$strip) {
+            $headingCount += count(renderer_headings($html));
+            $linkedCount += count(array_filter(renderer_headings($html), static fn(array $heading): bool => str_contains($heading[2], '<a ')));
+        }
+    }
+}
+renderer_check($changedIds === [] && $headingCount > 10 && $linkedCount > 0, 'Heading ids: every corpus case keeps the headings and ids 7afeee0 gave it, with and without the first H1 ('
+    . $headingCount . ' headings, ' . $linkedCount . ' with a link' . ($changedIds === [] ? '' : '; changed: ' . implode(', ', $changedIds)) . ')');
+// [Markdown, the headings and ids it renders on the public page, and
+// without the first H1 stripped], each id as 213602e gave it.
+$ids = [
+    'An address with parentheses' => ['## See [the guide](https://example.com/guide_(v2)) below', [[2, 'see-the-guide-https-example-com-guide-v2-below']]],
+    'An address with nested parentheses' => ['### [Foo](https://example.com/wiki/Foo_(bar_(baz)))', [[3, 'foo-https-example-com-wiki-foo-bar-baz']]],
+    'An address with a parenthesis left open' => ['## [Open](https://example.com/a_(b) end', [[2, 'open-https-example-com-a-b-end']]],
+    'A link with an address in angle brackets' => ['## Read [the draft](<https://example.com/my draft.html>)', [[2, 'read-the-draft']]],
+    'An image with an address in angle brackets' => ['## ![A harbor](</media/2026/01/harbor at dusk.jpg>) at dusk', [[2, 'a-harbor-at-dusk']]],
+    'A link with an address in angle brackets and a title' => ['## [Docs](<docs/page one.html> "One")', [[2, 'docs-one']]],
+    'A bare address before a quotation mark' => ['## Visit https://example.com/"now"', [[2, 'visit-https-example-com-now']]],
+    'A bare address in angle brackets' => ['## See <https://example.com/>', [[2, 'see']]],
+    'A bare address with &' => ['## Go to https://example.com/?a=1&b=2', [[2, 'go-to-https-example-com-a-1-b-2']]],
+    'A link title with &' => ['## [Q&A](https://example.com/?a=1&b=2 "Tips & tricks")', [[2, 'q-a-https-example-com-a-1-b-2-tips-tricks']]],
+    'Alt text with &, <, and >, and a title with &' => ['## ![Q&A <map>](https://example.com/q.png "Tom & Jerry")', [[2, 'q-a-https-example-com-q-png-tom-jerry']]],
+    'An image inside a link' => ['## [![A harbor](/media/2026/01/harbor.jpg)](https://example.com/harbor)', [[2, 'a-harbor-media-2026-01-harbor-jpg-https-example-com-harbor']]],
+    'An image inside a link, both with parentheses' => ['## [![Map](/media/m_(1).png "Map & key")](https://example.com/map_(old))', [[2, 'map-media-m-1-png-map-key-https-example-com-map-old']]],
+    'javascript: and data: addresses' => ['## [x](javascript:alert(1)) and ![y](data:text/html,z)', [[2, 'x-javascript-alert-1-and-y-data-text-html-z']]],
+    'Two spaces at the end' => ["## Head  \nNext", [[2, 'head']]],
+    'Two non-breaking spaces at the end' => ["## Head\u{00A0}\u{00A0}\nNext", [[2, 'head']]],
+    'HTML and &' => ['## <b>Bold</b> & <i>it</i>', [[2, 'bold-it']]],
+    'Quotation marks, &, and a tag' => ["## \"Quoted\" & 'single' <tag>", [[2, 'quoted-single']]],
+    'Nothing but a tag' => ['## <br>', [[2, 'section']]],
+    'A first H1 with a link, and the heading after it' => ["# Title [x](https://example.com/(y))\n## Two", [[2, 'two']], [[1, 'title-x-https-example-com-y'], [2, 'two']]],
+    'The same heading twice' => ["# One\n# One", [[1, 'one']], [[1, 'one'], [1, 'one']]],
+    // 213602e hid this heading on the public page: it now shows there with
+    // the id it has everywhere else.
+    'A heading after a lone # on the first line' => ["#\n## After the lone hash\nText", [[2, 'after-the-lone-hash']]],
+];
+foreach ($ids as $label => $case) {
+    [$markdown, $public] = $case;
+    $plain = $case[2] ?? $public;
+    $now = [$levelsAndIds(bms_markdown_to_html($markdown)), $levelsAndIds(bms_markdown_to_html($markdown, false))];
+    renderer_check($now === [$public, $plain], 'Heading ids: ' . $label . ' (' . json_encode($now, JSON_UNESCAPED_SLASHES) . ')');
 }
 
 // Work 59C (M15): the editor's copy of bms_clean_url(), mdCleanUrl() in
