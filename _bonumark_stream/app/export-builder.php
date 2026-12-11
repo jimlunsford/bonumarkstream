@@ -988,7 +988,7 @@ function bms_export_database_tables(): array
             'upgrade_history', 'migrations', 'media', 'trash', 'autosaves', 'stream_likes',
             'comments', 'mail_test_deliveries', 'registration_invites',
             'password_reset_tokens', 'api_tokens', 'api_audit_log', 'api_idempotency_keys',
-            'analytics_daily', 'throttle_hits',
+            'analytics_daily', 'throttle_hits', 'pending_shares',
         ];
         return array_map('bms_table', $fallback);
     }

@@ -46,6 +46,7 @@ $csrfToken = bms_form_token('admin-login');
   <main class="admin-wrap narrow">
     <h1>Bonumark Stream Login</h1>
     <?php if ($error): ?><div class="flash error"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
+    <?php if (bms_share_target_return_is_held($returnTo)): ?><div class="flash" role="status">Sign in to finish sharing. What you shared opens in a new post for you to edit, and is kept for 15 minutes.</div><?php endif; ?>
     <form method="post" class="panel">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="return_to" value="<?= htmlspecialchars($returnTo, ENT_QUOTES, 'UTF-8') ?>">

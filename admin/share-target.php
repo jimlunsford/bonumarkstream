@@ -4,38 +4,46 @@ require_once __DIR__ . '/../_bonumark_stream/app/pwa.php';
 
 bms_require_installed();
 
+$signedIn = bms_is_logged_in();
 if (!bms_pwa_share_target_enabled()) {
-    bms_flash('Mobile share target is disabled in Stream settings.', 'info');
-    bms_redirect(bms_url_path());
+    bms_share_target_refuse('Mobile share target is disabled in Stream settings.', 'info', 403, $signedIn);
 }
 
 $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-$isPendingContinuation = $method === 'GET' && (string)($_GET['pending'] ?? '') === '1';
+$pendingToken = $method === 'GET' && is_string($_GET['pending'] ?? null) ? $_GET['pending'] : '';
 
 // Web Share Target POSTs originate outside the app, so they cannot carry the
-// app CSRF token. They never publish content. The payload is kept only in the
-// session, rate-limited, and then sent to the authenticated front composer.
+// app CSRF token. They never publish content. A share is rate-limited, then
+// sent to the authenticated front composer. A signed-in sender's share waits
+// in their session. A signed-out sender has no session, and none is started:
+// their share waits in pending_shares behind a one-time token, which the
+// sign-in page carries back here (see bms_share_target_hold()). A refused
+// sender is told why, on a page of its own when signed out.
 if ($method === 'POST') {
     if (!bms_request_origin_is_same_site_or_absent()) {
         bms_abort_request('Invalid share request origin.', 403);
     }
 
     if (bms_share_target_rate_limited()) {
-        bms_flash('Too many mobile share attempts. Try again in a few minutes.', 'error');
-        bms_redirect(bms_url_path());
+        bms_share_target_refuse('Too many mobile share attempts. Try again in a few minutes.', 'error', 429, $signedIn);
     }
 
     $incoming = bms_share_target_payload_from_array($_POST);
     if (bms_share_target_payload_is_empty($incoming)) {
-        bms_flash('No shared text or URL was received. Use the front composer to write a normal stream post.', 'info');
-        bms_redirect(bms_url_path());
+        bms_share_target_refuse('No shared text or URL was received. Use the front composer to write a normal stream post.', 'info', 400, $signedIn);
     }
 
-    bms_share_target_store_pending($incoming);
-    if (!bms_is_logged_in()) {
-        bms_redirect(bms_admin_url('login.php?return_to=' . rawurlencode(bms_admin_url('share-target.php?pending=1'))));
+    if (!$signedIn) {
+        try {
+            $token = bms_share_target_hold($incoming);
+        } catch (Throwable $e) {
+            bms_log_sanitized_exception('share-target', $e);
+            bms_share_target_refuse('What you shared could not be kept while you sign in. Sign in first, then share it again.', 'error', 503, false);
+        }
+        bms_redirect(bms_admin_url('login.php?return_to=' . rawurlencode(bms_admin_url('share-target.php?pending=' . $token))));
     }
-} elseif (!$isPendingContinuation) {
+    bms_share_target_store_pending($incoming);
+} elseif ($pendingToken === '') {
     http_response_code(405);
     header('Allow: GET, POST');
     exit('Method not allowed.');
@@ -43,6 +51,22 @@ if ($method === 'POST') {
 
 bms_require_login();
 bms_require_capability('publish_content');
+
+if ($method !== 'POST') {
+    // The return from sign-in: the share the token holds, taken once.
+    try {
+        $held = bms_share_target_take_held($pendingToken);
+    } catch (Throwable $e) {
+        bms_log_admin_exception('share-target', $e);
+        bms_admin_flash_exception($e, 'What was shared could not be read. Share it again.');
+        bms_redirect(bms_url_path());
+    }
+    if (bms_share_target_payload_is_empty($held)) {
+        bms_flash('What was shared is no longer waiting: a share waits 15 minutes for sign-in, and reaches the composer once. Share it again.', 'info');
+        bms_redirect(bms_url_path());
+    }
+    bms_share_target_store_pending($held);
+}
 
 $payload = bms_share_target_pending_payload();
 if (bms_share_target_payload_is_empty($payload)) {

@@ -190,7 +190,7 @@ After installation, open **Admin → Settings → Reading** to confirm the insta
 
 When PWA support is enabled, Bonumark Stream exposes `manifest.php`, a conservative service worker, and install icons. A favicon selected in Admin → Settings → Site identity becomes the installed-app icon source. Servers with GD or Imagick receive generated versioned 192 × 192 and 512 × 512 PNG icons. Servers without those extensions use the selected favicon directly with its real image type and dimensions. Use a square 512 × 512 PNG for best results. The bundled Bonumark B remains the fallback only when no usable favicon is selected. Supported browsers may show an install option from the browser menu.
 
-When mobile share target support is enabled, supported browsers can share text and URLs into Bonumark Stream. Shared content enters through the secure share-target route, requires login, then redirects to the public stream with the composer prefilled so the user can review it and choose Post, Schedule, Save draft, or Continue in full editor.
+When mobile share target support is enabled, supported browsers can share text and URLs into Bonumark Stream. Shared content enters through the secure share-target route, requires login, then redirects to the public stream with the composer prefilled so the user can review it and choose Post, Schedule, Save draft, or Continue in full editor. A share sent while signed out waits on the server for up to 15 minutes while you sign in, then opens in the composer once.
 
 Image/file sharing through Web Share Target is not enabled in this release. Once shared text or URLs reach the stream composer, the Admin can post, schedule, save a draft, or continue in the full editor.
 

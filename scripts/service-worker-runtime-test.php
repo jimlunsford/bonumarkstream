@@ -42,8 +42,10 @@
  * commenter, a share from another site, a share with nothing in it, a
  * request that is not a share, and a share while the share target is off
  * are refused, and the share target refuses a client that shares too often.
- * The way back to a signed-out share carries nothing but pending=1, and
- * what is shared is read from a POST's body only, never from an address.
+ * The way back to a signed-out share carries nothing but its one-time
+ * token (pending=<token>; see scripts/share-target-pending-runtime-test.php
+ * for the share that waits for sign-in), and what is shared is read from a
+ * POST's body only, never from an address.
  * The limit keeps its hits in the shared rate limit store on the server,
  * under a hash of the client's address made with the site's salt, never
  * under the address, and hits past their five minutes are removed.
@@ -387,15 +389,18 @@ bts_section('Mobile share target', static function () use ($source): void {
     // A share from a signed-out phone leads to sign-in, which returns to the share.
     $phone = [];
     $share = bsw_share($site, $phone, $shared);
-    bts_check($share['status'] === 302 && str_contains(urldecode($share['location']), '/admin/login.php?return_to=/admin/share-target.php?pending=1'),
+    bts_check($share['status'] === 302 && str_contains(urldecode($share['location']), '/admin/login.php?return_to=/admin/share-target.php?pending='),
         'A signed-out share leads to sign-in, to return to the share (' . $share['location'] . ')');
     parse_str((string)parse_url($share['location'], PHP_URL_QUERY), $query);
+    $back = (string)($query['return_to'] ?? '');
     $carried = array_values(array_filter($shared, static fn(string $value): bool => str_contains(urldecode(urldecode($share['location'])), $value)));
-    bts_check(parse_url($share['location'], PHP_URL_PATH) === '/admin/login.php' && array_keys($query) === ['return_to'] && ($query['return_to'] ?? '') === '/admin/share-target.php?pending=1' && $carried === [],
-        'The way back to a signed-out share is exactly /admin/share-target.php?pending=1, with nothing that was shared (' . bts_show($query) . ')');
-    $login = bts_request($site, '/admin/login.php?return_to=' . rawurlencode('/admin/share-target.php?pending=1'), $phone);
+    bts_check(parse_url($share['location'], PHP_URL_PATH) === '/admin/login.php' && array_keys($query) === ['return_to'] && preg_match('#^/admin/share-target\.php\?pending=[a-f0-9]{64}$#D', $back) === 1 && $carried === [],
+        'The way back to a signed-out share is exactly /admin/share-target.php?pending= and a one-time token, with nothing that was shared (' . bts_show($query) . ')');
+    $login = bts_request($site, '/admin/login.php?return_to=' . rawurlencode($back), $phone);
     $signIn = bts_request($site, '/admin/login.php', $phone, array_merge(bts_form_fields($login['body'], 'name="password"'), ['username' => 'owner', 'password' => BTS_OWNER_PASSWORD]));
-    bts_check($signIn['status'] === 302 && str_contains($signIn['location'], '/admin/share-target.php?pending=1'), 'Signing in returns to the share (' . $signIn['location'] . ')');
+    bts_check($signIn['status'] === 302 && $signIn['location'] === $back, 'Signing in returns to the share (' . $signIn['location'] . ')');
+    $taken = bts_request($site, $back, $phone);
+    bts_check($taken['status'] === 302 && str_ends_with($taken['location'], '/?bms-shared=1') && bsw_composer(bts_request($site, '/?bms-shared=1', $phone)['body'])['ready'], 'The share then opens the Stream composer');
 
     // A signed-in owner's share opens the Stream composer with it, once.
     $owner = bts_login($site);
@@ -433,7 +438,7 @@ bts_section('Mobile share target', static function () use ($source): void {
     bts_check($getShare['status'] === 405, 'A GET with title, text and url in its address is not a share (HTTP ' . $getShare['status'] . ')');
     $pendingGet = bts_request($site, '/admin/share-target.php?pending=1&' . http_build_query($shared), $owner);
     $home = bts_request($site, '/', $owner);
-    bts_check($pendingGet['status'] === 302 && !str_contains($pendingGet['location'], 'bms-shared') && str_contains(bsw_flash($home['body']), 'No shared text or URL was received.'),
+    bts_check($pendingGet['status'] === 302 && !str_contains($pendingGet['location'], 'bms-shared') && str_contains(bsw_flash($home['body']), 'What was shared is no longer waiting'),
         'The return to a share takes nothing from title, text and url in its address');
     $postAddress = bts_request($site, $address, $owner, []);
     $home = bts_request($site, '/', $owner);

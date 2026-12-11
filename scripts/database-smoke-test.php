@@ -288,6 +288,7 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
         'api_audit_log',
         'api_idempotency_keys',
         'throttle_hits',
+        'pending_shares',
         'remember_tokens',
         'scheduled_task_runs',
         'analytics_daily',
@@ -378,7 +379,7 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
     if (!is_array($emailClaimIndex) || (int)($emailClaimIndex['Non_unique'] ?? 1) !== 0) {
         throw new RuntimeException("{$label} account email claims are not uniquely indexed.");
     }
-    foreach ([['comments', 'user_created'], ['comments', 'ip_created'], ['throttle_hits', 'bucket_key_one'], ['throttle_hits', 'bucket_key_two'], ['throttle_hits', 'bucket_key_three'], ['throttle_hits', 'expires_at']] as [$table, $index]) {
+    foreach ([['comments', 'user_created'], ['comments', 'ip_created'], ['throttle_hits', 'bucket_key_one'], ['throttle_hits', 'bucket_key_two'], ['throttle_hits', 'bucket_key_three'], ['throttle_hits', 'expires_at'], ['pending_shares', 'token_hash'], ['pending_shares', 'expires_at']] as [$table, $index]) {
         $indexStmt = $pdo->query("SHOW INDEX FROM `{$prefix}{$table}` WHERE Key_name = " . $pdo->quote($index));
         if ($indexStmt === false || !$indexStmt->fetch()) {
             throw new RuntimeException("{$label} expected {$table} index was not created: {$index}");

@@ -756,6 +756,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Run pending share test
+        if: always()
+        run: php scripts/share-target-pending-runtime-test.php
+
       - name: Run Media library HTTP regression test
         if: always()
         run: php scripts/admin-media-runtime-test.php
