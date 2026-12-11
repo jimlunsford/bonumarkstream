@@ -51,10 +51,29 @@ function bms_stream_like_visitor_hash(bool $create = false): string
     return bms_salted_hash('like-key', $key);
 }
 
+/** Thrown when a browser or client address has made too many like requests. */
+final class BmsLikeRateLimitException extends RuntimeException
+{
+    /** What the visitor is told. */
+    public const MESSAGE = 'Too many like attempts. Try again in a moment.';
+
+    public function __construct(private int $retryAfterSeconds)
+    {
+        parent::__construct(self::MESSAGE);
+    }
+
+    /** Whole seconds until a like request is taken again. */
+    public function retryAfterSeconds(): int
+    {
+        return $this->retryAfterSeconds;
+    }
+}
+
 /**
  * Likes are limited per browser and per client address: at most 30 like
- * requests in a minute that share either. A refused request is not counted.
- * The requests are kept in the shared rate limit store; see throttle.php.
+ * requests in a minute that share either. A refused request is not counted,
+ * and the like endpoint answers it with HTTP 429 and Retry-After. The
+ * requests are kept in the shared rate limit store; see throttle.php.
  * Before migration 0039 has created its table, likes are not limited. Any
  * other failure of the store fails the like request, as a failure of the
  * attempt table did.
@@ -70,7 +89,7 @@ function bms_stream_like_enforce_rate_limit(string $visitorHash): void
         throw $e;
     }
     if (!$take['allowed']) {
-        throw new RuntimeException('Too many like attempts. Try again in a moment.');
+        throw new BmsLikeRateLimitException(max(1, $take['retry_after']));
     }
 }
 

@@ -10,7 +10,10 @@
  *   resends, password reset requests, comments, likes, and the Remote API
  *   per token and per client address. These checks use only HTTP and the
  *   tables earlier versions have, so BMS_THROTTLE_TEST_SOURCE can point at
- *   a checkout of an earlier commit to see the same answers there. Mobile
+ *   a checkout of an earlier commit to see the same answers there. Where
+ *   Work 64A changed an answer, a tree with the shared store is checked for
+ *   the new one and an earlier tree for the old: a like over the limit gets
+ *   HTTP 429 with Retry-After, where it got HTTP 422. Mobile
  *   sharing, ActivityPub lookups and inbound ActivityPub activities trip in
  *   service-worker-runtime-test.php, activitypub-inbox-limits-test.php and
  *   api-database-smoke-test.php.
@@ -215,6 +218,7 @@ const TH_RESEND_ANSWER = 'If that account is pending email verification, a fresh
 const TH_RESET_ANSWER = 'If an account matches that information, a password reset email has been sent.';
 const TH_COMMENTS_REFUSED = 'You have posted several comments in a short time. Try again in about';
 const TH_COMMENT_FAILED = 'Comment could not be saved. Check the form and try again.';
+const TH_LIKES_REFUSED = 'Too many like attempts. Try again in a moment.';
 
 $site = th_site($source);
 fwrite(STDOUT, 'Source: ' . ($source === dirname(__DIR__) ? 'this tree' : $source) . ' / ' . bts_pdo()->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n");
@@ -317,18 +321,30 @@ bts_section('Comments trip where they always have', static function () use ($sit
     bts_check(!in_array(429, $ownerStatuses, true) && bts_row($site, 'comments', 'body = ?', ['Owner comment 7']) !== [], 'The owner, who moderates comments, is not limited');
 });
 
-bts_section('Likes trip where they always have', static function () use ($site): void {
+bts_section('Likes trip where they always have', static function () use ($site, $hasStore): void {
     $jar = [];
     $statuses = [];
+    $retries = [];
     for ($like = 1; $like <= 30; $like++) {
-        $statuses[] = th_like($site, $jar, '127.0.0.38')['status'];
+        $taken = th_like($site, $jar, '127.0.0.38');
+        $statuses[] = $taken['status'];
+        $retries[] = bts_header($taken, 'Retry-After');
     }
     $refused = th_like($site, $jar, '127.0.0.38');
-    bts_check(array_unique($statuses) === [200], 'Thirty like requests in a minute are taken (' . bts_show(array_count_values($statuses)) . ')');
-    bts_check($refused['status'] === 422 && (json_decode($refused['body'], true)['message'] ?? '') === 'Could not process like request.', 'The 31st gets HTTP 422: Could not process like request. (HTTP ' . $refused['status'] . ')');
+    bts_check(array_unique($statuses) === [200] && array_unique($retries) === [''], 'Thirty like requests in a minute are taken, without Retry-After (' . bts_show(array_count_values($statuses)) . ')');
+    $retry = bts_header($refused, 'Retry-After');
+    $message = (string)(json_decode($refused['body'], true)['message'] ?? '');
+    if ($hasStore) {
+        bts_check($refused['status'] === 429 && $message === TH_LIKES_REFUSED && ctype_digit($retry) && (int)$retry >= 40 && (int)$retry <= 61,
+            'The 31st gets HTTP 429, Retry-After ' . $retry . ': ' . $message . ' (HTTP ' . $refused['status'] . ')');
+    } else {
+        // Before Work 64A a like over the limit got the like endpoint's
+        // general answer.
+        bts_check($refused['status'] === 422 && $message === 'Could not process like request.' && $retry === '', 'The 31st gets HTTP 422: Could not process like request. (HTTP ' . $refused['status'] . ')');
+    }
     $fresh = [];
     $refusedAddress = th_like($site, $fresh, '127.0.0.38');
-    bts_check($refusedAddress['status'] === 422, 'A new browser at that address is refused too');
+    bts_check($refusedAddress['status'] === ($hasStore ? 429 : 422), 'A new browser at that address is refused too (HTTP ' . $refusedAddress['status'] . ')');
     $other = [];
     bts_check(th_like($site, $other, '127.0.0.39')['status'] === 200, 'Another address is taken');
 });
