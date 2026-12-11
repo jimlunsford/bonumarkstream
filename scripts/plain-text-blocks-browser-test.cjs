@@ -9,7 +9,10 @@
 // and pasted (empty). Writes results.json:
 //   counted  the word and character counts the Visual pane shows for counted
 //   typed    the counts after Enter, "Beta", Shift+Enter, "Gamma" are typed
-//            after "Alpha" in the Visual pane
+//            after "Alpha" in the Visual pane; the Markdown that Markdown
+//            mode then shows; the HTML of the Visual pane's block that holds
+//            "Beta" when it is shown again from that Markdown (Work 65A);
+//            and whether Update Post saved it
 //   pasted   the Markdown of pasted after HTML is pasted into its empty
 //            Visual pane, as Markdown mode shows it, and whether Update Post
 //            saved it
@@ -103,6 +106,15 @@ const PASTED = '<dl><dt>Term</dt><dd>Definition</dd></dl>'
       await page.keyboard.press('Shift+Enter');
       await page.keyboard.type('Gamma');
       result.typed = await counts();
+      await mode('markdown');
+      result.typed.markdown = await page.locator('#body_markdown').inputValue();
+      await mode('visual');
+      result.typed.visual = await page.evaluate(() => {
+        const block = Array.from(document.querySelectorAll('#visual-editor p')).find((node) => node.textContent.includes('Beta'));
+        return block ? block.innerHTML : null;
+      });
+      await Promise.all([page.waitForNavigation(), page.locator('.publish-main-button').first().click()]);
+      result.typed.saved = true;
     });
 
     await step('Pasted HTML', async () => {

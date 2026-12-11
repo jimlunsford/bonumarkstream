@@ -1,5 +1,5 @@
 {
-    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C and Work 59D added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
+    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C, Work 59D, and Work 65A added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
     "renderer": "7afeee0",
     "cases": {
         "headings": {
@@ -105,6 +105,10 @@
         "paragraph-lines": {
             "public": "<p>Alpha paragraph.</p>\n<p>First line of a wrapped paragraph second line of it indented third line last line with two trailing spaces final line.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>First line of a wrapped paragraph second line of it indented third line last line with two trailing spaces final line.</p>\n<p>Omega paragraph.</p>"
+        },
+        "paragraph-breaks": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Break line one with <strong>bold across</strong> a break break line three</p>\n<blockquote><p>Quoted break next quoted line</p>\n<pre><code>quoted code</code></pre></blockquote>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Break line one with <strong>bold across</strong> a break break line three</p>\n<blockquote><p>Quoted break next quoted line</p>\n<pre><code>quoted code</code></pre></blockquote>\n<p>Omega paragraph.</p>"
         },
         "inline-links": {
             "public": "<p>Alpha paragraph.</p>\n<p>Intro with a <a href=\"https://example.com/docs\" title=\"Docs title\">titled link</a> and <img src=\"/media/diagram.png\" alt=\"A diagram\" loading=\"lazy\" decoding=\"async\" title=\"Diagram title\">, a <a href=\"https://example.com/plain\">plain link</a>, an <a href=\"https://example.com/e\" title=\"\">empty title</a>, <img src=\"/media/no-alt.png\" alt=\"\" loading=\"lazy\" decoding=\"async\"> and a <a href=\"/local/path#frag\"><strong>bold label</strong></a>. End of inline.</p>\n<p>Omega paragraph.</p>",

@@ -121,6 +121,16 @@ function corpus_cases(): array
             ['p', 'final line.', ' Edited.', 'final line.', 'final line. Edited.'],
             ['p', 'second line of it', ' too', "second line of it\n", "second line of it too\n"],
         ]],
+        // Work 65A: a line that ends in two or more spaces ends in a line
+        // break, in a paragraph, across bold, and in a quote; a code line in
+        // a quote still loses its trailing spaces.
+        ['paragraph-breaks', "Break line one  \nwith **bold  \nacross** a break   \nbreak line three\n\n> Quoted break  \n> next quoted line\n>\n> ```\n> quoted code  \n> ```", [
+            ['p', 'Break line one', ' edited', "Break line one  \n", "Break line one edited  \n"],
+            ['strong', 'across', ' x', 'across**', 'across x**'],
+            ['p', 'break line three', '!', 'break line three', 'break line three!'],
+            ['blockquote p', 'next quoted line', ' edited', '> next quoted line', '> next quoted line edited'],
+            ['blockquote pre', 'quoted code', '!', "> quoted code  \n", "> quoted code!\n"],
+        ]],
         ['inline-links', "Intro with a [titled link](https://example.com/docs \"Docs title\") and ![A diagram](/media/diagram.png \"Diagram title\"), a [plain link](https://example.com/plain), an [empty title](https://example.com/e \"\"), ![](/media/no-alt.png) and a [**bold label**](/local/path#frag). End of inline.", [
             ['p', 'End of inline.', ' Edited.', 'End of inline.', 'End of inline. Edited.'],
             ['a', 'plain', 'er', '[plain link](', '[plainer link]('],

@@ -54,6 +54,17 @@
  * - mdCleanUrl() agrees with bms_clean_url() on tel: addresses and on the
  *   generated URLs, which now include ones that start with tel:.
  *
+ * Work 65A: what readers see in a post.
+ *
+ * - Item 1, line breaks: a paragraph line that ends in two or more spaces
+ *   ends in a line break, as the editor writes a typed one. The corpus
+ *   cases paragraph-lines and paragraph-breaks must render 7afeee0's HTML
+ *   with their breaks, and further inputs check spaces and tabs, the last
+ *   line, quotes, code in a quote, bold, code spans, links, images, raw
+ *   images, bare links, and escaping; where a break falls inside a code
+ *   span, an attribute, a title, or a link's text, it reads as a space, as
+ *   before.
+ *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
  */
@@ -119,6 +130,18 @@ $changed = [
     ],
 ];
 
+// Work 65A: the corpus cases this Work changes, each as 7afeee0 rendered
+// it with the pieces of its HTML named here replaced, from => to, in both
+// modes.
+$work65a = [
+    // Item 1: a line that ends in two spaces ends in a line break.
+    'paragraph-lines' => ['last line with two trailing spaces final line.' => "last line with two trailing spaces<br>\nfinal line."],
+    'paragraph-breaks' => [
+        'Break line one with <strong>bold across</strong> a break break line three' => "Break line one<br>\nwith <strong>bold<br>\nacross</strong> a break<br>\nbreak line three",
+        'Quoted break next quoted line' => "Quoted break<br>\nnext quoted line",
+    ],
+];
+
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
 $before = is_array($snapshot['cases'] ?? null) ? $snapshot['cases'] : [];
 $runs = corpus_runs();
@@ -136,6 +159,15 @@ foreach ($runs as $run) {
         $expected = '<p>' . CORPUS_ALPHA . '</p>' . "\n" . $lists[$id] . "\n" . '<p>' . CORPUS_OMEGA . '</p>';
         renderer_check($now['public'] === $expected && $now['plain'] === $expected, 'Corpus case ' . $id . ' renders its lists nested and numbered as written' . ($now['public'] === $expected ? '' : ' (' . json_encode($now['public'], JSON_UNESCAPED_SLASHES) . ')'));
         renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
+        continue;
+    }
+    if (isset($work65a[$id])) {
+        foreach (['public', 'plain'] as $mode) {
+            $was = (string)($before[$id][$mode] ?? '');
+            $found = array_filter(array_keys($work65a[$id]), static fn(string $from): bool => substr_count($was, $from) === 1);
+            $expected = strtr($was, $work65a[$id]);
+            renderer_check(count($found) === count($work65a[$id]) && $now[$mode] === $expected, 'Corpus case ' . $id . ' (' . $mode . ') renders as at 7afeee0, but for what Work 65A changes' . ($now[$mode] === $expected ? '' : ' (' . json_encode($now[$mode], JSON_UNESCAPED_SLASHES) . ')'));
+        }
         continue;
     }
     if (isset($changed[$id])) {
@@ -229,6 +261,44 @@ $asBefore = [
 foreach ($asBefore as $label => [$markdown, $expected]) {
     $html = bms_markdown_to_html($markdown, false);
     renderer_check($html === $expected, $label . ' renders as before (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+}
+
+// Work 65A, item 1: line breaks. [Markdown, the HTML it must render.]
+$breaks = [
+    'Two spaces end a line in a break' => ["a  \nb", "<p>a<br>\nb</p>"],
+    'More spaces end a line in one break' => ["a     \nb", "<p>a<br>\nb</p>"],
+    'Spaces after a tab end a line in a break' => ["a\t  \nb", "<p>a<br>\nb</p>"],
+    'One space does not' => ["a \nb", '<p>a b</p>'],
+    'A tab does not' => ["a\t\nb", '<p>a b</p>'],
+    'Spaces before a tab do not' => ["a  \t\nb", '<p>a b</p>'],
+    'A backslash does not, and shows' => ["a\\\nb", '<p>a\\ b</p>'],
+    'Each line of a paragraph can end in a break' => ["a  \nb  \nc\nd", "<p>a<br>\nb<br>\nc d</p>"],
+    'The last line of a paragraph does not' => ["a  \n\nb", "<p>a</p>\n<p>b</p>"],
+    'The last line of a body does not' => ['a  ', '<p>a</p>'],
+    'A line before a heading is the last of its paragraph' => ["a  \n## H", "<p>a</p>\n" . '<h2 id="h">H</h2>'],
+    'A line before a list is the last of its paragraph' => ["a  \n- b", "<p>a</p>\n<ul><li>b</li></ul>"],
+    'The next line keeps its words, not its indentation' => ["a  \n    b", "<p>a<br>\nb</p>"],
+    'A heading is one line' => ['## Head  ', '<h2 id="head">Head</h2>'],
+    'A list item is one line' => ["- a  \n- b", '<ul><li>a</li><li>b</li></ul>'],
+    'A table cell is one line' => ["| a  | b  |\n| --- | --- |\n| c  | d  |", '<div class="markdown-table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>c</td><td>d</td></tr></tbody></table></div>'],
+    'A break in a quote' => ["> a  \n> b", "<blockquote><p>a<br>\nb</p></blockquote>"],
+    'A break in a nested quote' => ["> > a  \n> > b", "<blockquote><blockquote><p>a<br>\nb</p></blockquote></blockquote>"],
+    'A code line in a quote still loses its trailing spaces' => ["> ```\n> code  \n> more\t\n> ```", '<blockquote><pre><code>code' . "\n" . 'more</code></pre></blockquote>'],
+    'A code line outside a quote keeps them' => ["```\ncode  \n```", "<pre><code>code  </code></pre>"],
+    'A break inside bold' => ["**a  \nb**", "<p><strong>a<br>\nb</strong></p>"],
+    'A break inside italic' => ["_a  \nb_", "<p><em>a<br>\nb</em></p>"],
+    'A break inside a code span is a space' => ["`a  \nb`", '<p><code>a b</code></p>'],
+    'A break inside a link\'s text is a space' => ["[a  \nb](https://example.com/x)", '<p><a href="https://example.com/x">a b</a></p>'],
+    'A break inside a link\'s title is a space' => ["[a](https://example.com/x \"t  \nu\")", '<p><a href="https://example.com/x" title="t u">a</a></p>'],
+    'A break inside an image\'s alt text and title is a space' => ["![a  \nb](/i.png \"t  \nu\")", '<p><img src="/i.png" alt="a b" loading="lazy" decoding="async" title="t u"></p>'],
+    'A break inside a raw image is a space' => ["<img src=\"/i.png\"  \nalt=\"a  \nb\">", '<p><img src="/i.png" alt="a b" loading="lazy" decoding="async"></p>'],
+    'A bare link ends before a break' => ["See https://example.com/x  \nnext", "<p>See <a href=\"https://example.com/x\">https://example.com/x</a><br>\nnext</p>"],
+    'Text around a break is escaped once' => ["5 < 6 &  \n<b>x</b> \"q\"", "<p>5 &lt; 6 &amp;<br>\n&lt;b&gt;x&lt;/b&gt; \"q\"</p>"],
+    'A non-breaking space counts as a space' => ["a\u{00A0}\u{00A0}\nb", "<p>a<br>\nb</p>"],
+];
+foreach ($breaks as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Line breaks: ' . $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
 }
 
 // Work 59C (M15): the editor's copy of bms_clean_url(), mdCleanUrl() in

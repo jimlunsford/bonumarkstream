@@ -614,13 +614,19 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             return $text !== '' ? "\n" . $this->markdownAsHtml('- ' . $text) : '';
         }, $html) ?? $html;
 
-        $html = preg_replace('#<br\s*/?>#i', "\n", $html) ?? $html;
+        // A line break, with the new line written after it, waits under a key
+        // that text cannot spell until the text is laid out, and is then
+        // written as two spaces at the end of its line (lineBreaks()).
+        $break = 'bmsbreak' . bin2hex(random_bytes(8));
+        $html = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', $break . "\n", $html) ?? $html;
         $html = preg_replace('#</(p|div|section|article|blockquote|ul|ol)>#i', "\n\n", $html) ?? $html;
         $html = preg_replace('#<(p|div|section|article|blockquote|ul|ol)[^>]*>#i', "\n\n", $html) ?? $html;
         $html = bms_html_strip_tags(bms_html_block_spaces($html));
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $html = preg_replace('/[ \t]+/', ' ', $html) ?? $html;
         $html = preg_replace('/\n[ \t]+/', "\n", $html) ?? $html;
+        $html = preg_replace('/\n{3,}/', "\n\n", $html) ?? $html;
+        $html = BMS_HtmlMarkdown::lineBreaks(trim($html), $break);
         $html = preg_replace('/\n{3,}/', "\n\n", $html) ?? $html;
 
         return strtr(trim($html), $structures);

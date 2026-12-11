@@ -65,8 +65,8 @@
  * and its text field plain text: both are stored as written, so "Vec<T>"
  * and "I <3 this" stay, and the public page shows them as written. An HTML
  * body becomes Markdown blocks: its paragraphs apart, a line break kept as
- * a new line, and its lists as lists, with a nested list and a numbered
- * list's start number; the public page shows those blocks.
+ * a line break (Work 65A), and its lists as lists, with a nested list and a
+ * numbered list's start number; the public page shows those blocks.
  *
  * Generic JSON links and images (Work 59F, L61). In an HTML body laid out
  * in blocks, and in one with only inline tags, a link becomes a Markdown
@@ -86,6 +86,15 @@
  * the code after it goes in a new code block, so the rest of the post is
  * not read as code. In a list item, a quote and a code block stay one line.
  * The public page shows the quotes, code blocks, and rule.
+ *
+ * Line breaks (Work 65A). A <br> in a WordPress post, and in a Generic JSON
+ * HTML body with blocks and with only inline tags, is stored as a line
+ * break: two spaces at the end of its line. A <br> written with attributes
+ * or as <br />, and one followed by a new line, is one break; two in a row
+ * end the paragraph; one at the start or end of a paragraph, or before a
+ * block, adds nothing; one in a link's text, a heading, a list item, or a
+ * table cell is a space; one in a quote stays in the quote. The public
+ * pages show each break.
  *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -475,7 +484,7 @@ bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($sour
     $markdown = "Rust's `Vec<T>` holds a list. Vec<T> and Option<Box<T>> are generic, and I <3 this.\n\n- One\n- Two";
     $text = 'Plain text: Vec<T> & Option<Box<T>>, a<b then, and I <3 this.';
     $html = '<p>First paragraph</p><p>Line one<br>line two</p><ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul><ol start="3"><li>Third</li><li>Fourth</li></ol><p>Last paragraph</p>';
-    $blocks = "First paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n3. Third\n4. Fourth\n\nLast paragraph";
+    $blocks = "First paragraph\n\nLine one  \nline two\n\n- Item one\n- Item two\n  - Nested item\n\n3. Third\n4. Fourth\n\nLast paragraph";
     importers_import($site, $owner, 'bodies.json', 'application/json', (string)json_encode(['posts' => [
         ['title' => 'JSON markdown field', 'slug' => 'json-markdown-field', 'markdown' => $markdown, 'date' => '2024-05-01T10:00:00Z', 'status' => 'published'],
         ['title' => 'JSON text field', 'slug' => 'json-text-field', 'text' => $text, 'date' => '2024-05-02T10:00:00Z', 'status' => 'published'],
@@ -499,7 +508,7 @@ bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($sour
         ['json-markdown-field', '<ul><li>One</li><li>Two</li></ul>', 'its Markdown list'],
         ['json-text-field', 'Plain text: Vec&lt;T&gt; &amp; Option&lt;Box&lt;T&gt;&gt;, a&lt;b then, and I &lt;3 this.', 'the text as written'],
         ['json-html-body', '<p>First paragraph</p>', 'the first paragraph on its own'],
-        ['json-html-body', '<p>Line one line two</p>', 'the paragraph with a line break, apart from the others'],
+        ['json-html-body', "<p>Line one<br>\nline two</p>", 'the paragraph with its line break, apart from the others'],
         ['json-html-body', '<ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>', 'the list, with its nested list'],
         ['json-html-body', '<ol start="3"><li>Third</li><li>Fourth</li></ol>', 'the numbered list, starting at 3'],
         ['json-html-body', '<p>Last paragraph</p>', 'the last paragraph on its own'],
@@ -715,6 +724,48 @@ bts_section('Generic JSON quotes, code blocks, and rules (Work 59F, L62)', stati
         ['<p>After.</p>', 'the paragraph after them'],
     ] as [$needle, $what]) {
         bts_check(str_contains($page, $needle), 'The public page shows ' . $what . ': ' . bts_show($needle));
+    }
+    bts_site_stop($site);
+});
+
+bts_section('Line breaks in imports (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    // [slug, HTML, the Markdown stored, the HTML each paragraph is shown as].
+    $wordpress = [
+        ['wp-break', '<p>Line one<br>line two<br />line three<br class="x">line four</p>', "Line one  \nline two  \nline three  \nline four", ["<p>Line one<br>\nline two<br>\nline three<br>\nline four</p>"]],
+        ['wp-break-newline', "Classic line<br />\nnext line\n\nNext paragraph", "Classic line  \nnext line\n\nNext paragraph", ["<p>Classic line<br>\nnext line</p>", '<p>Next paragraph</p>']],
+        ['wp-break-double', '<p>Before<br><br>after</p>', "Before\n\nafter", ['<p>Before</p>', '<p>after</p>']],
+        ['wp-break-ends', '<p><br>Start and end<br></p><p>Before a list<br></p><ul><li>Item<br>one</li></ul>', "Start and end\n\nBefore a list\n\n- Item one", ['<p>Start and end</p>', '<p>Before a list</p>', '<ul><li>Item one</li></ul>']],
+        ['wp-break-inline', '<h2>Head<br>line</h2><p><a href="https://example.com/">Link<br>label</a> then<br>more</p>', "## Head line\n\n[Link label](https://example.com/) then  \nmore", ['<h2 id="head-line">Head line</h2>', "<p><a href=\"https://example.com/\">Link label</a> then<br>\nmore</p>"]],
+    ];
+    $json = [
+        ['json-break-inline', "Inline one<br>inline two<br/>\ninline three", "Inline one  \ninline two  \ninline three", ["<p>Inline one<br>\ninline two<br>\ninline three</p>"]],
+        ['json-break-blocks', '<p>Block one<br>block two</p><blockquote><p>Quoted<br>lines</p></blockquote><table><tr><td>Cell<br>one</td><td>B</td></tr></table>', "Block one  \nblock two\n\n> Quoted  \n> lines\n\n| Cell one | B |\n| --- | --- |", ["<p>Block one<br>\nblock two</p>", "<blockquote><p>Quoted<br>\nlines</p></blockquote>", '<th>Cell one</th><th>B</th>']],
+        ['json-break-link', '<a href="https://example.com/">Link<br>text</a> and<br>more', "[Link text](https://example.com/) and  \nmore", ["<p><a href=\"https://example.com/\">Link text</a> and<br>\nmore</p>"]],
+    ];
+    $posts = [];
+    foreach ($wordpress as $index => [$slug, $html]) {
+        $posts[] = ['id' => 81 + $index, 'title' => 'Break ' . $index, 'slug' => $slug, 'html' => $html, 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish'];
+    }
+    importers_import($site, $owner, 'breaks.xml', 'text/xml', importers_wxr($posts));
+    $records = [];
+    foreach ($json as $index => [$slug, $html]) {
+        $records[] = ['title' => 'JSON break ' . $index, 'slug' => $slug, 'body' => $html, 'date' => '2024-05-01T10:00:00Z', 'status' => 'published'];
+    }
+    importers_import($site, $owner, 'breaks.json', 'application/json', (string)json_encode(['posts' => $records]));
+
+    $cases = array_merge($wordpress, $json);
+    $bodies = importers_bodies($site, array_column($cases, 0));
+    $visitor = [];
+    foreach ($cases as [$slug, $html, $markdown, $shown]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $markdown, $slug . ': ' . bts_show($html) . ' is stored as ' . bts_show($markdown) . ($stored === $markdown ? '' : ' (stored ' . bts_show($stored) . ')'));
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $page = $response['status'] === 200 ? (string)$response['body'] : '';
+        foreach ($shown as $needle) {
+            bts_check(str_contains($page, $needle), 'The public page of ' . $slug . ' shows ' . bts_show($needle));
+        }
     }
     bts_site_stop($site);
 });

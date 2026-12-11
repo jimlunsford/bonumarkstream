@@ -14,7 +14,8 @@ Blank lines separate blocks. Bonumark reads each block from its first line and c
 ### Paragraphs
 
 - Lines next to each other form one paragraph: Bonumark joins them with a space. A blank line starts a new paragraph.
-- A paragraph has no line breaks. Two spaces or a backslash at the end of a line do not make one, and the backslash is shown.
+- A line that ends in two or more spaces, non-breaking spaces included, ends in a line break: the next line starts on a new line of the same paragraph. The editor writes a line break typed in the Visual pane this way. One space, a tab, or a backslash at the end of a line makes no break, and the backslash is shown. The last line of a paragraph has no break.
+- A heading, a list item, and a table cell are one line each. Where a line break falls inside code, a link's label, an image's alt text, or a title, it shows as a space.
 - A paragraph ends where the next line starts a heading, a code fence, a blockquote, a list item, or a table, even without a blank line.
 - A line of `---` directly under a paragraph line joins the paragraph as text. Leave a blank line above a horizontal rule.
 - A line that starts with a number, a full stop, and a space is a list item, even under a paragraph line: `2026. was a good year` becomes a numbered list that starts at 2026. A line that starts with `-`, `*`, or `+` and a space is a list item too.
@@ -180,6 +181,6 @@ A backslash in an address counts as `/`. Every other address is refused: a link 
 - Strikethrough (`~~text~~`), reference links (`[label][1]`), footnotes (`[^1]`), and task-list boxes (`- [ ]`): shown as typed.
 - Headings underlined with `===` or `---`: the underline joins the paragraph as text.
 - Backslash escapes: the backslash is shown, and the character after it keeps its meaning.
-- Line breaks inside a paragraph: start a new paragraph instead.
+- A backslash at the end of a line as a line break: end the line with two spaces instead.
 - Indented code blocks: use a fence.
 - Addresses in angle brackets: write the address on its own.

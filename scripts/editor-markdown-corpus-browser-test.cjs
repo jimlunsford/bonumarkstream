@@ -12,7 +12,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || process.env.BMS_DB_DANGER_RESET
   throw Error('A disposable loopback install is required.');
 }
 const {runs, forms, links} = JSON.parse(fs.readFileSync(path.join(out, 'cases.json'), 'utf8'));
-const result = {version: '', editors: {}, public_lists: {}, public_targets: {}, saved: [], links: {}};
+const result = {version: '', editors: {}, public_lists: {}, public_targets: {}, public_breaks: {}, saved: [], links: {}};
 
 // Runs in the page: the outermost lists in the element selector names, or
 // in html, each as its kind, the number it starts at, and its items, each
@@ -55,6 +55,32 @@ const targetsIn = ({selector, html}) => {
   if (!root) { return null; }
   return Array.from(root.querySelectorAll('a[href], img[src], audio[src], video[src], source[src]'))
     .map((node) => node.tagName.toLowerCase() + ' ' + node.getAttribute(node.tagName === 'A' ? 'href' : 'src'));
+};
+
+// Runs in the page: each block in the element selector names, or in html,
+// that holds a line break (<br>), as its text with each break written as
+// "|", in document order (Work 65A).
+const breaksIn = ({selector, html}) => {
+  let root = null;
+  if (typeof html === 'string') {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    root = template.content;
+  } else {
+    root = document.querySelector(selector);
+  }
+  if (!root) { return null; }
+  const blocks = [];
+  root.querySelectorAll('br').forEach((br) => {
+    const block = br.parentElement && br.parentElement.closest('p, li, td, th, h1, h2, h3, h4, h5, h6');
+    if (block && blocks.indexOf(block) === -1) { blocks.push(block); }
+  });
+  const text = (node) => Array.from(node.childNodes).map((child) => {
+    if (child.nodeType === 3) { return child.nodeValue; }
+    if (child.nodeType !== 1) { return ''; }
+    return child.tagName === 'BR' ? '|' : text(child);
+  }).join('');
+  return blocks.map((block) => text(block).replace(/\s+/g, ' ').replace(/ ?\| ?/g, '|').trim());
 };
 
 (async () => {
@@ -149,9 +175,15 @@ const targetsIn = ({selector, html}) => {
             pane: await page.evaluate(targetsIn, {selector: '#visual-editor'}),
             server: await page.evaluate(targetsIn, {html: run.html}),
           };
+          // Its line breaks, and the server's.
+          outcome.breaks = {
+            pane: await page.evaluate(breaksIn, {selector: '#visual-editor'}),
+            server: await page.evaluate(breaksIn, {html: run.html}),
+          };
           outcome.none = await read();
           await mode('preview');
           outcome.targets.preview = await page.evaluate(targetsIn, {selector: '[data-editor-preview]'});
+          outcome.breaks.preview = await page.evaluate(breaksIn, {selector: '[data-editor-preview]'});
           await show(run.markdown);
           await touch(run.edits[0]);
           outcome.touch = await read();
@@ -185,12 +217,15 @@ const targetsIn = ({selector, html}) => {
       await mode('visual');
       const pane = await page.evaluate(listsIn, {selector: '#visual-editor'});
       const paneTargets = await page.evaluate(targetsIn, {selector: '#visual-editor'});
+      const paneBreaks = await page.evaluate(breaksIn, {selector: '#visual-editor'});
       await mode('preview');
       const previewTargets = await page.evaluate(targetsIn, {selector: '[data-editor-preview]'});
+      const previewBreaks = await page.evaluate(breaksIn, {selector: '[data-editor-preview]'});
       await page.goto(base + publicUrl);
       const shown = await page.evaluate(listsIn, {selector: content});
       result.public_lists[type] = {slug, pane, public: shown};
       result.public_targets[type] = {slug, pane: paneTargets, preview: previewTargets, public: await page.evaluate(targetsIn, {selector: content})};
+      result.public_breaks[type] = {slug, pane: paneBreaks, preview: previewBreaks, public: await page.evaluate(breaksIn, {selector: content})};
     }
 
     // The real Admin forms, on whole-corpus bodies.

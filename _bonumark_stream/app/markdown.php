@@ -6,6 +6,18 @@ function bms_markdown_normalize_public_spacing(string $text): string
 
 function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): string
 {
+    return bms_markdown_render($markdown, $stripFirstH1, false);
+}
+
+/**
+ * The blocks of $markdown as HTML. $quoted is true inside a quote, whose
+ * lines reach here with the > marker removed and the rest of the line,
+ * trailing spaces included, as written: a paragraph line there can end in
+ * a line break, and a code line loses its trailing white space, as it
+ * always has.
+ */
+function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted): string
+{
     $markdown = str_replace(["\r\n", "\r"], "\n", $markdown);
     $markdown = bms_markdown_normalize_public_spacing($markdown);
     $markdown = bms_markdown_normalize_imported_html_images($markdown);
@@ -32,7 +44,7 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
             $code = [];
             $i++;
             while ($i < $count && !preg_match('/^```\s*$/', trim($lines[$i]))) {
-                $code[] = $lines[$i];
+                $code[] = $quoted ? rtrim($lines[$i]) : $lines[$i];
                 $i++;
             }
             $i++;
@@ -65,11 +77,11 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
 
         if (preg_match('/^>\s?(.*)$/', $line)) {
             $quote = [];
-            while ($i < $count && preg_match('/^>\s?(.*)$/', rtrim($lines[$i]), $m)) {
+            while ($i < $count && preg_match('/^>\s?(.*)$/', $lines[$i], $m)) {
                 $quote[] = $m[1];
                 $i++;
             }
-            $html[] = '<blockquote>' . bms_markdown_to_html(implode("\n", $quote), false) . '</blockquote>';
+            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true) . '</blockquote>';
             continue;
         }
 
@@ -79,7 +91,7 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
             continue;
         }
 
-        $paragraph = [$line];
+        $paragraph = [$lines[$i]];
         $i++;
         while ($i < $count) {
             $next = rtrim($lines[$i]);
@@ -90,13 +102,33 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
             if (preg_match('/^(#{1,6})\s+/', $next) || preg_match('/^```/', trim($next)) || preg_match('/^>\s?/', $next) || preg_match('/^\s*[-*+]\s+/', $next) || preg_match('/^\s*\d+\.\s+/', $next) || bms_is_table_start($lines, $i)) {
                 break;
             }
-            $paragraph[] = $next;
+            $paragraph[] = $lines[$i];
             $i++;
         }
-        $html[] = '<p>' . bms_inline_markdown(implode(' ', array_map('trim', $paragraph))) . '</p>';
+        $html[] = '<p>' . bms_inline_markdown(bms_markdown_paragraph_text($paragraph)) . '</p>';
     }
 
     return implode("\n", $html);
+}
+
+/**
+ * The text of a paragraph from its lines as written: each line trimmed, and
+ * joined to the next by a new line where it ends in two or more spaces, a
+ * line break, or else by a space. The last line never ends in a break.
+ *
+ * @param list<string> $lines
+ */
+function bms_markdown_paragraph_text(array $lines): string
+{
+    $text = '';
+    $last = count($lines) - 1;
+    foreach ($lines as $index => $line) {
+        $text .= trim($line);
+        if ($index < $last) {
+            $text .= preg_match('/ {2,}$/', $line) === 1 ? "\n" : ' ';
+        }
+    }
+    return $text;
 }
 
 /**
@@ -457,7 +489,7 @@ function bms_markdown_normalize_raw_images(string $text, array &$placeholders, s
         $nonce = bms_markdown_placeholder_nonce();
     }
     return preg_replace_callback('#<img\b([^>]*)>#i', static function (array $matches) use (&$placeholders, $nonce): string {
-        $attributes = (string)($matches[1] ?? '');
+        $attributes = bms_markdown_one_line((string)($matches[1] ?? ''));
         if (bms_markdown_contains_placeholder($attributes)) {
             // A placeholder inside raw image attributes is left as text.
             return (string)$matches[0];
@@ -474,6 +506,17 @@ function bms_markdown_normalize_raw_images(string $text, array &$placeholders, s
     }, $text) ?? $text;
 }
 
+/**
+ * Inline text reaches the inline rules with a new line only where a
+ * paragraph line ended in a line break (bms_markdown_paragraph_text()).
+ * Where the break falls inside a code span, an attribute, or a title, it
+ * reads as a space there, as every line join once did.
+ */
+function bms_markdown_one_line(string $value): string
+{
+    return str_replace("\n", ' ', $value);
+}
+
 function bms_inline_markdown(string $text): string
 {
     // Placeholder keys use a random per-call namespace and a marker character
@@ -484,7 +527,7 @@ function bms_inline_markdown(string $text): string
     $placeholders = [];
     $text = preg_replace_callback('/`([^`]+)`/', function ($m) use (&$placeholders, $nonce) {
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
-        $placeholders[$key] = '<code>' . htmlspecialchars($m[1], ENT_QUOTES, 'UTF-8') . '</code>';
+        $placeholders[$key] = '<code>' . htmlspecialchars(bms_markdown_one_line($m[1]), ENT_QUOTES, 'UTF-8') . '</code>';
         return $key;
     }, $text) ?? $text;
 
@@ -502,7 +545,7 @@ function bms_inline_markdown(string $text): string
             $src = substr($src, 1, -1);
         }
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
-        $placeholders[$key] = bms_markdown_image_html($src, (string)$m[1], isset($m[3]) ? (string)$m[3] : '');
+        $placeholders[$key] = bms_markdown_image_html($src, bms_markdown_one_line((string)$m[1]), isset($m[3]) ? bms_markdown_one_line((string)$m[3]) : '');
         return $key;
     }, $text) ?? $text;
 
@@ -523,7 +566,7 @@ function bms_inline_markdown(string $text): string
         } elseif ($type === 'video') {
             $html = '<video controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></video>';
         } else {
-            $title = isset($m[3]) ? ' title="' . htmlspecialchars($m[3], ENT_QUOTES, 'UTF-8') . '"' : '';
+            $title = isset($m[3]) ? ' title="' . htmlspecialchars(bms_markdown_one_line($m[3]), ENT_QUOTES, 'UTF-8') . '"' : '';
             $html = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $title . '>' . strtr(bms_markdown_emphasis($label), $placeholders) . '</a>';
         }
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
@@ -534,6 +577,9 @@ function bms_inline_markdown(string $text): string
     $text = bms_autolink_plain_urls($text, $placeholders, $nonce);
 
     $text = bms_markdown_emphasis($text);
+
+    // A new line is left only where a paragraph line ended in a line break.
+    $text = str_replace("\n", "<br>\n", $text);
 
     // One pass: a substituted value is never searched for further keys.
     $text = strtr($text, $placeholders);
