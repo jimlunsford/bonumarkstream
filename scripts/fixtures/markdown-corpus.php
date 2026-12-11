@@ -209,7 +209,8 @@ function corpus_cases(): array
         ['adjacent-blocks', CORPUS_ALPHA . "\n- List right after\n## Heading right after\n> Quote right after\n```\ncode right after\n```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n" . CORPUS_OMEGA, [], true],
         ['spacing', "\n\n  " . CORPUS_ALPHA . "\n\n\n\nMiddle paragraph.   \n\t\n" . CORPUS_OMEGA . "\n\n\n", [], true],
         ['leading-title', "# Leading title\n\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
-        // Work 65A: a lone # on the first line; the line after it stays.
+        // Work 65A: a lone # on the first line takes its text from the line
+        // after it, as it did before.
         ['leading-lone-hash', "#\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
     ];
 }

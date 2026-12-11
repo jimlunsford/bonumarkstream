@@ -32,7 +32,7 @@ Blank lines separate blocks. Bonumark reads each block from its first line and c
 - A heading can hold emphasis, code, and links.
 - Each heading gets an `id`, so a link can point at it: `[See above](#a-level-2-heading)`. The id is the heading's text as typed, lowercased, with each run of characters other than A–Z, a–z, and 0–9 turned into one `-`, and no `-` at either end; it is `section` when nothing is left. `## Café & Crème` gets the id `caf-cr-me`. Two headings with the same text get the same id, and the address of a link in a heading becomes part of its id.
 
-A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out. A first line of just `#`, or `#` and spaces, is left out the same way. Only that line is left out: the line after it is kept. Blank lines and spaces before it do not change that. The API's `html` field keeps the heading, and the Profile's About text keeps a level-1 heading at its start.
+A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out. Blank lines before it do not change that. A first line of `#` with no text after it takes its text from the next line with text, even after blank lines: `#` on one line and `Harbor notes` on the next are left out together, as `# Harbor notes` is. A post that is only `#` shows the `#`. The API's `html` field keeps the heading, and the Profile's About text keeps a level-1 heading at its start.
 
 ### Emphasis
 

@@ -81,15 +81,17 @@
  *   first ")". Node.js checks that MD_ADDRESS in assets/editor.js reads the
  *   same address as bms_markdown_address_pattern() from 6,000 generated
  *   inputs and from pairs 31 to 33 deep.
- * - Item 5, three rules made plain: an address in angle brackets, as in
+ * - Item 5, two rules made plain: an address in angle brackets, as in
  *   [text](<address>), is read, spaces and parentheses included, in links,
  *   images, images inside links, and media links, and can run on to the
  *   next line of its paragraph, where the new line reads as a space; a
  *   bare address ends before a quotation mark or an angle bracket, and one
- *   that ends in & keeps it, shown once; on the public page, a lone # on
- *   the first line hides only itself, not the line after it. The corpus
- *   cases link-angle-brackets, link-angle-lines, bare-address-ends, and
- *   leading-lone-hash must render 7afeee0's HTML with each of these.
+ *   that ends in & keeps it, shown once. The corpus cases
+ *   link-angle-brackets, link-angle-lines, and bare-address-ends must
+ *   render 7afeee0's HTML with each of these. The first line keeps the
+ *   rule 213602e has: on the public page, a first line of just # takes its
+ *   text from the next line with text, and the two are left out together,
+ *   so the corpus case leading-lone-hash renders 7afeee0's HTML unchanged.
  *   Further inputs check titles, escaping with quotes, <, >, and &,
  *   javascript: and data: addresses, and long addresses. Node.js checks
  *   that MD_ANGLE and MD_BARE_ADDRESS in assets/editor.js read what the
@@ -214,12 +216,6 @@ $work65a = [
         '<a href="https://example.com/said&quot;hello&quot;">https://example.com/said"hello"</a>' => '<a href="https://example.com/said">https://example.com/said</a>"hello"',
         '<a href="https://example.com/tag&lt;b&amp;gt">https://example.com/tag&lt;b&gt</a>;' => '<a href="https://example.com/tag">https://example.com/tag</a>&lt;b&gt;',
         '<a href="https://example.com/q&amp;amp">https://example.com/q&amp</a>;' => '<a href="https://example.com/q&amp;">https://example.com/q&amp;</a>',
-    ],
-    // Item 5: on the public page, a lone # on the first line hides only
-    // itself; without the first H1 stripped, nothing changes.
-    'leading-lone-hash' => [
-        'public' => ['<p>Omega paragraph.</p>' => "<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>"],
-        'plain' => [],
     ],
 ];
 
@@ -556,18 +552,22 @@ $html = bms_markdown_to_html('x ' . $long . '"q" z', false);
 $shown = htmlspecialchars($long, ENT_QUOTES, 'UTF-8');
 renderer_check($html === '<p>x <a href="' . $shown . '">' . $shown . '</a>"q" z</p>', 'Bare addresses: an address of 400,000 characters, with 200,000 "&", is read whole');
 
-// Work 65A, item 5: on the public page, a lone # on the first line hides
-// only itself. [Markdown, the public HTML, the HTML without the first H1
-// stripped.]
+// Work 65A: the first line keeps the rule 213602e has. On the public page,
+// a first line of just # takes its text from the next line with text, even
+// after blank lines, and the two are left out together; a post that is
+// only # shows it. [Markdown, the public HTML, the HTML without the first
+// H1 stripped.]
 $leading = [
-    'A lone # before a line' => ["#\nNext\n\nPara", "<p>Next</p>\n<p>Para</p>", "<p># Next</p>\n<p>Para</p>"],
-    'A lone # before a blank line' => ["#\n\nPara", '<p>Para</p>', "<p>#</p>\n<p>Para</p>"],
-    'A # and a space' => ["# \nNext", '<p>Next</p>', '<p># Next</p>'],
-    'A # and a tab' => ["#\t\nNext", '<p>Next</p>', '<p># Next</p>'],
-    'A lone # after blank lines and spaces' => ["\n\n  #\nNext", '<p>Next</p>', '<p># Next</p>'],
-    'A lone # alone' => ['#', '', '<p>#</p>'],
-    'A lone # before a heading' => ["#\n# Title\nNext", "<h1 id=\"title\">Title</h1>\n<p>Next</p>", "<p>#</p>\n<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
-    'A lone # before a list' => ["#\n- item", '<ul><li>item</li></ul>', "<p>#</p>\n<ul><li>item</li></ul>"],
+    'A lone # takes the next line' => ["#\nNext\n\nPara", '<p>Para</p>', "<p># Next</p>\n<p>Para</p>"],
+    'A lone # takes the next line with text, after a blank line' => ["#\n\nPara", '', "<p>#</p>\n<p>Para</p>"],
+    'A lone # takes one line of a paragraph' => ["#\n\n\nNext line\nmore\n\nPara", "<p>more</p>\n<p>Para</p>", "<p>#</p>\n<p>Next line more</p>\n<p>Para</p>"],
+    'A # and a space' => ["# \nNext", '', '<p># Next</p>'],
+    'A # and a tab' => ["#\t\nNext", '', '<p># Next</p>'],
+    'A lone # after blank lines and spaces' => ["\n\n  #\nNext", '', '<p># Next</p>'],
+    'A post that is only #' => ['#', '<p>#</p>', '<p>#</p>'],
+    'A lone # before blank lines only' => ["#\n\n", '<p>#</p>', '<p>#</p>'],
+    'A lone # takes a heading after it' => ["#\n# Title\nNext", '<p>Next</p>', "<p>#</p>\n<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
+    'A lone # takes a list item after it' => ["#\n- item", '', "<p>#</p>\n<ul><li>item</li></ul>"],
     'A heading, as before' => ["# Title\nNext", '<p>Next</p>', "<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
     'A heading after blank lines, as before' => ["\n\n# Title\n\nNext", '<p>Next</p>', "<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
     '#Title is text, as before' => ["#Title\nNext", '<p>#Title Next</p>', '<p>#Title Next</p>'],
@@ -630,9 +630,10 @@ $ids = [
     'Nothing but a tag' => ['## <br>', [[2, 'section']]],
     'A first H1 with a link, and the heading after it' => ["# Title [x](https://example.com/(y))\n## Two", [[2, 'two']], [[1, 'title-x-https-example-com-y'], [2, 'two']]],
     'The same heading twice' => ["# One\n# One", [[1, 'one']], [[1, 'one'], [1, 'one']]],
-    // 213602e hid this heading on the public page: it now shows there with
-    // the id it has everywhere else.
-    'A heading after a lone # on the first line' => ["#\n## After the lone hash\nText", [[2, 'after-the-lone-hash']]],
+    // On the public page, a lone # on the first line takes this heading as
+    // its text, as 213602e does, so it shows only without the first H1
+    // stripped.
+    'A heading after a lone # on the first line' => ["#\n## After the lone hash\nText", [], [[2, 'after-the-lone-hash']]],
 ];
 foreach ($ids as $label => $case) {
     [$markdown, $public] = $case;

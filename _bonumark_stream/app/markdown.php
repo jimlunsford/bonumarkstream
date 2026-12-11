@@ -23,9 +23,10 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted)
     $markdown = bms_markdown_normalize_imported_html_images($markdown);
 
     if ($stripFirstH1) {
-        // The heading is its own line, even a lone "#": the line after it
-        // stays.
-        $markdown = preg_replace('/\A\s*#(?:[^\S\n]+[^\n]*)?(?:\n|\z)/', '', $markdown, 1) ?? $markdown;
+        // A first line of just "#" takes its text from the next line with
+        // text, as bms_stream_first_heading_text() reads it, and the two are
+        // left out together.
+        $markdown = preg_replace('/\A\s*#\s+.+\n?/', '', $markdown, 1) ?? $markdown;
     }
 
     $lines = explode("\n", $markdown);
