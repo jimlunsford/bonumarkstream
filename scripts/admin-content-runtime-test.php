@@ -14,6 +14,11 @@
  * revision first, and the public page shows the restored text; Restore as
  * Draft makes a new draft and leaves the published post alone; Restore Over
  * Current on a draft's revision restores that draft and leaves it a draft.
+ * Restoring a revision v0.8.7 saved (Work 65E) makes the title, search
+ * title, and meta description v0.8.7 made short from its text again, as
+ * saving now makes them, with Restore Over Current and Restore as Draft
+ * alike; values the owner wrote, and values v0.8.7 already made right, are
+ * restored as they are, and the stored revisions do not change.
  *
  * Also: the Stream posts list has a hidden column header row, one list of
  * records, and one Actions disclosure per record holding its forms, whose
@@ -574,6 +579,93 @@ bts_section('Restore as Draft, and over a draft', static function () use ($site,
     bts_check(rr_text($published['content_body'] ?? '') === RR_ORIGINAL, 'The published post is still left alone');
     $kept = rr_revisions($site, (string)$draft['slug']);
     bts_check(rr_text((end($kept) ?: [])['content_body'] ?? '') === RR_REWRITE, 'The draft text it replaced is kept as a revision');
+});
+
+// Restoring a revision v0.8.7 saved (Work 65E). Through v0.8.7, a save made
+// the title, search title, and meta description left blank from text that
+// lost everything from a "<" on, so "I <3 this" was given the title "I".
+// Migrations 0036 and 0037 made those values again on posts and Trash
+// copies; a revision keeps them as it was saved. Restoring it applies 0036's
+// rule from the revision's own text: a value that is exactly what v0.8.7
+// made, and that the text now gives differently, becomes what saving now
+// stores; a value the owner wrote stays, and the revision is not changed.
+bts_section('Restoring a revision v0.8.7 saved makes its generated text again', static function () use ($site, &$owner, &$guest, $pdo, $prefix, $ownerId): void {
+    require_once bts_site($site)['root'] . '/_bonumark_stream/app/generated-text-migration.php';
+    $slug = 'old-text-fixture';
+    $created = '2026-04-02 09:15:00';
+    $hearts = 'I <3 this';
+    $list = "Intro <ul><li>a</li></ul> tail";
+    $plain = 'Plain text reads the same in both.';
+    $old = static fn(string $text): array => [
+        'title' => bms_generated_text_old_post_title($text, $created, '', [], 70),
+        'seo_title' => bms_generated_text_old_seo_title($text, $created, '', [], false),
+        'description' => bms_generated_text_old_description($text, $created, ''),
+    ];
+    $now = static fn(string $text): array => [
+        'title' => bms_stream_admin_title_from_body($text, $created, '', []),
+        'seo_title' => bms_stream_generated_seo_title($text, $created, '', []),
+        'description' => bms_stream_generated_description($text, $created, ''),
+    ];
+    bts_expect($old($hearts) === ['title' => 'I', 'seo_title' => 'I', 'description' => 'I'] && $old($list)['title'] === 'Intro',
+        'v0.8.7\'s generator reads "I <3 this" as "I" and the list as "Intro"');
+    bts_expect($now($hearts) === ['title' => $hearts, 'seo_title' => $hearts, 'description' => $hearts] && $now($list)['title'] !== 'Intro' && $old($plain) === $now($plain),
+        'Saving now makes them from the whole text, and the plain text as v0.8.7 did');
+
+    bms_upsert_database_content(['slug' => $slug, 'title' => 'Current fixture title', 'description' => 'Current description.', 'seo_title' => 'Current search title',
+        'body' => 'Current text of the post.', 'date' => '2026-04-02', 'stream_created_at' => $created], 'published', $slug . '.md', $ownerId);
+    $postId = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='{$slug}' AND post_type='stream'")->fetchColumn();
+    bts_expect($postId > 0, 'The published post is ready');
+
+    // A revision as v0.8.7 stored it: its values in the title column and in
+    // the front matter, with the text they were made from.
+    $revision = static function (string $text, array $values, string $stamp) use ($pdo, $prefix, $slug, $created, $postId, $ownerId): int {
+        $frontMatter = json_encode(['title' => $values['title'], 'slug' => $slug, 'status' => 'published', 'content_type' => 'stream', 'date' => substr($created, 0, 10),
+            'description' => $values['description'], 'category' => 'Stream', 'tags' => [], 'featured_media' => '', 'media_gallery' => [], 'stream_created_at' => $created,
+            'seo_title' => $values['seo_title'], 'robots' => ''], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $pdo->prepare("INSERT INTO `{$prefix}revisions` (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at)"
+            . " VALUES (?, ?, ?, 'published', ?, ?, ?, ?, 'database', ?, ?, ?)")
+            ->execute([$postId, $slug, $values['title'], $slug . '.md', 'content/revisions/' . $slug . '/' . $stamp . '-published.md', $text, $frontMatter,
+                hash('sha256', $text . "\n" . $frontMatter), $ownerId, DateTimeImmutable::createFromFormat('Ymd-His', $stamp)->format('Y-m-d H:i:s')]);
+        return (int)$pdo->lastInsertId();
+    };
+    $ids = [
+        'generated' => $revision($hearts, $old($hearts), '20260402-091500'),
+        'owner' => $revision($hearts, ['title' => 'Hearts', 'seo_title' => 'Hearts and more', 'description' => 'Own words about hearts.'], '20260402-091600'),
+        'mixed' => $revision($list, ['seo_title' => 'List words'] + $old($list), '20260402-091700'),
+        'right' => $revision($plain, $old($plain), '20260402-091800'),
+    ];
+    $stored = static function () use ($pdo, $prefix, $ids): array {
+        return $pdo->query("SELECT * FROM `{$prefix}revisions` WHERE id IN (" . implode(',', $ids) . ') ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    };
+    $before = $stored();
+    $values = static function (int $id) use ($pdo, $prefix): array {
+        $row = $pdo->query("SELECT title, description, content_front_matter FROM `{$prefix}posts` WHERE id = {$id}")->fetch(PDO::FETCH_ASSOC) ?: [];
+        $frontMatter = json_decode((string)($row['content_front_matter'] ?? ''), true) ?: [];
+        return ['title' => $row['title'] ?? null, 'seo_title' => $frontMatter['seo_title'] ?? null, 'description' => $row['description'] ?? null];
+    };
+    $newest = static function () use ($pdo, $prefix, $slug): int {
+        return (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug LIKE '{$slug}-revision-%' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    };
+
+    $restored = rr_restore($site, $owner, $ids['generated'], 'current');
+    bts_expect($restored['status'] === 302, 'Restore Over Current of a revision whose values v0.8.7 made (HTTP ' . $restored['status'] . ')');
+    bts_check_same($values($postId), $now($hearts), 'The post\'s title, search title, and meta description, made from the revision\'s text');
+    $public = bts_request($site, '/stream/' . $slug . '/', $guest);
+    bts_check($public['status'] === 200 && str_contains($public['body'], '<meta name="description" content="I &lt;3 this">'), 'The public page\'s meta description reads "I <3 this"');
+
+    rr_restore($site, $owner, $ids['owner'], 'current');
+    bts_check_same($values($postId), ['title' => 'Hearts', 'seo_title' => 'Hearts and more', 'description' => 'Own words about hearts.'], 'Restore Over Current keeps the values the owner wrote');
+
+    $draft = rr_restore($site, $owner, $ids['mixed'], 'draft');
+    $draftId = $newest();
+    bts_expect($draft['status'] === 302 && $draftId > 0, 'Restore as Draft of the revision with a search title of the owner\'s makes a draft');
+    bts_check_same($values($draftId), ['title' => $now($list)['title'], 'seo_title' => 'List words', 'description' => $now($list)['description']],
+        'The draft has the title and meta description made from the whole text, and the owner\'s search title');
+
+    rr_restore($site, $owner, $ids['right'], 'draft');
+    bts_check($newest() > $draftId && $values($newest()) === $old($plain), 'A value v0.8.7 already made right is restored as it is');
+
+    bts_check($stored() === $before, 'The stored revisions are not changed');
 });
 
 

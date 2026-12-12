@@ -1693,6 +1693,36 @@ function bms_revision_page_from_row(array $revision): array
     ];
 }
 
+/**
+ * The page restoring a revision stores. A title, search title, or meta
+ * description that the helpers of v0.8.7 and earlier made from the
+ * revision's text, and that the text now gives differently, is made again
+ * as saving now makes it: migration 0036's rule, bms_generated_text_changes(),
+ * read from the revision's own text and values. A value the owner wrote,
+ * and one an import brought, stays. The revision itself is not changed.
+ */
+function bms_revision_page_for_restore(array $revision): array
+{
+    $page = bms_revision_page_from_row($revision);
+    require_once __DIR__ . '/generated-text-migration.php';
+    $changes = bms_generated_text_changes([
+        'post_type' => $page['post_type'],
+        'title' => $revision['title'] ?? null,
+        'description' => $page['front_matter']['description'] ?? null,
+        'content_body' => $revision['content_body'] ?? null,
+        'content_front_matter' => $revision['content_front_matter'] ?? null,
+    ]);
+    foreach ($changes as $field => $value) {
+        // The front matter keeps a copy of each; it changes with the value
+        // where the two are the same, as 0036 changes it.
+        if (array_key_exists($field, $page['front_matter']) && $page['front_matter'][$field] === $page[$field]) {
+            $page['front_matter'][$field] = $value;
+        }
+        $page[$field] = $value;
+    }
+    return $page;
+}
+
 function bms_record_revision_from_page(array $page, string $status = 'published', string $originalFilename = '', ?int $authorId = null): void
 {
     if (!bms_is_installed()) {
@@ -2114,7 +2144,7 @@ function bms_restore_revision_as_draft(int $id): array
     if (!$revision) {
         throw new RuntimeException('Revision not found.');
     }
-    $page = bms_revision_page_from_row($revision);
+    $page = bms_revision_page_for_restore($revision);
     $slug = bms_slugify((string)($page['slug'] ?? $revision['slug'] ?? 'restored-revision'));
     $baseSlug = $slug !== '' ? $slug : 'restored-revision';
     $slug = $baseSlug;
@@ -2559,7 +2589,7 @@ function bms_restore_revision_over_current(int $id): array
     if (!$revision) {
         throw new RuntimeException('Revision not found.');
     }
-    $revisionPage = bms_revision_page_from_row($revision);
+    $revisionPage = bms_revision_page_for_restore($revision);
     $slug = bms_slugify((string)($revision['slug'] ?? $revisionPage['slug'] ?? 'restored-revision'));
     $targetStatus = (string)($revision['status'] ?? '') === 'published' ? 'published' : 'draft';
     $section = $targetStatus === 'published' ? 'published' : 'drafts';
