@@ -124,6 +124,8 @@ A file in a `drafts/` folder imports as a draft, and one in a `published/` folde
 
 Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
 
+Saving a Stream Post or a Page in its Admin editor also settles the file at its place in these folders, such as `published/my-post.md`, so that **Force re-import** cannot bring older text back over the edit. A file that holds exactly what the post or Page held before the save, such as the file it was imported from, unchanged since, is removed. Any other file, such as a newer one waiting to be imported, is never deleted: it is moved into a `set-aside/` folder beside it, such as `published/set-aside/my-post.md`, which Markdown Folders does not read, with `-2`, `-3` and so on added to its name when that name is taken there. The editor says which it did. To import a file that was set aside, move it back and select **Force re-import**. When PHP cannot change the folder, the file stays where it is and the editor says so.
+
 ## Markdown text
 
 Markdown files are read as UTF-8, whether uploaded to Import, placed in the [Markdown Folders](#markdown-folders), or inside a Bonumark export:

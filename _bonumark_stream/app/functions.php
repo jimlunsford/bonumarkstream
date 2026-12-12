@@ -1547,7 +1547,8 @@ function bms_public_seo_view_data(string $template, array $data): array
             $primary = 'Profile';
         }
     } elseif ($template === 'account') {
-        $primary = 'Account';
+        // The Profile editor, as its heading says; every other account screen.
+        $primary = !empty($data['user']) && (string)($data['account_section'] ?? '') === 'profile' ? 'Edit Profile' : 'Account';
     } else {
         $primary = bms_seo_strip_site_title((string)($data['page_title'] ?? $data['title'] ?? ''), $siteTitle);
     }

@@ -324,7 +324,9 @@ bts_section('The install checks and when Chrome fetches the app icon', static fu
     // Chrome fetches the manifest's app icons after it reads the manifest.
     // With the manifest answering 3 seconds late, the worker is active by
     // then, and it caches the icon at the versioned address the manifest
-    // names. The install phase waits for that before it reads the cache.
+    // names. The install phase waits for Chrome's request for the icon,
+    // answered by the worker, and then for the worker's cache to hold it,
+    // before it reads the cache.
     $manifest = $info['root'] . '/manifest.php';
     $original = (string)file_get_contents($manifest);
     file_put_contents($manifest, preg_replace('/^<\?php\n/', "<?php\nusleep(3000000);\n", $original, 1));

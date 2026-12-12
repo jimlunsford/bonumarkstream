@@ -1329,8 +1329,11 @@ body.bonumark-admin .flash.notice .notice-icon {
   width: 22px;
 }
 
+/* A notice can name a file by its path from the site root, a word too long
+   for a phone's width: it wraps inside the notice. */
 body.bonumark-admin .flash.notice .notice-copy {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 body.bonumark-admin .flash.notice .notice-copy strong {

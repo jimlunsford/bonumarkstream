@@ -26,9 +26,9 @@ As of 2026-12-12:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65B) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65C) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: 65C, in the 65+ block.
+- **Active Work:** none. Next: 65D, in the 65+ block.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -63,12 +63,13 @@ As of 2026-12-12:
 | 64B | [#101](https://github.com/jimlunsford/bonumarkstream/pull/101) | One helper each for outbound requests, ZIP checks, and secrets; the API's media upload removes its temporary file; a media upload without a file answers `media_file_required`; a retried API request creates one post; a share sent while signed out reaches the composer after a later sign-in, under a notice, with at most 200 waiting (migration 0040); pending account counts on MySQL; likes use the table from the migrations; Theme Settings saves the theme it shows |
 | 65A | [#102](https://github.com/jimlunsford/bonumarkstream/pull/102) | Markdown rendering: line breaks show, and imports keep `<br>` as one; alt text and titles show `&` as `&`; imports treat an image inside a link as an image; links with parentheses keep their address; addresses in angle brackets are read, on one line, with each space written as `%20`; a bare address ends before a quotation mark or an angle bracket; heading ids unchanged; a test checks each sentence of the Markdown reference against the renderer |
 | 65B | [#103](https://github.com/jimlunsford/bonumarkstream/pull/103) | CI runs each database setup in parallel parts: one list of each setup's tests, cut into three parts by their measured times; each setup keeps its check, which passes only when every part passed and every test ran in exactly one part; npm and the earlier release ZIPs are cached; one test runs locally the way CI runs it |
+| 65C | [#104](https://github.com/jimlunsford/bonumarkstream/pull/104) | Display and small fixes: saving a post keeps a waiting Markdown Folders file; Midnight Ledger 1.9.10 draws a Stream Post's code block as one block, shows a pinned post's border, fills each gallery tile with its photo, and keeps the like row's layout while the like message shows; pinning a post that is not published says so; the place editor shows its pin only with a label; the page stays still behind the photo viewer in any theme; Edit Profile is titled Edit Profile; Quick edit gives focus back; the live URL warning waits for a slug change; the Profile editor's Add buttons hide at their limits; pages without a favicon name an empty icon, so the browser asks for no missing `/favicon.ico`; the service worker test waits on the icon request |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. The rest of the 65+ block: 65C display and small fixes, 65D Markdown follow-ups, 65E revisions, 65F the identity move, 65G duplicated logic with the script split, and 65H file splits, last
+1. The rest of the 65+ block: 65D Markdown follow-ups, 65E revisions, 65F the identity move, 65G duplicated logic with the script split, and 65H file splits, last
 2. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
 3. The closing audit
 
@@ -83,29 +84,22 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **65C: display and small fixes.** Decided, and next.
-   - Midnight Ledger's code blocks in Stream Posts;
-   - restoring an old revision bringing back old generated titles;
-   - Admin save deleting a Markdown Folders file that is waiting to be imported;
-   - Midnight Ledger's pinned-post border and gallery photo fill;
-   - a clear message when pinning a draft;
-   - the place editor's hidden preview;
-   - the photo viewer stops the page from scrolling.
-2. **65D: Markdown follow-ups.** Decided.
-3. **65E: revisions.** Decided.
+1. **65D: Markdown follow-ups.** Decided, and next.
+2. **65E: revisions.** Decided.
    - Pages keep revisions.
    - The Full export carries the revision files older versions left behind.
    - Editor Recovery gives the same result with PHP's JIT on; CI checks it.
-4. **65F: the identity move.** Decided. Admin endpoints address content by post id, not by section and file.
-5. **65G: duplicated logic, with the script split.** Decided.
+   - Restoring an old revision brings back the old generated title. Moved here from 65C.
+3. **65F: the identity move.** Decided. Admin endpoints address content by post id, not by section and file.
+4. **65G: duplicated logic, with the script split.** Decided.
    - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
    - the editor and Stream scripts split, so visitors don't download editor code.
-6. **65H: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
-7. **Theme compatibility pass.** Decided. Its own repository and PR.
+5. **65H: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
+6. **Theme compatibility pass.** Decided. Its own repository and PR.
    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
    - nested-list styling.
-8. **The closing audit.** Decided.
+7. **The closing audit.** Decided.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

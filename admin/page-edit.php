@@ -10,7 +10,6 @@ $type = (string)($_GET['type'] ?? $_POST['type'] ?? 'draft');
 $type = $type === 'published' ? 'published' : 'draft';
 $section = $type === 'published' ? 'pages/published' : 'pages/drafts';
 $file = basename((string)($_GET['file'] ?? $_POST['file'] ?? ''));
-$path = $file !== '' ? bms_content_path($section . '/' . $file) : '';
 $page = null;
 if ($file !== '') {
     $page = bms_find_database_content_by_markdown_path($section, $file);
@@ -54,18 +53,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_update_existing_page($page, $updatedPage, $targetSection, $newFilename);
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave($file);
-        if (is_file($path)) {
-            @unlink($path);
-        }
+        $folderFile = bms_markdown_folder_file_after_save($page, 'Page');
         if ($targetStatus === 'published') {
             $message = $currentStatus === 'published'
                 ? 'Updated page. “' . $updatedPage['title'] . '” is current through dynamic rendering.'
                 : 'Page published. “' . $updatedPage['title'] . '” is live through dynamic rendering.';
             bms_flash($message, 'success');
-            bms_redirect(bms_admin_url('page-edit.php?type=published&file=' . urlencode($newFilename)));
+        } else {
+            bms_flash('Draft page saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
         }
-        bms_flash('Draft page saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
-        bms_redirect(bms_admin_url('page-edit.php?type=draft&file=' . urlencode($newFilename)));
+        if ($folderFile !== null) {
+            bms_flash($folderFile['message'], $folderFile['type']);
+        }
+        bms_redirect(bms_admin_url('page-edit.php?type=' . ($targetStatus === 'published' ? 'published' : 'draft') . '&file=' . urlencode($newFilename)));
     } catch (Throwable $e) {
         bms_log_admin_exception('page-edit', $e);
         bms_admin_flash_exception($e, 'Save failed. Please try again.');

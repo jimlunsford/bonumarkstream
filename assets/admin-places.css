@@ -453,6 +453,11 @@ body.bonumark-admin .places-public-preview span {
   overflow-wrap: anywhere;
 }
 
+/* The script hides the marker and the second line while there is no label to show. */
+body.bonumark-admin .places-public-preview [hidden] {
+  display: none;
+}
+
 body.bonumark-admin .places-public-preview strong {
   color: var(--admin-text);
   font-size: 1rem;

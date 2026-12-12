@@ -28,6 +28,13 @@
  * Windows-1252 (Latin-1) with CRLF line ends keeps it and is converted to
  * UTF-8, and the import says so; UTF-16 is refused with the reason.
  *
+ * Saving in Admin keeps a waiting Markdown file. Saving a Stream Post, a
+ * draft or a Page in its Admin editor removes the Markdown Folders file it
+ * was imported from, unchanged since, and moves a file that differs, such as
+ * a newer file waiting to be imported, into set-aside/ beside it, with its
+ * bytes, under a name not yet taken there. The editor says which. A forced
+ * re-import afterwards keeps every Admin edit.
+ *
  * BMS_MARKDOWN_FOLDERS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -314,6 +321,72 @@ bts_section('Markdown with a byte order mark or in Latin-1', static function () 
     bts_check(!$wideConfirmed && str_contains($widePreview, 'wide.md could not be imported. It is saved as UTF-16. Save it as UTF-8 and import it again.'), 'Admin → Import: the UTF-16 file is refused with the reason');
     bts_check(str_contains($folders, 'published/folder-wide.md: It is saved as UTF-16. Save it as UTF-8 and import it again.') && str_contains($folders, 'converted to UTF-8; check their accented letters and punctuation: published/folder-latin.md.'), 'Markdown Folders names the refused UTF-16 file with the reason, and the converted Latin-1 file (' . $folders . ')');
     bts_check(str_contains($exportPreview, 'content/published/export-wide.md was not imported. It is saved as UTF-16.') && str_contains($exportPreview, 'content/published/export-latin.md is not UTF-8. It was read as Windows-1252'), 'A Bonumark export names the refused UTF-16 entry with the reason, and the converted Latin-1 entry');
+    bts_site_stop($site);
+});
+
+bts_section('Saving in Admin keeps a waiting Markdown file', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $content = bts_site($site)['root'] . '/_bonumark_stream/content/';
+    $markdown = static fn(string $slug, string $status, string $extra, string $body): string => "---\ntitle: " . ucwords(str_replace('-', ' ', $slug)) . "\nslug: {$slug}\nstatus: {$status}\n{$extra}date: 2024-08-01\n---\n\n{$body}\n";
+    // slug => [section, status, extra front matter, whether a newer file waits at its place]
+    $items = [
+        'kept-post' => ['published', 'published', '', false],
+        'waiting-post' => ['published', 'published', '', true],
+        'waiting-draft' => ['drafts', 'draft', '', true],
+        'kept-page' => ['pages/published', 'published', "content_type: page\n", false],
+        'waiting-page' => ['pages/published', 'published', "content_type: page\n", true],
+    ];
+    foreach ($items as $slug => [$section, $status, $extra]) {
+        mdf_write($site, $section, $slug . '.md', $markdown($slug, $status, $extra, 'Imported text of ' . $slug . '.'));
+    }
+    $imported = mdf_import_folders($site, $owner);
+    $posts = mdf_posts($site, array_keys($items));
+    bts_check(count($posts) === count($items), 'Markdown Folders imports the five files (' . count($posts) . ' imported; ' . mdf_notices($imported) . ')');
+
+    // Newer files, never imported, wait at three of their places. A file
+    // set aside earlier already has the name of the first.
+    $waiting = [];
+    foreach ($items as $slug => [$section, $status, $extra, $waits]) {
+        if ($waits) {
+            $waiting[$slug] = $markdown($slug, $status, $extra, 'Waiting text of ' . $slug . '.');
+            mdf_write($site, $section, $slug . '.md', $waiting[$slug]);
+        }
+    }
+    mdf_write($site, 'published/set-aside', 'waiting-post.md', 'A file set aside earlier.');
+
+    // Each is saved in its Admin editor with new text.
+    foreach ($items as $slug => [$section, $status, $extra, $waits]) {
+        $editor = (str_starts_with($section, 'pages/') ? '/admin/page-edit.php' : '/admin/edit.php') . '?type=' . ($status === 'draft' ? 'draft' : 'published') . '&file=' . $slug . '.md';
+        $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
+        $fields['body_markdown'] = 'Edited in Admin: ' . $slug . '.';
+        $fields['stream_submit_action'] = 'save';
+        $saved = bts_request($site, $editor, $owner, $fields);
+        $notices = $saved['status'] === 302 ? mdf_notices(bts_request($site, $editor, $owner)) : 'HTTP ' . $saved['status'];
+        $place = '_bonumark_stream/content/' . $section . '/' . $slug . '.md';
+        if (!$waits) {
+            bts_check(!file_exists($content . $section . '/' . $slug . '.md') && str_contains($notices, 'Removed the Markdown file ' . $place . ': it held what this'),
+                $slug . ': saving removes the file it was imported from, unchanged since, and says so (' . $notices . ')');
+            continue;
+        }
+        $aside = $section . '/set-aside/' . $slug . ($slug === 'waiting-post' ? '-2' : '') . '.md';
+        bts_check(!file_exists($content . $section . '/' . $slug . '.md') && @file_get_contents($content . $aside) === $waiting[$slug],
+            $slug . ': saving keeps the waiting file, with its bytes, in ' . $aside);
+        bts_check(str_contains($notices, 'The Markdown file ' . $place . ' differed from this ' . (str_starts_with($section, 'pages/') ? 'Page' : 'Stream Post') . ', so it was kept: it is now _bonumark_stream/content/' . $aside . ', where Markdown Folders does not import it.'),
+            $slug . ': the editor names where the waiting file went (' . $notices . ')');
+    }
+    bts_check(@file_get_contents($content . 'published/set-aside/waiting-post.md') === 'A file set aside earlier.', 'A file set aside earlier keeps its name and bytes');
+
+    // A forced re-import afterwards brings no file's text back over an edit.
+    $forced = mdf_import_folders($site, $owner, ['force_import' => '1']);
+    $after = mdf_posts($site, array_keys($items));
+    $count = (int)bts_run($site, 'bts_out((int)$pdo->query("SELECT COUNT(*) FROM `" . $prefix . "posts`")->fetchColumn());');
+    foreach ($items as $slug => [$section, $status]) {
+        $found = $after[$slug] ?? null;
+        bts_check(is_array($found) && $found['body'] === 'Edited in Admin: ' . $slug . '.' && $found['status'] === $status,
+            $slug . ': a forced re-import keeps the Admin edit (' . (is_array($found) ? $found['status'] . ': ' . $found['body'] : 'not found') . '; ' . mdf_notices($forced) . ')');
+    }
+    bts_check($count === count($items), 'The forced re-import created no other post (' . $count . ' posts)');
     bts_site_stop($site);
 });
 

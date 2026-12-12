@@ -2119,8 +2119,6 @@ if (!is_file($pinnedMigrationPath)) {
 
 $pinEndpoint = @file_get_contents($root . '/admin/pin.php') ?: '';
 $cardTemplate = @file_get_contents($root . '/_bonumark_stream/app/views/default/templates/card.php') ?: '';
-$themeCss = @file_get_contents($root . '/assets/themes/default/assets/css/theme.css') ?: '';
-$coreCss = @file_get_contents($root . '/assets/style.css') ?: '';
 
 // The pin endpoint's content-file access check can't be seen at runtime: the
 // route's own capability gate (publish_content) refuses everyone it would, so
@@ -2129,21 +2127,9 @@ if (!str_contains($pinEndpoint, "bms_require_content_file_access('published'")) 
     bm_smoke_fail($failures, 'Pinned-post endpoint must check access to the published post it pins.');
 }
 
-// No runtime test asserts a pinned card's own border yet, so its rule stays
-// pinned in core's stylesheet and the bundled theme's.
-if (!str_contains($coreCss, '.stream-card-pinned') || !str_contains($themeCss, '.stream-card-pinned')) {
-    bm_smoke_fail($failures, 'Pinned-post fallback or reference-theme styling is missing: .stream-card-pinned');
-}
-
 // Four-photo gallery checks.
 $quickPostSource = @file_get_contents($root . '/admin/quick-post.php') ?: '';
 $themingDocs = @file_get_contents($root . '/docs/THEMING.md') ?: '';
-// No runtime test sets the gallery's object-fit property and sees it take
-// effect yet, so the property stays pinned in core's stylesheet and the
-// bundled theme's.
-if (!str_contains($coreCss, '--bms-media-gallery-object-fit') || !str_contains($themeCss, '--bms-media-gallery-object-fit')) {
-    bm_smoke_fail($failures, 'Core fallback or bundled theme gallery styling is missing: --bms-media-gallery-object-fit');
-}
 if (!str_contains($themingDocs, '## Photo gallery presentation') || !str_contains($themingDocs, 'Older themes remain compatible')) {
     bm_smoke_fail($failures, 'Theme documentation must define the gallery contract and older-theme fallback.');
 }

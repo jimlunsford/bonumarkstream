@@ -17,7 +17,7 @@ try {
     }
 
     $page = bms_find_database_content_by_markdown_path('published', $file);
-    bms_require_content_file_access('published', $file, 'publish_content', is_array($page) ? $page : null);
+    bms_require_content_file_access('published', $file, 'publish_content', is_array($page) ? $page : []);
     if (!is_array($page) || !bms_is_stream_post($page)) {
         throw new RuntimeException('Only published stream posts can be pinned.');
     }

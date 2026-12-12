@@ -149,7 +149,7 @@ function bms_site_favicon_tags(): string
     $favicon = bms_site_favicon_view_data();
     $url = trim((string)($favicon['url'] ?? ''));
     if ($url === '') {
-        return '';
+        return bms_site_favicon_placeholder_tags();
     }
 
     $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
@@ -161,6 +161,25 @@ function bms_site_favicon_tags(): string
         $tags .= '  <link rel="apple-touch-icon" href="' . $safeUrl . '">' . "\n";
     }
     return $tags;
+}
+
+/**
+ * With no Site Identity favicon, a page that names no icon makes the
+ * browser ask the site for /favicon.ico, which Bonumark Stream does not
+ * have, and the browser shows its own icon after the miss. An empty icon
+ * shows that same browser icon without the request. A site in a folder,
+ * where /favicon.ico belongs to the address above it, a site with its own
+ * favicon.ico beside index.php, and a static site export, whose host may
+ * serve one, name no icon, as before.
+ */
+function bms_site_favicon_placeholder_tags(): string
+{
+    if (bms_base_path() !== ''
+        || is_file(bms_public_path('favicon.ico'))
+        || (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering())) {
+        return '';
+    }
+    return '  <link rel="icon" href="data:,">' . "\n";
 }
 
 function bms_default_navigation_items(): array

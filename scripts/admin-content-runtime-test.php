@@ -355,6 +355,15 @@ foreach (['pin', 'unpin'] as $action) {
         bts_expect(bms_content_test_record_slugs($pinnedPage['body']) === ['delta', 'echo-slugmarker'], 'Pinned view retains newest-pin order regardless of date sort query');
     }
 }
+// A draft and a post in Trash have no published record to pin: the owner is
+// told so, and nothing is pinned.
+foreach (['alpha' => 'draft', 'trash-fixture' => 'trash'] as $slug => $status) {
+    $response = bts_request($site, '/admin/pin.php', $owner, ['csrf_token' => $token, 'file' => $slug . '.md', 'action' => 'pin', 'return_to' => '/admin/content.php?status=published']);
+    $notice = bts_request($site, '/admin/content.php?status=published', $owner);
+    $stored = $pdo->query("SELECT status, is_pinned FROM `{$prefix}posts` WHERE slug=" . $pdo->quote($slug))->fetch(PDO::FETCH_ASSOC) ?: [];
+    bts_expect($response['status'] === 302 && str_contains($notice['body'], 'Only published stream posts can be pinned.') && !str_contains($notice['body'], 'Pinned post update failed.') && ($stored['status'] ?? '') === $status && (int)($stored['is_pinned'] ?? 1) === 0,
+        'Pinning a ' . ($status === 'draft' ? 'draft' : 'post in Trash') . ' says "Only published stream posts can be pinned." and pins nothing (' . bts_show(['status' => $stored['status'] ?? null, 'is_pinned' => $stored['is_pinned'] ?? null]) . ')');
+}
 $response = bts_request($site, '/admin/content.php?status=draft', $owner, ['csrf_token' => $token, 'bulk_action' => 'trash', 'selected' => ['draft|bravo.md']]);
 $bravoTrashId = (int)$pdo->query("SELECT id FROM `{$prefix}trash` WHERE slug='bravo'")->fetchColumn();
 bts_expect($response['status'] === 302 && $bravoTrashId > 0 && bms_content_test_status($pdo, $prefix, 'bravo') === 'trash', 'Bulk Trash preserves the selected post identity');

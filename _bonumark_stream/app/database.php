@@ -1345,7 +1345,7 @@ function bms_database_content_record_from_page(array $page, string $section, str
     }
     $frontMatter = bms_content_front_matter_for_database($page);
     $raw = (string)($page['raw'] ?? bms_database_content_raw($page));
-    $contentHash = hash('sha256', (string)($page['body'] ?? '') . "\n" . json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    $contentHash = bms_database_content_hash($page);
 
     return [
         'author_id' => $authorId,
@@ -1367,6 +1367,59 @@ function bms_database_content_record_from_page(array $page, string $section, str
         'scheduled_at' => $status === 'scheduled' ? (string)($page['scheduled_at'] ?? $frontMatter['scheduled_at'] ?? '') : '',
         'raw' => $raw,
     ];
+}
+
+/** The content_hash a content record stores for $page: its body and its front matter. */
+function bms_database_content_hash(array $page): string
+{
+    return hash('sha256', (string)($page['body'] ?? '') . "\n" . json_encode(bms_content_front_matter_for_database($page), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+}
+
+/**
+ * The Markdown Folders file at the place a Stream Post or Page had before
+ * the Admin saved it, once the save is stored ($original is the item as it
+ * was before). Markdown Folders imports a file into the item with its slug
+ * and status, and Force re-import reads every file again, so a file left at
+ * that place could bring its text back over the edit. A file that holds
+ * exactly what the item held before the save, such as the file it was
+ * imported from, unchanged since, is removed. Any other file, such as one
+ * placed there to be imported later, is never deleted: it is moved into a
+ * set-aside/ folder beside it, which Markdown Folders does not read, under
+ * its own name, or with -2, -3 and so on when that name is taken. Returns
+ * the notice that tells the owner what happened to the file, or null when
+ * there was none.
+ *
+ * @return array{message:string,type:string}|null
+ */
+function bms_markdown_folder_file_after_save(array $original, string $noun): ?array
+{
+    $path = (string)($original['path'] ?? '');
+    if ($path === '' || !is_file($path)) {
+        return null;
+    }
+    $label = bms_site_path_label($path);
+    try {
+        $file = bms_parse_markdown_file($path);
+        $same = $file['encoding_problem'] === '' && hash_equals((string)($original['content_hash'] ?? ''), bms_database_content_hash($file));
+    } catch (Throwable $e) {
+        $same = false;
+    }
+    if ($same) {
+        if (@unlink($path)) {
+            return ['message' => 'Removed the Markdown file ' . $label . ': it held what this ' . $noun . ' held before you saved, so Markdown Folders cannot bring that text back over your edit.', 'type' => 'info'];
+        }
+        return ['message' => 'The Markdown file ' . $label . ' holds what this ' . $noun . ' held before you saved, and it could not be removed. A Force re-import would bring that text back over your edit: remove the file with FTP or SFTP.', 'type' => 'warning'];
+    }
+    $folder = dirname($path) . '/set-aside';
+    $name = pathinfo($path, PATHINFO_FILENAME);
+    $target = $folder . '/' . basename($path);
+    for ($number = 2; file_exists($target); $number++) {
+        $target = $folder . '/' . $name . '-' . $number . '.md';
+    }
+    if ((is_dir($folder) || @mkdir($folder, 0755, true)) && @rename($path, $target)) {
+        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
+    }
+    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
 }
 
 function bms_upsert_database_content(array $page, string $section, string $filename, ?int $authorId = null): int

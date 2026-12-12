@@ -667,6 +667,8 @@ body.local-places-modal-open { overflow: hidden; }
 }
 
 /* Core photo viewer. Themes may style the gallery grid, while core keeps full-size viewing usable. */
+/* The page does not scroll behind an open viewer, whichever of the root and the body scrolls it. */
+html.stream-media-viewer-open,
 body.stream-media-viewer-open {
   overflow: hidden;
 }
@@ -921,6 +923,13 @@ body.stream-media-viewer-open {
   font-size: 0.88rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+/* The Profile editor's script hides each Add button at its list's limit, where the limit message shows instead. A theme's button display must not show it. */
+[data-profile-link-add][hidden],
+[data-profile-featured-add][hidden],
+[data-profile-photo-add][hidden] {
+  display: none !important;
 }
 
 /* Core metadata must remain usable with arbitrary local and federated identities. */

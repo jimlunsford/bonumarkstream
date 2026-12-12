@@ -10,8 +10,11 @@
 //   install  open the home page, wait for the worker to install and activate,
 //            record the addresses in its cache (precached), open the page
 //            again under its control, and fetch the manifest's icons through
-//            it; with BMS_SW_INSTALL_WAIT set, first wait, at most 15 seconds,
-//            until the worker's cache holds an address that contains it
+//            it; with BMS_SW_INSTALL_WAIT set, first wait for the request
+//            Chrome makes for an address that contains it, answered by the
+//            worker, then until the worker's cache holds that address, read
+//            each time Chrome reports a change to the site's caches; at most
+//            15 seconds in all
 //   edited   open the home page and fetch the icons again
 //   private  as the owner, whose session cookies BMS_SW_COOKIES holds: from
 //            the home page, fetch the addresses BMS_SW_VISITS names under
@@ -85,20 +88,48 @@ async function cachedAddresses() {
   return cached;
 }
 
-// Runs in the page: wait, at most timeout milliseconds, until a cache the
-// worker names holds an address that contains text; true when one does.
-async function awaitCached([text, timeout]) {
-  for (let waited = 0; ; waited += 250) {
-    for (const name of await caches.keys()) {
-      if (name.indexOf('bonumark-stream-static-') !== 0) continue;
-      const cache = await caches.open(name);
-      for (const request of await cache.keys()) {
-        if (request.url.indexOf(text) !== -1) return true;
+// Resolves with what promise gives, or with false after ms.
+function within(promise, ms) {
+  let timer;
+  return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); })]).finally(() => clearTimeout(timer));
+}
+
+// The install phase with BMS_SW_INSTALL_WAIT, set up before the first page
+// opens: the first request Chrome makes for an address that contains text
+// and the worker answers, and each change Chrome reports to a cache the
+// worker names. wait() then resolves true once the worker's cache holds
+// the address of that request, and false when 15 seconds pass first.
+async function watchCached(context, page, text) {
+  const answered = new Promise((resolve) => {
+    page.on('requestfinished', async (request) => {
+      if (request.url().indexOf(text) === -1) return;
+      const response = await request.response();
+      if (response && response.fromServiceWorker()) resolve(request.url());
+    });
+  });
+  let waiting = [];
+  const cdp = await context.newCDPSession(page);
+  cdp.on('Storage.cacheStorageContentUpdated', (event) => {
+    if (event.cacheName.indexOf('bonumark-stream-static-') !== 0) return;
+    const changed = waiting;
+    waiting = [];
+    changed.forEach((resolve) => resolve(true));
+  });
+  await cdp.send('Storage.trackCacheStorageForOrigin', {origin: base});
+  return {
+    async wait() {
+      const deadline = Date.now() + 15000;
+      const address = await within(answered, 15000);
+      if (!address) return false;
+      for (;;) {
+        // The worker stores what it fetched after answering: the next change
+        // is awaited from before the read, so none is missed.
+        const change = new Promise((resolve) => waiting.push(resolve));
+        if ((await page.evaluate(cachedAddresses)).includes(address)) return true;
+        if (!await within(change, deadline - Date.now())) return false;
       }
-    }
-    if (waited >= timeout) return false;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
+    },
+  };
 }
 
 // The private phase, after the home page: fetch the addresses through the
@@ -372,6 +403,7 @@ async function streamCard(page, out) {
       await streamCard(page, result.stream);
       return;
     }
+    const cachedWatch = phase === 'install' && process.env.BMS_SW_INSTALL_WAIT ? await watchCached(context, page, process.env.BMS_SW_INSTALL_WAIT) : null;
     await page.goto(base + '/', {waitUntil: 'load'});
     result.steps.push('home');
     result.worker = await page.evaluate(workerState);
@@ -380,8 +412,8 @@ async function streamCard(page, out) {
       // What the worker's cache holds as soon as it is active: what its
       // install stored, and anything a page or Chrome itself fetched through
       // it since it took control, such as the manifest's icons.
-      if (process.env.BMS_SW_INSTALL_WAIT) {
-        result.awaited = await page.evaluate(awaitCached, [process.env.BMS_SW_INSTALL_WAIT, 15000]);
+      if (cachedWatch) {
+        result.awaited = await cachedWatch.wait();
         result.steps.push('awaited');
       }
       result.precached = await page.evaluate(cachedAddresses);
