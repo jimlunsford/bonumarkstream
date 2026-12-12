@@ -867,6 +867,17 @@ rtt_check($code === 0 && str_contains($output, "::group::First passes\n") && str
 rtt_check($code === 0 && str_contains($output, 'Not on this path: Fourth, off the strict path: it runs only off the strict release path.')
     && str_contains($output, "::group::Fifth, on the strict path\n") && str_contains($output, 'on the strict release path.'),
     'ci-tests.php run on the strict path runs the strict test instead of the one it replaces', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--test', 'second', '--tree', $tree], true, ['RUNNER_TEMP' => $temp]);
+rtt_check($code === 1 && str_contains($output, '::error title=Setup A%2C one test::Second fails failed, with exit code 3, after ')
+    && str_contains($output, 'Setup A, one test: 1 tests, 0 passed, 1 failed'),
+    'ci-tests.php run --test runs one test named by part of its name; in GitHub Actions a failure is an error annotation', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--test', 'exit 3', '--test', 'First passes', '--tree', $tree], false, ['RUNNER_TEMP' => $temp]);
+rtt_check($code === 1 && str_contains($output, 'Setup A, 2 tests: 2 tests, 1 passed, 1 failed'),
+    'ci-tests.php run --test names a test by its name, or by part of its commands', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--test', 'passes or fails', '--tree', $tree]);
+rtt_check($code === 2 && str_contains($output, 'No test of a matches passes or fails'), 'ci-tests.php run --test that matches no test runs nothing and says so', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--test', 'th', '--tree', $tree]);
+rtt_check($code === 2 && str_contains($output, 'th matches 5 tests of a; name one:'), 'ci-tests.php run --test that matches several tests runs nothing and lists them', $output);
 [$code, $output] = $ci(['run', '--setup', 'a', '--part', '3', '--parts', '2', '--tree', $tree]);
 rtt_check($code === 2 && str_contains($output, 'Part 3 of 2 does not exist.'), 'ci-tests.php run refuses a part the setup does not have', $output);
 

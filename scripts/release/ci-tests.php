@@ -1,10 +1,10 @@
 <?php
 /**
- * Run the database tests of CI in parts.
+ * Run the database tests of CI in parts, or one of them the way CI runs it.
  *
  *   php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]
  *   php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]
- *   php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]
+ *   php scripts/release/ci-tests.php run --setup SETUP (--part N --parts N | --test TEST...) [--tree TREE] [--results FOLDER] [--list FILE]
  *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]
  *   php scripts/release/ci-tests.php release-zips FOLDER
  *   php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]
@@ -37,17 +37,20 @@
  * release_zips, each true or false, and artifacts, the evidence its tests
  * leave, as ,name,name,.
  *
- * run runs the tests of one part, one at a time. A test that fails does
- * not stop the others. A test the list keeps for the strict release path
- * runs only when BMS_STRICT is 1, and one it keeps off that path only when
- * it is not; either is reported as not on this path. In GitHub Actions the
- * output of each test is a group of the log, and a failed test is named in
- * an error annotation. At the end it prints every test with its result and
- * time, and the last lines of each failed test's output again. TREE is
- * --tree, or BMS_TEST_TREE, which test-tree.php writes. RUNNER_TEMP is a
- * new temporary folder where it is not set. With --results, it writes
- * FOLDER/part.json: the part, the path, the package tested, and each test
- * with its result and time. Exit 0 when every test that ran passed.
+ * run runs the tests of one part, or the tests named with --test, one at a
+ * time. A test that fails does not stop the others. A test the list keeps
+ * for the strict release path runs only when BMS_STRICT is 1, and one it
+ * keeps off that path only when it is not; either is reported as not on
+ * this path. In GitHub Actions the output of each test is a group of the
+ * log, and a failed test is named in an error annotation. At the end it
+ * prints every test with its result and time, and the last lines of each
+ * failed test's output again. TEST is a test's name, or any part of its
+ * name or of its commands, such as a script's file name, that matches one
+ * test only. TREE is --tree, or BMS_TEST_TREE, which test-tree.php writes.
+ * RUNNER_TEMP is a new temporary folder where it is not set. With
+ * --results, it writes FOLDER/part.json: the part, the path, the package
+ * tested, and each test with its result and time. Exit 0 when every test
+ * that ran passed.
  *
  * verify checks the results of every part of a setup, each in a folder of
  * RESULTS, as actions/download-artifact puts them: part.json and
@@ -71,6 +74,12 @@
  * the list's setups, in the list's order, each in parts 1 to parts, and it
  * describes each setup once for its parts and once for its check.
  *
+ * Run one test locally the way CI runs it: build a test tree, set the
+ * BMS_DB_* variables of a disposable database, and name the test.
+ *
+ *   php scripts/release/test-tree.php /tmp/bms-package /tmp/bms-test-tree
+ *   php scripts/release/ci-tests.php run --setup php83-mysql --tree /tmp/bms-test-tree --test import-memory-runtime-test.php
+ *
  * Exit codes: 0 done or passed, 1 failed, 2 usage.
  */
 declare(strict_types=1);
@@ -88,7 +97,7 @@ require __DIR__ . '/lib.php';
 const BMR_CI_USAGE = "Usage:\n"
     . "  php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]\n"
-    . "  php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php run --setup SETUP (--part N --parts N | --test TEST...) [--tree TREE] [--results FOLDER] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php release-zips FOLDER\n"
     . "  php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]";
@@ -427,6 +436,35 @@ function bmr_ci_report(array $results, string $title): void
     }
 }
 
+/**
+ * The tests $selectors name among $tests: each a test's name, or a part of
+ * its name or its commands that matches one test only.
+ *
+ * @param list<array<string,mixed>> $tests
+ * @param list<string> $selectors
+ * @return list<int>
+ */
+function bmr_ci_select(array $tests, array $selectors, string $setup): array
+{
+    $chosen = [];
+    foreach ($selectors as $selector) {
+        $needle = strtolower($selector);
+        $exact = array_keys(array_filter($tests, static fn(array $test): bool => strtolower($test['name']) === $needle));
+        $matches = $exact !== [] ? $exact : array_keys(array_filter($tests, static fn(array $test): bool => str_contains(strtolower($test['name']), $needle)
+            || str_contains(strtolower(implode("\n", $test['run'])), $needle)));
+        if ($matches === []) {
+            bmr_fail('No test of ' . $setup . ' matches ' . $selector . '. php scripts/release/ci-tests.php list --setup ' . $setup . ' lists them.', 2);
+        }
+        if (count($matches) > 1) {
+            bmr_fail($selector . ' matches ' . count($matches) . " tests of " . $setup . "; name one:\n  " . implode("\n  ", array_map(static fn(int $index): string => $tests[$index]['name'], $matches)), 2);
+        }
+        $chosen[] = $matches[0];
+    }
+    $chosen = array_values(array_unique($chosen));
+    sort($chosen);
+    return $chosen;
+}
+
 /** The SHA-256 and name of the package BMS_PACKAGE_ZIP names, if any. */
 function bmr_ci_package(): array
 {
@@ -440,12 +478,15 @@ $arguments = array_slice($argv, 1);
 $command = (string)array_shift($arguments);
 $options = ['setup' => '', 'name' => '', 'part' => null, 'parts' => null, 'tree' => '', 'results' => '', 'github-output' => (string)getenv('GITHUB_OUTPUT'),
     'list' => bmr_root() . '/scripts/release/ci-tests.json', 'workflow' => bmr_root() . '/.github/workflows/compatibility.yml'];
+$tests = [];
 $json = false;
 $positional = [];
 while ($arguments !== []) {
     $argument = (string)array_shift($arguments);
     if ($argument === '--json') {
         $json = true;
+    } elseif ($argument === '--test' && $arguments !== []) {
+        $tests[] = (string)array_shift($arguments);
     } elseif (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options) && $arguments !== []) {
         $options[substr($argument, 2)] = (string)array_shift($arguments);
     } elseif ($argument !== '' && !str_starts_with($argument, '-')) {
@@ -680,13 +721,25 @@ if ($command === 'verify') {
 }
 
 // plan and run
-$part = bmr_ci_count($options['part']);
-$partCount = bmr_ci_count($options['parts']);
-if ($part > $partCount) {
-    bmr_fail('Part ' . $part . ' of ' . $partCount . ' does not exist.', 2);
+$selected = [];
+$part = 0;
+$partCount = 0;
+if ($command === 'run' && $tests !== []) {
+    if ($options['part'] !== null || $options['parts'] !== null) {
+        bmr_fail(BMR_CI_USAGE, 2);
+    }
+    $selected = bmr_ci_select($setupTests, $tests, $setup);
+    $title = $setupName . ', ' . (count($selected) === 1 ? 'one test' : count($selected) . ' tests');
+} else {
+    $part = bmr_ci_count($options['part']);
+    $partCount = bmr_ci_count($options['parts']);
+    if ($part > $partCount) {
+        bmr_fail('Part ' . $part . ' of ' . $partCount . ' does not exist.', 2);
+    }
+    $selected = bmr_ci_cut($setupTests, $partCount, $setup)[$part - 1];
+    $title = $setupName . ', part ' . $part . ' of ' . $partCount;
 }
-$title = $setupName . ', part ' . $part . ' of ' . $partCount;
-$partTests = array_map(static fn(int $index): array => $setupTests[$index], bmr_ci_cut($setupTests, $partCount, $setup)[$part - 1]);
+$partTests = array_map(static fn(int $index): array => $setupTests[$index], $selected);
 
 if ($command === 'plan') {
     $needs = array_merge(...array_map(static fn(array $test): array => $test['needs'] ?? [], $partTests ?: [[]]));
