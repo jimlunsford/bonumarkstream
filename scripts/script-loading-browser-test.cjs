@@ -59,9 +59,10 @@
 //                editors, and Robin's blank starter rows
 //   viewer       the Profile's photos in their grid, and the photo viewer
 //                on them and on a post's gallery: what it shows, keys and
-//                buttons, focus, its boxes,
-//                the body's open class and overflow, and a second load of
-//                assets/stream.js
+//                buttons, focus, its boxes, the open class and overflow of
+//                the body and the root element, where the mouse wheel
+//                leaves the page with the viewer open and once it is closed
+//                (scroll), and a second load of assets/stream.js
 //   composer     Home's composer: its photo input, five photos refused,
 //                three previewed, one removed and one moved, image sources
 //                the policy allows, and the post it published
@@ -779,6 +780,8 @@ const editorState = (element, selectors) => {
           focus: active ? (active.getAttribute('aria-label') || active.textContent.trim()) : '',
           open: document.body.classList.contains('stream-media-viewer-open'),
           overflow: getComputedStyle(document.body).overflow,
+          rootOpen: document.documentElement.classList.contains('stream-media-viewer-open'),
+          rootOverflow: getComputedStyle(document.documentElement).overflow,
           position: getComputedStyle(viewer).position,
           box: [frame.left, frame.top, frame.width, frame.height].map(Math.round),
           viewport: [innerWidth, innerHeight],
@@ -838,7 +841,18 @@ const editorState = (element, selectors) => {
         await page.getByRole('group', {name: /^Photo gallery with/}).getByRole('link').first().click();
         await page.getByRole('dialog', {name: 'Photo viewer'}).waitFor({timeout: 3000});
         result.viewer.post = await viewerState();
+        // The mouse wheel over the open viewer leaves the page where it is,
+        // and scrolls it again once the viewer is closed.
+        const wheel = async () => {
+          const before = await page.evaluate(() => scrollY);
+          await page.mouse.move(720, 450);
+          await page.mouse.wheel(0, 240);
+          await page.waitForTimeout(600);
+          return {before, after: await page.evaluate(() => scrollY), room: await page.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY)};
+        };
+        result.viewer.scroll = {open: await wheel()};
         await page.keyboard.press('Escape');
+        result.viewer.scroll.closed = await wheel();
       });
 
       // The photos editor: reorder, remove and add, then save.

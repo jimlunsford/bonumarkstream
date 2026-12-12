@@ -667,6 +667,8 @@ body.local-places-modal-open { overflow: hidden; }
 }
 
 /* Core photo viewer. Themes may style the gallery grid, while core keeps full-size viewing usable. */
+/* The page does not scroll behind an open viewer, whichever of the root and the body scrolls it. */
+html.stream-media-viewer-open,
 body.stream-media-viewer-open {
   overflow: hidden;
 }

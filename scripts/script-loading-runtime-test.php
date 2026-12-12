@@ -70,8 +70,9 @@
  *   and the order the Profile saves.
  * - The Profile's photos in their gallery grid, and the photo viewer on them
  *   and on a post's gallery: what it shows, the arrow keys, Previous, Escape
- *   and Close, focus, its boxes, the body's open class and overflow, and a
- *   second load of assets/stream.js.
+ *   and Close, focus, its boxes, the open class and overflow of the body and
+ *   the root element, the mouse wheel, which does not scroll the page while
+ *   the viewer is open, and a second load of assets/stream.js.
  * - Home's composer: its photo input, five photos refused, blob: previews
  *   that load and are revoked when replaced, reordering, the image sources
  *   the Content Security Policy allows, and the post it publishes.
@@ -739,8 +740,12 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check(($viewer['closed']['hidden'] ?? false) === true && !empty($viewer['closed']['returned']), 'Close photo viewer closes it and gives focus back to the photo\'s link (' . bts_show([$viewer['closed']['hidden'] ?? null, $viewer['closed']['returned'] ?? null]) . ')');
     bts_check(($opened['position'] ?? '') === 'fixed' && ($opened['box'] ?? null) === [0, 0, 1440, 900] && !empty($opened['covers']) && ($opened['close']['name'] ?? '') === 'Close photo viewer' && ($opened['close']['box'] ?? null) === [1380, 16, 44, 44] && !empty($opened['close']['onTop']),
         'The photo viewer covers the whole viewport above the page, with its 44-pixel Close button on top in the top right corner (' . bts_show([$opened['box'] ?? null, $opened['close'] ?? null]) . ')');
-    bts_check(!empty($opened['open']) && ($opened['overflow'] ?? '') === 'hidden' && isset($viewer['escaped']['open']) && empty($viewer['escaped']['open']) && ($viewer['escaped']['overflow'] ?? 'hidden') !== 'hidden',
-        "While the photo viewer is open the body is marked stream-media-viewer-open with overflow hidden, and closing the viewer clears both (" . bts_show([$opened['overflow'] ?? null, $viewer['escaped']['overflow'] ?? null]) . ')');
+    bts_check(!empty($opened['open']) && ($opened['overflow'] ?? '') === 'hidden' && !empty($opened['rootOpen']) && ($opened['rootOverflow'] ?? '') === 'hidden'
+        && isset($viewer['escaped']['open'], $viewer['escaped']['rootOpen']) && empty($viewer['escaped']['open']) && empty($viewer['escaped']['rootOpen']) && ($viewer['escaped']['overflow'] ?? 'hidden') !== 'hidden' && ($viewer['escaped']['rootOverflow'] ?? 'hidden') !== 'hidden',
+        "While the photo viewer is open the body and the root element are marked stream-media-viewer-open with overflow hidden, and closing the viewer clears all four (" . bts_show(['open' => [$opened['overflow'] ?? null, $opened['rootOverflow'] ?? null], 'closed' => [$viewer['escaped']['overflow'] ?? null, $viewer['escaped']['rootOverflow'] ?? null]]) . ')');
+    $scroll = (array)($viewer['scroll'] ?? []);
+    bts_check(isset($scroll['open']['before'], $scroll['open']['after'], $scroll['closed']['before'], $scroll['closed']['after']) && $scroll['open']['after'] === $scroll['open']['before'] && ($scroll['open']['room'] ?? 0) > 240 && $scroll['closed']['after'] > $scroll['closed']['before'],
+        "The mouse wheel over a post's open photo viewer leaves the page where it is, and scrolls the page once the viewer is closed (" . bts_show($scroll) . ')');
     $controllers = (array)($viewer['controllers'] ?? []);
     bts_check(($controllers['before'] ?? 0) === 1 && ($controllers['after'] ?? 0) === 1 && ($controllers['viewers'] ?? 0) === 1, 'Loading assets/stream.js a second time adds no second photo viewer or controller (' . bts_show($controllers) . ')');
     bts_check(($viewer['post']['status'] ?? '') === 'Photo 1 of 3' && ($viewer['post']['hidden'] ?? true) === false, "A Stream Post's gallery opens in the photo viewer as one set (" . ($viewer['post']['status'] ?? '') . ')');

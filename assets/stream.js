@@ -1479,6 +1479,9 @@
       previousFocus = document.activeElement;
       showItem(currentIndex);
       viewer.hidden = false;
+      // The page behind stays still: a theme may make the root element the
+      // page's scroller, so it is marked as well as the body.
+      document.documentElement.classList.add('stream-media-viewer-open');
       document.body.classList.add('stream-media-viewer-open');
       closeButton.focus();
     }
@@ -1490,6 +1493,7 @@
       viewer.hidden = true;
       viewerImage.removeAttribute('src');
       viewerImage.alt = '';
+      document.documentElement.classList.remove('stream-media-viewer-open');
       document.body.classList.remove('stream-media-viewer-open');
       currentItems = [];
       currentIndex = 0;

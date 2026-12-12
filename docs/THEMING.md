@@ -160,7 +160,7 @@ The Home declarative surface consists of notices, the atomic composer, pinned po
 
 Photo galleries are core behavior, not theme behavior. A Stream Post may store an ordered `media_gallery` list containing one to four image paths. The first item is also stored as `featured_media` for compatibility with existing posts, feeds, metadata, and integrations.
 
-Core owns upload validation, ordering, responsive derivatives, dimensions, `srcset`, `sizes`, loading priority, accessibility labels, and gallery markup. Core also owns the full-size photo viewer and its keyboard/click-outside behavior.
+Core owns upload validation, ordering, responsive derivatives, dimensions, `srcset`, `sizes`, loading priority, accessibility labels, and gallery markup. Core also owns the full-size photo viewer and its keyboard/click-outside behavior. While the viewer is open, core adds the `stream-media-viewer-open` class to both the root `html` element and `body`, and its stylesheet sets `overflow: hidden` on both, so the page behind the viewer does not scroll, whichever element a theme lets scroll the page.
 
 Themes style the stable `.stream-media-gallery*` contract and `--bms-media-gallery-*` variables. Older themes remain compatible through the core fallback gallery layout.
 
