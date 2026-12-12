@@ -9,10 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       rehearse_strict:
-        # Every database job bumps a test version in its runner with
+        # Every database part bumps a test version in its runner with
         # scripts/release/rehearse.php, so the strict release steps run as
-        # on a packaging branch. Nothing is pushed or uploaded.
-        description: Rehearse the strict release steps with a test version made in each runner; nothing is pushed or uploaded
+        # on a packaging branch. Nothing is pushed, and no package or
+        # browser evidence is uploaded: only each part's test results, for
+        # its setup's check.
+        description: Rehearse the strict release steps with a test version made in each runner; nothing is pushed, and no package or browser evidence is uploaded
         type: boolean
         default: false
 
@@ -176,27 +178,34 @@ jobs:
         setup: [php81-mysql, php81-mariadb, php83-mysql, php83-mariadb, php84-mariadb, php85-mysql]
         part: [1, 2, 3]
         parts: [3]
+        # job_index numbers the setups in this order, for the names of the
+        # browser evidence their parts upload.
         include:
           - setup: php81-mysql
             php: '8.1'
             database_image: 'mysql:8.0'
             database_label: 'MySQL 8.0 floor'
+            job_index: 0
           - setup: php81-mariadb
             php: '8.1'
             database_image: 'mariadb:10.6'
             database_label: 'MariaDB 10.6 floor'
+            job_index: 1
           # System's Chrome acceptance runs in the two PHP 8.3 setups, one for
           # each server. The dead CSS browser regressions, which take about
-          # ten minutes, run in the MySQL one only. The list says which
-          # setups run each test.
+          # ten minutes, run in the MySQL one only, and its check uploads a
+          # release-candidate package on the strict path. The list says
+          # which setups run each test.
           - setup: php83-mysql
             php: '8.3'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
+            job_index: 2
           - setup: php83-mariadb
             php: '8.3'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS'
+            job_index: 3
           # The newest PHP versions, each with one of the two servers. The
           # MariaDB server's own time zone is UTC+05:45, used by no test
           # site, so a time written in the server's zone instead of UTC
@@ -211,11 +220,13 @@ jobs:
             database_label: 'MariaDB current LTS, server at UTC+05:45'
             database_time_zone: '<+0545>-5:45'
             opcache_jit: disable
+            job_index: 4
           - setup: php85-mysql
             php: '8.5'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
             opcache_jit: disable
+            job_index: 5
 
     services:
       database:
@@ -288,6 +299,15 @@ jobs:
         # Prints the tests the cut gives this part, and tells the steps below
         # what to prepare for them.
         run: php scripts/release/ci-tests.php plan --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }}
+
+      - name: Rehearse a release with a test version, in this runner only
+        if: ${{ inputs.rehearse_strict }}
+        working-directory: ${{ github.workspace }}
+        # A commit of the checkout that bumps the next patch version, with
+        # stand-in write-ups: the strict release steps below then run. The
+        # commit is never pushed; this job's token can only read, and a
+        # rehearsal uploads no package and no browser evidence.
+        run: php scripts/release/rehearse.php
 
       - name: Build the release package and the test tree
         working-directory: ${{ github.workspace }}
@@ -363,6 +383,100 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: php scripts/release/ci-tests.php run --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }} --results "$RUNNER_TEMP/bms-part-results"
 
+      # The evidence of the browser tests, uploaded by the part that ran the
+      # test, under the name it had before the tests ran in parts.
+      - name: Retain synthetic revocation browser evidence
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',revocation-browser,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: revocation-browser-${{ matrix.job_index }}
+          path: ${{ runner.temp }}/bms-revocation-browser/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Retain synthetic System browser evidence
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',system-browser-evidence,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-browser-evidence-${{ matrix.job_index }}
+          path: |
+            ${{ runner.temp }}/bms-system-browser/evidence/browser-results.json
+            ${{ runner.temp }}/bms-system-browser/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Retain synthetic Page creation browser evidence
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',page-creation-browser,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: page-creation-browser-${{ matrix.job_index }}
+          path: ${{ runner.temp }}/bms-creation-browser/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Retain synthetic stepped export and import browser evidence
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',stepped-operations-browser,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: stepped-operations-browser-${{ matrix.job_index }}
+          path: ${{ runner.temp }}/bms-stepped-operations
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      - name: Retain synthetic palette browser evidence
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',palette-browser,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: palette-browser-${{ matrix.job_index }}
+          path: ${{ runner.temp }}/bms-palette-browser
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      - name: Retain dead Admin CSS browser results
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',admin-css-browser,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-css-browser
+          path: |
+            ${{ runner.temp }}/bms-admin-css/*.txt
+            ${{ runner.temp }}/bms-admin-css/*.json
+            ${{ runner.temp }}/bms-admin-css/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      - name: Retain dead theme CSS browser results
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',theme-css-browser,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: theme-css-browser
+          path: |
+            ${{ runner.temp }}/bms-theme-css/*.txt
+            ${{ runner.temp }}/bms-theme-css/*.json
+            ${{ runner.temp }}/bms-theme-css/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      - name: Retain service worker browser results
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',service-worker-browser,')
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-worker-browser-${{ matrix.job_index }}
+          path: ${{ runner.temp }}/bms-service-worker
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      - name: Record release package checksum
+        if: ${{ env.BMS_STRICT == '1' }}
+        run: sha256sum "$BMS_PACKAGE_ZIP"
+
       - name: Keep this part's job status with its results
         if: always()
         working-directory: ${{ github.workspace }}
@@ -386,7 +500,8 @@ jobs:
   # before its tests ran in parts. scripts/release/ci-tests.php verify reads
   # the results every part uploaded: the check passes only when every part
   # of the setup passed and every test of the setup's list ran in exactly
-  # one part.
+  # one part. On the strict path, PHP 8.3 / MySQL current LTS then uploads
+  # the release-candidate package, with the bytes its parts tested.
   php-database-matrix:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
     needs: [path-filter, php-database-parts]
@@ -405,6 +520,7 @@ jobs:
           - setup: php83-mysql
             php: '8.3'
             database_label: 'MySQL current LTS'
+            release_candidate: true
           - setup: php83-mariadb
             php: '8.3'
             database_label: 'MariaDB current LTS'
@@ -435,8 +551,35 @@ jobs:
           path: ${{ runner.temp }}/bms-part-results
 
       - name: Check that every part passed, and each test ran in one part
+        id: verify
         if: ${{ !cancelled() }}
         env:
           BMS_CHECK_NAME: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
         run: php scripts/release/ci-tests.php verify --setup ${{ matrix.setup }} --name "$BMS_CHECK_NAME" "$RUNNER_TEMP/bms-part-results"
 
+      - name: Build the release-candidate package
+        if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
+        # The release ZIP of this commit, as each part built it. Writes
+        # BMS_PACKAGE_NAME and BMS_PACKAGE_ZIP for the steps below.
+        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" "$RUNNER_TEMP/bms-test-tree"
+
+      - name: Record release package checksum
+        if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
+        # The package uploaded must be the one every part tested.
+        env:
+          BMS_TESTED_SHA256: ${{ steps.verify.outputs.package_sha256 }}
+        run: |
+          sha256sum "$BMS_PACKAGE_ZIP"
+          if [ "$(sha256sum "$BMS_PACKAGE_ZIP" | cut -d' ' -f1)" != "$BMS_TESTED_SHA256" ]; then
+            echo "::error::This package is not the one the parts tested: they tested ${BMS_TESTED_SHA256:-packages that differ}."
+            exit 1
+          fi
+
+      - name: Upload release-candidate package
+        if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BMS_PACKAGE_NAME }}
+          path: ${{ env.BMS_PACKAGE_ZIP }}
+          if-no-files-found: error
+          retention-days: 14

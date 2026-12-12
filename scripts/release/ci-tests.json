@@ -4,7 +4,7 @@
     "scripts/release/ci-tests.php cuts each setup's list into parts, balanced by seconds, and runs a part's tests one at a time; each test runs in exactly one part.",
     "A test runs in every setup unless setups names some; strict true runs it only on the strict release path, and strict false only off it.",
     "instead of names the tests it takes the place of on the strict path: they are kept in one part. needs names what the part prepares: chrome, earlier sources.",
-    "directory checkout runs it in the repository checkout, not the test tree. env sets variables for it; ${RUNNER_TEMP} is the runner's temporary folder. artifact names the evidence uploaded after it.",
+    "directory checkout runs it in the repository checkout, not the test tree. env sets variables for it; ${RUNNER_TEMP} is the runner's temporary folder. artifact names the evidence the part uploads after it.",
     "seconds: for each setup the test runs in, the mean time of its step in that setup's database job in eight runs on 2026-12-11 and 2026-12-12, and, for the strict release path, in the rehearsal of 2026-12-10."
   ],
   "setups": {

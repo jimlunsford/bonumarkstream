@@ -829,12 +829,12 @@ rtt_check(array_merge(...array_values($cut('b', 3))) !== [] && count(array_merge
 
 $outputFile = $work . '/github_output';
 [$code, $output] = $ci(['plan', '--setup', 'a', '--part', '2', '--parts', '2', '--github-output', $outputFile]);
-rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=true\nearlier_sources=true\n"
+rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=true\nearlier_sources=true\nartifacts=,second-evidence,\n"
     && str_contains($output, 'Setup A, part 2 of 2: 3 of the 7 tests, 1 min 15 s measured;'),
-    'ci-tests.php plan prints a part\'s tests and writes what its job prepares', $output . (string)@file_get_contents($outputFile));
+    'ci-tests.php plan prints a part\'s tests and writes what its job prepares, and the evidence it uploads', $output . (string)@file_get_contents($outputFile));
 @unlink($outputFile);
 [$code, $output] = $ci(['plan', '--setup', 'a', '--part', '1', '--parts', '2', '--github-output', $outputFile]);
-rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=false\nearlier_sources=false\n"
+rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=false\nearlier_sources=false\nartifacts=,\n"
     && str_contains($output, 'Setup A, part 1 of 2: 4 of the 7 tests, 1 min 20 s (2 min 30 s on the strict release path) measured;'),
     'ci-tests.php plan: a part prepares only what its tests need; its time on each path', $output);
 
@@ -881,9 +881,10 @@ $verify = static function (array $records, string $name = 'Setup A') use ($ci, $
 $part = static fn(int $number, array $names, string $result = 'passed', bool $strict = false, string $sha = 'abc'): array => ['setup' => 'a', 'name' => 'Setup A',
     'part' => $number, 'parts' => 2, 'strict' => $strict, 'package' => ['name' => 'bonumark-stream-v9.9.9', 'sha256' => $sha],
     'tests' => array_map(static fn(string $name): array => ['name' => $name, 'result' => $name === 'Fifth, on the strict path' ? 'not on this path' : $result, 'exit' => 0, 'seconds' => 1.0], $names)];
-[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']]);
-rtt_check($code === 0 && str_contains($output, 'Passed: every part passed, and each of the 7 tests of Setup A ran in exactly one part.'),
-    'ci-tests.php verify passes when every part passed and each test ran in exactly one part', $output);
+[$code, $output, $written] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']]);
+rtt_check($code === 0 && str_contains($output, 'Passed: every part passed, and each of the 7 tests of Setup A ran in exactly one part.')
+    && $written === "strict=0\npackage_sha256=abc\n",
+    'ci-tests.php verify passes when every part passed and each test ran in exactly one part, and writes the path and the package', $output . $written);
 [$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2], 'failed'), 'failure']]);
 rtt_check($code === 1 && str_contains($output, 'Part 2 of 2\'s job ended with failure.') && str_contains($output, 'Part 2 of 2: Second fails failed.'),
     'ci-tests.php verify fails when a part failed, and names its failed tests', $output);
@@ -902,6 +903,9 @@ rtt_check($code === 1 && str_contains($output, 'A test not in the list ran, and 
 [$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']], 'Setup B');
 rtt_check($code === 1 && str_contains($output, 'This check is named Setup B, and the list names the setup a Setup A.'),
     'ci-tests.php verify fails when the check\'s name is not the setup\'s name in the list', $output);
+[$code, $output, $written] = $verify(['part-results-a-1' => [$part(1, $cutA[1], 'passed', true, 'abc'), 'success'], 'part-results-a-2' => [$part(2, $cutA[2], 'passed', true, 'def'), 'success']]);
+rtt_check($code === 0 && $written === "strict=1\npackage_sha256=\n" && str_contains($output, 'The parts tested packages with different SHA-256s'),
+    'ci-tests.php verify writes no package when the parts tested different packages, as a rehearsal makes each its own commit', $output . $written);
 
 // The list and the workflow.
 $broken = $fixture;

@@ -5,7 +5,7 @@
  *   php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]
  *   php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]
  *   php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]
- *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--list FILE]
+ *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]
  *   php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]
  *
  * scripts/release/ci-tests.json is the one list of the tests each database
@@ -33,7 +33,8 @@
  *
  * plan prints the tests of one part and, for the steps that prepare it,
  * writes to GITHUB_OUTPUT (or --github-output): chrome and
- * earlier_sources, each true or false.
+ * earlier_sources, each true or false, and artifacts, the evidence its
+ * tests leave, as ,name,name,.
  *
  * run runs the tests of one part, one at a time. A test that fails does
  * not stop the others. A test the list keeps for the strict release path
@@ -41,8 +42,8 @@
  * it is not; either is reported as not on this path. TREE is --tree, or
  * BMS_TEST_TREE, which test-tree.php writes. RUNNER_TEMP is a new
  * temporary folder where it is not set. With --results, it writes
- * FOLDER/part.json: the part, the path, and each test with its result and
- * time. Exit 0 when every test that ran passed.
+ * FOLDER/part.json: the part, the path, the package tested, and each test
+ * with its result and time. Exit 0 when every test that ran passed.
  *
  * verify checks the results of every part of a setup, each in a folder of
  * RESULTS, as actions/download-artifact puts them: part.json and
@@ -51,7 +52,8 @@
  * ran exactly the tests the cut gives it, so that every test of the
  * setup's list ran in exactly one part, and every test passed or was not
  * on this path. NAME, the check's name, must be the setup's name in the
- * list.
+ * list. It writes strict, 1 or 0, and package_sha256, the SHA-256 of the
+ * package every part tested, or nothing when they differ, to GITHUB_OUTPUT.
  *
  * check checks the list: every field, names unique within each setup,
  * each test's instead of, and, for 1 to 8 parts, that every setup's parts
@@ -77,7 +79,7 @@ const BMR_CI_USAGE = "Usage:\n"
     . "  php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]\n"
-    . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]";
 /** What a part can prepare for its tests. */
 const BMR_CI_NEEDS = ['chrome', 'earlier sources'];
@@ -362,6 +364,13 @@ function bmr_ci_report(array $results, string $title): void
         . (isset($counts['not on this path']) ? ', ' . $counts['not on this path'] . ' not on this path' : '') . ', in ' . bmr_ci_time($time) . ".\n");
 }
 
+/** The SHA-256 and name of the package BMS_PACKAGE_ZIP names, if any. */
+function bmr_ci_package(): array
+{
+    $zip = (string)getenv('BMS_PACKAGE_ZIP');
+    return is_file($zip) ? ['name' => (string)getenv('BMS_PACKAGE_NAME'), 'sha256' => (string)hash_file('sha256', $zip)] : ['name' => '', 'sha256' => ''];
+}
+
 // ------------------------------------------------------------------- Main
 
 $arguments = array_slice($argv, 1);
@@ -492,6 +501,8 @@ if ($command === 'verify') {
     }
     $seen = [];
     $ran = [];
+    $strictValues = [];
+    $packages = [];
     $lines = [];
     foreach ($records as $record) {
         $part = (int)($record['part'] ?? 0);
@@ -508,6 +519,8 @@ if ($command === 'verify') {
         if ($record['status'] !== 'success') {
             $problems[] = $label . '\'s job ' . ($record['status'] === '' ? 'left no status' : 'ended with ' . $record['status']) . '.';
         }
+        $strictValues[] = (bool)($record['strict'] ?? false);
+        $packages[] = (string)($record['package']['sha256'] ?? '');
         $names = [];
         $time = 0.0;
         foreach ((array)($record['tests'] ?? []) as $result) {
@@ -548,8 +561,15 @@ if ($command === 'verify') {
     foreach (array_diff(array_keys($ran), array_column($setupTests, 'name')) as $name) {
         $problems[] = $name . ' ran, and is not a test of ' . $setupName . ' in the list.';
     }
-    fwrite(STDOUT, $setupName . ': ' . count($records) . ' parts left results, for ' . count($setupTests) . " tests.\n"
-        . implode("\n", $lines) . "\n");
+    if (count(array_unique($strictValues)) > 1) {
+        $problems[] = 'The parts do not agree on whether this is the strict release path.';
+    }
+    $strict = ($strictValues[0] ?? false) ? '1' : '0';
+    $package = count(array_unique($packages)) === 1 ? $packages[0] : '';
+    fwrite(STDOUT, $setupName . ': ' . count($records) . ' parts left results, for ' . count($setupTests) . ' tests' . ($strict === '1' ? ', on the strict release path' : '') . ".\n"
+        . implode("\n", $lines) . "\n"
+        . ($package !== '' ? 'Every part tested the package with SHA-256 ' . $package . ".\n" : ($packages === [] ? '' : 'The parts tested packages with different SHA-256s, as a rehearsal makes each its own commit: ' . implode(', ', array_unique($packages)) . ".\n")));
+    bmr_ci_output($options['github-output'], ['strict' => $strict, 'package_sha256' => $package]);
     if ($problems !== []) {
         bmr_fail("Failed:\n  " . implode("\n  ", $problems));
     }
@@ -568,6 +588,7 @@ $partTests = array_map(static fn(int $index): array => $setupTests[$index], bmr_
 
 if ($command === 'plan') {
     $needs = array_merge(...array_map(static fn(array $test): array => $test['needs'] ?? [], $partTests ?: [[]]));
+    $artifacts = array_values(array_filter(array_map(static fn(array $test): string => (string)($test['artifact'] ?? ''), $partTests)));
     fwrite(STDOUT, $title . ': ' . count($partTests) . ' of the ' . count($setupTests) . ' tests, ' . bmr_ci_times($partTests, $setup) . ' measured;'
         . ' the setup, ' . bmr_ci_times($setupTests, $setup) . "\n");
     foreach ($partTests as $test) {
@@ -577,6 +598,7 @@ if ($command === 'plan') {
     bmr_ci_output($options['github-output'], [
         'chrome' => in_array('chrome', $needs, true) ? 'true' : 'false',
         'earlier_sources' => in_array('earlier sources', $needs, true) ? 'true' : 'false',
+        'artifacts' => ',' . implode(',', $artifacts) . ($artifacts === [] ? '' : ','),
     ]);
     exit(0);
 }
@@ -598,7 +620,8 @@ if ($options['results'] !== '') {
     if (!is_dir($options['results']) && !mkdir($options['results'], 0755, true)) {
         bmr_fail('Could not create ' . $options['results'] . '.');
     }
-    $record = ['setup' => $setup, 'name' => $setupName, 'part' => $part, 'parts' => $partCount, 'strict' => $strict, 'php' => PHP_VERSION, 'tests' => $results];
+    $record = ['setup' => $setup, 'name' => $setupName, 'part' => $part, 'parts' => $partCount, 'strict' => $strict, 'php' => PHP_VERSION,
+        'package' => bmr_ci_package(), 'tests' => $results];
     if (file_put_contents($options['results'] . '/part.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n") === false) {
         bmr_fail('Could not write ' . $options['results'] . '/part.json.');
     }
