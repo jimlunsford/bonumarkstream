@@ -747,5 +747,74 @@ rtt_check($code === 0, 'The release manifest of the rehearsal commit matches its
 rtt_check(!str_contains((string)file_get_contents(bmr_root() . '/scripts/release/rehearse.php'), "'push'"),
     'rehearse.php never runs git push: no git command it runs names push');
 
+// ---------------------------------------------------------------------------
+// Work 65B: scripts/release/ci-tests.php, the list of CI's database tests:
+// the real list, and a fixture list.
+// ---------------------------------------------------------------------------
+
+fwrite(STDOUT, "\nscripts/release/ci-tests.php\n");
+$realList = json_decode((string)file_get_contents(bmr_root() . '/scripts/release/ci-tests.json'), true);
+foreach (array_keys($realList['setups']) as $setup) {
+    [$code, $output] = rtt_tool('ci-tests.php', ['list', '--setup', $setup, '--json']);
+    $listed = json_decode($output, true);
+    $expected = array_values(array_filter($realList['tests'], static fn(array $test): bool => !isset($test['setups']) || in_array($setup, $test['setups'], true)));
+    rtt_check($code === 0 && array_column($listed['tests'] ?? [], 'name') === array_column($expected, 'name'),
+        'ci-tests.php list: ' . $setup . '\'s ' . count($expected) . ' tests, in the list\'s order', $output);
+}
+
+$work = bmr_temp_dir('test-ci-tests');
+$tree = $work . '/tree';
+mkdir($tree);
+$seconds = static fn(int $a, ?int $b = null): array => $b === null ? ['a' => $a] : ['a' => $a, 'b' => $b];
+$fixture = [
+    'setups' => ['a' => 'Setup A', 'b' => 'Setup B'],
+    'tests' => [
+        ['name' => 'First passes', 'seconds' => $seconds(50, 50), 'run' => ['echo "first output"']],
+        ['name' => 'Second fails', 'seconds' => $seconds(40, 40), 'needs' => ['chrome'], 'artifact' => 'second-evidence',
+            'run' => ['echo "second output"', 'exit 3']],
+        ['name' => 'Third, in A only, with a variable', 'seconds' => $seconds(30), 'setups' => ['a'], 'needs' => ['earlier sources'],
+            'env' => ['BMS_CI_TESTS_FIXTURE' => '${RUNNER_TEMP}/fixture'], 'run' => ['test "$BMS_CI_TESTS_FIXTURE" = "$RUNNER_TEMP/fixture"']],
+        ['name' => 'Fourth, off the strict path', 'seconds' => $seconds(20, 20), 'strict' => false, 'run' => ['true']],
+        ['name' => 'Fifth, on the strict path', 'seconds' => $seconds(90, 90), 'strict' => true, 'instead of' => ['Fourth, off the strict path'], 'run' => ['true']],
+        ['name' => 'Sixth, in the checkout, with no input', 'seconds' => $seconds(10, 10), 'directory' => 'checkout',
+            'run' => ['test -f scripts/release/ci-tests.php', '! read -r line']],
+        ['name' => 'Seventh, in the test tree', 'seconds' => $seconds(5, 5), 'run' => ['test "$(pwd -P)" = "' . realpath($tree) . '"']],
+    ],
+];
+$writeList = static function (array $list) use ($work): string {
+    $file = $work . '/list-' . bin2hex(random_bytes(4)) . '.json';
+    file_put_contents($file, json_encode($list, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    return $file;
+};
+$list = $writeList($fixture);
+// Run as outside GitHub Actions unless $actions, wherever this test runs.
+$ci = static function (array $arguments, bool $actions = false, array $environment = []) use ($list): array {
+    $env = ['env', '-u', 'GITHUB_ACTIONS', '-u', 'GITHUB_OUTPUT', '-u', 'GITHUB_STEP_SUMMARY', '-u', 'BMS_STRICT', '-u', 'BMS_TEST_TREE', '-u', 'BMS_PACKAGE_ZIP'];
+    foreach ($environment + ($actions ? ['GITHUB_ACTIONS' => 'true'] : []) as $name => $value) {
+        $env[] = $name . '=' . $value;
+    }
+    [$code, $stdout, $stderr] = bmr_run(array_merge($env, [PHP_BINARY, bmr_root() . '/scripts/release/ci-tests.php'], $arguments, in_array('--list', $arguments, true) ? [] : ['--list', $list]));
+    return [$code, $stdout . $stderr];
+};
+[$code, $output] = $ci(['list', '--setup', 'a']);
+rtt_check($code === 0 && str_contains($output, 'Setup A (a): 7 tests, 2 min 35 s (3 min 45 s on the strict release path) measured')
+    && preg_match('/^ +50 s  First passes$/m', $output) === 1 && preg_match('/^ +1 min 30 s  Fifth, on the strict path \(strict path only\)$/m', $output) === 1,
+    'ci-tests.php list prints a setup\'s tests, the time each took, and the setup\'s time on each path', $output);
+
+// The list.
+$broken = $fixture;
+$broken['tests'][1]['seconds'] = ['b' => 40, 'a' => 40];
+$broken['tests'][2]['instead of'] = ['First passes'];
+$broken['tests'][3]['name'] = 'First passes';
+[$code, $output] = $ci(['list', '--setup', 'a', '--list', $writeList($broken)]);
+rtt_check($code === 1 && str_contains($output, 'test 2 (Second fails) needs seconds: for each setup it runs in')
+    && str_contains($output, 'test 3 (Third, in A only, with a variable): instead of is a list of test names, on a test that runs only on the strict path'),
+    'ci-tests.php refuses a list whose seconds are not its setups\', in order, or whose instead of is not on a strict test', $output);
+unset($broken['tests'][1]['seconds'], $broken['tests'][2]['instead of']);
+$broken['tests'][1]['seconds'] = $seconds(40, 40);
+[$code, $output] = $ci(['list', '--setup', 'a', '--list', $writeList($broken)]);
+rtt_check($code === 1 && str_contains($output, 'a has two tests named First passes') && str_contains($output, 'b has two tests named First passes'),
+    'ci-tests.php refuses two tests of a setup with one name', $output);
+
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);
