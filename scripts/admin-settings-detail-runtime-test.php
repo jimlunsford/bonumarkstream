@@ -402,6 +402,18 @@ bts_check_same($parts,[
 ],'Footer template separators');
 $post('site-identity',['site_name'=>'New identity','favicon_action'=>'remove']);bts_expect($setting('site_favicon_media_id')==='0'&&$setting('site_favicon_path')===''&&$setting('show_powered_by')==='0','Favicon removal and absent credit checkbox work');
 bts_check_same($footer(),[0,[]],'Public footer is left out without footer text or credit');
+// Work 65C: with no favicon, a page names one empty icon, so a browser does
+// not ask the site for /favicon.ico, which it does not have, and shows its
+// own icon, as it did after that request failed.
+$icons=static fn(string $html):array=>preg_match('~<head\b.*?</head>~is',$html,$head)===1&&preg_match_all('~<link\b[^>]*\brel=["\'](?:shortcut )?icon["\'][^>]*>~i',$head[0],$links)>0?$links[0]:[];
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),bts_request($site,'/favicon.ico',$guest)['status']],[['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],404],'With no favicon, Home and Admin name one empty icon, as the site has no /favicon.ico');
+// A favicon.ico of the owner's own beside index.php: the browser still asks for it.
+file_put_contents($root.'/favicon.ico','Synthetic icon of the owner');
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body'])],[[],[]],'With a favicon.ico of its own beside index.php, Home and Admin name no icon, so the browser asks for that file');
+unlink($root.'/favicon.ico');
+// A site in a folder, where /favicon.ico belongs to the address above it,
+// and a static site export, whose host may serve one, name no icon.
+bts_check_same(bts_run($site,"require_once __DIR__ . '/_bonumark_stream/app/renderer.php';\n\$cache = &bms_setting_cache();\n\$cache['base_path'] = '/folder';\n\$folder = bms_site_favicon_tags();\n\$cache['base_path'] = '';\nbms_set_static_site_export_rendering(true);\n\$export = bms_site_favicon_tags();\nbms_set_static_site_export_rendering(false);\nbts_out([\$folder, \$export, bms_site_favicon_tags()]);"),['','',"  <link rel=\"icon\" href=\"data:,\">\n"],'A site in a folder and a static site export name no icon; the site at the root names the empty one');
 $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refused save','favicon_action'=>'select','site_favicon_media_id'=>0]);bts_expect(str_contains($r['body'],'Choose an image from the Media Library or select Keep current favicon.')&&!str_contains($r['body'],'Site identity saved.'),'Invalid favicon selection says why, no false success');
 bts_expect($setting('site_name')==='New identity','A refused favicon leaves the site name unsaved');
 $get('site-identity');$r=$post('site-identity',['site_name'=>'Changed by a refused save','favicon_action'=>'select','site_favicon_media_id'=>999999]);bts_expect(str_contains($r['body'],'The selected favicon image could not be found.')&&$setting('site_name')==='New identity','A missing favicon image is named and nothing is saved');

@@ -48,8 +48,30 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 // byte, so the browser can finish the download first. Wait for it, for at
 // most ten seconds.
 const exportsDir=root+'/_bonumark_stream/tmp/exports';const cleaned=()=>!fs.existsSync(exportsDir)||fs.readdirSync(exportsDir).length===0;for(let waited=0;waited<10000&&!cleaned();waited+=100)await new Promise(resolve=>setTimeout(resolve,100));expect(cleaned(),label+' cleans temporary export files');}
-(async()=>{const browser=await chromium.launch({executablePath:process.env.BMS_CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run']});result.version=await browser.version();try{
+const chromeOptions={executablePath:process.env.BMS_CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run']};
+/** Resolves with what promise gives, or with false after ms. */
+function within(promise,ms){let timer;return Promise.race([promise,new Promise(resolve=>{timer=setTimeout(()=>resolve(false),ms);})]).finally(()=>clearTimeout(timer));}
+// Work 65C: Help at 1440 x 900 in a browser with a saved profile, as a
+// person's browser has. Such a browser asks a page's site for its icon. Help
+// names an empty one, so Chrome asks the site for no /favicon.ico, and Help
+// logs no failed request and no console error. A page that names no icon,
+// opened after Help in the same browser, shows that Chrome asks for
+// /favicon.ico here: the check waits on that request, not on a timer.
+async function savedProfileHelp(cookies){const dir=root+'/browser-profile';const profile=await chromium.launchPersistentContext(dir,{...chromeOptions,viewport:{width:1440,height:900}});try{
+ await profile.addCookies(cookies);
+ await profile.route('**/*',r=>{const url=r.request().url();if(url===base+'/names-no-icon')return r.fulfill({contentType:'text/html',body:'<!doctype html><html lang="en"><title>Names no icon</title><p>This page names no icon.</p></html>'});return url.startsWith(base+'/')||url.startsWith('data:')?r.continue():r.abort();});
+ const watch=async(tab)=>{const log={iconRequests:[],failed:[],consoleErrors:[]};let asked;const iconAsked=new Promise(resolve=>{asked=resolve;});const cdp=await profile.newCDPSession(tab);await cdp.send('Network.enable');cdp.on('Network.requestWillBeSent',e=>{if(e.request.url===base+'/favicon.ico'){log.iconRequests.push(e.request.url);asked(true);}});cdp.on('Network.responseReceived',e=>{if(e.response.status>=400)log.failed.push(e.response.status+' '+e.response.url);});tab.on('console',m=>{if(m.type()==='error')log.consoleErrors.push(m.text());});return {log,iconAsked};};
+ const help=profile.pages()[0]||await profile.newPage();const helpWatch=await watch(help);
+ const response=await help.goto(base+'/admin/help.php',{waitUntil:'load'});expect(response.status()===200&&new URL(help.url()).pathname==='/admin/help.php','Help opens in a browser with a saved profile');
+ const control=await profile.newPage();const controlWatch=await watch(control);
+ await control.goto(base+'/names-no-icon',{waitUntil:'load'});const controlAsked=await within(controlWatch.iconAsked,15000);
+ result.checks.push({label:'Help at 1440 x 900 in a browser with a saved profile',...helpWatch.log,controlAskedForIcon:controlAsked});
+ expect(controlAsked,'Chrome with a saved profile asks the site for /favicon.ico for a page that names no icon');
+ expect(!helpWatch.log.iconRequests.length&&!helpWatch.log.failed.length&&!helpWatch.log.consoleErrors.length,'Help at 1440 x 900 in a browser with a saved profile asks the site for no /favicon.ico and logs no failed request or console error ('+JSON.stringify(helpWatch.log)+')');
+}finally{await profile.close();fs.rmSync(dir,{recursive:true,force:true});}}
+(async()=>{const browser=await chromium.launch(chromeOptions);result.version=await browser.version();try{
  const {ctx,page}=await setup(browser);
+ await savedProfileHelp(await ctx.cookies());
  for(const width of [1440,390,320]){await page.setViewportSize({width,height:1000});for(const route of routes){await visit(page,route);await inspect(page,route,width);if(route==='export'){expect(await page.locator('.system-export-row button:enabled').count()===5,'All five export controls enabled at '+width);expect(!await page.getByText('Static output unavailable',{exact:true}).count(),'No false renderer-unavailable notice at '+width);}await shot(page,route+'-'+width+'-dark');}}
  // On a phone (390 x 844) the System tabs take at most three rows, on every System screen.
  await page.setViewportSize({width:390,height:844});for(const route of [...routes,'welcome']){await visit(page,route);const rows=await page.evaluate(()=>new Set([...document.querySelectorAll('.admin-context-nav .admin-context-link')].map(e=>Math.round(e.getBoundingClientRect().top))).size);result.checks.push({label:route+' System tabs at 390 x 844',rows});expect(rows>0&&rows<=3,route+': the System tabs take at most three rows at 390 x 844 ('+rows+')');}
