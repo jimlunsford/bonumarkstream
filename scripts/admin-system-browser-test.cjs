@@ -57,16 +57,22 @@ function within(promise,ms){let timer;return Promise.race([promise,new Promise(r
 // logs no failed request and no console error. A page that names no icon,
 // opened after Help in the same browser, shows that Chrome asks for
 // /favicon.ico here: the check waits on that request, not on a timer.
+// Work 65D: the sign-in page, with a page header of its own, opened first,
+// before the browser signs in, names the same empty icon.
 async function savedProfileHelp(cookies){const dir=root+'/browser-profile';const profile=await chromium.launchPersistentContext(dir,{...chromeOptions,viewport:{width:1440,height:900}});try{
- await profile.addCookies(cookies);
  await profile.route('**/*',r=>{const url=r.request().url();if(url===base+'/names-no-icon')return r.fulfill({contentType:'text/html',body:'<!doctype html><html lang="en"><title>Names no icon</title><p>This page names no icon.</p></html>'});return url.startsWith(base+'/')||url.startsWith('data:')?r.continue():r.abort();});
  const watch=async(tab)=>{const log={iconRequests:[],failed:[],consoleErrors:[]};let asked;const iconAsked=new Promise(resolve=>{asked=resolve;});const cdp=await profile.newCDPSession(tab);await cdp.send('Network.enable');cdp.on('Network.requestWillBeSent',e=>{if(e.request.url===base+'/favicon.ico'){log.iconRequests.push(e.request.url);asked(true);}});cdp.on('Network.responseReceived',e=>{if(e.response.status>=400)log.failed.push(e.response.status+' '+e.response.url);});tab.on('console',m=>{if(m.type()==='error')log.consoleErrors.push(m.text());});return {log,iconAsked};};
- const help=profile.pages()[0]||await profile.newPage();const helpWatch=await watch(help);
+ const signIn=profile.pages()[0]||await profile.newPage();const signInWatch=await watch(signIn);
+ const signInResponse=await signIn.goto(base+'/admin/login.php',{waitUntil:'load'});expect(signInResponse.status()===200&&new URL(signIn.url()).pathname==='/admin/login.php','The sign-in page opens in a browser with a saved profile');
+ await profile.addCookies(cookies);
+ const help=await profile.newPage();const helpWatch=await watch(help);
  const response=await help.goto(base+'/admin/help.php',{waitUntil:'load'});expect(response.status()===200&&new URL(help.url()).pathname==='/admin/help.php','Help opens in a browser with a saved profile');
  const control=await profile.newPage();const controlWatch=await watch(control);
  await control.goto(base+'/names-no-icon',{waitUntil:'load'});const controlAsked=await within(controlWatch.iconAsked,15000);
  result.checks.push({label:'Help at 1440 x 900 in a browser with a saved profile',...helpWatch.log,controlAskedForIcon:controlAsked});
+ result.checks.push({label:'The sign-in page at 1440 x 900 in a browser with a saved profile',...signInWatch.log});
  expect(controlAsked,'Chrome with a saved profile asks the site for /favicon.ico for a page that names no icon');
+ expect(!signInWatch.log.iconRequests.length&&!signInWatch.log.failed.length&&!signInWatch.log.consoleErrors.length,'The sign-in page at 1440 x 900 in a browser with a saved profile asks the site for no /favicon.ico and logs no failed request or console error ('+JSON.stringify(signInWatch.log)+')');
  expect(!helpWatch.log.iconRequests.length&&!helpWatch.log.failed.length&&!helpWatch.log.consoleErrors.length,'Help at 1440 x 900 in a browser with a saved profile asks the site for no /favicon.ico and logs no failed request or console error ('+JSON.stringify(helpWatch.log)+')');
 }finally{await profile.close();fs.rmSync(dir,{recursive:true,force:true});}}
 (async()=>{const browser=await chromium.launch(chromeOptions);result.version=await browser.version();try{
