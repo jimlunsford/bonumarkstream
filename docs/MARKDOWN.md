@@ -136,7 +136,7 @@ echo 'Hello';
 - A link is the label in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The title becomes the link's tooltip.
 - The label can hold emphasis, code, and an image, but not `]`.
 - The address cannot hold a space: write it as `%20`, or put the address in angle brackets. It can hold parentheses in pairs, nested up to 32 deep: `[Foo](https://example.com/Foo_(bar))` links `https://example.com/Foo_(bar)`. Where a `(` is left open, the address ends at the first `)`: write a parenthesis without its pair as `%28` or `%29`.
-- An address in angle brackets, as in `[Draft](<https://example.com/my draft.html>)`, can hold spaces and parentheses, in pairs or not, but not `<` or `>`. It is on one line: a link or an image whose address in angle brackets runs on to the next line, or holds a line break, stays text. The brackets are not part of the address, and neither are spaces at its start and end. Each space inside it is written as `%20`: that link points at `https://example.com/my%20draft.html`.
+- An address in angle brackets, as in `[Draft](<https://example.com/my draft.html>)`, can hold spaces and parentheses, in pairs or not, but not `<` or `>`. It is on one line: a link or an image whose address in angle brackets runs on to the next line, or holds a line break, stays text. The brackets are not part of the address, and neither are spaces at its start and end. Each space inside it is written as `%20`, and each tab as `%09`: that link points at `https://example.com/my%20draft.html`.
 - A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string. The player takes the place of the label and the title.
 
 ### Bare addresses
@@ -166,7 +166,7 @@ Links and images accept these addresses:
 - relative addresses that start with A–Z, a–z, or 0–9 and hold only those characters and `.`, `_`, `~`, `/`, `?`, `#`, `=`, `&`, `%`, `+`, and `-`, such as `media/2026/01/harbor.jpg`;
 - a `#` followed by A–Z, a–z, 0–9, `_`, `-`, `:`, or `.`, such as `#a-level-2-heading`.
 
-A backslash in an address counts as `/`, and in an address in angle brackets or an image's address in parentheses, each space counts as `%20`. Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out. Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.
+A backslash in an address counts as `/`, and in an address in angle brackets or an image's address in parentheses, each space counts as `%20` and each tab as `%09`. Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out. Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.
 
 ## HTML and special characters
 

@@ -817,10 +817,11 @@
 
   // bms_markdown_angle_url(): an address as href or src take it, without the
   // angle brackets of one written in them and the spaces at its ends, and
-  // with each space left in it written as %20. Without angle brackets, only
-  // an image's address can hold a space (MD_IMAGE_ADDRESS).
+  // with each space left in it written as %20, and each tab as %09. Without
+  // angle brackets, only an image's address can hold a space or a tab
+  // (MD_IMAGE_ADDRESS).
   function mdAngleUrl(written) {
-    return mdTrim(MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written).replace(/ /g, '%20');
+    return mdTrim(MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written).replace(/ /g, '%20').replace(/\t/g, '%09');
   }
 
   // bms_media_type_from_url()

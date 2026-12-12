@@ -663,13 +663,14 @@ function bms_markdown_angle_address(string $written, bool $escaped = false): str
  * A link's or an image's address as href or src take it: without the angle
  * brackets of an address written in them and without spaces at its ends,
  * and with each space left in it written as %20, as CommonMark writes one in
- * angle brackets. Without angle brackets, only an image's address can hold a
- * space (bms_inline_markdown()), and it is written alike. Media library
- * matching reads %20 as a space, so a library file is found as before.
+ * angle brackets, and each tab as %09, which a browser would otherwise drop.
+ * Without angle brackets, only an image's address can hold a space or a tab
+ * (bms_inline_markdown()), and it is written alike. Media library matching
+ * reads %20 as a space, so a library file is found as before.
  */
 function bms_markdown_angle_url(string $written, bool $escaped = false): string
 {
-    return str_replace(' ', '%20', trim(bms_markdown_angle_address($written, $escaped)));
+    return str_replace([' ', "\t"], ['%20', '%09'], trim(bms_markdown_angle_address($written, $escaped)));
 }
 
 /**
@@ -702,7 +703,7 @@ function bms_markdown_unescape(string $value): string
  *   written in them (bms_markdown_angle_address());
  * - href: the address as the public page writes it in href or src, and as
  *   an image is fetched from it (bms_markdown_angle_url()): each space is
- *   written as %20;
+ *   written as %20, and each tab as %09;
  * - title: the title as written with the space before it, or '';
  * - images: for a link, the images in its label as $rewrite left them,
  *   those it removed left out.
@@ -795,7 +796,7 @@ function bms_inline_markdown(string $text): string
     // PCRE give up on an address, that reading is used for the whole text.
     // An address in angle brackets may hold spaces and any parentheses. An
     // image's address may hold spaces without them too. Each space is written
-    // as %20 (bms_markdown_angle_url()).
+    // as %20, and each tab as %09 (bms_markdown_angle_url()).
     $angle = bms_markdown_angle_pattern(true);
     $address = bms_markdown_address_pattern();
     $renderImage = function ($m) use (&$placeholders, $nonce) {

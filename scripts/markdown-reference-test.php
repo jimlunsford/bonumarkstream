@@ -552,10 +552,16 @@ $claims = [
         ref_is('[a](</x>)', '<p><a href="/x">a</a></p>'),
         ref_is('[a](<  /x y  >)', '<p><a href="/x%20y">a</a></p>'),
     ],
-    'Each space inside it is written as `%20`: that link points at `https://example.com/my%20draft.html`.' => [
+    'Each space inside it is written as `%20`, and each tab as `%09`: that link points at `https://example.com/my%20draft.html`.' => [
         ref_is('[Draft](<https://example.com/my draft.html>)', '<p><a href="https://example.com/my%20draft.html">Draft</a></p>'),
         ref_has('[a](<a  b c>)', 'href="a%20%20b%20c"'),
         ref_has('[a](<my notes.mp3>)', 'src="my%20notes.mp3"'),
+        ref_is("[Draft](<https://example.com/my\tdraft.html>)", '<p><a href="https://example.com/my%09draft.html">Draft</a></p>'),
+        ref_has("[a](</docs/a\tb.html>)", 'href="/docs/a%09b.html"'),
+        ref_has("[a](<docs/a\t\tb.html>)", 'href="docs/a%09%09b.html"'),
+        ref_has("[a](<my\tnotes.mp3>)", 'src="my%09notes.mp3"'),
+        ref_is("![i](</m/a\tb.png>)", '<p><img src="/m/a%09b.png" alt="i" loading="lazy" decoding="async"></p>'),
+        ref_has("[a](<\thttps://example.com/x\t>)", 'href="https://example.com/x"'),
     ],
     'A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string.' => [
         ref_is('[s](/a.MP3?x=1 "t")', '<p><audio controls preload="metadata" src="/a.MP3?x=1"></audio></p>'),
@@ -708,11 +714,13 @@ $claims = [
         ref_has('[a](#a-level-2_heading:1.2)', 'href="#a-level-2_heading:1.2"'),
         ref_has('[a](#a!)', 'href="#"'),
     ],
-    'A backslash in an address counts as `/`, and in an address in angle brackets or an image\'s address in parentheses, each space counts as `%20`.' => [
+    'A backslash in an address counts as `/`, and in an address in angle brackets or an image\'s address in parentheses, each space counts as `%20` and each tab as `%09`.' => [
         ref_has('[a](\\about\\)', 'href="/about/"'),
         ref_has('[a](<docs/my notes.html>)', 'href="docs/my%20notes.html"'),
         ref_has('![a](docs/my notes.png)', 'src="docs/my%20notes.png"'),
         ref_is('<img src="docs/my notes.png">', '<p></p>'),
+        ref_has("[a](<docs/my\tnotes.html>)", 'href="docs/my%09notes.html"'),
+        ref_has("![a](docs/my\tnotes.png)", 'src="docs/my%09notes.png"'),
     ],
     'Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out.' => [
         ref_is('[a](javascript:alert(1))', '<p><a href="#">a</a></p>'),

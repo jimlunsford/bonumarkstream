@@ -148,6 +148,9 @@
  *   image-address-lines must render 7afeee0's HTML with its wrapped
  *   address written so; the angle bracket checks below hold one written on
  *   one line.
+ * - Item 9: each tab in an address in angle brackets, or in an image's
+ *   address, is written as %09, as each space is written as %20, by
+ *   bms_markdown_to_html() and by mdRenderMarkdown().
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -1468,6 +1471,26 @@ foreach ($spaceInputs as $value => $src) {
     $server = renderer_images(bms_markdown_to_html($value, false));
     $editor = renderer_images((string)($spaceRenders['html'][$index++] ?? ''));
     renderer_check(count($server) === 1 && ($server[0][0] ?? null) === $src && $editor === $server, 'The public page and mdRenderMarkdown() show ' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' at ' . $src . ' (' . json_encode([$server, $editor], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+}
+
+// Work 65D, item 9: each tab in an address in angle brackets, or in an
+// image's address, is written as %09, as each space is written as %20, in
+// the editor's Preview pane as on the public page.
+$tabInputs = [
+    "[a](<https://example.com/my\tdraft.html>)" => ['a', 'https://example.com/my%09draft.html'],
+    "[a](</docs/a\tb.html>)" => ['a', '/docs/a%09b.html'],
+    "[a](<docs/a\t b.html>)" => ['a', 'docs/a%09%20b.html'],
+    "[a](<\thttps://example.com/x\t>)" => ['a', 'https://example.com/x'],
+    "![b](</m/a\tb.png>)" => ['img', '/m/a%09b.png'],
+    "![b](m/a\tb.png)" => ['img', 'm/a%09b.png'],
+    "[c](<my\tclip.mp3>)" => ['audio', 'my%09clip.mp3'],
+];
+$tabRenders = renderer_editor_html($source . '/assets/editor.js', array_keys($tabInputs));
+$index = 0;
+foreach ($tabInputs as $value => [$tag, $address]) {
+    $server = renderer_elements(bms_markdown_to_html($value, false));
+    $editor = renderer_elements((string)($tabRenders['html'][$index++] ?? ''));
+    renderer_check(count($server) === 1 && ($server[0][0] ?? null) === $tag && ($server[0][1] ?? null) === $address && $editor === $server, 'The public page and mdRenderMarkdown() show ' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' at ' . $address . ' (' . json_encode([$server, $editor], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
 }
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
