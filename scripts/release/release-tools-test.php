@@ -780,7 +780,8 @@ $fixture = [
         ['name' => 'Third, in A only, with a variable', 'seconds' => $seconds(30), 'setups' => ['a'], 'needs' => ['earlier sources'],
             'env' => ['BMS_CI_TESTS_FIXTURE' => '${RUNNER_TEMP}/fixture'], 'run' => ['test "$BMS_CI_TESTS_FIXTURE" = "$RUNNER_TEMP/fixture"']],
         ['name' => 'Fourth, off the strict path', 'seconds' => $seconds(20, 20), 'strict' => false, 'run' => ['true']],
-        ['name' => 'Fifth, on the strict path', 'seconds' => $seconds(90, 90), 'strict' => true, 'instead of' => ['Fourth, off the strict path'], 'run' => ['true']],
+        ['name' => 'Fifth, on the strict path', 'seconds' => $seconds(90, 90), 'strict' => true, 'instead of' => ['Fourth, off the strict path'],
+            'needs' => ['release ZIPs'], 'run' => ['true']],
         ['name' => 'Sixth, in the checkout, with no input', 'seconds' => $seconds(10, 10), 'directory' => 'checkout',
             'run' => ['test -f scripts/release/ci-tests.php', '! read -r line']],
         ['name' => 'Seventh, in the test tree', 'seconds' => $seconds(5, 5), 'run' => ['test "$(pwd -P)" = "' . realpath($tree) . '"']],
@@ -829,14 +830,14 @@ rtt_check(array_merge(...array_values($cut('b', 3))) !== [] && count(array_merge
 
 $outputFile = $work . '/github_output';
 [$code, $output] = $ci(['plan', '--setup', 'a', '--part', '2', '--parts', '2', '--github-output', $outputFile]);
-rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=true\nearlier_sources=true\nartifacts=,second-evidence,\n"
+rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=true\nearlier_sources=true\nrelease_zips=false\nartifacts=,second-evidence,\n"
     && str_contains($output, 'Setup A, part 2 of 2: 3 of the 7 tests, 1 min 15 s measured;'),
     'ci-tests.php plan prints a part\'s tests and writes what its job prepares, and the evidence it uploads', $output . (string)@file_get_contents($outputFile));
 @unlink($outputFile);
 [$code, $output] = $ci(['plan', '--setup', 'a', '--part', '1', '--parts', '2', '--github-output', $outputFile]);
-rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=false\nearlier_sources=false\nartifacts=,\n"
+rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=false\nearlier_sources=false\nrelease_zips=true\nartifacts=,\n"
     && str_contains($output, 'Setup A, part 1 of 2: 4 of the 7 tests, 1 min 20 s (2 min 30 s on the strict release path) measured;'),
-    'ci-tests.php plan: a part prepares only what its tests need; its time on each path', $output);
+    'ci-tests.php plan: a part whose strict test needs earlier release ZIPs prepares them; its time on each path', $output);
 
 $results = $work . '/results';
 $temp = $work . '/runner-temp';

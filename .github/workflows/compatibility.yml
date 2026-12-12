@@ -162,9 +162,9 @@ jobs:
   # ci-tests.php cuts a setup's list into parts of about equal time, by the
   # time each test took in that setup. Each part is a job with its own
   # database service and test tree, and, where its tests need them, earlier
-  # sources and Chrome. It runs its tests one at a time, and a test that
-  # fails does not stop the others. Each setup's check below passes only
-  # when every one of its parts passed.
+  # sources, Chrome and earlier release ZIPs. It runs its tests one at a
+  # time, and a test that fails does not stop the others. Each setup's check
+  # below passes only when every one of its parts passed.
   php-database-parts:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }} / part ${{ matrix.part }} of ${{ matrix.parts }}
     needs: path-filter
@@ -253,6 +253,8 @@ jobs:
 
     # The test database, for every step. The tests create and remove only
     # random bms_t* tables, and refuse to run without BMS_DB_DANGER_RESET=1.
+    # BMS_PLAYWRIGHT_CORE_VERSION is the playwright-core the browser tests
+    # drive Chrome with; npm's cache below is kept for each version.
     env:
       BMS_DB_HOST: 127.0.0.1
       BMS_DB_NAME: bonumark_ci
@@ -260,6 +262,7 @@ jobs:
       BMS_DB_PASS: bonumark_ci_password
       BMS_DB_DANGER_RESET: '1'
       BMS_TEST_DATABASE_OFF_UTC: ${{ matrix.database_time_zone && '1' || '' }}
+      BMS_PLAYWRIGHT_CORE_VERSION: '1.62.1'
     defaults:
       run:
         # Each step runs in the test tree that the steps below build, unless
@@ -367,14 +370,39 @@ jobs:
           done
           echo "BMS_EDITOR_RECOVERY_BUILDS=$builds_root" >> "$GITHUB_ENV"
 
+      - name: Restore npm's cache for Chrome acceptance
+        if: always() && steps.part.outputs.chrome == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-playwright-core-${{ env.BMS_PLAYWRIGHT_CORE_VERSION }}
+
       - name: Prepare Chrome acceptance
         # Runs after an earlier failure too, so each browser test of the part
         # still finds playwright-core and reports its own result.
         if: always() && steps.part.outputs.chrome == 'true'
         run: |
           google-chrome --version
-          npm install --prefix "$RUNNER_TEMP/bms-browser-tools" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          npm install --prefix "$RUNNER_TEMP/bms-browser-tools" --ignore-scripts --no-audit --no-fund "playwright-core@$BMS_PLAYWRIGHT_CORE_VERSION"
           echo "NODE_PATH=$RUNNER_TEMP/bms-browser-tools/node_modules" >> "$GITHUB_ENV"
+
+      - name: Restore the cache of earlier release ZIPs
+        if: steps.part.outputs.release_zips == 'true' && env.BMS_STRICT == '1'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bms-release-zips
+          key: release-zips-${{ hashFiles('BUILDS.json') }}
+          restore-keys: release-zips-
+
+      - name: Prepare earlier release ZIPs for the upgrade tests
+        if: steps.part.outputs.release_zips == 'true' && env.BMS_STRICT == '1'
+        working-directory: ${{ github.workspace }}
+        run: |
+          # The public releases no build commit reproduces, with the bytes
+          # BUILDS.json records: kept from the cache, or downloaded from their
+          # GitHub releases. upgrade-from.php reads them from BMS_RELEASE_ZIPS.
+          php scripts/release/ci-tests.php release-zips "$RUNNER_TEMP/bms-release-zips"
+          echo "BMS_RELEASE_ZIPS=$RUNNER_TEMP/bms-release-zips" >> "$GITHUB_ENV"
 
       - name: Run this part's tests
         # One at a time, as scripts/release/ci-tests.json gives each, after

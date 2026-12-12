@@ -6,6 +6,7 @@
  *   php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]
  *   php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]
  *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]
+ *   php scripts/release/ci-tests.php release-zips FOLDER
  *   php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]
  *
  * scripts/release/ci-tests.json is the one list of the tests each database
@@ -32,9 +33,9 @@
  * list prints a setup's tests, with the part of each when --parts is given.
  *
  * plan prints the tests of one part and, for the steps that prepare it,
- * writes to GITHUB_OUTPUT (or --github-output): chrome and
- * earlier_sources, each true or false, and artifacts, the evidence its
- * tests leave, as ,name,name,.
+ * writes to GITHUB_OUTPUT (or --github-output): chrome, earlier_sources and
+ * release_zips, each true or false, and artifacts, the evidence its tests
+ * leave, as ,name,name,.
  *
  * run runs the tests of one part, one at a time. A test that fails does
  * not stop the others. A test the list keeps for the strict release path
@@ -54,6 +55,12 @@
  * on this path. NAME, the check's name, must be the setup's name in the
  * list. It writes strict, 1 or 0, and package_sha256, the SHA-256 of the
  * package every part tested, or nothing when they differ, to GITHUB_OUTPUT.
+ *
+ * release-zips puts in FOLDER every release ZIP of BUILDS.json that no
+ * build commit reproduces and that a GitHub release carries, as
+ * scripts/release/upgrade-from.php reads them from BMS_RELEASE_ZIPS:
+ * downloaded where FOLDER lacks it or holds other bytes, and checked
+ * against the SHA-256 and size the ledger records.
  *
  * check checks the list: every field, names unique within each setup,
  * each test's instead of, and, for 1 to 8 parts, that every setup's parts
@@ -80,11 +87,13 @@ const BMR_CI_USAGE = "Usage:\n"
     . "  php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php release-zips FOLDER\n"
     . "  php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]";
 /** What a part can prepare for its tests. */
-const BMR_CI_NEEDS = ['chrome', 'earlier sources'];
+const BMR_CI_NEEDS = ['chrome', 'earlier sources', 'release ZIPs'];
 /** The fields of a test, in the order the list writes them. */
 const BMR_CI_FIELDS = ['name', 'seconds', 'setups', 'strict', 'instead of', 'needs', 'directory', 'env', 'artifact', 'note', 'run'];
+const BMR_CI_DOWNLOADS = 'https://github.com/jimlunsford/bonumarkstream/releases/download/';
 
 /**
  * The list in $file, checked: its setups, key => name, and its tests.
@@ -392,6 +401,45 @@ while ($arguments !== []) {
     }
 }
 
+if ($command === 'release-zips') {
+    if (count($positional) !== 1) {
+        bmr_fail(BMR_CI_USAGE, 2);
+    }
+    $folder = rtrim($positional[0], '/');
+    if (!is_dir($folder) && !mkdir($folder, 0755, true)) {
+        bmr_fail('Could not create ' . $folder . '.');
+    }
+    foreach (bmr_ledger_builds(bmr_root() . '/' . BMR_LEDGER) as $entry) {
+        $release = '';
+        foreach ((array)($entry['delivered_to'] ?? []) as $place) {
+            if (preg_match('/^GitHub release (v[0-9A-Za-z.-]+)$/', (string)$place, $match) === 1) {
+                $release = $match[1];
+                break;
+            }
+        }
+        if ((string)($entry['build_commit'] ?? '') !== '' || $release === '') {
+            continue;
+        }
+        $name = (string)$entry['zip'];
+        $zip = $folder . '/' . $name;
+        $matches = static fn(string $path): bool => is_file($path) && filesize($path) === (int)$entry['size'] && hash_equals((string)$entry['sha256'], (string)hash_file('sha256', $path));
+        if ($matches($zip)) {
+            fwrite(STDOUT, 'Kept:       ' . $name . ', the bytes BUILDS.json records' . "\n");
+            continue;
+        }
+        $download = $zip . '.download';
+        $url = BMR_CI_DOWNLOADS . rawurlencode($release) . '/' . rawurlencode($name);
+        [$code, , $stderr] = bmr_run(['curl', '--fail', '--silent', '--show-error', '--location', '--retry', '3', '--output', $download, $url]);
+        if ($code !== 0 || !$matches($download)) {
+            @unlink($download);
+            bmr_fail('Could not download ' . $name . ' from GitHub release ' . $release . ' with the bytes BUILDS.json records' . ($code !== 0 ? ': ' . trim($stderr) : '') . '.');
+        }
+        rename($download, $zip);
+        fwrite(STDOUT, 'Downloaded: ' . $name . ' from GitHub release ' . $release . ', the bytes BUILDS.json records' . "\n");
+    }
+    exit(0);
+}
+
 if (!in_array($command, ['list', 'plan', 'run', 'verify', 'check'], true)) {
     bmr_fail(BMR_CI_USAGE, 2);
 }
@@ -598,6 +646,7 @@ if ($command === 'plan') {
     bmr_ci_output($options['github-output'], [
         'chrome' => in_array('chrome', $needs, true) ? 'true' : 'false',
         'earlier_sources' => in_array('earlier sources', $needs, true) ? 'true' : 'false',
+        'release_zips' => in_array('release ZIPs', $needs, true) ? 'true' : 'false',
         'artifacts' => ',' . implode(',', $artifacts) . ($artifacts === [] ? '' : ','),
     ]);
     exit(0);
