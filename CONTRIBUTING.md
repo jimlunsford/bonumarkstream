@@ -31,6 +31,7 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - Never change a migration a build delivered: make the change in a new migration. `php scripts/release/delivered-migrations.php` checks the migrations of the newest build in `BUILDS.json` that names a build commit, and CI runs it.
 - For database, installer, or upgrade changes, test against disposable supported targets (MySQL 8.0+ and/or MariaDB 10.6+) before proposing the change, and record the exact server version used.
 - Keep `.github/workflows/compatibility.yml` and `docs/COMPATIBILITY.md` aligned with the documented PHP/database floors and reference targets.
+- A new test that CI's database setups run goes in `scripts/release/ci-tests.json`, as described in [Running CI's database tests](#running-cis-database-tests).
 - Keep database compatibility-floor parsing/reporting covered by the package smoke test. Production guidance should still prefer vendor-supported database releases.
 
 ## Package smoke test
@@ -69,13 +70,26 @@ A test that runs Bonumark itself, over HTTP, on the command line, or against a d
 
 The database tests need `BMS_DB_HOST`, `BMS_DB_NAME`, `BMS_DB_USER`, `BMS_DB_PASS`, and `BMS_DB_DANGER_RESET=1`, with a disposable database only. The browser tests need Chrome and the `playwright-core` module (`NODE_PATH`).
 
+### Running CI's database tests
+
+`scripts/release/ci-tests.json` is the one list of the tests each CI database setup runs, such as `php81-mysql`, PHP 8.1 with MySQL 8.0: each test's name, its commands, whether it runs in the test tree or the checkout, what it needs prepared, and how long it took in each setup. CI cuts each setup's list into three parts by those times and runs the parts side by side; see [Compatibility](docs/COMPATIBILITY.md#continuous-compatibility-matrix). A new database test goes in the list, next to the tests it belongs with, with its time in each setup: an estimate until a CI run shows the real time. `php scripts/release/ci-tests.php check` checks the list, and that every setup's parts hold each of its tests exactly once.
+
+To run one test the way CI runs it, for example only the tests a change affects before a push, commit the change, build a test tree of the commit outside the repository, set the `BMS_DB_*` variables of a disposable database, and name the test:
+
+```bash
+php scripts/release/test-tree.php /tmp/bms-package /tmp/bms-test-tree
+php scripts/release/ci-tests.php run --setup php83-mysql --tree /tmp/bms-test-tree --test import-memory-runtime-test.php
+```
+
+`--test` takes a test's name, or a part of its name or of its commands, such as its script, that matches one test only; give it more than once for more tests. The test runs with the list's commands and variables, in the test tree or the checkout as the list says, and its output ends with its result. `php scripts/release/ci-tests.php list --setup php83-mysql --parts 3` lists a setup's tests and the part each runs in, and `php scripts/release/ci-tests.php run --setup php83-mysql --part 2 --parts 3 --tree /tmp/bms-test-tree` runs one part. A test the list marks as needing Chrome needs Chrome and `playwright-core` in `NODE_PATH`, as above; one that needs earlier sources needs the folders, and the variables that name them, that the workflow's **Prepare earlier sources** step makes.
+
 ## Building a release
 
 A build is the release ZIP of one exact commit. This is the one checklist for making one. The scripts in `scripts/release/` do the mechanical steps; the steps marked **Manual** are the write-ups, the owner's approvals, and the delivery.
 
 `BUILDS.json` is the ledger of delivered builds: one entry for each ZIP delivered anywhere, with its version, build commit, SHA-256, size, date, and the GitHub releases that carry it. Where a build is installed is private and stays out of the repository. A delivered version keeps its bytes forever, so each build takes a version greater than the ledger's last. The ledger and `scripts/release/` are repository-only: `.gitattributes` export-ignores them, so no package carries them and adding an entry never changes a package's bytes.
 
-To see the strict release steps pass before a packaging branch exists, run the Compatibility workflow by hand with **rehearse_strict** on: each database job commits a test version in its runner and runs every strict step, and nothing is pushed or uploaded. See [Compatibility](docs/COMPATIBILITY.md#continuous-compatibility-matrix).
+To see the strict release steps pass before a packaging branch exists, run the Compatibility workflow by hand with **rehearse_strict** on: each database part commits a test version in its runner and runs its strict steps. Nothing is pushed, and no package or browser evidence is uploaded. See [Compatibility](docs/COMPATIBILITY.md#continuous-compatibility-matrix).
 
 Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, from `main`:
 
@@ -89,7 +103,7 @@ Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, 
    - the text under the new heading in `docs/UPGRADING.md`, with the "Changes after" section moved into it.
 5. `php scripts/release/manifest.php` writes the manifest again, since the write-ups changed packaged files. Then `php scripts/release/manifest.php --check` passes.
 6. Commit: this is the build commit. Push the branch and open a draft pull request. In CI, `scripts/release/strict-path.php` decides that the strict release steps run, since `VERSION` changed, and `scripts/release/ledger.php --check --strict` passes, since no delivered build has the version.
-7. Run the full `scripts/` suite locally, with the commands in `.github/workflows/compatibility.yml`, and the browser tests one at a time.
+7. Run the full `scripts/` suite locally, and the browser tests one at a time: the database tests with `php scripts/release/ci-tests.php run`, which runs a part, or a setup's whole list with `--part 1 --parts 1`, as CI does (see [Running CI's database tests](#running-cis-database-tests)), and the lint jobs' commands in `.github/workflows/compatibility.yml`.
 
 Build and check the ZIP, in a folder outside the repository. No ZIP is ever committed:
 
@@ -106,7 +120,7 @@ Deliver and record it:
 15. **Manual:** the owner's go to merge the pull request, then a check that CI passes on `main`. Merge it before any other change to packaged files reaches `main`: the merge brings the new `VERSION` to `main`, so the strict steps run there, and the ledger check fails if `main` would package other files than the delivered build.
 16. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP: `php scripts/release/ledger.php --add-place <version> "GitHub release v<version>"` adds the release to the build's entry.
 
-The ledger check runs in every CI database job. It fails when an entry changes or disappears, when a new entry does not rebuild exactly from its build commit, when `VERSION` changes to a version the ledger holds or to one not greater than its last, and, when the strict steps run, when `VERSION` names a delivered build that the commit would package differently.
+The ledger check runs in every CI database setup. It fails when an entry changes or disappears, when a new entry does not rebuild exactly from its build commit, when `VERSION` changes to a version the ledger holds or to one not greater than its last, and, when the strict steps run, when `VERSION` names a delivered build that the commit would package differently.
 
 ## Pull request notes
 

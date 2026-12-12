@@ -38,8 +38,8 @@ Bonumark Stream is a self-hosted, single-owner PHP/MySQL microblog CMS. Owner: J
 
 ## Verification before delivering
 
-- Run the relevant `scripts/` tests, and the full suite for any build. The commands are in `.github/workflows/compatibility.yml`.
-- Every CI job that runs must pass on the PR head. There are nine: the path filter, two PHP-next lint jobs (8.4 and 8.5), and six database jobs (PHP 8.1 and 8.3 × MySQL and MariaDB, PHP 8.4 × MariaDB, PHP 8.5 × MySQL). A PR that changes only repository-only documents (Markdown files `.gitattributes` export-ignores, such as the roadmap) runs the path filter and the lint jobs only.
+- Run the relevant `scripts/` tests, and the full suite for any build. The database tests are listed in `scripts/release/ci-tests.json`, and `php scripts/release/ci-tests.php run --setup <setup> --tree <test tree> --test <test>` runs one the way CI does (`CONTRIBUTING.md`, Running CI's database tests). The lint jobs' commands are in `.github/workflows/compatibility.yml`.
+- Every CI job that runs must pass on the PR head. There are nine named checks: the path filter, two PHP-next lint jobs (8.4 and 8.5), and six database setups (PHP 8.1 and 8.3 × MySQL and MariaDB, PHP 8.4 × MariaDB, PHP 8.5 × MySQL). Each setup runs its tests in three parallel parts (`<setup> / part N of 3`), and its check passes only when all its parts pass. A PR that changes only repository-only documents (Markdown files `.gitattributes` export-ignores, such as the roadmap) runs the path filter and the lint jobs only.
 - For builds, check version markers, PHP syntax, JSON validity, the release manifest, package integrity, migrations, and the upgrade from the previous build in a disposable install.
 - For UI changes, check desktop (1440×900) and phone (390×844) with screenshots. Contrast meets WCAG AA.
 - Report what passed, what failed, and anything you could not verify, marked NOT VERIFIED. Never claim acceptance you didn't test.
