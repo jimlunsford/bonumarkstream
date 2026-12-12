@@ -209,6 +209,10 @@
         "leading-indented-title": {
             "public": "<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p># Leading title</p>\n<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>"
+        },
+        "image-address-lines": {
+            "public": "<p>Alpha paragraph.</p>\n<p>A <img src=\"/media/2026/01/wrapped photo.jpg\" alt=\"wrapped image\" loading=\"lazy\" decoding=\"async\" title=\"Wrapped\"> and  here.</p>\n<p>A <img src=\"/media/2026/01/broken photo.jpg\" alt=\"broken image\" loading=\"lazy\" decoding=\"async\"> stays text. End of lines.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>A <img src=\"/media/2026/01/wrapped photo.jpg\" alt=\"wrapped image\" loading=\"lazy\" decoding=\"async\" title=\"Wrapped\"> and  here.</p>\n<p>A <img src=\"/media/2026/01/broken photo.jpg\" alt=\"broken image\" loading=\"lazy\" decoding=\"async\"> stays text. End of lines.</p>\n<p>Omega paragraph.</p>"
         }
     }
 }

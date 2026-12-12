@@ -169,6 +169,14 @@ function corpus_cases(): array
         ['link-angle-lines', "A [split address](<https://example.com/docs/split\nhalf.html> \"Split\") and ![a split image](</media/2026/01/split\nhalf.jpg>) here.\n\nA [broken address](<https://example.com/a  \nb.html>) stays text.", [
             ['p', 'here.', '!', 'here.', 'here.!'],
         ]],
+        // Work 65D: an image's address without angle brackets goes on over
+        // the next line, which joins it with a space, but not over a line
+        // break; an address in angle brackets can start on the line after
+        // the "(".
+        ['image-address-lines', "A ![wrapped image](/media/2026/01/wrapped\nphoto.jpg \"Wrapped\") and ![a pier](\n</media/2026/01/pier.jpg>) here.\n\nA ![broken image](/media/2026/01/broken  \nphoto.jpg) stays text. End of lines.", [
+            ['p', 'here.', '!', 'here.', 'here.!'],
+            ['p', 'End of lines.', ' Edited.', 'End of lines.', 'End of lines. Edited.'],
+        ]],
         // Work 65A: a bare address ends before a quotation mark or an angle
         // bracket, and one that ends in & keeps it.
         ['bare-address-ends', "Wrapped <https://example.com/wrapped> and https://example.com/said\"hello\" and https://example.com/tag<b> and https://example.com/q& end of addresses.", [

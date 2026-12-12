@@ -222,14 +222,22 @@
   // a space, a quotation mark, an angle bracket, or an inline element.
   const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
   // An image's address otherwise, as the server reads it: up to the first
-  // ")" on its line, spaces included, and as short as a title or the ")"
-  // after it allows. A run of spaces, tabs, vertical tabs, and form feeds is
-  // read in one step, so the time to read an address grows in step with it:
-  // the address can end before the run or after it, and after its first
+  // ")", spaces included, and as short as a title or the ")" after it
+  // allows. It goes on over the next line of its paragraph, which the
+  // server joins to it with a space, but not over a line break: in a
+  // paragraph's text (mdParagraphText()), a new line after a space ends a
+  // line written with two or more spaces at its end, and no other new line
+  // follows a space. Nor does it go on over a new line that mdAngleLines()
+  // made "\r". A run of spaces, tabs, vertical tabs, and form feeds is read
+  // in one step, so the time to read an address grows in step with it: the
+  // address can end before the run or after it, and after its first
   // character when the run starts the address, but nowhere else inside it.
   // That reads the same addresses: wherever a title could start inside the
   // run, it could start where the run does, and a ")" cannot.
-  const MD_IMAGE_ADDRESS = '[^\\r\\n)](?:[^\\r\\n) \\t\\x0B\\f]|[ \\t\\x0B\\f]+(?![ \\t\\x0B\\f]))*?';
+  const MD_IMAGE_ADDRESS = '(?:\\n|[^\\r\\n) ]\\n??| )(?:[^\\r\\n) \\t\\x0B\\f]\\n??|[ \\t\\x0B\\f]*[\\t\\x0B\\f]\\n|[ \\t\\x0B\\f]+(?![ \\t\\x0B\\f]))*?';
+  // Where "](" is followed, after white space if any, by "<" and then by a
+  // ">" with no line break between (mdAngleLines()).
+  const MD_ANGLE_LINES = /\]\(((?:[\t\x0B\0\n]| (?!\n))*)<\n?(?:[^<>\n ]\n?| (?!\n))*>/g;
   const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|' + MD_IMAGE_ADDRESS + ')(?:' + MD_SPACE + '+"([^"]*)")?\\)';
   const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
   const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
@@ -867,6 +875,19 @@
     }).join(' ');
   }
 
+  // A paragraph's text with each new line from the "<" to the ">" of an
+  // address in angle brackets after "](" (MD_ANGLE_LINES) written "\r", as
+  // the server keeps those lines apart (bms_markdown_paragraph_text()): no
+  // address goes on over them, so an address in angle brackets is on one
+  // line. A new line before the "<" is a space there, and stays one here.
+  // Inline text holds no "\r" otherwise (mdRenderMarkdown()), so turning
+  // each "\r" back into a new line gives the text as it was.
+  function mdAngleLines(value) {
+    return value.indexOf('\n') === -1 ? value : value.replace(MD_ANGLE_LINES, function (whole, space) {
+      return '](' + space + whole.slice(2 + space.length).replace(/\n/g, '\r');
+    });
+  }
+
   // bms_inline_markdown(), with each element it makes carrying the Markdown
   // it came from in data-md. Code spans, raw images, images, links, bare
   // links, and line breaks become placeholder characters from the private
@@ -878,20 +899,22 @@
       tokens.push({ source: source, html: html });
       return String.fromCharCode(0xE000 + tokens.length - 1);
     }
+    // The text as written: with each new line that mdAngleLines() wrote
+    // "\r" back.
     function source(value) {
       return value.replace(/[\uE000-\uF8FF]/g, function (character) {
         return tokens[character.charCodeAt(0) - 0xE000].source;
-      });
+      }).replace(/\r/g, '\n');
     }
     function html(value) {
       let output = '';
       let last = 0;
       value.replace(/[\uE000-\uF8FF]/g, function (character, offset) {
-        output += escapeHtml(value.slice(last, offset)) + tokens[character.charCodeAt(0) - 0xE000].html;
+        output += escapeHtml(value.slice(last, offset).replace(/\r/g, '\n')) + tokens[character.charCodeAt(0) - 0xE000].html;
         last = offset + 1;
         return character;
       });
-      return output + escapeHtml(value.slice(last));
+      return output + escapeHtml(value.slice(last).replace(/\r/g, '\n'));
     }
     function element(tag, written, inner, attributes) {
       return '<' + tag + (attributes || '') + mdAttr('data-md', written) + '>' + inner + '</' + tag + '>';
@@ -919,7 +942,9 @@
     }
 
     try {
-      let value = String(text).replace(/[\uE000-\uF8FF]/g, function (character) {
+      // As the server reads a paragraph's text, an address in angle
+      // brackets is on one line (mdAngleLines()).
+      let value = mdAngleLines(String(text)).replace(/[\uE000-\uF8FF]/g, function (character) {
         return token(character, character);
       });
       value = value.replace(/`([^`]+)`/g, function (whole, inner) {
@@ -927,18 +952,18 @@
       });
       value = value.replace(/<img\b([^>]*)>/gi, function (whole, attributes) {
         if (MD_TOKEN.test(attributes)) { return whole; }
-        attributes = mdOneLine(attributes);
+        attributes = mdOneLine(source(attributes));
         const src = mdImageSourceFromAttributes(attributes);
         const clean = src === '' ? '#' : mdCleanUrl(src);
         if (clean === '#') { return whole; }
         const alt = mdAttributeValue(attributes, 'alt');
-        return token(whole, image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), whole));
+        return token(source(whole), image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), source(whole)));
       });
       value = value.replace(MD_IMAGES, function (whole, alt, src, title) {
         if (MD_TOKEN.test(whole)) { return whole; }
-        const clean = mdCleanUrl(mdAngleUrl(mdTrim(src)));
+        const clean = mdCleanUrl(mdAngleUrl(mdTrim(mdOneLine(src))));
         if (clean === '#') { return whole; }
-        return token(whole, image(clean, mdOneLine(alt), mdOneLine(title || ''), whole));
+        return token(source(whole), image(clean, mdOneLine(source(alt)), mdOneLine(source(title || '')), source(whole)));
       });
       value = value.replace(MD_LINKS, function (whole, label, href, title) {
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
@@ -948,7 +973,7 @@
         if (type === 'audio' || type === 'video') {
           return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
         }
-        return token(written, element('a', written, html(emphasis(mdOneLine(label), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(title)) : '')));
+        return token(written, element('a', written, html(emphasis(mdOneLine(label.replace(/\r/g, '\n')), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(source(title))) : '')));
       });
       value = value.replace(MD_BARE_ADDRESSES, function (whole) {
         let url = whole;
@@ -1167,7 +1192,7 @@
   function mdTarget(node, attribute, written) {
     const current = node.getAttribute(attribute) || '';
     const parts = mdLinkParts(written);
-    if (parts && parts.target && mdCleanUrl(mdAngleUrl(mdTrim(parts.target))) === current) {
+    if (parts && parts.target && mdCleanUrl(mdAngleUrl(mdTrim(mdOneLine(parts.target)))) === current) {
       return parts.target;
     }
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');
