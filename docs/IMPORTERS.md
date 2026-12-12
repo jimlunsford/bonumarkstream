@@ -126,6 +126,8 @@ Each file keeps its own publication time, stored in UTC and read as for an uploa
 
 Saving a Stream Post or a Page in its Admin editor also settles the file at its place in these folders, such as `published/my-post.md`, so that **Force re-import** cannot bring older text back over the edit. A file that holds exactly what the post or Page held before the save, such as the file it was imported from, unchanged since, is removed. Any other file, such as a newer one waiting to be imported, is never deleted: it is moved into a `set-aside/` folder beside it, such as `published/set-aside/my-post.md`, which Markdown Folders does not read, with `-2`, `-3` and so on added to its name when that name is taken there. The editor says which it did. To import a file that was set aside, move it back and select **Force re-import**. When PHP cannot change the folder, the file stays where it is and the editor says so.
 
+Deleting a Stream Post or a Page for good from Trash, one at a time, with **Empty Trash**, or from Page Trash, leaves the file at its place in these folders as it is: a file waiting there keeps its bytes, and **Force re-import** imports it.
+
 ## Markdown text
 
 Markdown files are read as UTF-8, whether uploaded to Import, placed in the [Markdown Folders](#markdown-folders), or inside a Bonumark export:
