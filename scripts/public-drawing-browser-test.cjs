@@ -22,9 +22,16 @@
 //            and the tile and the image clip it); under contain, each
 //            photo's object-fit once the gallery sets the property to
 //            contain
+//   like     per page (Home's card of the harbor-walk post, the post's own
+//            page), once the site refuses likes for too many like attempts:
+//            the message it sent, then, before a click on the like button
+//            and while the button shows its message, the like row's size,
+//            each item's box in the row, the card's height, the text the
+//            button shows, and the box of that text in the viewport beside
+//            the boxes of the row's items there
 //
 //   errors   page errors and failed steps
-const {chromium} = require('playwright-core');
+const {chromium, request} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -97,7 +104,30 @@ const galleryTiles = (gallery) => Array.from(gallery.querySelectorAll('.stream-m
   };
 });
 
+// Runs in the page: a like row's size, each item's box in the row, the
+// height of its card, and the text the like button shows: what it says and
+// where it is drawn, beside where the row's items are drawn.
+const likeRow = (row) => {
+  const round = (value) => Math.round(value * 10) / 10;
+  const frame = row.getBoundingClientRect();
+  const items = Array.from(row.children).map((item) => (item.matches('details') ? item.querySelector('summary') : item).getBoundingClientRect());
+  const text = row.querySelector('.stream-like-text');
+  const drawn = text.getBoundingClientRect();
+  return {
+    size: [frame.width, frame.height].map(round),
+    items: items.map((box) => [box.left - frame.left, box.top - frame.top, box.width, box.height].map(round)),
+    cardHeight: round(row.closest('.stream-card').getBoundingClientRect().height),
+    text: text.textContent,
+    textDrawn: [drawn.left, drawn.top, drawn.right, drawn.bottom].map(round),
+    itemsDrawn: items.map((box) => [box.left, box.top, box.right, box.bottom].map(round)),
+    viewport: innerWidth,
+  };
+};
+
 (async () => {
+  // Likes from a client of its own, to reach the site's limit: the
+  // browser's like is then refused too, as the limit counts the address.
+  const likes = await request.newContext({baseURL: base});
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
   try {
     for (const [size, viewport] of SIZES) {
@@ -176,12 +206,34 @@ const galleryTiles = (gallery) => Array.from(gallery.querySelectorAll('.stream-m
           record.gallery[name] = state;
         });
       }
+
+      // A like the site refuses for too many like attempts, on Home and on
+      // the post's own page: the row while the like button shows the
+      // message, beside the row before the click.
+      record.like = {};
+      for (const [name, address] of [['home', '/'], ['post', '/stream/harbor-walk/']]) {
+        await step('Refused like on ' + name, async () => {
+          await page.goto(base + address);
+          const row = page.locator('[data-stream-url="/stream/harbor-walk/"] .stream-card-actions').first();
+          await row.scrollIntoViewIfNeeded();
+          const before = await row.evaluate(likeRow);
+          let refused = null;
+          for (let attempt = 0; attempt < 40 && refused === null; attempt++) {
+            const response = await likes.post('/stream-like.php', {multipart: {slug: 'harbor-walk'}});
+            if (response.status() === 429) refused = (await response.json()).message;
+          }
+          await row.locator('[data-stream-like]').click();
+          await row.locator('[data-stream-like].has-like-error').waitFor();
+          record.like[name] = {refused, before, during: await row.evaluate(likeRow)};
+        });
+      }
       await context.close();
     }
   } catch (error) {
     result.errors.push(String(error && error.stack || error));
   } finally {
     await browser.close();
+    await likes.dispose();
     fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result, null, 2));
   }
 })();

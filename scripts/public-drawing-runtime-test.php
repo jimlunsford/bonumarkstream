@@ -17,6 +17,11 @@
  *   photo, clipped by the tile, is the whole tile. Its object-fit is the
  *   gallery's --bms-media-gallery-object-fit, cover, and becomes contain
  *   when the gallery sets the property to contain.
+ * - A like the site refuses for too many like attempts, on Home and on the
+ *   post's own page: the like button shows the site's message, drawn in
+ *   full inside the page's width and over none of the like row's items,
+ *   while the row keeps its layout: each item keeps its place and size in
+ *   the row, and the row and the card keep their size.
  *
  * BMS_PUBLIC_DRAWING_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Needs Chrome and the
@@ -125,6 +130,29 @@ bts_section('Public pages in Chrome', static function () use ($source): void {
             bts_check($filled, 'At ' . $label . ", each of the three photos of a post's gallery " . $place . ' fills its tile (' . implode('; ', array_map(static fn(array $tile): string => 'tile ' . bts_show($tile['tile'] ?? null) . ', photo shown ' . bts_show($tile['shown'] ?? null) . ' with ' . ($tile['fit'] ?? '?'), $tiles)) . ')');
             bts_check(($gallery['property'] ?? '') === 'cover' && array_column($tiles, 'fit') === ['cover', 'cover', 'cover'] && ($gallery['contain'] ?? null) === ['contain', 'contain', 'contain'],
                 'At ' . $label . ", the gallery's photos " . $place . ' take their object-fit from --bms-media-gallery-object-fit: cover as the theme sets it, contain once the gallery sets contain (' . bts_show([$gallery['property'] ?? null, array_column($tiles, 'fit'), $gallery['contain'] ?? null]) . ')');
+        }
+
+        foreach (['home' => 'on Home', 'post' => 'on its own page'] as $where => $place) {
+            $like = (array)($result[$size]['like'][$where] ?? []);
+            $before = (array)($like['before'] ?? []);
+            $during = (array)($like['during'] ?? []);
+            $message = 'Too many like attempts. Try again in a moment.';
+            bts_check(($like['refused'] ?? null) === $message && ($during['text'] ?? null) === $message,
+                'At ' . $label . ", a like the site refuses for too many like attempts shows the site's message on the like button " . $place . ' (' . bts_show([$like['refused'] ?? null, $during['text'] ?? null]) . ')');
+            $items = (array)($before['items'] ?? []);
+            $steady = $items !== [] && count($items) === count((array)($during['items'] ?? []))
+                && drawing_same_box([0, 0, ...(array)($before['size'] ?? [])], [0, 0, ...(array)($during['size'] ?? [])])
+                && abs((float)($before['cardHeight'] ?? 0) - (float)($during['cardHeight'] ?? -2)) <= 1;
+            foreach ($items as $index => $box) {
+                $steady = $steady && drawing_same_box($box, $during['items'][$index] ?? null);
+            }
+            bts_check($steady, 'At ' . $label . ', the like row ' . $place . ' keeps its layout while the like button shows the message: each item keeps its place and size in the row, and the row and the card keep their size (before ' . bts_show(['items' => $items, 'row' => $before['size'] ?? null, 'card' => $before['cardHeight'] ?? null]) . ', while ' . bts_show(['items' => $during['items'] ?? null, 'row' => $during['size'] ?? null, 'card' => $during['cardHeight'] ?? null]) . ')');
+            $drawn = array_map('floatval', (array)($during['textDrawn'] ?? []));
+            $apart = count($drawn) === 4 && $drawn[0] >= 0 && $drawn[0] < $drawn[2] && $drawn[2] <= (float)($during['viewport'] ?? 0);
+            foreach ((array)($during['itemsDrawn'] ?? []) as $item) {
+                $apart = $apart && ($drawn[2] <= $item[0] || $item[2] <= $drawn[0] || $drawn[3] <= $item[1] || $item[3] <= $drawn[1]);
+            }
+            bts_check($apart, 'At ' . $label . ', the message ' . $place . " is drawn in full inside the page's width, over none of the like row's items (" . bts_show(['message' => $drawn, 'items' => $during['itemsDrawn'] ?? null, 'width' => $during['viewport'] ?? null]) . ')');
         }
     }
 
