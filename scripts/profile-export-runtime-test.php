@@ -545,6 +545,10 @@ bts_section('The Profile editor of a new Profile', static function () use ($site
     $xpath = $editor['xpath'];
     $form = $editor['form'];
     bts_check($editor['page']['status'] === 200 && $xpath->query('//h1[normalize-space()="Edit Profile"]')->length === 1, 'Edit Profile opens the Profile editor');
+    // The browser tab names the screen as its heading does.
+    $titles = [profile_texts(profile_xpath($account['body']), '//head/title'), profile_texts($xpath, '//head/title')];
+    bts_check(count($titles[0]) === 1 && str_starts_with($titles[0][0], 'Account | ') && count($titles[1]) === 1 && str_starts_with($titles[1][0], 'Edit Profile | '),
+        'The account page is titled "Account" and the Profile editor "Edit Profile" (' . bts_show($titles) . ')');
 
     // The cover guidance beside the cover input, and no removal controls yet.
     $coverField = $xpath->query('.//*[' . profile_class('profile-cover-field') . ']', $form)->item(0);

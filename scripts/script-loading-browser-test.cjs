@@ -28,9 +28,9 @@
 //                is-selected after Select all shown and after clearing it,
 //                and the details dialog (modal, name, focus, Escape)
 //   pageUrl      the Page URL card (hidden, its Screen Options toggle), its
-//                previews and whether the script shows the live URL warning,
-//                as the slug changes and back, and on a new Page as the title
-//                is typed
+//                previews, whether the script shows the live URL warning and
+//                whether Chrome draws it, as the slug changes and back, and
+//                on a new Page as the title is typed
 //   confirm      per screen, the question its data-confirm form asked, and
 //                whether declining it kept the screen
 //   heartbeat    the Admin's scheduled-post heartbeat: its first request's
@@ -51,8 +51,9 @@
 //
 // public suite
 //   feed         Home's cards before and after Load More, Quick edit on a
-//                loaded card and Escape on a first-page card (and the element
-//                focused after it), and Move to trash declined and confirmed
+//                loaded card, and Escape and Cancel on a first-page card
+//                (and, for each, where focus went after it), and Move to
+//                trash declined and confirmed
 //   menu         where a click inside an open post actions menu, then on a
 //                blank part of the card, leaves the page
 //   profile      the Profile editor's links, Featured work and photos
@@ -95,7 +96,8 @@ const tokenColors = (names) => Object.fromEntries(names.map((name) => {
 }));
 
 // Runs in the page: a list editor's rows (those not hidden), whether its Add
-// button is disabled, the limit message it shows, and where focus is.
+// button is disabled and whether Chrome draws it, the limit message it shows,
+// and where focus is.
 const editorState = (element, selectors) => {
   const holder = element.hasAttribute(selectors.max) ? element : element.querySelector('[' + selectors.max + ']');
   const rows = Array.from(element.querySelectorAll(selectors.row)).filter((row) => !row.hidden);
@@ -107,6 +109,7 @@ const editorState = (element, selectors) => {
     max: holder ? holder.getAttribute(selectors.max) : null,
     rows: rows.length,
     disabled: add ? add.disabled : null,
+    addShown: add ? Boolean(add.getClientRects().length && getComputedStyle(add).visibility !== 'hidden') : null,
     limit: limit && limit.getClientRects().length && getComputedStyle(limit).visibility !== 'hidden' ? limit.textContent.trim() : '',
     focus: row ? 'row ' + (rows.indexOf(row) + 1) + ' ' + (active.name || active.tagName.toLowerCase()) : (active === add ? 'add' : (active ? active.tagName.toLowerCase() : '')),
   };
@@ -347,6 +350,7 @@ const editorState = (element, selectors) => {
           permalink: document.querySelector('[data-page-permalink-preview]').textContent.trim(),
           finalUrl: document.querySelector('[data-page-final-url-input]').value,
           warning: Boolean(warning && !warning.hidden),
+          warningShown: Boolean(warning && warning.getClientRects().length && getComputedStyle(warning).visibility !== 'hidden'),
         };
       });
       result.pageUrl.card = {
@@ -587,6 +591,14 @@ const editorState = (element, selectors) => {
       // and on a first-page card.
       const card = (url) => page.locator('.stream-feed [data-stream-card][data-stream-url="' + url + '"]');
       const cards = () => page.locator('.stream-feed [data-stream-card]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-stream-url')));
+      // Where focus is, named for the card: its post actions toggle or its
+      // Quick edit button, or the focused element's tag.
+      const focusIn = (target) => target.evaluate((element) => {
+        const active = document.activeElement;
+        if (active && active === element.querySelector('summary.stream-post-actions-toggle')) return 'actions toggle';
+        if (active && active === element.querySelector('[data-stream-quick-edit-open]')) return 'Quick edit';
+        return active ? active.tagName.toLowerCase() : '';
+      });
       const openMenu = async (target) => {
         if (!await target.locator('details[data-stream-actions-menu]').evaluate((menu) => menu.open)) {
           await target.locator('summary.stream-post-actions-toggle').click();
@@ -613,6 +625,7 @@ const editorState = (element, selectors) => {
         await form.locator('[data-stream-quick-edit-save]').click();
         result.feed.quickEdit.closed = await form.waitFor({state: 'hidden', timeout: 10000}).then(() => true, () => false);
         result.feed.quickEdit.text = (await target.locator('[data-stream-quick-edit-content]').textContent()).trim();
+        result.feed.quickEdit.focus = await focusIn(target);
       });
       await step('Quick edit Escape on a first-page card', async () => {
         const target = card('/stream/quote-note/');
@@ -631,7 +644,22 @@ const editorState = (element, selectors) => {
         result.feed.escape.closed = await form.isHidden();
         result.feed.escape.kept = (await content.textContent()).trim() === before && await content.isVisible();
         result.feed.escape.restored = await textarea.inputValue() === saved;
-        result.feed.escape.focus = await page.evaluate(() => document.activeElement ? document.activeElement.tagName.toLowerCase() : '');
+        result.feed.escape.focus = await focusIn(target);
+      });
+      await step('Quick edit Cancel on a first-page card', async () => {
+        const target = card('/stream/quote-note/');
+        const content = target.locator('[data-stream-quick-edit-content]');
+        const before = (await content.textContent()).trim();
+        await openMenu(target);
+        await target.locator('[data-stream-quick-edit-open]').click();
+        const form = target.locator('[data-stream-quick-edit-form]');
+        result.feed.cancel = {opened: await form.waitFor({timeout: 3000}).then(() => true, () => false)};
+        if (!result.feed.cancel.opened) return;
+        await form.locator('[data-stream-quick-edit-textarea]').fill('Not saved either.');
+        await form.locator('[data-stream-quick-edit-cancel]').click();
+        result.feed.cancel.closed = await form.isHidden();
+        result.feed.cancel.kept = (await content.textContent()).trim() === before && await content.isVisible();
+        result.feed.cancel.focus = await focusIn(target);
       });
       await step('Move to trash on a loaded card', async () => {
         const target = card('/stream/long-read/');
@@ -686,7 +714,8 @@ const editorState = (element, selectors) => {
         await page.goto(base + '/account.php?section=profile');
         // The form's Links section, found by its heading.
         const editor = page.getByRole('heading', {name: 'Links', exact: true}).locator('xpath=ancestor::section[1]');
-        const add = editor.getByRole('button', {name: 'Add Link', exact: true});
+        // Hidden at the limit, and still read there.
+        const add = editor.getByRole('button', {name: 'Add Link', exact: true, includeHidden: true});
         const state = () => editor.evaluate(editorState, linkEditor);
         result.profile.links = {initial: await state()};
         await add.click();

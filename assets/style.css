@@ -925,6 +925,13 @@ body.stream-media-viewer-open {
   overflow-wrap: anywhere;
 }
 
+/* The Profile editor's script hides each Add button at its list's limit, where the limit message shows instead. A theme's button display must not show it. */
+[data-profile-link-add][hidden],
+[data-profile-featured-add][hidden],
+[data-profile-photo-add][hidden] {
+  display: none !important;
+}
+
 /* Core metadata must remain usable with arbitrary local and federated identities. */
 .stream-comments .comment-body { min-width: 0; }
 .stream-comments .comment-meta { flex-wrap: wrap; min-width: 0; }

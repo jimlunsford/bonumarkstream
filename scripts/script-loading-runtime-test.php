@@ -63,8 +63,9 @@
  * (the same script, public suite):
  *
  * - Home: Load More, then Quick edit and Move to trash on a card it added,
- *   and on a first-page card; a click inside an open post actions menu
- *   stays on the page.
+ *   and on a first-page card, where Escape, Cancel and Save give focus back
+ *   to the card's post actions toggle; a click inside an open post actions
+ *   menu stays on the page.
  * - The Profile editor's links, Featured work and photos editors: Add,
  *   Remove, limits, blank starter rows, type-dependent fields, reordering,
  *   and the order the Profile saves.
@@ -499,6 +500,12 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     bts_check(($pageUrl['initial']['finalUrl'] ?? '') === $pagesBase . 'loading-page/' && empty($pageUrl['initial']['warning']) && ($moved['permalink'] ?? '') === '/pages/loading-page-moved/' && ($moved['finalUrl'] ?? '') === $pagesBase . 'loading-page-moved/' && !empty($moved['warning']),
         'Page editor: a new slug updates the permalink preview and the final URL, and on a published Page un-hides the live URL warning (' . bts_show([$pageUrl['initial'] ?? null, $moved]) . ')');
     bts_check(($pageUrl['restored']['permalink'] ?? '') === '/pages/loading-page/' && ($pageUrl['restored']['finalUrl'] ?? '') === $pagesBase . 'loading-page/' && isset($pageUrl['restored']['warning']) && empty($pageUrl['restored']['warning']), 'Page editor: the saved slug again restores the previews and hides the warning again (' . bts_show($pageUrl['restored'] ?? null) . ')');
+    $warnings = [];
+    foreach (['initial', 'moved', 'restored', 'fresh'] as $state) {
+        $warnings[$state] = isset($pageUrl[$state]['warning'], $pageUrl[$state]['warningShown']) ? ($pageUrl[$state]['warningShown'] ? 'drawn' : 'not drawn') . ($pageUrl[$state]['warning'] ? ', shown' : ', hidden') : 'missing';
+    }
+    bts_check($warnings === ['initial' => 'not drawn, hidden', 'moved' => 'drawn, shown', 'restored' => 'not drawn, hidden', 'fresh' => 'not drawn, hidden'],
+        'Page editor: Chrome draws "I understand this can change the live page URL." only while the script shows it, once the slug of a published Page changes (' . bts_show($warnings) . ')');
     $fresh = (array)($pageUrl['fresh'] ?? []);
     bts_check(($fresh['slug'] ?? '') === 'fresh-page-title' && ($fresh['permalink'] ?? '') === '/pages/fresh-page-title/' && ($fresh['finalUrl'] ?? '') === $pagesBase . 'fresh-page-title/', 'New Page: a typed title fills the slug, the permalink preview and the final URL (' . bts_show($fresh) . ')');
 
@@ -673,6 +680,10 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check(!empty($quickEdit['closed']) && ($quickEdit['text'] ?? '') === 'Edited after Load More.' && trim((string)($stored['plain']['content_body'] ?? '')) === 'Edited after Load More.', 'Quick edit saves a card that Load More added: the card shows the new text and the post stores it ("' . ($quickEdit['text'] ?? '') . '")');
     $escape = (array)($feed['escape'] ?? []);
     bts_check(!empty($escape['opened']) && !empty($escape['closed']) && !empty($escape['kept']) && !empty($escape['restored']), "Escape closes Quick edit on a first-page card without saving: the card shows its text again and the text box its saved value (" . bts_show($escape) . ')');
+    $cancel = (array)($feed['cancel'] ?? []);
+    bts_check(!empty($cancel['opened']) && !empty($cancel['closed']) && !empty($cancel['kept']), 'Cancel closes Quick edit on a first-page card without saving: the card shows its text again (' . bts_show($cancel) . ')');
+    bts_check(($escape['focus'] ?? '') === 'actions toggle' && ($cancel['focus'] ?? '') === 'actions toggle' && ($quickEdit['focus'] ?? '') === 'actions toggle',
+        "Escape, Cancel and Save give focus back to the post actions toggle of the card, as the closed menu's Quick edit button cannot take it (" . bts_show(['Escape' => $escape['focus'] ?? null, 'Cancel' => $cancel['focus'] ?? null, 'Save' => $quickEdit['focus'] ?? null]) . ')');
     $trash = (array)($feed['trash'] ?? []);
     $trashQuestion = 'Move this post to Trash? You can restore it from Admin.';
     bts_check(($trash['question'] ?? '') === $trashQuestion && !empty($trash['kept']), 'Move to trash on a card that Load More added asks "' . $trashQuestion . '", and declining keeps the card (asked "' . ($trash['question'] ?? '') . '")');
@@ -718,6 +729,14 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check(($photos['removed']['photos'] ?? null) === [$golden, $teal] && ($photos['removed']['removals'] ?? null) === ['tour-photo-1.png'] && ($photos['removed']['focus'] ?? '') === 'add', 'Profile photos: Remove takes a photo away, marks its file for removal and moves focus to Add Photo (' . bts_show($photos['removed'] ?? null) . ')');
     bts_check(($photos['added']['photos'] ?? null) === [$golden, $teal, '(new)'] && empty($photos['added']['disabled']) && ($photos['full']['max'] ?? '') === '4' && ($photos['full']['photos'] ?? null) === [$golden, $teal, '(new)', '(new)'] && !empty($photos['full']['disabled']) && ($photos['full']['limit'] ?? '') === 'Profile photos are limited to four images.',
         'Profile photos: Add Photo adds empty photo rows up to four, then is disabled with "Profile photos are limited to four images." (' . bts_show([$photos['added']['photos'] ?? null, $photos['full'] ?? null]) . ')');
+    // At its limit each Add button is hidden, where the limit message shows,
+    // and Chrome does not draw it; below the limit it is drawn again.
+    $addButtons = [];
+    foreach (['Add Link' => [$links['added'] ?? [], $links['full'] ?? [], $links['removed'] ?? []], 'Add featured item' => [$featured['initial'] ?? [], $added, $featured['removed'] ?? []], 'Add Photo' => [$photos['added'] ?? [], $photos['full'] ?? [], $photos['saving'] ?? []]] as $name => [$below, $full, $after]) {
+        $addButtons[$name] = [($below['addShown'] ?? null) === true ? 'drawn' : 'not drawn', ($full['addShown'] ?? null) === false ? 'not drawn at the limit' : 'drawn at the limit', ($after['addShown'] ?? null) === true ? 'drawn again' : 'not drawn again'];
+    }
+    bts_check($addButtons === array_fill_keys(['Add Link', 'Add featured item', 'Add Photo'], ['drawn', 'not drawn at the limit', 'drawn again']),
+        "The Profile editor's Add buttons are not drawn at their limits, where the limit message shows, and are drawn below them (" . bts_show($addButtons) . ')');
     bts_check(($photos['saving']['photos'] ?? null) === [$golden, $teal] && ($stored['photos'] ?? null) === [$golden, $teal], 'Saving the Profile stores its photos in the new order, without the removed one (' . implode(', ', (array)($stored['photos'] ?? [])) . ')');
 
     // The photo viewer.
