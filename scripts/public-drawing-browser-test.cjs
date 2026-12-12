@@ -1,0 +1,76 @@
+// Checks in Chrome what the public pages of a public-tour site
+// (scripts/fixtures/public-tour.php) draw, signed out, at 1440 x 900 and
+// 390 x 844. Started by scripts/public-drawing-runtime-test.php.
+//
+//   node public-drawing-browser-test.cjs <base URL> <report directory>
+//
+// Writes results.json, per size (desktop, phone):
+//   code     per page (Home's card of the code-note post, the post's own
+//            page, the colophon Page), the code element of its code block
+//            and of its inline code: border widths, padding and background
+//            color
+//
+//   errors   page errors and failed steps
+const {chromium} = require('playwright-core');
+const fs = require('fs');
+const path = require('path');
+
+const [base, out] = process.argv.slice(2);
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
+  throw Error('A disposable loopback install is required.');
+}
+fs.mkdirSync(out, {recursive: true});
+const result = {desktop: {}, phone: {}, errors: []};
+const SIZES = [['desktop', {width: 1440, height: 900}], ['phone', {width: 390, height: 844}]];
+
+// Runs in the page: the box a code element draws around its text.
+const codeBox = (element) => {
+  const style = getComputedStyle(element);
+  return {
+    border: ['top', 'right', 'bottom', 'left'].map((side) => style.getPropertyValue('border-' + side + '-width')),
+    padding: ['top', 'right', 'bottom', 'left'].map((side) => style.getPropertyValue('padding-' + side)),
+    background: style.backgroundColor,
+  };
+};
+
+(async () => {
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
+  try {
+    for (const [size, viewport] of SIZES) {
+      const context = await browser.newContext({viewport, deviceScaleFactor: 1});
+      await context.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      page.on('pageerror', (error) => result.errors.push(size + ' ' + page.url() + ': ' + error.message));
+      const step = async (label, callback) => {
+        process.stdout.write(new Date().toISOString() + ' ' + size + ' ' + label + '\n');
+        try {
+          await callback();
+        } catch (error) {
+          result.errors.push(size + ' ' + label + ': ' + String(error.message || error).split('\n')[0]);
+        }
+      };
+      const record = result[size];
+
+      // A code block's lines, in a Stream Post on Home and on its own page,
+      // and in a Page.
+      record.code = {};
+      for (const [name, address, content] of [['home', '/', '[data-stream-url="/stream/code-note/"] .stream-card-content'], ['post', '/stream/code-note/', '.stream-card-content'], ['page', '/pages/colophon/', '.site-page-content']]) {
+        await step('Code on ' + name, async () => {
+          await page.goto(base + address);
+          const first = async (selector) => {
+            const element = await page.$(content + ' ' + selector);
+            return element ? element.evaluate(codeBox) : null;
+          };
+          record.code[name] = {block: await first('pre > code'), inline: await first('p > code')};
+        });
+      }
+      await context.close();
+    }
+  } catch (error) {
+    result.errors.push(String(error && error.stack || error));
+  } finally {
+    await browser.close();
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result, null, 2));
+  }
+})();

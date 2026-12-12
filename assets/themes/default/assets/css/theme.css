@@ -2494,7 +2494,8 @@ body.bonumark-public .stream-page-content pre {
 
 body.bonumark-public .ledger-page-content pre code,
 body.bonumark-public .site-page-content pre code,
-body.bonumark-public .stream-page-content pre code {
+body.bonumark-public .stream-page-content pre code,
+body.bonumark-public .stream-card-content pre code {
   padding: 0;
   border: 0;
   border-radius: 0;
