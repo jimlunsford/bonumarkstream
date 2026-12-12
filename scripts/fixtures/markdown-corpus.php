@@ -225,6 +225,9 @@ function corpus_cases(): array
         // Work 65A: a lone # on the first line takes its text from the line
         // after it, as it did before.
         ['leading-lone-hash', "#\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
+        // Work 65D: with spaces before its #, the first line is text, as it
+        // is further down.
+        ['leading-indented-title', "  # Leading title\n\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
     ];
 }
 

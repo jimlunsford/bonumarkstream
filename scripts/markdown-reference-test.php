@@ -269,7 +269,17 @@ $claims = [
     ],
     'Blank lines before it do not change that.' => [
         ref_public("\n\n# Title\n\nBody", '<p>Body</p>'),
-        ref_public("\n \n  # Title\nBody", '<p>Body</p>'),
+        ref_public("\n \n# Title\nBody", '<p>Body</p>'),
+    ],
+    'Spaces or a tab before its `#` do: that line is text, as it is anywhere else, so `  # Title` is published as `# Title`, and a Page without a title of its own does not take it as its title.' => [
+        ref_public("  # Title\n\nBody", "<p># Title</p>\n<p>Body</p>"),
+        ref_public("   # Title\nBody", '<p># Title Body</p>'),
+        ref_public("\t# Title\n\nBody", "<p># Title</p>\n<p>Body</p>"),
+        ref_public("\n \n  # Title\nBody", '<p># Title Body</p>'),
+        ref_public("  #\nHarbor notes\n\nThe tide was out.", "<p># Harbor notes</p>\n<p>The tide was out.</p>"),
+        ref_is("  # Title\n\nBody", "<p># Title</p>\n<p>Body</p>"),
+        ref_see('_bonumark_stream/app/functions.php', "if (preg_match('/^#\\s+(.+)\$/m', \$body, \$m)) {"),
+        ref_see('_bonumark_stream/app/functions.php', "\$title = bms_first_heading(\$body) ?: 'Untitled Page';"),
     ],
     'A first line of `#` with no text after it takes its text from the next line with text, even after blank lines: `#` on one line and `Harbor notes` on the next are left out together, as `# Harbor notes` is.' => [
         ref_public("#\nHarbor notes\n\nThe tide was out.", '<p>The tide was out.</p>'),

@@ -32,8 +32,11 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
     if ($stripFirstH1) {
         // A first line of just "#" takes its text from the next line with
         // text, as bms_stream_first_heading_text() reads it, and the two are
-        // left out together.
-        $markdown = preg_replace('/\A\s*#\s+.+\n?/', '', $markdown, 1) ?? $markdown;
+        // left out together. The "#" starts its line, after blank lines if
+        // any: with spaces or a tab before it, the line is text, as it is
+        // further down and as bms_first_heading(), which gives a document
+        // its title, reads it.
+        $markdown = preg_replace('/\A(?:\s*\n)?#\s+.+\n?/', '', $markdown, 1) ?? $markdown;
         $written = array_slice($written, count($written) - substr_count($markdown, "\n") - 1);
     }
 

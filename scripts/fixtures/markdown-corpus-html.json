@@ -205,6 +205,10 @@
         "inline-img-quotes": {
             "public": "<p>Alpha paragraph.</p>\n<p>Single: , double: <img src=\"/media/double.jpg\" alt=\"Double\" loading=\"lazy\" decoding=\"async\"> and lazy . End of quotes.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>Single: , double: <img src=\"/media/double.jpg\" alt=\"Double\" loading=\"lazy\" decoding=\"async\"> and lazy . End of quotes.</p>\n<p>Omega paragraph.</p>"
+        },
+        "leading-indented-title": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p># Leading title</p>\n<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>"
         }
     }
 }

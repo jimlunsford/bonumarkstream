@@ -111,6 +111,18 @@
  *   without the first H1, and headings with links, with each address and
  *   title items 1 to 5 change, must keep the ids 213602e gave them.
  *
+ * Work 65D:
+ *
+ * - Item 2: a raw <img> tag's attributes in single quotes are read as in
+ *   double quotes. The corpus case inline-img-quotes must render 7afeee0's
+ *   HTML with its two single-quoted images shown.
+ * - Item 3: on the public page, a first line with spaces or a tab before
+ *   its # is text, as it is further down and as bms_first_heading()
+ *   reads it, so it is no longer left out. A # at the start of the first
+ *   line, after blank lines too, is left out as before. The corpus case
+ *   leading-indented-title must render 7afeee0's HTML with its first line
+ *   shown on the public page.
+ *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
  */
@@ -243,6 +255,13 @@ $work65d = [
     'inline-img-quotes' => [
         'Single: , double:' => 'Single: <img src="/media/single.jpg" alt="Single &amp; &quot;quoted&quot;" loading="lazy" decoding="async" title="Single title">, double:',
         'and lazy . End' => 'and lazy <img src="/media/lazy-single.jpg" alt="Lazy" loading="lazy" decoding="async">. End',
+    ],
+    // Item 3: on the public page, a first line with spaces before its # is
+    // text, as it is further down; without the first H1 left out, nothing
+    // changes.
+    'leading-indented-title' => [
+        'public' => ['<p>Alpha paragraph.</p>' => "<p># Leading title</p>\n<p>Alpha paragraph.</p>"],
+        'plain' => [],
     ],
 ];
 
@@ -634,7 +653,16 @@ $leading = [
     'A lone # takes one line of a paragraph' => ["#\n\n\nNext line\nmore\n\nPara", "<p>more</p>\n<p>Para</p>", "<p>#</p>\n<p>Next line more</p>\n<p>Para</p>"],
     'A # and a space' => ["# \nNext", '', '<p># Next</p>'],
     'A # and a tab' => ["#\t\nNext", '', '<p># Next</p>'],
-    'A lone # after blank lines and spaces' => ["\n\n  #\nNext", '', '<p># Next</p>'],
+    'A lone # after blank lines' => ["\n \n#\nNext", '', '<p># Next</p>'],
+    // Work 65D, item 3: with spaces or a tab before it, the # is text, as it
+    // is further down, so the line is not left out.
+    'A lone # with spaces before it is text' => ["\n\n  #\nNext", '<p># Next</p>', '<p># Next</p>'],
+    'A heading with spaces before it is text' => ["  # Title\nNext", '<p># Title Next</p>', '<p># Title Next</p>'],
+    'A heading with three spaces before it is text' => ["   # Title\n\nNext", "<p># Title</p>\n<p>Next</p>", "<p># Title</p>\n<p>Next</p>"],
+    'A heading with a tab before it is text' => ["\t# Title\n\nNext", "<p># Title</p>\n<p>Next</p>", "<p># Title</p>\n<p>Next</p>"],
+    'A heading with a non-breaking space before it is text' => ["\u{00A0}# Title\n\nNext", "<p># Title</p>\n<p>Next</p>", "<p># Title</p>\n<p>Next</p>"],
+    'A heading with spaces before it, after blank lines, is text' => ["\n \n  # Title\nNext", '<p># Title Next</p>', '<p># Title Next</p>'],
+    'A heading after a blank line of spaces' => ["  \n# Title\nNext", '<p>Next</p>', "<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
     'A post that is only #' => ['#', '<p>#</p>', '<p>#</p>'],
     'A lone # before blank lines only' => ["#\n\n", '<p>#</p>', '<p>#</p>'],
     'A lone # takes a heading after it' => ["#\n# Title\nNext", '<p>Next</p>', "<p>#</p>\n<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
