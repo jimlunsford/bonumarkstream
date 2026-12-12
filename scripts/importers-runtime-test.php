@@ -122,8 +122,15 @@
  * written as %20. The media library reads %20 as a space: an image named
  * by such an address shows the library file, with its width, height, and
  * srcset, as the address written with %20 does, and a library file whose
- * own name has a space is written with %20 too; an address without angle
- * brackets is written as before.
+ * own name has a space is written with %20 too.
+ *
+ * Addresses with spaces without angle brackets (Work 65D). An image's
+ * address can hold spaces without angle brackets, and is read as one in
+ * angle brackets is: the preview counts each such remote image, Import media
+ * into Media copies it, fetched from the address written with %20, and the
+ * public page shows it there. A library file whose own name has a space is
+ * written with %20, named without angle brackets, by its path or by its
+ * path written with %20.
  *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -1010,7 +1017,7 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
             'upload' => [$html('![Dusk](<https://elsewhere.example/my photos/' . $name . '>)'), $html('![Dusk](https://elsewhere.example/my%20photos/' . $name . ')')],
             'named' => [$html('![Dusk](<https://elsewhere.example/Harbor at Dusk.png>)'), $html('![Dusk](https://elsewhere.example/Harbor%20at%20Dusk.png)')],
             'kept' => [$html('![Old](</media/2019/03/old harbor.png>)'), $html('![Old](<https://elsewhere.example/old harbor.png>)')],
-            'plain' => $html('![Old](/media/2019/03/old harbor.png)'),
+            'plain' => [$html('![Old](/media/2019/03/old harbor.png)'), $html('![Old](/media/2019/03/old%20harbor.png)')],
         ]);
         PHP);
     [$angle, $encoded] = array_map('strval', (array)($matched['upload'] ?? []) + ['', '']);
@@ -1020,8 +1027,51 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
     bts_check($angle === $encoded && str_contains($angle, '<img src="/media/2019/03/harbor-at-dusk.png" alt="Dusk"') && str_contains($angle, 'width="1600" height="900"'), 'A file the library names harbor-at-dusk.png, named as Harbor at Dusk.png in angle brackets, shows that file, as the address written with %20 does: ' . bts_show($matched['named'] ?? null));
     $kept = (array)($matched['kept'] ?? []);
     bts_check(count($kept) === 2 && count(array_filter($kept, static fn($html): bool => str_contains((string)$html, '<img src="/media/2019/03/old%20harbor.png" alt="Old"') && str_contains((string)$html, 'width="1600" height="900"'))) === 2, 'A library file whose own name has a space, named in angle brackets by its path or by its name, is written with %20, with its width and height: ' . bts_show($kept));
-    $plain = (string)($matched['plain'] ?? '');
-    bts_check(str_contains($plain, '<img src="/media/2019/03/old harbor.png" alt="Old"') && str_contains($plain, 'width="1600" height="900"'), 'Without angle brackets, the address is written as before: ' . bts_show($plain));
+    // Work 65D: without angle brackets too, by its path as written or with
+    // %20 in it.
+    $plain = (array)($matched['plain'] ?? []);
+    bts_check(count($plain) === 2 && count(array_filter($plain, static fn($html): bool => str_contains((string)$html, '<img src="/media/2019/03/old%20harbor.png" alt="Old"') && str_contains((string)$html, 'width="1600" height="900"'))) === 2, 'A library file whose own name has a space, named without angle brackets by its path with a space or with %20, is written with %20, with its width and height: ' . bts_show($plain));
+    bts_site_stop($site);
+});
+
+bts_section('Addresses with spaces without angle brackets (Work 65D)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    importers_download_double(bts_site($site)['root']);
+    $owner = bts_login($site);
+
+    // Markdown whose image addresses hold spaces without angle brackets, one
+    // of them inside a link, imported with each choice.
+    $markdown = "![Old harbor](https://remote.example/old harbor.png \"Old\") and [![Map](https://remote.example/map of the world.png)](https://example.com/maps) end.";
+    foreach (['import', 'skip', 'remote'] as $index => $policy) {
+        $record = ['title' => 'Spaces ' . $policy, 'slug' => 'spaces-' . $policy, 'markdown' => $markdown, 'date' => '2024-09-0' . ($index + 1) . 'T10:00:00Z', 'status' => 'published'];
+        $preview = importers_preview($site, $owner, 'spaces-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [$record]]));
+        if ($policy === 'import') {
+            bts_check(str_contains($preview['body'], 'Inline remote images detected: 2'), 'The import preview counts each remote image whose address has spaces');
+        }
+        $result = importers_confirm($site, $owner, $preview, ['media_policy' => $policy]);
+        if ($result['status'] !== 302) {
+            throw new RuntimeException('Importing spaces-' . $policy . '.json answered HTTP ' . $result['status'] . '.');
+        }
+    }
+    $bodies = importers_bodies($site, ['spaces-import', 'spaces-skip', 'spaces-remote']);
+
+    // Import media into Media copies each image, fetched from its address
+    // written with %20, as a download takes it.
+    $stored = (string)($bodies['spaces-import'] ?? '');
+    bts_check(preg_match('#^!\[Old harbor\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(https://example\.com/maps\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address has spaces without angle brackets: ' . bts_show($stored));
+
+    // Remove remote media references removes each image.
+    $stored = (string)($bodies['spaces-skip'] ?? '');
+    $expected = 'and [Map](https://example.com/maps) end.';
+    bts_check($stored === $expected, 'Remove remote media references removes each such image: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+
+    // Leave remote media URLs keeps them, and the public page shows each
+    // image at its address written with %20.
+    $stored = (string)($bodies['spaces-remote'] ?? '');
+    bts_check($stored === $markdown, 'Leave remote media URLs keeps them as written: ' . bts_show($stored));
+    $visitor = [];
+    $page = (string)bts_request($site, '/stream/spaces-remote/', $visitor)['body'];
+    bts_check(str_contains($page, '<img src="https://remote.example/old%20harbor.png" alt="Old harbor"') && str_contains($page, '<a href="https://example.com/maps"><img src="https://remote.example/map%20of%20the%20world.png" alt="Map"'), 'The public page shows each image whose address has spaces at its address written with %20');
     bts_site_stop($site);
 });
 

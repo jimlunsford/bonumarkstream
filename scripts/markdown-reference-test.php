@@ -604,7 +604,14 @@ $claims = [
     ],
     'Otherwise the address ends at the first `)`.' => [
         ref_has('![c](/m/c(2.png) x', 'src="/m/c(2.png"'),
-        ref_is('![c](/m/a b (c).png)', '<p><img src="/m/a b (c" alt="c" loading="lazy" decoding="async">.png)</p>'),
+        ref_is('![c](/m/a b (c).png)', '<p><img src="/m/a%20b%20(c" alt="c" loading="lazy" decoding="async">.png)</p>'),
+    ],
+    'Such an address can hold spaces, unlike a link\'s, and each space is written as `%20`, as in angle brackets: `![A harbor](/media/2026/01/harbor at dusk.jpg)` shows the image at `/media/2026/01/harbor%20at%20dusk.jpg`.' => [
+        ref_is('![A harbor](/media/2026/01/harbor at dusk.jpg)', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
+        ref_is('![A harbor](/media/2026/01/harbor at dusk.jpg "Dusk")', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async" title="Dusk"></p>'),
+        ref_has('![A harbor]( https://example.com/my photos/harbor.jpg )', 'src="https://example.com/my%20photos/harbor.jpg"'),
+        ref_has("![A harbor](/media/2026/01/harbor at\ndusk.jpg)", 'src="/media/2026/01/harbor%20at%20dusk.jpg"'),
+        ref_is('[A harbor](/media/2026/01/harbor at dusk.jpg)', '<p>[A harbor](/media/2026/01/harbor at dusk.jpg)</p>'),
     ],
     'An address in angle brackets can hold spaces and parentheses, as a link\'s can, and each space is written as `%20`: `![A harbor](</media/2026/01/harbor at dusk.jpg>)` shows the image at `/media/2026/01/harbor%20at%20dusk.jpg`.' => [
         ref_is('![A harbor](</media/2026/01/harbor at dusk.jpg>)', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
@@ -614,8 +621,10 @@ $claims = [
         ref_see('scripts/importers-runtime-test.php', 'A library image inside a link shows the library file'),
         ref_see('scripts/admin-media-runtime-test.php', 'An image named by the original upload name of a library file shows that file'),
     ],
-    'A `%20` in the address counts as a space there.' => [
+    'A `%20` in the address counts as a space there, and each space in the file\'s own address is written as `%20`: `![Old](/media/2019/03/old%20harbor.png)` shows the library file `old harbor.png` at `/media/2019/03/old%20harbor.png`.' => [
         ref_see('scripts/importers-runtime-test.php', 'A file the library names harbor-at-dusk.png, named as Harbor at Dusk.png in angle brackets, shows that file, as the address written with %20'),
+        ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named without angle brackets by its path with a space or with %20, is written with %20, with its width and height'),
+        ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named in angle brackets by its path or by its name, is written with %20, with its width and height'),
     ],
     'Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.' => [
         ref_is('x ![a](javascript:alert(1)) y', '<p>x  y</p>'),
@@ -699,9 +708,11 @@ $claims = [
         ref_has('[a](#a-level-2_heading:1.2)', 'href="#a-level-2_heading:1.2"'),
         ref_has('[a](#a!)', 'href="#"'),
     ],
-    'A backslash in an address counts as `/`, and in an address in angle brackets, each space counts as `%20`.' => [
+    'A backslash in an address counts as `/`, and in an address in angle brackets or an image\'s address in parentheses, each space counts as `%20`.' => [
         ref_has('[a](\\about\\)', 'href="/about/"'),
         ref_has('[a](<docs/my notes.html>)', 'href="docs/my%20notes.html"'),
+        ref_has('![a](docs/my notes.png)', 'src="docs/my%20notes.png"'),
+        ref_is('<img src="docs/my notes.png">', '<p></p>'),
     ],
     'Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out.' => [
         ref_is('[a](javascript:alert(1))', '<p><a href="#">a</a></p>'),

@@ -817,9 +817,10 @@
 
   // bms_markdown_angle_url(): an address as href or src take it, without the
   // angle brackets of one written in them and the spaces at its ends, and
-  // with each space left in that one written as %20.
+  // with each space left in it written as %20. Without angle brackets, only
+  // an image's address can hold a space (MD_IMAGE_ADDRESS).
   function mdAngleUrl(written) {
-    return MD_ANGLE_WHOLE.test(written) ? mdTrim(written.slice(1, -1)).replace(/ /g, '%20') : written;
+    return mdTrim(MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written).replace(/ /g, '%20');
   }
 
   // bms_media_type_from_url()
@@ -929,8 +930,9 @@
     function element(tag, written, inner, attributes) {
       return '<' + tag + (attributes || '') + mdAttr('data-md', written) + '>' + inner + '</' + tag + '>';
     }
+    // Each space in src is written as %20 (bms_markdown_image_html()).
     function image(src, alt, title, written) {
-      return '<img' + mdAttr('src', src) + mdAttr('alt', alt) + (title ? mdAttr('title', title) : '') + mdAttr('data-md', written) + '>';
+      return '<img' + mdAttr('src', src.replace(/ /g, '%20')) + mdAttr('alt', alt) + (title ? mdAttr('title', title) : '') + mdAttr('data-md', written) + '>';
     }
     // A raw <img> tag as an image, or as text where it has no address the
     // renderer keeps or its attributes hold an inline element.

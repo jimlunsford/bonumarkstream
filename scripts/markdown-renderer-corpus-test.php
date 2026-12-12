@@ -143,6 +143,11 @@
  *   generated paragraphs with such tags, and each must show the images,
  *   links, and media players, with the same addresses, text, and titles,
  *   that bms_markdown_to_html() shows.
+ * - Item 8: each space in an image's address without angle brackets is
+ *   written as %20, as in angle brackets. The corpus case
+ *   image-address-lines must render 7afeee0's HTML with its wrapped
+ *   address written so; the angle bracket checks below hold one written on
+ *   one line.
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -291,6 +296,12 @@ $work65d = [
     'leading-indented-title' => [
         'public' => ['<p>Alpha paragraph.</p>' => "<p># Leading title</p>\n<p>Alpha paragraph.</p>"],
         'plain' => [],
+    ],
+    // Item 8: each space in an image's address without angle brackets is
+    // written as %20, here where the address goes on over the next line,
+    // which the page joins to it with a space.
+    'image-address-lines' => [
+        'src="/media/2026/01/wrapped photo.jpg"' => 'src="/media/2026/01/wrapped%20photo.jpg"',
     ],
     // Item 6: an <img> tag in place of a link's or an image's address is
     // that address, in angle brackets.
@@ -609,7 +620,8 @@ $angles = [
     'A relative address with a space now points there' => ['[a](<docs/my notes.html>) and ![b](<pics/a b.png>)', '<p><a href="docs/my%20notes.html">a</a> and <img src="pics/a%20b.png" alt="b" loading="lazy" decoding="async"></p>'],
     'A ../ address with a space still points nowhere' => ['[a](<../a b>) and [b](<%2e%2e/a b>) and ![c](<../c d.png>) end', '<p><a href="#">a</a> and <a href="#">b</a> and  end</p>'],
     'Spaces at the ends are left out, as before' => ['[a](<  /x y  >) and ![b](< /m n.png >)', '<p><a href="/x%20y">a</a> and <img src="/m%20n.png" alt="b" loading="lazy" decoding="async"></p>'],
-    'Without angle brackets, an image address keeps its spaces, as before' => ['![b](/media/a b.png)', '<p><img src="/media/a b.png" alt="b" loading="lazy" decoding="async"></p>'],
+    // Work 65D, item 8: as in angle brackets.
+    'Without angle brackets, each space in an image address is written as %20 too' => ['![b](/media/a b.png)', '<p><img src="/media/a%20b.png" alt="b" loading="lazy" decoding="async"></p>'],
     'A parenthesis without its pair' => ['[a](<https://example.com/a(b>) after', '<p><a href="https://example.com/a(b">a</a> after</p>'],
     'An image with a ) without its pair' => ['![a](</media/a)b.png>) after', '<p><img src="/media/a)b.png" alt="a" loading="lazy" decoding="async"> after</p>'],
     'Spaces around the brackets and inside them' => ['[a](< https://example.com/ >) and ![b]( </media/b c.png> )', '<p><a href="https://example.com/">a</a> and <img src="/media/b%20c.png" alt="b" loading="lazy" decoding="async"></p>'],
@@ -1437,6 +1449,26 @@ foreach ($tagInputs as $index => $value) {
 }
 renderer_check(isset($tagRenders['html']) && $differences === [] && $addresses > 1500 && $tags > 500, 'mdRenderMarkdown() shows the images, links, and media players bms_markdown_to_html() shows, with the same addresses, text, and titles, in ' . (count($tagInputs) - count($differences)) . ' of ' . count($tagInputs) . ' generated paragraphs with <img> tags in place of an address: ' . $addresses . ' addresses that start with img, and ' . $tags . ' images from tags no link or image took'
     . ($differences === [] ? '' : '; not in ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), array_slice($differences, 0, 5)))));
+
+// Work 65D, item 8: each space in an image's address is written as %20,
+// without angle brackets as in them, and so is each space in the address of
+// a file the page names, in the editor's Preview pane as on the public page.
+$spaceInputs = [
+    '![b](/media/a b.png)' => '/media/a%20b.png',
+    '![b](/media/a b.png "T")' => '/media/a%20b.png',
+    '![b]( https://e.example/my photos/a.png )' => 'https://e.example/my%20photos/a.png',
+    "![b](/media/a\nb.png)" => '/media/a%20b.png',
+    '![b](docs/my notes.png)' => 'docs/my%20notes.png',
+    '![b](/media/a%20b.png)' => '/media/a%20b.png',
+    '<img src="/media/a b.png" alt="R">' => '/media/a%20b.png',
+];
+$spaceRenders = renderer_editor_html($source . '/assets/editor.js', array_keys($spaceInputs));
+$index = 0;
+foreach ($spaceInputs as $value => $src) {
+    $server = renderer_images(bms_markdown_to_html($value, false));
+    $editor = renderer_images((string)($spaceRenders['html'][$index++] ?? ''));
+    renderer_check(count($server) === 1 && ($server[0][0] ?? null) === $src && $editor === $server, 'The public page and mdRenderMarkdown() show ' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' at ' . $src . ' (' . json_encode([$server, $editor], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+}
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);
