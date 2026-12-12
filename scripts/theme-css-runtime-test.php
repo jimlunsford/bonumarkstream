@@ -734,7 +734,7 @@ bts_section('Layout', static function () use ($source, $report): void {
     $sessions = theme_layout_seed($site);
     $results = theme_layout_measure($site, theme_layout_pages('midnight', $sessions['owner'], $sessions['commenter']), $report, 'midnight', 'with Midnight Ledger active');
     $sheet = theme_layout_value($results, 'home@desktop', 'themeSheet');
-    bts_check(theme_layout_value($results, 'home@desktop', 'coreSheet') !== null && str_contains((string)($sheet['attributes']['href'] ?? ''), '/assets/themes/default/'),
+    bts_check(theme_layout_value($results, 'home@desktop', 'coreSheet') !== null && str_contains((string)($sheet['attributes']['href'] ?? ''), '/assets/themes/ledger/'),
         'With Midnight Ledger active a page links core\'s stylesheet and then the theme\'s (read ' . bts_show($sheet['attributes']['href'] ?? null) . ')');
     theme_layout_check_midnight($results);
 
