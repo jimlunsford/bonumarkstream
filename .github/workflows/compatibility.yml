@@ -124,6 +124,7 @@ jobs:
           run_test -n scripts/unicode-metadata-test.php
           run_test scripts/security-hardening-test.php
           run_test scripts/markdown-renderer-corpus-test.php
+          run_test scripts/markdown-reference-test.php
           run_test scripts/account-security-test.php
           run_test scripts/salted-hash-test.php
           run_test scripts/secrets-test.php
@@ -378,6 +379,7 @@ jobs:
           php -n scripts/unicode-metadata-test.php
           php scripts/security-hardening-test.php
           php scripts/markdown-renderer-corpus-test.php
+          php scripts/markdown-reference-test.php
           php scripts/account-security-test.php
           php scripts/salted-hash-test.php
           php scripts/secrets-test.php

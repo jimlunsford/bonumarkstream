@@ -8,8 +8,9 @@ require_once dirname(__DIR__) . '/markdown.php';
  * renderer reads them back.
  *
  * - Paragraphs and other blocks are separated by a blank line. A line break
- *   is a new line in a paragraph, and a space in a heading, list item, table
- *   cell, or definition term, which are one line each.
+ *   is a line break in a paragraph, written as two spaces at the end of its
+ *   line, and a space in a heading, list item, table cell, or definition
+ *   term, which are one line each.
  * - Lists keep their nesting and kind, with each nested list indented to
  *   its item's text, and a numbered list starts at its start number. An item
  *   with no text of its own puts its nested lists under the item before it.
@@ -131,6 +132,31 @@ final class BMS_HtmlMarkdown
     public static function hasBlocks(string $html): bool
     {
         return preg_match('#</?(?:' . implode('|', array_keys(self::BLOCK)) . ')(?=[\s/>])#i', $html) === 1;
+    }
+
+    /**
+     * $text with each $key and the new line after it written as a line
+     * break: two spaces before the new line where the lines on both sides
+     * have text, and the new line alone elsewhere. A $key with no new line
+     * after it, such as one a link's text took onto one line, is taken out.
+     */
+    public static function lineBreaks(string $text, string $key): string
+    {
+        if (!str_contains($text, $key)) {
+            return $text;
+        }
+        $lines = explode("\n", $text);
+        $last = count($lines) - 1;
+        foreach ($lines as $index => $line) {
+            if (!str_contains($line, $key)) {
+                continue;
+            }
+            $breaks = str_ends_with($line, $key);
+            $line = str_replace($key, '', $line);
+            $next = $index < $last ? trim(str_replace($key, '', $lines[$index + 1])) : '';
+            $lines[$index] = $breaks && trim($line) !== '' && $next !== '' ? rtrim($line) . '  ' : $line;
+        }
+        return implode("\n", $lines);
     }
 
     /** The Markdown of an HTML body: its blocks, as the class comment describes. */
@@ -576,11 +602,15 @@ final class BMS_HtmlMarkdown
         if ($inline === []) {
             return;
         }
+        // Each new line of the text is a line break (text()). Between two
+        // lines with text it is written as one: two spaces at the end of the
+        // line. A line with no text ends the paragraph.
         $lines = explode("\n", $this->text($inline, "\n", $preformatted));
         foreach ($lines as $index => $line) {
             $lines[$index] = trim(preg_replace('/ {2,}/', ' ', $line) ?? $line);
         }
         $paragraph = preg_replace('/\n{3,}/', "\n\n", trim(implode("\n", $lines), "\n")) ?? '';
+        $paragraph = preg_replace('/(?<=[^\n])\n(?=[^\n])/', "  \n", $paragraph) ?? $paragraph;
         if (!self::blank($paragraph)) {
             $blocks[] = $paragraph;
         }

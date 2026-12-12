@@ -47,7 +47,10 @@
  *   part of an HTML mail, with a stand-in for PHPMailer;
  * - the editor, in Chrome (scripts/plain-text-blocks-browser-test.cjs): the
  *   word count of a Visual pane with a list, a nested item, and a table, and
- *   after Enter and Shift+Enter are typed there; and the Markdown that HTML
+ *   after Enter and Shift+Enter are typed there; the line break Shift+Enter
+ *   types, in Markdown mode, in the Visual pane shown again from that
+ *   Markdown, as Update Post saves it, and on the public page (Work 65A);
+ *   and the Markdown that HTML
  *   pasted into an empty Visual pane becomes, and that Update Post saves: a
  *   definition list, a details element, a table in a list item, a line
  *   break in inline code, and a code block laid out as a list.
@@ -76,7 +79,7 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     $text = 'Heading First paragraph Line one line two Item one Item two Nested item Name Value Cell c Cell d Quoted Last';
     // A Generic JSON body keeps the same blocks as Markdown (Work 59F, L50),
     // and its quote as a quote (L62).
-    $markdown = "## Heading\n\nFirst paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n| Name | Value |\n| --- | --- |\n| Cell c | Cell d |\n\n> Quoted\n\nLast";
+    $markdown = "## Heading\n\nFirst paragraph\n\nLine one  \nline two\n\n- Item one\n- Item two\n  - Nested item\n\n| Name | Value |\n| --- | --- |\n| Cell c | Cell d |\n\n> Quoted\n\nLast";
     $inline = 'Bold <strong>word</strong>s, <em>em</em>phasis, and a <a href="https://example.com/">link</a>ed word';
     $inlineText = 'Bold words, emphasis, and a linked word';
     $remote = '<p><span class="h-card"><a href="https://social.example/@alice" class="u-url mention">@<span>alice</span></a></span> Hello there</p><p>Second paragraph<br />next line</p><ul><li>one</li><li>two</li></ul>';
@@ -234,6 +237,16 @@ bts_section('Plain text from HTML', static function () use ($source): void {
     bts_check_same($counted['words'] ?? null, '10 words', 'The Visual pane\'s word count for a paragraph of three words, a list of three items with one nested, and a table of four cells (' . ($counted['characters'] ?? 'no character count') . ')');
     $typed = (array)($result['typed'] ?? []);
     bts_check_same($typed['words'] ?? null, '3 words', 'The Visual pane\'s word count after Enter, "Beta", Shift+Enter, and "Gamma" are typed after "Alpha" (' . ($typed['characters'] ?? 'no character count') . ')');
+    // Work 65A: the line break typed with Shift+Enter shows everywhere.
+    $typedMarkdown = (string)($typed['markdown'] ?? '');
+    bts_check(str_contains($typedMarkdown, "Alpha\n\nBeta  \nGamma"), 'Markdown mode writes the line break typed with Shift+Enter as two spaces at the end of its line: ' . bts_show($typedMarkdown));
+    $typedVisual = (string)($typed['visual'] ?? '');
+    bts_check(preg_match('#^Beta<br>\s*Gamma$#', $typedVisual) === 1, 'The Visual pane shows that line break again when it is shown from that Markdown: ' . bts_show($typedVisual));
+    $typedStored = (string)(bts_row($site, 'posts', 'slug = ?', ['typed-post'])['content_body'] ?? '');
+    bts_check(($typed['saved'] ?? false) === true && str_contains($typedStored, "Alpha\n\nBeta  \nGamma"), 'Update Post saves it: ' . bts_show($typedStored));
+    $reader = [];
+    $typedPage = (string)bts_request($site, '/stream/typed-post/', $reader)['body'];
+    bts_check(str_contains($typedPage, "<p>Alpha</p>") && str_contains($typedPage, "<p>Beta<br>\nGamma</p>"), 'The public page shows it as a line break in the second paragraph');
     $markdown = (string)($result['pasted']['markdown'] ?? '');
     $stored = (string)(bts_row($site, 'posts', 'slug = ?', ['pasted-post'])['content_body'] ?? '');
     foreach ([

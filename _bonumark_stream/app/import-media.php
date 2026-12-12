@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/media.php';
 require_once __DIR__ . '/outbound-request.php';
 
@@ -11,12 +12,12 @@ function bms_import_remote_image_max_bytes(): int
 function bms_import_extract_remote_image_urls(string $body): array
 {
     $urls = [];
-    $matched = preg_match_all('/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', $body, $matches);
+    $matched = preg_match_all('/!\[[^\]]*\]\((' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . '|[^)\s]+)(?:\s+"[^"]*")?\)/', $body, $matches);
     if ($matched === false || $matched === 0) {
         return [];
     }
     foreach ($matches[1] as $url) {
-        $url = trim((string)$url, " \t\n\r\0\x0B\"'");
+        $url = trim(bms_markdown_angle_address((string)$url), " \t\n\r\0\x0B\"'");
         if (bms_import_is_remote_http_url($url)) {
             $urls[] = $url;
         }
@@ -247,12 +248,8 @@ function bms_import_parse_staged_media_url(string $url): array
 function bms_import_extract_staged_media_urls(string $body): array
 {
     $urls = [];
-    $matched = preg_match_all('/!?\[[^\]]*\]\((bms-import-media:\/\/[^)\r\n]+)(?:\s+"[^"]*")?\)/', $body, $matches);
-    if ($matched === false || $matched === 0) {
-        return [];
-    }
-    foreach ($matches[1] as $url) {
-        $url = trim((string)$url);
+    foreach (bms_markdown_references($body, '[^)\r\n]+?') as $reference) {
+        $url = trim($reference['url']);
         if (bms_import_is_staged_media_url($url)) {
             $urls[] = $url;
         }
@@ -353,25 +350,30 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
     $mediaPolicy = in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote';
     $summary = ['body' => $body, 'imported' => 0, 'removed' => 0, 'failed' => 0, 'warnings' => []];
 
-    $summary['body'] = preg_replace_callback('/(!?)\[([^\]]*)\]\(([^)\r\n]+?)(?:\s+"[^"]*")?\)/', function (array $matches) use ($mediaPolicy, &$cache, &$summary): string {
-        $prefix = (string)($matches[1] ?? '');
-        $alt = trim((string)($matches[2] ?? ''));
-        $url = trim((string)($matches[3] ?? ''));
-        $isImageMarkup = $prefix === '!';
+    // An image inside a link follows the media choice as any image does, and
+    // the link keeps its address (bms_markdown_rewrite_references()).
+    $summary['body'] = bms_markdown_rewrite_references($body, function (array $reference) use ($mediaPolicy, &$cache, &$summary): ?string {
+        $isImageMarkup = $reference['image'];
+        $alt = trim($reference['label']);
+        $url = trim($reference['url']);
+        // An image is fetched from the address the public page shows: in
+        // angle brackets, each space is written as %20.
+        $href = trim($reference['href']);
         $isRemote = $isImageMarkup && bms_import_is_remote_http_url($url);
         $isStaged = bms_import_is_staged_media_url($url);
 
         if (!$isRemote && !$isStaged) {
-            return (string)$matches[0];
+            return null;
         }
 
         if ($mediaPolicy === 'skip') {
             $summary['removed']++;
-            return '';
+            // A link to staged media goes; the images in its label stay.
+            return implode(' ', $reference['images']);
         }
 
         if ($isRemote && $mediaPolicy === 'remote') {
-            return (string)$matches[0];
+            return null;
         }
 
         try {
@@ -379,7 +381,7 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
                 if ($isStaged) {
                     $localUrl = bms_import_staged_file_to_media($url, $alt);
                 } else {
-                    $download = bms_import_download_remote_image($url);
+                    $download = bms_import_download_remote_image($href);
                     try {
                         $media = bms_media_upload([
                             'name' => $download['filename'],
@@ -405,13 +407,14 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
             if ($isImageMarkup) {
                 return '![' . $safeLabel . '](' . $cache[$url] . ')';
             }
-            return '[' . $safeLabel . '](' . $cache[$url] . ')';
+            // A link's label keeps the images in it as they are.
+            return '[' . ($reference['images'] !== [] ? $reference['label'] : $safeLabel) . '](' . $cache[$url] . ')';
         } catch (Throwable $e) {
             $summary['failed']++;
             $summary['warnings'][] = 'Could not import media ' . $url . ': ' . bms_failure_message($e, 'An error on this site stopped the copy. The server error log has the detail.', 'import-media');
-            return $isStaged ? '' : (string)$matches[0];
+            return $isStaged ? ($isImageMarkup ? '' : implode(' ', $reference['images'])) : null;
         }
-    }, $body) ?? $body;
+    }, '[^)\r\n]+?');
 
     $summary['body'] = trim(preg_replace('/\n{3,}/', "\n\n", $summary['body']) ?? $summary['body']);
     return $summary;

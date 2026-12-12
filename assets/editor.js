@@ -196,6 +196,35 @@
   const MD_TABLE_DIVIDER = new RegExp('^' + MD_SPACE + '*\\|?' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*(\\|' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*)+\\|?' + MD_SPACE + '*$');
   const MD_BLOCK_TAGS = ['address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul'];
   const MD_TOKEN = /[\uE000-\uF8FF]/;
+  // A link's or an image's address, as the renderer reads one
+  // (bms_markdown_address_pattern()): no white space, and parentheses only
+  // in balanced pairs, nested up to 32 deep. Where they do not balance, the
+  // address ends at its first ")".
+  const MD_ADDRESS = (function () {
+    const plain = '[^ \\t\\n\\x0B\\f\\r()]*';
+    let inside = plain;
+    for (let depth = 1; depth < 32; depth++) {
+      inside = plain + '(?:\\(' + inside + '\\)' + plain + ')*';
+    }
+    return '(?=[^ \\t\\n\\x0B\\f\\r)])' + plain + '(?:\\(' + inside + '\\)' + plain + ')*';
+  })();
+  // An address in angle brackets, as in [text](<address>)
+  // (bms_markdown_angle_pattern()): it can hold spaces and any parentheses,
+  // but not "<", ">", or a new line, so it is on one line, as CommonMark
+  // reads it. In a paragraph's text (mdParagraphText()), every line ends in
+  // a new line.
+  const MD_ANGLE = '<[^<>\\r\\n]*>';
+  // A bare address (bms_autolink_plain_urls()): http:// or https://, up to
+  // a space, a quotation mark, an angle bracket, or an inline element.
+  const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
+  const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^\\r\\n)]+?)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
+  const MD_BARE_ADDRESSES = new RegExp(MD_BARE_ADDRESS, 'gi');
+  const MD_IMAGES = new RegExp(MD_IMAGE, 'g');
+  const MD_LINKS = new RegExp(MD_LINK, 'g');
+  const MD_IMAGE_WHOLE = new RegExp('^' + MD_IMAGE + '$');
+  const MD_LINK_WHOLE = new RegExp('^' + MD_LINK + '$');
   const MD_TOKEN_LIMIT = 0x18FF;
 
   // PHP's trim() and rtrim(), which leave other whitespace in place.
@@ -211,9 +240,9 @@
     return ' ' + name + '="' + escapeHtml(value) + '"';
   }
 
-  // bms_markdown_normalize_public_spacing()
-  function mdNormalizeSpacing(text) {
-    return String(text).replace(/\u00A0|&nbsp;|&#160;|&#xA0;|&#xa0;/g, ' ');
+  // bms_markdown_normalize_public_spacing(): space is ' ' unless given.
+  function mdNormalizeSpacing(text, space) {
+    return String(text).replace(/\u00A0|&nbsp;|&#160;|&#xA0;|&#xa0;/g, space === undefined ? ' ' : space);
   }
 
   function mdImportedHtmlPatterns() {
@@ -384,26 +413,47 @@
     return blocks;
   }
 
+  // A line of a paragraph that is not its last ends in a line break when it
+  // ends, as written, in two or more regular spaces: a non-breaking space
+  // does not count (bms_markdown_paragraph_text()). written holds the lines
+  // of the paragraph as written.
+  function mdHardBreakSpaces(written, index) {
+    const spaces = index < written.length - 1 ? String(written[index]).replace(/\r$/, '').match(/ {2,}$/) : null;
+    return spaces ? spaces[0] : '';
+  }
+
+  // The lines of a paragraph, each trimmed, and with the spaces of a line
+  // break, on their own lines. written holds the same lines as written.
+  function mdParagraphText(lines, written) {
+    return lines.map(function (line, index) {
+      return mdTrim(line) + mdHardBreakSpaces(written, index);
+    }).join('\n');
+  }
+
   // One level of a body: the whole body, or the inside of a quote. raw holds
-  // each line as written in the body; content the same line at this level,
-  // with its spacing normalized and, in a quote, its > marker removed.
-  function mdBuildLevel(raw, content) {
-    const level = { raw: raw, content: content, blocks: mdParseBlocks(content) };
+  // each line as written in the body, which a line break is read from;
+  // content the same line at this level, with its spacing normalized and,
+  // in a quote (quoted), its > marker removed.
+  function mdBuildLevel(raw, content, quoted) {
+    const level = { raw: raw, content: content, blocks: mdParseBlocks(content), quoted: quoted === true };
     level.parsed = level.blocks.slice();
     level.blocks.forEach(function (block) {
       const line = mdRtrim(content[block.start]);
       if (block.kind === 'paragraph') {
-        // The renderer joins the lines of a paragraph with a space. They are
-        // kept apart here, where a line break shows as a space too, so an
-        // edited paragraph keeps the lines it was written in.
-        block.text = content.slice(block.start, block.end).map(mdTrim).join('\n');
+        // The renderer joins the lines of a paragraph with a space, or with
+        // a line break after a line that ends in two or more spaces. They
+        // are kept apart here, where a new line shows as a space too, so an
+        // edited paragraph keeps the lines it was written in; a line that
+        // ends in a break keeps its spaces, which mdRenderInline() reads.
+        block.text = mdParagraphText(content.slice(block.start, block.end), raw.slice(block.start, block.end));
       } else if (block.kind === 'heading') {
         const heading = line.match(MD_HEADING);
         block.level = heading[1].length;
         block.text = mdTrim(heading[2]);
         block.marker = line.slice(0, line.length - heading[2].length);
       } else if (block.kind === 'code') {
-        block.code = content.slice(block.start + 1, block.closed ? block.end - 1 : block.end).join('\n');
+        // In a quote, a code line loses its trailing white space.
+        block.code = content.slice(block.start + 1, block.closed ? block.end - 1 : block.end).map(level.quoted ? mdRtrim : mdSame).join('\n');
       } else if (block.kind === 'table') {
         block.rows = [];
         for (let i = block.start; i < block.end; i += 1) {
@@ -414,9 +464,9 @@
       } else if (block.kind === 'quote') {
         const inner = [];
         for (let i = block.start; i < block.end; i += 1) {
-          inner.push(mdRtrim(content[i]).match(MD_QUOTE)[1]);
+          inner.push(content[i].match(MD_QUOTE)[1]);
         }
-        block.inner = mdBuildLevel(raw.slice(block.start, block.end), inner);
+        block.inner = mdBuildLevel(raw.slice(block.start, block.end), inner, true);
       }
     });
     return level;
@@ -663,6 +713,13 @@
     return '#';
   }
 
+  // bms_markdown_angle_url(): an address as href or src take it, without the
+  // angle brackets of one written in them and the spaces at its ends, and
+  // with each space left in that one written as %20.
+  function mdAngleUrl(written) {
+    return MD_ANGLE_WHOLE.test(written) ? mdTrim(written.slice(1, -1)).replace(/ /g, '%20') : written;
+  }
+
   // bms_media_type_from_url()
   function mdMediaType(url) {
     const path = String(url).split(/[?#]/)[0].toLowerCase();
@@ -700,10 +757,17 @@
     return '';
   }
 
+  // bms_markdown_one_line(): where a paragraph's new line falls inside a
+  // code span, an attribute, a title, or a link's text, it reads as a space,
+  // with the spaces of a line break before it.
+  function mdOneLine(value) {
+    return String(value).replace(/ *\n/g, ' ');
+  }
+
   // bms_inline_markdown(), with each element it makes carrying the Markdown
-  // it came from in data-md. Code spans, raw images, images, links, and bare
-  // links become placeholder characters from the private use area while the
-  // later rules run, as the renderer's placeholders do.
+  // it came from in data-md. Code spans, raw images, images, links, bare
+  // links, and line breaks become placeholder characters from the private
+  // use area while the later rules run, as the renderer's placeholders do.
   function mdRenderInline(text) {
     const tokens = [];
     function token(source, html) {
@@ -756,33 +820,34 @@
         return token(character, character);
       });
       value = value.replace(/`([^`]+)`/g, function (whole, inner) {
-        return token(source(whole), element('code', source(whole), escapeHtml(source(inner))));
+        return token(source(whole), element('code', source(whole), escapeHtml(mdOneLine(source(inner)))));
       });
       value = value.replace(/<img\b([^>]*)>/gi, function (whole, attributes) {
         if (MD_TOKEN.test(attributes)) { return whole; }
+        attributes = mdOneLine(attributes);
         const src = mdImageSourceFromAttributes(attributes);
         const clean = src === '' ? '#' : mdCleanUrl(src);
         if (clean === '#') { return whole; }
         const alt = mdAttributeValue(attributes, 'alt');
         return token(whole, image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), whole));
       });
-      value = value.replace(/!\[([^\]]*)\]\(([^\r\n)]+?)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)/g, function (whole, alt, src, title) {
+      value = value.replace(MD_IMAGES, function (whole, alt, src, title) {
         if (MD_TOKEN.test(whole)) { return whole; }
-        const clean = mdCleanUrl(src);
+        const clean = mdCleanUrl(mdAngleUrl(mdTrim(src)));
         if (clean === '#') { return whole; }
-        return token(whole, image(clean, alt, title || '', whole));
+        return token(whole, image(clean, mdOneLine(alt), mdOneLine(title || ''), whole));
       });
-      value = value.replace(/\[([^\]]+)\]\(([^ \t\n\x0B\f\r)]+)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)/g, function (whole, label, href, title) {
+      value = value.replace(MD_LINKS, function (whole, label, href, title) {
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
-        const clean = mdCleanUrl(href);
+        const clean = mdCleanUrl(mdAngleUrl(href));
         const written = source(whole);
         const type = mdMediaType(clean);
         if (type === 'audio' || type === 'video') {
           return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
         }
-        return token(written, element('a', written, html(emphasis(label, 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', title) : '')));
+        return token(written, element('a', written, html(emphasis(mdOneLine(label), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(title)) : '')));
       });
-      value = value.replace(/\bhttps?:\/\/[^ \t\n\x0B\f\r<\uE000-\uF8FF]+/gi, function (whole) {
+      value = value.replace(MD_BARE_ADDRESSES, function (whole) {
         let url = whole;
         let trailing = '';
         while (url !== '' && /[.,;:!?)\]]$/.test(url)) {
@@ -796,6 +861,11 @@
         const clean = mdCleanUrl(url);
         if (clean === '#') { return whole; }
         return token(url, element('a', url, escapeHtml(url), mdAttr('href', clean))) + trailing;
+      });
+      // A line break: the spaces that end a paragraph line before a new
+      // line (mdParagraphText()).
+      value = value.replace(/( {2,})\n/g, function (whole, spaces) {
+        return token(spaces, '<br>') + '\n';
       });
       return html(emphasis(value, 0));
     } catch (error) {
@@ -856,10 +926,14 @@
     }).join('\n');
   }
 
-  // The HTML for the Preview pane and for pasted Markdown.
+  // The HTML for the Preview pane and for pasted Markdown. The lines as
+  // written, which a line break is read from, keep each non-breaking space
+  // as a tab, which the tidying of imported images reads as a space, so
+  // both keep the same lines (bms_markdown_render()).
   function mdRenderMarkdown(markdown) {
-    const lines = mdNormalizeImportedImages(mdNormalizeSpacing(String(markdown || '').replace(/\r\n?/g, '\n'))).split('\n');
-    return mdRenderLevel(mdBuildLevel(lines, lines), false);
+    const text = String(markdown || '').replace(/\r\n?/g, '\n');
+    const lines = mdNormalizeImportedImages(mdNormalizeSpacing(text)).split('\n');
+    return mdRenderLevel(mdBuildLevel(mdNormalizeImportedImages(mdNormalizeSpacing(text, '\t')).split('\n'), lines), false);
   }
 
   function markdownToHtml(markdown) {
@@ -975,9 +1049,9 @@
 
   function mdLinkParts(written) {
     const value = written || '';
-    let match = value.match(/^!\[([^\]]*)\]\(([^\r\n)]+?)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)$/);
+    let match = value.match(MD_IMAGE_WHOLE);
     if (match) { return { target: match[2], title: match[3] }; }
-    match = value.match(/^\[([^\]]+)\]\(([^ \t\n\x0B\f\r)]+)(?:[ \t\n\x0B\f\r]+"([^"]*)")?\)$/);
+    match = value.match(MD_LINK_WHOLE);
     if (match) { return { target: match[2], title: match[3] }; }
     if (/^https?:\/\//i.test(value)) { return { target: value, title: undefined }; }
     if (/^<img\b/i.test(value)) { return { target: mdImageSourceFromAttributes(value), title: mdAttributeValue(value, 'title') || undefined }; }
@@ -989,7 +1063,7 @@
   function mdTarget(node, attribute, written) {
     const current = node.getAttribute(attribute) || '';
     const parts = mdLinkParts(written);
-    if (parts && parts.target && mdCleanUrl(parts.target) === current) {
+    if (parts && parts.target && mdCleanUrl(mdAngleUrl(mdTrim(parts.target))) === current) {
       return parts.target;
     }
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');
@@ -1104,7 +1178,8 @@
     if (tag === 'br') { return singleLine ? ' ' : MD_HARD_BREAK + '\n'; }
     if (tag === 'script' || tag === 'style') { return ''; }
     const unchanged = mdUnchangedSource(node);
-    if (unchanged !== null) { return unchanged; }
+    // A line break inside an unchanged element stays a line break.
+    if (unchanged !== null) { return unchanged.replace(/ {2,}\n/g, MD_HARD_BREAK + '\n'); }
     const written = node.getAttribute('data-md') || '';
     if (tag === 'strong' || tag === 'b') {
       return mdWrapMarker(mdInlineChildren(node, singleLine), written.indexOf('__') === 0 ? '__' : '**');
@@ -1493,11 +1568,11 @@
 
   // The lines of an edited block: each new line that reads as a line of the
   // block did, in the same order, is that line as written. read gives what a
-  // line of the block reads as.
+  // line of the block reads as, from the line and its number.
   //
   // In a paragraph, where read trims each line, a changed line keeps the
-  // indentation of the line it replaces when the paragraph keeps its number
-  // of lines. Typing next to a line break of a paragraph can make the
+  // indentation of the line it replaces, and the spaces of its line break,
+  // when the paragraph keeps its number of lines. Typing next to a line break of a paragraph can make the
   // browser turn the break into a space. When the paragraph has fewer lines
   // than it had, a new line that ends or starts with a whole line of it,
   // after or before a space, is split there again where neither part can
@@ -1507,7 +1582,7 @@
     let next = start;
     function find(test, from) {
       for (let k = next; k < end; k += 1) {
-        const line = read(level.content[k]);
+        const line = read(level.content[k], k);
         if (k >= from && line !== '' && test(line)) { return k; }
       }
       return -1;
@@ -1531,17 +1606,23 @@
           return text.length > line.length + 1 && text.slice(-(line.length + 1)) === ' ' + line && (lines.length === 0 || continues(head));
         }, start + 1);
         if (k !== -1) {
-          lines.push(mdNewLine(text.slice(0, text.length - read(level.content[k]).length - 1)));
+          lines.push(mdNewLine(text.slice(0, text.length - read(level.content[k], k).length - 1)));
           keep(k);
           return;
         }
         k = find(function (line) { return text.indexOf(line + ' ') === 0 && continues(text.slice(line.length + 1)); }, start);
         if (k !== -1 && k + 1 < end) {
           keep(k);
-          text = text.slice(read(level.content[k]).length + 1);
+          text = text.slice(read(level.content[k], k).length + 1);
         }
       }
-      const lead = paragraph && texts.length === end - start ? level.content[start + index].match(/^[ \t]*/)[0] : '';
+      let lead = '';
+      if (paragraph && texts.length === end - start) {
+        lead = level.content[start + index].match(/^[ \t]*/)[0];
+        // A line break keeps the spaces it was written with.
+        const spaces = mdHardBreakSpaces(level.raw.slice(start, end), index);
+        if (spaces && / {2}$/.test(text)) { text = text.slice(0, -2) + spaces; }
+      }
       lines.push(mdNewLine(lead + text));
     });
     return lines;
@@ -1552,11 +1633,12 @@
   }
 
   // An unclosed fence runs to the end of its level, and stays unclosed
-  // unless something is added after it (see mdAssemble).
+  // unless something is added after it (see mdAssemble). In a quote, a code
+  // line reads without its trailing white space, as it is shown.
   function mdEditedCodeLines(level, block, pre) {
     const codeEnd = block.closed ? block.end - 1 : block.end;
     return [mdRawLine(level, block.start)]
-      .concat(mdKeepLines(level, block.start + 1, codeEnd, mdCodeText(pre).split('\n'), mdSame, false))
+      .concat(mdKeepLines(level, block.start + 1, codeEnd, mdCodeText(pre).split('\n'), level.quoted ? mdRtrim : mdSame, false))
       .concat(block.closed ? [mdRawLine(level, block.end - 1)] : []);
   }
 
@@ -1565,7 +1647,12 @@
   function mdEditedBlockLines(level, block, node) {
     const tag = node.tagName.toLowerCase();
     if (block.kind === 'paragraph' && (tag === 'p' || tag === 'div')) {
-      return mdKeepLines(level, block.start, block.end, mdParagraphLines(Array.from(node.childNodes)), mdTrim, true);
+      // A line reads trimmed, with two spaces where it ends in a line
+      // break, as mdParagraphLines() writes it.
+      const written = level.raw.slice(block.start, block.end);
+      return mdKeepLines(level, block.start, block.end, mdParagraphLines(Array.from(node.childNodes)), function (line, k) {
+        return mdTrim(line) + (mdHardBreakSpaces(written, k - block.start) ? '  ' : '');
+      }, true);
     }
     if (block.kind === 'heading' && tag === 'h' + block.level) {
       const text = mdInlineLine(Array.from(node.childNodes));

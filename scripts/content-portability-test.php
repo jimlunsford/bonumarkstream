@@ -8,6 +8,23 @@
  * rewriting of references to restored media, the export document's
  * publication fields, and the import item's carried fields.
  *
+ * Work 65A: an image inside a link is found as an image, and its link as a
+ * link, wherever imports and exports read a body's media: the media choice
+ * of an import, the files a Bonumark export's posts use and their alt text,
+ * and the references a restore repoints or removes. Alt text and labels are
+ * read within their paragraph, so a stray "[" or "![" in a long text leaves
+ * every image after it found and every later paragraph in place.
+ *
+ * Work 65A: an image or link whose address holds balanced parentheses is
+ * read whole, as the public page reads it, by the media choice, the
+ * preview, and the restore.
+ *
+ * Work 65A: an image or link whose address is in angle brackets, as in
+ * ![alt](<address>), is read as the public page reads it, spaces and
+ * parentheses included, by the media choice, the preview, the files an
+ * export carries, and the restore. Such an address is on one line: where it
+ * runs on to the next line, none of them reads an image or link.
+ *
  * Every check is reported, so a run against an older tree shows exactly which
  * pieces are missing.
  */
@@ -199,6 +216,119 @@ bms_port_section('Import defaults', static function (): void {
     bms_port_check('A later batch keeps the options the owner chose', $later['target_status'] === 'draft' && $later['preserve_dates'] === false);
     $invalid = $defaults(['importer' => (new BMS_BonumarkExportImporter())->label(), 'progress' => ['last_target_status' => 'unknown']]);
     bms_port_check('An unknown stored status falls back to the format default', $invalid['target_status'] === 'original');
+});
+
+bms_port_section('Linked images (Work 65A)', static function (): void {
+    if (!function_exists('bms_markdown_rewrite_references')) {
+        bms_port_check('An image inside a link is found as an image, and its link as a link', false);
+        return;
+    }
+    // An image inside a link is an image, and the link around it a link, as
+    // the public page reads them.
+    $body = "A [![Harbor & <dusk> \"q\"](/media/2026/11/a.jpg \"T & <t>\")](/media/2026/11/b.jpg \"L & <l>\") and [![One](/media/2026/11/c.jpg) ![Two](https://example.org/r.png)](https://example.com/x) end";
+    $referenced = bms_portability_referenced_media($body, []);
+    bms_port_check('Referenced media lists an image inside a link with its alt text, and the link\'s address', $referenced === ['media/2026/11/a.jpg' => 'Harbor & <dusk> "q"', 'media/2026/11/b.jpg' => '', 'media/2026/11/c.jpg' => 'One']);
+    $rewritten = bms_portability_rewrite_media_references($body, ['media/2026/11/a.jpg' => 'media/2026/11/a-1.jpg', 'media/2026/11/b.jpg' => 'media/2026/11/b-1.jpg', 'media/2026/11/c.jpg' => 'media/2026/11/c.jpg']);
+    bms_port_check('Rewriting points an image inside a link and the link at their restored files, and keeps every other character', $rewritten === "A [![Harbor & <dusk> \"q\"](/media/2026/11/a-1.jpg \"T & <t>\")](/media/2026/11/b-1.jpg \"L & <l>\") and [![One](/media/2026/11/c.jpg) ![Two](https://example.org/r.png)](https://example.com/x) end");
+    bms_port_check('Removing a left-out image inside a link keeps the link, labeled with the alt text', bms_import_remove_media_references($body, ['media/2026/11/a.jpg']) === "A [Harbor & <dusk> \"q\"](/media/2026/11/b.jpg \"L & <l>\") and [![One](/media/2026/11/c.jpg) ![Two](https://example.org/r.png)](https://example.com/x) end");
+    bms_port_check('Removing a left-out file a link points at keeps the image in its label', bms_import_remove_media_references($body, ['media/2026/11/b.jpg']) === "A ![Harbor & <dusk> \"q\"](/media/2026/11/a.jpg \"T & <t>\") and [![One](/media/2026/11/c.jpg) ![Two](https://example.org/r.png)](https://example.com/x) end");
+    bms_port_check('Removing one of two images inside a link keeps the other', bms_import_remove_media_references($body, ['media/2026/11/c.jpg']) === "A [![Harbor & <dusk> \"q\"](/media/2026/11/a.jpg \"T & <t>\")](/media/2026/11/b.jpg \"L & <l>\") and [ ![Two](https://example.org/r.png)](https://example.com/x) end");
+    bms_port_check('A body with nothing to change is kept byte for byte', bms_import_remove_media_references($body, ['media/2026/11/zzz.jpg']) === $body && bms_portability_rewrite_media_references($body, ['media/2026/11/zzz.jpg' => 'media/2026/11/y.jpg']) === $body);
+    bms_port_check('A "[" that opens no link stays text', bms_import_remove_media_references("[![A](/media/2026/11/a.jpg) no close", ['media/2026/11/a.jpg']) === '[ no close');
+    // A "[" that no "]" closes for a long way still leaves every image after
+    // it found: the label is read without using PCRE's stack.
+    $stray = '[' . str_repeat('A long line of text, and more! ', 1000) . "\n\n";
+    $long = $stray . '![Late](/media/2026/11/a.jpg) [![Linked](/media/2026/11/c.jpg)](/media/2026/11/b.jpg)';
+    // Alt text and labels stay in their paragraph, as on the public page: a
+    // "![" that opens no image never takes the paragraphs after it along.
+    bms_port_check('A "![" that opens no image keeps the paragraphs after it when the next image is removed', bms_import_remove_media_references("Wow![sic\n\nKept text.\n\n![Gone](/media/2026/11/a.jpg)", ['media/2026/11/a.jpg']) === "Wow![sic\n\nKept text."
+        && bms_portability_referenced_media("[Note\n\n![Named](/media/2026/11/a.jpg)](/media/2026/11/b.jpg)", []) === ['media/2026/11/a.jpg' => 'Named']);
+    bms_port_check('A stray "[" in a long text leaves the images after it found and rewritten', bms_portability_referenced_media($long, []) === ['media/2026/11/a.jpg' => 'Late', 'media/2026/11/c.jpg' => 'Linked', 'media/2026/11/b.jpg' => '']
+        && bms_portability_rewrite_media_references($long, ['media/2026/11/a.jpg' => 'media/2026/11/a-1.jpg']) === $stray . '![Late](/media/2026/11/a-1.jpg) [![Linked](/media/2026/11/c.jpg)](/media/2026/11/b.jpg)'
+        && bms_import_remove_media_references($long, ['media/2026/11/c.jpg']) === $stray . '![Late](/media/2026/11/a.jpg) [Linked](/media/2026/11/b.jpg)');
+
+    // The media choice: an image inside a link follows it as any image does.
+    $remote = "[![Remote & <r> \"q\"](https://remote.example/r.png \"T\")](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and ![Plain](https://remote.example/p.png)";
+    $policy = static function (string $choice) use ($remote): array {
+        $cache = ['https://remote.example/r.png' => '/media/2026/11/r.png', 'https://remote.example/p.png' => '/media/2026/11/p.png'];
+        return bms_import_apply_media_policy_to_body($remote, $choice, $cache);
+    };
+    $imported = $policy('import');
+    bms_port_check('Import media into Media points an image inside a link at its copy, and the link keeps its address', $imported['body'] === "[![Remote & <r> \"q\"](/media/2026/11/r.png)](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and ![Plain](/media/2026/11/p.png)");
+    $skipped = $policy('skip');
+    bms_port_check('Remove remote media references removes an image inside a link and keeps the link, labeled with the alt text', $skipped['body'] === "[Remote & <r> \"q\"](javascript:alert(1)) and [![Data](data:image/png;base64,AAAA)](data:text/html;base64,PHNjcmlwdD4=) and" && $skipped['removed'] === 2);
+    bms_port_check('Leave remote media URLs keeps it as written', $policy('remote')['body'] === $remote);
+    $noCache = [];
+    $longSkipped = bms_import_apply_media_policy_to_body($stray . '![Plain](https://remote.example/p.png) [![Remote](https://remote.example/r.png)](https://example.com/x)', 'skip', $noCache);
+    bms_port_check('A stray "[" in a long text leaves the media choice applied to the images after it', $longSkipped['body'] === $stray . ' [Remote](https://example.com/x)' && $longSkipped['removed'] === 2);
+    bms_port_check('The preview counts the remote image inside a link', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/r.png', 'https://remote.example/p.png']);
+    $staged = 'bms-import-media://0123456789abcdef01234567/photo%201.jpg';
+    bms_port_check('Staged media inside a link is found', bms_import_extract_staged_media_urls('[![Photo](' . $staged . ')](https://example.com/)') === [$staged]);
+    $cache = [$staged => '/media/2026/11/photo-1.jpg'];
+    bms_port_check('Staged media inside a link becomes its copy, and the link stays', bms_import_apply_media_policy_to_body('[![Photo](' . $staged . ')](https://example.com/)', 'remote', $cache)['body'] === '[![Photo](/media/2026/11/photo-1.jpg)](https://example.com/)');
+
+    // What the public page shows for those bodies: each character as
+    // written, escaped once, and no javascript: or data: address.
+    if (function_exists('bms_markdown_to_html')) {
+        $html = bms_markdown_to_html($skipped['body'] . "\n\n" . $imported['body'], false);
+        bms_port_check('The public page escapes the label and alt text once and links no javascript: or data: address', str_contains($html, '<a href="#">Remote &amp; &lt;r&gt; "q"</a>') && str_contains($html, 'alt="Remote &amp; &lt;r&gt; &quot;q&quot;"') && !str_contains($html, 'javascript:') && !str_contains($html, 'data:'));
+    }
+});
+
+bms_port_section('Addresses with parentheses (Work 65A)', static function (): void {
+    if (!function_exists('bms_markdown_address_pattern')) {
+        bms_port_check('An address with balanced parentheses is read whole, as the public page reads it', false);
+        return;
+    }
+    // An image or link whose address holds balanced parentheses is read
+    // whole, as the public page reads it; one with a parenthesis left open
+    // ends at its first ")", as before.
+    $remote = "![Chart (2024)](https://remote.example/chart_(2024).png \"Chart\") and [![Map](https://remote.example/map_(world).png)](https://example.com/maps_(world)) and ![Open](https://remote.example/open_(1.png) end";
+    $read = array_map(static fn(array $reference): array => [$reference['image'], $reference['url']], bms_markdown_references($remote));
+    bms_port_check('Images and links are read with their whole addresses', $read === [[true, 'https://remote.example/chart_(2024).png'], [true, 'https://remote.example/map_(world).png'], [false, 'https://example.com/maps_(world)'], [true, 'https://remote.example/open_(1.png']]);
+    bms_port_check('The preview counts each remote image by its whole address', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/chart_(2024).png', 'https://remote.example/map_(world).png', 'https://remote.example/open_(1.png']);
+    $cache = ['https://remote.example/chart_(2024).png' => '/media/2026/11/c.png', 'https://remote.example/map_(world).png' => '/media/2026/11/m.png', 'https://remote.example/open_(1.png' => '/media/2026/11/o.png'];
+    bms_port_check('Import media into Media points each image at its copy, and the link keeps its whole address', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart (2024)](/media/2026/11/c.png) and [![Map](/media/2026/11/m.png)](https://example.com/maps_(world)) and ![Open](/media/2026/11/o.png) end');
+    $noCache = [];
+    $skipped = bms_import_apply_media_policy_to_body($remote, 'skip', $noCache);
+    bms_port_check('Remove remote media references removes each image whole', $skipped['body'] === 'and [Map](https://example.com/maps_(world)) and  end' && $skipped['removed'] === 3);
+    if (function_exists('bms_markdown_to_html')) {
+        bms_port_check('The public page reads the same addresses', bms_markdown_to_html($remote, false) === '<p><img src="https://remote.example/chart_(2024).png" alt="Chart (2024)" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps_(world)"><img src="https://remote.example/map_(world).png" alt="Map" loading="lazy" decoding="async"></a> and <img src="https://remote.example/open_(1.png" alt="Open" loading="lazy" decoding="async"> end</p>');
+    }
+});
+
+bms_port_section('Addresses in angle brackets (Work 65A)', static function (): void {
+    if (!function_exists('bms_markdown_angle_pattern')) {
+        bms_port_check('An address in angle brackets is read, as the public page reads it', false);
+        return;
+    }
+    // An image or link whose address is in angle brackets is read as the
+    // public page reads it: the address without its brackets, spaces and
+    // parentheses included. The public page writes each space as %20, and
+    // an image is fetched from that address.
+    $remote = "![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end";
+    $read = array_map(static fn(array $reference): array => [$reference['image'], $reference['url']], bms_markdown_references($remote));
+    bms_port_check('Images and links are read with their addresses, without the brackets', $read === [[true, 'https://remote.example/chart (2024).png'], [true, 'https://remote.example/map.png'], [false, 'https://example.com/maps (world)'], [true, '/media/2026/11/a.jpg']]);
+    $hrefs = array_map(static fn(array $reference): string => $reference['href'] ?? '', bms_markdown_references($remote . ' and ![Ends](< https://remote.example/a  b.png >) and [Plain](https://example.com/plain)'));
+    bms_port_check('Each is fetched and linked at the address the public page shows: in angle brackets, each space as %20', $hrefs === ['https://remote.example/chart%20(2024).png', 'https://remote.example/map.png', 'https://example.com/maps%20(world)', '/media/2026/11/a.jpg', 'https://remote.example/a%20%20b.png', 'https://example.com/plain']);
+    bms_port_check('The preview counts each remote image in angle brackets', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/chart (2024).png', 'https://remote.example/map.png']);
+    $cache = ['https://remote.example/chart (2024).png' => '/media/2026/11/c.png', 'https://remote.example/map.png' => '/media/2026/11/m.png'];
+    bms_port_check('Import media into Media points each remote image at its copy, and the link keeps its address as written', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart](/media/2026/11/c.png) and [![Map](/media/2026/11/m.png)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end');
+    $noCache = [];
+    $skipped = bms_import_apply_media_policy_to_body($remote, 'skip', $noCache);
+    bms_port_check('Remove remote media references removes each remote image in angle brackets', $skipped['body'] === 'and [Map](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end' && $skipped['removed'] === 2);
+    $body = "![A photo](</media/2026/11/a.jpg> \"T\") and [a file](</media/2026/11/b.pdf>) end";
+    bms_port_check('An export carries the files that addresses in angle brackets use', bms_portability_referenced_media($body, []) === ['media/2026/11/a.jpg' => 'A photo', 'media/2026/11/b.pdf' => '']);
+    bms_port_check('A restore points a moved file at its new path, and keeps a reference whose file kept its path as written', bms_portability_rewrite_media_references($body, ['media/2026/11/a.jpg' => 'media/2026/11/a-1.jpg', 'media/2026/11/b.pdf' => 'media/2026/11/b.pdf']) === "![A photo](/media/2026/11/a-1.jpg \"T\") and [a file](</media/2026/11/b.pdf>) end");
+    bms_port_check('A restore removes a left-out file in angle brackets', bms_import_remove_media_references($body, ['media/2026/11/a.jpg']) === 'and [a file](</media/2026/11/b.pdf>) end');
+    // An address in angle brackets is on one line: imports, the public page,
+    // and the editor read no image or link where it runs on to the next line.
+    $split = "![Split](<https://remote.example/split\nhalf.png>) and [split](<https://example.com/split\nhalf.html>) end";
+    bms_port_check('An image or link whose address in angle brackets runs on to the next line is not read, and stays as written', bms_markdown_references($split) === [] && bms_import_extract_remote_image_urls($split) === [] && bms_import_apply_media_policy_to_body($split, 'skip', $noCache)['body'] === $split && bms_portability_referenced_media($split, []) === []);
+    if (function_exists('bms_markdown_to_html')) {
+        bms_port_check('The public page shows such an image and link as text', bms_markdown_to_html($split, false) === '<p>![Split](&lt;<a href="https://remote.example/split">https://remote.example/split</a> half.png&gt;) and [split](&lt;<a href="https://example.com/split">https://example.com/split</a> half.html&gt;) end</p>');
+        bms_port_check('The public page reads the same addresses, and writes each space as %20', bms_markdown_to_html("![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>)", false) === '<p><img src="https://remote.example/chart%20(2024).png" alt="Chart" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps%20(world)"><img src="https://remote.example/map.png" alt="Map" loading="lazy" decoding="async"></a></p>');
+    }
 });
 
 fwrite(STDOUT, sprintf("\nContent portability test: %d passed, %d failed.\n", $results['pass'], $results['fail']));

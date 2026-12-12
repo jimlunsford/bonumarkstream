@@ -29,6 +29,11 @@
  *   corpus_lists() names (Work 59C);
  * - each link, image, and media element in the Visual pane and in the
  *   Preview pane must point where the server's does (Work 59C, M15);
+ * - each line break in the Visual pane and in the Preview pane must be
+ *   where the server renders one (Work 65A);
+ * - the alt text and title of each image, and the title of each link, in
+ *   the Visual pane and in the Preview pane must read as the server's do
+ *   (Work 65A);
  * - shown again in Markdown with no edit: it must be byte-identical;
  * - a letter is typed and deleted in the Visual pane: byte-identical;
  * - the paragraph before it, the paragraph after it, and the edits the case
@@ -37,7 +42,8 @@
  * The whole corpus, opened in the Visual pane of a Stream Post and of a Page,
  * must show every list as the public Stream Post and Page show it, and the
  * Visual and Preview panes must point every link, image, and media element
- * where the public page does.
+ * where the public page does, show each line break where it does, and show
+ * the alt text and titles it does.
  *
  * Then the real Admin forms: a body holding the whole corpus is saved as a
  * Stream Post with Update Post and as a Page with Save, from Visual
@@ -246,10 +252,26 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
                     $problems[] = $name . ' points to ' . json_encode($targets[$key] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' where the server renders ' . json_encode($targets['server'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
                 }
             }
+            $breaks = $outcome['breaks'] ?? null;
+            foreach (['pane' => 'the Visual pane', 'preview' => 'the Preview pane'] as $key => $name) {
+                if (!is_array($breaks) || ($breaks[$key] ?? null) !== ($breaks['server'] ?? [])) {
+                    $problems[] = $name . ' shows line breaks in ' . json_encode($breaks[$key] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' where the server renders them in ' . json_encode($breaks['server'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                }
+            }
+            $texts = $outcome['texts'] ?? null;
+            foreach (['pane' => 'the Visual pane', 'preview' => 'the Preview pane'] as $key => $name) {
+                if (!is_array($texts) || ($texts[$key] ?? null) !== ($texts['server'] ?? [])) {
+                    $problems[] = $name . ' shows alt text and titles ' . json_encode($texts[$key] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' where the server renders ' . json_encode($texts['server'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                }
+            }
+            $textCount = count((array)($texts['server'] ?? []));
+            $breakCount = count((array)($breaks['server'] ?? []));
             $targetCount = count((array)($targets['server'] ?? []));
             $listCount = count((array)($lists['server'] ?? []));
             bts_check($problems === [], $label . ' editor, ' . $run['id'] . ': ' . ($listCount > 0 ? 'the Visual pane shows its ' . $listCount . ' list' . ($listCount === 1 ? '' : 's') . ' as the server renders ' . ($listCount === 1 ? 'it' : 'them') . ($run['lists'] !== null ? ', nested and numbered as written' : '') . ', ' : '')
                 . ($targetCount > 0 ? 'the Visual and Preview panes point its ' . $targetCount . ' link' . ($targetCount === 1 ? '' : 's') . ', image' . ($targetCount === 1 ? '' : 's') . ', and media where the server does, ' : '')
+                . ($breakCount > 0 ? 'the Visual and Preview panes show the line breaks of its ' . $breakCount . ' block' . ($breakCount === 1 ? '' : 's') . ' where the server does, ' : '')
+                . ($textCount > 0 ? 'the Visual and Preview panes show the alt text and titles of its ' . $textCount . ' image' . ($textCount === 1 ? '' : 's') . ' and titled link' . ($textCount === 1 ? '' : 's') . ' as the server does, ' : '')
                 . 'no edit and a typed-and-deleted letter are byte-identical, and each of ' . count($run['edits']) . ' edits changes only its line' . ($problems === [] ? '' : ' (' . implode('; ', $problems) . ')'));
         }
     }
@@ -260,6 +282,18 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
         $pane = $shown['pane'] ?? null;
         bts_check(is_array($pane) && count($pane) > 10 && $pane === ($shown['public'] ?? null), 'The Visual pane of the whole corpus shows every list as the public ' . $label . ' shows it (' . (is_array($pane) ? count($pane) : 0) . ' lists'
             . (is_array($pane) && $pane === ($shown['public'] ?? null) ? '' : '; first difference: ' . json_encode(array_values(array_diff_assoc((array)$pane, (array)($shown['public'] ?? [])))[0] ?? 'count', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . ')');
+        $broken = $results['public_breaks'][$type] ?? [];
+        foreach (['pane' => 'Visual', 'preview' => 'Preview'] as $key => $name) {
+            $same = is_array($broken['public'] ?? null) && count($broken['public']) >= 3 && ($broken[$key] ?? null) === $broken['public'];
+            bts_check($same, 'The ' . $name . ' pane of the whole corpus shows each line break where the public ' . $label . ' does (' . (is_array($broken['public'] ?? null) ? count($broken['public']) : 0) . ' blocks with breaks'
+                . ($same ? '' : '; shown ' . json_encode($broken[$key] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', public ' . json_encode($broken['public'] ?? null, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . ')');
+        }
+        $texts = $results['public_texts'][$type] ?? [];
+        foreach (['pane' => 'Visual', 'preview' => 'Preview'] as $key => $name) {
+            $same = is_array($texts['public'] ?? null) && count($texts['public']) >= 10 && ($texts[$key] ?? null) === $texts['public'];
+            bts_check($same, 'The ' . $name . ' pane of the whole corpus shows the alt text and title of each image and the title of each link as the public ' . $label . ' does (' . (is_array($texts['public'] ?? null) ? count($texts['public']) : 0) . ' images and titled links'
+                . ($same ? '' : '; first difference: ' . json_encode(array_values(array_diff_assoc((array)($texts[$key] ?? []), (array)($texts['public'] ?? [])))[0] ?? 'count', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . ')');
+        }
         $pointed = $results['public_targets'][$type] ?? [];
         $public = $pointed['public'] ?? null;
         foreach (['pane' => 'Visual', 'preview' => 'Preview'] as $key => $name) {

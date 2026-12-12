@@ -14,7 +14,8 @@ Blank lines separate blocks. Bonumark reads each block from its first line and c
 ### Paragraphs
 
 - Lines next to each other form one paragraph: Bonumark joins them with a space. A blank line starts a new paragraph.
-- A paragraph has no line breaks. Two spaces or a backslash at the end of a line do not make one, and the backslash is shown.
+- A line that ends in two or more spaces ends in a line break: the next line starts on a new line of the same paragraph. The editor writes a line break typed in the Visual pane this way. Only regular spaces count: one space, a tab, a non-breaking space (typed, or written as `&nbsp;`, `&#160;`, or `&#xA0;`), or a backslash at the end of a line makes no break, and the backslash is shown. The last line of a paragraph has no break.
+- A heading, a list item, and a table cell are one line each. Where a line break falls inside code, a link's label, an image's alt text, or a title, it shows as a space.
 - A paragraph ends where the next line starts a heading, a code fence, a blockquote, a list item, or a table, even without a blank line.
 - A line of `---` directly under a paragraph line joins the paragraph as text. Leave a blank line above a horizontal rule.
 - A line that starts with a number, a full stop, and a space is a list item, even under a paragraph line: `2026. was a good year` becomes a numbered list that starts at 2026. A line that starts with `-`, `*`, or `+` and a space is a list item too.
@@ -31,7 +32,7 @@ Blank lines separate blocks. Bonumark reads each block from its first line and c
 - A heading can hold emphasis, code, and links.
 - Each heading gets an `id`, so a link can point at it: `[See above](#a-level-2-heading)`. The id is the heading's text as typed, lowercased, with each run of characters other than A–Z, a–z, and 0–9 turned into one `-`, and no `-` at either end; it is `section` when nothing is left. `## Café & Crème` gets the id `caf-cr-me`. Two headings with the same text get the same id, and the address of a link in a heading becomes part of its id.
 
-A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out. Blank lines before it do not change that. The API's `html` field keeps the heading, and the Profile's About text keeps a level-1 heading at its start.
+A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out. Blank lines before it do not change that. A first line of `#` with no text after it takes its text from the next line with text, even after blank lines: `#` on one line and `Harbor notes` on the next are left out together, as `# Harbor notes` is. A post that is only `#` shows the `#`. The API's `html` field keeps the heading, and the Profile's About text keeps a level-1 heading at its start.
 
 ### Emphasis
 
@@ -134,14 +135,14 @@ echo 'Hello';
 
 - A link is the label in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The title becomes the link's tooltip.
 - The label can hold emphasis, code, and an image, but not `]`.
-- The address cannot hold a space or a `)`: write them as `%20`, `%28`, and `%29`. In `[Foo](https://example.com/Foo_(bar))`, the address stops at the first `)`.
+- The address cannot hold a space: write it as `%20`, or put the address in angle brackets. It can hold parentheses in pairs, nested up to 32 deep: `[Foo](https://example.com/Foo_(bar))` links `https://example.com/Foo_(bar)`. Where a `(` is left open, the address ends at the first `)`: write a parenthesis without its pair as `%28` or `%29`.
+- An address in angle brackets, as in `[Draft](<https://example.com/my draft.html>)`, can hold spaces and parentheses, in pairs or not, but not `<` or `>`. It is on one line: a link or an image whose address in angle brackets runs on to the next line, or holds a line break, stays text. The brackets are not part of the address, and neither are spaces at its start and end. Each space inside it is written as `%20`: that link points at `https://example.com/my%20draft.html`.
 - A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string. The player takes the place of the label and the title.
 
 ### Bare addresses
 
 - Text that starts with `http://` or `https://`, in any letter case, becomes a link to itself. Other text, such as `www.example.com` or an email address, stays text: link an email address with `[label](mailto:name@example.com)`.
-- The address runs to the next space. A `.`, `,`, `;`, `:`, `!`, `?`, `)`, or `]` at its end is left out of it, unless that `)` or `]` closes one opened inside the address: `(see https://example.com/a_(b))` links `https://example.com/a_(b)`.
-- Quotation marks and angle brackets right after the address become part of it, so do not wrap an address in `<` and `>`.
+- The address runs to the next space, quotation mark (`"`), or angle bracket (`<` or `>`): `<https://example.com/>` links `https://example.com/`, and the brackets show as typed. A `.`, `,`, `;`, `:`, `!`, `?`, `)`, or `]` at its end is left out of it, unless that `)` or `]` closes one opened inside the address: `(see https://example.com/a_(b))` links `https://example.com/a_(b)`.
 - An address inside code is not linked.
 
 ### Images
@@ -150,8 +151,8 @@ echo 'Hello';
 ![A harbor at dusk](/media/2026/01/harbor.jpg "Evening")
 ```
 
-- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. The address ends at the first `)`.
-- When the image's file name is the name of a file in the site's media library, the image shows that file, wherever its address points.
+- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. An address without spaces can hold parentheses in pairs, as a link's can: `![Chart](/media/chart_(2024).png)`. Otherwise the address ends at the first `)`. An address in angle brackets can hold spaces and parentheses, as a link's can, and each space is written as `%20`: `![A harbor](</media/2026/01/harbor at dusk.jpg>)` shows the image at `/media/2026/01/harbor%20at%20dusk.jpg`.
+- When the image's file name is the name of a file in the site's media library, the image shows that file, wherever its address points. A `%20` in the address counts as a space there.
 - Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.
 - An `<img>` tag in the text becomes an image too. Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`. Its `alt` and `title` are kept, and a missing or empty `alt` becomes "Imported image". An `<img>` tag without an address is removed.
 - To make an image a link, put it in a link's label: `[![A harbor at dusk](/media/2026/01/harbor.jpg)](https://example.com/)`.
@@ -165,12 +166,12 @@ Links and images accept these addresses:
 - relative addresses that start with A–Z, a–z, or 0–9 and hold only those characters and `.`, `_`, `~`, `/`, `?`, `#`, `=`, `&`, `%`, `+`, and `-`, such as `media/2026/01/harbor.jpg`;
 - a `#` followed by A–Z, a–z, 0–9, `_`, `-`, `:`, or `.`, such as `#a-level-2-heading`.
 
-A backslash in an address counts as `/`. Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out. Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.
+A backslash in an address counts as `/`, and in an address in angle brackets, each space counts as `%20`. Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out. Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.
 
 ## HTML and special characters
 
-- Text is shown as typed: `<`, `>`, and `&` are escaped, so an HTML tag appears as text. The exceptions are `<img>` tags (see [Images](#images)) and the imported HTML tidied below.
-- Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed: type the character itself. The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.
+- Text is shown as typed: `<`, `>`, and `&` are escaped, so an HTML tag appears as text. This holds for alt text and titles too: `![Q&A](/media/qa.png "Q&A <draft>")` shows `Q&A` and `Q&A <draft>`. The exceptions are `<img>` tags (see [Images](#images)) and the imported HTML tidied below.
+- Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed, in alt text and titles too: type the character itself. The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.
 - Quotation marks, apostrophes, and dashes are shown as typed. Nothing becomes a curly quote or a dash.
 - An HTML comment is shown as text.
 - Before the Markdown is read, imported HTML is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.
@@ -180,6 +181,5 @@ A backslash in an address counts as `/`. Every other address is refused: a link 
 - Strikethrough (`~~text~~`), reference links (`[label][1]`), footnotes (`[^1]`), and task-list boxes (`- [ ]`): shown as typed.
 - Headings underlined with `===` or `---`: the underline joins the paragraph as text.
 - Backslash escapes: the backslash is shown, and the character after it keeps its meaning.
-- Line breaks inside a paragraph: start a new paragraph instead.
+- A backslash at the end of a line as a line break: end the line with two spaces instead.
 - Indented code blocks: use a fence.
-- Addresses in angle brackets: write the address on its own.

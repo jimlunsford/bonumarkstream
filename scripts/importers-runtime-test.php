@@ -65,8 +65,8 @@
  * and its text field plain text: both are stored as written, so "Vec<T>"
  * and "I <3 this" stay, and the public page shows them as written. An HTML
  * body becomes Markdown blocks: its paragraphs apart, a line break kept as
- * a new line, and its lists as lists, with a nested list and a numbered
- * list's start number; the public page shows those blocks.
+ * a line break (Work 65A), and its lists as lists, with a nested list and a
+ * numbered list's start number; the public page shows those blocks.
  *
  * Generic JSON links and images (Work 59F, L61). In an HTML body laid out
  * in blocks, and in one with only inline tags, a link becomes a Markdown
@@ -86,6 +86,44 @@
  * the code after it goes in a new code block, so the rest of the post is
  * not read as code. In a list item, a quote and a code block stay one line.
  * The public page shows the quotes, code blocks, and rule.
+ *
+ * Line breaks (Work 65A). A <br> in a WordPress post, and in a Generic JSON
+ * HTML body with blocks and with only inline tags, is stored as a line
+ * break: two spaces at the end of its line. A <br> written with attributes
+ * or as <br />, and one followed by a new line, is one break; two in a row
+ * end the paragraph; one at the start or end of a paragraph, or before a
+ * block, adds nothing; one in a link's text, a heading, a list item, or a
+ * table cell is a space; one in a quote stays in the quote. The public
+ * pages show each break.
+ *
+ * Linked images (Work 65A). An image inside a link, in a Generic JSON HTML
+ * body, follows the media choice as an image does: Import media into Media
+ * copies it into Media with its alt text, Remove remote media references
+ * removes it and the link takes its alt text, or its address, as its label,
+ * and Leave remote media URLs keeps it. The link keeps its address and
+ * title. The public page gives a copied image inside a link the attributes
+ * a copied image gets, and shows a library image named by an address on
+ * another site as the library file, alone and inside a link.
+ *
+ * Addresses with parentheses (Work 65A). In a Generic JSON Markdown body,
+ * an image or link whose address holds balanced parentheses is read whole:
+ * each media choice copies, removes, or keeps the whole image, each link
+ * keeps its whole address, and a gallery image that could not be copied
+ * keeps its whole address. The public page shows each image and link with
+ * its whole address.
+ *
+ * Addresses in angle brackets (Work 65A). In a Generic JSON Markdown body,
+ * an image or link whose address is in angle brackets, with spaces and
+ * parentheses, is read as the public page reads it: each media choice
+ * copies, removes, or keeps the image, and each link keeps its address as
+ * written. The image is fetched from the address the public page shows,
+ * where each space is written as %20, since a download refuses a space.
+ * The public page shows each image and link, each space in its address
+ * written as %20. The media library reads %20 as a space: an image named
+ * by such an address shows the library file, with its width, height, and
+ * srcset, as the address written with %20 does, and a library file whose
+ * own name has a space is written with %20 too; an address without angle
+ * brackets is written as before.
  *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -128,6 +166,26 @@ function importers_confirm(string $site, array &$cookies, array $preview, array 
         'import_action' => 'import',
         'preview_token' => html_entity_decode($match[1], ENT_QUOTES, 'UTF-8'),
     ] + $options + ['target_status' => 'original', 'duplicate_policy' => 'rename', 'media_policy' => 'remote', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0'], ['timeout' => 120]);
+}
+
+/**
+ * Replace the remote image download of a temporary application with a
+ * double: each remote image is a 640 by 480 PNG, but an address with
+ * "unreachable" in it fails, as a download that cannot reach its host does,
+ * and so does an address a download refuses, such as one with a space.
+ */
+function importers_download_double(string $root): void
+{
+    $image = imagecreatetruecolor(640, 480);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
+    $path = $root . '/_bonumark_stream/app/import-media.php';
+    $code = (string)file_get_contents($path);
+    $download = '$download = bms_import_download_remote_image($href);';
+    if (substr_count($code, $download) !== 1) {
+        throw new RuntimeException('Cannot instrument the remote image download.');
+    }
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { bms_outbound_url($url, bms_import_remote_image_request_options()); if (str_contains($url, \'unreachable\')) { throw new RuntimeException(\'The image could not be downloaded.\'); } $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => \'download.png\']; })($href);', $code));
 }
 
 /** Import one file through Admin → Import. */
@@ -475,7 +533,7 @@ bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($sour
     $markdown = "Rust's `Vec<T>` holds a list. Vec<T> and Option<Box<T>> are generic, and I <3 this.\n\n- One\n- Two";
     $text = 'Plain text: Vec<T> & Option<Box<T>>, a<b then, and I <3 this.';
     $html = '<p>First paragraph</p><p>Line one<br>line two</p><ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul><ol start="3"><li>Third</li><li>Fourth</li></ol><p>Last paragraph</p>';
-    $blocks = "First paragraph\n\nLine one\nline two\n\n- Item one\n- Item two\n  - Nested item\n\n3. Third\n4. Fourth\n\nLast paragraph";
+    $blocks = "First paragraph\n\nLine one  \nline two\n\n- Item one\n- Item two\n  - Nested item\n\n3. Third\n4. Fourth\n\nLast paragraph";
     importers_import($site, $owner, 'bodies.json', 'application/json', (string)json_encode(['posts' => [
         ['title' => 'JSON markdown field', 'slug' => 'json-markdown-field', 'markdown' => $markdown, 'date' => '2024-05-01T10:00:00Z', 'status' => 'published'],
         ['title' => 'JSON text field', 'slug' => 'json-text-field', 'text' => $text, 'date' => '2024-05-02T10:00:00Z', 'status' => 'published'],
@@ -499,7 +557,7 @@ bts_section('Generic JSON bodies (Work 59F, L50)', static function () use ($sour
         ['json-markdown-field', '<ul><li>One</li><li>Two</li></ul>', 'its Markdown list'],
         ['json-text-field', 'Plain text: Vec&lt;T&gt; &amp; Option&lt;Box&lt;T&gt;&gt;, a&lt;b then, and I &lt;3 this.', 'the text as written'],
         ['json-html-body', '<p>First paragraph</p>', 'the first paragraph on its own'],
-        ['json-html-body', '<p>Line one line two</p>', 'the paragraph with a line break, apart from the others'],
+        ['json-html-body', "<p>Line one<br>\nline two</p>", 'the paragraph with its line break, apart from the others'],
         ['json-html-body', '<ul><li>Item one</li><li>Item two<ul><li>Nested item</li></ul></li></ul>', 'the list, with its nested list'],
         ['json-html-body', '<ol start="3"><li>Third</li><li>Fourth</li></ol>', 'the numbered list, starting at 3'],
         ['json-html-body', '<p>Last paragraph</p>', 'the last paragraph on its own'],
@@ -716,6 +774,254 @@ bts_section('Generic JSON quotes, code blocks, and rules (Work 59F, L62)', stati
     ] as [$needle, $what]) {
         bts_check(str_contains($page, $needle), 'The public page shows ' . $what . ': ' . bts_show($needle));
     }
+    bts_site_stop($site);
+});
+
+bts_section('Line breaks in imports (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $owner = bts_login($site);
+    // [slug, HTML, the Markdown stored, the HTML each paragraph is shown as].
+    $wordpress = [
+        ['wp-break', '<p>Line one<br>line two<br />line three<br class="x">line four</p>', "Line one  \nline two  \nline three  \nline four", ["<p>Line one<br>\nline two<br>\nline three<br>\nline four</p>"]],
+        ['wp-break-newline', "Classic line<br />\nnext line\n\nNext paragraph", "Classic line  \nnext line\n\nNext paragraph", ["<p>Classic line<br>\nnext line</p>", '<p>Next paragraph</p>']],
+        ['wp-break-double', '<p>Before<br><br>after</p>', "Before\n\nafter", ['<p>Before</p>', '<p>after</p>']],
+        ['wp-break-ends', '<p><br>Start and end<br></p><p>Before a list<br></p><ul><li>Item<br>one</li></ul>', "Start and end\n\nBefore a list\n\n- Item one", ['<p>Start and end</p>', '<p>Before a list</p>', '<ul><li>Item one</li></ul>']],
+        ['wp-break-inline', '<h2>Head<br>line</h2><p><a href="https://example.com/">Link<br>label</a> then<br>more</p>', "## Head line\n\n[Link label](https://example.com/) then  \nmore", ['<h2 id="head-line">Head line</h2>', "<p><a href=\"https://example.com/\">Link label</a> then<br>\nmore</p>"]],
+    ];
+    $json = [
+        ['json-break-inline', "Inline one<br>inline two<br/>\ninline three", "Inline one  \ninline two  \ninline three", ["<p>Inline one<br>\ninline two<br>\ninline three</p>"]],
+        ['json-break-blocks', '<p>Block one<br>block two</p><blockquote><p>Quoted<br>lines</p></blockquote><table><tr><td>Cell<br>one</td><td>B</td></tr></table>', "Block one  \nblock two\n\n> Quoted  \n> lines\n\n| Cell one | B |\n| --- | --- |", ["<p>Block one<br>\nblock two</p>", "<blockquote><p>Quoted<br>\nlines</p></blockquote>", '<th>Cell one</th><th>B</th>']],
+        ['json-break-link', '<a href="https://example.com/">Link<br>text</a> and<br>more', "[Link text](https://example.com/) and  \nmore", ["<p><a href=\"https://example.com/\">Link text</a> and<br>\nmore</p>"]],
+    ];
+    $posts = [];
+    foreach ($wordpress as $index => [$slug, $html]) {
+        $posts[] = ['id' => 81 + $index, 'title' => 'Break ' . $index, 'slug' => $slug, 'html' => $html, 'pubDate' => 'Mon, 01 Apr 2024 10:00:00 +0000', 'post_date' => '2024-04-01 10:00:00', 'post_date_gmt' => '2024-04-01 10:00:00', 'status' => 'publish'];
+    }
+    importers_import($site, $owner, 'breaks.xml', 'text/xml', importers_wxr($posts));
+    $records = [];
+    foreach ($json as $index => [$slug, $html]) {
+        $records[] = ['title' => 'JSON break ' . $index, 'slug' => $slug, 'body' => $html, 'date' => '2024-05-01T10:00:00Z', 'status' => 'published'];
+    }
+    importers_import($site, $owner, 'breaks.json', 'application/json', (string)json_encode(['posts' => $records]));
+
+    $cases = array_merge($wordpress, $json);
+    $bodies = importers_bodies($site, array_column($cases, 0));
+    $visitor = [];
+    foreach ($cases as [$slug, $html, $markdown, $shown]) {
+        $stored = $bodies[$slug] ?? null;
+        bts_check($stored === $markdown, $slug . ': ' . bts_show($html) . ' is stored as ' . bts_show($markdown) . ($stored === $markdown ? '' : ' (stored ' . bts_show($stored) . ')'));
+        $response = bts_request($site, '/stream/' . $slug . '/', $visitor);
+        $page = $response['status'] === 200 ? (string)$response['body'] : '';
+        foreach ($shown as $needle) {
+            bts_check(str_contains($page, $needle), 'The public page of ' . $slug . ' shows ' . bts_show($needle));
+        }
+    }
+    bts_site_stop($site);
+});
+
+bts_section('Linked images (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $root = bts_site($site)['root'];
+    // The one download double, in the temporary application only: each
+    // remote image is a 640 by 480 PNG, named as its address names it.
+    $image = imagecreatetruecolor(640, 480);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
+    $path = $root . '/_bonumark_stream/app/import-media.php';
+    $code = (string)file_get_contents($path);
+    $download = '$download = bms_import_download_remote_image($href);';
+    if (substr_count($code, $download) !== 1) {
+        throw new RuntimeException('Cannot instrument the remote image download.');
+    }
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => basename((string)parse_url($url, PHP_URL_PATH))]; })($href);', $code));
+    $owner = bts_login($site);
+
+    // A linked image and an image, imported with each media choice, after a
+    // lead image, which the public page loads first.
+    $html = '<p><img src="https://remote.example/lead-{n}.png" alt="Lead"></p>'
+        . '<p>Before <a href="https://example.com/gallery" title="Gallery"><img src="https://remote.example/linked-{n}.png" alt="Linked harbor" title="Dusk"></a> after.</p>'
+        . '<p><img src="https://remote.example/plain-{n}.png" alt="Plain harbor"></p>'
+        . '<p><a href="https://example.com/empty"><img src="https://remote.example/unnamed-{n}.png" alt=""></a></p>';
+    $records = [];
+    foreach (['import', 'skip', 'remote'] as $index => $policy) {
+        $records[$policy] = ['title' => 'Linked ' . $policy, 'slug' => 'linked-' . $policy, 'body' => str_replace('{n}', (string)$index, $html), 'date' => '2024-06-0' . ($index + 1) . 'T10:00:00Z', 'status' => 'published'];
+        importers_import($site, $owner, 'linked-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [$records[$policy]]]), ['media_policy' => $policy]);
+    }
+    $bodies = importers_bodies($site, ['linked-import', 'linked-skip', 'linked-remote']);
+
+    // Import media into Media: both images are copied, and the link keeps
+    // its address and title.
+    $stored = (string)($bodies['linked-import'] ?? '');
+    $copied = preg_match('#^!\[Lead\]\(/media/[^)\s]+\.png\)\n\nBefore \[!\[Linked harbor\]\((/media/[^)\s]+\.png)\)\]\(https://example\.com/gallery "Gallery"\) after\.\n\n!\[Plain harbor\]\((/media/[^)\s]+\.png)\)\n\n\[!\[Imported media\]\((/media/[^)\s]+\.png)\)\]\(https://example\.com/empty\)$#', $stored, $media) === 1;
+    bts_check($copied, 'Import media into Media copies an image inside a link into Media, as it copies an image, and the link keeps its address and title: ' . bts_show($stored));
+    $library = (array)bts_run($site, <<<'PHP'
+        bts_out($pdo->query('SELECT public_path, alt_text FROM `' . $prefix . 'media` ORDER BY id ASC')->fetchAll(PDO::FETCH_ASSOC));
+        PHP);
+    $paths = array_column($library, 'alt_text', 'public_path');
+    bts_check($copied && ($paths[ltrim($media[1], '/')] ?? null) === 'Linked harbor' && ($paths[ltrim($media[2], '/')] ?? null) === 'Plain harbor' && ($paths[ltrim($media[3], '/')] ?? null) === 'Imported image' && count($library) === 4, 'Media holds the linked images with their alt text, as it holds the images (' . count($library) . ' items: ' . bts_show($paths) . ')');
+
+    // The public page gives the copied linked images what it gives the
+    // copied image: the library file, its width and height, lazy loading.
+    $visitor = [];
+    $page = (string)bts_request($site, '/stream/linked-import/', $visitor)['body'];
+    $shown = [];
+    if (preg_match_all('#(<a href="[^"]*"(?: title="[^"]*")?>)?(<img [^>]*>)#', $page, $found, PREG_SET_ORDER) > 0) {
+        foreach ($found as $tag) {
+            if (preg_match('# alt="(Linked harbor|Plain harbor|Imported media)"#', $tag[2], $alt) === 1 && preg_match('# src="/media/[^"]+\.png"#', $tag[2]) === 1) {
+                $shown[$alt[1]] = ['link' => $tag[1], 'img' => preg_replace('#\s(?:src|alt|title)="[^"]*"#', '', $tag[2])];
+            }
+        }
+    }
+    $plain = $shown['Plain harbor']['img'] ?? null;
+    bts_check($plain !== null && str_contains($plain, 'width="640" height="480"') && str_contains($plain, 'loading="lazy"') && str_contains($plain, 'decoding="async"'), 'The public page shows the copied image from Media with its width, height, and lazy loading: ' . bts_show($plain));
+    bts_check(($shown['Linked harbor']['img'] ?? '') === $plain && ($shown['Linked harbor']['link'] ?? '') === '<a href="https://example.com/gallery" title="Gallery">', 'The copied image inside a link has the same attributes, in its link: ' . bts_show($shown['Linked harbor'] ?? null));
+    bts_check(($shown['Imported media']['img'] ?? '') === $plain && ($shown['Imported media']['link'] ?? '') === '<a href="https://example.com/empty">', 'So does the copied image without alt text, in its link: ' . bts_show($shown['Imported media'] ?? null));
+
+    // Remove remote media references: the image goes, and a link keeps its
+    // address with the image's alt text, or its address, as its label.
+    $stored = (string)($bodies['linked-skip'] ?? '');
+    $expected = "Before [Linked harbor](https://example.com/gallery \"Gallery\") after.\n\n[https://example.com/empty](https://example.com/empty)";
+    bts_check($stored === $expected, 'Remove remote media references removes an image inside a link, as it removes an image, and keeps the link: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+    $page = (string)bts_request($site, '/stream/linked-skip/', $visitor)['body'];
+    bts_check(str_contains($page, '<p>Before <a href="https://example.com/gallery" title="Gallery">Linked harbor</a> after.</p>') && !str_contains($page, 'remote.example'), 'The public page shows the link, labeled with the alt text, and no remote image');
+
+    // Leave remote media URLs: nothing changes.
+    $stored = (string)($bodies['linked-remote'] ?? '');
+    $expected = "![Lead](https://remote.example/lead-2.png)\n\nBefore [![Linked harbor](https://remote.example/linked-2.png \"Dusk\")](https://example.com/gallery \"Gallery\") after.\n\n![Plain harbor](https://remote.example/plain-2.png)\n\n[![](https://remote.example/unnamed-2.png)](https://example.com/empty)";
+    bts_check($stored === $expected, 'Leave remote media URLs keeps the linked image and the image as written: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+
+    // A library image and the same image inside a link, named by an address
+    // on another site: the public page shows the library file for both, with
+    // the same width, height, sizes, responsive sizes, and loading.
+    $matched = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $file = __DIR__ . '/fixture-harbor.png';
+        $image = imagecreatetruecolor(1600, 900);
+        imagefill($image, 0, 0, (int)imagecolorallocate($image, 200, 90, 40));
+        imagepng($image, $file);
+        $media = bms_media_upload(['name' => 'harbor-library.png', 'type' => 'image/png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file)], 'Library harbor', '', ['uploaded_by' => $owner, 'generate_derivatives' => true]);
+        $name = basename((string)$media['public_path']);
+        bts_out(['name' => $name, 'html' => bms_markdown_to_html("![Harbor](https://elsewhere.example/" . $name . ")\n\n[![Harbor](https://elsewhere.example/" . $name . ")](https://example.com/)", false)]);
+        PHP);
+    $html = (string)($matched['html'] ?? '');
+    $parts = explode("\n", $html);
+    $alone = preg_replace('#^<p>(<img [^>]*>)</p>$#', '$1', $parts[0] ?? '');
+    $linked = preg_replace('#^<p><a href="https://example\.com/">(<img [^>]*>)</a></p>$#', '$1', $parts[1] ?? '');
+    bts_check(count($parts) === 2 && $alone === $linked && str_contains($alone, 'srcset="') && str_contains($alone, 'sizes="') && str_contains($alone, 'width="1600" height="900"') && !str_contains($alone, 'elsewhere.example'), 'A library image inside a link shows the library file with the srcset, sizes, width, height, and loading an image gets: ' . bts_show($html));
+    bts_site_stop($site);
+});
+
+bts_section('Addresses with parentheses (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    // The one download double, in the temporary application only.
+    importers_download_double(bts_site($site)['root']);
+    $owner = bts_login($site);
+
+    // Markdown whose image and link addresses hold parentheses, with a
+    // gallery image that cannot be downloaded, imported with each choice.
+    $markdown = "![Chart (2024)](https://remote.example/chart_(2024).png \"Chart\") and [![Map](https://remote.example/map_(world).png)](https://example.com/maps_(world)) and [notes](https://example.com/notes_(draft)) end.";
+    $gallery = ['https://remote.example/unreachable_(1).png'];
+    foreach (['import', 'skip', 'remote'] as $index => $policy) {
+        $record = ['title' => 'Parentheses ' . $policy, 'slug' => 'parentheses-' . $policy, 'markdown' => $markdown, 'media_gallery' => $gallery, 'date' => '2024-07-0' . ($index + 1) . 'T10:00:00Z', 'status' => 'published'];
+        importers_import($site, $owner, 'parentheses-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [$record]]), ['media_policy' => $policy]);
+    }
+    $slugs = ['parentheses-import', 'parentheses-skip', 'parentheses-remote'];
+    $bodies = importers_bodies($site, $slugs);
+    $stmt = bts_pdo()->prepare('SELECT slug, content_front_matter FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug IN (?, ?, ?)');
+    $stmt->execute($slugs);
+    $galleries = array_map(static fn(?string $json): array => (array)((json_decode((string)$json, true) ?: [])['media_gallery'] ?? []), array_column($stmt->fetchAll(PDO::FETCH_ASSOC), 'content_front_matter', 'slug'));
+
+    // Import media into Media copies each image whole, and each link keeps
+    // its whole address; the gallery image that failed keeps its address.
+    $stored = (string)($bodies['parentheses-import'] ?? '');
+    bts_check(preg_match('#^!\[Chart \(2024\)\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(https://example\.com/maps_\(world\)\) and \[notes\]\(https://example\.com/notes_\(draft\)\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address holds parentheses, and each link keeps its whole address: ' . bts_show($stored));
+    bts_check(($galleries['parentheses-import'] ?? null) === $gallery, 'A gallery image that could not be copied keeps its whole address: ' . bts_show($galleries['parentheses-import'] ?? null));
+
+    // Remove remote media references removes each image whole.
+    $stored = (string)($bodies['parentheses-skip'] ?? '');
+    $expected = 'and [Map](https://example.com/maps_(world)) and [notes](https://example.com/notes_(draft)) end.';
+    bts_check($stored === $expected && ($galleries['parentheses-skip'] ?? null) === [], 'Remove remote media references removes each such image whole, and the links keep their addresses: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+
+    // Leave remote media URLs keeps them, and the public page shows each
+    // image and link with its whole address, escaped once.
+    $stored = (string)($bodies['parentheses-remote'] ?? '');
+    bts_check($stored === $markdown && ($galleries['parentheses-remote'] ?? null) === $gallery, 'Leave remote media URLs keeps them as written: ' . bts_show($stored));
+    $visitor = [];
+    $page = (string)bts_request($site, '/stream/parentheses-remote/', $visitor)['body'];
+    bts_check(str_contains($page, '<img src="https://remote.example/chart_(2024).png" alt="Chart (2024)"') && str_contains($page, '<a href="https://example.com/maps_(world)"><img src="https://remote.example/map_(world).png" alt="Map"') && str_contains($page, '<a href="https://example.com/notes_(draft)">notes</a> end.'), 'The public page shows each image and link with its whole address');
+    bts_site_stop($site);
+});
+
+bts_section('Addresses in angle brackets (Work 65A)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    importers_download_double(bts_site($site)['root']);
+    $owner = bts_login($site);
+
+    // Markdown whose image and link addresses are in angle brackets, with
+    // spaces and parentheses, imported with each choice.
+    $markdown = "![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>) and [notes](<https://example.com/notes (draft)>) end.";
+    foreach (['import', 'skip', 'remote'] as $index => $policy) {
+        $record = ['title' => 'Angle brackets ' . $policy, 'slug' => 'angle-' . $policy, 'markdown' => $markdown, 'date' => '2024-08-0' . ($index + 1) . 'T10:00:00Z', 'status' => 'published'];
+        importers_import($site, $owner, 'angle-' . $policy . '.json', 'application/json', (string)json_encode(['posts' => [$record]]), ['media_policy' => $policy]);
+    }
+    $bodies = importers_bodies($site, ['angle-import', 'angle-skip', 'angle-remote']);
+
+    // Import media into Media copies each image, and each link keeps its
+    // address as written.
+    $stored = (string)($bodies['angle-import'] ?? '');
+    bts_check(preg_match('#^!\[Chart\]\(/media/[^)\s]+\.png\) and \[!\[Map\]\(/media/[^)\s]+\.png\)\]\(<https://example\.com/maps \(world\)>\) and \[notes\]\(<https://example\.com/notes \(draft\)>\) end\.$#', $stored) === 1, 'Import media into Media copies each image whose address is in angle brackets, and each link keeps its address as written: ' . bts_show($stored));
+
+    // Remove remote media references removes each image.
+    $stored = (string)($bodies['angle-skip'] ?? '');
+    $expected = 'and [Map](<https://example.com/maps (world)>) and [notes](<https://example.com/notes (draft)>) end.';
+    bts_check($stored === $expected, 'Remove remote media references removes each such image, and the links keep their addresses: ' . bts_show($expected) . ($stored === $expected ? '' : ' (stored ' . bts_show($stored) . ')'));
+
+    // Leave remote media URLs keeps them, and the public page shows each
+    // image and link.
+    $stored = (string)($bodies['angle-remote'] ?? '');
+    bts_check($stored === $markdown, 'Leave remote media URLs keeps them as written: ' . bts_show($stored));
+    $visitor = [];
+    $page = (string)bts_request($site, '/stream/angle-remote/', $visitor)['body'];
+    bts_check(str_contains($page, '<img src="https://remote.example/chart%20(2024).png" alt="Chart"') && str_contains($page, '<a href="https://example.com/maps%20(world)"><img src="https://remote.example/map.png" alt="Map"') && str_contains($page, '<a href="https://example.com/notes%20(draft)">notes</a> end.'), 'The public page shows each image and link, each space in its address written as %20');
+
+    // Library images named by addresses in angle brackets with spaces: an
+    // upload, named by its file name under a folder with a space; a file
+    // the library names harbor-at-dusk.png, named as Harbor at Dusk.png;
+    // and a file whose own name has a space, named by its path and by its
+    // name.
+    $matched = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $file = __DIR__ . '/fixture-dusk.png';
+        $image = imagecreatetruecolor(1600, 900);
+        imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 80, 160));
+        imagepng($image, $file);
+        $media = bms_media_upload(['name' => 'harbor.png', 'type' => 'image/png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file)], 'Harbor', '', ['uploaded_by' => $owner, 'generate_derivatives' => true]);
+        $name = basename((string)$media['public_path']);
+        @mkdir(bms_public_path('media/2019/03'), 0775, true);
+        copy($file, bms_public_path('media/2019/03/harbor-at-dusk.png'));
+        copy($file, bms_public_path('media/2019/03/old harbor.png'));
+        $html = static fn(string $markdown): string => bms_markdown_to_html($markdown, false);
+        bts_out([
+            'stored' => (string)$media['public_path'],
+            'upload' => [$html('![Dusk](<https://elsewhere.example/my photos/' . $name . '>)'), $html('![Dusk](https://elsewhere.example/my%20photos/' . $name . ')')],
+            'named' => [$html('![Dusk](<https://elsewhere.example/Harbor at Dusk.png>)'), $html('![Dusk](https://elsewhere.example/Harbor%20at%20Dusk.png)')],
+            'kept' => [$html('![Old](</media/2019/03/old harbor.png>)'), $html('![Old](<https://elsewhere.example/old harbor.png>)')],
+            'plain' => $html('![Old](/media/2019/03/old harbor.png)'),
+        ]);
+        PHP);
+    [$angle, $encoded] = array_map('strval', (array)($matched['upload'] ?? []) + ['', '']);
+    $stored = ltrim((string)($matched['stored'] ?? ''), '/');
+    bts_check($stored !== '' && $angle === $encoded && str_contains($angle, '<img src="/' . $stored . '" alt="Dusk"') && str_contains($angle, 'width="1600" height="900"') && str_contains($angle, 'srcset="'), 'An upload named by an address in angle brackets with spaces shows the library file, with its width, height, and srcset, as the address written with %20 does: ' . bts_show($matched['upload'] ?? null));
+    [$angle, $encoded] = array_map('strval', (array)($matched['named'] ?? []) + ['', '']);
+    bts_check($angle === $encoded && str_contains($angle, '<img src="/media/2019/03/harbor-at-dusk.png" alt="Dusk"') && str_contains($angle, 'width="1600" height="900"'), 'A file the library names harbor-at-dusk.png, named as Harbor at Dusk.png in angle brackets, shows that file, as the address written with %20 does: ' . bts_show($matched['named'] ?? null));
+    $kept = (array)($matched['kept'] ?? []);
+    bts_check(count($kept) === 2 && count(array_filter($kept, static fn($html): bool => str_contains((string)$html, '<img src="/media/2019/03/old%20harbor.png" alt="Old"') && str_contains((string)$html, 'width="1600" height="900"'))) === 2, 'A library file whose own name has a space, named in angle brackets by its path or by its name, is written with %20, with its width and height: ' . bts_show($kept));
+    $plain = (string)($matched['plain'] ?? '');
+    bts_check(str_contains($plain, '<img src="/media/2019/03/old harbor.png" alt="Old"') && str_contains($plain, 'width="1600" height="900"'), 'Without angle brackets, the address is written as before: ' . bts_show($plain));
     bts_site_stop($site);
 });
 

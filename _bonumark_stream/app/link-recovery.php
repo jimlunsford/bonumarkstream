@@ -14,13 +14,16 @@
  *
  * Links are read the way the public renderer reads them
  * (bms_inline_markdown()): code blocks and code spans hold no links, images
- * are found before links, and a link's text may hold an image. A link of the
- * current Markdown is matched to a link of a revision by its text and its
- * place: the links of both are aligned in order, as the longest common
- * subsequence of their texts. A link that pairs with exactly one earlier
- * address in every such alignment is found. One that could pair with links
- * of different addresses, or whose text is there only out of order, is
- * unsure: it is listed with what the revision had, and it is not restored.
+ * are found before links, and a link's text may hold an image. An address
+ * still ends at its first ")", as it did for the editors that wrote #, so a
+ * restored address puts back what they read; the renderer now reads balanced
+ * parentheses in an address whole. A link of the current Markdown is matched
+ * to a link of a revision by its text and its place: the links of both are
+ * aligned in order, as the longest common subsequence of their texts. A link
+ * that pairs with exactly one earlier address in every such alignment is
+ * found. One that could pair with links of different addresses, or whose
+ * text is there only out of order, is unsure: it is listed with what the
+ * revision had, and it is not restored.
  */
 
 require_once __DIR__ . '/database.php';

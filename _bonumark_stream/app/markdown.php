@@ -1,17 +1,40 @@
 <?php
-function bms_markdown_normalize_public_spacing(string $text): string
+function bms_markdown_normalize_public_spacing(string $text, string $space = ' '): string
 {
-    return str_replace(["\xC2\xA0", '&nbsp;', '&#160;', '&#xA0;', '&#xa0;'], ' ', $text);
+    return str_replace(["\xC2\xA0", '&nbsp;', '&#160;', '&#xA0;', '&#xa0;'], $space, $text);
 }
 
 function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): string
 {
+    return bms_markdown_render($markdown, $stripFirstH1, false);
+}
+
+/**
+ * The blocks of $markdown as HTML. $quoted is true inside a quote, whose
+ * lines reach here with the > marker removed and the rest of the line,
+ * trailing spaces included, as written: a paragraph line there can end in
+ * a line break, and a code line loses its trailing white space, as it
+ * always has. $written is the same text with each non-breaking space as a
+ * tab; it is made from $markdown when null.
+ */
+function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted, ?string $written = null): string
+{
     $markdown = str_replace(["\r\n", "\r"], "\n", $markdown);
+    // Every rule reads a non-breaking space as a space but a line break,
+    // which takes regular spaces, as in CommonMark. $written keeps the
+    // lines with each non-breaking space as a tab, for that: the tidying of
+    // imported images reads a tab as it reads a space, so the two keep the
+    // same lines.
+    $written = explode("\n", bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($written ?? $markdown, "\t")));
     $markdown = bms_markdown_normalize_public_spacing($markdown);
     $markdown = bms_markdown_normalize_imported_html_images($markdown);
 
     if ($stripFirstH1) {
+        // A first line of just "#" takes its text from the next line with
+        // text, as bms_stream_first_heading_text() reads it, and the two are
+        // left out together.
         $markdown = preg_replace('/\A\s*#\s+.+\n?/', '', $markdown, 1) ?? $markdown;
+        $written = array_slice($written, count($written) - substr_count($markdown, "\n") - 1);
     }
 
     $lines = explode("\n", $markdown);
@@ -32,7 +55,7 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
             $code = [];
             $i++;
             while ($i < $count && !preg_match('/^```\s*$/', trim($lines[$i]))) {
-                $code[] = $lines[$i];
+                $code[] = $quoted ? rtrim($lines[$i]) : $lines[$i];
                 $i++;
             }
             $i++;
@@ -65,11 +88,13 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
 
         if (preg_match('/^>\s?(.*)$/', $line)) {
             $quote = [];
-            while ($i < $count && preg_match('/^>\s?(.*)$/', rtrim($lines[$i]), $m)) {
+            $quoteWritten = [];
+            while ($i < $count && preg_match('/^>\s?(.*)$/', $lines[$i], $m)) {
                 $quote[] = $m[1];
+                $quoteWritten[] = preg_replace('/^>\s?/', '', $written[$i], 1) ?? '';
                 $i++;
             }
-            $html[] = '<blockquote>' . bms_markdown_to_html(implode("\n", $quote), false) . '</blockquote>';
+            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true, implode("\n", $quoteWritten)) . '</blockquote>';
             continue;
         }
 
@@ -79,7 +104,8 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
             continue;
         }
 
-        $paragraph = [$line];
+        $paragraph = [$lines[$i]];
+        $ends = [$written[$i]];
         $i++;
         while ($i < $count) {
             $next = rtrim($lines[$i]);
@@ -90,13 +116,48 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
             if (preg_match('/^(#{1,6})\s+/', $next) || preg_match('/^```/', trim($next)) || preg_match('/^>\s?/', $next) || preg_match('/^\s*[-*+]\s+/', $next) || preg_match('/^\s*\d+\.\s+/', $next) || bms_is_table_start($lines, $i)) {
                 break;
             }
-            $paragraph[] = $next;
+            $paragraph[] = $lines[$i];
+            $ends[] = $written[$i];
             $i++;
         }
-        $html[] = '<p>' . bms_inline_markdown(implode(' ', array_map('trim', $paragraph))) . '</p>';
+        $html[] = '<p>' . bms_inline_markdown(bms_markdown_paragraph_text($paragraph, $ends)) . '</p>';
     }
 
     return implode("\n", $html);
+}
+
+/**
+ * The text of a paragraph from its lines: each line trimmed, and joined to
+ * the next by a new line, a line break, where the line as written
+ * ($written, by default the line itself) ends in two or more regular
+ * spaces, or else by a space. A non-breaking space does not count toward a
+ * break, as in CommonMark. The last line never ends in a break.
+ *
+ * Inside the angle brackets of a link's or an image's address, as in
+ * [text](<address>), the join is "\r" instead of a space: such an address
+ * is on one line, as CommonMark reads it, and cannot hold "\r"
+ * (bms_markdown_angle_pattern()). The inline rules read it as a space
+ * everywhere else (bms_markdown_one_line()).
+ *
+ * @param list<string> $lines
+ * @param list<string>|null $written
+ */
+function bms_markdown_paragraph_text(array $lines, ?array $written = null): string
+{
+    $text = '';
+    $last = count($lines) - 1;
+    foreach ($lines as $index => $line) {
+        $text .= trim($line);
+        if ($index < $last) {
+            $text .= preg_match('/ {2,}$/', $written[$index] ?? $line) === 1 ? "\n" : "\r";
+        }
+    }
+    // White space before the "<" is not the address: there the join is a
+    // space, as an image's address is trimmed.
+    return preg_replace_callback('/\]\([ \t\r\x0B\0]*+<[^<>\n]*+>|\r/', static function (array $m): string {
+        $open = strpos($m[0], '<');
+        return $open === false ? ' ' : str_replace("\r", ' ', substr($m[0], 0, $open)) . substr($m[0], $open);
+    }, $text) ?? str_replace("\r", ' ', $text);
 }
 
 /**
@@ -264,9 +325,11 @@ function bms_autolink_plain_urls(string $html, ?array &$placeholders = null, str
 
         // An autolink never extends into an inline Markdown placeholder. The
         // placeholder marker is excluded from the URL so a placeholder key can
-        // never become part of an href.
-        $parts[$index] = preg_replace_callback('~\bhttps?://[^\s<\x{1A}]+~iu', static function (array $m) use (&$placeholders, $nonce): string {
-            $urlText = (string)$m[0];
+        // never become part of an href. The address ends before a quotation
+        // mark or an angle bracket, which reach here escaped, as &lt; and &gt;.
+        $parts[$index] = preg_replace_callback('~\bhttps?://(?:[^\s<&"\x{1A}]++|&(?!lt;|gt;))++~iu', static function (array $m) use (&$placeholders, $nonce): string {
+            // The address as written, escaped once again for the page below.
+            $urlText = htmlspecialchars_decode((string)$m[0], ENT_NOQUOTES);
             $trailing = '';
 
             while ($urlText !== '' && preg_match('/[\.,;:!?\)\]]$/u', $urlText) === 1) {
@@ -278,12 +341,12 @@ function bms_autolink_plain_urls(string $html, ?array &$placeholders = null, str
                 $urlText = substr($urlText, 0, strlen($urlText) - 1);
             }
 
-            $href = bms_clean_url(htmlspecialchars_decode($urlText, ENT_QUOTES));
+            $href = bms_clean_url($urlText);
             if ($href === '#') {
-                return $urlText . $trailing;
+                return (string)$m[0];
             }
 
-            $link = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . $urlText . '</a>';
+            $link = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($urlText, ENT_NOQUOTES, 'UTF-8') . '</a>';
             if ($placeholders === null) {
                 return $link . $trailing;
             }
@@ -378,7 +441,14 @@ function bms_markdown_prioritize_first_image(string $html): string
     }, $html, 1) ?? $html;
 }
 
-function bms_markdown_image_html(string $src, string $alt = '', string $title = ''): string
+/**
+ * An image's HTML. $alt and $title are plain text, escaped here once; $src
+ * may hold the HTML entities of escaped inline text. With $encodeSpaces, for
+ * an address written in angle brackets, each space in src is written as %20,
+ * also where the media library names its file by its path
+ * (bms_markdown_angle_url()).
+ */
+function bms_markdown_image_html(string $src, string $alt = '', string $title = '', bool $encodeSpaces = false): string
 {
     $rawSrc = html_entity_decode(trim($src), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $cleanSrc = bms_clean_url($rawSrc);
@@ -405,15 +475,20 @@ function bms_markdown_image_html(string $src, string $alt = '', string $title = 
     }
 
     if (function_exists('bms_media_image_attributes')) {
-        $attributes = bms_media_image_attributes($cleanSrc, html_entity_decode($altEscaped, ENT_QUOTES, 'UTF-8'), [
+        $attributes = bms_media_image_attributes($cleanSrc, $alt, [
             'loading' => 'lazy',
             'decoding' => 'async',
             'sizes' => '(max-width: 720px) calc(100vw - 2rem), min(100vw - 4rem, 900px)',
         ]);
+        if ($encodeSpaces) {
+            // The library writes the path of the file it finds as it is, a
+            // space as a space.
+            $attributes = preg_replace_callback('/(?<![^ ])src="([^"]*)"/', static fn(array $m): string => 'src="' . str_replace(' ', '%20', $m[1]) . '"', $attributes, 1) ?? $attributes;
+        }
         return '<img ' . $attributes . $titleAttr . '>';
     }
 
-    return '<img src="' . htmlspecialchars($cleanSrc, ENT_QUOTES, 'UTF-8') . '" alt="' . $altEscaped . '" loading="lazy" decoding="async"' . $titleAttr . '>';
+    return '<img src="' . htmlspecialchars($encodeSpaces ? str_replace(' ', '%20', $cleanSrc) : $cleanSrc, ENT_QUOTES, 'UTF-8') . '" alt="' . $altEscaped . '" loading="lazy" decoding="async"' . $titleAttr . '>';
 }
 
 function bms_markdown_attribute_value(string $attributes, string $name): string
@@ -457,7 +532,7 @@ function bms_markdown_normalize_raw_images(string $text, array &$placeholders, s
         $nonce = bms_markdown_placeholder_nonce();
     }
     return preg_replace_callback('#<img\b([^>]*)>#i', static function (array $matches) use (&$placeholders, $nonce): string {
-        $attributes = (string)($matches[1] ?? '');
+        $attributes = bms_markdown_one_line((string)($matches[1] ?? ''));
         if (bms_markdown_contains_placeholder($attributes)) {
             // A placeholder inside raw image attributes is left as text.
             return (string)$matches[0];
@@ -474,6 +549,179 @@ function bms_markdown_normalize_raw_images(string $text, array &$placeholders, s
     }, $text) ?? $text;
 }
 
+/**
+ * Inline text reaches the inline rules with a new line only where a
+ * paragraph line ended in a line break, and with "\r" where a line join
+ * falls inside an address in angle brackets (bms_markdown_paragraph_text()).
+ * Where either falls inside a code span, an attribute, or a title, it reads
+ * as a space there, as every line join once did.
+ */
+function bms_markdown_one_line(string $value): string
+{
+    return str_replace(["\n", "\r"], ' ', $value);
+}
+
+/**
+ * The pattern of a link's or an image's address, as CommonMark reads one: no
+ * white space, and parentheses only in balanced pairs, nested up to 32 deep,
+ * so [Foo](https://example.com/Foo_(bar)) links the whole address. The other
+ * characters are read in possessive runs, so an address of any length takes
+ * one step per pair of parentheses. The editor builds the same pattern
+ * (MD_ADDRESS in assets/editor.js).
+ */
+function bms_markdown_address_pattern(): string
+{
+    static $pattern = '';
+    if ($pattern === '') {
+        $inside = '[^\s()]*+';
+        for ($depth = 1; $depth < 32; $depth++) {
+            $inside = '[^\s()]*+(?:\(' . $inside . '\)[^\s()]*+)*+';
+        }
+        // The look-ahead keeps an empty address, as in [text](), from matching.
+        $pattern = '(?=[^\s)])[^\s()]*+(?:\(' . $inside . '\)[^\s()]*+)*+';
+    }
+    return $pattern;
+}
+
+/**
+ * The pattern of a link's or an image's address written in angle brackets,
+ * as CommonMark reads [text](<address>): it can hold spaces and any
+ * parentheses, but not "<", ">", or a new line, so it is on one line. With
+ * $escaped, it reads the text the inline rules escaped, where the brackets
+ * are &lt; and &gt; and a paragraph's lines are joined there with "\r"
+ * (bms_markdown_paragraph_text()). The editor reads the same (MD_ANGLE in
+ * assets/editor.js), and so do imports.
+ */
+function bms_markdown_angle_pattern(bool $escaped = false): string
+{
+    return $escaped ? '&lt;(?:[^\r\n&]++|&amp;)*+&gt;' : '<[^<>\r\n]*+>';
+}
+
+/**
+ * A link's or an image's address as written, without the angle brackets of
+ * an address written in them (bms_markdown_angle_pattern()).
+ */
+function bms_markdown_angle_address(string $written, bool $escaped = false): string
+{
+    if (preg_match('/\A(?:' . bms_markdown_angle_pattern($escaped) . ')\z/', $written) !== 1) {
+        return $written;
+    }
+    return $escaped ? substr($written, 4, -4) : substr($written, 1, -1);
+}
+
+/**
+ * A link's or an image's address as href or src take it: an address in
+ * angle brackets is read without them and without spaces at its ends, as
+ * any address is, and each space left in it is written as %20, as CommonMark
+ * writes it. Media library matching reads %20 as a space, so a library file
+ * is found as before.
+ */
+function bms_markdown_angle_url(string $written, bool $escaped = false): string
+{
+    $address = bms_markdown_angle_address($written, $escaped);
+    return $address === $written ? $written : str_replace(' ', '%20', trim($address));
+}
+
+/**
+ * Inline text as written, from the text the inline rules escaped
+ * (htmlspecialchars() with ENT_NOQUOTES): for a value that is escaped again
+ * where it is used, such as an attribute, so it is escaped once.
+ */
+function bms_markdown_unescape(string $value): string
+{
+    return htmlspecialchars_decode($value, ENT_NOQUOTES);
+}
+
+/**
+ * Rewrites the Markdown images and links of $body, reading them as the
+ * public page does: an image inside a link's label, as in
+ * [![alt](/media/photo.jpg)](https://example.com/), is an image, and the
+ * link around it is a link whose label holds that image. Imports and
+ * exports use it to find the media a body uses.
+ *
+ * $rewrite gets each image and each link in the order they are written, an
+ * image inside a label before its link, as an array:
+ * - image: true for an image, false for a link;
+ * - whole: the image or link as written, with the images in a link's label
+ *   as $rewrite left them;
+ * - label: an image's alt text, or a link's label with its images as
+ *   $rewrite left them. A label that held only images and was left empty is
+ *   their alt text, or the link's address when they have none, so a link
+ *   keeps a label;
+ * - url: the address as written, without the angle brackets of an address
+ *   written in them (bms_markdown_angle_address());
+ * - href: the address as the public page writes it in href or src, and as
+ *   an image is fetched from it (bms_markdown_angle_url()): in angle
+ *   brackets, each space is written as %20;
+ * - title: the title as written with the space before it, or '';
+ * - images: for a link, the images in its label as $rewrite left them,
+ *   those it removed left out.
+ * It returns the text to put in its place, or null to keep it.
+ *
+ * An address in angle brackets, or with balanced parentheses, is read as
+ * the public page reads it (bms_markdown_angle_pattern(),
+ * bms_markdown_address_pattern()); $url is the pattern of any other
+ * address, [^)\s]+ by default.
+ */
+function bms_markdown_rewrite_references(string $body, callable $rewrite, string $url = '[^)\s]+'): string
+{
+    $url = bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . '|' . $url;
+    $title = '((?:\s+"[^"]*")?)';
+    // Alt text and a link's label stay in their paragraph, as on the public
+    // page: they never run across a blank line. Text is read in possessive
+    // runs, and each step is kept once taken, so a label of any length takes
+    // no stack (a stray "[" in a long text).
+    $line = '\n(?![ \t\r\x00\x0B]*\n)';
+    $alt = '(?:[^\]\n]++|' . $line . ')*+';
+    $image = '!\[(' . $alt . ')\]\((' . $url . ')' . $title . '\)';
+    // A link's label holds whole images, and text that is not a "]" and does
+    // not start one, so an image is never read as a link's label and address.
+    $label = '((?:[^\]!\n]++|' . $line . '|!(?!\[)|!\[' . $alt . '\]\((?:' . $url . ')(?:\s+"[^"]*")?\))*+)';
+    $images = static function (string $text) use ($image, $rewrite): array {
+        $kept = [];
+        $alts = [];
+        $text = preg_replace_callback('/' . $image . '/', static function (array $m) use ($rewrite, &$kept, &$alts): string {
+            $alts[] = trim((string)$m[1]);
+            $result = $rewrite(['image' => true, 'whole' => (string)$m[0], 'label' => (string)$m[1], 'url' => bms_markdown_angle_address((string)$m[2]), 'href' => bms_markdown_angle_url((string)$m[2]), 'title' => (string)$m[3], 'images' => []]);
+            $result = $result ?? (string)$m[0];
+            if ($result !== '') {
+                $kept[] = $result;
+            }
+            return $result;
+        }, $text) ?? $text;
+        return [$text, $kept, $alts];
+    };
+    return preg_replace_callback('/' . $image . '|\[' . $label . '\]\((' . $url . ')' . $title . '\)/', static function (array $m) use ($rewrite, $images): string {
+        if (str_starts_with((string)$m[0], '!')) {
+            return $images((string)$m[0])[0];
+        }
+        [$written, $address, $titlePart] = [(string)$m[4], (string)$m[5], (string)($m[6] ?? '')];
+        [$text, $kept, $alts] = $images($written);
+        if (trim($text) === '' && trim($written) !== '') {
+            $named = trim(implode(' ', array_filter($alts, static fn(string $alt): bool => $alt !== '')));
+            $text = str_replace(["\r", "\n", '[', ']'], [' ', ' ', '', ''], $named !== '' ? $named : bms_markdown_angle_address($address));
+        }
+        $whole = '[' . $text . '](' . $address . $titlePart . ')';
+        return $rewrite(['image' => false, 'whole' => $whole, 'label' => $text, 'url' => bms_markdown_angle_address($address), 'href' => bms_markdown_angle_url($address), 'title' => $titlePart, 'images' => $kept]) ?? $whole;
+    }, $body) ?? $body;
+}
+
+/**
+ * The Markdown images and links of $body, in the order they are written, as
+ * bms_markdown_rewrite_references() reads them.
+ *
+ * @return list<array{image:bool,whole:string,label:string,url:string,href:string,title:string,images:list<string>}>
+ */
+function bms_markdown_references(string $body, string $url = '[^)\s]+'): array
+{
+    $references = [];
+    bms_markdown_rewrite_references($body, static function (array $reference) use (&$references): ?string {
+        $references[] = $reference;
+        return null;
+    }, $url);
+    return $references;
+}
+
 function bms_inline_markdown(string $text): string
 {
     // Placeholder keys use a random per-call namespace and a marker character
@@ -484,7 +732,7 @@ function bms_inline_markdown(string $text): string
     $placeholders = [];
     $text = preg_replace_callback('/`([^`]+)`/', function ($m) use (&$placeholders, $nonce) {
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
-        $placeholders[$key] = '<code>' . htmlspecialchars($m[1], ENT_QUOTES, 'UTF-8') . '</code>';
+        $placeholders[$key] = '<code>' . htmlspecialchars(bms_markdown_one_line($m[1]), ENT_QUOTES, 'UTF-8') . '</code>';
         return $key;
     }, $text) ?? $text;
 
@@ -492,48 +740,67 @@ function bms_inline_markdown(string $text): string
 
     $text = htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8');
 
-    $text = preg_replace_callback('/!\[([^\]]*)\]\((<[^>]+>|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', function ($m) use (&$placeholders, $nonce) {
+    // An address may hold balanced parentheses. Where they do not balance,
+    // the address ends at its first ")", the reading kept from before. Should
+    // PCRE give up on an address, that reading is used for the whole text.
+    // An address in angle brackets may hold spaces and any parentheses, and
+    // its spaces are written as %20 (bms_markdown_angle_url()).
+    $angle = bms_markdown_angle_pattern(true);
+    $address = bms_markdown_address_pattern();
+    $renderImage = function ($m) use (&$placeholders, $nonce) {
         // Placeholders are never accepted inside an image URL, alt, or title.
         if (bms_markdown_contains_placeholder((string)$m[0])) {
             return (string)$m[0];
         }
-        $src = trim((string)$m[2]);
-        if (str_starts_with($src, '<') && str_ends_with($src, '>')) {
-            $src = substr($src, 1, -1);
-        }
+        $written = trim((string)$m[2]);
+        $src = bms_markdown_angle_url($written, true);
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
-        $placeholders[$key] = bms_markdown_image_html($src, (string)$m[1], isset($m[3]) ? (string)$m[3] : '');
+        // The alt text and title were escaped with the rest of the text, and
+        // are escaped again as attributes: the first escaping is undone, so
+        // each shows as written.
+        $placeholders[$key] = bms_markdown_image_html($src, bms_markdown_unescape(bms_markdown_one_line((string)$m[1])), isset($m[3]) ? bms_markdown_unescape(bms_markdown_one_line((string)$m[3])) : '', $src !== $written);
         return $key;
-    }, $text) ?? $text;
+    };
+    $text = preg_replace_callback('/!\[([^\]]*)\]\((' . $angle . '|' . $address . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $renderImage, $text)
+        ?? preg_replace_callback('/!\[([^\]]*)\]\((' . $angle . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $renderImage, $text)
+        ?? $text;
 
     // Links and media links are stored as placeholders too, so emphasis never
     // reaches an address or a title. Emphasis applies to the label alone,
     // before the code spans and images inside it are filled in.
-    $text = preg_replace_callback('/\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/', function ($m) use (&$placeholders, $nonce) {
+    $renderLink = function ($m) use (&$placeholders, $nonce) {
         // Placeholders are never accepted inside a link URL or title. The
         // label may hold one, because it is element content, not an attribute.
         if (bms_markdown_contains_placeholder((string)$m[2]) || bms_markdown_contains_placeholder((string)($m[3] ?? ''))) {
             return (string)$m[0];
         }
         $label = bms_media_label_text((string)$m[1]);
-        $href = bms_clean_url(htmlspecialchars_decode($m[2], ENT_QUOTES));
+        $href = bms_clean_url(htmlspecialchars_decode(bms_markdown_angle_url((string)$m[2], true), ENT_QUOTES));
         $type = bms_media_type_from_url($href);
         if ($type === 'audio') {
             $html = '<audio controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></audio>';
         } elseif ($type === 'video') {
             $html = '<video controls preload="metadata" src="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"></video>';
         } else {
-            $title = isset($m[3]) ? ' title="' . htmlspecialchars($m[3], ENT_QUOTES, 'UTF-8') . '"' : '';
+            $title = isset($m[3]) ? ' title="' . htmlspecialchars(bms_markdown_unescape(bms_markdown_one_line($m[3])), ENT_QUOTES, 'UTF-8') . '"' : '';
             $html = '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"' . $title . '>' . strtr(bms_markdown_emphasis($label), $placeholders) . '</a>';
         }
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
         $placeholders[$key] = $html;
         return $key;
-    }, $text) ?? $text;
+    };
+    $text = preg_replace_callback('/\[([^\]]+)\]\((' . $angle . '|' . $address . '|[^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
+        ?? preg_replace_callback('/\[([^\]]+)\]\((' . $angle . '|[^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
+        ?? $text;
 
     $text = bms_autolink_plain_urls($text, $placeholders, $nonce);
 
     $text = bms_markdown_emphasis($text);
+
+    // A new line is left only where a paragraph line ended in a line break,
+    // and "\r" only where a line join fell inside the angle brackets of an
+    // address that was not read: there it is a space.
+    $text = str_replace(["\n", "\r"], ["<br>\n", ' '], $text);
 
     // One pass: a substituted value is never searched for further keys.
     $text = strtr($text, $placeholders);

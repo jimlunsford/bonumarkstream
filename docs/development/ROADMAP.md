@@ -22,13 +22,13 @@ Other records:
 
 ## Current State
 
-As of 2026-12-11:
+As of 2026-12-12:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–64B) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65A) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: the 65+ block, starting with display fixes.
+- **Active Work:** none. Next: 65B, in the 65+ block.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -61,12 +61,13 @@ As of 2026-12-11:
 | 63 | [#99](https://github.com/jimlunsford/bonumarkstream/pull/99) | Docs: stale statements fixed; statements about specific installs removed; a PHP reload note for command-line and manual upgrades; history archived; one write-up per build; the API's capabilities, 405 and 500 responses; a Markdown reference linked from Admin Help; the installer's default tagline |
 | 64A | [#100](https://github.com/jimlunsford/bonumarkstream/pull/100) | Rate limits share one database store (migration 0039); search has a rate limit; likes and the Remote API answer HTTP 429 with Retry-After; for password reset and registration, requests a limit refuses count against the network only; one hashing helper; System Check reports the security salt |
 | 64B | [#101](https://github.com/jimlunsford/bonumarkstream/pull/101) | One helper each for outbound requests, ZIP checks, and secrets; the API's media upload removes its temporary file; a media upload without a file answers `media_file_required`; a retried API request creates one post; a share sent while signed out reaches the composer after a later sign-in, under a notice, with at most 200 waiting (migration 0040); pending account counts on MySQL; likes use the table from the migrations; Theme Settings saves the theme it shows |
+| 65A | [#102](https://github.com/jimlunsford/bonumarkstream/pull/102) | Markdown rendering: line breaks show, and imports keep `<br>` as one; alt text and titles show `&` as `&`; imports treat an image inside a link as an image; links with parentheses keep their address; addresses in angle brackets are read, on one line, with each space written as `%20`; a bare address ends before a quotation mark or an angle bracket; heading ids unchanged; a test checks each sentence of the Markdown reference against the renderer |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. The 65+ block: display fixes, revisions, content identity, duplicated logic, file splits
+1. The rest of the 65+ block, from 65B: display fixes, revisions, content identity, duplicated logic, file splits
 2. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
 3. The closing audit
 
@@ -81,11 +82,7 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **65+: display fixes.** Decided. A fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
-   - hard line breaks;
-   - image alt text and titles escaped twice;
-   - images inside links;
-   - heading ids;
+1. **65+: display fixes.** Decided. 65A is done; 65B is next. A fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
    - Midnight Ledger's code blocks in Stream Posts;
    - restoring an old revision bringing back old generated titles;
    - Admin save deleting a Markdown Folders file that is waiting to be imported;

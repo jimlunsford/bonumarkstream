@@ -1,5 +1,5 @@
 {
-    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C and Work 59D added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
+    "about": "Each corpus case of scripts/fixtures/markdown-corpus.php as bms_markdown_to_html() rendered it at 7afeee0, before Work 59A; the cases Work 59C, Work 59D, and Work 65A added were rendered with the same 7afeee0 renderer. public is with the first H1 stripped, plain without. scripts/markdown-renderer-corpus-test.php requires every case to render the same today, apart from the cases it names as changed.",
     "renderer": "7afeee0",
     "cases": {
         "headings": {
@@ -106,6 +106,34 @@
             "public": "<p>Alpha paragraph.</p>\n<p>First line of a wrapped paragraph second line of it indented third line last line with two trailing spaces final line.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>First line of a wrapped paragraph second line of it indented third line last line with two trailing spaces final line.</p>\n<p>Omega paragraph.</p>"
         },
+        "paragraph-breaks": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Break line one with <strong>bold across</strong> a break break line three</p>\n<blockquote><p>Quoted break next quoted line</p>\n<pre><code>quoted code</code></pre></blockquote>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Break line one with <strong>bold across</strong> a break break line three</p>\n<blockquote><p>Quoted break next quoted line</p>\n<pre><code>quoted code</code></pre></blockquote>\n<p>Omega paragraph.</p>"
+        },
+        "paragraph-nbsp-ends": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Ends in two non-breaking spaces ends in one and a space ends in a space and one ends in two spaces after one last line</p>\n<blockquote><p>Quoted quoted two spaces after one quoted end</p></blockquote>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Ends in two non-breaking spaces ends in one and a space ends in a space and one ends in two spaces after one last line</p>\n<blockquote><p>Quoted quoted two spaces after one quoted end</p></blockquote>\n<p>Omega paragraph.</p>"
+        },
+        "inline-escaping": {
+            "public": "<p>Alpha paragraph.</p>\n<p><img src=\"https://example.com/tom.png\" alt=\"Tom &amp;amp; Jerry &quot;live&quot; &amp;lt;3\" loading=\"lazy\" decoding=\"async\" title=\"Cats &amp;amp; &amp;lt;mice&amp;gt; &#039;n&#039; more\"></p>\n<p>See <a href=\"https://example.com/notes\" title=\"Q&amp;amp;A &amp;lt;draft&amp;gt; &#039;one&#039;\">the notes</a> &amp; more.</p>\n<p><img src=\"https://example.com/amp.png\" alt=\"a &amp;amp;amp; b\" loading=\"lazy\" decoding=\"async\" title=\"x &amp;gt; y\"> last line</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p><img src=\"https://example.com/tom.png\" alt=\"Tom &amp;amp; Jerry &quot;live&quot; &amp;lt;3\" loading=\"lazy\" decoding=\"async\" title=\"Cats &amp;amp; &amp;lt;mice&amp;gt; &#039;n&#039; more\"></p>\n<p>See <a href=\"https://example.com/notes\" title=\"Q&amp;amp;A &amp;lt;draft&amp;gt; &#039;one&#039;\">the notes</a> &amp; more.</p>\n<p><img src=\"https://example.com/amp.png\" alt=\"a &amp;amp;amp; b\" loading=\"lazy\" decoding=\"async\" title=\"x &amp;gt; y\"> last line</p>\n<p>Omega paragraph.</p>"
+        },
+        "link-parentheses": {
+            "public": "<p>Alpha paragraph.</p>\n<p>See <a href=\"https://example.com/wiki/Foo_(bar\">Foo page</a>) and <a href=\"https://example.com/a(b(c\">nested</a>)d \"Nested (title)\") here.</p>\n<p><img src=\"https://example.com/chart_(2024\" alt=\"Chart (2024)\" loading=\"lazy\" decoding=\"async\">.png \"Chart\") and <a href=\"https://example.com/maps_(world\"><img src=\"https://example.com/map_(world\" alt=\"Map\" loading=\"lazy\" decoding=\"async\">.png)</a>) after.</p>\n<p>(See <a href=\"https://example.com/notes_(draft\">the notes</a>).) End of parentheses.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>See <a href=\"https://example.com/wiki/Foo_(bar\">Foo page</a>) and <a href=\"https://example.com/a(b(c\">nested</a>)d \"Nested (title)\") here.</p>\n<p><img src=\"https://example.com/chart_(2024\" alt=\"Chart (2024)\" loading=\"lazy\" decoding=\"async\">.png \"Chart\") and <a href=\"https://example.com/maps_(world\"><img src=\"https://example.com/map_(world\" alt=\"Map\" loading=\"lazy\" decoding=\"async\">.png)</a>) after.</p>\n<p>(See <a href=\"https://example.com/notes_(draft\">the notes</a>).) End of parentheses.</p>\n<p>Omega paragraph.</p>"
+        },
+        "link-angle-brackets": {
+            "public": "<p>Alpha paragraph.</p>\n<p>See [the draft](&lt;<a href=\"https://example.com/docs/my\">https://example.com/docs/my</a> draft (v2)&gt; \"Draft &amp; &lt;notes&gt;\") and [Episode two](&lt;/media/episode two.mp3&gt;) here.</p>\n<p> and <a href=\"#\">.png&gt;)</a> after.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>See [the draft](&lt;<a href=\"https://example.com/docs/my\">https://example.com/docs/my</a> draft (v2)&gt; \"Draft &amp; &lt;notes&gt;\") and [Episode two](&lt;/media/episode two.mp3&gt;) here.</p>\n<p> and <a href=\"#\">.png&gt;)</a> after.</p>\n<p>Omega paragraph.</p>"
+        },
+        "link-angle-lines": {
+            "public": "<p>Alpha paragraph.</p>\n<p>A [split address](&lt;<a href=\"https://example.com/docs/split\">https://example.com/docs/split</a> half.html&gt; \"Split\") and  here.</p>\n<p>A [broken address](&lt;<a href=\"https://example.com/a\">https://example.com/a</a> b.html&gt;) stays text.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>A [split address](&lt;<a href=\"https://example.com/docs/split\">https://example.com/docs/split</a> half.html&gt; \"Split\") and  here.</p>\n<p>A [broken address](&lt;<a href=\"https://example.com/a\">https://example.com/a</a> b.html&gt;) stays text.</p>\n<p>Omega paragraph.</p>"
+        },
+        "bare-address-ends": {
+            "public": "<p>Alpha paragraph.</p>\n<p>Wrapped &lt;<a href=\"https://example.com/wrapped&amp;gt\">https://example.com/wrapped&gt</a>; and <a href=\"https://example.com/said&quot;hello&quot;\">https://example.com/said\"hello\"</a> and <a href=\"https://example.com/tag&lt;b&amp;gt\">https://example.com/tag&lt;b&gt</a>; and <a href=\"https://example.com/q&amp;amp\">https://example.com/q&amp</a>; end of addresses.</p>\n<p>Omega paragraph.</p>",
+            "plain": "<p>Alpha paragraph.</p>\n<p>Wrapped &lt;<a href=\"https://example.com/wrapped&amp;gt\">https://example.com/wrapped&gt</a>; and <a href=\"https://example.com/said&quot;hello&quot;\">https://example.com/said\"hello\"</a> and <a href=\"https://example.com/tag&lt;b&amp;gt\">https://example.com/tag&lt;b&gt</a>; and <a href=\"https://example.com/q&amp;amp\">https://example.com/q&amp</a>; end of addresses.</p>\n<p>Omega paragraph.</p>"
+        },
         "inline-links": {
             "public": "<p>Alpha paragraph.</p>\n<p>Intro with a <a href=\"https://example.com/docs\" title=\"Docs title\">titled link</a> and <img src=\"/media/diagram.png\" alt=\"A diagram\" loading=\"lazy\" decoding=\"async\" title=\"Diagram title\">, a <a href=\"https://example.com/plain\">plain link</a>, an <a href=\"https://example.com/e\" title=\"\">empty title</a>, <img src=\"/media/no-alt.png\" alt=\"\" loading=\"lazy\" decoding=\"async\"> and a <a href=\"/local/path#frag\"><strong>bold label</strong></a>. End of inline.</p>\n<p>Omega paragraph.</p>",
             "plain": "<p>Alpha paragraph.</p>\n<p>Intro with a <a href=\"https://example.com/docs\" title=\"Docs title\">titled link</a> and <img src=\"/media/diagram.png\" alt=\"A diagram\" loading=\"lazy\" decoding=\"async\" title=\"Diagram title\">, a <a href=\"https://example.com/plain\">plain link</a>, an <a href=\"https://example.com/e\" title=\"\">empty title</a>, <img src=\"/media/no-alt.png\" alt=\"\" loading=\"lazy\" decoding=\"async\"> and a <a href=\"/local/path#frag\"><strong>bold label</strong></a>. End of inline.</p>\n<p>Omega paragraph.</p>"
@@ -169,6 +197,10 @@
         "leading-title": {
             "public": "<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>",
             "plain": "<h1 id=\"leading-title\">Leading title</h1>\n<p>Alpha paragraph.</p>\n<p>Omega paragraph.</p>"
+        },
+        "leading-lone-hash": {
+            "public": "<p>Omega paragraph.</p>",
+            "plain": "<p># Alpha paragraph.</p>\n<p>Omega paragraph.</p>"
         }
     }
 }

@@ -121,6 +121,59 @@ function corpus_cases(): array
             ['p', 'final line.', ' Edited.', 'final line.', 'final line. Edited.'],
             ['p', 'second line of it', ' too', "second line of it\n", "second line of it too\n"],
         ]],
+        // Work 65A: a line that ends in two or more spaces ends in a line
+        // break, in a paragraph, across bold, and in a quote; a code line in
+        // a quote still loses its trailing spaces.
+        ['paragraph-breaks', "Break line one  \nwith **bold  \nacross** a break   \nbreak line three\n\n> Quoted break  \n> next quoted line\n>\n> ```\n> quoted code  \n> ```", [
+            ['p', 'Break line one', ' edited', "Break line one  \n", "Break line one edited  \n"],
+            ['strong', 'across', ' x', 'across**', 'across x**'],
+            ['p', 'break line three', '!', 'break line three', 'break line three!'],
+            ['blockquote p', 'next quoted line', ' edited', '> next quoted line', '> next quoted line edited'],
+            ['blockquote pre', 'quoted code', '!', "> quoted code  \n", "> quoted code!\n"],
+        ]],
+        // Work 65A: only regular spaces end a line in a line break: a line
+        // that ends in non-breaking spaces, typed or written as &nbsp;, does
+        // not, and two spaces after one do.
+        ['paragraph-nbsp-ends', "Ends in two non-breaking spaces{$nbsp}{$nbsp}\nends in one and a space{$nbsp} \nends in a space and one&nbsp;\nends in two spaces after one&nbsp;  \nlast line\n\n> Quoted&nbsp;&#160;\n> quoted two spaces after one{$nbsp}  \n> quoted end", [
+            ['p', 'last line', '!', 'last line', 'last line!'],
+            ['blockquote p', 'quoted end', '!', '> quoted end', '> quoted end!'],
+        ]],
+        // Work 65A: alt text and titles show each character as written:
+        // &, <, >, and quotes, and an entity typed as text.
+        ['inline-escaping', "![Tom & Jerry \"live\" <3](https://example.com/tom.png \"Cats & <mice> 'n' more\")\n\nSee [the notes](https://example.com/notes \"Q&A <draft> 'one'\") & more.\n\n![a &amp; b](https://example.com/amp.png \"x > y\") last line", [
+            ['p', '& more.', ' Edited.', '& more.', '& more. Edited.'],
+            ['a', 'the', ' x', '[the notes](', '[the x notes]('],
+            ['p', 'last line', '!', 'last line', 'last line!'],
+        ]],
+        // Work 65A: an address with balanced parentheses keeps its ")": links,
+        // a nested address with a title, an image, an image inside a link,
+        // and a link inside parentheses.
+        ['link-parentheses', "See [Foo page](https://example.com/wiki/Foo_(bar)) and [nested](https://example.com/a(b(c))d \"Nested (title)\") here.\n\n![Chart (2024)](https://example.com/chart_(2024).png \"Chart\") and [![Map](https://example.com/map_(world).png)](https://example.com/maps_(world)) after.\n\n(See [the notes](https://example.com/notes_(draft)).) End of parentheses.", [
+            ['a', 'Foo', ' x', '[Foo page](', '[Foo x page]('],
+            ['p', 'here.', '!', 'here.', 'here.!'],
+            ['p', 'after.', ' Edited.', 'after.', 'after. Edited.'],
+            ['p', 'End of parentheses.', ' Edited.', 'End of parentheses.', 'End of parentheses. Edited.'],
+        ]],
+        // Work 65A: an address in angle brackets, with spaces and parentheses,
+        // in a link with a title, a media link, an image with a title, and an
+        // image inside a link.
+        ['link-angle-brackets', "See [the draft](<https://example.com/docs/my draft (v2)> \"Draft & <notes>\") and [Episode two](</media/episode two.mp3>) here.\n\n![A harbor & a boat](</media/2026/01/harbor at dusk.jpg> \"Evening (late)\") and [![Map](<https://example.com/map (world).png>)](<https://example.com/maps>) after.", [
+            ['a', 'the', ' x', '[the draft](', '[the x draft]('],
+            ['p', 'here.', '!', 'here.', 'here.!'],
+            ['p', 'after.', ' Edited.', 'after.', 'after. Edited.'],
+        ]],
+        // Work 65A: an address in angle brackets is on one line, as
+        // CommonMark reads it: a link or an image whose address in angle
+        // brackets runs on to the next line, or holds a line break, stays
+        // text.
+        ['link-angle-lines', "A [split address](<https://example.com/docs/split\nhalf.html> \"Split\") and ![a split image](</media/2026/01/split\nhalf.jpg>) here.\n\nA [broken address](<https://example.com/a  \nb.html>) stays text.", [
+            ['p', 'here.', '!', 'here.', 'here.!'],
+        ]],
+        // Work 65A: a bare address ends before a quotation mark or an angle
+        // bracket, and one that ends in & keeps it.
+        ['bare-address-ends', "Wrapped <https://example.com/wrapped> and https://example.com/said\"hello\" and https://example.com/tag<b> and https://example.com/q& end of addresses.", [
+            ['p', 'end of addresses.', ' Edited.', 'end of addresses.', 'end of addresses. Edited.'],
+        ]],
         ['inline-links', "Intro with a [titled link](https://example.com/docs \"Docs title\") and ![A diagram](/media/diagram.png \"Diagram title\"), a [plain link](https://example.com/plain), an [empty title](https://example.com/e \"\"), ![](/media/no-alt.png) and a [**bold label**](/local/path#frag). End of inline.", [
             ['p', 'End of inline.', ' Edited.', 'End of inline.', 'End of inline. Edited.'],
             ['a', 'plain', 'er', '[plain link](', '[plainer link]('],
@@ -164,6 +217,9 @@ function corpus_cases(): array
         ['adjacent-blocks', CORPUS_ALPHA . "\n- List right after\n## Heading right after\n> Quote right after\n```\ncode right after\n```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n" . CORPUS_OMEGA, [], true],
         ['spacing', "\n\n  " . CORPUS_ALPHA . "\n\n\n\nMiddle paragraph.   \n\t\n" . CORPUS_OMEGA . "\n\n\n", [], true],
         ['leading-title', "# Leading title\n\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
+        // Work 65A: a lone # on the first line takes its text from the line
+        // after it, as it did before.
+        ['leading-lone-hash', "#\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
     ];
 }
 

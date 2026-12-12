@@ -253,7 +253,7 @@ class BMS_JsonImporter implements BMS_ImporterInterface
      * this" stay. Any other field may be HTML. HTML laid out in blocks
      * becomes Markdown blocks (BMS_HtmlMarkdown); otherwise its links and
      * images become Markdown links and images, its other tags are taken
-     * out, and each line break is a new line.
+     * out, and each line break (<br>) stays a line break.
      */
     private function bodyMarkdown(string $key, string $body): string
     {
@@ -263,9 +263,13 @@ class BMS_JsonImporter implements BMS_ImporterInterface
         if (BMS_HtmlMarkdown::hasBlocks($body)) {
             return BMS_HtmlMarkdown::markdown($body);
         }
-        $body = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', "\n", $body) ?? $body;
+        // Each line break waits under a key that text cannot spell, with the
+        // new line it ends, until the tags are out.
+        $break = 'bmsbreak' . bin2hex(random_bytes(8));
+        $body = preg_replace('#<br\b(?:[^<>"\']|"[^"]*"|\'[^\']*\')*>[ \t]*(?:\r\n|\n|\r)?#i', $break . "\n", $body) ?? $body;
         $body = BMS_HtmlMarkdown::linksAndImages($body);
-        return trim(html_entity_decode(bms_html_strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $body = trim(html_entity_decode(bms_html_strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        return trim(BMS_HtmlMarkdown::lineBreaks($body, $break));
     }
 
     /** @param array<string,mixed> $record @param list<string> $keys */

@@ -804,17 +804,25 @@ function bms_import_prepare_restore(array $preview, string $mediaPolicy, ?float 
     return $restore;
 }
 
-/** Remove Markdown links and images that point at any of the given media paths. */
+/**
+ * Remove Markdown links and images that point at any of the given media
+ * paths. An image inside a link is removed as any image is, and the link
+ * stays; a link that is removed keeps the images in its label
+ * (bms_markdown_rewrite_references()).
+ */
 function bms_import_remove_media_references(string $body, array $paths): string
 {
     if ($body === '' || $paths === []) {
         return $body;
     }
     $paths = array_fill_keys($paths, true);
-    $body = preg_replace_callback('/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', static function (array $match) use ($paths): string {
-        $path = bms_portability_media_path_from_url((string)$match[1]);
-        return $path !== '' && isset($paths[$path]) ? '' : (string)$match[0];
-    }, $body) ?? $body;
+    $body = bms_markdown_rewrite_references($body, static function (array $reference) use ($paths): ?string {
+        $path = bms_portability_media_path_from_url($reference['url']);
+        if ($path === '' || !isset($paths[$path])) {
+            return null;
+        }
+        return $reference['image'] ? '' : implode(' ', $reference['images']);
+    });
     return trim(preg_replace('/\n{3,}/', "\n\n", $body) ?? $body);
 }
 
@@ -1056,7 +1064,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             foreach ($mediaResult['warnings'] as $warning) {
                 $summary['details'][] = $warning;
             }
-            if (preg_match('/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
+            if (preg_match('/!\[[^\]]*\]\((' . bms_markdown_address_pattern() . '|[^)\s]+)(?:\s+"[^"]*")?\)/', (string)$mediaResult['body'], $mediaMatch) === 1) {
                 $mediaPath = bms_import_local_url_to_media_path((string)$mediaMatch[1]);
                 $galleryMedia = $mediaPath !== '' ? $mediaPath : (string)$mediaMatch[1];
             } elseif ($mediaPolicy === 'skip') {
