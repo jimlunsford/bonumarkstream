@@ -122,6 +122,12 @@
  *   line, after blank lines too, is left out as before. The corpus case
  *   leading-indented-title must render 7afeee0's HTML with its first line
  *   shown on the public page.
+ * - Item 4: the editor reads long runs of spaces in time that grows in
+ *   step with them, with the same results. Node.js runs each helper of
+ *   assets/editor.js that replaced a pattern whose time grew with the
+ *   square of such a run, and MD_IMAGE and MD_TABLE_DIVIDER, over 8,000
+ *   generated texts each, against the patterns before them, and then on
+ *   runs of 40,000 and 160,000 spaces, with mdRenderMarkdown().
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -1081,6 +1087,144 @@ foreach ($urlInputs as $index => $value) {
 }
 renderer_check(isset($editorReads['urls']) && $differences === [] && $spaced > 1000, 'mdAngleUrl() writes what bms_markdown_angle_url() writes, from the text as written and as escaped, for ' . (count($urlInputs) - count($differences)) . ' of ' . count($urlInputs) . ' addresses, and in the ' . $spaced . ' in angle brackets with a space inside, each space as %20'
     . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
+
+/**
+ * Work 65D, item 4: what the editor's helpers for runs of spaces give, and
+ * the time each takes, run by Node.js. Each helper of an editor.js named in
+ * $old below must give, for each input, what the pattern it replaced gave;
+ * MD_IMAGE and MD_TABLE_DIVIDER must read what the patterns before them
+ * read. Then each reads runs of 40,000 and 160,000 spaces, and so does the
+ * editor's renderer, mdRenderMarkdown(): the times are the fastest of three
+ * runs, in milliseconds.
+ */
+function renderer_editor_spaces(string $editor, array $inputs, array $images): array
+{
+    $script = <<<'JS'
+        const fs = require('fs');
+        const vm = require('vm');
+        const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const source = fs.readFileSync(input.editor, 'utf8');
+        const lines = source.split('\n');
+        const from = lines.findIndex((line) => line.startsWith('  const MD_SPACE = '));
+        const to = lines.findIndex((line) => line.startsWith('  function markdownToHtml('));
+        const escape = source.match(/\n  function escapeHtml\(value\) \{\n[\s\S]*?\n  \}\n/);
+        const wrap = source.match(/\n  function mdWrapMarker\(content, marker\) \{\n[\s\S]*?\n  \}\n/);
+        if (from < 0 || to < from || !escape || !wrap) { throw new Error('The Markdown helpers, escapeHtml() or mdWrapMarker() are missing from ' + input.editor); }
+        const names = ['MD_SPACE', 'MD_ANGLE', 'MD_ADDRESS', 'MD_IMAGE', 'MD_TABLE_DIVIDER', 'mdTrim', 'mdRtrim', 'mdTrimSpaces', 'mdWhiteSpaceEnd', 'mdTrimPasted', 'mdLineBreakSpaces', 'mdHardBreakSpaces', 'mdOneLine', 'mdWithoutDescriptor', 'mdWrapMarker', 'mdRenderMarkdown'];
+        const context = {};
+        vm.runInNewContext(escape[0] + lines.slice(from, to).join('\n') + wrap[0] + '\nthis.md = {' + names.map((name) => name + ': typeof ' + name + ' === "undefined" ? null : ' + name).join(', ') + '};', context);
+        const md = context.md;
+        const missing = names.filter((name) => md[name] === null);
+        if (missing.length > 0) { throw new Error(missing.join(', ') + ' missing from ' + input.editor); }
+        const S = md.MD_SPACE;
+        const oldImage = new RegExp('!\\[([^\\]]*)\\]\\((' + md.MD_ANGLE + '|' + md.MD_ADDRESS + '|[^\\r\\n)]+?)(?:' + S + '+"([^"]*)")?\\)', 'g');
+        const oldDivider = new RegExp('^' + S + '*\\|?' + S + '*:?-{3,}:?' + S + '*(\\|' + S + '*:?-{3,}:?' + S + '*)+\\|?' + S + '*$');
+        const mark = (spaces) => '[' + spaces.length + ']';
+        // What each helper gave as a pattern, and what it gives now.
+        const old = {
+            mdTrim: [(v) => v.replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, ''), (v) => md.mdTrim(v)],
+            mdRtrim: [(v) => v.replace(/[ \t\n\r\0\x0B]+$/, ''), (v) => md.mdRtrim(v)],
+            mdTrimSpaces: [(v) => v.replace(/^ +| +$/g, ''), (v) => md.mdTrimSpaces(v)],
+            mdWhiteSpaceEnd: [(v) => v.replace(/\s+$/, ''), (v) => v.slice(0, md.mdWhiteSpaceEnd(v))],
+            mdTrimPasted: [(v) => v.replace(/^\n+|\s+$/g, ''), (v) => md.mdTrimPasted(v)],
+            mdLineBreakSpaces: [(v) => v.replace(/( {2,})\n/g, (whole, spaces) => mark(spaces) + '\n'), (v) => md.mdLineBreakSpaces(v, mark)],
+            mdHardBreakSpaces: [(v) => { const lines = v.split('\n'); return lines.map((line, index) => { const spaces = index < lines.length - 1 ? line.replace(/\r$/, '').match(/ {2,}$/) : null; return spaces ? spaces[0] : ''; }).join('|'); },
+                (v) => { const lines = v.split('\n'); return lines.map((line, index) => md.mdHardBreakSpaces(lines, index)).join('|'); }],
+            mdOneLine: [(v) => v.replace(/ *\n/g, ' '), (v) => md.mdOneLine(v)],
+            mdWithoutDescriptor: [(v) => v.replace(/[ \t\n\x0B\f\r]+\d+[wx]$/i, ''), (v) => md.mdWithoutDescriptor(v)],
+            mdWrapMarker: [(v) => { const lead = v.match(/^\s*/)[0]; const core = v.slice(lead.length).replace(/\s+$/, ''); return core === '' ? v : lead + '**' + core + '**' + v.slice(lead.length + core.length); }, (v) => md.mdWrapMarker(v, '**')],
+            MD_TABLE_DIVIDER: [(v) => oldDivider.test(v), (v) => md.MD_TABLE_DIVIDER.test(v)],
+        };
+        const same = {};
+        Object.keys(old).forEach((name) => {
+            same[name] = input.inputs.filter((value) => JSON.stringify(old[name][0](value)) !== JSON.stringify(old[name][1](value))).slice(0, 5);
+        });
+        const read = (pattern, value) => Array.from(value.matchAll(pattern), (match) => [match.index, match[0], match[1], match[2], match[3]]);
+        const image = new RegExp(md.MD_IMAGE, 'g');
+        const whole = new RegExp('^' + md.MD_IMAGE + '$');
+        const oldWhole = new RegExp('^' + oldImage.source + '$');
+        same.MD_IMAGE = input.images.filter((value) => JSON.stringify(read(oldImage, value)) !== JSON.stringify(read(image, value)) || JSON.stringify(oldWhole.exec(value)) !== JSON.stringify(whole.exec(value))).slice(0, 5);
+        const images = input.images.filter((value) => read(oldImage, value).length > 0).length;
+        // The time each takes to read runs of spaces.
+        const time = (run) => { let best = Infinity; for (let i = 0; i < 3; i++) { const start = process.hrtime.bigint(); run(); best = Math.min(best, Number(process.hrtime.bigint() - start) / 1e6); } return best; };
+        const runs = {
+            mdTrim: (spaces) => md.mdTrim('x' + spaces + 'y'),
+            mdRtrim: (spaces) => md.mdRtrim('x' + spaces + 'y'),
+            mdTrimSpaces: (spaces) => md.mdTrimSpaces('x' + spaces + 'y'),
+            mdWhiteSpaceEnd: (spaces) => md.mdWhiteSpaceEnd('x' + spaces + 'y'),
+            mdTrimPasted: (spaces) => md.mdTrimPasted('x' + spaces + 'y'),
+            mdLineBreakSpaces: (spaces) => md.mdLineBreakSpaces('x' + spaces + 'y\nz', mark),
+            mdHardBreakSpaces: (spaces) => md.mdHardBreakSpaces(['x' + spaces + 'y', 'z'], 0),
+            mdOneLine: (spaces) => md.mdOneLine('x' + spaces + 'y\nz'),
+            mdWithoutDescriptor: (spaces) => md.mdWithoutDescriptor('/a.jpg' + spaces + 'x'),
+            mdWrapMarker: (spaces) => md.mdWrapMarker('a' + spaces + 'b', '**'),
+            MD_TABLE_DIVIDER: (spaces) => md.MD_TABLE_DIVIDER.test(spaces + 'x'),
+            MD_IMAGE: (spaces) => [('![a](/x' + spaces + 'y)').match(image), ('![a](/x' + spaces + 'y').match(image)],
+            'mdRenderMarkdown, text': (spaces) => md.mdRenderMarkdown('x' + spaces + 'y'),
+            'mdRenderMarkdown, code, a link, and an image': (spaces) => md.mdRenderMarkdown('a `x' + spaces + 'y` [b](<c' + spaces + 'd>) ![e](/f' + spaces + 'g.jpg) h'),
+            'mdRenderMarkdown, a table': (spaces) => md.mdRenderMarkdown('| a |\n' + spaces + 'x'),
+        };
+        const times = {};
+        Object.keys(runs).forEach((name) => {
+            const small = time(() => runs[name](' '.repeat(40000)));
+            // A pattern that took too long here is not run on four times as much.
+            times[name] = [small, small < 100 ? time(() => runs[name](' '.repeat(160000))) : null];
+        });
+        process.stdout.write(JSON.stringify({same, images, times}));
+        JS;
+    try {
+        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'inputs' => $inputs, 'images' => $images], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 600);
+    } catch (RuntimeException $e) {
+        return ['error' => 'Node.js did not start'];
+    }
+    $results = json_decode($run['stdout'], true);
+    if ($run['status'] !== 0 || !is_array($results) || !is_array($results['same'] ?? null) || !is_array($results['times'] ?? null)) {
+        return ['error' => 'Node.js exited with ' . $run['status'] . ': ' . trim($run['stderr'])];
+    }
+    return $results;
+}
+
+// Work 65D, item 4: the editor reads long runs of spaces in time that grows
+// in step with them, as it reads anything else, and with the same results.
+// Patterns that found white space at the end of a text, or two or more
+// spaces before a new line, tried again from each space of a run that did
+// not end there, so their time grew with the square of the run: the helpers
+// that replaced them count from the end. The patterns for an image's
+// address and for a table's divider read a run of spaces once.
+mt_srand(6504);
+$spacePieces = [' ', ' ', '  ', '   ', "\t", "\n", " \n", "  \n", "\r", "\0", "\x0B", "\f", "\u{00A0}", "\u{2003}", 'a', 'b', '1', '2', 'w', 'x', 'X', '(', ')', '"', '|', '-', '---', ':', '*', '_', '.jpg', "\u{00E9}"];
+$spaceInputs = [];
+for ($i = 0; $i < 8000; $i++) {
+    $value = '';
+    for ($j = mt_rand(0, 14); $j > 0; $j--) {
+        $value .= $spacePieces[mt_rand(0, count($spacePieces) - 1)];
+    }
+    $spaceInputs[] = $value;
+}
+// Images, where each new line follows a space: Work 65D, item 5 reads an
+// address over the lines of its paragraph, which the pattern before did not.
+$imagePieces = ['a', 'b', '/', '.', ' ', ' ', '  ', '   ', "\t", "\x0B", "\f", "\0", " \n", "  \n", "\r", '"', '"t"', '(', ')', '<', '>', '<a b>', '![x](', '](', '[', ']', '!', "\u{00A0}", "\u{00E9}"];
+$imageInputs = [];
+for ($i = 0; $i < 8000; $i++) {
+    $value = mt_rand(0, 3) === 0 ? '' : '![x](';
+    for ($j = mt_rand(0, 10); $j > 0; $j--) {
+        $value .= $imagePieces[mt_rand(0, count($imagePieces) - 1)];
+    }
+    $imageInputs[] = $value . (mt_rand(0, 1) === 1 ? ')' : '');
+}
+$spaceRun = renderer_editor_spaces($source . '/assets/editor.js', $spaceInputs, $imageInputs);
+renderer_check(isset($spaceRun['same']), 'Node.js runs the helpers for runs of spaces, MD_IMAGE, MD_TABLE_DIVIDER, and mdRenderMarkdown() from assets/editor.js' . (isset($spaceRun['error']) ? ' (' . $spaceRun['error'] . ')' : ''));
+foreach ($spaceRun['same'] ?? [] as $name => $differences) {
+    $count = $name === 'MD_IMAGE' ? count($imageInputs) : count($spaceInputs);
+    renderer_check($differences === [], $name . ' gives what the pattern before it gave for ' . $count . ' generated texts' . ($name === 'MD_IMAGE' ? ', ' . (int)($spaceRun['images'] ?? 0) . ' of them with images' : '')
+        . ($differences === [] ? '' : '; not for ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $differences))));
+}
+renderer_check((int)($spaceRun['images'] ?? 0) > 1500, 'The generated texts hold images: ' . (int)($spaceRun['images'] ?? 0));
+foreach ($spaceRun['times'] ?? [] as $name => [$small, $large]) {
+    // Four times the spaces may take four times as long, and more for
+    // what else the run took, but not sixteen times, as before.
+    renderer_check($small < 100 && $large !== null && $large < 8 * $small + 25, $name . ' reads 40,000 spaces in ' . number_format((float)$small, 2) . ' ms and 160,000 in ' . ($large === null ? 'too long to try' : number_format((float)$large, 2) . ' ms'));
+}
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);
