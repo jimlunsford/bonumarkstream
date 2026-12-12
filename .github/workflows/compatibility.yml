@@ -161,7 +161,8 @@ jobs:
   # time each test took in that setup. Each part is a job with its own
   # database service and test tree, and, where its tests need them, earlier
   # sources and Chrome. It runs its tests one at a time, and a test that
-  # fails does not stop the others.
+  # fails does not stop the others. Each setup's check below passes only
+  # when every one of its parts passed.
   php-database-parts:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }} / part ${{ matrix.part }} of ${{ matrix.parts }}
     needs: path-filter
@@ -360,5 +361,81 @@ jobs:
         # an earlier failure too.
         if: ${{ !cancelled() }}
         working-directory: ${{ github.workspace }}
-        run: php scripts/release/ci-tests.php run --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }}
+        run: php scripts/release/ci-tests.php run --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }} --results "$RUNNER_TEMP/bms-part-results"
+
+      - name: Keep this part's job status with its results
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          BMS_JOB_STATUS: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bms-part-results"
+          echo "$BMS_JOB_STATUS" > "$RUNNER_TEMP/bms-part-results/job-status"
+
+      - name: Upload this part's results for its setup's check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-results-${{ matrix.setup }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/bms-part-results/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # Each setup's check, with the name the setup's one database job had
+  # before its tests ran in parts. scripts/release/ci-tests.php verify reads
+  # the results every part uploaded: the check passes only when every part
+  # of the setup passed.
+  php-database-matrix:
+    name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
+    needs: [path-filter, php-database-parts]
+    if: ${{ !cancelled() && needs.path-filter.outputs.database == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - setup: php81-mysql
+            php: '8.1'
+            database_label: 'MySQL 8.0 floor'
+          - setup: php81-mariadb
+            php: '8.1'
+            database_label: 'MariaDB 10.6 floor'
+          - setup: php83-mysql
+            php: '8.3'
+            database_label: 'MySQL current LTS'
+          - setup: php83-mariadb
+            php: '8.3'
+            database_label: 'MariaDB current LTS'
+          - setup: php84-mariadb
+            php: '8.4'
+            database_label: 'MariaDB current LTS, server at UTC+05:45'
+          - setup: php85-mysql
+            php: '8.5'
+            database_label: 'MySQL current LTS'
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Download the results of this setup's parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-results-${{ matrix.setup }}-*
+          path: ${{ runner.temp }}/bms-part-results
+
+      - name: Check that every part passed
+        if: ${{ !cancelled() }}
+        env:
+          BMS_CHECK_NAME: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
+        run: php scripts/release/ci-tests.php verify --setup ${{ matrix.setup }} --name "$BMS_CHECK_NAME" "$RUNNER_TEMP/bms-part-results"
 

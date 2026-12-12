@@ -4,7 +4,8 @@
  *
  *   php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]
  *   php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]
- *   php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--list FILE]
+ *   php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]
+ *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--list FILE]
  *
  * scripts/release/ci-tests.json is the one list of the tests each database
  * setup of .github/workflows/compatibility.yml runs: for each test, its
@@ -24,8 +25,8 @@
  * every pull request: on the strict path, the part with the strict
  * upgrades takes a few minutes more. A part runs its tests in the list's
  * order.
- * The cut depends only on the list and N, so every part finds the same
- * parts, and each test of the setup is in exactly one.
+ * The cut depends only on the list and N, so every part, and the setup's
+ * check, find the same parts, and each test of the setup is in exactly one.
  *
  * list prints a setup's tests, with the part of each when --parts is given.
  *
@@ -38,8 +39,16 @@
  * runs only when BMS_STRICT is 1, and one it keeps off that path only when
  * it is not; either is reported as not on this path. TREE is --tree, or
  * BMS_TEST_TREE, which test-tree.php writes. RUNNER_TEMP is a new
- * temporary folder where it is not set. Exit 0 when every test that ran
- * passed.
+ * temporary folder where it is not set. With --results, it writes
+ * FOLDER/part.json: the part, the path, and each test with its result and
+ * time. Exit 0 when every test that ran passed.
+ *
+ * verify checks the results of every part of a setup, each in a folder of
+ * RESULTS, as actions/download-artifact puts them: part.json and
+ * job-status, the status the part's job had at its end. It passes when
+ * parts 1 to N are each there once, every part's job succeeded, and every
+ * test passed or was not on this path. NAME, the check's name, must be the
+ * setup's name in the list.
  *
  * Exit codes: 0 done or passed, 1 failed, 2 usage.
  */
@@ -58,7 +67,8 @@ require __DIR__ . '/lib.php';
 const BMR_CI_USAGE = "Usage:\n"
     . "  php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]\n"
-    . "  php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--list FILE]";
+    . "  php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--list FILE]";
 /** What a part can prepare for its tests. */
 const BMR_CI_NEEDS = ['chrome', 'earlier sources'];
 /** The fields of a test, in the order the list writes them. */
@@ -346,21 +356,24 @@ function bmr_ci_report(array $results, string $title): void
 
 $arguments = array_slice($argv, 1);
 $command = (string)array_shift($arguments);
-$options = ['setup' => '', 'part' => null, 'parts' => null, 'tree' => '', 'github-output' => (string)getenv('GITHUB_OUTPUT'),
+$options = ['setup' => '', 'name' => '', 'part' => null, 'parts' => null, 'tree' => '', 'results' => '', 'github-output' => (string)getenv('GITHUB_OUTPUT'),
     'list' => bmr_root() . '/scripts/release/ci-tests.json'];
 $json = false;
+$positional = [];
 while ($arguments !== []) {
     $argument = (string)array_shift($arguments);
     if ($argument === '--json') {
         $json = true;
     } elseif (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options) && $arguments !== []) {
         $options[substr($argument, 2)] = (string)array_shift($arguments);
+    } elseif ($argument !== '' && !str_starts_with($argument, '-')) {
+        $positional[] = $argument;
     } else {
         bmr_fail(BMR_CI_USAGE, 2);
     }
 }
 
-if (!in_array($command, ['list', 'plan', 'run'], true)) {
+if (!in_array($command, ['list', 'plan', 'run', 'verify'], true)) {
     bmr_fail(BMR_CI_USAGE, 2);
 }
 $list = bmr_ci_load($options['list']);
@@ -393,6 +406,79 @@ if ($command === 'list') {
         fwrite(STDOUT, sprintf('  %s%8s  %s%s', $parts === 0 ? '' : 'part ' . $partOf[$index] . '  ', bmr_ci_time($test['seconds'][$setup]), $test['name'],
             array_key_exists('strict', $test) ? ' (' . ($test['strict'] ? 'strict path only' : 'not on the strict path') . ')' : '') . "\n");
     }
+    exit(0);
+}
+
+if ($command === 'verify') {
+    if (count($positional) !== 1 || $options['name'] === '') {
+        bmr_fail(BMR_CI_USAGE, 2);
+    }
+    $problems = [];
+    if ($options['name'] !== $setupName) {
+        $problems[] = 'This check is named ' . $options['name'] . ', and the list names the setup ' . $setup . ' ' . $setupName . '.';
+    }
+    $records = [];
+    foreach (glob(rtrim($positional[0], '/') . '/*', GLOB_ONLYDIR) ?: [] as $folder) {
+        $status = trim((string)@file_get_contents($folder . '/job-status'));
+        $record = json_decode((string)@file_get_contents($folder . '/part.json'), true);
+        $label = basename($folder);
+        if (!is_array($record)) {
+            $problems[] = $label . ': its tests did not run, or left no results; its job ' . ($status === '' ? 'left no status' : 'ended with ' . $status) . '.';
+            continue;
+        }
+        $records[] = $record + ['folder' => $label, 'status' => $status];
+    }
+    if ($records === [] && $problems === []) {
+        $problems[] = 'No part of ' . $setupName . ' left results in ' . $positional[0] . '.';
+    }
+    $parts = array_values(array_unique(array_map(static fn(array $record): int => (int)($record['parts'] ?? 0), $records)));
+    $partCount = count($parts) === 1 ? $parts[0] : 0;
+    if ($records !== [] && $partCount < 1) {
+        $problems[] = 'The parts do not agree on how many parts ' . $setupName . ' has: ' . implode(', ', $parts) . '.';
+    }
+    $seen = [];
+    $lines = [];
+    foreach ($records as $record) {
+        $part = (int)($record['part'] ?? 0);
+        $label = 'Part ' . $part . ' of ' . (int)($record['parts'] ?? 0);
+        if (($record['setup'] ?? '') !== $setup) {
+            $problems[] = $record['folder'] . ' holds the results of ' . json_encode($record['setup'] ?? null) . ', not ' . $setup . '.';
+            continue;
+        }
+        if (isset($seen[$part])) {
+            $problems[] = $label . ' left results twice.';
+            continue;
+        }
+        $seen[$part] = true;
+        if ($record['status'] !== 'success') {
+            $problems[] = $label . '\'s job ' . ($record['status'] === '' ? 'left no status' : 'ended with ' . $record['status']) . '.';
+        }
+        $names = [];
+        $time = 0.0;
+        foreach ((array)($record['tests'] ?? []) as $result) {
+            $name = (string)($result['name'] ?? '');
+            $names[] = $name;
+            $time += (float)($result['seconds'] ?? 0);
+            if (!in_array($result['result'] ?? '', ['passed', 'not on this path'], true)) {
+                $problems[] = $label . ': ' . $name . ' ' . (($result['result'] ?? '') === 'failed' ? 'failed' : 'has no result') . '.';
+            }
+        }
+        if ($partCount < 1 || $part < 1 || $part > $partCount) {
+            $problems[] = $record['folder'] . ' calls itself part ' . $part . ' of ' . (int)($record['parts'] ?? 0) . '.';
+        }
+        $lines[] = sprintf('  %-12s %3d tests  %13s  job %s', $label, count($names), bmr_ci_time($time), $record['status'] === '' ? '(no status)' : $record['status']);
+    }
+    foreach (range(1, max(1, $partCount)) as $part) {
+        if ($partCount > 0 && !isset($seen[$part])) {
+            $problems[] = 'Part ' . $part . ' of ' . $partCount . ' left no results.';
+        }
+    }
+    fwrite(STDOUT, $setupName . ': ' . count($records) . ' parts left results, for ' . count($setupTests) . " tests.\n"
+        . implode("\n", $lines) . "\n");
+    if ($problems !== []) {
+        bmr_fail("Failed:\n  " . implode("\n  ", $problems));
+    }
+    fwrite(STDOUT, 'Passed: every part of ' . $setupName . ' passed.' . "\n");
     exit(0);
 }
 
@@ -433,4 +519,13 @@ $strict = getenv('BMS_STRICT') === '1';
 fwrite(STDOUT, $title . ': ' . count($partTests) . ' tests, one at a time' . ($strict ? ', on the strict release path' : '') . ".\n");
 $results = bmr_ci_run($partTests, $tree, bmr_root(), $strict);
 bmr_ci_report($results, $title);
+if ($options['results'] !== '') {
+    if (!is_dir($options['results']) && !mkdir($options['results'], 0755, true)) {
+        bmr_fail('Could not create ' . $options['results'] . '.');
+    }
+    $record = ['setup' => $setup, 'name' => $setupName, 'part' => $part, 'parts' => $partCount, 'strict' => $strict, 'php' => PHP_VERSION, 'tests' => $results];
+    if (file_put_contents($options['results'] . '/part.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n") === false) {
+        bmr_fail('Could not write ' . $options['results'] . '/part.json.');
+    }
+}
 exit(in_array('failed', array_column($results, 'result'), true) ? 1 : 0);

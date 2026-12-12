@@ -833,14 +833,20 @@ rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=fals
     && str_contains($output, 'Setup A, part 1 of 2: 4 of the 7 tests, 1 min 20 s (2 min 30 s on the strict release path) measured;'),
     'ci-tests.php plan: a part prepares only what its tests need; its time on each path', $output);
 
+$results = $work . '/results';
 $temp = $work . '/runner-temp';
 mkdir($temp);
-[$code, $output] = $ci(['run', '--setup', 'a', '--part', '2', '--parts', '2', '--tree', $tree], false, ['RUNNER_TEMP' => $temp]);
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '2', '--parts', '2', '--tree', $tree, '--results', $results . '/part-results-a-2'], false, ['RUNNER_TEMP' => $temp]);
+$record = json_decode((string)@file_get_contents($results . '/part-results-a-2/part.json'), true);
 rtt_check($code === 1 && str_contains($output, 'FAILED: Second fails failed, with exit code 3, after')
     && str_contains($output, 'Passed: Third, in A only, with a variable, in ') && str_contains($output, 'Passed: Seventh, in the test tree, in ')
     && str_contains($output, 'Setup A, part 2 of 2: 3 tests, 2 passed, 1 failed, in '),
     'ci-tests.php run: a failed test fails the part, and the others still run; a variable of the list sees RUNNER_TEMP; a test runs in the test tree', $output);
-[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree], false, ['RUNNER_TEMP' => $temp]);
+rtt_check(is_array($record) && $record['setup'] === 'a' && $record['part'] === 2 && $record['parts'] === 2 && $record['strict'] === false
+    && array_column($record['tests'], 'result', 'name') === ['Second fails' => 'failed', 'Third, in A only, with a variable' => 'passed', 'Seventh, in the test tree' => 'passed'],
+    'ci-tests.php run --results writes part.json: the part, the path, and each test\'s result; a variable of the list sees RUNNER_TEMP; a test runs in the test tree',
+    (string)@file_get_contents($results . '/part-results-a-2/part.json'));
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree, '--results', $results . '/part-results-a-1'], false, ['RUNNER_TEMP' => $temp]);
 rtt_check($code === 0 && str_contains($output, "== First passes\n") && str_contains($output, "first output\nPassed: First passes, in ")
     && str_contains($output, 'Not on this path: Fifth, on the strict path: it runs only on the strict release path.')
     && str_contains($output, 'Setup A, part 1 of 2: 4 tests, 3 passed, 0 failed, 1 not on this path, in ')
@@ -852,6 +858,39 @@ rtt_check($code === 0 && str_contains($output, 'Not on this path: Fourth, off th
     'ci-tests.php run on the strict path runs the strict test instead of the one it replaces', $output);
 [$code, $output] = $ci(['run', '--setup', 'a', '--part', '3', '--parts', '2', '--tree', $tree]);
 rtt_check($code === 2 && str_contains($output, 'Part 3 of 2 does not exist.'), 'ci-tests.php run refuses a part the setup does not have', $output);
+
+// verify, on results as actions/download-artifact puts them.
+$verify = static function (array $records, string $name = 'Setup A') use ($ci, $work): array {
+    $folder = bmr_temp_dir('test-ci-tests-verify');
+    foreach ($records as $label => [$record, $status]) {
+        mkdir($folder . '/' . $label);
+        if ($record !== null) {
+            file_put_contents($folder . '/' . $label . '/part.json', json_encode($record));
+        }
+        file_put_contents($folder . '/' . $label . '/job-status', $status . "\n");
+    }
+    $outputFile = $folder . '/github_output';
+    [$code, $output] = $ci(['verify', '--setup', 'a', '--name', $name, $folder, '--github-output', $outputFile]);
+    return [$code, $output, (string)@file_get_contents($outputFile)];
+};
+$part = static fn(int $number, array $names, string $result = 'passed', bool $strict = false, string $sha = 'abc'): array => ['setup' => 'a', 'name' => 'Setup A',
+    'part' => $number, 'parts' => 2, 'strict' => $strict, 'package' => ['name' => 'bonumark-stream-v9.9.9', 'sha256' => $sha],
+    'tests' => array_map(static fn(string $name): array => ['name' => $name, 'result' => $name === 'Fifth, on the strict path' ? 'not on this path' : $result, 'exit' => 0, 'seconds' => 1.0], $names)];
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']]);
+rtt_check($code === 0 && str_contains($output, 'Passed: every part of Setup A passed.'),
+    'ci-tests.php verify passes when every part passed', $output);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2], 'failed'), 'failure']]);
+rtt_check($code === 1 && str_contains($output, 'Part 2 of 2\'s job ended with failure.') && str_contains($output, 'Part 2 of 2: Second fails failed.'),
+    'ci-tests.php verify fails when a part failed, and names its failed tests', $output);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success']]);
+rtt_check($code === 1 && str_contains($output, 'Part 2 of 2 left no results.'),
+    'ci-tests.php verify fails when a part left no results', $output);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [null, 'failure']]);
+rtt_check($code === 1 && str_contains($output, 'part-results-a-2: its tests did not run, or left no results; its job ended with failure.'),
+    'ci-tests.php verify fails when a part\'s job ended before its tests ran', $output);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']], 'Setup B');
+rtt_check($code === 1 && str_contains($output, 'This check is named Setup B, and the list names the setup a Setup A.'),
+    'ci-tests.php verify fails when the check\'s name is not the setup\'s name in the list', $output);
 
 // The list.
 $broken = $fixture;
