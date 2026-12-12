@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-11.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-12.
 
 ## How To Use This File
 
@@ -26,9 +26,9 @@ As of 2026-12-12:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65A) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65B) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: 65B, in the 65+ block.
+- **Active Work:** none. Next: 65C, in the 65+ block.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -62,12 +62,13 @@ As of 2026-12-12:
 | 64A | [#100](https://github.com/jimlunsford/bonumarkstream/pull/100) | Rate limits share one database store (migration 0039); search has a rate limit; likes and the Remote API answer HTTP 429 with Retry-After; for password reset and registration, requests a limit refuses count against the network only; one hashing helper; System Check reports the security salt |
 | 64B | [#101](https://github.com/jimlunsford/bonumarkstream/pull/101) | One helper each for outbound requests, ZIP checks, and secrets; the API's media upload removes its temporary file; a media upload without a file answers `media_file_required`; a retried API request creates one post; a share sent while signed out reaches the composer after a later sign-in, under a notice, with at most 200 waiting (migration 0040); pending account counts on MySQL; likes use the table from the migrations; Theme Settings saves the theme it shows |
 | 65A | [#102](https://github.com/jimlunsford/bonumarkstream/pull/102) | Markdown rendering: line breaks show, and imports keep `<br>` as one; alt text and titles show `&` as `&`; imports treat an image inside a link as an image; links with parentheses keep their address; addresses in angle brackets are read, on one line, with each space written as `%20`; a bare address ends before a quotation mark or an angle bracket; heading ids unchanged; a test checks each sentence of the Markdown reference against the renderer |
+| 65B | [#103](https://github.com/jimlunsford/bonumarkstream/pull/103) | CI runs each database setup in parallel parts: one list of each setup's tests, cut into three parts by their measured times; each setup keeps its check, which passes only when every part passed and every test ran in exactly one part; npm and the earlier release ZIPs are cached; one test runs locally the way CI runs it |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. The rest of the 65+ block, from 65B: display fixes, revisions, content identity, duplicated logic, file splits
+1. The rest of the 65+ block: 65C display and small fixes, 65D Markdown follow-ups, 65E revisions, 65F the identity move, 65G duplicated logic with the script split, and 65H file splits, last
 2. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
 3. The closing audit
 
@@ -75,14 +76,14 @@ In order. Details are in the Backlog.
 
 - **The closing audit:** the audit is rerun on the final `main`, and every item is fixed or explicitly decided.
 - **The strict release path passes on the packaging branch.** That includes upgrades from every supported public release, run with each release's own upgrader.
-- **All nine CI jobs pass:** the path filter, the PHP 8.4 and 8.5 lint jobs, and the six database jobs.
+- **All nine CI checks pass:** the path filter, the PHP 8.4 and 8.5 lint jobs, and the six database setups, each of which passes only when all its parts pass.
 - **The owner gives a separate go for each of these:** the build, each delivery, and any public release, tag or "Latest" marker.
 
 ## Backlog
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **65+: display fixes.** Decided. 65A is done; 65B is next. A fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
+1. **65C: display and small fixes.** Decided, and next.
    - Midnight Ledger's code blocks in Stream Posts;
    - restoring an old revision bringing back old generated titles;
    - Admin save deleting a Markdown Folders file that is waiting to be imported;
@@ -90,22 +91,23 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
    - a clear message when pinning a draft;
    - the place editor's hidden preview;
    - the photo viewer stops the page from scrolling.
-2. **65+: revisions.** Decided.
+2. **65D: Markdown follow-ups.** Decided.
+3. **65E: revisions.** Decided.
    - Pages keep revisions.
    - The Full export carries the revision files older versions left behind.
    - Editor Recovery gives the same result with PHP's JIT on; CI checks it.
-3. **65+: content identity.** Decided. Admin endpoints address content by post id, not by section and file.
-4. **65+: duplicated logic.** Decided.
+4. **65F: the identity move.** Decided. Admin endpoints address content by post id, not by section and file.
+5. **65G: duplicated logic, with the script split.** Decided.
    - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
    - the editor and Stream scripts split, so visitors don't download editor code.
-5. **65+: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
-6. **Theme compatibility pass.** Decided. Its own repository and PR.
+6. **65H: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
+7. **Theme compatibility pass.** Decided. Its own repository and PR.
    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
    - nested-list styling.
-7. **The closing audit.** Decided.
+8. **The closing audit.** Decided.
 
-The order of the 65+ block was decided on 2026-12-07.
+The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 
 ## Decision Log
 
