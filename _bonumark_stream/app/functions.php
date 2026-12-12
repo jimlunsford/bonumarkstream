@@ -1292,22 +1292,63 @@ function bms_stream_clean_text_for_seo(string $text): string
 {
     $text = preg_replace('/```.*?```/s', ' ', $text) ?? $text;
     $text = preg_replace('/~~~.*?~~~/s', ' ', $text) ?? $text;
+    // The parentheses after a link's or an image's text are read as the
+    // public page reads them, with their address and title, so an address
+    // with parentheses, as in [Foo](https://example.com/Foo_(bar)), leaves
+    // none of itself behind. Text the page does not read as a link or an
+    // image is read to the first ")", as before, and so is all of it while
+    // bms_stream_text_made_before_65d() runs.
+    if (!empty($GLOBALS['bms_stream_text_before_65d'])) {
+        $parentheses = '\([^\)]*\)';
+    } else {
+        require_once __DIR__ . '/markdown.php';
+        $parentheses = '\((?:(?:' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . ')(?:\s+"[^"]*")?|[^\)]*+)\)';
+    }
     // Code spans keep their text as written, as the public page shows it.
-    $text = bms_text_keep_code_spans($text, static function (string $text): string {
+    $text = bms_text_keep_code_spans($text, static function (string $text) use ($parentheses): string {
         // Tags come out first: the Markdown marks below take out ">", and a
         // tag left without it would take the rest of the text with it.
         // Blocks, list items, and table cells keep their text apart, and a
         // "<" that begins no tag, as in "I <3 this", stays.
         $text = bms_html_strip_tags(bms_html_block_spaces($text));
         $text = preg_replace('/^\s{0,3}#{1,6}\s+/m', '', $text) ?? $text;
-        $text = preg_replace('/!\[[^\]]*\]\([^\)]*\)/', ' ', $text) ?? $text;
-        $text = preg_replace('/\[([^\]]+)\]\([^\)]*\)/', '$1', $text) ?? $text;
+        $text = preg_replace('/!\[[^\]]*\]' . $parentheses . '/', ' ', $text) ?? $text;
+        $text = preg_replace('/\[([^\]]+)\]' . $parentheses . '/', '$1', $text) ?? $text;
         $text = preg_replace('/^[\s>*_`#~\-+=|]+/m', ' ', $text) ?? $text;
         $text = preg_replace('/[`*_>#~|]+/', ' ', $text) ?? $text;
         return html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     });
     $text = preg_replace('/\s+/', ' ', $text) ?? $text;
     return trim($text);
+}
+
+/**
+ * What $make returns while bms_stream_clean_text_for_seo() reads the
+ * parentheses after a link's or an image's text to the first ")", as the
+ * text helpers did before Work 65D: the title or description a save made
+ * then. From a post whose address held parentheses, it kept the rest of the
+ * address, as in "Foo) is great.".
+ */
+function bms_stream_text_made_before_65d(callable $make): string
+{
+    $previous = !empty($GLOBALS['bms_stream_text_before_65d']);
+    $GLOBALS['bms_stream_text_before_65d'] = true;
+    try {
+        return (string)$make();
+    } finally {
+        $GLOBALS['bms_stream_text_before_65d'] = $previous;
+    }
+}
+
+/**
+ * Whether $value is the text $make generates from a post, such as its meta
+ * description, as the helpers make it now or made it before Work 65D
+ * (bms_stream_text_made_before_65d()). A value a save made before is still
+ * recognized as one the save made, so it is shown, and kept, as it is.
+ */
+function bms_stream_text_is_generated(string $value, callable $make): bool
+{
+    return $value === (string)$make() || $value === bms_stream_text_made_before_65d($make);
 }
 
 function bms_stream_first_heading_text(string $body): string

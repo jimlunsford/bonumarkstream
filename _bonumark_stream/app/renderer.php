@@ -814,12 +814,12 @@ function bms_stream_seo_title(array $page): string
 function bms_stream_seo_title_is_plain(array $page): bool
 {
     $seoTitle = trim((string)($page['seo_title'] ?? $page['front_matter']['seo_title'] ?? ''));
-    return $seoTitle === '' || $seoTitle === bms_stream_generated_seo_title(
+    return $seoTitle === '' || bms_stream_text_is_generated($seoTitle, static fn(): string => bms_stream_generated_seo_title(
         (string)($page['body'] ?? ''),
         bms_stream_public_datetime_value($page),
         (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''),
         []
-    );
+    ));
 }
 
 function bms_stream_seo_description(array $page, int $limit = 160): string
@@ -830,7 +830,7 @@ function bms_stream_seo_description(array $page, int $limit = 160): string
         // and is used as it is: cleaning it again would take out tag-like
         // text a code span kept, such as "<div>". Any other description is
         // cleaned of tags and Markdown.
-        if ($description === bms_stream_text_description((string)($page['body'] ?? ''))) {
+        if (bms_stream_text_is_generated($description, static fn(): string => bms_stream_text_description((string)($page['body'] ?? '')))) {
             return bms_stream_limit_text($description, $limit, '…');
         }
         return bms_plain_excerpt($description, $limit);
