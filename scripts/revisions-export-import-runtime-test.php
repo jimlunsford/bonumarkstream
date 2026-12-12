@@ -468,10 +468,11 @@ bts_section('A fresh install imports the revisions at memory_limit=128M', static
         'A step stopped part way keeps the ' . number_format($stopped) . ' revisions it wrote, and Import says how many are read and offers Continue Import');
     $result = revisions_export_confirm($destination, $owner, $choices);
     $requests = revisions_export_measurements($destination);
+    // Every import step but the stopped one, which ended without a record.
     fwrite(STDOUT, '  preview: peak ' . revisions_export_peaks($previewRequests) . '; import steps: peak ' . revisions_export_peaks($requests) . "\n");
     $peaks = array_merge(array_column($previewRequests, 'peak'), array_column($requests, 'peak'));
     $fatal = array_values(array_filter(array_merge(array_column($previewRequests, 'fatal'), array_column($requests, 'fatal'))));
-    bts_check($fatal === [] && max($peaks) < REVISIONS_EXPORT_MEMORY_CEILING, 'The preview and every import step stay below ' . (REVISIONS_EXPORT_MEMORY_CEILING / 1048576) . ' MB (highest ' . number_format(max($peaks) / 1048576, 1) . ' MB; ' . count($requests) . ' more step(s) after the stopped one, ' . round(microtime(true) - $started, 1) . ' s in all)' . ($fatal ? ': ' . $fatal[0] : ''));
+    bts_check($fatal === [] && max($peaks) < REVISIONS_EXPORT_MEMORY_CEILING, 'The preview and every import step stay below ' . (REVISIONS_EXPORT_MEMORY_CEILING / 1048576) . ' MB (highest ' . number_format(max($peaks) / 1048576, 1) . ' MB; ' . count($requests) . ' step(s) besides the stopped one, ' . round(microtime(true) - $started, 1) . ' s in all)' . ($fatal ? ': ' . $fatal[0] : ''));
     bts_check(str_contains($result['final'], 'Import complete.') && str_contains($result['final'], 'Restored ' . number_format(count($originRows)) . ' revision(s), 2 of them of posts the export does not carry'),
         'The import completes and says it restored every revision, two of them of posts the export does not carry (' . $result['final'] . ')');
 
