@@ -9,10 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       rehearse_strict:
-        # Every database job bumps a test version in its runner with
+        # Every database part bumps a test version in its runner with
         # scripts/release/rehearse.php, so the strict release steps run as
-        # on a packaging branch. Nothing is pushed or uploaded.
-        description: Rehearse the strict release steps with a test version made in each runner; nothing is pushed or uploaded
+        # on a packaging branch. Nothing is pushed, and no package or
+        # browser evidence is uploaded: only each part's test results, for
+        # its setup's check.
+        description: Rehearse the strict release steps with a test version made in each runner; nothing is pushed, and no package or browser evidence is uploaded
         type: boolean
         default: false
 
@@ -155,35 +157,55 @@ jobs:
           run_test scripts/password-hash-tool-test.php
           exit "$failed"
 
-  php-database-matrix:
-    name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
+  # The database tests, in parts. scripts/release/ci-tests.json is the one
+  # list of the tests each database setup runs, and scripts/release/
+  # ci-tests.php cuts a setup's list into parts of about equal time, by the
+  # time each test took in that setup. Each part is a job with its own
+  # database service and test tree, and, where its tests need them, earlier
+  # sources, Chrome and earlier release ZIPs. It runs its tests one at a
+  # time, and a test that fails does not stop the others. Each setup's check
+  # below passes only when every one of its parts passed.
+  php-database-parts:
+    name: PHP ${{ matrix.php }} / ${{ matrix.database_label }} / part ${{ matrix.part }} of ${{ matrix.parts }}
     needs: path-filter
     if: needs.path-filter.outputs.database == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        # The setups, by their names in scripts/release/ci-tests.json, each
+        # in parts 1 to parts. ci-tests.php check reads these three lines.
+        setup: [php81-mysql, php81-mariadb, php83-mysql, php83-mariadb, php84-mariadb, php85-mysql]
+        part: [1, 2, 3]
+        parts: [3]
+        # job_index numbers the setups in this order, for the names of the
+        # browser evidence their parts upload.
         include:
-          - php: '8.1'
+          - setup: php81-mysql
+            php: '8.1'
             database_image: 'mysql:8.0'
             database_label: 'MySQL 8.0 floor'
-          - php: '8.1'
+            job_index: 0
+          - setup: php81-mariadb
+            php: '8.1'
             database_image: 'mariadb:10.6'
             database_label: 'MariaDB 10.6 floor'
-          # System's Chrome acceptance runs in the two PHP 8.3 jobs, one for
+            job_index: 1
+          # System's Chrome acceptance runs in the two PHP 8.3 setups, one for
           # each server. The dead CSS browser regressions, which take about
-          # ten minutes, run in the MySQL one only, and a release-candidate
-          # package is uploaded from it on the strict path.
-          - php: '8.3'
+          # ten minutes, run in the MySQL one only, and its check uploads a
+          # release-candidate package on the strict path. The list says
+          # which setups run each test.
+          - setup: php83-mysql
+            php: '8.3'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
-            system_chrome: true
-            browser_css: true
-            release_candidate: true
-          - php: '8.3'
+            job_index: 2
+          - setup: php83-mariadb
+            php: '8.3'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS'
-            system_chrome: true
+            job_index: 3
           # The newest PHP versions, each with one of the two servers. The
           # MariaDB server's own time zone is UTC+05:45, used by no test
           # site, so a time written in the server's zone instead of UTC
@@ -192,15 +214,19 @@ jobs:
           # JIT off, PHP's own default from 8.4: with the JIT in function
           # mode, which the PHP set-up chooses otherwise, PHP 8.4 and 8.5
           # compute some loops wrongly (a PHP bug; see docs/COMPATIBILITY.md).
-          - php: '8.4'
+          - setup: php84-mariadb
+            php: '8.4'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS, server at UTC+05:45'
             database_time_zone: '<+0545>-5:45'
             opcache_jit: disable
-          - php: '8.5'
+            job_index: 4
+          - setup: php85-mysql
+            php: '8.5'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
             opcache_jit: disable
+            job_index: 5
 
     services:
       database:
@@ -227,6 +253,8 @@ jobs:
 
     # The test database, for every step. The tests create and remove only
     # random bms_t* tables, and refuse to run without BMS_DB_DANGER_RESET=1.
+    # BMS_PLAYWRIGHT_CORE_VERSION is the playwright-core the browser tests
+    # drive Chrome with; npm's cache below is kept for each version.
     env:
       BMS_DB_HOST: 127.0.0.1
       BMS_DB_NAME: bonumark_ci
@@ -234,10 +262,11 @@ jobs:
       BMS_DB_PASS: bonumark_ci_password
       BMS_DB_DANGER_RESET: '1'
       BMS_TEST_DATABASE_OFF_UTC: ${{ matrix.database_time_zone && '1' || '' }}
+      BMS_PLAYWRIGHT_CORE_VERSION: '1.62.1'
     defaults:
       run:
-        # Each step runs in the test tree that the first step below builds,
-        # unless it names the checkout.
+        # Each step runs in the test tree that the steps below build, unless
+        # it names the checkout.
         shell: bash --noprofile --norc -euo pipefail {0}
         working-directory: ../bonumark-stream-test
 
@@ -256,7 +285,7 @@ jobs:
       - name: Show the PHP version and its opcache JIT setting
         working-directory: ${{ github.workspace }}
         # The test sites' servers run with opcache on, and with this JIT
-        # setting. A job whose matrix row names one fails here if PHP has
+        # setting. A part whose setup names one fails here if PHP has
         # another.
         env:
           BMS_EXPECTED_OPCACHE_JIT: ${{ matrix.opcache_jit }}
@@ -267,13 +296,20 @@ jobs:
             exit 1
           fi
 
+      - name: Choose this part's tests
+        id: part
+        working-directory: ${{ github.workspace }}
+        # Prints the tests the cut gives this part, and tells the steps below
+        # what to prepare for them.
+        run: php scripts/release/ci-tests.php plan --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }}
+
       - name: Rehearse a release with a test version, in this runner only
         if: ${{ inputs.rehearse_strict }}
         working-directory: ${{ github.workspace }}
         # A commit of the checkout that bumps the next patch version, with
         # stand-in write-ups: the strict release steps below then run. The
         # commit is never pushed; this job's token can only read, and a
-        # rehearsal uploads nothing.
+        # rehearsal uploads no package and no browser evidence.
         run: php scripts/release/rehearse.php
 
       - name: Build the release package and the test tree
@@ -282,7 +318,7 @@ jobs:
         # and extracted, with the repository-only files added: the tests run
         # the package's own application files. Writes BMS_PACKAGE_NAME,
         # BMS_PACKAGE_ZIP and BMS_PACKAGE_ROOT, the extracted package as an
-        # owner unpacks it, for the steps below.
+        # owner unpacks it, and BMS_TEST_TREE, for the steps below.
         run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
 
       - name: Decide whether the strict release steps run
@@ -293,28 +329,8 @@ jobs:
           # BMS_BASE for the steps below.
           php scripts/release/strict-path.php --fetch --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
 
-      - name: Check the ledger of delivered builds
-        working-directory: ${{ github.workspace }}
-        run: |
-          # BUILDS.json: an entry never changes or disappears, a new entry
-          # reproduces from its build commit, a version bump never reuses a
-          # number or goes below the last, and on the strict path a version
-          # in the ledger names a package with its delivered build's files.
-          strict=""
-          if [ "$BMS_STRICT" = 1 ]; then
-            strict="--strict"
-          fi
-          php scripts/release/ledger.php --check --fetch --base "$BMS_BASE" $strict
-
-      - name: Check the migrations of the newest delivered build
-        working-directory: ${{ github.workspace }}
-        run: |
-          # Every migration of the newest build in BUILDS.json with a build
-          # commit is here with its delivered bytes: a delivered migration
-          # never changes, and a change goes in a new migration.
-          php scripts/release/delivered-migrations.php --fetch
-
       - name: Prepare earlier sources for the upgrade and Editor Recovery tests
+        if: steps.part.outputs.earlier_sources == 'true'
         working-directory: ${{ github.workspace }}
         run: |
           # Each earlier commit, as git archive packages it, in its own folder.
@@ -354,363 +370,106 @@ jobs:
           done
           echo "BMS_EDITOR_RECOVERY_BUILDS=$builds_root" >> "$GITHUB_ENV"
 
-      - name: Lint PHP
-        run: |
-          while IFS= read -r -d '' file; do
-            php -l "$file" >/dev/null
-          done < <(find . -type f -name '*.php' -print0)
-
-      - name: Check JavaScript syntax and JSON
-        run: |
-          while IFS= read -r -d '' file; do
-            node --check "$file" >/dev/null
-          done < <(find . -type f -name '*.js' -print0)
-          while IFS= read -r -d '' file; do
-            jq empty "$file"
-          done < <(find . -type f -name '*.json' -print0)
-          node scripts/markdown-link-test.js
-          node scripts/public-interactions-test.js
-          node scripts/composer-mount-test.js
-          node scripts/stream-endpoint-test.js
-          php scripts/activitypub-admin-ui-test.php
-          php scripts/public-semantics-test.php
-          php scripts/timestamp-regression-test.php
-          php scripts/unicode-metadata-test.php
-          php -n scripts/unicode-metadata-test.php
-          php scripts/security-hardening-test.php
-          php scripts/markdown-renderer-corpus-test.php
-          php scripts/markdown-reference-test.php
-          php scripts/account-security-test.php
-          php scripts/salted-hash-test.php
-          php scripts/secrets-test.php
-          php scripts/outbound-request-test.php
-          php scripts/content-portability-test.php
-          php scripts/admin-flash-exception-test.php
-          php scripts/admin-error-messages-test.php
-          php scripts/stream-order-test.php
-          php scripts/palette-consistency-test.php
-          php scripts/admin-css-test.php
-          php scripts/theme-css-test.php
-          php scripts/javascript-cleanup-test.php
-          php scripts/include-closure-test.php
-          php scripts/unreferenced-functions-test.php
-          php scripts/function-exists-guards-test.php
-          php scripts/default-settings-test.php
-          php scripts/release/release-tools-test.php
-
-      - name: Run development smoke test
-        if: ${{ env.BMS_STRICT != '1' }}
-        run: php scripts/smoke-test.php --source-tree
-
-      - name: Run development smoke test in the repository checkout
-        if: ${{ env.BMS_STRICT != '1' }}
-        working-directory: ${{ github.workspace }}
-        run: |
-          # The checkout has a .git folder, which --source-tree skips, and
-          # nothing untracked: the steps above write only outside it.
-          php scripts/smoke-test.php --source-tree
-
-      - name: Run strict release smoke test
-        if: ${{ env.BMS_STRICT == '1' }}
-        run: |
-          # With the release manifest check, which finds any packaged file
-          # the manifest does not list or lists with other bytes; then the
-          # manifest against the extracted package, as an owner has it.
-          php scripts/smoke-test.php
-          php scripts/release/manifest.php --check "$BMS_PACKAGE_ROOT"
-
-      - name: Run ActivityPub foundation test
-        if: always()
-        run: php scripts/activitypub-foundation-test.php
-
-      - name: Run ActivityPub read-only identity test
-        if: always()
-        run: php scripts/activitypub-read-only-test.php
-
-      - name: Run ActivityPub security test
-        if: always()
-        run: php scripts/activitypub-security-test.php
-
-      - name: Run ActivityPub Stage 5 interaction test
-        if: always()
-        run: php scripts/activitypub-interactions-test.php
-
-      - name: Run ActivityPub Stage 6 owner participation test
-        if: always()
-        run: php scripts/activitypub-owner-test.php
-
-      - name: Run ActivityPub Stage 6.5 frontend federation test
-        if: always()
-        run: php scripts/activitypub-following-test.php
-
-      - name: Run ActivityPub cache cleanup regression and negative controls
-        if: always()
-        run: |
-          php scripts/activitypub-cache-cleanup-test.php --negative-control
-          php scripts/activitypub-cache-cleanup-test.php --retention-negative-control
-          php scripts/activitypub-cache-cleanup-test.php
-
-      - name: Run Admin comments helper test
-        if: always()
-        run: php scripts/admin-comments-helpers-test.php
-
-      - name: Run security hardening HTTP regression test
-        if: always()
-        run: php scripts/security-hardening-runtime-test.php
-
-      - name: Run ZIP entries regression test
-        if: always()
-        run: php scripts/zip-entries-runtime-test.php
-
-      - name: Run accounts, sessions, and abuse limits HTTP regression test
-        if: always()
-        run: php scripts/account-security-runtime-test.php
-
-      - name: Run account status and sessions HTTP regression test
-        if: always()
-        run: php scripts/account-status-sessions-runtime-test.php
-
-      - name: Run remembered devices HTTP regression test
-        if: always()
-        run: php scripts/remember-me-runtime-test.php
-
-      - name: Run attempt pruning HTTP regression test
-        if: always()
-        run: php scripts/attempt-pruning-runtime-test.php
-
-      - name: Run rate limits HTTP regression test
-        if: always()
-        run: php scripts/throttle-runtime-test.php
-
-      - name: Run sign-in return HTTP regression test
-        if: always()
-        run: php scripts/login-return-runtime-test.php
-
-      - name: Run trusted proxy client address regression test
-        if: always()
-        run: php scripts/trusted-proxy-runtime-test.php
-
-      - name: Run forwarded HTTPS HTTP regression test
-        if: always()
-        run: php scripts/forwarded-https-runtime-test.php
-
-      - name: Run accounts migration upgrade test
-        if: always()
-        run: php scripts/account-upgrade-test.php
-
-      - name: Run upgrade finish HTTP regression test
-        if: always()
-        run: php scripts/upgrade-finish-runtime-test.php
-
-      - name: Run upgrade backup retention regression test
-        if: always()
-        run: php scripts/upgrade-backup-retention-test.php
-
-      - name: Run after-upgrade HTTP regression test
-        if: always()
-        run: |
-          # Runs PHP's built-in server with the opcode cache.
-          php scripts/after-upgrade-runtime-test.php
-
-      - name: Run installer setup key HTTP regression test
-        if: always()
-        run: php scripts/installer-setup-key-runtime-test.php
-
-      - name: Run installer existing tables HTTP regression test
-        if: always()
-        run: php scripts/installer-existing-tables-runtime-test.php
-
-      - name: Run ActivityPub inbox lookup limits test
-        if: always()
-        run: php scripts/activitypub-inbox-limits-test.php
-
-      - name: Run migration/schema smoke test
-        if: always()
-        run: php scripts/database-smoke-test.php
-
-      - name: Run migration recovery smoke test
-        if: always()
-        run: php scripts/migration-recovery-smoke-test.php
-
-      - name: Run General Settings HTTP regression test
-        if: always()
-        run: php scripts/admin-settings-runtime-test.php
-
-      - name: Run Settings detail HTTP regression test
-        if: always()
-        run: php scripts/admin-settings-detail-runtime-test.php
-
-      - name: Run Theme Settings test
-        if: always()
-        run: php scripts/theme-settings-runtime-test.php
-
-      - name: Run refused Admin actions HTTP regression test
-        if: always()
-        run: php scripts/admin-refused-actions-runtime-test.php
-
-      - name: Run Admin times HTTP regression test
-        if: always()
-        run: php scripts/admin-site-times-runtime-test.php
+      - name: Restore npm's cache for Chrome acceptance
+        if: always() && steps.part.outputs.chrome == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-playwright-core-${{ env.BMS_PLAYWRIGHT_CORE_VERSION }}
 
       - name: Prepare Chrome acceptance
-        # Runs after an earlier failure too, so each browser test that
-        # follows still finds playwright-core and reports its own result.
-        if: always()
+        # Runs after an earlier failure too, so each browser test of the part
+        # still finds playwright-core and reports its own result.
+        if: always() && steps.part.outputs.chrome == 'true'
         run: |
           google-chrome --version
-          npm install --prefix "$RUNNER_TEMP/bms-browser-tools" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+          npm install --prefix "$RUNNER_TEMP/bms-browser-tools" --ignore-scripts --no-audit --no-fund "playwright-core@$BMS_PLAYWRIGHT_CORE_VERSION"
           echo "NODE_PATH=$RUNNER_TEMP/bms-browser-tools/node_modules" >> "$GITHUB_ENV"
 
-      - name: Run revocation confirmation browser regression
-        if: always()
-        env:
-          BMS_REVOCATION_BROWSER_REPORT: ${{ runner.temp }}/bms-revocation-browser
-        run: |
-          node --check scripts/admin-revocation-browser-test.cjs
-          php scripts/admin-revocation-runtime-test.php
+      - name: Restore the cache of earlier release ZIPs
+        if: steps.part.outputs.release_zips == 'true' && env.BMS_STRICT == '1'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bms-release-zips
+          key: release-zips-${{ hashFiles('BUILDS.json') }}
+          restore-keys: release-zips-
 
+      - name: Prepare earlier release ZIPs for the upgrade tests
+        if: steps.part.outputs.release_zips == 'true' && env.BMS_STRICT == '1'
+        working-directory: ${{ github.workspace }}
+        run: |
+          # The public releases no build commit reproduces, with the bytes
+          # BUILDS.json records: kept from the cache, or downloaded from their
+          # GitHub releases. upgrade-from.php reads them from BMS_RELEASE_ZIPS.
+          php scripts/release/ci-tests.php release-zips "$RUNNER_TEMP/bms-release-zips"
+          echo "BMS_RELEASE_ZIPS=$RUNNER_TEMP/bms-release-zips" >> "$GITHUB_ENV"
+
+      - name: Run this part's tests
+        # One at a time, as scripts/release/ci-tests.json gives each, after
+        # an earlier failure too. Each test's output is a group of this log,
+        # and a failed test is named in an error annotation. The step ends
+        # with every test, its result and its time, then the last lines of
+        # each failed test's output.
+        if: ${{ !cancelled() }}
+        working-directory: ${{ github.workspace }}
+        run: php scripts/release/ci-tests.php run --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }} --results "$RUNNER_TEMP/bms-part-results"
+
+      # The evidence of the browser tests, uploaded by the part that ran the
+      # test, under the name it had before the tests ran in parts.
       - name: Retain synthetic revocation browser evidence
-        if: always() && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',revocation-browser,')
         uses: actions/upload-artifact@v4
         with:
-          name: revocation-browser-${{ strategy.job-index }}
+          name: revocation-browser-${{ matrix.job_index }}
           path: ${{ runner.temp }}/bms-revocation-browser/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Run System interface HTTP regression test${{ matrix.system_chrome && ', with Chrome acceptance' || '; Chrome acceptance runs in the PHP 8.3 jobs' }}
-        if: always()
-        env:
-          BMS_SYSTEM_BROWSER_REPORT: ${{ matrix.system_chrome && format('{0}/bms-system-browser', runner.temp) || '' }}
-          BMS_SYSTEM_BROWSER_ELSEWHERE: ${{ !matrix.system_chrome && 'it runs in the PHP 8.3 jobs, MySQL current LTS and MariaDB current LTS, not in this one' || '' }}
-        run: php scripts/admin-system-runtime-test.php
+          overwrite: true
 
       - name: Retain synthetic System browser evidence
-        if: always() && matrix.system_chrome && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',system-browser-evidence,')
         uses: actions/upload-artifact@v4
         with:
-          name: system-browser-evidence-${{ strategy.job-index }}
+          name: system-browser-evidence-${{ matrix.job_index }}
           path: |
             ${{ runner.temp }}/bms-system-browser/evidence/browser-results.json
             ${{ runner.temp }}/bms-system-browser/screenshots/*.png
           if-no-files-found: error
           retention-days: 14
-
-      - name: Run Admin navigation HTTP and browser regression test
-        if: always()
-        run: |
-          node --check scripts/admin-navigation-browser-test.cjs
-          php scripts/admin-navigation-runtime-test.php
-
-      - name: Run Content management HTTP regression test
-        if: always()
-        run: php scripts/admin-content-runtime-test.php
-
-      - name: Run Pages management and editor HTTP regression test
-        if: always()
-        run: php scripts/admin-pages-runtime-test.php
-
-      - name: Run Page lifecycle HTTP regression test
-        if: always()
-        run: |
-          php scripts/page-lifecycle-runtime-test.php
-          php scripts/page-restore-runtime-test.php
-
-      - name: Run atomic Page creation runtime and browser regression
-        if: always()
-        env:
-          BMS_CREATION_BROWSER_REPORT: ${{ runner.temp }}/bms-creation-browser
-        run: |
-          node --check scripts/page-creation-browser-test.cjs
-          php scripts/page-creation-runtime-test.php
+          overwrite: true
 
       - name: Retain synthetic Page creation browser evidence
-        if: always() && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',page-creation-browser,')
         uses: actions/upload-artifact@v4
         with:
-          name: page-creation-browser-${{ strategy.job-index }}
+          name: page-creation-browser-${{ matrix.job_index }}
           path: ${{ runner.temp }}/bms-creation-browser/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Run Admin inline handler HTTP and browser regression
-        if: always()
-        run: |
-          node --check scripts/admin-inline-handlers-browser-test.cjs
-          php scripts/admin-inline-handlers-runtime-test.php
-
-      - name: Run script loading regression
-        if: always()
-        run: php scripts/script-loading-runtime-test.php
-
-      - name: Run stepped export and import browser regression
-        if: always()
-        env:
-          BMS_STEPPED_OPERATIONS_EVIDENCE: ${{ runner.temp }}/bms-stepped-operations
-        run: |
-          node --check scripts/stepped-operations-browser-test.cjs
-          php scripts/stepped-operations-runtime-test.php
+          overwrite: true
 
       - name: Retain synthetic stepped export and import browser evidence
-        if: always() && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',stepped-operations-browser,')
         uses: actions/upload-artifact@v4
         with:
-          name: stepped-operations-browser-${{ strategy.job-index }}
+          name: stepped-operations-browser-${{ matrix.job_index }}
           path: ${{ runner.temp }}/bms-stepped-operations
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Run editor round-trip browser regression
-        if: always()
-        run: |
-          node --check scripts/editor-roundtrip-browser-test.cjs
-          php scripts/editor-roundtrip-runtime-test.php
-
-      - name: Run editor Markdown corpus browser regression
-        if: always()
-        run: |
-          node --check scripts/editor-markdown-corpus-browser-test.cjs
-          php scripts/editor-markdown-corpus-runtime-test.php
-
-      - name: Run editor browser copies regression
-        if: always()
-        run: |
-          node --check scripts/editor-autosave-copies-browser-test.cjs
-          php scripts/editor-autosave-copies-runtime-test.php
-
-      - name: Run editor server autosave browser regression
-        if: always()
-        run: |
-          node --check scripts/editor-server-autosave-browser-test.cjs
-          php scripts/editor-server-autosave-runtime-test.php
-
-      - name: Run palette consistency browser regression
-        if: always()
-        env:
-          BMS_PALETTE_REPORT: ${{ runner.temp }}/bms-palette-browser
-        run: |
-          node --check scripts/palette-browser-test.cjs
-          php scripts/palette-runtime-test.php
+          overwrite: true
 
       - name: Retain synthetic palette browser evidence
-        if: always() && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',palette-browser,')
         uses: actions/upload-artifact@v4
         with:
-          name: palette-browser-${{ strategy.job-index }}
+          name: palette-browser-${{ matrix.job_index }}
           path: ${{ runner.temp }}/bms-palette-browser
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Run dead Admin CSS browser regression (PHP 8.3 / MySQL current LTS job only)
-        if: always() && matrix.browser_css
-        env:
-          BMS_ADMIN_CSS_REPORT: ${{ runner.temp }}/bms-admin-css
-        run: |
-          node --check scripts/admin-tour-browser.cjs
-          php scripts/admin-css-runtime-test.php
+          overwrite: true
 
       - name: Retain dead Admin CSS browser results
-        if: always() && matrix.browser_css && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',admin-css-browser,')
         uses: actions/upload-artifact@v4
         with:
           name: admin-css-browser
@@ -720,17 +479,10 @@ jobs:
             ${{ runner.temp }}/bms-admin-css/*.log
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Run dead theme CSS browser regression (PHP 8.3 / MySQL current LTS job only)
-        if: always() && matrix.browser_css
-        env:
-          BMS_THEME_CSS_REPORT: ${{ runner.temp }}/bms-theme-css
-        run: |
-          node --check scripts/public-tour-browser.cjs
-          php scripts/theme-css-runtime-test.php
+          overwrite: true
 
       - name: Retain dead theme CSS browser results
-        if: always() && matrix.browser_css && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',theme-css-browser,')
         uses: actions/upload-artifact@v4
         with:
           name: theme-css-browser
@@ -740,304 +492,122 @@ jobs:
             ${{ runner.temp }}/bms-theme-css/*.log
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Run service worker browser regression
-        if: always()
-        env:
-          BMS_SERVICE_WORKER_REPORT: ${{ runner.temp }}/bms-service-worker
-        run: |
-          node --check scripts/service-worker-browser.cjs
-          php scripts/service-worker-runtime-test.php
+          overwrite: true
 
       - name: Retain service worker browser results
-        if: always() && !inputs.rehearse_strict
+        if: always() && !inputs.rehearse_strict && contains(steps.part.outputs.artifacts, ',service-worker-browser,')
         uses: actions/upload-artifact@v4
         with:
-          name: service-worker-browser-${{ strategy.job-index }}
+          name: service-worker-browser-${{ matrix.job_index }}
           path: ${{ runner.temp }}/bms-service-worker
           if-no-files-found: ignore
           retention-days: 14
-
-      - name: Run pending share test
-        if: always()
-        run: php scripts/share-target-pending-runtime-test.php
-
-      - name: Run Media library HTTP regression test
-        if: always()
-        run: php scripts/admin-media-runtime-test.php
-
-      - name: Run Comments and accounts HTTP regression test
-        if: always()
-        run: php scripts/admin-comments-management-runtime-test.php
-
-      - name: Run Dashboard HTTP regression test
-        if: always()
-        run: php scripts/admin-dashboard-runtime-test.php
-
-      - name: Run export archive HTTP regression test
-        if: always()
-        run: php scripts/export-archive-runtime-test.php
-
-      - name: Run export and import round trip HTTP regression test
-        if: always()
-        run: php scripts/export-import-roundtrip-runtime-test.php
-
-      - name: Run web server URL and routing HTTP regression test
-        if: always()
-        env:
-          # GitHub's Ubuntu runners have Apache, Nginx and PHP-FPM: a server
-          # that is missing fails the test instead of being skipped.
-          BMS_WEB_SERVER_TEST_REQUIRE: builtin,apache,nginx
-        run: php scripts/web-server-runtime-test.php
-
-      - name: Run import federation safety HTTP regression test
-        if: always()
-        run: php scripts/import-federation-runtime-test.php
-
-      - name: Run scheduled-post federation HTTP regression test
-        if: always()
-        run: php scripts/scheduled-federation-runtime-test.php
-
-      - name: Run migration 0030 upgrade test
-        if: always()
-        run: php scripts/federation-withheld-upgrade-test.php
-
-      - name: Run pre-ActivityPub post federation HTTP regression test
-        if: always()
-        run: php scripts/preap-federation-runtime-test.php
-
-      - name: Run migration 0031 upgrade test
-        if: always()
-        run: php scripts/federation-history-upgrade-test.php
-
-      - name: Run large export and import HTTP regression test
-        if: always()
-        run: |
-          df -h "${TMPDIR:-/tmp}"
-          php scripts/large-import-runtime-test.php
-
-      - name: Run importer HTTP regression test
-        if: always()
-        run: php scripts/importers-runtime-test.php
-
-      - name: Run plain text from HTML regression test
-        if: always()
-        run: php scripts/plain-text-blocks-runtime-test.php
-
-      - name: Run link recovery HTTP regression test
-        if: always()
-        run: php scripts/link-recovery-runtime-test.php
-
-      - name: Run editor recovery HTTP regression test
-        if: always()
-        run: php scripts/editor-recovery-runtime-test.php
-
-      - name: Run editor recovery differential browser test
-        if: always()
-        run: |
-          node --check scripts/editor-recovery-differential-browser-test.cjs
-          php scripts/editor-recovery-differential-test.php
-
-      - name: Run editor fidelity browser regression
-        if: always()
-        run: php scripts/editor-fidelity-runtime-test.php
-
-      - name: Run text for titles, descriptions, and feeds HTTP regression test
-        if: always()
-        run: php scripts/seo-text-runtime-test.php
-
-      - name: Run remote reply text HTTP regression test
-        if: always()
-        run: php scripts/activitypub-reply-lines-runtime-test.php
-
-      - name: Run abandoned temporary files HTTP regression test
-        if: always()
-        run: php scripts/temporary-files-runtime-test.php
-
-      - name: Run public header post count HTTP regression test
-        if: always()
-        run: php scripts/public-header-count-runtime-test.php
-
-      - name: Run page dependencies HTTP regression test
-        if: always()
-        run: php scripts/page-dependencies-runtime-test.php
-
-      - name: Run feed, sitemap, and robots.txt HTTP regression test
-        if: always()
-        run: php scripts/protocol-responses-runtime-test.php
-
-      - name: Run Stream order equivalence HTTP regression test
-        if: always()
-        run: php scripts/stream-order-equivalence-runtime-test.php
-
-      - name: Run large archive HTTP regression test
-        if: always()
-        run: php scripts/large-archive-runtime-test.php
-
-      - name: Run migration 0032 upgrade test
-        if: always()
-        run: php scripts/markdown-path-index-upgrade-test.php
-
-      - name: Run migration 0033 upgrade test
-        if: always()
-        run: php scripts/stream-order-upgrade-test.php
-
-      - name: Run Stream order keys HTTP regression test
-        if: always()
-        run: php scripts/stream-sort-key-runtime-test.php
-
-      - name: Run migration 0034 upgrade test
-        if: always()
-        run: php scripts/import-previews-upgrade-test.php
-
-      - name: Run migration 0035 upgrade test
-        if: always()
-        run: php scripts/pwa-colors-upgrade-test.php
-
-      - name: Run migration 0036 upgrade test
-        if: always()
-        run: php scripts/generated-text-upgrade-test.php
-
-      - name: Run migration 0037 upgrade test
-        if: always()
-        run: php scripts/trash-generated-text-upgrade-test.php
-
-      - name: Run entry points test on a fresh and an upgraded site
-        if: always()
-        run: |
-          # v0.8.7 (2e25085), fetched above for the Editor Recovery
-          # differential test, installs the site that is then upgraded. The
-          # source checked is the extracted package, as an owner unpacks it:
-          # a packaged file that needs a repository-only one fails here.
-          export BMS_ENTRY_POINTS_V087="$BMS_EDITOR_RECOVERY_BUILDS/v0.8.7"
-          export BMS_ENTRY_POINTS_SOURCE="$BMS_PACKAGE_ROOT"
-          php scripts/entry-points-runtime-test.php
-
-      - name: Run upgrades from v0.8.3 and v0.8.7
-        if: ${{ always() && env.BMS_STRICT != '1' }}
-        working-directory: ${{ github.workspace }}
-        run: |
-          # In the repository checkout, which upgrade-from.php needs. v0.8.3,
-          # the latest public release, and v0.8.7, the last delivered build,
-          # each rebuilt from its build commit and checked against BUILDS.json,
-          # are installed in disposable sites and upgraded to a test package of
-          # this commit, each with its own owner-run helper and, in another
-          # site, its own Admin > Upgrade. The test package is bumped and built
-          # in a disposable clone, never pushed or delivered, and removed.
-          php scripts/release/upgrade-from.php --path=both 0.8.3 0.8.7
-
-      - name: Run default settings test on a fresh install
-        if: always()
-        run: php scripts/default-settings-runtime-test.php
-
-      - name: Run content folders test
-        if: always()
-        run: php scripts/content-folders-runtime-test.php
-
-      - name: Run imports in steps HTTP regression test
-        if: always()
-        run: php scripts/import-steps-runtime-test.php
-
-      - name: Run exports in steps HTTP regression test
-        if: always()
-        run: php scripts/export-steps-runtime-test.php
-
-      - name: Run export and import between sites HTTP regression test
-        if: always()
-        run: php scripts/export-import-sites-runtime-test.php
-
-      - name: Run deterministic Remote API server startup regression
-        if: always()
-        run: |
-          php scripts/api-test-server-test.php
-          php scripts/api-test-server-negative-test.php
-
-      - name: Run Remote API database smoke test
-        if: always()
-        run: |
-          php scripts/api-database-smoke-test.php
-          php scripts/api-test-server-integration-test.php
-
-      - name: Run Remote API error messages HTTP regression test
-        if: always()
-        run: php scripts/api-error-messages-runtime-test.php
-
-      - name: Run API Allow header HTTP regression test
-        if: always()
-        run: php scripts/api-allow-header-runtime-test.php
-
-      - name: Run API media temporary files test
-        if: always()
-        run: php scripts/api-media-temp-runtime-test.php
-
-      - name: Run API idempotency test
-        if: always()
-        run: php scripts/api-idempotency-runtime-test.php
-
-      - name: Run pending account counts test
-        if: always()
-        run: php scripts/user-pending-counts-runtime-test.php
-
-      - name: Run public notices HTTP regression test
-        if: always()
-        run: php scripts/public-notices-runtime-test.php
-
-      - name: Run public action notices HTTP regression test
-        if: always()
-        run: php scripts/public-action-notices-runtime-test.php
-
-      - name: Run like cookie HTTP regression test
-        if: always()
-        run: php scripts/like-cookie-runtime-test.php
-
-      - name: Run likes table test
-        if: always()
-        run: php scripts/likes-table-runtime-test.php
-
-      - name: Run mail relay upgrade test
-        if: always()
-        run: php scripts/mail-relay-upgrade-test.php
-
-      - name: Run public sessions HTTP regression test
-        if: always()
-        run: php scripts/public-sessions-runtime-test.php
-
-      - name: Run Markdown import HTTP regression test
-        if: always()
-        run: php scripts/markdown-folders-runtime-test.php
-
-      - name: Run import memory HTTP regression test
-        if: always()
-        run: php scripts/import-memory-runtime-test.php
-
-      - name: Run imported media hold HTTP regression test
-        if: always()
-        run: php scripts/import-media-hold-runtime-test.php
-
-      - name: Run Profile export HTTP regression test
-        if: always()
-        run: php scripts/profile-export-runtime-test.php
-
-      - name: Run upgrades from every public release to the release package
-        if: ${{ always() && env.BMS_STRICT == '1' }}
-        working-directory: ${{ github.workspace }}
-        run: |
-          # In the repository checkout, which upgrade-from.php needs. Every
-          # public release in the supported upgrade range, and the newest
-          # build in BUILDS.json older than the package, each with the bytes
-          # BUILDS.json records, are installed in disposable sites and upgraded
-          # to the release package, each with its own owner-run helper where
-          # it has one and, in another site, its own Admin > Upgrade. A release
-          # that needs a newer PHP than this job's is skipped, and the output
-          # says so.
-          php scripts/release/upgrade-from.php --path=both --to "$BMS_PACKAGE_ZIP" --supported --last
+          overwrite: true
 
       - name: Record release package checksum
         if: ${{ env.BMS_STRICT == '1' }}
         run: sha256sum "$BMS_PACKAGE_ZIP"
 
+      - name: Keep this part's job status with its results
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          BMS_JOB_STATUS: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bms-part-results"
+          echo "$BMS_JOB_STATUS" > "$RUNNER_TEMP/bms-part-results/job-status"
+
+      - name: Upload this part's results for its setup's check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-results-${{ matrix.setup }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/bms-part-results/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # Each setup's check, with the name the setup's one database job had
+  # before its tests ran in parts. scripts/release/ci-tests.php verify reads
+  # the results every part uploaded: the check passes only when every part
+  # of the setup passed and every test of the setup's list ran in exactly
+  # one part. On the strict path, PHP 8.3 / MySQL current LTS then uploads
+  # the release-candidate package, with the bytes its parts tested.
+  php-database-matrix:
+    name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
+    needs: [path-filter, php-database-parts]
+    if: ${{ !cancelled() && needs.path-filter.outputs.database == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - setup: php81-mysql
+            php: '8.1'
+            database_label: 'MySQL 8.0 floor'
+          - setup: php81-mariadb
+            php: '8.1'
+            database_label: 'MariaDB 10.6 floor'
+          - setup: php83-mysql
+            php: '8.3'
+            database_label: 'MySQL current LTS'
+            release_candidate: true
+          - setup: php83-mariadb
+            php: '8.3'
+            database_label: 'MariaDB current LTS'
+          - setup: php84-mariadb
+            php: '8.4'
+            database_label: 'MariaDB current LTS, server at UTC+05:45'
+          - setup: php85-mysql
+            php: '8.5'
+            database_label: 'MySQL current LTS'
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: Download the results of this setup's parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-results-${{ matrix.setup }}-*
+          path: ${{ runner.temp }}/bms-part-results
+
+      - name: Check that every part passed, and each test ran in one part
+        id: verify
+        if: ${{ !cancelled() }}
+        env:
+          BMS_CHECK_NAME: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
+        run: php scripts/release/ci-tests.php verify --setup ${{ matrix.setup }} --name "$BMS_CHECK_NAME" "$RUNNER_TEMP/bms-part-results"
+
+      - name: Build the release-candidate package
+        if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
+        # The release ZIP of this commit, as each part built it. Writes
+        # BMS_PACKAGE_NAME and BMS_PACKAGE_ZIP for the steps below.
+        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" "$RUNNER_TEMP/bms-test-tree"
+
+      - name: Record release package checksum
+        if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
+        # The package uploaded must be the one every part tested.
+        env:
+          BMS_TESTED_SHA256: ${{ steps.verify.outputs.package_sha256 }}
+        run: |
+          sha256sum "$BMS_PACKAGE_ZIP"
+          if [ "$(sha256sum "$BMS_PACKAGE_ZIP" | cut -d' ' -f1)" != "$BMS_TESTED_SHA256" ]; then
+            echo "::error::This package is not the one the parts tested: they tested ${BMS_TESTED_SHA256:-packages that differ}."
+            exit 1
+          fi
+
       - name: Upload release-candidate package
-        if: ${{ matrix.release_candidate && env.BMS_STRICT == '1' && !inputs.rehearse_strict }}
+        if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BMS_PACKAGE_NAME }}

@@ -21,8 +21,10 @@
  * - the change is committed in TREE, by a fixed author.
  *
  * Nothing is pushed: the tool runs no git push, and the workflow's token may
- * only read the repository. A rehearsal uploads no artifact. The version
- * number stays free: a commit that leaves the runner is never made.
+ * only read the repository. A rehearsal uploads no package and no browser
+ * evidence, only each CI part's test results, which its setup's check
+ * reads. The version number stays free: a commit that leaves the runner is
+ * never made.
  *
  * TREE is the checkout of the current folder, and must be a Git checkout
  * with no change and no untracked file. Outside GitHub Actions, name a
@@ -125,5 +127,5 @@ $changed = array_values(array_filter(explode("\n", bmr_git($tree, ['diff', '--na
 
 fwrite(STDOUT, 'Rehearsal: v' . $from . ' -> v' . $version . ' in commit ' . $made . ' of ' . $commit . ', in this checkout only.' . "\n"
     . 'Changed: ' . implode(', ', $changed) . "\n"
-    . 'Nothing is pushed, nothing is uploaded, and v' . $version . ' stays free.' . "\n");
+    . 'Nothing is pushed, no package is uploaded, and v' . $version . ' stays free.' . "\n");
 exit(0);
