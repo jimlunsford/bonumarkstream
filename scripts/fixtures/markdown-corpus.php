@@ -200,6 +200,11 @@ function corpus_cases(): array
         ['inline-img-quotes', "Single: <img src='/media/single.jpg' alt='Single &amp; \"quoted\"' title='Single title'>, double: <img src=\"/media/double.jpg\" alt=\"Double\"> and lazy <img data-src='/media/lazy-single.jpg' alt='Lazy'>. End of quotes.", [
             ['p', 'End of quotes.', ' Edited.', 'End of quotes.', 'End of quotes. Edited.'],
         ]],
+        // Work 65D: an <img> tag in place of a link's or an image's address
+        // is that address, in angle brackets; elsewhere it is an image.
+        ['inline-img-addresses', "See [the logo](<img/logo.png>), ![Logo](<img/logo.png> \"Logo\") and [a clip](<img/clip.mp3>), with a raw <img src=\"/media/raw.jpg\" alt=\"Raw\"> image. End of img addresses.", [
+            ['p', 'End of img addresses.', ' Edited.', 'End of img addresses.', 'End of img addresses. Edited.'],
+        ]],
         // Images and media at absolute addresses (Work 59C, M15).
         ['inline-remote-media', "Remote: ![A remote photo](https://example.com/photos/remote.png \"Remote title\"), a raw <img src=\"https://example.com/raw-remote.jpg\" alt=\"Raw remote\"> and [A remote clip](https://example.com/media/remote-clip.mp4). End of remote media.", [
             ['p', 'End of remote media.', ' Edited.', 'End of remote media.', 'End of remote media. Edited.'],

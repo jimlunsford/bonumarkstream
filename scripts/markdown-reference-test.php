@@ -655,6 +655,24 @@ $claims = [
     'An `<img>` tag without an address is removed.' => [
         ref_is('<img alt="none">', '<p></p>'),
     ],
+    'Written in place of a link\'s or an image\'s address, an `<img>` tag is that address, in angle brackets, whatever it starts with: `[The logo](<img/logo.png>)` links `img/logo.png`.' => [
+        ref_is('[The logo](<img/logo.png>)', '<p><a href="img/logo.png">The logo</a></p>'),
+        ref_is('[x](<img.png>)', '<p><a href="img.png">x</a></p>'),
+        ref_is('[x](<IMG.png> "T")', '<p><a href="IMG.png" title="T">x</a></p>'),
+        ref_is('![Logo](<img/logo.png> "Logo")', '<p><img src="img/logo.png" alt="Logo" loading="lazy" decoding="async" title="Logo"></p>'),
+        ref_is("![Logo](\n<img/logo.png>)", '<p><img src="img/logo.png" alt="Logo" loading="lazy" decoding="async"></p>'),
+        ref_is('[A clip](<img/clip.mp3>)', '<p><audio controls preload="metadata" src="img/clip.mp3"></audio></p>'),
+        // As any address in angle brackets: its spaces are written as %20,
+        // and one that is refused points at #.
+        ref_has('[x](<img src=/m/a.jpg>)', 'href="img%20src=/m/a.jpg"'),
+        ref_is('[x](<img src="/m/a.jpg">)', '<p><a href="#">x</a></p>'),
+        // Elsewhere, and where no link or image takes it, it is a tag.
+        ref_is('A <img src="/m/a.jpg" alt="A"> and [b](<img/b.png>).', '<p>A <img src="/m/a.jpg" alt="A" loading="lazy" decoding="async"> and <a href="img/b.png">b</a>.</p>'),
+        ref_is('[](<img src="/m/a.jpg">)', '<p>[](<img src="/m/a.jpg" alt="Imported image" loading="lazy" decoding="async">)</p>'),
+        ref_is('[x]( <img src="/m/a.jpg">)', '<p>[x]( <img src="/m/a.jpg" alt="Imported image" loading="lazy" decoding="async">)</p>'),
+        ref_is('[x](<img src="/m/a.jpg"> "`t`")', '<p>[x](<img src="/m/a.jpg" alt="Imported image" loading="lazy" decoding="async"> "<code>t</code>")</p>'),
+        ref_is('`[x](<img.png>)`', '<p><code>[x](&lt;img.png&gt;)</code></p>'),
+    ],
     'To make an image a link, put it in a link\'s label: `[![A harbor at dusk](/media/2026/01/harbor.jpg)](https://example.com/)`.' => [
         ref_is('[![A harbor at dusk](/media/2026/01/harbor.jpg)](https://example.com/)', '<p><a href="https://example.com/"><img src="/media/2026/01/harbor.jpg" alt="A harbor at dusk" loading="lazy" decoding="async"></a></p>'),
     ],

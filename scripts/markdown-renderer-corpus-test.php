@@ -135,6 +135,14 @@
  *   line break, which stays text. Node.js runs mdRenderMarkdown() on 6,000
  *   generated paragraphs, and each must show the images, with the same
  *   address, alt text, and title, that bms_markdown_to_html() shows.
+ * - Item 6: an <img> tag written in place of a link's or an image's address
+ *   is that address, in angle brackets, whatever it starts with, and one
+ *   that no link or image takes is an image, as elsewhere. The corpus case
+ *   inline-img-addresses must render 7afeee0's HTML with its link, image,
+ *   and audio player shown. Node.js runs mdRenderMarkdown() on 6,000
+ *   generated paragraphs with such tags, and each must show the images,
+ *   links, and media players, with the same addresses, text, and titles,
+ *   that bms_markdown_to_html() shows.
  *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
@@ -283,6 +291,11 @@ $work65d = [
     'leading-indented-title' => [
         'public' => ['<p>Alpha paragraph.</p>' => "<p># Leading title</p>\n<p>Alpha paragraph.</p>"],
         'plain' => [],
+    ],
+    // Item 6: an <img> tag in place of a link's or an image's address is
+    // that address, in angle brackets.
+    'inline-img-addresses' => [
+        'See [the logo](),  and [a clip](),' => 'See <a href="img/logo.png">the logo</a>, <img src="img/logo.png" alt="Logo" loading="lazy" decoding="async" title="Logo"> and <audio controls preload="metadata" src="img/clip.mp3"></audio>,',
     ],
 ];
 
@@ -1343,6 +1356,86 @@ foreach ($lineInputs as $index => $value) {
     }
 }
 renderer_check(isset($lineRenders['html']) && $differences === [] && $shown > 400 && $wrapped > 150 && $nextLine > 10 && $angleLines > 300, 'mdRenderMarkdown() shows the images bms_markdown_to_html() shows, with the same address, alt text, and title, in ' . (count($lineInputs) - count($differences)) . ' of ' . count($lineInputs) . ' generated paragraphs: ' . $shown . ' with images, ' . $wrapped . ' of them with a new line before the first ")", and ' . $nextLine . ' that go on from "![x](" to a new line and "<"; ' . $angleLines . ' paragraphs start with an address in angle brackets over two lines'
+    . ($differences === [] ? '' : '; not in ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), array_slice($differences, 0, 5)))));
+
+/**
+ * Work 65D, item 6: the images, and the links and media players with an
+ * address other than #, in an HTML fragment, in order: [tag, address, alt
+ * text or label, title or null]. A link to # is left out: the editor shows
+ * an image whose address is refused as written, where a link to # can
+ * start, and the public page leaves that image out.
+ */
+function renderer_elements(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8"><body>' . str_replace("\0", "\u{FFFD}", $html) . '</body>', LIBXML_NOERROR);
+    libxml_clear_errors();
+    $elements = [];
+    foreach ((new DOMXPath($document))->query('//img | //a | //audio | //video') ?: [] as $node) {
+        if (!$node instanceof DOMElement) {
+            continue;
+        }
+        $tag = $node->tagName;
+        $address = $node->getAttribute($tag === 'a' ? 'href' : 'src');
+        if ($tag === 'a' && $address === '#') {
+            continue;
+        }
+        $elements[] = [$tag, $address, $tag === 'img' ? $node->getAttribute('alt') : $node->textContent, $node->hasAttribute('title') ? $node->getAttribute('title') : null];
+    }
+    return $elements;
+}
+
+// Work 65D, item 6: an <img> tag written in place of a link's or an image's
+// address is that address, in angle brackets, in the editor as on the
+// public page, and a tag there that no link or image takes is an image in
+// both. Each generated input is a paragraph that starts with such a place:
+// mdRenderMarkdown() must show the images, links, and media players
+// bms_markdown_to_html() shows, with the same addresses, text, and titles.
+// Every <img> tag the inputs hold is closed, its attributes are quoted, and
+// one without an address is in a link or an image that ends after it; no
+// image is left open. The public page leaves out a tag without an address
+// and an image whose address is refused, where the editor shows each as
+// text, with the links and images in it, and only the editor reads an
+// attribute without quotes.
+mt_srand(6506);
+$tagPieces = [')', ')', ' "t")', '"t"', ' "`t`")', ' ', ' ', "\n", "\n", "  \n", "\t", "\0", "\f", "\x0B", '[y](<img/c.png>)', '[w](<img src="/m/a.jpg">)', '![z](<img/d.png> "z")', '](', '`', '<img src="/m/c.jpg">', "<img alt='C' src='/m/c.jpg'>", 'x', '&', '"', ']', '(', '<', '[v](', '](<img src="/m/a.jpg">'];
+$tagStarts = ['[x](<img.png>)', '[x](<img/logo.png> "t")', '![x](<img/logo.png>)', "[x](\n<img/logo.png>)", '[x]( <img/logo.png>)', '![x]( <img/logo.png> )', "![x](<img/logo.png>  \n\"t\")", "[x](<img/logo.png>\n)", '[x](<IMG.png> "`t`")', '[x](<img.mp3>)', "[x](<img.png>\t)", "![x](<img.png>\f)", '![x]( <img src="/m/a.jpg">', "![x](\n<img src='/m/b.jpg'>", '![x](<img alt="A" src="/m/c.jpg">', 'see ](<img src="/m/a.jpg">', '[](<img src="/m/b.jpg">', '[x](<img src="/m/a.jpg">', '[x](<img alt="A" src="/m/c.jpg"> "t"'];
+$tagInputs = [];
+while (count($tagInputs) < 6000) {
+    $value = $tagStarts[mt_rand(0, count($tagStarts) - 1)];
+    for ($j = mt_rand(0, 8); $j > 0; $j--) {
+        $value .= $tagPieces[mt_rand(0, count($tagPieces) - 1)];
+    }
+    $value .= mt_rand(0, 1) === 1 ? ')' : '';
+    // One paragraph: no line is blank or starts another block.
+    $paragraph = true;
+    foreach (explode("\n", $value) as $line) {
+        $paragraph = $paragraph && preg_match('/^(?:#|>|```|[-*+]\s|\d+\.\s|\|)/', trim($line)) !== 1 && trim($line) !== '';
+    }
+    if ($paragraph) {
+        $tagInputs[] = $value;
+    }
+}
+$tagRenders = renderer_editor_html($source . '/assets/editor.js', $tagInputs);
+renderer_check(isset($tagRenders['html']), 'Node.js runs mdRenderMarkdown() from assets/editor.js on the item 6 paragraphs' . (isset($tagRenders['error']) ? ' (' . $tagRenders['error'] . ')' : ''));
+$differences = [];
+$addresses = 0;
+$tags = 0;
+foreach ($tagInputs as $index => $value) {
+    $server = renderer_elements(bms_markdown_to_html($value, false));
+    if ($server !== renderer_elements((string)($tagRenders['html'][$index] ?? ''))) {
+        $differences[] = $value;
+        continue;
+    }
+    foreach ($server as $element) {
+        // An address that starts with img, read from angle brackets; a raw
+        // tag's image, read where no link or image took it.
+        $addresses += preg_match('/^img\b/i', $element[1]) === 1 ? 1 : 0;
+        $tags += $element[0] === 'img' && preg_match('#^/m/[abc]\.jpg$#', $element[1]) === 1 ? 1 : 0;
+    }
+}
+renderer_check(isset($tagRenders['html']) && $differences === [] && $addresses > 1500 && $tags > 500, 'mdRenderMarkdown() shows the images, links, and media players bms_markdown_to_html() shows, with the same addresses, text, and titles, in ' . (count($tagInputs) - count($differences)) . ' of ' . count($tagInputs) . ' generated paragraphs with <img> tags in place of an address: ' . $addresses . ' addresses that start with img, and ' . $tags . ' images from tags no link or image took'
     . ($differences === [] ? '' : '; not in ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), array_slice($differences, 0, 5)))));
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";

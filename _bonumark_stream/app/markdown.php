@@ -534,27 +534,72 @@ function bms_markdown_contains_placeholder(string $value): bool
     return str_contains($value, bms_markdown_placeholder_marker());
 }
 
+/**
+ * Raw <img> tags in inline text become images, each held as a placeholder.
+ * An <img> tag written where a link's or an image's address goes, in angle
+ * brackets, as in [Logo](<img/logo.png>), is that address, whatever it
+ * starts with: it is left as text for the image and link rules, and
+ * bms_markdown_normalize_raw_images_left() reads it as a tag where neither
+ * takes it. That place is "](", white space if any, the tag on one line
+ * without "<" inside it, then a title or white space if any, and ")".
+ */
 function bms_markdown_normalize_raw_images(string $text, array &$placeholders, string $nonce = ''): string
 {
     if ($nonce === '') {
         $nonce = bms_markdown_placeholder_nonce();
     }
-    return preg_replace_callback('#<img\b([^>]*)>#i', static function (array $matches) use (&$placeholders, $nonce): string {
-        $attributes = bms_markdown_one_line((string)($matches[1] ?? ''));
-        if (bms_markdown_contains_placeholder($attributes)) {
-            // A placeholder inside raw image attributes is left as text.
+    return preg_replace_callback('#(\]\([ \t\x0B\0]*+(?=<[^<>\r\n]*+>(?:\s+"[^"]*"|[ \t\x0B\0]*+)\)))?<img\b([^>]*)>#i', static function (array $matches) use (&$placeholders, $nonce): string {
+        if (($matches[1] ?? '') !== '') {
             return (string)$matches[0];
         }
-        $src = bms_markdown_image_source_from_attributes($attributes);
-        if ($src === '') {
-            return '';
-        }
-        $alt = bms_markdown_attribute_value($attributes, 'alt');
-        $title = bms_markdown_attribute_value($attributes, 'title');
-        $key = bms_markdown_placeholder_key($nonce, count($placeholders));
-        $placeholders[$key] = bms_markdown_image_html($src, $alt !== '' ? $alt : 'Imported image', $title);
-        return $key;
+        return bms_markdown_raw_image((string)$matches[0], (string)($matches[2] ?? ''), $placeholders, $nonce);
     }, $text) ?? $text;
+}
+
+/**
+ * The <img> tags bms_markdown_normalize_raw_images() left in an address's
+ * place that no image or link took as its address, in the text the inline
+ * rules escaped: each is read as a tag, as anywhere else. The tags are found
+ * as that function finds them, so a tag it read is never read again; one it
+ * left unchanged, read again, is left unchanged again.
+ */
+function bms_markdown_normalize_raw_images_left(string $text, array &$placeholders, string $nonce): string
+{
+    if (stripos($text, '&lt;img') === false) {
+        return $text;
+    }
+    return preg_replace_callback('/(\]\([ \t\x0B\0]*+)?&lt;img\b(?:[^&]++|&(?!gt;))*+&gt;/i', static function (array $matches) use (&$placeholders, $nonce): string {
+        $place = (string)($matches[1] ?? '');
+        if ($place === '') {
+            return (string)$matches[0];
+        }
+        $written = substr((string)$matches[0], strlen($place));
+        $tag = htmlspecialchars_decode($written, ENT_NOQUOTES);
+        $image = bms_markdown_raw_image($tag, substr($tag, 4, -1), $placeholders, $nonce);
+        return $place . ($image === $tag ? $written : $image);
+    }, $text) ?? $text;
+}
+
+/**
+ * A raw <img> tag as an image placeholder, '' when it has no address, or
+ * $tag itself when its attributes hold a placeholder.
+ */
+function bms_markdown_raw_image(string $tag, string $attributes, array &$placeholders, string $nonce): string
+{
+    $attributes = bms_markdown_one_line($attributes);
+    if (bms_markdown_contains_placeholder($attributes)) {
+        // A placeholder inside raw image attributes is left as text.
+        return $tag;
+    }
+    $src = bms_markdown_image_source_from_attributes($attributes);
+    if ($src === '') {
+        return '';
+    }
+    $alt = bms_markdown_attribute_value($attributes, 'alt');
+    $title = bms_markdown_attribute_value($attributes, 'title');
+    $key = bms_markdown_placeholder_key($nonce, count($placeholders));
+    $placeholders[$key] = bms_markdown_image_html($src, $alt !== '' ? $alt : 'Imported image', $title);
+    return $key;
 }
 
 /**
@@ -800,6 +845,9 @@ function bms_inline_markdown(string $text): string
     $text = preg_replace_callback('/\[([^\]]+)\]\((' . $angle . '|' . $address . '|[^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
         ?? preg_replace_callback('/\[([^\]]+)\]\((' . $angle . '|[^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
         ?? $text;
+
+    // An <img> tag in an address's place that no image or link took.
+    $text = bms_markdown_normalize_raw_images_left($text, $placeholders, $nonce);
 
     $text = bms_autolink_plain_urls($text, $placeholders, $nonce);
 

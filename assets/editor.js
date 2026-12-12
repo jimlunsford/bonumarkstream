@@ -238,6 +238,16 @@
   // Where "](" is followed, after white space if any, by "<" and then by a
   // ">" with no line break between (mdAngleLines()).
   const MD_ANGLE_LINES = /\]\(((?:[\t\x0B\0\n]| (?!\n))*)<\n?(?:[^<>\n ]\n?| (?!\n))*>/g;
+  // Raw <img> tags (bms_markdown_normalize_raw_images()). One written where
+  // a link's or an image's address goes, in angle brackets, is that address:
+  // "](", white space if any (a new line after a space ends a line written
+  // with a line break, which the server keeps), the tag on one line without
+  // "<" inside it, then a title or white space if any, and ")". It is left
+  // for the image and link rules, and read as a tag after them where
+  // neither took it (MD_RAW_IMAGES_LEFT, bms_markdown_normalize_raw_images_left()).
+  const MD_ADDRESS_SPACE = '(?:[\\t\\x0B\\x00\\n]| (?!\\n))*';
+  const MD_RAW_IMAGES = new RegExp('(\\]\\(' + MD_ADDRESS_SPACE + '(?=<[^<>\\r\\n]*>(?:' + MD_SPACE + '+"[^"]*"|' + MD_ADDRESS_SPACE + ')\\)))?<img\\b([^>]*)>', 'gi');
+  const MD_RAW_IMAGES_LEFT = new RegExp('(\\]\\(' + MD_ADDRESS_SPACE + ')?<img\\b([^>]*)>', 'gi');
   const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|' + MD_IMAGE_ADDRESS + ')(?:' + MD_SPACE + '+"([^"]*)")?\\)';
   const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
   const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
@@ -922,6 +932,17 @@
     function image(src, alt, title, written) {
       return '<img' + mdAttr('src', src) + mdAttr('alt', alt) + (title ? mdAttr('title', title) : '') + mdAttr('data-md', written) + '>';
     }
+    // A raw <img> tag as an image, or as text where it has no address the
+    // renderer keeps or its attributes hold an inline element.
+    function rawImage(whole, attributes) {
+      if (MD_TOKEN.test(attributes)) { return whole; }
+      attributes = mdOneLine(source(attributes));
+      const src = mdImageSourceFromAttributes(attributes);
+      const clean = src === '' ? '#' : mdCleanUrl(src);
+      if (clean === '#') { return whole; }
+      const alt = mdAttributeValue(attributes, 'alt');
+      return token(source(whole), image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), source(whole)));
+    }
     function emphasis(value, from) {
       const rules = [
         { pattern: /\*\*([^*]+)\*\*/g, tag: 'strong', prefixed: false },
@@ -950,19 +971,18 @@
       value = value.replace(/`([^`]+)`/g, function (whole, inner) {
         return token(source(whole), element('code', source(whole), escapeHtml(mdOneLine(source(inner)))));
       });
-      value = value.replace(/<img\b([^>]*)>/gi, function (whole, attributes) {
-        if (MD_TOKEN.test(attributes)) { return whole; }
-        attributes = mdOneLine(source(attributes));
-        const src = mdImageSourceFromAttributes(attributes);
-        const clean = src === '' ? '#' : mdCleanUrl(src);
-        if (clean === '#') { return whole; }
-        const alt = mdAttributeValue(attributes, 'alt');
-        return token(source(whole), image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), source(whole)));
+      value = value.replace(MD_RAW_IMAGES, function (whole, place, attributes) {
+        return place === undefined ? rawImage(whole, attributes) : whole;
       });
       value = value.replace(MD_IMAGES, function (whole, alt, src, title) {
         if (MD_TOKEN.test(whole)) { return whole; }
         const clean = mdCleanUrl(mdAngleUrl(mdTrim(mdOneLine(src))));
-        if (clean === '#') { return whole; }
+        if (clean === '#') {
+          // The server leaves out an image whose address is refused; here it
+          // shows as written. An <img> tag in it stays text: the server
+          // never reads one there as a tag (MD_RAW_IMAGES_LEFT).
+          return whole.replace(/<(?=img\b)/gi, function () { return token('<', '&lt;'); });
+        }
         return token(source(whole), image(clean, mdOneLine(source(alt)), mdOneLine(source(title || '')), source(whole)));
       });
       value = value.replace(MD_LINKS, function (whole, label, href, title) {
@@ -974,6 +994,12 @@
           return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
         }
         return token(written, element('a', written, html(emphasis(mdOneLine(label.replace(/\r/g, '\n')), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(source(title))) : '')));
+      });
+      // An <img> tag in an address's place that no image or link took. The
+      // tags are found as MD_RAW_IMAGES finds them, so one read there is
+      // never read again, and one left as text there is left as text again.
+      value = value.replace(MD_RAW_IMAGES_LEFT, function (whole, place, attributes) {
+        return place === undefined ? whole : place + rawImage(whole.slice(place.length), attributes);
       });
       value = value.replace(MD_BARE_ADDRESSES, function (whole) {
         let url = whole;
