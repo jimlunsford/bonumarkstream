@@ -651,6 +651,13 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     $previewMode = bms_public_preview_mode();
     $pageUrl = $previewMode ? '#preview' : bms_stream_url_for_post($page);
     $body = trim((string)($page['body'] ?? ''));
+    // A first line with spaces or a tab before its "#" keeps them: that line
+    // is text, which bms_markdown_render() does not leave out, and trimming
+    // would make it the "#" line it leaves out (Work 65D). Any other first
+    // line is trimmed, as before.
+    if (preg_match('/\A(?:[ \t]*\r?\n)*([ \t]+)#(?=\s|\z)/', (string)($page['body'] ?? ''), $indent) === 1) {
+        $body = $indent[1] . $body;
+    }
     $bodyHtml = $body !== '' ? bms_markdown_to_html($body) : '';
     $mediaOptions = [
         'loading' => 'lazy',
