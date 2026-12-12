@@ -753,6 +753,9 @@ rtt_check(!str_contains((string)file_get_contents(bmr_root() . '/scripts/release
 // ---------------------------------------------------------------------------
 
 fwrite(STDOUT, "\nscripts/release/ci-tests.php\n");
+[$code, $output] = rtt_tool('ci-tests.php', ['check']);
+rtt_check($code === 0 && str_contains($output, 'every setup\'s parts hold each of its tests once, for 1 to 8 parts, and the workflow runs the list\'s setups'),
+    'ci-tests.php check: the list and the workflow agree, and every setup\'s parts hold each of its tests once', $output);
 $realList = json_decode((string)file_get_contents(bmr_root() . '/scripts/release/ci-tests.json'), true);
 foreach (array_keys($realList['setups']) as $setup) {
     [$code, $output] = rtt_tool('ci-tests.php', ['list', '--setup', $setup, '--parts', '3', '--json']);
@@ -802,6 +805,8 @@ $ci = static function (array $arguments, bool $actions = false, array $environme
 rtt_check($code === 0 && str_contains($output, 'Setup A (a): 7 tests, 2 min 35 s (3 min 45 s on the strict release path) measured')
     && preg_match('/^ +50 s  First passes$/m', $output) === 1 && preg_match('/^ +1 min 30 s  Fifth, on the strict path \(strict path only\)$/m', $output) === 1,
     'ci-tests.php list prints a setup\'s tests, the time each took, and the setup\'s time on each path', $output);
+[$code, $output] = $ci(['check', '--workflow', $work . '/no-workflow.yml']);
+rtt_check($code === 0 && str_contains($output, 'The list holds 7 tests for 2 setups'), 'ci-tests.php check passes a valid fixture list', $output);
 
 $cut = static function (string $setup, int $parts) use ($ci): array {
     [, $output] = $ci(['list', '--setup', $setup, '--parts', (string)$parts, '--json']);
@@ -877,35 +882,61 @@ $part = static fn(int $number, array $names, string $result = 'passed', bool $st
     'part' => $number, 'parts' => 2, 'strict' => $strict, 'package' => ['name' => 'bonumark-stream-v9.9.9', 'sha256' => $sha],
     'tests' => array_map(static fn(string $name): array => ['name' => $name, 'result' => $name === 'Fifth, on the strict path' ? 'not on this path' : $result, 'exit' => 0, 'seconds' => 1.0], $names)];
 [$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']]);
-rtt_check($code === 0 && str_contains($output, 'Passed: every part of Setup A passed.'),
-    'ci-tests.php verify passes when every part passed', $output);
+rtt_check($code === 0 && str_contains($output, 'Passed: every part passed, and each of the 7 tests of Setup A ran in exactly one part.'),
+    'ci-tests.php verify passes when every part passed and each test ran in exactly one part', $output);
 [$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2], 'failed'), 'failure']]);
 rtt_check($code === 1 && str_contains($output, 'Part 2 of 2\'s job ended with failure.') && str_contains($output, 'Part 2 of 2: Second fails failed.'),
     'ci-tests.php verify fails when a part failed, and names its failed tests', $output);
 [$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success']]);
-rtt_check($code === 1 && str_contains($output, 'Part 2 of 2 left no results.'),
-    'ci-tests.php verify fails when a part left no results', $output);
+rtt_check($code === 1 && str_contains($output, 'Part 2 of 2 left no results.') && str_contains($output, 'Second fails ran in no part.'),
+    'ci-tests.php verify fails when a part left no results, and names the tests that ran in no part', $output);
 [$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [null, 'failure']]);
 rtt_check($code === 1 && str_contains($output, 'part-results-a-2: its tests did not run, or left no results; its job ended with failure.'),
     'ci-tests.php verify fails when a part\'s job ended before its tests ran', $output);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, array_merge($cutA[1], ['Second fails'])), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']]);
+rtt_check($code === 1 && str_contains($output, 'Second fails ran in 2 parts: 1, 2.') && str_contains($output, 'Part 1 of 2 ran other tests than the cut gives it: also Second fails.'),
+    'ci-tests.php verify fails when a test ran in two parts', $output);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, array_merge($cutA[1], ['A test not in the list'])), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']]);
+rtt_check($code === 1 && str_contains($output, 'A test not in the list ran, and is not a test of Setup A in the list.'),
+    'ci-tests.php verify fails when a part ran a test the list does not have', $output);
 [$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']], 'Setup B');
 rtt_check($code === 1 && str_contains($output, 'This check is named Setup B, and the list names the setup a Setup A.'),
     'ci-tests.php verify fails when the check\'s name is not the setup\'s name in the list', $output);
 
-// The list.
+// The list and the workflow.
 $broken = $fixture;
 $broken['tests'][1]['seconds'] = ['b' => 40, 'a' => 40];
 $broken['tests'][2]['instead of'] = ['First passes'];
 $broken['tests'][3]['name'] = 'First passes';
-[$code, $output] = $ci(['list', '--setup', 'a', '--list', $writeList($broken)]);
+[$code, $output] = $ci(['check', '--list', $writeList($broken), '--workflow', $work . '/no-workflow.yml']);
 rtt_check($code === 1 && str_contains($output, 'test 2 (Second fails) needs seconds: for each setup it runs in')
     && str_contains($output, 'test 3 (Third, in A only, with a variable): instead of is a list of test names, on a test that runs only on the strict path'),
-    'ci-tests.php refuses a list whose seconds are not its setups\', in order, or whose instead of is not on a strict test', $output);
+    'ci-tests.php check refuses a list whose seconds are not its setups\', in order, or whose instead of is not on a strict test', $output);
 unset($broken['tests'][1]['seconds'], $broken['tests'][2]['instead of']);
 $broken['tests'][1]['seconds'] = $seconds(40, 40);
-[$code, $output] = $ci(['list', '--setup', 'a', '--list', $writeList($broken)]);
+[$code, $output] = $ci(['check', '--list', $writeList($broken), '--workflow', $work . '/no-workflow.yml']);
 rtt_check($code === 1 && str_contains($output, 'a has two tests named First passes') && str_contains($output, 'b has two tests named First passes'),
-    'ci-tests.php refuses two tests of a setup with one name', $output);
+    'ci-tests.php check refuses two tests of a setup with one name', $output);
+$workflow = static fn(string $setups, string $part, string $parts, array $described): string => "jobs:\n  php-database-parts:\n    strategy:\n      matrix:\n"
+    . '        setup: [' . $setups . "]\n        part: [" . $part . "]\n        parts: [" . $parts . "]\n        include:\n"
+    . implode('', array_map(static fn(string $key): string => '          - setup: ' . $key . "\n", $described));
+$checkWorkflow = static function (string $text) use ($ci, $work): array {
+    $file = $work . '/workflow-' . bin2hex(random_bytes(4)) . '.yml';
+    file_put_contents($file, $text);
+    return $ci(['check', '--workflow', $file]);
+};
+[$code, $output] = $checkWorkflow($workflow('a, b', '1, 2, 3', '3', ['a', 'b', 'a', 'b']));
+rtt_check($code === 0 && str_contains($output, 'and the workflow runs the list\'s setups'), 'ci-tests.php check passes a workflow that runs the list\'s setups in parts 1 to parts', $output);
+[$code, $output] = $checkWorkflow($workflow('a', '1, 2, 3', '3', ['a', 'b', 'a', 'b']));
+rtt_check($code === 1 && str_contains($output, 'the parts of the workflow run the setups [a], and the list has [a, b]'),
+    'ci-tests.php check fails when the workflow\'s parts leave out a setup of the list', $output);
+[$code, $output] = $checkWorkflow($workflow('a, b', '1, 2', '3', ['a', 'b', 'a', 'b']));
+rtt_check($code === 1 && str_contains($output, 'the workflow does not number the parts 1 to parts: part [1, 2], parts [3]'),
+    'ci-tests.php check fails when the workflow does not run parts 1 to parts', $output);
+[$code, $output] = $checkWorkflow($workflow('a, b', '1, 2, 3', '3', ['a', 'b', 'a', 'c']));
+rtt_check($code === 1 && str_contains($output, 'the workflow does not describe the setup b once for its parts and once for its check')
+    && str_contains($output, 'the workflow describes a setup the list does not have: c'),
+    'ci-tests.php check fails when a setup has no check, or the workflow describes one the list does not have', $output);
 
 fwrite(STDOUT, "\nRelease tools test: {$passes} passed, {$failures} failed.\n");
 exit($failures > 0 ? 1 : 0);

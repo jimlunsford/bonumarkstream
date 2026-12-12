@@ -6,6 +6,7 @@
  *   php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]
  *   php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]
  *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--list FILE]
+ *   php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]
  *
  * scripts/release/ci-tests.json is the one list of the tests each database
  * setup of .github/workflows/compatibility.yml runs: for each test, its
@@ -46,9 +47,17 @@
  * verify checks the results of every part of a setup, each in a folder of
  * RESULTS, as actions/download-artifact puts them: part.json and
  * job-status, the status the part's job had at its end. It passes when
- * parts 1 to N are each there once, every part's job succeeded, and every
- * test passed or was not on this path. NAME, the check's name, must be the
- * setup's name in the list.
+ * parts 1 to N are each there once, every part's job succeeded, every part
+ * ran exactly the tests the cut gives it, so that every test of the
+ * setup's list ran in exactly one part, and every test passed or was not
+ * on this path. NAME, the check's name, must be the setup's name in the
+ * list.
+ *
+ * check checks the list: every field, names unique within each setup,
+ * each test's instead of, and, for 1 to 8 parts, that every setup's parts
+ * hold each of its tests once. It also checks the workflow: its parts run
+ * the list's setups, in the list's order, each in parts 1 to parts, and it
+ * describes each setup once for its parts and once for its check.
  *
  * Exit codes: 0 done or passed, 1 failed, 2 usage.
  */
@@ -68,7 +77,8 @@ const BMR_CI_USAGE = "Usage:\n"
     . "  php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--results FOLDER] [--list FILE]\n"
-    . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--list FILE]";
+    . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]";
 /** What a part can prepare for its tests. */
 const BMR_CI_NEEDS = ['chrome', 'earlier sources'];
 /** The fields of a test, in the order the list writes them. */
@@ -357,7 +367,7 @@ function bmr_ci_report(array $results, string $title): void
 $arguments = array_slice($argv, 1);
 $command = (string)array_shift($arguments);
 $options = ['setup' => '', 'name' => '', 'part' => null, 'parts' => null, 'tree' => '', 'results' => '', 'github-output' => (string)getenv('GITHUB_OUTPUT'),
-    'list' => bmr_root() . '/scripts/release/ci-tests.json'];
+    'list' => bmr_root() . '/scripts/release/ci-tests.json', 'workflow' => bmr_root() . '/.github/workflows/compatibility.yml'];
 $json = false;
 $positional = [];
 while ($arguments !== []) {
@@ -373,10 +383,54 @@ while ($arguments !== []) {
     }
 }
 
-if (!in_array($command, ['list', 'plan', 'run', 'verify'], true)) {
+if (!in_array($command, ['list', 'plan', 'run', 'verify', 'check'], true)) {
     bmr_fail(BMR_CI_USAGE, 2);
 }
 $list = bmr_ci_load($options['list']);
+
+if ($command === 'check') {
+    $problems = [];
+    foreach (array_keys($list['setups']) as $setup) {
+        $count = count(bmr_ci_setup_tests($list, $setup));
+        foreach (range(1, 8) as $parts) {
+            $all = array_merge(...bmr_ci_cut(bmr_ci_setup_tests($list, $setup), $parts, $setup));
+            sort($all);
+            if ($all !== range(0, $count - 1)) {
+                $problems[] = $setup . ' in ' . $parts . ' parts does not hold each of its ' . $count . ' tests once';
+            }
+        }
+    }
+    if (is_file($options['workflow'])) {
+        // The matrix of the parts: setup: [...], part: [1, ..., N], parts: [N];
+        // and each setup described once for its parts and once for its check.
+        $workflow = (string)file_get_contents($options['workflow']);
+        $keys = array_keys($list['setups']);
+        $values = static fn(string $field): array => preg_match('/^ +' . $field . ': \[([^\]]*)\] *$/m', $workflow, $match) === 1
+            ? array_map('trim', explode(',', $match[1])) : [];
+        if ($values('setup') !== $keys) {
+            $problems[] = 'the parts of the workflow run the setups [' . implode(', ', $values('setup')) . '], and the list has [' . implode(', ', $keys) . ']';
+        }
+        $count = count($values('parts')) === 1 && preg_match('/^[1-9][0-9]*$/D', $values('parts')[0]) === 1 ? (int)$values('parts')[0] : 0;
+        if ($count === 0 || $values('part') !== array_map('strval', range(1, $count))) {
+            $problems[] = 'the workflow does not number the parts 1 to parts: part [' . implode(', ', $values('part')) . '], parts [' . implode(', ', $values('parts')) . ']';
+        }
+        preg_match_all('/^ +- setup: (\S+) *$/m', $workflow, $described);
+        foreach ($keys as $key) {
+            if (count(array_keys($described[1], $key, true)) !== 2) {
+                $problems[] = 'the workflow does not describe the setup ' . $key . ' once for its parts and once for its check';
+            }
+        }
+        foreach (array_unique(array_diff($described[1], $keys)) as $other) {
+            $problems[] = 'the workflow describes a setup the list does not have: ' . $other;
+        }
+    }
+    if ($problems !== []) {
+        bmr_fail("The list of CI tests does not check out:\n  " . implode("\n  ", $problems));
+    }
+    fwrite(STDOUT, 'The list holds ' . count($list['tests']) . ' tests for ' . count($list['setups']) . ' setups; every setup\'s parts hold each of its tests once, for 1 to 8 parts'
+        . (is_file($options['workflow']) ? ', and the workflow runs the list\'s setups' : '') . ".\n");
+    exit(0);
+}
 
 $setup = $options['setup'];
 if (!isset($list['setups'][$setup])) {
@@ -437,6 +491,7 @@ if ($command === 'verify') {
         $problems[] = 'The parts do not agree on how many parts ' . $setupName . ' has: ' . implode(', ', $parts) . '.';
     }
     $seen = [];
+    $ran = [];
     $lines = [];
     foreach ($records as $record) {
         $part = (int)($record['part'] ?? 0);
@@ -458,12 +513,21 @@ if ($command === 'verify') {
         foreach ((array)($record['tests'] ?? []) as $result) {
             $name = (string)($result['name'] ?? '');
             $names[] = $name;
+            $ran[$name][] = $part;
             $time += (float)($result['seconds'] ?? 0);
             if (!in_array($result['result'] ?? '', ['passed', 'not on this path'], true)) {
                 $problems[] = $label . ': ' . $name . ' ' . (($result['result'] ?? '') === 'failed' ? 'failed' : 'has no result') . '.';
             }
         }
-        if ($partCount < 1 || $part < 1 || $part > $partCount) {
+        if ($partCount > 0 && $part >= 1 && $part <= $partCount) {
+            $expected = array_map(static fn(int $index): string => $setupTests[$index]['name'], bmr_ci_cut($setupTests, $partCount, $setup)[$part - 1]);
+            if ($names !== $expected) {
+                $problems[] = $label . ' ran other tests than the cut gives it: ' . implode('; ', array_merge(
+                    array_map(static fn(string $name): string => 'not ' . $name, array_diff($expected, $names)),
+                    array_map(static fn(string $name): string => 'also ' . $name, array_diff($names, $expected))
+                )) . '.';
+            }
+        } else {
             $problems[] = $record['folder'] . ' calls itself part ' . $part . ' of ' . (int)($record['parts'] ?? 0) . '.';
         }
         $lines[] = sprintf('  %-12s %3d tests  %13s  job %s', $label, count($names), bmr_ci_time($time), $record['status'] === '' ? '(no status)' : $record['status']);
@@ -473,12 +537,23 @@ if ($command === 'verify') {
             $problems[] = 'Part ' . $part . ' of ' . $partCount . ' left no results.';
         }
     }
+    foreach ($setupTests as $test) {
+        $count = count($ran[$test['name']] ?? []);
+        if ($count === 0) {
+            $problems[] = $test['name'] . ' ran in no part.';
+        } elseif ($count > 1) {
+            $problems[] = $test['name'] . ' ran in ' . $count . ' parts: ' . implode(', ', $ran[$test['name']]) . '.';
+        }
+    }
+    foreach (array_diff(array_keys($ran), array_column($setupTests, 'name')) as $name) {
+        $problems[] = $name . ' ran, and is not a test of ' . $setupName . ' in the list.';
+    }
     fwrite(STDOUT, $setupName . ': ' . count($records) . ' parts left results, for ' . count($setupTests) . " tests.\n"
         . implode("\n", $lines) . "\n");
     if ($problems !== []) {
         bmr_fail("Failed:\n  " . implode("\n  ", $problems));
     }
-    fwrite(STDOUT, 'Passed: every part of ' . $setupName . ' passed.' . "\n");
+    fwrite(STDOUT, 'Passed: every part passed, and each of the ' . count($setupTests) . ' tests of ' . $setupName . ' ran in exactly one part.' . "\n");
     exit(0);
 }
 

@@ -172,7 +172,7 @@ jobs:
       fail-fast: false
       matrix:
         # The setups, by their names in scripts/release/ci-tests.json, each
-        # in parts 1 to parts.
+        # in parts 1 to parts. ci-tests.php check reads these three lines.
         setup: [php81-mysql, php81-mariadb, php83-mysql, php83-mariadb, php84-mariadb, php85-mysql]
         part: [1, 2, 3]
         parts: [3]
@@ -385,7 +385,8 @@ jobs:
   # Each setup's check, with the name the setup's one database job had
   # before its tests ran in parts. scripts/release/ci-tests.php verify reads
   # the results every part uploaded: the check passes only when every part
-  # of the setup passed.
+  # of the setup passed and every test of the setup's list ran in exactly
+  # one part.
   php-database-matrix:
     name: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
     needs: [path-filter, php-database-parts]
@@ -433,7 +434,7 @@ jobs:
           pattern: part-results-${{ matrix.setup }}-*
           path: ${{ runner.temp }}/bms-part-results
 
-      - name: Check that every part passed
+      - name: Check that every part passed, and each test ran in one part
         if: ${{ !cancelled() }}
         env:
           BMS_CHECK_NAME: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
