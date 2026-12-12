@@ -555,9 +555,11 @@ bts_check($response['status']===302 && $analyticsRows()===0 && bms_system_test_f
 $helpBody=$get('help')['body'];$helpScreen=bms_system_test_screen($helpBody);$helpGroups=[];
 // Work 65C: with no Site Identity favicon, Help names one empty icon, so a
 // browser does not ask the site for /favicon.ico, which it does not have:
-// no such file is beside index.php. The check reads the folder, not the test
-// server, whose PHP 8.4 and later answer a missing file with index.php.
-bts_check_same([array_map(static fn(DOMElement $link):array=>[$link->getAttribute('rel'),$link->getAttribute('href')],bms_system_test_nodes($helpScreen,'//head/link[contains(concat(" ",normalize-space(@rel)," ")," icon ")]')),is_file($root.'/favicon.ico')],[[['icon','data:,']],false],'With no Site Identity favicon, Help names one empty icon, as the site has no /favicon.ico');
+// the site answers 404 for it, as the shipped Apache and Nginx rules do.
+// Work 65D: the test server answers a missing static file itself, on every
+// PHP version, so the check asks it again rather than reading the folder.
+$favicon=bts_request($site,'/favicon.ico',$guest);
+bts_check_same([array_map(static fn(DOMElement $link):array=>[$link->getAttribute('rel'),$link->getAttribute('href')],bms_system_test_nodes($helpScreen,'//head/link[contains(concat(" ",normalize-space(@rel)," ")," icon ")]')),[$favicon['status'],$favicon['body']]],[[['icon','data:,']],[404,'Not Found']],'With no Site Identity favicon, Help names one empty icon, as the site answers 404 for /favicon.ico');
 foreach(bms_system_test_nodes($helpScreen,'./div/div/section') as $section){$helpGroups[bms_system_test_text(bms_system_test_nodes($helpScreen,'./div/div/h2',$section)[0]??null)]=bms_system_test_texts($helpScreen,'.//article/h3',$section);}
 bts_check_same([bms_system_test_texts($helpScreen,'./div/p[@class="system-intro"]'),$helpGroups],[['Bonumark Stream product reference. Use System Check to inspect the current installation.'],['Publishing model'=>['Stream Posts','Database-first content','Markdown','Dynamic rendering','Static Site Export'],'Discovery and public features'=>['RSS','XML Sitemap','Local Places','Media'],'Operations and recovery'=>['Import','Export','Scheduled Tasks','Upgrade'],'Go to the screen that owns the problem.'=>['Hosting or permissions','Accounts or remote access','Data movement']]],'Help is the grouped product reference');
 // Work 63: the Markdown card links the Markdown reference the install serves, in a new tab.

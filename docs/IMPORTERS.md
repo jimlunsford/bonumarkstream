@@ -39,7 +39,7 @@ An image inside a link, as in `[![A harbor](https://example.com/harbor.jpg)](htt
 - **Leave remote media URLs** keeps both as written.
 - **A Bonumark export** counts the image and the file the link points at as used by the post, keeps the image's alt text for the file, and points both at the files the restore put back, under a new name when it gave one. Where a file is left out, the image or link that used it is removed; a link that goes keeps the images in its label.
 
-Every import reads an image's or a link's address as the public page does: whole when it holds parentheses in pairs, as in `![Chart](https://example.com/chart_(2024).png)`, and without its brackets when it is in angle brackets on one line, as in `![A harbor](<https://example.com/a harbor.jpg>)`. Such an image is copied from the address the public page shows, with each space written as `%20`.
+Every import reads an image's or a link's address as the public page does: whole when it holds parentheses in pairs, as in `![Chart](https://example.com/chart_(2024).png)`, without its brackets when it is in angle brackets on one line, as in `![A harbor](<https://example.com/a harbor.jpg>)`, and with its spaces when it is an image's, as in `![A harbor](https://example.com/a harbor.jpg)`. Such an image is copied from the address the public page shows, with each space written as `%20`, and the import preview counts it with the other remote images.
 
 Posts imported before the upgrade keep what they were stored with.
 
@@ -125,6 +125,8 @@ A file in a `drafts/` folder imports as a draft, and one in a `published/` folde
 Each file keeps its own publication time, stored in UTC and read as for an uploaded Markdown file with **Preserve imported dates when available**: its Bonumark `published_at`, otherwise its `stream_created_at`, otherwise its `date`, read on this site's clock unless it names an offset. A `date` that names a time, such as `2024-03-10T08:30:00-05:00`, gives the post's date by its day. A file that names no time is published at the time of the import. **Force re-import** reads the files again and refreshes the records they made, keeping each file's time.
 
 Saving a Stream Post or a Page in its Admin editor also settles the file at its place in these folders, such as `published/my-post.md`, so that **Force re-import** cannot bring older text back over the edit. A file that holds exactly what the post or Page held before the save, such as the file it was imported from, unchanged since, is removed. Any other file, such as a newer one waiting to be imported, is never deleted: it is moved into a `set-aside/` folder beside it, such as `published/set-aside/my-post.md`, which Markdown Folders does not read, with `-2`, `-3` and so on added to its name when that name is taken there. The editor says which it did. To import a file that was set aside, move it back and select **Force re-import**. When PHP cannot change the folder, the file stays where it is and the editor says so.
+
+Deleting a Stream Post or a Page for good from Trash, one at a time, with **Empty Trash**, or from Page Trash, leaves the file at its place in these folders as it is: a file waiting there keeps its bytes, and **Force re-import** imports it.
 
 ## Markdown text
 

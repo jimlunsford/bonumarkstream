@@ -163,6 +163,7 @@ function bms_sitemap_public_users(): array
         }
         return $users;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_sitemap_public_users', $e);
         return [];
     }
 }

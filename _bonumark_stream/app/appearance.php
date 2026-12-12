@@ -638,6 +638,7 @@ function bms_stream_published_count(?int $knownCount = null): int
             $stmt = bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " WHERE status = 'published' AND post_type = 'stream'");
             return max(0, (int)$stmt->fetchColumn());
         } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_stream_published_count', $e);
             return 0;
         }
     }

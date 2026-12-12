@@ -39,6 +39,12 @@
  * - the public Page's meta description and og:description, and og:title;
  * - Admin → Pages: the Page's preview text.
  *
+ * Work 65D: the same for a link or an image whose address holds
+ * parentheses, and a link whose title does, which give the link's text
+ * without the rest of the address or title; and a Stream Post and a Page
+ * that hold what a save stored before, from such an address ("Use <div>
+ * with x) here"), show it as they did, and showing them rewrites neither.
+ *
  * BMS_SEO_TEXT_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_* with
  * BMS_DB_DANGER_RESET=1.
@@ -116,6 +122,10 @@ $posts = [
     'seo-less' => ['Check if a<b then stop', '', 'Check if a<b then stop', 'the text "a<b" with no ">" after it'],
     'seo-code' => ['Use `<div>` here', '', 'Use <div> here', 'a tag in a code span'],
     'seo-described-heart' => ['Body of a post with a description', 'We <3 tests', 'We <3 tests', 'a meta description with "<3" in it'],
+    // Work 65D: an address or a title with parentheses is read to its end.
+    'seo-paren-link' => ['Read [Foo](https://example.com/Foo_(bar)) today', '', 'Read Foo today', 'a link whose address holds parentheses'],
+    'seo-paren-image' => ['See ![a photo](https://example.com/a_(1).jpg) here', '', 'See here', 'an image whose address holds parentheses'],
+    'seo-paren-title' => ['Read [the notes](https://example.com/notes "Notes (draft)") now', '', 'Read the notes now', 'a link whose title holds parentheses'],
 ];
 
 bts_section('Stream Posts saved by the composer', static function () use ($site, &$owner, $posts): void {
@@ -196,6 +206,8 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
         // L54.
         'seo-page-heart' => ['We <3 Pages', 'I <3 this', '', 'I <3 this', 'the title "We <3 Pages" and the text "I <3 this"'],
         'seo-page-code' => ['Page with code', 'Use `<div>` here', '', 'Use <div> here', 'a tag in a code span'],
+        // Work 65D.
+        'seo-page-parentheses' => ['Page with a link', 'Read [Foo](https://example.com/Foo_(bar)) today', '', 'Read Foo today', 'a link whose address holds parentheses'],
     ];
     foreach ($pages as $slug => [$title, $body, $description, $expected, $what]) {
         $form = bts_request($site, '/admin/page-new.php', $owner);
@@ -220,6 +232,54 @@ bts_section('Pages saved by Admin → New Page, and Admin → Pages', static fun
         $record = seo_text_record($list, '/pages/' . $slug . '/</code>');
         bts_check_same($record['preview'] ?? null, $expected, 'Its preview text in Admin → Pages, from ' . $what);
     }
+});
+
+bts_section('Titles and descriptions stored before, from an address with parentheses', static function () use ($site, &$owner): void {
+    // Before Work 65D a save read a link's address to its first ")", so it
+    // stored the rest of the address: "Use <div> with x) here". A post and a
+    // Page saved then keep what they stored, and show it as it is, as they
+    // did: as text the save made, not cleaned of tags again.
+    $body = 'Use `<div>` with [x](https://example.com/a_(b)) here';
+    $stored = 'Use <div> with x) here';
+    $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+    $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+    bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key,
+        'stream_body' => $body, 'stream_description' => '', 'stream_submit_action' => 'publish', 'stream_slug' => 'seo-stored-before', 'stream_scheduled_at' => '']);
+    bts_request($site, '/', $owner);
+    $form = bts_request($site, '/admin/page-new.php', $owner);
+    bts_request($site, '/admin/page-new.php', $owner, ['csrf_token' => bts_token((string)$form['body']), 'page_title' => 'Page stored before', 'page_slug' => 'seo-page-stored-before',
+        'body_markdown' => $body, 'page_description' => '', 'page_submit_action' => 'publish']);
+    bts_run($site, <<<'PHP'
+        $read = $pdo->prepare('SELECT id, content_front_matter FROM `' . $prefix . 'posts` WHERE slug = ? AND post_type = ?');
+        $update = $pdo->prepare('UPDATE `' . $prefix . 'posts` SET title = ?, description = ?, content_front_matter = ? WHERE id = ?');
+        foreach ([['seo-stored-before', 'stream'], ['seo-page-stored-before', 'page']] as [$slug, $type]) {
+            $read->execute([$slug, $type]);
+            $row = $read->fetch(PDO::FETCH_ASSOC);
+            $front = json_decode((string)$row['content_front_matter'], true) ?: [];
+            $front['description'] = $arguments['stored'];
+            if ($type === 'stream') {
+                $front['title'] = $front['seo_title'] = $arguments['stored'];
+            }
+            $update->execute([$type === 'stream' ? $arguments['stored'] : (string)$front['title'], $arguments['stored'], json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), (int)$row['id']]);
+        }
+        bts_out(true);
+        PHP, ['stored' => $stored]);
+    $before = [bts_row($site, 'posts', 'slug = ? AND post_type = ?', ['seo-stored-before', 'stream']), bts_row($site, 'posts', 'slug = ? AND post_type = ?', ['seo-page-stored-before', 'page'])];
+
+    $visitor = [];
+    $head = seo_text_head((string)bts_request($site, '/stream/seo-stored-before/', $visitor)['body']);
+    bts_check_same($head['description'], $stored, 'The post\'s meta description is the one stored before');
+    bts_check_same($head['og:description'], $stored, 'The post\'s og:description is the one stored before');
+    bts_check_same($head['og:title'], $stored, 'The post\'s og:title is the search title stored before');
+    bts_check(str_contains((string)$head['title'], $stored), 'The post\'s <title> holds the search title stored before (got ' . bts_show($head['title']) . ')');
+    $item = seo_text_feed_item((string)bts_request($site, '/stream/feed.xml', $visitor)['body'], '/stream/seo-stored-before/');
+    bts_check_same($item['description'] ?? null, $stored, 'Its item in /stream/feed.xml has the description stored before');
+    $head = seo_text_head((string)bts_request($site, '/pages/seo-page-stored-before/', $visitor)['body']);
+    bts_check_same($head['description'], $stored, 'The Page\'s meta description is the one stored before');
+    $record = seo_text_record((string)bts_request($site, '/admin/pages.php', $owner)['body'], '/pages/seo-page-stored-before/</code>');
+    bts_check_same($record['preview'] ?? null, $stored, 'Its preview text in Admin → Pages is the description stored before');
+    $after = [bts_row($site, 'posts', 'slug = ? AND post_type = ?', ['seo-stored-before', 'stream']), bts_row($site, 'posts', 'slug = ? AND post_type = ?', ['seo-page-stored-before', 'page'])];
+    bts_check($after === $before, 'Showing them rewrites neither');
 });
 
 bts_site_stop($site);

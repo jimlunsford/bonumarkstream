@@ -23,7 +23,7 @@ function bms_pages_admin_preview_text(array $item, int $limit = 150): string
     // A description the save made from the Page's text is plain text and is
     // shown as it is: cleaning it again would take out tag-like text a code
     // span kept, such as "<div>".
-    if ($description === '' || $description !== bms_plain_excerpt((string)($item['body'] ?? ''), 160)) {
+    if ($description === '' || !bms_stream_text_is_generated($description, static fn(): string => bms_plain_excerpt((string)($item['body'] ?? ''), 160))) {
         // Tags come out before the Markdown marks, which take out ">": a tag
         // left without it would take the rest of the text with it. A "<"
         // that begins no tag stays, and code spans keep their text as written.

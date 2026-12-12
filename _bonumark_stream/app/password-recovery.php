@@ -167,6 +167,7 @@ function bms_password_recovery_find_token(string $token): ?array
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_password_recovery_find_token', $e);
         return null;
     }
 }

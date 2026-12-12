@@ -22,8 +22,11 @@
  * A stored value is made again, with the current generator and as saving
  * the post now would make it, only when it equals exactly what the old
  * generator makes from the post's current text and the current generator
- * makes something different. A value the owner wrote, one an import
- * brought, and one made from text edited since stay as they are. Slugs,
+ * makes something different, also as it read links before Work 65D
+ * (bms_stream_text_made_before_65d()). A value the owner wrote, one an
+ * import brought, and one made from text edited since stay as they are. So
+ * does one that differs only in the rest of a link's address with
+ * parentheses, such as "Foo) is great.", which is shown as it is. Slugs,
  * dates, and every other value stay too, and nothing is sent to ActivityPub
  * followers. Whether the sitemap lists each post is then computed again,
  * since a post with media whose text read as nothing was marked noindex.
@@ -277,7 +280,8 @@ function bms_generated_text_stream_inputs(array $frontMatter, string $body): arr
  * For one row of the posts table, the values to store: field => new value,
  * where 'title', 'description', and 'seo_title' (in the front matter) can
  * appear. Each is one the old generator made from the post's current text
- * and the current generator makes differently.
+ * and the current generator makes differently, now and as it read links
+ * before Work 65D.
  */
 function bms_generated_text_changes(array $row): array
 {
@@ -318,7 +322,7 @@ function bms_generated_text_changes(array $row): array
             continue;
         }
         $current = $new[$field]();
-        if ($current !== $value) {
+        if ($current !== $value && bms_stream_text_made_before_65d($new[$field]) !== $value) {
             $changes[$field] = $current;
         }
     }

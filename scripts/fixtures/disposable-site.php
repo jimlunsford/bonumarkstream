@@ -1128,6 +1128,17 @@ function bts_router_source(string $root, string $requestHook = '', string $path 
             require $root . '/index.php';
             return true;
         }
+        // A missing static file: the shipped Apache rules and Nginx example
+        // answer 404, where the built-in server of PHP 8.4 and later answers
+        // with index.php. Static files are the ones the Nginx example serves
+        // with try_files $uri =404: a file under media/ or assets/themes/,
+        // and one whose name ends in one of its static extensions. Any other
+        // missing path is left to PHP, as before.
+        if (preg_match('#^(?:media|assets/themes)/.*\.[^/]+$|\.(?:css|js|mjs|jpe?g|png|gif|webp|svg|ico|avif|woff2?|pdf|txt|docx?)$#i', $relative) === 1) {
+            http_response_code(404);
+            echo 'Not Found';
+            return true;
+        }
         define('BTS_ROUTER_PASSED', true);
         return false;
         PHP;

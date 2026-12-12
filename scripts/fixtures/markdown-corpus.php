@@ -169,6 +169,14 @@ function corpus_cases(): array
         ['link-angle-lines', "A [split address](<https://example.com/docs/split\nhalf.html> \"Split\") and ![a split image](</media/2026/01/split\nhalf.jpg>) here.\n\nA [broken address](<https://example.com/a  \nb.html>) stays text.", [
             ['p', 'here.', '!', 'here.', 'here.!'],
         ]],
+        // Work 65D: an image's address without angle brackets goes on over
+        // the next line, which joins it with a space, but not over a line
+        // break; an address in angle brackets can start on the line after
+        // the "(".
+        ['image-address-lines', "A ![wrapped image](/media/2026/01/wrapped\nphoto.jpg \"Wrapped\") and ![a pier](\n</media/2026/01/pier.jpg>) here.\n\nA ![broken image](/media/2026/01/broken  \nphoto.jpg) stays text. End of lines.", [
+            ['p', 'here.', '!', 'here.', 'here.!'],
+            ['p', 'End of lines.', ' Edited.', 'End of lines.', 'End of lines. Edited.'],
+        ]],
         // Work 65A: a bare address ends before a quotation mark or an angle
         // bracket, and one that ends in & keeps it.
         ['bare-address-ends', "Wrapped <https://example.com/wrapped> and https://example.com/said\"hello\" and https://example.com/tag<b> and https://example.com/q& end of addresses.", [
@@ -186,6 +194,16 @@ function corpus_cases(): array
         ]],
         ['inline-media', "Listen: [Episode one](/media/episode.mp3) and watch [A clip](/media/clip.mp4 \"Clip title\"). Raw image: <img src=\"/media/raw.jpg\" alt=\"Raw alt\" title=\"Raw title\"> and lazy <img data-src=\"/media/lazy.jpg\" alt=\"\">. End of media.", [
             ['p', 'End of media.', ' Edited.', 'End of media.', 'End of media. Edited.'],
+        ]],
+        // Work 65D: a raw <img> tag's attributes in single quotes are read as
+        // in double quotes.
+        ['inline-img-quotes', "Single: <img src='/media/single.jpg' alt='Single &amp; \"quoted\"' title='Single title'>, double: <img src=\"/media/double.jpg\" alt=\"Double\"> and lazy <img data-src='/media/lazy-single.jpg' alt='Lazy'>. End of quotes.", [
+            ['p', 'End of quotes.', ' Edited.', 'End of quotes.', 'End of quotes. Edited.'],
+        ]],
+        // Work 65D: an <img> tag in place of a link's or an image's address
+        // is that address, in angle brackets; elsewhere it is an image.
+        ['inline-img-addresses', "See [the logo](<img/logo.png>), ![Logo](<img/logo.png> \"Logo\") and [a clip](<img/clip.mp3>), with a raw <img src=\"/media/raw.jpg\" alt=\"Raw\"> image. End of img addresses.", [
+            ['p', 'End of img addresses.', ' Edited.', 'End of img addresses.', 'End of img addresses. Edited.'],
         ]],
         // Images and media at absolute addresses (Work 59C, M15).
         ['inline-remote-media', "Remote: ![A remote photo](https://example.com/photos/remote.png \"Remote title\"), a raw <img src=\"https://example.com/raw-remote.jpg\" alt=\"Raw remote\"> and [A remote clip](https://example.com/media/remote-clip.mp4). End of remote media.", [
@@ -220,6 +238,9 @@ function corpus_cases(): array
         // Work 65A: a lone # on the first line takes its text from the line
         // after it, as it did before.
         ['leading-lone-hash', "#\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
+        // Work 65D: with spaces before its #, the first line is text, as it
+        // is further down.
+        ['leading-indented-title', "  # Leading title\n\n" . CORPUS_ALPHA . "\n\n" . CORPUS_OMEGA, [], true],
     ];
 }
 

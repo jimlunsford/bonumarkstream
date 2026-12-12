@@ -193,7 +193,11 @@
   const MD_LIST_ITEM = new RegExp('^(' + MD_SPACE + '*)([-*+]|(\\d+)\\.)(' + MD_SPACE + '+)([^\\n]+)$');
   const MD_UL_START = new RegExp('^' + MD_SPACE + '*[-*+]' + MD_SPACE);
   const MD_OL_START = new RegExp('^' + MD_SPACE + '*\\d+\\.' + MD_SPACE);
-  const MD_TABLE_DIVIDER = new RegExp('^' + MD_SPACE + '*\\|?' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*(\\|' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*)+\\|?' + MD_SPACE + '*$');
+  // The lines bms_is_table_start() reads as a table's divider. Where its
+  // pattern has white space, an optional "|", and white space again, this
+  // has white space and an optional "|" followed by white space, which read
+  // the same lines, so a long run of spaces is read once.
+  const MD_TABLE_DIVIDER = new RegExp('^' + MD_SPACE + '*(?:\\|' + MD_SPACE + '*)?:?-{3,}:?' + MD_SPACE + '*(\\|' + MD_SPACE + '*:?-{3,}:?' + MD_SPACE + '*)+(?:\\|' + MD_SPACE + '*)?$');
   const MD_BLOCK_TAGS = ['address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul'];
   const MD_TOKEN = /[\uE000-\uF8FF]/;
   // A link's or an image's address, as the renderer reads one
@@ -217,7 +221,34 @@
   // A bare address (bms_autolink_plain_urls()): http:// or https://, up to
   // a space, a quotation mark, an angle bracket, or an inline element.
   const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
-  const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^\\r\\n)]+?)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
+  // An image's address otherwise, as the server reads it: up to the first
+  // ")", spaces included, and as short as a title or the ")" after it
+  // allows. It goes on over the next line of its paragraph, which the
+  // server joins to it with a space, but not over a line break: in a
+  // paragraph's text (mdParagraphText()), a new line after a space ends a
+  // line written with two or more spaces at its end, and no other new line
+  // follows a space. Nor does it go on over a new line that mdAngleLines()
+  // made "\r". A run of spaces, tabs, vertical tabs, and form feeds is read
+  // in one step, so the time to read an address grows in step with it: the
+  // address can end before the run or after it, and after its first
+  // character when the run starts the address, but nowhere else inside it.
+  // That reads the same addresses: wherever a title could start inside the
+  // run, it could start where the run does, and a ")" cannot.
+  const MD_IMAGE_ADDRESS = '(?:\\n|[^\\r\\n) ]\\n??| )(?:[^\\r\\n) \\t\\x0B\\f]\\n??|[ \\t\\x0B\\f]*[\\t\\x0B\\f]\\n|[ \\t\\x0B\\f]+(?![ \\t\\x0B\\f]))*?';
+  // Where "](" is followed, after white space if any, by "<" and then by a
+  // ">" with no line break between (mdAngleLines()).
+  const MD_ANGLE_LINES = /\]\(((?:[\t\x0B\0\n]| (?!\n))*)<\n?(?:[^<>\n ]\n?| (?!\n))*>/g;
+  // Raw <img> tags (bms_markdown_normalize_raw_images()). One written where
+  // a link's or an image's address goes, in angle brackets, is that address:
+  // "](", white space if any (a new line after a space ends a line written
+  // with a line break, which the server keeps), the tag on one line without
+  // "<" inside it, then a title or white space if any, and ")". It is left
+  // for the image and link rules, and read as a tag after them where
+  // neither took it (MD_RAW_IMAGES_LEFT, bms_markdown_normalize_raw_images_left()).
+  const MD_ADDRESS_SPACE = '(?:[\\t\\x0B\\x00\\n]| (?!\\n))*';
+  const MD_RAW_IMAGES = new RegExp('(\\]\\(' + MD_ADDRESS_SPACE + '(?=<[^<>\\r\\n]*>(?:' + MD_SPACE + '+"[^"]*"|' + MD_ADDRESS_SPACE + ')\\)))?<img\\b([^>]*)>', 'gi');
+  const MD_RAW_IMAGES_LEFT = new RegExp('(\\]\\(' + MD_ADDRESS_SPACE + ')?<img\\b([^>]*)>', 'gi');
+  const MD_IMAGE = '!\\[([^\\]]*)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|' + MD_IMAGE_ADDRESS + ')(?:' + MD_SPACE + '+"([^"]*)")?\\)';
   const MD_LINK = '\\[([^\\]]+)\\]\\((' + MD_ANGLE + '|' + MD_ADDRESS + '|[^ \\t\\n\\x0B\\f\\r)]+)(?:' + MD_SPACE + '+"([^"]*)")?\\)';
   const MD_ANGLE_WHOLE = new RegExp('^' + MD_ANGLE + '$');
   const MD_BARE_ADDRESSES = new RegExp(MD_BARE_ADDRESS, 'gi');
@@ -227,13 +258,80 @@
   const MD_LINK_WHOLE = new RegExp('^' + MD_LINK + '$');
   const MD_TOKEN_LIMIT = 0x18FF;
 
-  // PHP's trim() and rtrim(), which leave other whitespace in place.
+  // PHP's trim() and rtrim(), which leave other whitespace in place. They
+  // step in from the ends: a regular expression for the end of a line takes
+  // time that grows with the square of a long run of spaces inside it.
   function mdTrim(value) {
-    return String(value).replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '');
+    const text = String(value);
+    let end = text.length;
+    while (end > 0 && ' \t\n\r\0\x0B'.indexOf(text.charAt(end - 1)) !== -1) {
+      end--;
+    }
+    let start = 0;
+    while (start < end && ' \t\n\r\0\x0B'.indexOf(text.charAt(start)) !== -1) {
+      start++;
+    }
+    return text.slice(start, end);
   }
 
   function mdRtrim(value) {
-    return String(value).replace(/[ \t\n\r\0\x0B]+$/, '');
+    const text = String(value);
+    let end = text.length;
+    while (end > 0 && ' \t\n\r\0\x0B'.indexOf(text.charAt(end - 1)) !== -1) {
+      end--;
+    }
+    return text.slice(0, end);
+  }
+
+  // How many regular spaces end text, counted from its end, for the same
+  // reason.
+  function mdEndingSpaces(text) {
+    let start = text.length;
+    while (start > 0 && text.charAt(start - 1) === ' ') {
+      start--;
+    }
+    return text.length - start;
+  }
+
+  // text without the regular spaces at its ends.
+  function mdTrimSpaces(text) {
+    const end = text.length - mdEndingSpaces(text);
+    let start = 0;
+    while (start < end && text.charAt(start) === ' ') {
+      start++;
+    }
+    return text.slice(start, end);
+  }
+
+  // Where the white space that ends text starts, as /\s+$/ finds it,
+  // counted from its end.
+  function mdWhiteSpaceEnd(text) {
+    let end = text.length;
+    while (end > 0 && /\s/.test(text.charAt(end - 1))) {
+      end--;
+    }
+    return end;
+  }
+
+  // markdown without the new lines that start it and the white space that
+  // ends it, as /^\n+|\s+$/g leaves it.
+  function mdTrimPasted(markdown) {
+    const end = mdWhiteSpaceEnd(markdown);
+    let start = 0;
+    while (start < end && markdown.charAt(start) === '\n') {
+      start++;
+    }
+    return markdown.slice(start, end);
+  }
+
+  // value with the two or more spaces that end a line before a new line,
+  // the spaces of a line break (mdParagraphText()), each replaced by what
+  // mark makes of them.
+  function mdLineBreakSpaces(value, mark) {
+    return String(value).split('\n').map(function (line, index, lines) {
+      const spaces = index < lines.length - 1 ? mdEndingSpaces(line) : 0;
+      return spaces >= 2 ? line.slice(0, line.length - spaces) + mark(line.slice(line.length - spaces)) : line;
+    }).join('\n');
   }
 
   function mdAttr(name, value) {
@@ -418,8 +516,12 @@
   // does not count (bms_markdown_paragraph_text()). written holds the lines
   // of the paragraph as written.
   function mdHardBreakSpaces(written, index) {
-    const spaces = index < written.length - 1 ? String(written[index]).replace(/\r$/, '').match(/ {2,}$/) : null;
-    return spaces ? spaces[0] : '';
+    if (index >= written.length - 1) {
+      return '';
+    }
+    const line = String(written[index]).replace(/\r$/, '');
+    const spaces = mdEndingSpaces(line);
+    return spaces >= 2 ? line.slice(line.length - spaces) : '';
   }
 
   // The lines of a paragraph, each trimmed, and with the spaces of a line
@@ -715,9 +817,11 @@
 
   // bms_markdown_angle_url(): an address as href or src take it, without the
   // angle brackets of one written in them and the spaces at its ends, and
-  // with each space left in that one written as %20.
+  // with each space left in it written as %20, and each tab as %09. Without
+  // angle brackets, only an image's address can hold a space or a tab
+  // (MD_IMAGE_ADDRESS).
   function mdAngleUrl(written) {
-    return MD_ANGLE_WHOLE.test(written) ? mdTrim(written.slice(1, -1)).replace(/ /g, '%20') : written;
+    return mdTrim(MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written).replace(/ /g, '%20').replace(/\t/g, '%09');
   }
 
   // bms_media_type_from_url()
@@ -741,6 +845,23 @@
     return mdDecodeEntities(match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]));
   }
 
+  // A srcset entry without the width or density that ends it, as
+  // /[ \t\n\x0B\f\r]+\d+[wx]$/i finds it: white space, digits, and w or x.
+  // Read from the end, so a long run of spaces is read once.
+  function mdWithoutDescriptor(entry) {
+    let end = entry.length - 1;
+    if (end < 0 || 'wxWX'.indexOf(entry.charAt(end)) === -1) { return entry; }
+    while (end > 0 && entry.charAt(end - 1) >= '0' && entry.charAt(end - 1) <= '9') {
+      end--;
+    }
+    if (end === entry.length - 1) { return entry; }
+    let start = end;
+    while (start > 0 && ' \t\n\x0B\f\r'.indexOf(entry.charAt(start - 1)) !== -1) {
+      start--;
+    }
+    return start === end ? entry : entry.slice(0, start);
+  }
+
   // bms_markdown_image_source_from_attributes()
   function mdImageSourceFromAttributes(attributes) {
     const names = ['src', 'data-src', 'data-lazy-src', 'data-original', 'data-full-url', 'data-large-file'];
@@ -751,7 +872,7 @@
     const srcset = mdAttributeValue(attributes, 'srcset');
     const parts = srcset.split(',').map(mdTrim).filter(Boolean);
     for (let i = 0; i < parts.length; i += 1) {
-      const candidate = mdTrim(parts[i].replace(/[ \t\n\x0B\f\r]+\d+[wx]$/i, ''));
+      const candidate = mdTrim(mdWithoutDescriptor(parts[i]));
       if (candidate !== '') { return candidate; }
     }
     return '';
@@ -761,7 +882,22 @@
   // code span, an attribute, a title, or a link's text, it reads as a space,
   // with the spaces of a line break before it.
   function mdOneLine(value) {
-    return String(value).replace(/ *\n/g, ' ');
+    return String(value).split('\n').map(function (line, index, lines) {
+      return index < lines.length - 1 ? line.slice(0, line.length - mdEndingSpaces(line)) : line;
+    }).join(' ');
+  }
+
+  // A paragraph's text with each new line from the "<" to the ">" of an
+  // address in angle brackets after "](" (MD_ANGLE_LINES) written "\r", as
+  // the server keeps those lines apart (bms_markdown_paragraph_text()): no
+  // address goes on over them, so an address in angle brackets is on one
+  // line. A new line before the "<" is a space there, and stays one here.
+  // Inline text holds no "\r" otherwise (mdRenderMarkdown()), so turning
+  // each "\r" back into a new line gives the text as it was.
+  function mdAngleLines(value) {
+    return value.indexOf('\n') === -1 ? value : value.replace(MD_ANGLE_LINES, function (whole, space) {
+      return '](' + space + whole.slice(2 + space.length).replace(/\n/g, '\r');
+    });
   }
 
   // bms_inline_markdown(), with each element it makes carrying the Markdown
@@ -775,26 +911,40 @@
       tokens.push({ source: source, html: html });
       return String.fromCharCode(0xE000 + tokens.length - 1);
     }
+    // The text as written: with each new line that mdAngleLines() wrote
+    // "\r" back.
     function source(value) {
       return value.replace(/[\uE000-\uF8FF]/g, function (character) {
         return tokens[character.charCodeAt(0) - 0xE000].source;
-      });
+      }).replace(/\r/g, '\n');
     }
     function html(value) {
       let output = '';
       let last = 0;
       value.replace(/[\uE000-\uF8FF]/g, function (character, offset) {
-        output += escapeHtml(value.slice(last, offset)) + tokens[character.charCodeAt(0) - 0xE000].html;
+        output += escapeHtml(value.slice(last, offset).replace(/\r/g, '\n')) + tokens[character.charCodeAt(0) - 0xE000].html;
         last = offset + 1;
         return character;
       });
-      return output + escapeHtml(value.slice(last));
+      return output + escapeHtml(value.slice(last).replace(/\r/g, '\n'));
     }
     function element(tag, written, inner, attributes) {
       return '<' + tag + (attributes || '') + mdAttr('data-md', written) + '>' + inner + '</' + tag + '>';
     }
+    // Each space in src is written as %20 (bms_markdown_image_html()).
     function image(src, alt, title, written) {
-      return '<img' + mdAttr('src', src) + mdAttr('alt', alt) + (title ? mdAttr('title', title) : '') + mdAttr('data-md', written) + '>';
+      return '<img' + mdAttr('src', src.replace(/ /g, '%20')) + mdAttr('alt', alt) + (title ? mdAttr('title', title) : '') + mdAttr('data-md', written) + '>';
+    }
+    // A raw <img> tag as an image, or as text where it has no address the
+    // renderer keeps or its attributes hold an inline element.
+    function rawImage(whole, attributes) {
+      if (MD_TOKEN.test(attributes)) { return whole; }
+      attributes = mdOneLine(source(attributes));
+      const src = mdImageSourceFromAttributes(attributes);
+      const clean = src === '' ? '#' : mdCleanUrl(src);
+      if (clean === '#') { return whole; }
+      const alt = mdAttributeValue(attributes, 'alt');
+      return token(source(whole), image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), source(whole)));
     }
     function emphasis(value, from) {
       const rules = [
@@ -816,26 +966,27 @@
     }
 
     try {
-      let value = String(text).replace(/[\uE000-\uF8FF]/g, function (character) {
+      // As the server reads a paragraph's text, an address in angle
+      // brackets is on one line (mdAngleLines()).
+      let value = mdAngleLines(String(text)).replace(/[\uE000-\uF8FF]/g, function (character) {
         return token(character, character);
       });
       value = value.replace(/`([^`]+)`/g, function (whole, inner) {
         return token(source(whole), element('code', source(whole), escapeHtml(mdOneLine(source(inner)))));
       });
-      value = value.replace(/<img\b([^>]*)>/gi, function (whole, attributes) {
-        if (MD_TOKEN.test(attributes)) { return whole; }
-        attributes = mdOneLine(attributes);
-        const src = mdImageSourceFromAttributes(attributes);
-        const clean = src === '' ? '#' : mdCleanUrl(src);
-        if (clean === '#') { return whole; }
-        const alt = mdAttributeValue(attributes, 'alt');
-        return token(whole, image(clean, alt !== '' ? alt : 'Imported image', mdAttributeValue(attributes, 'title'), whole));
+      value = value.replace(MD_RAW_IMAGES, function (whole, place, attributes) {
+        return place === undefined ? rawImage(whole, attributes) : whole;
       });
       value = value.replace(MD_IMAGES, function (whole, alt, src, title) {
         if (MD_TOKEN.test(whole)) { return whole; }
-        const clean = mdCleanUrl(mdAngleUrl(mdTrim(src)));
-        if (clean === '#') { return whole; }
-        return token(whole, image(clean, mdOneLine(alt), mdOneLine(title || ''), whole));
+        const clean = mdCleanUrl(mdAngleUrl(mdTrim(mdOneLine(src))));
+        if (clean === '#') {
+          // The server leaves out an image whose address is refused; here it
+          // shows as written. An <img> tag in it stays text: the server
+          // never reads one there as a tag (MD_RAW_IMAGES_LEFT).
+          return whole.replace(/<(?=img\b)/gi, function () { return token('<', '&lt;'); });
+        }
+        return token(source(whole), image(clean, mdOneLine(source(alt)), mdOneLine(source(title || '')), source(whole)));
       });
       value = value.replace(MD_LINKS, function (whole, label, href, title) {
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
@@ -845,7 +996,13 @@
         if (type === 'audio' || type === 'video') {
           return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
         }
-        return token(written, element('a', written, html(emphasis(mdOneLine(label), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(title)) : '')));
+        return token(written, element('a', written, html(emphasis(mdOneLine(label.replace(/\r/g, '\n')), 0)), mdAttr('href', clean) + (title !== undefined ? mdAttr('title', mdOneLine(source(title))) : '')));
+      });
+      // An <img> tag in an address's place that no image or link took. The
+      // tags are found as MD_RAW_IMAGES finds them, so one read there is
+      // never read again, and one left as text there is left as text again.
+      value = value.replace(MD_RAW_IMAGES_LEFT, function (whole, place, attributes) {
+        return place === undefined ? whole : place + rawImage(whole.slice(place.length), attributes);
       });
       value = value.replace(MD_BARE_ADDRESSES, function (whole) {
         let url = whole;
@@ -864,8 +1021,8 @@
       });
       // A line break: the spaces that end a paragraph line before a new
       // line (mdParagraphText()).
-      value = value.replace(/( {2,})\n/g, function (whole, spaces) {
-        return token(spaces, '<br>') + '\n';
+      value = mdLineBreakSpaces(value, function (spaces) {
+        return token(spaces, '<br>');
       });
       return html(emphasis(value, 0));
     } catch (error) {
@@ -1042,7 +1199,8 @@
 
   function mdWrapMarker(content, marker) {
     const lead = content.match(/^\s*/)[0];
-    const core = content.slice(lead.length).replace(/\s+$/, '');
+    const rest = content.slice(lead.length);
+    const core = rest.slice(0, mdWhiteSpaceEnd(rest));
     if (core === '') { return content; }
     return lead + marker + core + marker + content.slice(lead.length + core.length);
   }
@@ -1063,7 +1221,7 @@
   function mdTarget(node, attribute, written) {
     const current = node.getAttribute(attribute) || '';
     const parts = mdLinkParts(written);
-    if (parts && parts.target && mdCleanUrl(mdAngleUrl(mdTrim(parts.target))) === current) {
+    if (parts && parts.target && mdCleanUrl(mdAngleUrl(mdTrim(mdOneLine(parts.target)))) === current) {
       return parts.target;
     }
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');
@@ -1179,7 +1337,7 @@
     if (tag === 'script' || tag === 'style') { return ''; }
     const unchanged = mdUnchangedSource(node);
     // A line break inside an unchanged element stays a line break.
-    if (unchanged !== null) { return unchanged.replace(/ {2,}\n/g, MD_HARD_BREAK + '\n'); }
+    if (unchanged !== null) { return mdLineBreakSpaces(unchanged, function () { return MD_HARD_BREAK; }); }
     const written = node.getAttribute('data-md') || '';
     if (tag === 'strong' || tag === 'b') {
       return mdWrapMarker(mdInlineChildren(node, singleLine), written.indexOf('__') === 0 ? '__' : '**');
@@ -1227,7 +1385,7 @@
   function mdParagraphLines(nodes) {
     const parts = [];
     mdInlineNodes(nodes, false).split('\n').forEach(function (part) {
-      const text = part.replace(/\u0000/g, '').replace(/^ +| +$/g, '');
+      const text = mdTrimSpaces(part.replace(/\u0000/g, ''));
       if (text !== '') { parts.push({ text: text, hard: part.indexOf(MD_HARD_BREAK) !== -1 }); }
     });
     const texts = parts.map(function (part) { return part.text; });
@@ -1804,7 +1962,7 @@
     const template = document.createElement('template');
     template.innerHTML = String(html || '');
     stripUnsafeEditorNodes(template.content);
-    return mdChildrenMarkdown(template.content).replace(/^\n+|\s+$/g, '');
+    return mdTrimPasted(mdChildrenMarkdown(template.content));
   }
 
   const visualEdits = new WeakMap();

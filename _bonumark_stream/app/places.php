@@ -350,6 +350,7 @@ function bms_place_existing_front_matter_for_slug(string $slug): array
                 return $page['front_matter'];
             }
         } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_place_existing_front_matter_for_slug', $e);
             return [];
         }
     }

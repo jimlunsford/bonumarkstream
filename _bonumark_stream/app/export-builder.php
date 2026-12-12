@@ -1047,6 +1047,7 @@ function bms_export_database_phase(array &$cursor, string $directory, callable $
             try {
                 $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC) ?: [];
             } catch (Throwable $e) {
+                bms_log_lookup_failure('bms_export_database_phase ' . $table, $e);
                 // A table that cannot be read is left out, as it always was.
                 $cursor['table'] = (int)$cursor['table'] + 1;
                 $cursor['rows'] = 0;

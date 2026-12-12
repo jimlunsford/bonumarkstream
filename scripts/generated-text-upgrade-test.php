@@ -35,7 +35,9 @@
  *   with what saving the post now stores, in the column and in the front
  *   matter, and updates the content hash with the front matter;
  * - keeps every value the owner wrote, every value made from text edited
- *   since, and every generated value that was already right;
+ *   since, and every generated value that was already right, or that
+ *   differs only in the rest of a link's address with parentheses, which
+ *   the generator read to its first ")" before Work 65D;
  * - stores that the sitemap lists the posts with media whose text starts
  *   with a tag, and changes no other sitemap key;
  * - changes no slug, date, body, or other column, and no other table;
@@ -104,6 +106,13 @@ $streamCases = [
         'before' => ['Draft', 'Draft', 'Draft'], 'after' => ['Draft note here', 'Draft note here', 'Draft note here']],
     'gt-scheduled' => ['body' => 'Later <b>news</b> here', 'status' => 'scheduled', 'what' => 'a scheduled post with a tag',
         'before' => ['Later', 'Later', 'Later'], 'after' => ['Later news here', 'Later news here', 'Later news here']],
+    // Work 65D: the generator reads an address with parentheses to its end.
+    // A value it made before, with the rest of the address, stays; one 0036
+    // makes again anyway is made with the whole address.
+    'gt-parentheses' => ['body' => 'Read [Foo](https://example.com/Foo_(bar)) today', 'what' => 'a link whose address holds parentheses',
+        'before' => ['Read Foo) today', 'Read Foo) today', 'Read Foo) today'], 'after' => [null, null, null]],
+    'gt-list-parentheses' => ['body' => 'Intro <ul><li>a</li></ul> [Foo](https://example.com/Foo_(bar)) tail', 'what' => 'a list and a link whose address holds parentheses',
+        'before' => ['Intro', 'Intro', 'Intro'], 'after' => ['Intro a Foo tail', 'Intro a Foo tail', 'Intro a Foo tail']],
 ];
 /** The Pages: title, text, the owner's description, and the description stored before and after. */
 $pageCases = [
@@ -452,16 +461,19 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
             $row = $statement->fetch(PDO::FETCH_ASSOC);
             $frontMatter = json_decode((string)$row['content_front_matter'], true) ?: [];
             if ($row['post_type'] === 'page') {
-                $now = ['description' => bms_plain_excerpt((string)$row['content_body'], 160)];
+                $make = ['description' => static fn(): string => bms_plain_excerpt((string)$row['content_body'], 160)];
                 $stored = ['description' => (string)$row['description']];
             } else {
                 [$text, $createdAt, $media, $context] = bms_generated_text_stream_inputs($frontMatter, (string)$row['content_body']);
-                $now = ['title' => bms_stream_admin_title_from_body($text, $createdAt, $media, $context), 'seo_title' => bms_stream_generated_seo_title($text, $createdAt, $media, $context), 'description' => bms_stream_generated_description($text, $createdAt, $media)];
+                $make = ['title' => static fn(): string => bms_stream_admin_title_from_body($text, $createdAt, $media, $context), 'seo_title' => static fn(): string => bms_stream_generated_seo_title($text, $createdAt, $media, $context),
+                    'description' => static fn(): string => bms_stream_generated_description($text, $createdAt, $media)];
                 $stored = ['title' => (string)$row['title'], 'seo_title' => (string)($frontMatter['seo_title'] ?? ''), 'description' => (string)$row['description']];
             }
+            // Or what it made before Work 65D, from a link's address with
+            // parentheses, which is kept.
             foreach ($fields as $field) {
-                if ($stored[$field] !== $now[$field]) {
-                    $mismatches[] = $row['slug'] . ' ' . $field . ': ' . json_encode($stored[$field]) . ' vs ' . json_encode($now[$field]);
+                if (!bms_stream_text_is_generated($stored[$field], $make[$field])) {
+                    $mismatches[] = $row['slug'] . ' ' . $field . ': ' . json_encode($stored[$field]) . ' vs ' . json_encode($make[$field]());
                 }
             }
             if ((int)$row['in_sitemap'] !== (bms_stream_sitemap_lists(bms_database_row_to_content_page($row)) ? 1 : 0)) {
@@ -472,7 +484,7 @@ bts_section('The upgrade runs migration 0036', static function () use ($site, $s
         PHP, ['generated' => $generated]);
     $checked = (int)($mismatches['checked'] ?? 0);
     $mismatches = (array)($mismatches['mismatches'] ?? ['no answer']);
-    bts_check($checked === count($generated) + $ordinary && $mismatches === [], 'Every one of the ' . number_format($checked) . ' posts saved with blank fields holds what saving it now makes from its text, and the sitemap key the current source computes' . ($mismatches === [] ? '' : ': ' . implode('; ', array_slice($mismatches, 0, 6))));
+    bts_check($checked === count($generated) + $ordinary && $mismatches === [], 'Every one of the ' . number_format($checked) . ' posts saved with blank fields holds what saving it now makes from its text, or made before Work 65D, and the sitemap key the current source computes' . ($mismatches === [] ? '' : ': ' . implode('; ', array_slice($mismatches, 0, 6))));
 });
 
 bts_section('The upgraded site shows the new values', static function () use ($site, &$expectedBySlug): void {

@@ -404,16 +404,27 @@ $post('site-identity',['site_name'=>'New identity','favicon_action'=>'remove']);
 bts_check_same($footer(),[0,[]],'Public footer is left out without footer text or credit');
 // Work 65C: with no favicon, a page names one empty icon, so a browser does
 // not ask the site for /favicon.ico, which it does not have, and shows its
-// own icon, as it did after that request failed. The site has no such file
-// beside index.php: the shipped Apache and Nginx rules answer 404 for it.
-// The check reads the folder, not the test server, whose PHP 8.4 and later
-// answer a missing file with index.php.
+// own icon, as it did after that request failed. The site answers 404 for
+// /favicon.ico, as the shipped Apache and Nginx rules do. Work 65D: the test
+// server answers a missing static file itself, with 404 and "Not Found", on
+// every PHP version; the built-in server of PHP 8.4 and later would answer
+// it with index.php.
 $icons=static fn(string $html):array=>preg_match('~<head\b.*?</head>~is',$html,$head)===1&&preg_match_all('~<link\b[^>]*\brel=["\'](?:shortcut )?icon["\'][^>]*>~i',$head[0],$links)>0?$links[0]:[];
-bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),is_file($root.'/favicon.ico')],[['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],false],'With no favicon, Home and Admin name one empty icon, as the site has no /favicon.ico');
+$static=static function(string $path) use($site):array{$jar=[];$r=bts_request($site,$path,$jar);return [$r['status'],$r['body']];};
+// Work 65D: the sign-in page, which has a page header of its own, too.
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),$icons(bts_request($site,'/admin/login.php',$guest)['body']),$static('/favicon.ico')],[['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],[404,'Not Found']],'With no favicon, Home, Admin and the sign-in page name one empty icon, as the site answers 404 for /favicon.ico');
+bts_check_same(array_map($static,['/assets/missing.css','/assets/missing.js','/assets/fonts/missing.woff2','/media/2026/01/missing.jpg','/media/2026/01/missing.mp4','/assets/themes/missing/theme.svg']),array_fill(0,6,[404,'Not Found']),'A missing stylesheet, script, font, image or media file answers 404, as the shipped Apache and Nginx rules answer it');
 // A favicon.ico of the owner's own beside index.php: the browser still asks for it.
 file_put_contents($root.'/favicon.ico','Synthetic icon of the owner');
-bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body'])],[[],[]],'With a favicon.ico of its own beside index.php, Home and Admin name no icon, so the browser asks for that file');
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),$icons(bts_request($site,'/admin/login.php',$guest)['body']),$static('/favicon.ico')],[[],[],[],[200,'Synthetic icon of the owner']],'With a favicon.ico of its own beside index.php, Home, Admin and the sign-in page name no icon, so the browser asks for that file, which the site serves');
 unlink($root.'/favicon.ico');
+// Work 65D: a favicon chosen in Site identity is named on the sign-in page
+// as on Home and Admin.
+$chosenIcon=$root.'/media/sign-in-icon-test.png';if(!is_dir(dirname($chosenIcon)))mkdir(dirname($chosenIcon),0775,true);
+file_put_contents($chosenIcon,(string)base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+$pdo->prepare("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES ('site_favicon_path', 'media/sign-in-icon-test.png', UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)")->execute();
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),$icons(bts_request($site,'/admin/login.php',$guest)['body'])],array_fill(0,3,['<link rel="icon" href="/media/sign-in-icon-test.png" type="image/png">','<link rel="shortcut icon" href="/media/sign-in-icon-test.png" type="image/png">']),'With a favicon chosen in Site identity, Home, Admin and the sign-in page name it');
+$pdo->prepare("UPDATE `{$prefix}settings` SET setting_value='' WHERE setting_key='site_favicon_path'")->execute();unlink($chosenIcon);
 // A site in a folder, where /favicon.ico belongs to the address above it,
 // and a static site export, whose host may serve one, name no icon.
 bts_check_same(bts_run($site,"require_once __DIR__ . '/_bonumark_stream/app/renderer.php';\n\$cache = &bms_setting_cache();\n\$cache['base_path'] = '/folder';\n\$folder = bms_site_favicon_tags();\n\$cache['base_path'] = '';\nbms_set_static_site_export_rendering(true);\n\$export = bms_site_favicon_tags();\nbms_set_static_site_export_rendering(false);\nbts_out([\$folder, \$export, bms_site_favicon_tags()]);"),['','',"  <link rel=\"icon\" href=\"data:,\">\n"],'A site in a folder and a static site export name no icon; the site at the root names the empty one');

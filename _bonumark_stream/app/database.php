@@ -254,6 +254,7 @@ function bms_setting(string $key, mixed $default = null): mixed
         $cache[$key] = $value;
         return $value;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_setting', $e);
         $config = bms_config();
         return $config[$key] ?? $default;
     }
@@ -1215,6 +1216,7 @@ function bms_database_slug_exists(string $slug, string $currentSlug = '', string
         $alias->execute($aliasParams);
         return (int)$alias->fetchColumn() > 0;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_database_slug_exists', $e);
         return false;
     }
 }
@@ -1230,6 +1232,7 @@ function bms_find_database_content_by_slug_status(string $slug, string $status =
         $row = $stmt->fetch();
         return is_array($row) ? bms_database_row_to_content_page($row) : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_find_database_content_by_slug_status', $e);
         return null;
     }
 }
@@ -1250,6 +1253,7 @@ function bms_find_database_content_by_markdown_path(string $section, string $fil
         $row = $stmt->fetch();
         return is_array($row) ? bms_database_row_to_content_page($row) : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_find_database_content_by_markdown_path', $e);
         return null;
     }
 }
@@ -1268,6 +1272,7 @@ function bms_list_database_content_for_section(string $section): array
         $rows = $stmt->fetchAll() ?: [];
         return array_map('bms_database_row_to_content_page', $rows);
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_list_database_content_for_section', $e);
         return [];
     }
 }
@@ -1291,6 +1296,7 @@ function bms_list_pinned_stream_posts(): array
         $rows = $stmt->fetchAll() ?: [];
         return array_map('bms_database_row_to_content_page', $rows);
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_list_pinned_stream_posts', $e);
         return [];
     }
 }
@@ -2220,6 +2226,7 @@ function bms_list_trash_items(): array
         $stmt = bms_db()->query('SELECT t.*, u.display_name AS deleted_by_name FROM ' . bms_table('trash') . ' t LEFT JOIN ' . bms_table('users') . ' u ON u.id = t.deleted_by WHERE t.original_status NOT IN (\'page_draft\', \'page_published\') ORDER BY t.deleted_at DESC, t.id DESC');
         $rows = $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_list_trash_items', $e);
         return [];
     }
 
@@ -2284,6 +2291,7 @@ function bms_trash_count(string $adminSearch = ''): int
         $statement->execute($filters['params']);
         return max(0, (int)$statement->fetchColumn());
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_trash_count', $e);
         return 0;
     }
 }
@@ -2310,6 +2318,7 @@ function bms_trash_query_page(string $adminSearch, bool $oldestFirst, int $perPa
             $statement->execute($filters['params']);
             $items = array_map('bms_trash_list_item', $statement->fetchAll() ?: []);
         } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_trash_query_page', $e);
             $items = [];
         }
     }
@@ -2428,6 +2437,7 @@ function bms_content_author_id_for_file(string $section, string $filename): ?int
     try {
         $post = bms_find_post_by_markdown_path($section, $filename);
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_content_author_id_for_file', $e);
         return null;
     }
     $authorId = (int)($post['author_id'] ?? 0);
@@ -2445,6 +2455,7 @@ function bms_post_author_id_by_id(int $postId): ?int
         $authorId = (int)$stmt->fetchColumn();
         return $authorId > 0 ? $authorId : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_post_author_id_by_id', $e);
         return null;
     }
 }
@@ -2469,6 +2480,7 @@ function bms_content_subject_for_file(string $section, string $filename, array $
     try {
         $post = bms_find_post_by_markdown_path($section, $filename);
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_content_subject_for_file', $e);
         $post = null;
     }
     return array_replace($page, [

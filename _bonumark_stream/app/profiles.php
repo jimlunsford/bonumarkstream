@@ -410,6 +410,7 @@ function bms_author_for_stream_page(array $page): array
         $user = $stmt->fetch();
         return is_array($user) ? $user : $fallback;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_author_for_stream_page', $e);
         return $fallback;
     }
 }
@@ -421,6 +422,7 @@ function bms_profile_post_count(int $userId): int
         $stmt->execute(['author_id' => $userId, 'status' => 'published', 'post_type' => 'stream']);
         return (int)$stmt->fetchColumn();
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_profile_post_count', $e);
         return 0;
     }
 }
@@ -432,6 +434,7 @@ function bms_profile_comment_count(int $userId): int
         $stmt->execute(['user_id' => $userId, 'status' => 'approved']);
         return (int)$stmt->fetchColumn();
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_profile_comment_count', $e);
         return 0;
     }
 }
@@ -747,6 +750,7 @@ function bms_profile_featured_content_options(int $limit = 250): array
             $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : ($type === 'page' ? 'Untitled Page' : 'Stream Post')];
         }
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_profile_featured_content_options', $e);
         return ['stream' => [], 'page' => []];
     }
     return $options;
@@ -1938,6 +1942,7 @@ function bms_public_site_owner_user(): ?array
         }
         return bms_profile_user_is_viewable($user) ? $user : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_public_site_owner_user', $e);
         return null;
     }
 }
@@ -1960,6 +1965,7 @@ function bms_account_post_counts(int $userId): array
             $counts['total'] += $total;
         }
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_post_counts', $e);
         return ['published' => 0, 'draft' => 0, 'total' => 0];
     }
     return $counts;
@@ -1983,6 +1989,7 @@ function bms_account_comment_counts(int $userId): array
             $counts['total'] += $total;
         }
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_comment_counts', $e);
         return ['approved' => 0, 'pending' => 0, 'trash' => 0, 'total' => 0];
     }
     return $counts;
@@ -2020,6 +2027,7 @@ function bms_account_recent_comments(int $userId, int $limit = 10): array
         }
         return $items;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_recent_comments', $e);
         return [];
     }
 }
@@ -2055,6 +2063,7 @@ function bms_account_recent_stream_posts(int $userId, int $limit = 6): array
         }
         return $items;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_recent_stream_posts', $e);
         return [];
     }
 }

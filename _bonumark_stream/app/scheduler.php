@@ -133,6 +133,7 @@ function bms_scheduled_tasks_history(int $limit = 20): array
         $stmt = bms_db()->query('SELECT * FROM ' . bms_table('scheduled_task_runs') . ' ORDER BY id DESC LIMIT ' . $limit);
         return $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_scheduled_tasks_history', $e);
         return [];
     }
 }

@@ -284,6 +284,7 @@ function bms_activitypub_post_attachments(array $page, ?string $baseUrl = null):
                 $mediaRow = $mediaStmt->fetch();
                 $media = is_array($mediaRow) ? $mediaRow : null;
             } catch (Throwable $e) {
+                bms_log_lookup_failure('bms_activitypub_post_attachments', $e);
                 $media = null;
             }
         }

@@ -495,6 +495,7 @@ function bms_restore_remembered_login(): bool
         bms_set_remember_cookie($selector, $newValidator, $expires);
         return true;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_restore_remembered_login', $e);
         return false;
     }
 }
@@ -917,6 +918,7 @@ function bms_user_pending_counts(): array
             'pending_approval' => (int)($row['pending_approval'] ?? 0),
         ];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_user_pending_counts', $e);
         return ['pending_verification' => 0, 'pending_approval' => 0];
     }
 }

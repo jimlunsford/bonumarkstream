@@ -269,7 +269,17 @@ $claims = [
     ],
     'Blank lines before it do not change that.' => [
         ref_public("\n\n# Title\n\nBody", '<p>Body</p>'),
-        ref_public("\n \n  # Title\nBody", '<p>Body</p>'),
+        ref_public("\n \n# Title\nBody", '<p>Body</p>'),
+    ],
+    'Spaces or a tab before its `#` do: that line is text, as it is anywhere else, so `  # Title` is published as `# Title`, and a Page without a title of its own does not take it as its title.' => [
+        ref_public("  # Title\n\nBody", "<p># Title</p>\n<p>Body</p>"),
+        ref_public("   # Title\nBody", '<p># Title Body</p>'),
+        ref_public("\t# Title\n\nBody", "<p># Title</p>\n<p>Body</p>"),
+        ref_public("\n \n  # Title\nBody", '<p># Title Body</p>'),
+        ref_public("  #\nHarbor notes\n\nThe tide was out.", "<p># Harbor notes</p>\n<p>The tide was out.</p>"),
+        ref_is("  # Title\n\nBody", "<p># Title</p>\n<p>Body</p>"),
+        ref_see('_bonumark_stream/app/functions.php', "if (preg_match('/^#\\s+(.+)\$/m', \$body, \$m)) {"),
+        ref_see('_bonumark_stream/app/functions.php', "\$title = bms_first_heading(\$body) ?: 'Untitled Page';"),
     ],
     'A first line of `#` with no text after it takes its text from the next line with text, even after blank lines: `#` on one line and `Harbor notes` on the next are left out together, as `# Harbor notes` is.' => [
         ref_public("#\nHarbor notes\n\nThe tide was out.", '<p>The tide was out.</p>'),
@@ -542,10 +552,16 @@ $claims = [
         ref_is('[a](</x>)', '<p><a href="/x">a</a></p>'),
         ref_is('[a](<  /x y  >)', '<p><a href="/x%20y">a</a></p>'),
     ],
-    'Each space inside it is written as `%20`: that link points at `https://example.com/my%20draft.html`.' => [
+    'Each space inside it is written as `%20`, and each tab as `%09`: that link points at `https://example.com/my%20draft.html`.' => [
         ref_is('[Draft](<https://example.com/my draft.html>)', '<p><a href="https://example.com/my%20draft.html">Draft</a></p>'),
         ref_has('[a](<a  b c>)', 'href="a%20%20b%20c"'),
         ref_has('[a](<my notes.mp3>)', 'src="my%20notes.mp3"'),
+        ref_is("[Draft](<https://example.com/my\tdraft.html>)", '<p><a href="https://example.com/my%09draft.html">Draft</a></p>'),
+        ref_has("[a](</docs/a\tb.html>)", 'href="/docs/a%09b.html"'),
+        ref_has("[a](<docs/a\t\tb.html>)", 'href="docs/a%09%09b.html"'),
+        ref_has("[a](<my\tnotes.mp3>)", 'src="my%09notes.mp3"'),
+        ref_is("![i](</m/a\tb.png>)", '<p><img src="/m/a%09b.png" alt="i" loading="lazy" decoding="async"></p>'),
+        ref_has("[a](<\thttps://example.com/x\t>)", 'href="https://example.com/x"'),
     ],
     'A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string.' => [
         ref_is('[s](/a.MP3?x=1 "t")', '<p><audio controls preload="metadata" src="/a.MP3?x=1"></audio></p>'),
@@ -594,17 +610,27 @@ $claims = [
     ],
     'Otherwise the address ends at the first `)`.' => [
         ref_has('![c](/m/c(2.png) x', 'src="/m/c(2.png"'),
-        ref_is('![c](/m/a b (c).png)', '<p><img src="/m/a b (c" alt="c" loading="lazy" decoding="async">.png)</p>'),
+        ref_is('![c](/m/a b (c).png)', '<p><img src="/m/a%20b%20(c" alt="c" loading="lazy" decoding="async">.png)</p>'),
+    ],
+    'Such an address can hold spaces, unlike a link\'s, and each space is written as `%20`, as in angle brackets: `![A harbor](/media/2026/01/harbor at dusk.jpg)` shows the image at `/media/2026/01/harbor%20at%20dusk.jpg`.' => [
+        ref_is('![A harbor](/media/2026/01/harbor at dusk.jpg)', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
+        ref_is('![A harbor](/media/2026/01/harbor at dusk.jpg "Dusk")', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async" title="Dusk"></p>'),
+        ref_has('![A harbor]( https://example.com/my photos/harbor.jpg )', 'src="https://example.com/my%20photos/harbor.jpg"'),
+        ref_has("![A harbor](/media/2026/01/harbor at\ndusk.jpg)", 'src="/media/2026/01/harbor%20at%20dusk.jpg"'),
+        ref_is('[A harbor](/media/2026/01/harbor at dusk.jpg)', '<p>[A harbor](/media/2026/01/harbor at dusk.jpg)</p>'),
     ],
     'An address in angle brackets can hold spaces and parentheses, as a link\'s can, and each space is written as `%20`: `![A harbor](</media/2026/01/harbor at dusk.jpg>)` shows the image at `/media/2026/01/harbor%20at%20dusk.jpg`.' => [
         ref_is('![A harbor](</media/2026/01/harbor at dusk.jpg>)', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
         ref_has('![a](</m/a (b.png>)', 'src="/m/a%20(b.png"'),
     ],
-    'When the image\'s file name is the name of a file in the site\'s media library, the image shows that file, wherever its address points.' => [
+    'When the image\'s file name is the name of a file in the site\'s media library, or the name that file was uploaded with, the image shows that file, wherever its address points.' => [
         ref_see('scripts/importers-runtime-test.php', 'A library image inside a link shows the library file'),
+        ref_see('scripts/admin-media-runtime-test.php', 'An image named by the original upload name of a library file shows that file'),
     ],
-    'A `%20` in the address counts as a space there.' => [
+    'A `%20` in the address counts as a space there, and each space in the file\'s own address is written as `%20`: `![Old](/media/2019/03/old%20harbor.png)` shows the library file `old harbor.png` at `/media/2019/03/old%20harbor.png`.' => [
         ref_see('scripts/importers-runtime-test.php', 'A file the library names harbor-at-dusk.png, named as Harbor at Dusk.png in angle brackets, shows that file, as the address written with %20'),
+        ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named without angle brackets by its path with a space or with %20, is written with %20, with its width and height'),
+        ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named in angle brackets by its path or by its name, is written with %20, with its width and height'),
     ],
     'Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.' => [
         ref_is('x ![a](javascript:alert(1)) y', '<p>x  y</p>'),
@@ -612,6 +638,21 @@ $claims = [
     ],
     'An `<img>` tag in the text becomes an image too.' => [
         ref_is('<img src="/a.png" alt="A" title="T">', '<p><img src="/a.png" alt="A" loading="lazy" decoding="async" title="T"></p>'),
+    ],
+    'Its attributes are read alike in double and in single quotes: `<img src=\'/media/2026/01/harbor.jpg\' alt=\'A harbor\'>` shows the same image as `<img src="/media/2026/01/harbor.jpg" alt="A harbor">`.' => [
+        ref_is("<img src='/media/2026/01/harbor.jpg' alt='A harbor'>", '<p><img src="/media/2026/01/harbor.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
+        ref_is('<img src="/media/2026/01/harbor.jpg" alt="A harbor">', '<p><img src="/media/2026/01/harbor.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
+        ref_is("<img src='/a.png' alt='A' title='T'>", '<p><img src="/a.png" alt="A" loading="lazy" decoding="async" title="T"></p>'),
+        ref_has("<img data-src='/b.png' alt='B'>", 'src="/b.png"'),
+        ref_has("<img srcset='/g.png 1x, /h.png 2x' alt='G'>", 'src="/g.png"'),
+        ref_has("<img src='/a.png' data-src='/b.png' alt='A'>", 'src="/a.png"'),
+        ref_has("<img src=\"/a.png\" alt='Mixed' title=\"T\">", 'src="/a.png" alt="Mixed" loading="lazy" decoding="async" title="T"'),
+        // The same escaping: a value is read with its entities, and written
+        // escaped once.
+        ref_has("<img src='/q.png' alt='Say \"hi\" &amp; wave' title='Q&amp;A <draft'>", 'alt="Say &quot;hi&quot; &amp; wave" loading="lazy" decoding="async" title="Q&amp;A &lt;draft"'),
+        ref_has('<img src="/q.png" alt="Say &quot;hi&quot; &amp; wave" title="Q&amp;A <draft">', 'alt="Say &quot;hi&quot; &amp; wave" loading="lazy" decoding="async" title="Q&amp;A &lt;draft"'),
+        ref_is("<img src='javascript:alert(1)' alt='x'>", '<p></p>'),
+        ref_is("<img alt='none'>", '<p></p>'),
     ],
     'Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`.' => [
         ref_has('<img data-src="/b.png" alt="B">', 'src="/b.png"'),
@@ -629,6 +670,24 @@ $claims = [
     ],
     'An `<img>` tag without an address is removed.' => [
         ref_is('<img alt="none">', '<p></p>'),
+    ],
+    'Written in place of a link\'s or an image\'s address, an `<img>` tag is that address, in angle brackets, whatever it starts with: a link or an image whose address is written `<img/logo.png>` points at `img/logo.png`.' => [
+        ref_is('[The logo](<img/logo.png>)', '<p><a href="img/logo.png">The logo</a></p>'),
+        ref_is('[x](<img.png>)', '<p><a href="img.png">x</a></p>'),
+        ref_is('[x](<IMG.png> "T")', '<p><a href="IMG.png" title="T">x</a></p>'),
+        ref_is('![Logo](<img/logo.png> "Logo")', '<p><img src="img/logo.png" alt="Logo" loading="lazy" decoding="async" title="Logo"></p>'),
+        ref_is("![Logo](\n<img/logo.png>)", '<p><img src="img/logo.png" alt="Logo" loading="lazy" decoding="async"></p>'),
+        ref_is('[A clip](<img/clip.mp3>)', '<p><audio controls preload="metadata" src="img/clip.mp3"></audio></p>'),
+        // As any address in angle brackets: its spaces are written as %20,
+        // and one that is refused points at #.
+        ref_has('[x](<img src=/m/a.jpg>)', 'href="img%20src=/m/a.jpg"'),
+        ref_is('[x](<img src="/m/a.jpg">)', '<p><a href="#">x</a></p>'),
+        // Elsewhere, and where no link or image takes it, it is a tag.
+        ref_is('A <img src="/m/a.jpg" alt="A"> and [b](<img/b.png>).', '<p>A <img src="/m/a.jpg" alt="A" loading="lazy" decoding="async"> and <a href="img/b.png">b</a>.</p>'),
+        ref_is('[](<img src="/m/a.jpg">)', '<p>[](<img src="/m/a.jpg" alt="Imported image" loading="lazy" decoding="async">)</p>'),
+        ref_is('[x]( <img src="/m/a.jpg">)', '<p>[x]( <img src="/m/a.jpg" alt="Imported image" loading="lazy" decoding="async">)</p>'),
+        ref_is('[x](<img src="/m/a.jpg"> "`t`")', '<p>[x](<img src="/m/a.jpg" alt="Imported image" loading="lazy" decoding="async"> "<code>t</code>")</p>'),
+        ref_is('`[x](<img.png>)`', '<p><code>[x](&lt;img.png&gt;)</code></p>'),
     ],
     'To make an image a link, put it in a link\'s label: `[![A harbor at dusk](/media/2026/01/harbor.jpg)](https://example.com/)`.' => [
         ref_is('[![A harbor at dusk](/media/2026/01/harbor.jpg)](https://example.com/)', '<p><a href="https://example.com/"><img src="/media/2026/01/harbor.jpg" alt="A harbor at dusk" loading="lazy" decoding="async"></a></p>'),
@@ -655,9 +714,13 @@ $claims = [
         ref_has('[a](#a-level-2_heading:1.2)', 'href="#a-level-2_heading:1.2"'),
         ref_has('[a](#a!)', 'href="#"'),
     ],
-    'A backslash in an address counts as `/`, and in an address in angle brackets, each space counts as `%20`.' => [
+    'A backslash in an address counts as `/`, and in an address in angle brackets or an image\'s address in parentheses, each space counts as `%20` and each tab as `%09`.' => [
         ref_has('[a](\\about\\)', 'href="/about/"'),
         ref_has('[a](<docs/my notes.html>)', 'href="docs/my%20notes.html"'),
+        ref_has('![a](docs/my notes.png)', 'src="docs/my%20notes.png"'),
+        ref_is('<img src="docs/my notes.png">', '<p></p>'),
+        ref_has("[a](<docs/my\tnotes.html>)", 'href="docs/my%09notes.html"'),
+        ref_has("![a](docs/my\tnotes.png)", 'src="docs/my%09notes.png"'),
     ],
     'Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out.' => [
         ref_is('[a](javascript:alert(1))', '<p><a href="#">a</a></p>'),

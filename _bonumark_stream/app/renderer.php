@@ -651,6 +651,13 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
     $previewMode = bms_public_preview_mode();
     $pageUrl = $previewMode ? '#preview' : bms_stream_url_for_post($page);
     $body = trim((string)($page['body'] ?? ''));
+    // A first line with spaces or a tab before its "#" keeps them: that line
+    // is text, which bms_markdown_render() does not leave out, and trimming
+    // would make it the "#" line it leaves out (Work 65D). Any other first
+    // line is trimmed, as before.
+    if (preg_match('/\A(?:[ \t]*\r?\n)*([ \t]+)#(?=\s|\z)/', (string)($page['body'] ?? ''), $indent) === 1) {
+        $body = $indent[1] . $body;
+    }
     $bodyHtml = $body !== '' ? bms_markdown_to_html($body) : '';
     $mediaOptions = [
         'loading' => 'lazy',
@@ -814,12 +821,12 @@ function bms_stream_seo_title(array $page): string
 function bms_stream_seo_title_is_plain(array $page): bool
 {
     $seoTitle = trim((string)($page['seo_title'] ?? $page['front_matter']['seo_title'] ?? ''));
-    return $seoTitle === '' || $seoTitle === bms_stream_generated_seo_title(
+    return $seoTitle === '' || bms_stream_text_is_generated($seoTitle, static fn(): string => bms_stream_generated_seo_title(
         (string)($page['body'] ?? ''),
         bms_stream_public_datetime_value($page),
         (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''),
         []
-    );
+    ));
 }
 
 function bms_stream_seo_description(array $page, int $limit = 160): string
@@ -830,7 +837,7 @@ function bms_stream_seo_description(array $page, int $limit = 160): string
         // and is used as it is: cleaning it again would take out tag-like
         // text a code span kept, such as "<div>". Any other description is
         // cleaned of tags and Markdown.
-        if ($description === bms_stream_text_description((string)($page['body'] ?? ''))) {
+        if (bms_stream_text_is_generated($description, static fn(): string => bms_stream_text_description((string)($page['body'] ?? '')))) {
             return bms_stream_limit_text($description, $limit, '…');
         }
         return bms_plain_excerpt($description, $limit);

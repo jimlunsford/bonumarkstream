@@ -114,6 +114,7 @@ function bms_mail_stored_smtp_password(): string
         $value = $stmt->fetchColumn();
         return $value === false || $value === null ? '' : (string)$value;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_mail_stored_smtp_password', $e);
         return '';
     }
 }
@@ -813,6 +814,7 @@ function bms_mail_recent_test_deliveries(int $limit = 8): array
         $rows = $stmt->fetchAll();
         return is_array($rows) ? $rows : [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_mail_recent_test_deliveries', $e);
         return [];
     }
 }

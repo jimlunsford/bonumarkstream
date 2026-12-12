@@ -161,6 +161,7 @@ function bms_find_published_post_for_comment(string $slug): ?array
         $post = $stmt->fetch();
         return is_array($post) ? $post : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_find_published_post_for_comment', $e);
         return null;
     }
 }

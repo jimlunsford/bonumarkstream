@@ -35,6 +35,21 @@
  * bytes, under a name not yet taken there. The editor says which. A forced
  * re-import afterwards keeps every Admin edit.
  *
+ * Deleting a trashed post keeps a waiting Markdown file (Work 65D). A Stream
+ * Post, a draft and a Page imported from Markdown Folders are moved to Trash
+ * in Admin, newer files wait at their places, and each item is deleted for
+ * good: one by one, with Empty Trash, and from Page Trash. Each waiting file
+ * keeps its bytes, the Admin says what was deleted, and a forced re-import
+ * reads each waiting file.
+ *
+ * A first line with spaces before its # shows (Work 65D). Markdown Folders
+ * keeps a file's text as written, so a Stream Post and a Page whose first
+ * line is "  # ..." are stored with those spaces. That line shows as text,
+ * "# ...", on the Stream Post's page, on Home, in /stream/feed.xml and on
+ * the Page, as it does further down. A first line that starts with "#"
+ * is still left out, and a first "  ## ..." line is still a heading, with
+ * its id.
+ *
  * BMS_MARKDOWN_FOLDERS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -387,6 +402,100 @@ bts_section('Saving in Admin keeps a waiting Markdown file', static function () 
             $slug . ': a forced re-import keeps the Admin edit (' . (is_array($found) ? $found['status'] . ': ' . $found['body'] : 'not found') . '; ' . mdf_notices($forced) . ')');
     }
     bts_check($count === count($items), 'The forced re-import created no other post (' . $count . ' posts)');
+    bts_site_stop($site);
+});
+
+bts_section('Deleting a trashed post keeps a waiting Markdown file', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $content = bts_site($site)['root'] . '/_bonumark_stream/content/';
+    $markdown = static fn(string $slug, string $status, string $extra, string $body): string => "---\ntitle: " . ucwords(str_replace('-', ' ', $slug)) . "\nslug: {$slug}\nstatus: {$status}\n{$extra}date: 2024-08-01\n---\n\n{$body}\n";
+    // slug => [section, status, extra front matter]
+    $items = [
+        'gone-post' => ['published', 'published', ''],
+        'gone-draft' => ['drafts', 'draft', ''],
+        'gone-page' => ['pages/published', 'published', "content_type: page\n"],
+    ];
+    foreach ($items as $slug => [$section, $status, $extra]) {
+        mdf_write($site, $section, $slug . '.md', $markdown($slug, $status, $extra, 'Imported text of ' . $slug . '.'));
+    }
+    $imported = mdf_import_folders($site, $owner);
+    bts_check(count(mdf_posts($site, array_keys($items))) === count($items), 'Markdown Folders imports the three files (' . mdf_notices($imported) . ')');
+
+    // Each is moved to Trash in Admin, and a newer file then waits at its place.
+    $waiting = [];
+    foreach ($items as $slug => [$section, $status, $extra]) {
+        $page = str_starts_with($section, 'pages/');
+        $token = bts_token(bts_request($site, $page ? '/admin/pages.php' : '/admin/content.php', $owner)['body']);
+        $moved = bts_request($site, $page ? '/admin/page-delete.php' : '/admin/delete.php', $owner, ['csrf_token' => $token, 'type' => $status === 'draft' ? 'draft' : 'published', 'file' => $slug . '.md']);
+        bts_check($moved['status'] === 302, $slug . ': moved to Trash (HTTP ' . $moved['status'] . ')');
+        $waiting[$slug] = $markdown($slug, $status, $extra, 'Waiting text of ' . $slug . '.');
+        mdf_write($site, $section, $slug . '.md', $waiting[$slug]);
+    }
+    $trash = (array)bts_run($site, 'bts_out($pdo->query("SELECT id, slug FROM `" . $prefix . "trash` ORDER BY id")->fetchAll(PDO::FETCH_KEY_PAIR));');
+    $ids = array_flip(array_map('strval', $trash));
+    bts_check(count($ids) === count($items), 'Trash holds the three items (' . bts_show($trash) . ')');
+
+    // Each leaves Trash for good: one by one, with Empty Trash, and from Page Trash.
+    $token = bts_token(bts_request($site, '/admin/content.php?status=trash', $owner)['body']);
+    $deleted = bts_request($site, '/admin/delete-permanent.php', $owner, ['csrf_token' => $token, 'trash_id' => (string)($ids['gone-post'] ?? 0)]);
+    $notices = ['gone-post' => $deleted['status'] === 302 ? mdf_notices(bts_request($site, '/admin/content.php?status=trash', $owner)) : 'HTTP ' . $deleted['status']];
+    $token = bts_token(bts_request($site, '/admin/content.php?status=trash', $owner)['body']);
+    $deleted = bts_request($site, '/admin/delete-permanent.php', $owner, ['csrf_token' => $token, 'empty_trash' => '1']);
+    $notices['gone-draft'] = $deleted['status'] === 302 ? mdf_notices(bts_request($site, '/admin/content.php?status=trash', $owner)) : 'HTTP ' . $deleted['status'];
+    $token = bts_token(bts_request($site, '/admin/pages.php?status=trash', $owner)['body']);
+    $deleted = bts_request($site, '/admin/page-delete-permanent.php', $owner, ['csrf_token' => $token, 'trash_id' => (string)($ids['gone-page'] ?? 0)]);
+    $notices['gone-page'] = $deleted['status'] === 302 ? mdf_notices(bts_request($site, '/admin/pages.php?status=trash', $owner)) : 'HTTP ' . $deleted['status'];
+    $said = ['gone-post' => 'Permanently deleted “Gone Post”.', 'gone-draft' => 'Trash emptied. 1 item permanently deleted.', 'gone-page' => 'Permanently deleted page “Gone Page”.'];
+
+    $left = (int)bts_run($site, 'bts_out((int)$pdo->query("SELECT COUNT(*) FROM `" . $prefix . "trash`")->fetchColumn());');
+    foreach ($items as $slug => [$section]) {
+        bts_check(str_contains($notices[$slug], $said[$slug]), $slug . ': the Admin says what was deleted (' . $notices[$slug] . ')');
+        bts_check(@file_get_contents($content . $section . '/' . $slug . '.md') === $waiting[$slug], $slug . ': deleting it for good keeps the file waiting at ' . $section . '/' . $slug . '.md, with its bytes');
+    }
+    bts_check($left === 0 && mdf_posts($site, array_keys($items)) === [], 'Trash is empty and the three items are gone (' . $left . ' left in Trash)');
+
+    // A forced re-import reads each waiting file.
+    $again = mdf_import_folders($site, $owner, ['force_import' => '1']);
+    $posts = mdf_posts($site, array_keys($items));
+    foreach ($items as $slug => [$section, $status]) {
+        $found = $posts[$slug] ?? null;
+        bts_check(is_array($found) && $found['body'] === 'Waiting text of ' . $slug . '.' && $found['status'] === $status, $slug . ': a forced re-import reads the waiting file (' . (is_array($found) ? $found['status'] . ': ' . $found['body'] : 'not found') . '; ' . mdf_notices($again) . ')');
+    }
+    bts_site_stop($site);
+});
+
+bts_section('A first line with spaces before its # shows', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    $file = static fn(string $title, string $slug, string $extra, string $body): string => "---\ntitle: {$title}\nslug: {$slug}\nstatus: published\n{$extra}date: 2024-08-01\n---\n\n{$body}\n";
+    mdf_write($site, 'published', 'indented-title.md', $file('Indented title', 'indented-title', '', "  # Notes from the harbor\n\nThe tide was out."));
+    mdf_write($site, 'published', 'tab-title.md', $file('Tab title', 'tab-title', '', "\t# Notes with a tab\n\nThe tide came in."));
+    mdf_write($site, 'published', 'plain-title.md', $file('Plain title', 'plain-title', '', "# Left out as before\n\nOnly this shows."));
+    mdf_write($site, 'published', 'indented-sub.md', $file('Indented sub', 'indented-sub', '', "  ## A smaller heading\n\nUnder it."));
+    mdf_write($site, 'pages/published', 'indented-page.md', $file('Indented page', 'indented-page', "content_type: page\n", "  # About the harbor\n\nA Page."));
+    $imported = mdf_import_folders($site, $owner);
+    $stored = static fn(string $slug, string $type): string => ltrim((string)(bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, $type])['content_body'] ?? ''), "\n");
+    bts_check(str_starts_with($stored('indented-title', 'stream'), '  # Notes from the harbor') && str_starts_with($stored('indented-page', 'page'), '  # About the harbor'),
+        'Markdown Folders stores each first line with its spaces (' . mdf_notices($imported) . ')');
+    $visitor = [];
+    $article = static function (string $html): string {
+        return preg_match('~<article\b.*?</article>~s', $html, $match) === 1 ? $match[0] : '';
+    };
+    $post = $article((string)bts_request($site, '/stream/indented-title/', $visitor)['body']);
+    bts_check(str_contains($post, '<p># Notes from the harbor</p>') && str_contains($post, '<p>The tide was out.</p>'), 'The Stream Post\'s page shows its first line with spaces before its # as text');
+    $tab = $article((string)bts_request($site, '/stream/tab-title/', $visitor)['body']);
+    bts_check(str_contains($tab, '<p># Notes with a tab</p>') && str_contains($tab, '<p>The tide came in.</p>'), 'A first line with a tab before its # shows as text too');
+    $home = (string)bts_request($site, '/', $visitor)['body'];
+    bts_check(str_contains($home, '<p># Notes from the harbor</p>'), 'Home shows that first line as text in the post\'s card');
+    $feed = (string)bts_request($site, '/stream/feed.xml', $visitor)['body'];
+    bts_check(str_contains(html_entity_decode($feed, ENT_QUOTES | ENT_XML1, 'UTF-8'), '<p># Notes from the harbor</p>'), '/stream/feed.xml shows that first line as text');
+    $page = (string)bts_request($site, '/pages/indented-page/', $visitor)['body'];
+    bts_check(str_contains($page, '<p># About the harbor</p>') && str_contains($page, '<p>A Page.</p>'), 'The Page shows its first line with spaces before its # as text');
+    $plain = $article((string)bts_request($site, '/stream/plain-title/', $visitor)['body']);
+    bts_check(!str_contains($plain, 'Left out as before') && str_contains($plain, '<p>Only this shows.</p>'), 'A first line that starts with # is still left out');
+    $sub = $article((string)bts_request($site, '/stream/indented-sub/', $visitor)['body']);
+    bts_check(str_contains($sub, '<h2 id="a-smaller-heading">A smaller heading</h2>'), 'A first line with spaces before its ## is still a heading, with its id (' . bts_show(preg_match('~<h2\b[^>]*>.*?</h2>~s', $sub, $h2) === 1 ? $h2[0] : '') . ')');
     bts_site_stop($site);
 });
 

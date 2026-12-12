@@ -111,6 +111,47 @@
  *   without the first H1, and headings with links, with each address and
  *   title items 1 to 5 change, must keep the ids 213602e gave them.
  *
+ * Work 65D:
+ *
+ * - Item 2: a raw <img> tag's attributes in single quotes are read as in
+ *   double quotes. The corpus case inline-img-quotes must render 7afeee0's
+ *   HTML with its two single-quoted images shown.
+ * - Item 3: on the public page, a first line with spaces or a tab before
+ *   its # is text, as it is further down and as bms_first_heading()
+ *   reads it, so it is no longer left out. A # at the start of the first
+ *   line, after blank lines too, is left out as before. The corpus case
+ *   leading-indented-title must render 7afeee0's HTML with its first line
+ *   shown on the public page.
+ * - Item 4: the editor reads long runs of spaces in time that grows in
+ *   step with them, with the same results. Node.js runs each helper of
+ *   assets/editor.js that replaced a pattern whose time grew with the
+ *   square of such a run, and MD_IMAGE and MD_TABLE_DIVIDER, over 8,000
+ *   generated texts each, against the patterns before them, and then on
+ *   runs of 40,000 and 160,000 spaces, with mdRenderMarkdown().
+ * - Item 5: the editor shows the images the public page shows where an
+ *   image's address without angle brackets goes on over the next line, and
+ *   where an address in angle brackets starts on the line after the "(".
+ *   The corpus case image-address-lines holds both, and an address over a
+ *   line break, which stays text. Node.js runs mdRenderMarkdown() on 6,000
+ *   generated paragraphs, and each must show the images, with the same
+ *   address, alt text, and title, that bms_markdown_to_html() shows.
+ * - Item 6: an <img> tag written in place of a link's or an image's address
+ *   is that address, in angle brackets, whatever it starts with, and one
+ *   that no link or image takes is an image, as elsewhere. The corpus case
+ *   inline-img-addresses must render 7afeee0's HTML with its link, image,
+ *   and audio player shown. Node.js runs mdRenderMarkdown() on 6,000
+ *   generated paragraphs with such tags, and each must show the images,
+ *   links, and media players, with the same addresses, text, and titles,
+ *   that bms_markdown_to_html() shows.
+ * - Item 8: each space in an image's address without angle brackets is
+ *   written as %20, as in angle brackets. The corpus case
+ *   image-address-lines must render 7afeee0's HTML with its wrapped
+ *   address written so; the angle bracket checks below hold one written on
+ *   one line.
+ * - Item 9: each tab in an address in angle brackets, or in an image's
+ *   address, is written as %09, as each space is written as %20, by
+ *   bms_markdown_to_html() and by mdRenderMarkdown().
+ *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
  */
@@ -219,6 +260,14 @@ $work65a = [
         '"Split") and  here.' => '"Split") and ![a split image](&lt;/media/2026/01/split half.jpg&gt;) here.',
         '<a href="https://example.com/a">https://example.com/a</a> b.html&gt;) stays text.' => '<a href="https://example.com/a">https://example.com/a</a><br>' . "\n" . 'b.html&gt;) stays text.',
     ],
+    // Work 65D's case for its item 5, as this Work's rules read it: an
+    // image's address in angle brackets is read (item 5), here on the line
+    // after the "(", and an image whose address holds a line break (item 1)
+    // stays text. 7afeee0 left the first out and showed the second.
+    'image-address-lines' => [
+        'and  here.' => 'and <img src="/media/2026/01/pier.jpg" alt="a pier" loading="lazy" decoding="async"> here.',
+        '<p>A <img src="/media/2026/01/broken photo.jpg" alt="broken image" loading="lazy" decoding="async"> stays text.' => '<p>A ![broken image](/media/2026/01/broken<br>' . "\n" . 'photo.jpg) stays text.',
+    ],
     // Item 1: only regular spaces end a line in a line break, not
     // non-breaking spaces, typed or written as &nbsp; or &#160;.
     'paragraph-nbsp-ends' => [
@@ -232,6 +281,35 @@ $work65a = [
         '<a href="https://example.com/said&quot;hello&quot;">https://example.com/said"hello"</a>' => '<a href="https://example.com/said">https://example.com/said</a>"hello"',
         '<a href="https://example.com/tag&lt;b&amp;gt">https://example.com/tag&lt;b&gt</a>;' => '<a href="https://example.com/tag">https://example.com/tag</a>&lt;b&gt;',
         '<a href="https://example.com/q&amp;amp">https://example.com/q&amp</a>;' => '<a href="https://example.com/q&amp;">https://example.com/q&amp;</a>',
+    ],
+];
+
+// Work 65D: the corpus cases this Work changes, as Work 65A's above. A
+// case both Works change takes Work 65A's pieces first.
+$work65d = [
+    // Item 2: a raw <img> tag's attributes in single quotes are read as in
+    // double quotes.
+    'inline-img-quotes' => [
+        'Single: , double:' => 'Single: <img src="/media/single.jpg" alt="Single &amp; &quot;quoted&quot;" loading="lazy" decoding="async" title="Single title">, double:',
+        'and lazy . End' => 'and lazy <img src="/media/lazy-single.jpg" alt="Lazy" loading="lazy" decoding="async">. End',
+    ],
+    // Item 3: on the public page, a first line with spaces before its # is
+    // text, as it is further down; without the first H1 left out, nothing
+    // changes.
+    'leading-indented-title' => [
+        'public' => ['<p>Alpha paragraph.</p>' => "<p># Leading title</p>\n<p>Alpha paragraph.</p>"],
+        'plain' => [],
+    ],
+    // Item 8: each space in an image's address without angle brackets is
+    // written as %20, here where the address goes on over the next line,
+    // which the page joins to it with a space.
+    'image-address-lines' => [
+        'src="/media/2026/01/wrapped photo.jpg"' => 'src="/media/2026/01/wrapped%20photo.jpg"',
+    ],
+    // Item 6: an <img> tag in place of a link's or an image's address is
+    // that address, in angle brackets.
+    'inline-img-addresses' => [
+        'See [the logo](),  and [a clip](),' => 'See <a href="img/logo.png">the logo</a>, <img src="img/logo.png" alt="Logo" loading="lazy" decoding="async" title="Logo"> and <audio controls preload="metadata" src="img/clip.mp3"></audio>,',
     ],
 ];
 
@@ -254,14 +332,23 @@ foreach ($runs as $run) {
         renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
         continue;
     }
-    if (isset($work65a[$id])) {
+    if (isset($work65a[$id]) || isset($work65d[$id])) {
         foreach (['public', 'plain'] as $mode) {
-            // A case may name what changes in each mode apart.
-            $pieces = is_array($work65a[$id]['public'] ?? null) ? $work65a[$id][$mode] : $work65a[$id];
-            $was = (string)($before[$id][$mode] ?? '');
-            $found = array_filter(array_keys($pieces), static fn(string $from): bool => substr_count($was, $from) === 1);
-            $expected = strtr($was, $pieces);
-            renderer_check(count($found) === count($pieces) && $now[$mode] === $expected, 'Corpus case ' . $id . ' (' . $mode . ') renders as at 7afeee0, but for what Work 65A changes' . ($now[$mode] === $expected ? '' : ' (' . json_encode($now[$mode], JSON_UNESCAPED_SLASHES) . ')'));
+            $expected = (string)($before[$id][$mode] ?? '');
+            $found = true;
+            $works = [];
+            foreach (['65A' => $work65a, '65D' => $work65d] as $work => $map) {
+                if (!isset($map[$id])) {
+                    continue;
+                }
+                // A case may name what changes in each mode apart.
+                $pieces = is_array($map[$id]['public'] ?? null) ? $map[$id][$mode] : $map[$id];
+                $was = $expected;
+                $found = $found && count(array_filter(array_keys($pieces), static fn(string $from): bool => substr_count($was, $from) === 1)) === count($pieces);
+                $expected = strtr($was, $pieces);
+                $works[] = 'Work ' . $work;
+            }
+            renderer_check($found && $now[$mode] === $expected, 'Corpus case ' . $id . ' (' . $mode . ') renders as at 7afeee0, but for what ' . implode(' and ', $works) . ' changes' . ($now[$mode] === $expected ? '' : ' (' . json_encode($now[$mode], JSON_UNESCAPED_SLASHES) . ')'));
         }
         continue;
     }
@@ -536,7 +623,8 @@ $angles = [
     'A relative address with a space now points there' => ['[a](<docs/my notes.html>) and ![b](<pics/a b.png>)', '<p><a href="docs/my%20notes.html">a</a> and <img src="pics/a%20b.png" alt="b" loading="lazy" decoding="async"></p>'],
     'A ../ address with a space still points nowhere' => ['[a](<../a b>) and [b](<%2e%2e/a b>) and ![c](<../c d.png>) end', '<p><a href="#">a</a> and <a href="#">b</a> and  end</p>'],
     'Spaces at the ends are left out, as before' => ['[a](<  /x y  >) and ![b](< /m n.png >)', '<p><a href="/x%20y">a</a> and <img src="/m%20n.png" alt="b" loading="lazy" decoding="async"></p>'],
-    'Without angle brackets, an image address keeps its spaces, as before' => ['![b](/media/a b.png)', '<p><img src="/media/a b.png" alt="b" loading="lazy" decoding="async"></p>'],
+    // Work 65D, item 8: as in angle brackets.
+    'Without angle brackets, each space in an image address is written as %20 too' => ['![b](/media/a b.png)', '<p><img src="/media/a%20b.png" alt="b" loading="lazy" decoding="async"></p>'],
     'A parenthesis without its pair' => ['[a](<https://example.com/a(b>) after', '<p><a href="https://example.com/a(b">a</a> after</p>'],
     'An image with a ) without its pair' => ['![a](</media/a)b.png>) after', '<p><img src="/media/a)b.png" alt="a" loading="lazy" decoding="async"> after</p>'],
     'Spaces around the brackets and inside them' => ['[a](< https://example.com/ >) and ![b]( </media/b c.png> )', '<p><a href="https://example.com/">a</a> and <img src="/media/b%20c.png" alt="b" loading="lazy" decoding="async"></p>'],
@@ -614,7 +702,16 @@ $leading = [
     'A lone # takes one line of a paragraph' => ["#\n\n\nNext line\nmore\n\nPara", "<p>more</p>\n<p>Para</p>", "<p>#</p>\n<p>Next line more</p>\n<p>Para</p>"],
     'A # and a space' => ["# \nNext", '', '<p># Next</p>'],
     'A # and a tab' => ["#\t\nNext", '', '<p># Next</p>'],
-    'A lone # after blank lines and spaces' => ["\n\n  #\nNext", '', '<p># Next</p>'],
+    'A lone # after blank lines' => ["\n \n#\nNext", '', '<p># Next</p>'],
+    // Work 65D, item 3: with spaces or a tab before it, the # is text, as it
+    // is further down, so the line is not left out.
+    'A lone # with spaces before it is text' => ["\n\n  #\nNext", '<p># Next</p>', '<p># Next</p>'],
+    'A heading with spaces before it is text' => ["  # Title\nNext", '<p># Title Next</p>', '<p># Title Next</p>'],
+    'A heading with three spaces before it is text' => ["   # Title\n\nNext", "<p># Title</p>\n<p>Next</p>", "<p># Title</p>\n<p>Next</p>"],
+    'A heading with a tab before it is text' => ["\t# Title\n\nNext", "<p># Title</p>\n<p>Next</p>", "<p># Title</p>\n<p>Next</p>"],
+    'A heading with a non-breaking space before it is text' => ["\u{00A0}# Title\n\nNext", "<p># Title</p>\n<p>Next</p>", "<p># Title</p>\n<p>Next</p>"],
+    'A heading with spaces before it, after blank lines, is text' => ["\n \n  # Title\nNext", '<p># Title Next</p>', '<p># Title Next</p>'],
+    'A heading after a blank line of spaces' => ["  \n# Title\nNext", '<p>Next</p>', "<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
     'A post that is only #' => ['#', '<p>#</p>', '<p>#</p>'],
     'A lone # before blank lines only' => ["#\n\n", '<p>#</p>', '<p>#</p>'],
     'A lone # takes a heading after it' => ["#\n# Title\nNext", '<p>Next</p>', "<p>#</p>\n<h1 id=\"title\">Title</h1>\n<p>Next</p>"],
@@ -1033,6 +1130,368 @@ foreach ($urlInputs as $index => $value) {
 }
 renderer_check(isset($editorReads['urls']) && $differences === [] && $spaced > 1000, 'mdAngleUrl() writes what bms_markdown_angle_url() writes, from the text as written and as escaped, for ' . (count($urlInputs) - count($differences)) . ' of ' . count($urlInputs) . ' addresses, and in the ' . $spaced . ' in angle brackets with a space inside, each space as %20'
     . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
+
+/**
+ * Work 65D, item 4: what the editor's helpers for runs of spaces give, and
+ * the time each takes, run by Node.js. Each helper of an editor.js named in
+ * $old below must give, for each input, what the pattern it replaced gave;
+ * MD_IMAGE and MD_TABLE_DIVIDER must read what the patterns before them
+ * read. Then each reads runs of 40,000 and 160,000 spaces, and so does the
+ * editor's renderer, mdRenderMarkdown(): the times are the fastest of three
+ * runs, in milliseconds.
+ */
+function renderer_editor_spaces(string $editor, array $inputs, array $images): array
+{
+    $script = <<<'JS'
+        const fs = require('fs');
+        const vm = require('vm');
+        const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const source = fs.readFileSync(input.editor, 'utf8');
+        const lines = source.split('\n');
+        const from = lines.findIndex((line) => line.startsWith('  const MD_SPACE = '));
+        const to = lines.findIndex((line) => line.startsWith('  function markdownToHtml('));
+        const escape = source.match(/\n  function escapeHtml\(value\) \{\n[\s\S]*?\n  \}\n/);
+        const wrap = source.match(/\n  function mdWrapMarker\(content, marker\) \{\n[\s\S]*?\n  \}\n/);
+        if (from < 0 || to < from || !escape || !wrap) { throw new Error('The Markdown helpers, escapeHtml() or mdWrapMarker() are missing from ' + input.editor); }
+        const names = ['MD_SPACE', 'MD_ANGLE', 'MD_ADDRESS', 'MD_IMAGE', 'MD_TABLE_DIVIDER', 'mdTrim', 'mdRtrim', 'mdTrimSpaces', 'mdWhiteSpaceEnd', 'mdTrimPasted', 'mdLineBreakSpaces', 'mdHardBreakSpaces', 'mdOneLine', 'mdWithoutDescriptor', 'mdWrapMarker', 'mdRenderMarkdown'];
+        const context = {};
+        vm.runInNewContext(escape[0] + lines.slice(from, to).join('\n') + wrap[0] + '\nthis.md = {' + names.map((name) => name + ': typeof ' + name + ' === "undefined" ? null : ' + name).join(', ') + '};', context);
+        const md = context.md;
+        const missing = names.filter((name) => md[name] === null);
+        if (missing.length > 0) { throw new Error(missing.join(', ') + ' missing from ' + input.editor); }
+        const S = md.MD_SPACE;
+        const oldImage = new RegExp('!\\[([^\\]]*)\\]\\((' + md.MD_ANGLE + '|' + md.MD_ADDRESS + '|[^\\r\\n)]+?)(?:' + S + '+"([^"]*)")?\\)', 'g');
+        const oldDivider = new RegExp('^' + S + '*\\|?' + S + '*:?-{3,}:?' + S + '*(\\|' + S + '*:?-{3,}:?' + S + '*)+\\|?' + S + '*$');
+        const mark = (spaces) => '[' + spaces.length + ']';
+        // What each helper gave as a pattern, and what it gives now.
+        const old = {
+            mdTrim: [(v) => v.replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, ''), (v) => md.mdTrim(v)],
+            mdRtrim: [(v) => v.replace(/[ \t\n\r\0\x0B]+$/, ''), (v) => md.mdRtrim(v)],
+            mdTrimSpaces: [(v) => v.replace(/^ +| +$/g, ''), (v) => md.mdTrimSpaces(v)],
+            mdWhiteSpaceEnd: [(v) => v.replace(/\s+$/, ''), (v) => v.slice(0, md.mdWhiteSpaceEnd(v))],
+            mdTrimPasted: [(v) => v.replace(/^\n+|\s+$/g, ''), (v) => md.mdTrimPasted(v)],
+            mdLineBreakSpaces: [(v) => v.replace(/( {2,})\n/g, (whole, spaces) => mark(spaces) + '\n'), (v) => md.mdLineBreakSpaces(v, mark)],
+            mdHardBreakSpaces: [(v) => { const lines = v.split('\n'); return lines.map((line, index) => { const spaces = index < lines.length - 1 ? line.replace(/\r$/, '').match(/ {2,}$/) : null; return spaces ? spaces[0] : ''; }).join('|'); },
+                (v) => { const lines = v.split('\n'); return lines.map((line, index) => md.mdHardBreakSpaces(lines, index)).join('|'); }],
+            mdOneLine: [(v) => v.replace(/ *\n/g, ' '), (v) => md.mdOneLine(v)],
+            mdWithoutDescriptor: [(v) => v.replace(/[ \t\n\x0B\f\r]+\d+[wx]$/i, ''), (v) => md.mdWithoutDescriptor(v)],
+            mdWrapMarker: [(v) => { const lead = v.match(/^\s*/)[0]; const core = v.slice(lead.length).replace(/\s+$/, ''); return core === '' ? v : lead + '**' + core + '**' + v.slice(lead.length + core.length); }, (v) => md.mdWrapMarker(v, '**')],
+            MD_TABLE_DIVIDER: [(v) => oldDivider.test(v), (v) => md.MD_TABLE_DIVIDER.test(v)],
+        };
+        const same = {};
+        Object.keys(old).forEach((name) => {
+            same[name] = input.inputs.filter((value) => JSON.stringify(old[name][0](value)) !== JSON.stringify(old[name][1](value))).slice(0, 5);
+        });
+        const read = (pattern, value) => Array.from(value.matchAll(pattern), (match) => [match.index, match[0], match[1], match[2], match[3]]);
+        const image = new RegExp(md.MD_IMAGE, 'g');
+        const whole = new RegExp('^' + md.MD_IMAGE + '$');
+        const oldWhole = new RegExp('^' + oldImage.source + '$');
+        same.MD_IMAGE = input.images.filter((value) => JSON.stringify(read(oldImage, value)) !== JSON.stringify(read(image, value)) || JSON.stringify(oldWhole.exec(value)) !== JSON.stringify(whole.exec(value))).slice(0, 5);
+        const images = input.images.filter((value) => read(oldImage, value).length > 0).length;
+        // The time each takes to read runs of spaces.
+        const time = (run) => { let best = Infinity; for (let i = 0; i < 3; i++) { const start = process.hrtime.bigint(); run(); best = Math.min(best, Number(process.hrtime.bigint() - start) / 1e6); } return best; };
+        const runs = {
+            mdTrim: (spaces) => md.mdTrim('x' + spaces + 'y'),
+            mdRtrim: (spaces) => md.mdRtrim('x' + spaces + 'y'),
+            mdTrimSpaces: (spaces) => md.mdTrimSpaces('x' + spaces + 'y'),
+            mdWhiteSpaceEnd: (spaces) => md.mdWhiteSpaceEnd('x' + spaces + 'y'),
+            mdTrimPasted: (spaces) => md.mdTrimPasted('x' + spaces + 'y'),
+            mdLineBreakSpaces: (spaces) => md.mdLineBreakSpaces('x' + spaces + 'y\nz', mark),
+            mdHardBreakSpaces: (spaces) => md.mdHardBreakSpaces(['x' + spaces + 'y', 'z'], 0),
+            mdOneLine: (spaces) => md.mdOneLine('x' + spaces + 'y\nz'),
+            mdWithoutDescriptor: (spaces) => md.mdWithoutDescriptor('/a.jpg' + spaces + 'x'),
+            mdWrapMarker: (spaces) => md.mdWrapMarker('a' + spaces + 'b', '**'),
+            MD_TABLE_DIVIDER: (spaces) => md.MD_TABLE_DIVIDER.test(spaces + 'x'),
+            MD_IMAGE: (spaces) => [('![a](/x' + spaces + 'y)').match(image), ('![a](/x' + spaces + 'y').match(image)],
+            'mdRenderMarkdown, text': (spaces) => md.mdRenderMarkdown('x' + spaces + 'y'),
+            'mdRenderMarkdown, code, a link, and an image': (spaces) => md.mdRenderMarkdown('a `x' + spaces + 'y` [b](<c' + spaces + 'd>) ![e](/f' + spaces + 'g.jpg) h'),
+            'mdRenderMarkdown, a table': (spaces) => md.mdRenderMarkdown('| a |\n' + spaces + 'x'),
+        };
+        const times = {};
+        Object.keys(runs).forEach((name) => {
+            const small = time(() => runs[name](' '.repeat(40000)));
+            // A pattern that took too long here is not run on four times as much.
+            times[name] = [small, small < 100 ? time(() => runs[name](' '.repeat(160000))) : null];
+        });
+        process.stdout.write(JSON.stringify({same, images, times}));
+        JS;
+    try {
+        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'inputs' => $inputs, 'images' => $images], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 600);
+    } catch (RuntimeException $e) {
+        return ['error' => 'Node.js did not start'];
+    }
+    $results = json_decode($run['stdout'], true);
+    if ($run['status'] !== 0 || !is_array($results) || !is_array($results['same'] ?? null) || !is_array($results['times'] ?? null)) {
+        return ['error' => 'Node.js exited with ' . $run['status'] . ': ' . trim($run['stderr'])];
+    }
+    return $results;
+}
+
+// Work 65D, item 4: the editor reads long runs of spaces in time that grows
+// in step with them, as it reads anything else, and with the same results.
+// Patterns that found white space at the end of a text, or two or more
+// spaces before a new line, tried again from each space of a run that did
+// not end there, so their time grew with the square of the run: the helpers
+// that replaced them count from the end. The patterns for an image's
+// address and for a table's divider read a run of spaces once.
+mt_srand(6504);
+$spacePieces = [' ', ' ', '  ', '   ', "\t", "\n", " \n", "  \n", "\r", "\0", "\x0B", "\f", "\u{00A0}", "\u{2003}", 'a', 'b', '1', '2', 'w', 'x', 'X', '(', ')', '"', '|', '-', '---', ':', '*', '_', '.jpg', "\u{00E9}"];
+$spaceInputs = [];
+for ($i = 0; $i < 8000; $i++) {
+    $value = '';
+    for ($j = mt_rand(0, 14); $j > 0; $j--) {
+        $value .= $spacePieces[mt_rand(0, count($spacePieces) - 1)];
+    }
+    $spaceInputs[] = $value;
+}
+// Images, where each new line follows a space: Work 65D, item 5 reads an
+// address over the lines of its paragraph, which the pattern before did not.
+$imagePieces = ['a', 'b', '/', '.', ' ', ' ', '  ', '   ', "\t", "\x0B", "\f", "\0", " \n", "  \n", "\r", '"', '"t"', '(', ')', '<', '>', '<a b>', '![x](', '](', '[', ']', '!', "\u{00A0}", "\u{00E9}"];
+$imageInputs = [];
+for ($i = 0; $i < 8000; $i++) {
+    $value = mt_rand(0, 3) === 0 ? '' : '![x](';
+    for ($j = mt_rand(0, 10); $j > 0; $j--) {
+        $value .= $imagePieces[mt_rand(0, count($imagePieces) - 1)];
+    }
+    $imageInputs[] = $value . (mt_rand(0, 1) === 1 ? ')' : '');
+}
+$spaceRun = renderer_editor_spaces($source . '/assets/editor.js', $spaceInputs, $imageInputs);
+renderer_check(isset($spaceRun['same']), 'Node.js runs the helpers for runs of spaces, MD_IMAGE, MD_TABLE_DIVIDER, and mdRenderMarkdown() from assets/editor.js' . (isset($spaceRun['error']) ? ' (' . $spaceRun['error'] . ')' : ''));
+foreach ($spaceRun['same'] ?? [] as $name => $differences) {
+    $count = $name === 'MD_IMAGE' ? count($imageInputs) : count($spaceInputs);
+    renderer_check($differences === [], $name . ' gives what the pattern before it gave for ' . $count . ' generated texts' . ($name === 'MD_IMAGE' ? ', ' . (int)($spaceRun['images'] ?? 0) . ' of them with images' : '')
+        . ($differences === [] ? '' : '; not for ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $differences))));
+}
+renderer_check((int)($spaceRun['images'] ?? 0) > 1500, 'The generated texts hold images: ' . (int)($spaceRun['images'] ?? 0));
+foreach ($spaceRun['times'] ?? [] as $name => [$small, $large]) {
+    // Four times the spaces may take four times as long, and more for
+    // what else the run took, but not sixteen times, as before.
+    renderer_check($small < 100 && $large !== null && $large < 8 * $small + 25, $name . ' reads 40,000 spaces in ' . number_format((float)$small, 2) . ' ms and 160,000 in ' . ($large === null ? 'too long to try' : number_format((float)$large, 2) . ' ms'));
+}
+
+/**
+ * The images in an HTML fragment: [src, alt, title or null]. A NUL byte is
+ * read as U+FFFD, as browsers read it: libxml would stop at it.
+ */
+function renderer_images(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8"><body>' . str_replace("\0", "\u{FFFD}", $html) . '</body>', LIBXML_NOERROR);
+    libxml_clear_errors();
+    $images = [];
+    foreach ($document->getElementsByTagName('img') as $node) {
+        $images[] = [$node->getAttribute('src'), $node->getAttribute('alt'), $node->hasAttribute('title') ? $node->getAttribute('title') : null];
+    }
+    return $images;
+}
+
+/**
+ * Work 65D, item 5: the HTML the editor's renderer, mdRenderMarkdown() in
+ * $editor, gives for each of $inputs, as the Preview pane shows it.
+ */
+function renderer_editor_html(string $editor, array $inputs): array
+{
+    $script = <<<'JS'
+        const fs = require('fs');
+        const vm = require('vm');
+        const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const source = fs.readFileSync(input.editor, 'utf8');
+        const lines = source.split('\n');
+        const from = lines.findIndex((line) => line.startsWith('  const MD_SPACE = '));
+        const to = lines.findIndex((line) => line.startsWith('  function markdownToHtml('));
+        const escape = source.match(/\n  function escapeHtml\(value\) \{\n[\s\S]*?\n  \}\n/);
+        if (from < 0 || to < from || !escape) { throw new Error('The Markdown helpers or escapeHtml() are missing from ' + input.editor); }
+        // mdDecodeEntities() reads a raw <img> tag's attributes with the
+        // browser's textarea: here, the entities the inputs hold.
+        const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+        const decode = (value) => value.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (whole, decimal, hex, name) => decimal ? String.fromCodePoint(Number(decimal)) : (hex ? String.fromCodePoint(parseInt(hex, 16)) : named[name.toLowerCase()]));
+        const document = { createElement: () => { let value = ''; return { set innerHTML(html) { value = decode(html); }, get value() { return value; } }; } };
+        const context = { document };
+        vm.runInNewContext(escape[0] + lines.slice(from, to).join('\n') + '\nthis.render = mdRenderMarkdown;', context);
+        process.stdout.write(JSON.stringify(input.inputs.map((value) => context.render(value))));
+        JS;
+    try {
+        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'inputs' => $inputs], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 600);
+    } catch (RuntimeException $e) {
+        return ['error' => 'Node.js did not start'];
+    }
+    $html = json_decode($run['stdout'], true);
+    if ($run['status'] !== 0 || !is_array($html) || count($html) !== count($inputs)) {
+        return ['error' => 'Node.js exited with ' . $run['status'] . ': ' . trim($run['stderr'])];
+    }
+    return ['html' => $html];
+}
+
+// Work 65D, item 5: the editor shows the images the public page shows. The
+// public page joins the lines of a paragraph with a space, so an image's
+// address without angle brackets goes on over the next line, and an
+// address in angle brackets can start on the line after the "("; after a
+// line break, it is text. Each generated input is a paragraph that starts
+// with an image: mdRenderMarkdown() must show the images
+// bms_markdown_to_html() shows, with the same address, alt text, and title.
+mt_srand(6505);
+$linePieces = ['![x](', "![x](\n", '/m/a', 'b', '.jpg', ' ', ' ', "\n", "\n", "  \n", '"t"', ' "t"', '"t")', ')', ')', '<', '>', "<\n", "\n>", '</m/a b.jpg>', "</m/a\nb.jpg>", '<https://e.example/a b>', 'https://e.example/p', '(', '[y](', '](', 'x', "\t", "\f", "\x0B", "\0", "\u{00A0}", '&', '&amp;', '`', "<img src='/m/i.jpg'>"];
+$lineStarts = ['![x](', '![x](', "![x](\n", "![x](\n</m/c.jpg>", "![x](/m/c\nd.jpg", "![x](</m/c\nd.jpg>", "![x](<\n", "![x]( <"];
+$lineInputs = [];
+while (count($lineInputs) < 6000) {
+    $value = $lineStarts[mt_rand(0, count($lineStarts) - 1)];
+    for ($j = mt_rand(0, 10); $j > 0; $j--) {
+        $value .= $linePieces[mt_rand(0, count($linePieces) - 1)];
+    }
+    $value .= mt_rand(0, 1) === 1 ? ')' : '';
+    // One paragraph: no line is blank or starts another block.
+    $paragraph = true;
+    foreach (explode("\n", $value) as $line) {
+        $paragraph = $paragraph && preg_match('/^(?:#|>|```|[-*+]\s|\d+\.\s|\|)/', trim($line)) !== 1 && trim($line) !== '';
+    }
+    if ($paragraph) {
+        $lineInputs[] = $value;
+    }
+}
+$lineRenders = renderer_editor_html($source . '/assets/editor.js', $lineInputs);
+renderer_check(isset($lineRenders['html']), 'Node.js runs mdRenderMarkdown() from assets/editor.js' . (isset($lineRenders['error']) ? ' (' . $lineRenders['error'] . ')' : ''));
+$differences = [];
+$shown = 0;
+$wrapped = 0;
+$nextLine = 0;
+$angleLines = 0;
+foreach ($lineInputs as $index => $value) {
+    $server = renderer_images(bms_markdown_to_html($value, false));
+    if ($server !== renderer_images((string)($lineRenders['html'][$index] ?? ''))) {
+        $differences[] = $value;
+        continue;
+    }
+    // An address in angle brackets over two lines, with or without images.
+    $angleLines += preg_match('/^!\[x\]\([ \t\n]*<[^<>]*\n[^<>]*>/', $value) === 1 ? 1 : 0;
+    if ($server !== []) {
+        $shown++;
+        $wrapped += preg_match('/^!\[x\]\([^)]*\n/', $value) === 1 ? 1 : 0;
+        $nextLine += preg_match('/^!\[x\]\(\n[ \t]*</', $value) === 1 ? 1 : 0;
+    }
+}
+renderer_check(isset($lineRenders['html']) && $differences === [] && $shown > 400 && $wrapped > 150 && $nextLine > 10 && $angleLines > 300, 'mdRenderMarkdown() shows the images bms_markdown_to_html() shows, with the same address, alt text, and title, in ' . (count($lineInputs) - count($differences)) . ' of ' . count($lineInputs) . ' generated paragraphs: ' . $shown . ' with images, ' . $wrapped . ' of them with a new line before the first ")", and ' . $nextLine . ' that go on from "![x](" to a new line and "<"; ' . $angleLines . ' paragraphs start with an address in angle brackets over two lines'
+    . ($differences === [] ? '' : '; not in ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), array_slice($differences, 0, 5)))));
+
+/**
+ * Work 65D, item 6: the images, and the links and media players with an
+ * address other than #, in an HTML fragment, in order: [tag, address, alt
+ * text or label, title or null]. A link to # is left out: the editor shows
+ * an image whose address is refused as written, where a link to # can
+ * start, and the public page leaves that image out.
+ */
+function renderer_elements(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8"><body>' . str_replace("\0", "\u{FFFD}", $html) . '</body>', LIBXML_NOERROR);
+    libxml_clear_errors();
+    $elements = [];
+    foreach ((new DOMXPath($document))->query('//img | //a | //audio | //video') ?: [] as $node) {
+        if (!$node instanceof DOMElement) {
+            continue;
+        }
+        $tag = $node->tagName;
+        $address = $node->getAttribute($tag === 'a' ? 'href' : 'src');
+        if ($tag === 'a' && $address === '#') {
+            continue;
+        }
+        $elements[] = [$tag, $address, $tag === 'img' ? $node->getAttribute('alt') : $node->textContent, $node->hasAttribute('title') ? $node->getAttribute('title') : null];
+    }
+    return $elements;
+}
+
+// Work 65D, item 6: an <img> tag written in place of a link's or an image's
+// address is that address, in angle brackets, in the editor as on the
+// public page, and a tag there that no link or image takes is an image in
+// both. Each generated input is a paragraph that starts with such a place:
+// mdRenderMarkdown() must show the images, links, and media players
+// bms_markdown_to_html() shows, with the same addresses, text, and titles.
+// Every <img> tag the inputs hold is closed, its attributes are quoted, and
+// one without an address is in a link or an image that ends after it; no
+// image is left open. The public page leaves out a tag without an address
+// and an image whose address is refused, where the editor shows each as
+// text, with the links and images in it, and only the editor reads an
+// attribute without quotes.
+mt_srand(6506);
+$tagPieces = [')', ')', ' "t")', '"t"', ' "`t`")', ' ', ' ', "\n", "\n", "  \n", "\t", "\0", "\f", "\x0B", '[y](<img/c.png>)', '[w](<img src="/m/a.jpg">)', '![z](<img/d.png> "z")', '](', '`', '<img src="/m/c.jpg">', "<img alt='C' src='/m/c.jpg'>", 'x', '&', '"', ']', '(', '<', '[v](', '](<img src="/m/a.jpg">'];
+$tagStarts = ['[x](<img.png>)', '[x](<img/logo.png> "t")', '![x](<img/logo.png>)', "[x](\n<img/logo.png>)", '[x]( <img/logo.png>)', '![x]( <img/logo.png> )', "![x](<img/logo.png>  \n\"t\")", "[x](<img/logo.png>\n)", '[x](<IMG.png> "`t`")', '[x](<img.mp3>)', "[x](<img.png>\t)", "![x](<img.png>\f)", '![x]( <img src="/m/a.jpg">', "![x](\n<img src='/m/b.jpg'>", '![x](<img alt="A" src="/m/c.jpg">', 'see ](<img src="/m/a.jpg">', '[](<img src="/m/b.jpg">', '[x](<img src="/m/a.jpg">', '[x](<img alt="A" src="/m/c.jpg"> "t"'];
+$tagInputs = [];
+while (count($tagInputs) < 6000) {
+    $value = $tagStarts[mt_rand(0, count($tagStarts) - 1)];
+    for ($j = mt_rand(0, 8); $j > 0; $j--) {
+        $value .= $tagPieces[mt_rand(0, count($tagPieces) - 1)];
+    }
+    $value .= mt_rand(0, 1) === 1 ? ')' : '';
+    // One paragraph: no line is blank or starts another block.
+    $paragraph = true;
+    foreach (explode("\n", $value) as $line) {
+        $paragraph = $paragraph && preg_match('/^(?:#|>|```|[-*+]\s|\d+\.\s|\|)/', trim($line)) !== 1 && trim($line) !== '';
+    }
+    if ($paragraph) {
+        $tagInputs[] = $value;
+    }
+}
+$tagRenders = renderer_editor_html($source . '/assets/editor.js', $tagInputs);
+renderer_check(isset($tagRenders['html']), 'Node.js runs mdRenderMarkdown() from assets/editor.js on the item 6 paragraphs' . (isset($tagRenders['error']) ? ' (' . $tagRenders['error'] . ')' : ''));
+$differences = [];
+$addresses = 0;
+$tags = 0;
+foreach ($tagInputs as $index => $value) {
+    $server = renderer_elements(bms_markdown_to_html($value, false));
+    if ($server !== renderer_elements((string)($tagRenders['html'][$index] ?? ''))) {
+        $differences[] = $value;
+        continue;
+    }
+    foreach ($server as $element) {
+        // An address that starts with img, read from angle brackets; a raw
+        // tag's image, read where no link or image took it.
+        $addresses += preg_match('/^img\b/i', $element[1]) === 1 ? 1 : 0;
+        $tags += $element[0] === 'img' && preg_match('#^/m/[abc]\.jpg$#', $element[1]) === 1 ? 1 : 0;
+    }
+}
+renderer_check(isset($tagRenders['html']) && $differences === [] && $addresses > 1500 && $tags > 500, 'mdRenderMarkdown() shows the images, links, and media players bms_markdown_to_html() shows, with the same addresses, text, and titles, in ' . (count($tagInputs) - count($differences)) . ' of ' . count($tagInputs) . ' generated paragraphs with <img> tags in place of an address: ' . $addresses . ' addresses that start with img, and ' . $tags . ' images from tags no link or image took'
+    . ($differences === [] ? '' : '; not in ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), array_slice($differences, 0, 5)))));
+
+// Work 65D, item 8: each space in an image's address is written as %20,
+// without angle brackets as in them, and so is each space in the address of
+// a file the page names, in the editor's Preview pane as on the public page.
+$spaceInputs = [
+    '![b](/media/a b.png)' => '/media/a%20b.png',
+    '![b](/media/a b.png "T")' => '/media/a%20b.png',
+    '![b]( https://e.example/my photos/a.png )' => 'https://e.example/my%20photos/a.png',
+    "![b](/media/a\nb.png)" => '/media/a%20b.png',
+    '![b](docs/my notes.png)' => 'docs/my%20notes.png',
+    '![b](/media/a%20b.png)' => '/media/a%20b.png',
+    '<img src="/media/a b.png" alt="R">' => '/media/a%20b.png',
+];
+$spaceRenders = renderer_editor_html($source . '/assets/editor.js', array_keys($spaceInputs));
+$index = 0;
+foreach ($spaceInputs as $value => $src) {
+    $server = renderer_images(bms_markdown_to_html($value, false));
+    $editor = renderer_images((string)($spaceRenders['html'][$index++] ?? ''));
+    renderer_check(count($server) === 1 && ($server[0][0] ?? null) === $src && $editor === $server, 'The public page and mdRenderMarkdown() show ' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' at ' . $src . ' (' . json_encode([$server, $editor], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+}
+
+// Work 65D, item 9: each tab in an address in angle brackets, or in an
+// image's address, is written as %09, as each space is written as %20, in
+// the editor's Preview pane as on the public page.
+$tabInputs = [
+    "[a](<https://example.com/my\tdraft.html>)" => ['a', 'https://example.com/my%09draft.html'],
+    "[a](</docs/a\tb.html>)" => ['a', '/docs/a%09b.html'],
+    "[a](<docs/a\t b.html>)" => ['a', 'docs/a%09%20b.html'],
+    "[a](<\thttps://example.com/x\t>)" => ['a', 'https://example.com/x'],
+    "![b](</m/a\tb.png>)" => ['img', '/m/a%09b.png'],
+    "![b](m/a\tb.png)" => ['img', 'm/a%09b.png'],
+    "[c](<my\tclip.mp3>)" => ['audio', 'my%09clip.mp3'],
+];
+$tabRenders = renderer_editor_html($source . '/assets/editor.js', array_keys($tabInputs));
+$index = 0;
+foreach ($tabInputs as $value => [$tag, $address]) {
+    $server = renderer_elements(bms_markdown_to_html($value, false));
+    $editor = renderer_elements((string)($tabRenders['html'][$index++] ?? ''));
+    renderer_check(count($server) === 1 && ($server[0][0] ?? null) === $tag && ($server[0][1] ?? null) === $address && $editor === $server, 'The public page and mdRenderMarkdown() show ' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' at ' . $address . ' (' . json_encode([$server, $editor], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+}
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);

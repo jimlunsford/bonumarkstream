@@ -8,11 +8,17 @@ function bms_import_remote_image_max_bytes(): int
     return 8 * 1024 * 1024;
 }
 
-/** @return list<string> */
+/**
+ * The remote images of $body, as an import with Import media into Media
+ * copies them (bms_import_apply_media_policy_to_body()): an address without
+ * angle brackets can hold spaces, as an image's address can.
+ *
+ * @return list<string>
+ */
 function bms_import_extract_remote_image_urls(string $body): array
 {
     $urls = [];
-    $matched = preg_match_all('/!\[[^\]]*\]\((' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . '|[^)\s]+)(?:\s+"[^"]*")?\)/', $body, $matches);
+    $matched = preg_match_all('/!\[[^\]]*\]\((' . bms_markdown_angle_pattern() . '|' . bms_markdown_address_pattern() . '|[^)\r\n]+?)(?:\s+"[^"]*")?\)/', $body, $matches);
     if ($matched === false || $matched === 0) {
         return [];
     }
@@ -356,8 +362,8 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
         $isImageMarkup = $reference['image'];
         $alt = trim($reference['label']);
         $url = trim($reference['url']);
-        // An image is fetched from the address the public page shows: in
-        // angle brackets, each space is written as %20.
+        // An image is fetched from the address the public page shows, where
+        // each space is written as %20.
         $href = trim($reference['href']);
         $isRemote = $isImageMarkup && bms_import_is_remote_http_url($url);
         $isStaged = bms_import_is_staged_media_url($url);

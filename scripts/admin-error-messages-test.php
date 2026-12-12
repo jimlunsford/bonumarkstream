@@ -360,7 +360,8 @@ fwrite(STDOUT, 'Checked ' . count($shipped) . ' shipped PHP files: ' . $readCoun
 // rule, as 422; anything else gets the general 500, logged in full. Each
 // catch in api.php passes the caught exception to bms_api_refused() or
 // bms_api_error_response(), rethrows an API exception, throws one with a
-// fixed message, or passes nothing on.
+// fixed message, or passes nothing on but, for a lookup that answers with
+// its default, to the error log (bms_log_lookup_failure()).
 $apiSource = (string)file_get_contents($root . '/_bonumark_stream/app/api.php');
 $expect(str_contains($apiSource, '$reason = bms_bonumark_exception_message($e);') && str_contains($apiSource, "return \$reason !== '' ? new BMS_Api_Exception(\$reason, 422, \$apiCode, \$e) : \$e;"), 'bms_api_refused() passes on only a message that meets the rule, as 422');
 $expect(str_contains($apiSource, "\$message = \$e instanceof BMS_Api_Exception ? \$e->getMessage() : 'The API request could not be completed.';") && str_contains($apiSource, "if (!\$e instanceof BMS_Api_Exception || \$status >= 500) {\n        bms_log_sanitized_exception('api', \$e);"), 'Any other API failure gets the general message, and the error log keeps it');
@@ -368,10 +369,12 @@ $expect(str_contains($apiSource, "throw bms_api_refused(\$e, 'media_upload_inval
 $apiCatches = bms_error_messages_test_catches($apiSource);
 foreach ($apiCatches as $catch) {
     $body = trim($catch['body']);
+    $logged = preg_match('/^bms_log_lookup_failure\(\'[a-z_]+\', ' . preg_quote($catch['variable'], '/') . '\);\s*(.*)$/s', $body, $loggedRest) === 1;
     $passes = preg_match('/^throw bms_api_refused\(\$e, \'[a-z_]+\'\);$/', $body) === 1
         || str_contains($body, 'bms_api_error_response($e);')
         || ($body === 'throw $e;' && $catch['types'] === ['BMS_Api_Exception'])
         || preg_match('/^throw new BMS_Api_Exception\(\'[^\']+\', \d{3}, \'[a-z_]+\'(?:, \$e)?\);$/', $body) === 1
+        || ($logged && !str_contains($loggedRest[1], $catch['variable']))
         || !str_contains($body, $catch['variable']);
     $expect($passes, '_bonumark_stream/app/api.php:' . $catch['line'] . ' passes a failure on only under the rule');
 }
