@@ -8,8 +8,9 @@
 // Arguments: suite ("admin", the default, or "public"), password (the
 // owner's), and files (a directory of files to choose). For the admin suite,
 // the records: media (id), revision (id), slug (the revised post), post and
-// page (the editors' file names), place (id); Chrome reports the device at
-// the saved place. For the public suite, on a public-tour site
+// page (the editors' file names), place (id), waiting (the path of the
+// Markdown Folders file at the Stream Post's place, which the last step
+// writes); Chrome reports the device at the saved place. For the public suite, on a public-tour site
 // (scripts/fixtures/public-tour.php), commenterPassword (Robin's). Writes
 // results.json:
 //
@@ -47,6 +48,10 @@
 //                results, and its layout); the Stream Post editor's picker
 //                (status, a nearby result's style, the place it selected);
 //                the add-place dialog (fields, style, the saved place)
+//   waitingFile  after Update Post at 390 by 844 pixels, with a newer
+//                Markdown file waiting at the Stream Post's place: each
+//                notice's text and left and right edges, the window's width
+//                and the page's scroll width
 //   tokens       the Admin color tokens the checks compare with
 //
 // public suite
@@ -83,7 +88,7 @@ const suite = args.suite === 'public' ? 'public' : 'admin';
 fs.mkdirSync(out, {recursive: true});
 const result = suite === 'public'
   ? {feed: {}, menu: {}, profile: {}, viewer: {}, composer: {}, violations: [], errors: []}
-  : {copy: {}, mediaPicker: {}, media: {}, pageUrl: {}, confirm: {}, heartbeat: {}, gallery: {}, places: {}, tokens: {}, violations: [], errors: []};
+  : {copy: {}, mediaPicker: {}, media: {}, pageUrl: {}, confirm: {}, heartbeat: {}, gallery: {}, places: {}, waitingFile: {}, tokens: {}, violations: [], errors: []};
 
 // Runs in the page: the computed color of each Admin color token.
 const tokenColors = (names) => Object.fromEntries(names.map((name) => {
@@ -583,6 +588,25 @@ const editorState = (element, selectors) => {
         status: (await page.locator('.editor-location-card [data-place-status]').textContent()).trim(),
         closed: await modal.isHidden(),
       };
+    });
+    // Work 65C: Update Post on a phone, with a newer Markdown file waiting at
+    // the Stream Post's place. The editor names where the file went, a path
+    // too long for one line at this width, and its notices stay inside the
+    // page.
+    await step('edit.php waiting Markdown file', async () => {
+      await page.setViewportSize({width: 390, height: 844});
+      fs.writeFileSync(args.waiting, '---\ntitle: Loading post\nslug: loading-post\nstatus: published\n---\n\nA newer file, waiting to be imported.\n');
+      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await Promise.all([page.waitForNavigation(), page.locator('.publish-main-button').first().click()]);
+      result.waitingFile = await page.evaluate(() => ({
+        notices: Array.from(document.querySelectorAll('.notice-stack .flash.notice')).map((notice) => {
+          const box = notice.getBoundingClientRect();
+          return {text: notice.querySelector('.notice-copy p').textContent.trim(), left: Math.round(box.left), right: Math.round(box.right)};
+        }),
+        width: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      }));
+      await page.setViewportSize({width: 1440, height: 900});
     });
     await context.close();
 

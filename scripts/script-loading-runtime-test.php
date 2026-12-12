@@ -58,6 +58,10 @@
  *   with one and cleared, and its layout; Delete Place, which asks for the
  *   exact name (over HTTP) while posts keep their location text; and the
  *   add-place dialog, which asks only for a name and a public label.
+ * - Update Post at 390 by 844 pixels, with a newer Markdown Folders file
+ *   waiting at the Stream Post's place (Work 65C): the editor names where
+ *   the file went, a path too long for one line there, and its notices stay
+ *   inside the page.
  *
  * Then, on a public-tour site (scripts/fixtures/public-tour.php), in Chrome
  * (the same script, public suite):
@@ -430,7 +434,7 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     // Files the gallery's picker uploads: a text file, then a photo.
     file_put_contents($report . '/gallery-note.txt', "A note, not a photo.\n");
     bpt_image($report . '/gallery-photo.png', 64, 48, [40, 70, 110], [230, 200, 120]);
-    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'files' => $report, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'slug' => 'loading-post', 'post' => 'loading-post.md', 'page' => 'loading-page.md', 'place' => (int)$ids['place']]);
+    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'files' => $report, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'slug' => 'loading-post', 'post' => 'loading-post.md', 'page' => 'loading-page.md', 'place' => (int)$ids['place'], 'waiting' => bts_site($site)['root'] . '/_bonumark_stream/content/published/loading-post.md']);
     $status = bts_command(['node', __DIR__ . '/script-loading-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log')['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     if (!bts_check($status === 0 && $result !== [], 'Chrome ran the script checks')) {
@@ -579,6 +583,18 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     bts_check(($create['selected']['primary'] ?? '') === 'Loading Kiosk' && ($create['selected']['secondary'] ?? '') === 'Loading Corner' && !empty($create['selected']['closed'])
         && $kiosk === ['category' => 'other', 'area_label' => '', 'locality' => 'Loading Corner', 'region' => '', 'country' => '', 'default_display_mode' => 'exact'],
         'Saving the add-place dialog stores the place with its public label as the city, category Other and its exact name shown, and attaches it to the post (' . bts_show([$create['selected'] ?? null, $kiosk]) . ')');
+    // Work 65C: Update Post on a phone, with a newer Markdown file waiting at
+    // the Stream Post's place. The editor names where the file went, a path
+    // too long for one line at this width, and its notices stay inside the
+    // page: none is wider than the window, and the page does not scroll
+    // sideways.
+    $waitingFile = (array)($result['waitingFile'] ?? []);
+    $waitingNotices = (array)($waitingFile['notices'] ?? []);
+    $named = array_filter($waitingNotices, static fn(array $notice): bool => str_contains((string)($notice['text'] ?? ''), 'it is now _bonumark_stream/content/published/set-aside/loading-post.md'));
+    $outside = array_filter($waitingNotices, static fn(array $notice): bool => ($notice['left'] ?? -1) < 0 || ($notice['right'] ?? PHP_INT_MAX) > ($waitingFile['width'] ?? 0));
+    bts_check($named !== [] && is_file(bts_site($site)['root'] . '/_bonumark_stream/content/published/set-aside/loading-post.md') && $outside === []
+        && ($waitingFile['width'] ?? 0) === 390 && ($waitingFile['scrollWidth'] ?? PHP_INT_MAX) <= 390,
+        'Update Post at 390 x 844 with a newer Markdown file waiting at its place names where the file went, and its notices stay inside the page (' . bts_show($waitingFile) . ')');
     $violations = (array)($result['violations'] ?? []);
     bts_check($violations === [], 'Chrome reports no Content Security Policy violation' . ($violations === [] ? '' : ': ' . implode(' | ', array_slice($violations, 0, 3))));
     $errors = (array)($result['errors'] ?? []);
