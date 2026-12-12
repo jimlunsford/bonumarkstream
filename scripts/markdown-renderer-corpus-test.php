@@ -87,8 +87,10 @@
  *   [text](<address>), is read, spaces and parentheses included, in links,
  *   images, images inside links, and media links, on one line, as
  *   CommonMark reads it: one that runs on to the next line is not read, and
- *   its link or image stays text; a bare address ends before a quotation
- *   mark or an angle bracket, and one that ends in & keeps it, shown once.
+ *   its link or image stays text. Each space in it is written as %20 in
+ *   href and src, as CommonMark writes it, and spaces at its ends are left
+ *   out, as before. A bare address ends before a quotation mark or an
+ *   angle bracket, and one that ends in & keeps it, shown once.
  *   The corpus cases
  *   link-angle-brackets, link-angle-lines, and bare-address-ends must
  *   render 7afeee0's HTML with each of these. The first line keeps the
@@ -100,7 +102,8 @@
  *   that MD_ANGLE and MD_BARE_ADDRESS in assets/editor.js read what the
  *   server reads from 6,000 generated inputs each, MD_ANGLE in a
  *   paragraph's text as the editor holds it, where neither reads an
- *   address whose brackets hold a new line.
+ *   address whose brackets hold a new line, and that mdAngleUrl() writes
+ *   what bms_markdown_angle_url() writes from 6,000 more.
  * - Item 6, heading ids: they stay as they were, so links to a heading's
  *   anchor keep working. An id is made from the heading as written, its
  *   link addresses and titles included, whatever the heading shows. Every
@@ -201,10 +204,10 @@ $work65a = [
         '<a href="https://example.com/notes_(draft">the notes</a>).)' => '<a href="https://example.com/notes_(draft)">the notes</a>.)',
     ],
     // Item 5: an address in angle brackets is read, spaces and parentheses
-    // included.
+    // included, and each space is written as %20.
     'link-angle-brackets' => [
-        'See [the draft](&lt;<a href="https://example.com/docs/my">https://example.com/docs/my</a> draft (v2)&gt; "Draft &amp; &lt;notes&gt;") and [Episode two](&lt;/media/episode two.mp3&gt;) here.' => 'See <a href="https://example.com/docs/my draft (v2)" title="Draft &amp; &lt;notes&gt;">the draft</a> and <audio controls preload="metadata" src="/media/episode two.mp3"></audio> here.',
-        '<p> and <a href="#">.png&gt;)</a> after.</p>' => '<p><img src="/media/2026/01/harbor at dusk.jpg" alt="A harbor &amp; a boat" loading="lazy" decoding="async" title="Evening (late)"> and <a href="https://example.com/maps"><img src="https://example.com/map (world).png" alt="Map" loading="lazy" decoding="async"></a> after.</p>',
+        'See [the draft](&lt;<a href="https://example.com/docs/my">https://example.com/docs/my</a> draft (v2)&gt; "Draft &amp; &lt;notes&gt;") and [Episode two](&lt;/media/episode two.mp3&gt;) here.' => 'See <a href="https://example.com/docs/my%20draft%20(v2)" title="Draft &amp; &lt;notes&gt;">the draft</a> and <audio controls preload="metadata" src="/media/episode%20two.mp3"></audio> here.',
+        '<p> and <a href="#">.png&gt;)</a> after.</p>' => '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor &amp; a boat" loading="lazy" decoding="async" title="Evening (late)"> and <a href="https://example.com/maps"><img src="https://example.com/map%20(world).png" alt="Map" loading="lazy" decoding="async"></a> after.</p>',
     ],
     // Item 5: an address in angle brackets runs on to the next line of its
     // paragraph, where the new line reads as a space; after a line break
@@ -518,18 +521,25 @@ renderer_check($html === '<p><a href="https://example.com/(x">a</a>' . str_repea
 
 // Work 65A, item 5: an address in angle brackets is read, as CommonMark
 // reads [text](<address>): it can hold spaces and any parentheses, but not
-// "<", ">", or a line break. [Markdown, the HTML it must render.]
+// "<", ">", or a line break. Each space in it is written as %20 in href and
+// src, as CommonMark writes it. [Markdown, the HTML it must render.]
 $angles = [
-    'A link' => ['[a](<https://example.com/a b (c)>)', '<p><a href="https://example.com/a b (c)">a</a></p>'],
-    'A link with a title' => ['[t](<https://example.com/a b> "T (t)")', '<p><a href="https://example.com/a b" title="T (t)">t</a></p>'],
-    'An image' => ['![Img](</media/a b (1).png>)', '<p><img src="/media/a b (1).png" alt="Img" loading="lazy" decoding="async"></p>'],
-    'An image with a title' => ['![Img](</media/a b.png> "T (t)")', '<p><img src="/media/a b.png" alt="Img" loading="lazy" decoding="async" title="T (t)"></p>'],
-    'An image inside a link' => ['[![Img](</media/a b.png>)](<https://example.com/b c>)', '<p><a href="https://example.com/b c"><img src="/media/a b.png" alt="Img" loading="lazy" decoding="async"></a></p>'],
-    'An audio link' => ['[Episode](</media/my show (1).mp3>)', '<p><audio controls preload="metadata" src="/media/my show (1).mp3"></audio></p>'],
-    'A video link' => ['[Clip](</media/a clip.mp4> "Clip")', '<p><video controls preload="metadata" src="/media/a clip.mp4"></video></p>'],
+    'A link' => ['[a](<https://example.com/a b (c)>)', '<p><a href="https://example.com/a%20b%20(c)">a</a></p>'],
+    'A link with a title' => ['[t](<https://example.com/a b> "T (t)")', '<p><a href="https://example.com/a%20b" title="T (t)">t</a></p>'],
+    'An image' => ['![Img](</media/a b (1).png>)', '<p><img src="/media/a%20b%20(1).png" alt="Img" loading="lazy" decoding="async"></p>'],
+    'An image with a title' => ['![Img](</media/a b.png> "T (t)")', '<p><img src="/media/a%20b.png" alt="Img" loading="lazy" decoding="async" title="T (t)"></p>'],
+    'An image inside a link' => ['[![Img](</media/a b.png>)](<https://example.com/b c>)', '<p><a href="https://example.com/b%20c"><img src="/media/a%20b.png" alt="Img" loading="lazy" decoding="async"></a></p>'],
+    'An audio link' => ['[Episode](</media/my show (1).mp3>)', '<p><audio controls preload="metadata" src="/media/my%20show%20(1).mp3"></audio></p>'],
+    'A video link' => ['[Clip](</media/a clip.mp4> "Clip")', '<p><video controls preload="metadata" src="/media/a%20clip.mp4"></video></p>'],
+    'Each space, two in a row too' => ['[a](<https://example.com/a  b c>) and ![b](</media/x  y z.png>)', '<p><a href="https://example.com/a%20%20b%20c">a</a> and <img src="/media/x%20%20y%20z.png" alt="b" loading="lazy" decoding="async"></p>'],
+    'A %20 typed stays as typed' => ['[a](<https://example.com/a%20b c>)', '<p><a href="https://example.com/a%20b%20c">a</a></p>'],
+    'A relative address with a space now points there' => ['[a](<docs/my notes.html>) and ![b](<pics/a b.png>)', '<p><a href="docs/my%20notes.html">a</a> and <img src="pics/a%20b.png" alt="b" loading="lazy" decoding="async"></p>'],
+    'A ../ address with a space still points nowhere' => ['[a](<../a b>) and [b](<%2e%2e/a b>) and ![c](<../c d.png>) end', '<p><a href="#">a</a> and <a href="#">b</a> and  end</p>'],
+    'Spaces at the ends are left out, as before' => ['[a](<  /x y  >) and ![b](< /m n.png >)', '<p><a href="/x%20y">a</a> and <img src="/m%20n.png" alt="b" loading="lazy" decoding="async"></p>'],
+    'Without angle brackets, an image address keeps its spaces, as before' => ['![b](/media/a b.png)', '<p><img src="/media/a b.png" alt="b" loading="lazy" decoding="async"></p>'],
     'A parenthesis without its pair' => ['[a](<https://example.com/a(b>) after', '<p><a href="https://example.com/a(b">a</a> after</p>'],
     'An image with a ) without its pair' => ['![a](</media/a)b.png>) after', '<p><img src="/media/a)b.png" alt="a" loading="lazy" decoding="async"> after</p>'],
-    'Spaces around the brackets and inside them' => ['[a](< https://example.com/ >) and ![b]( </media/b c.png> )', '<p><a href="https://example.com/">a</a> and <img src="/media/b c.png" alt="b" loading="lazy" decoding="async"></p>'],
+    'Spaces around the brackets and inside them' => ['[a](< https://example.com/ >) and ![b]( </media/b c.png> )', '<p><a href="https://example.com/">a</a> and <img src="/media/b%20c.png" alt="b" loading="lazy" decoding="async"></p>'],
     'An empty address points nowhere, as before' => ['[a](<>) and ![b](<>) after', '<p><a href="#">a</a> and  after</p>'],
     'A "<" inside is no angle address, as before' => ['[a](<x<y>)', '<p><a href="#">a</a></p>'],
     'A line break inside is no address' => ["[a](<x  \ny>)", "<p>[a](&lt;x<br>\ny&gt;)</p>"],
@@ -539,17 +549,20 @@ $angles = [
     'Nor one with a new line right after the "<"' => ["[a](<\n/x>) and ![b](<\n/m.png>)", '<p>[a](&lt; /x&gt;) and ![b](&lt; /m.png&gt;)</p>'],
     'Nor one inside a link' => ["[![b](</m\nn.png>)](<https://example.com/>)", '<p>[![b](&lt;/m n.png&gt;)](&lt;<a href="https://example.com/">https://example.com/</a>&gt;)</p>'],
     'Nor one in a quote' => ["> [a](</x\n> y>)", '<blockquote><p>[a](&lt;/x y&gt;)</p></blockquote>'],
-    'A new line between the address and its title is a space, as before' => ["[a](<https://example.com/a b>\n\"T\")", '<p><a href="https://example.com/a b" title="T">a</a></p>'],
+    'A new line between the address and its title is a space, as before' => ["[a](<https://example.com/a b>\n\"T\")", '<p><a href="https://example.com/a%20b" title="T">a</a></p>'],
     'A new line between two addresses is a space' => ["[a](<x>)\n[b](<y>)", '<p><a href="x">a</a> <a href="y">b</a></p>'],
     'Text around an unread address keeps its emphasis and code' => ["**[a](</x\ny>)** and `[b](</z\nw>)`", '<p><strong>[a](&lt;/x y&gt;)</strong> and <code>[b](&lt;/z w&gt;)</code></p>'],
     'A raw image there reads as before' => ["[a](<img src=\"/i.png\"\nalt=\"x\">)", '<p>[a](<img src="/i.png" alt="x" loading="lazy" decoding="async">)</p>'],
-    'Emphasis characters stay in the address' => ['[a](<https://example.com/*x* _y_>)', '<p><a href="https://example.com/*x* _y_">a</a></p>'],
+    'Emphasis characters stay in the address' => ['[a](<https://example.com/*x* _y_>)', '<p><a href="https://example.com/*x*%20_y_">a</a></p>'],
     'In code, it is code' => ['`[a](<x>)`', '<p><code>[a](&lt;x&gt;)</code></p>'],
     'Code inside the brackets is no address, as before' => ['[a](<`x`>)', '<p>[a](&lt;<code>x</code>&gt;)</p>'],
     'A javascript: address points nowhere' => ['[a](<javascript:alert(1)>) after', '<p><a href="#">a</a> after</p>'],
     'A javascript: image is left out' => ['![a](<javascript:alert(1)>) after', '<p> after</p>'],
     'A data: address points nowhere' => ['[a](<data:text/html,x>) after', '<p><a href="#">a</a> after</p>'],
     'A data: image is left out' => ['![a](<data:image/png;base64,AAAA>) after', '<p> after</p>'],
+    'A javascript: or data: address with spaces points nowhere' => ['[a](<javascript:alert(1) x>) [b](< javascript:alert(1)>) [c](<java script:alert(1)>) [d](<data:text/html,a b>) end', '<p><a href="#">a</a> <a href="#">b</a> <a href="#">c</a> <a href="#">d</a> end</p>'],
+    'A javascript: or data: image with spaces is left out' => ['![a](<javascript:alert(1) x>)![b](<data:image/png;base64,AA AA>) end', '<p> end</p>'],
+    'Escaped once: quotes, < and > typed as entities, and & with spaces' => ['[a](<https://example.com/a b?q="x y"&r=&lt;z&gt;>) and ![b](<https://example.com/c d?q="x y"&r=1>)', '<p><a href="https://example.com/a%20b?q=&quot;x%20y&quot;&amp;r=&amp;lt;z&amp;gt;">a</a> and <img src="https://example.com/c%20d?q=&quot;x%20y&quot;&amp;r=1" alt="b" loading="lazy" decoding="async"></p>'],
     'Escaped once: quotes and & in a link\'s address' => ['[a](<https://example.com/?q="x"&r=1> "t")', '<p><a href="https://example.com/?q=&quot;x&quot;&amp;r=1" title="t">a</a></p>'],
     'Escaped once: an apostrophe in a link\'s address' => ["[a](<https://example.com/'s>)", '<p><a href="https://example.com/&#039;s">a</a></p>'],
     'Escaped once: an entity typed in a link\'s address shows as typed' => ['[a](<https://example.com/&amp;>)', '<p><a href="https://example.com/&amp;amp;">a</a></p>'],
@@ -562,7 +575,7 @@ foreach ($angles as $label => [$markdown, $expected]) {
 }
 $long = 'https://example.com/' . str_repeat('a&', 100000) . ' (b';
 $html = bms_markdown_to_html('[a](<' . $long . '>) and ![i](<' . $long . '.png>) end', false);
-$shown = htmlspecialchars($long, ENT_QUOTES, 'UTF-8');
+$shown = htmlspecialchars(str_replace(' ', '%20', $long), ENT_QUOTES, 'UTF-8');
 renderer_check($html === '<p><a href="' . $shown . '">a</a> and <img src="' . $shown . '.png" alt="i" loading="lazy" decoding="async"> end</p>', 'Angle brackets: addresses of 300,000 characters, with 100,000 "&", are read whole');
 
 // Work 65A, item 5: a bare address ends before a space, a quotation mark,
@@ -746,10 +759,11 @@ function renderer_editor_addresses(string $editor, array $inputs): array
 
 /**
  * What MD_ANGLE and MD_BARE_ADDRESS in an editor.js read from each input,
- * run by Node.js: MD_ANGLE at the start of each angle input, and the first
- * bare address in each bare input; null where they read none.
+ * and what its mdAngleUrl() writes, run by Node.js: MD_ANGLE at the start of
+ * each angle input, the first bare address in each bare input, null where
+ * they read none, and mdAngleUrl() of each address.
  */
-function renderer_editor_angle_and_bare(string $editor, array $angles, array $bare): array
+function renderer_editor_angle_and_bare(string $editor, array $angles, array $bare, array $urls): array
 {
     $script = <<<'JS'
         const fs = require('fs');
@@ -758,24 +772,28 @@ function renderer_editor_angle_and_bare(string $editor, array $angles, array $ba
         const source = fs.readFileSync(input.editor, 'utf8');
         const angle = source.match(/\n  const MD_ANGLE = '[^\n]*';\n/);
         const bare = source.match(/\n  const MD_BARE_ADDRESS = '[^\n]*';\n/);
-        if (!angle || !bare) { throw new Error('MD_ANGLE or MD_BARE_ADDRESS is missing from ' + input.editor); }
+        const whole = source.match(/\n  const MD_ANGLE_WHOLE = [^\n]*\n/);
+        const trim = source.match(/\n  function mdTrim\(value\) \{\n[\s\S]*?\n  \}\n/);
+        const url = source.match(/\n  function mdAngleUrl\(written\) \{\n[\s\S]*?\n  \}\n/);
+        if (!angle || !bare || !whole || !trim || !url) { throw new Error('MD_ANGLE, MD_BARE_ADDRESS, MD_ANGLE_WHOLE, mdTrim() or mdAngleUrl() is missing from ' + input.editor); }
         const context = {};
-        vm.runInNewContext(angle[0] + bare[0] + '\nthis.angle = MD_ANGLE; this.bare = MD_BARE_ADDRESS;', context);
+        vm.runInNewContext(angle[0] + bare[0] + whole[0] + trim[0] + url[0] + '\nthis.angle = MD_ANGLE; this.bare = MD_BARE_ADDRESS; this.url = mdAngleUrl;', context);
         const read = (pattern, value) => { const match = pattern.exec(value); return match ? match[0] : null; };
         const anglePattern = new RegExp('^(?:' + context.angle + ')');
         const barePattern = new RegExp(context.bare, 'i');
         process.stdout.write(JSON.stringify({
             angles: input.angles.map((value) => read(anglePattern, value)),
             bare: input.bare.map((value) => read(barePattern, value)),
+            urls: input.urls.map((value) => context.url(value)),
         }));
         JS;
     try {
-        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'angles' => $angles, 'bare' => $bare], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 120);
+        $run = bts_capture(['node', '-e', $script], json_encode(['editor' => $editor, 'angles' => $angles, 'bare' => $bare, 'urls' => $urls], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 120);
     } catch (RuntimeException $e) {
         return ['error' => 'Node.js did not start'];
     }
     $results = json_decode($run['stdout'], true);
-    if ($run['status'] !== 0 || !is_array($results) || count($results['angles'] ?? []) !== count($angles) || count($results['bare'] ?? []) !== count($bare)) {
+    if ($run['status'] !== 0 || !is_array($results) || count($results['angles'] ?? []) !== count($angles) || count($results['bare'] ?? []) !== count($bare) || count($results['urls'] ?? []) !== count($urls)) {
         return ['error' => 'Node.js exited with ' . $run['status'] . ': ' . trim($run['stderr'])];
     }
     return $results;
@@ -929,6 +947,18 @@ for ($i = 0; $i < 6000; $i++) {
     }
     $bareInputs[] = $value;
 }
+// Addresses as written, in angle brackets or not: what mdAngleUrl() writes
+// must be what bms_markdown_angle_url() writes, as imports read a body, and
+// what the public page writes from the escaped text.
+$urlPieces = ['a', 'b', '/', '.', ' ', ' ', '  ', "\t", '%', '%20', '%2e', '(', ')', '&', '&amp;', '"', "'", ':', '?', '=', '#', "\u{00A0}", "\u{00E9}", "\u{65E5}"];
+$urlInputs = [];
+for ($i = 0; $i < 6000; $i++) {
+    $value = '';
+    for ($j = mt_rand(0, 10); $j > 0; $j--) {
+        $value .= $urlPieces[mt_rand(0, count($urlPieces) - 1)];
+    }
+    $urlInputs[] = mt_rand(0, 3) === 0 ? $value : '<' . $value . '>';
+}
 // A paragraph's text as the editor holds it (mdParagraphText()): each line
 // trimmed, keeping two or more spaces it ends in when it is not the last,
 // and the lines joined with a new line. The public page reads the address
@@ -941,8 +971,8 @@ $editorText = static function (string $value): string {
     }
     return implode("\n", $lines);
 };
-$editorReads = renderer_editor_angle_and_bare($source . '/assets/editor.js', array_map($editorText, $angleInputs), $bareInputs);
-renderer_check(isset($editorReads['angles']), 'Node.js runs MD_ANGLE and MD_BARE_ADDRESS from assets/editor.js' . (isset($editorReads['error']) ? ' (' . $editorReads['error'] . ')' : ''));
+$editorReads = renderer_editor_angle_and_bare($source . '/assets/editor.js', array_map($editorText, $angleInputs), $bareInputs, $urlInputs);
+renderer_check(isset($editorReads['angles']), 'Node.js runs MD_ANGLE, MD_BARE_ADDRESS, and mdAngleUrl() from assets/editor.js' . (isset($editorReads['error']) ? ' (' . $editorReads['error'] . ')' : ''));
 $differences = [];
 $read = 0;
 $across = 0;
@@ -988,6 +1018,20 @@ foreach ($bareInputs as $index => $value) {
     }
 }
 renderer_check(isset($editorReads['bare']) && $differences === [] && $compared > 2000, 'MD_BARE_ADDRESS reads the address the public page links from ' . ($compared - count($differences)) . ' of ' . $compared . ' generated addresses'
+    . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
+
+$differences = [];
+$spaced = 0;
+foreach ($urlInputs as $index => $value) {
+    $editor = array_key_exists($index, $editorReads['urls'] ?? []) ? $editorReads['urls'][$index] : false;
+    $server = function_exists('bms_markdown_angle_url') ? bms_markdown_angle_url($value) : null;
+    $page = function_exists('bms_markdown_angle_url') ? htmlspecialchars_decode(bms_markdown_angle_url(htmlspecialchars($value, ENT_NOQUOTES, 'UTF-8'), true), ENT_NOQUOTES) : null;
+    $spaced += str_starts_with($value, '<') && str_contains(trim(substr($value, 1, -1)), ' ') ? 1 : 0;
+    if ($editor !== $server || $page !== $server || ($server !== null && str_starts_with($value, '<') && str_contains($server, ' '))) {
+        $differences[] = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ': imports ' . json_encode($server, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', public page ' . json_encode($page, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', editor ' . json_encode($editor, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check(isset($editorReads['urls']) && $differences === [] && $spaced > 1000, 'mdAngleUrl() writes what bms_markdown_angle_url() writes, from the text as written and as escaped, for ' . (count($urlInputs) - count($differences)) . ' of ' . count($urlInputs) . ' addresses, and in the ' . $spaced . ' in angle brackets with a space inside, each space as %20'
     . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";

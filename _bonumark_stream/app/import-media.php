@@ -356,6 +356,9 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
         $isImageMarkup = $reference['image'];
         $alt = trim($reference['label']);
         $url = trim($reference['url']);
+        // An image is fetched from the address the public page shows: in
+        // angle brackets, each space is written as %20.
+        $href = trim($reference['href']);
         $isRemote = $isImageMarkup && bms_import_is_remote_http_url($url);
         $isStaged = bms_import_is_staged_media_url($url);
 
@@ -378,7 +381,7 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
                 if ($isStaged) {
                     $localUrl = bms_import_staged_file_to_media($url, $alt);
                 } else {
-                    $download = bms_import_download_remote_image($url);
+                    $download = bms_import_download_remote_image($href);
                     try {
                         $media = bms_media_upload([
                             'name' => $download['filename'],

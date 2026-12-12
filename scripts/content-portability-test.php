@@ -304,10 +304,13 @@ bms_port_section('Addresses in angle brackets (Work 65A)', static function (): v
     }
     // An image or link whose address is in angle brackets is read as the
     // public page reads it: the address without its brackets, spaces and
-    // parentheses included.
+    // parentheses included. The public page writes each space as %20, and
+    // an image is fetched from that address.
     $remote = "![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end";
     $read = array_map(static fn(array $reference): array => [$reference['image'], $reference['url']], bms_markdown_references($remote));
     bms_port_check('Images and links are read with their addresses, without the brackets', $read === [[true, 'https://remote.example/chart (2024).png'], [true, 'https://remote.example/map.png'], [false, 'https://example.com/maps (world)'], [true, '/media/2026/11/a.jpg']]);
+    $hrefs = array_map(static fn(array $reference): string => $reference['href'] ?? '', bms_markdown_references($remote . ' and ![Ends](< https://remote.example/a  b.png >) and [Plain](https://example.com/plain)'));
+    bms_port_check('Each is fetched and linked at the address the public page shows: in angle brackets, each space as %20', $hrefs === ['https://remote.example/chart%20(2024).png', 'https://remote.example/map.png', 'https://example.com/maps%20(world)', '/media/2026/11/a.jpg', 'https://remote.example/a%20%20b.png', 'https://example.com/plain']);
     bms_port_check('The preview counts each remote image in angle brackets', bms_import_extract_remote_image_urls($remote) === ['https://remote.example/chart (2024).png', 'https://remote.example/map.png']);
     $cache = ['https://remote.example/chart (2024).png' => '/media/2026/11/c.png', 'https://remote.example/map.png' => '/media/2026/11/m.png'];
     bms_port_check('Import media into Media points each remote image at its copy, and the link keeps its address as written', bms_import_apply_media_policy_to_body($remote, 'import', $cache)['body'] === '![Chart](/media/2026/11/c.png) and [![Map](/media/2026/11/m.png)](<https://example.com/maps (world)>) and ![Local](</media/2026/11/a.jpg>) end');
@@ -324,7 +327,7 @@ bms_port_section('Addresses in angle brackets (Work 65A)', static function (): v
     bms_port_check('An image or link whose address in angle brackets runs on to the next line is not read, and stays as written', bms_markdown_references($split) === [] && bms_import_extract_remote_image_urls($split) === [] && bms_import_apply_media_policy_to_body($split, 'skip', $noCache)['body'] === $split && bms_portability_referenced_media($split, []) === []);
     if (function_exists('bms_markdown_to_html')) {
         bms_port_check('The public page shows such an image and link as text', bms_markdown_to_html($split, false) === '<p>![Split](&lt;<a href="https://remote.example/split">https://remote.example/split</a> half.png&gt;) and [split](&lt;<a href="https://example.com/split">https://example.com/split</a> half.html&gt;) end</p>');
-        bms_port_check('The public page reads the same addresses', bms_markdown_to_html("![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>)", false) === '<p><img src="https://remote.example/chart (2024).png" alt="Chart" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps (world)"><img src="https://remote.example/map.png" alt="Map" loading="lazy" decoding="async"></a></p>');
+        bms_port_check('The public page reads the same addresses, and writes each space as %20', bms_markdown_to_html("![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>)", false) === '<p><img src="https://remote.example/chart%20(2024).png" alt="Chart" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps%20(world)"><img src="https://remote.example/map.png" alt="Map" loading="lazy" decoding="async"></a></p>');
     }
 });
 

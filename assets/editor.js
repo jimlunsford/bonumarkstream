@@ -713,10 +713,11 @@
     return '#';
   }
 
-  // bms_markdown_angle_address(): an address as written, without the angle
-  // brackets of one written in them.
-  function mdAngleAddress(written) {
-    return MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written;
+  // bms_markdown_angle_url(): an address as href or src take it, without the
+  // angle brackets of one written in them and the spaces at its ends, and
+  // with each space left in that one written as %20.
+  function mdAngleUrl(written) {
+    return MD_ANGLE_WHOLE.test(written) ? mdTrim(written.slice(1, -1)).replace(/ /g, '%20') : written;
   }
 
   // bms_media_type_from_url()
@@ -832,13 +833,13 @@
       });
       value = value.replace(MD_IMAGES, function (whole, alt, src, title) {
         if (MD_TOKEN.test(whole)) { return whole; }
-        const clean = mdCleanUrl(mdAngleAddress(mdTrim(src)));
+        const clean = mdCleanUrl(mdAngleUrl(mdTrim(src)));
         if (clean === '#') { return whole; }
         return token(whole, image(clean, mdOneLine(alt), mdOneLine(title || ''), whole));
       });
       value = value.replace(MD_LINKS, function (whole, label, href, title) {
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
-        const clean = mdCleanUrl(mdAngleAddress(href));
+        const clean = mdCleanUrl(mdAngleUrl(href));
         const written = source(whole);
         const type = mdMediaType(clean);
         if (type === 'audio' || type === 'video') {
@@ -1062,7 +1063,7 @@
   function mdTarget(node, attribute, written) {
     const current = node.getAttribute(attribute) || '';
     const parts = mdLinkParts(written);
-    if (parts && parts.target && mdCleanUrl(mdAngleAddress(mdTrim(parts.target))) === current) {
+    if (parts && parts.target && mdCleanUrl(mdAngleUrl(mdTrim(parts.target))) === current) {
       return parts.target;
     }
     return (current || '#').replace(/ /g, '%20').replace(/\)/g, '%29');

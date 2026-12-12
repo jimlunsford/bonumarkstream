@@ -39,7 +39,7 @@ An image inside a link, as in `[![A harbor](https://example.com/harbor.jpg)](htt
 - **Leave remote media URLs** keeps both as written.
 - **A Bonumark export** counts the image and the file the link points at as used by the post, keeps the image's alt text for the file, and points both at the files the restore put back, under a new name when it gave one. Where a file is left out, the image or link that used it is removed; a link that goes keeps the images in its label.
 
-Every import reads an image's or a link's address as the public page does: whole when it holds parentheses in pairs, as in `![Chart](https://example.com/chart_(2024).png)`, and without its brackets when it is in angle brackets on one line, as in `![A harbor](<https://example.com/a harbor.jpg>)`.
+Every import reads an image's or a link's address as the public page does: whole when it holds parentheses in pairs, as in `![Chart](https://example.com/chart_(2024).png)`, and without its brackets when it is in angle brackets on one line, as in `![A harbor](<https://example.com/a harbor.jpg>)`. Such an image is copied from the address the public page shows, with each space written as `%20`.
 
 Posts imported before the upgrade keep what they were stored with.
 

@@ -136,7 +136,7 @@ echo 'Hello';
 - A link is the label in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The title becomes the link's tooltip.
 - The label can hold emphasis, code, and an image, but not `]`.
 - The address cannot hold a space: write it as `%20`, or put the address in angle brackets. It can hold parentheses in pairs, nested up to 32 deep: `[Foo](https://example.com/Foo_(bar))` links `https://example.com/Foo_(bar)`. Where a `(` is left open, the address ends at the first `)`: write a parenthesis without its pair as `%28` or `%29`.
-- An address in angle brackets, as in `[Draft](<https://example.com/my draft.html>)`, can hold spaces and parentheses, in pairs or not, but not `<` or `>`. It is on one line: a link or an image whose address in angle brackets runs on to the next line, or holds a line break, stays text. The brackets are not part of the address.
+- An address in angle brackets, as in `[Draft](<https://example.com/my draft.html>)`, can hold spaces and parentheses, in pairs or not, but not `<` or `>`. It is on one line: a link or an image whose address in angle brackets runs on to the next line, or holds a line break, stays text. The brackets are not part of the address, and neither are spaces at its start and end. Each space inside it is written as `%20`: that link points at `https://example.com/my%20draft.html`.
 - A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string. The player takes the place of the label and the title.
 
 ### Bare addresses
@@ -151,8 +151,8 @@ echo 'Hello';
 ![A harbor at dusk](/media/2026/01/harbor.jpg "Evening")
 ```
 
-- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. An address without spaces can hold parentheses in pairs, as a link's can: `![Chart](/media/chart_(2024).png)`. Otherwise the address ends at the first `)`. An address in angle brackets can hold spaces and parentheses, as a link's can: `![A harbor](</media/2026/01/harbor at dusk.jpg>)`.
-- When the image's file name is the name of a file in the site's media library, the image shows that file, wherever its address points.
+- An image is `!`, then the alt text in square brackets, then the address in parentheses, with an optional title in double quotes after a space. The alt text can be empty, but cannot hold `]`. An address without spaces can hold parentheses in pairs, as a link's can: `![Chart](/media/chart_(2024).png)`. Otherwise the address ends at the first `)`. An address in angle brackets can hold spaces and parentheses, as a link's can, and each space is written as `%20`: `![A harbor](</media/2026/01/harbor at dusk.jpg>)` shows the image at `/media/2026/01/harbor%20at%20dusk.jpg`.
+- When the image's file name is the name of a file in the site's media library, the image shows that file, wherever its address points. A `%20` in the address counts as a space there.
 - Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.
 - An `<img>` tag in the text becomes an image too. Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`. Its `alt` and `title` are kept, and a missing or empty `alt` becomes "Imported image". An `<img>` tag without an address is removed.
 - To make an image a link, put it in a link's label: `[![A harbor at dusk](/media/2026/01/harbor.jpg)](https://example.com/)`.
@@ -166,7 +166,7 @@ Links and images accept these addresses:
 - relative addresses that start with A–Z, a–z, or 0–9 and hold only those characters and `.`, `_`, `~`, `/`, `?`, `#`, `=`, `&`, `%`, `+`, and `-`, such as `media/2026/01/harbor.jpg`;
 - a `#` followed by A–Z, a–z, 0–9, `_`, `-`, `:`, or `.`, such as `#a-level-2-heading`.
 
-A backslash in an address counts as `/`. Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out. Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.
+A backslash in an address counts as `/`, and in an address in angle brackets, each space counts as `%20`. Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out. Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.
 
 ## HTML and special characters
 

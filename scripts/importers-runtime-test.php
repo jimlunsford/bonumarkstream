@@ -116,7 +116,14 @@
  * an image or link whose address is in angle brackets, with spaces and
  * parentheses, is read as the public page reads it: each media choice
  * copies, removes, or keeps the image, and each link keeps its address as
- * written. The public page shows each image and link.
+ * written. The image is fetched from the address the public page shows,
+ * where each space is written as %20, since a download refuses a space.
+ * The public page shows each image and link, each space in its address
+ * written as %20. The media library reads %20 as a space: an image named
+ * by such an address shows the library file, with its width, height, and
+ * srcset, as the address written with %20 does, and a library file whose
+ * own name has a space is written with %20 too; an address without angle
+ * brackets is written as before.
  *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -164,7 +171,8 @@ function importers_confirm(string $site, array &$cookies, array $preview, array 
 /**
  * Replace the remote image download of a temporary application with a
  * double: each remote image is a 640 by 480 PNG, but an address with
- * "unreachable" in it fails, as a download that cannot reach its host does.
+ * "unreachable" in it fails, as a download that cannot reach its host does,
+ * and so does an address a download refuses, such as one with a space.
  */
 function importers_download_double(string $root): void
 {
@@ -173,11 +181,11 @@ function importers_download_double(string $root): void
     imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
     $path = $root . '/_bonumark_stream/app/import-media.php';
     $code = (string)file_get_contents($path);
-    $download = '$download = bms_import_download_remote_image($url);';
+    $download = '$download = bms_import_download_remote_image($href);';
     if (substr_count($code, $download) !== 1) {
         throw new RuntimeException('Cannot instrument the remote image download.');
     }
-    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { if (str_contains($url, \'unreachable\')) { throw new RuntimeException(\'The image could not be downloaded.\'); } $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => \'download.png\']; })($url);', $code));
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { bms_outbound_url($url, bms_import_remote_image_request_options()); if (str_contains($url, \'unreachable\')) { throw new RuntimeException(\'The image could not be downloaded.\'); } $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => \'download.png\']; })($href);', $code));
 }
 
 /** Import one file through Admin → Import. */
@@ -821,11 +829,11 @@ bts_section('Linked images (Work 65A)', static function () use ($source): void {
     imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
     $path = $root . '/_bonumark_stream/app/import-media.php';
     $code = (string)file_get_contents($path);
-    $download = '$download = bms_import_download_remote_image($url);';
+    $download = '$download = bms_import_download_remote_image($href);';
     if (substr_count($code, $download) !== 1) {
         throw new RuntimeException('Cannot instrument the remote image download.');
     }
-    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => basename((string)parse_url($url, PHP_URL_PATH))]; })($url);', $code));
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => basename((string)parse_url($url, PHP_URL_PATH))]; })($href);', $code));
     $owner = bts_login($site);
 
     // A linked image and an image, imported with each media choice, after a
@@ -976,7 +984,44 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
     bts_check($stored === $markdown, 'Leave remote media URLs keeps them as written: ' . bts_show($stored));
     $visitor = [];
     $page = (string)bts_request($site, '/stream/angle-remote/', $visitor)['body'];
-    bts_check(str_contains($page, '<img src="https://remote.example/chart (2024).png" alt="Chart"') && str_contains($page, '<a href="https://example.com/maps (world)"><img src="https://remote.example/map.png" alt="Map"') && str_contains($page, '<a href="https://example.com/notes (draft)">notes</a> end.'), 'The public page shows each image and link');
+    bts_check(str_contains($page, '<img src="https://remote.example/chart%20(2024).png" alt="Chart"') && str_contains($page, '<a href="https://example.com/maps%20(world)"><img src="https://remote.example/map.png" alt="Map"') && str_contains($page, '<a href="https://example.com/notes%20(draft)">notes</a> end.'), 'The public page shows each image and link, each space in its address written as %20');
+
+    // Library images named by addresses in angle brackets with spaces: an
+    // upload, named by its file name under a folder with a space; a file
+    // the library names harbor-at-dusk.png, named as Harbor at Dusk.png;
+    // and a file whose own name has a space, named by its path and by its
+    // name.
+    $matched = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $file = __DIR__ . '/fixture-dusk.png';
+        $image = imagecreatetruecolor(1600, 900);
+        imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 80, 160));
+        imagepng($image, $file);
+        $media = bms_media_upload(['name' => 'harbor.png', 'type' => 'image/png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file)], 'Harbor', '', ['uploaded_by' => $owner, 'generate_derivatives' => true]);
+        $name = basename((string)$media['public_path']);
+        @mkdir(bms_public_path('media/2019/03'), 0775, true);
+        copy($file, bms_public_path('media/2019/03/harbor-at-dusk.png'));
+        copy($file, bms_public_path('media/2019/03/old harbor.png'));
+        $html = static fn(string $markdown): string => bms_markdown_to_html($markdown, false);
+        bts_out([
+            'stored' => (string)$media['public_path'],
+            'upload' => [$html('![Dusk](<https://elsewhere.example/my photos/' . $name . '>)'), $html('![Dusk](https://elsewhere.example/my%20photos/' . $name . ')')],
+            'named' => [$html('![Dusk](<https://elsewhere.example/Harbor at Dusk.png>)'), $html('![Dusk](https://elsewhere.example/Harbor%20at%20Dusk.png)')],
+            'kept' => [$html('![Old](</media/2019/03/old harbor.png>)'), $html('![Old](<https://elsewhere.example/old harbor.png>)')],
+            'plain' => $html('![Old](/media/2019/03/old harbor.png)'),
+        ]);
+        PHP);
+    [$angle, $encoded] = array_map('strval', (array)($matched['upload'] ?? []) + ['', '']);
+    $stored = ltrim((string)($matched['stored'] ?? ''), '/');
+    bts_check($stored !== '' && $angle === $encoded && str_contains($angle, '<img src="/' . $stored . '" alt="Dusk"') && str_contains($angle, 'width="1600" height="900"') && str_contains($angle, 'srcset="'), 'An upload named by an address in angle brackets with spaces shows the library file, with its width, height, and srcset, as the address written with %20 does: ' . bts_show($matched['upload'] ?? null));
+    [$angle, $encoded] = array_map('strval', (array)($matched['named'] ?? []) + ['', '']);
+    bts_check($angle === $encoded && str_contains($angle, '<img src="/media/2019/03/harbor-at-dusk.png" alt="Dusk"') && str_contains($angle, 'width="1600" height="900"'), 'A file the library names harbor-at-dusk.png, named as Harbor at Dusk.png in angle brackets, shows that file, as the address written with %20 does: ' . bts_show($matched['named'] ?? null));
+    $kept = (array)($matched['kept'] ?? []);
+    bts_check(count($kept) === 2 && count(array_filter($kept, static fn($html): bool => str_contains((string)$html, '<img src="/media/2019/03/old%20harbor.png" alt="Old"') && str_contains((string)$html, 'width="1600" height="900"'))) === 2, 'A library file whose own name has a space, named in angle brackets by its path or by its name, is written with %20, with its width and height: ' . bts_show($kept));
+    $plain = (string)($matched['plain'] ?? '');
+    bts_check(str_contains($plain, '<img src="/media/2019/03/old harbor.png" alt="Old"') && str_contains($plain, 'width="1600" height="900"'), 'Without angle brackets, the address is written as before: ' . bts_show($plain));
     bts_site_stop($site);
 });
 
