@@ -404,9 +404,12 @@ $post('site-identity',['site_name'=>'New identity','favicon_action'=>'remove']);
 bts_check_same($footer(),[0,[]],'Public footer is left out without footer text or credit');
 // Work 65C: with no favicon, a page names one empty icon, so a browser does
 // not ask the site for /favicon.ico, which it does not have, and shows its
-// own icon, as it did after that request failed.
+// own icon, as it did after that request failed. The site has no such file
+// beside index.php: the shipped Apache and Nginx rules answer 404 for it.
+// The check reads the folder, not the test server, whose PHP 8.4 and later
+// answer a missing file with index.php.
 $icons=static fn(string $html):array=>preg_match('~<head\b.*?</head>~is',$html,$head)===1&&preg_match_all('~<link\b[^>]*\brel=["\'](?:shortcut )?icon["\'][^>]*>~i',$head[0],$links)>0?$links[0]:[];
-bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),bts_request($site,'/favicon.ico',$guest)['status']],[['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],404],'With no favicon, Home and Admin name one empty icon, as the site has no /favicon.ico');
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),is_file($root.'/favicon.ico')],[['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],false],'With no favicon, Home and Admin name one empty icon, as the site has no /favicon.ico');
 // A favicon.ico of the owner's own beside index.php: the browser still asks for it.
 file_put_contents($root.'/favicon.ico','Synthetic icon of the owner');
 bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body'])],[[],[]],'With a favicon.ico of its own beside index.php, Home and Admin name no icon, so the browser asks for that file');
