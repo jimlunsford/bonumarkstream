@@ -504,7 +504,7 @@ function bms_import_restore_revisions_step(array $preview, array $restore, ?floa
                     if ($read >= 100 || ($worked && $deadline !== null && microtime(true) >= $deadline)) {
                         break;
                     }
-                    $entry = bms_zip_entry_name(ltrim(trim(str_replace('\\', '/', (string)$zip->getNameIndex($index))), '/'));
+                    $entry = bms_zip_entry_name_at($zip, $index);
                     if (!bms_import_is_revision_entry($entry, $root)) {
                         continue;
                     }
