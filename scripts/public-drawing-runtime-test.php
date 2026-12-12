@@ -8,6 +8,10 @@
  * - A code block in a Stream Post, on Home and on the post's own page, draws
  *   its lines with no box around each one, as a code block in a Page does,
  *   while inline code keeps its box.
+ * - Home's pinned card draws its border in the theme's accent line color,
+ *   and the card after it in the line color: each side's color, and the
+ *   pixel Chrome drew on the top border, which is that color laid over what
+ *   Chrome draws there without the border.
  *
  * BMS_PUBLIC_DRAWING_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Needs Chrome and the
@@ -26,6 +30,36 @@ require __DIR__ . '/fixtures/public-tour.php';
 bts_require_database();
 
 $source = (string)getenv('BMS_PUBLIC_DRAWING_TEST_SOURCE') ?: dirname(__DIR__);
+
+/** A CSS rgb() or rgba() color as [red, green, blue, alpha]; null for any other value. */
+function drawing_color(string $css): ?array
+{
+    if (preg_match('/^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/', $css, $match) !== 1) {
+        return null;
+    }
+    return [(int)$match[1], (int)$match[2], (int)$match[3], isset($match[4]) ? (float)$match[4] : 1.0];
+}
+
+/**
+ * Whether the pixel Chrome drew on a card's top border, $card['drawn'], is
+ * the border's color laid over the pixel drawn there without the border,
+ * $card['under'], within 3 in each channel.
+ */
+function drawing_border_drawn(array $card): bool
+{
+    $color = drawing_color((string)($card['colors'][0] ?? ''));
+    $drawn = $card['drawn'] ?? null;
+    $under = $card['under'] ?? null;
+    if ($color === null || !is_array($drawn) || !is_array($under) || count($drawn) !== 3 || count($under) !== 3) {
+        return false;
+    }
+    foreach ([0, 1, 2] as $channel) {
+        if (abs($drawn[$channel] - ($color[3] * $color[$channel] + (1 - $color[3]) * $under[$channel])) > 3) {
+            return false;
+        }
+    }
+    return true;
+}
 
 bts_section('Public pages in Chrome', static function () use ($source): void {
     if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core for the public pages (set NODE_PATH)')) {
@@ -51,6 +85,16 @@ bts_section('Public pages in Chrome', static function () use ($source): void {
             bts_check(($inline['border'] ?? null) === ['1px', '1px', '1px', '1px'] && ($inline['background'] ?? $unboxed['background']) !== $unboxed['background'],
                 'At ' . $label . ', inline code in a Stream Post ' . $place . ' keeps its box (' . bts_show($inline) . ')');
         }
+
+        $tokens = (array)($result[$size]['tokens'] ?? []);
+        $accent = (string)($tokens['--ledger-accent-line'] ?? '');
+        $line = (string)($tokens['--ledger-line'] ?? '');
+        $pinned = (array)($result[$size]['pinned']['pinned'] ?? []);
+        $next = (array)($result[$size]['pinned']['next'] ?? []);
+        bts_check(drawing_color($accent) !== null && $accent !== $line && ($pinned['colors'] ?? null) === array_fill(0, 4, $accent) && ($next['colors'] ?? null) === array_fill(0, 4, $line),
+            'At ' . $label . ", Home's pinned card has a border in the accent line color on every side, and the card after it in the line color (" . bts_show(['accent line' => $accent, 'line' => $line, 'pinned' => $pinned['colors'] ?? null, 'next' => $next['colors'] ?? null]) . ')');
+        bts_check(drawing_border_drawn($pinned) && drawing_border_drawn($next) && ($pinned['colors'][0] ?? '') === $accent,
+            'At ' . $label . ", Chrome draws the pinned card's top border in the accent line color, and the next card's in the line color (drawn " . bts_show($pinned['drawn'] ?? null) . ' over ' . bts_show($pinned['under'] ?? null) . ', and ' . bts_show($next['drawn'] ?? null) . ' over ' . bts_show($next['under'] ?? null) . ')');
     }
 
     $errors = (array)($result['errors'] ?? []);

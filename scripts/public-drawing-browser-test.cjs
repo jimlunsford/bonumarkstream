@@ -9,11 +9,17 @@
 //            page, the colophon Page), the code element of its code block
 //            and of its inline code: border widths, padding and background
 //            color
+//   pinned   on Home, the pinned card and the first card after it: the
+//            color of each side of the border, and, at the middle of the
+//            top border, the pixel Chrome drew, then the pixel it draws
+//            there with the border made transparent; tokens, the theme's
+//            line and accent line colors
 //
 //   errors   page errors and failed steps
 const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const [base, out] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
@@ -32,6 +38,30 @@ const codeBox = (element) => {
     background: style.backgroundColor,
   };
 };
+
+// The color Chrome drew at (x, y) of the viewport: [red, green, blue]. The
+// image of one pixel has one row: a filter byte, then the pixel, which no
+// PNG filter changes when no pixel lies before it.
+const pixel = async (page, x, y) => {
+  const png = await page.screenshot({clip: {x, y, width: 1, height: 1}});
+  const data = [];
+  for (let offset = 8; offset < png.length;) {
+    const length = png.readUInt32BE(offset);
+    if (png.toString('latin1', offset + 4, offset + 8) === 'IDAT') data.push(png.subarray(offset + 8, offset + 8 + length));
+    offset += 12 + length;
+  }
+  return Array.from(zlib.inflateSync(Buffer.concat(data)).subarray(1, 4));
+};
+
+// Runs in the page: the computed color of each theme token.
+const tokenColors = (names) => Object.fromEntries(names.map((name) => {
+  const probe = document.createElement('span');
+  probe.style.color = 'var(' + name + ')';
+  document.body.appendChild(probe);
+  const value = getComputedStyle(probe).color;
+  probe.remove();
+  return [name, value];
+}));
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
@@ -65,6 +95,34 @@ const codeBox = (element) => {
           record.code[name] = {block: await first('pre > code'), inline: await first('p > code')};
         });
       }
+
+      // The pinned card's border beside the next card's, as drawn: nothing
+      // is hovered, and both cards are in view at the top of Home.
+      await step('Pinned card', async () => {
+        await page.goto(base + '/');
+        record.tokens = await page.evaluate(tokenColors, ['--ledger-line', '--ledger-accent-line']);
+        record.pinned = {};
+        for (const [name, selector] of [['pinned', '.stream-card.stream-card-pinned'], ['next', '.stream-feed .stream-card:not(.stream-card-pinned)']]) {
+          const card = await page.locator(selector).first().evaluate((element) => {
+            const style = getComputedStyle(element);
+            const box = element.getBoundingClientRect();
+            return {
+              colors: ['top', 'right', 'bottom', 'left'].map((side) => style.getPropertyValue('border-' + side + '-color')),
+              x: Math.round(box.left + box.width / 2),
+              y: Math.round(box.top),
+              inView: box.top >= 4 && box.top + 4 <= innerHeight,
+            };
+          });
+          if (card.inView) {
+            card.drawn = await pixel(page, card.x, card.y);
+            // What Chrome draws there without the border.
+            await page.locator(selector).first().evaluate((element) => element.style.setProperty('border-color', 'transparent', 'important'));
+            card.under = await pixel(page, card.x, card.y);
+            await page.locator(selector).first().evaluate((element) => element.style.removeProperty('border-color'));
+          }
+          record.pinned[name] = card;
+        }
+      });
       await context.close();
     }
   } catch (error) {

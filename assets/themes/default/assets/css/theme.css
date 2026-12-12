@@ -855,10 +855,6 @@ body.bonumark-public .stream-pinned-feed {
   display: grid;
   gap: 0.85rem;
 }
-body.bonumark-public .stream-card-pinned {
-  border-color: var(--ledger-accent-line);
-}
-
 body.bonumark-public .stream-pin-form {
   display: inline-flex;
   margin: 0;
@@ -891,6 +887,11 @@ body.bonumark-public .stream-card {
   border: 1px solid var(--ledger-line);
   /* Keep card media clipped by its own wrapper. The card itself must allow its post-options menu to open below the action row. */
   overflow: visible;
+}
+
+/* After the card's own border, so a pinned card draws its accent line. */
+body.bonumark-public .stream-card.stream-card-pinned {
+  border-color: var(--ledger-accent-line);
 }
 
 body.bonumark-public .stream-card:has(.stream-post-actions-menu[open]) {

@@ -2129,12 +2129,6 @@ if (!str_contains($pinEndpoint, "bms_require_content_file_access('published'")) 
     bm_smoke_fail($failures, 'Pinned-post endpoint must check access to the published post it pins.');
 }
 
-// No runtime test asserts a pinned card's own border yet, so its rule stays
-// pinned in core's stylesheet and the bundled theme's.
-if (!str_contains($coreCss, '.stream-card-pinned') || !str_contains($themeCss, '.stream-card-pinned')) {
-    bm_smoke_fail($failures, 'Pinned-post fallback or reference-theme styling is missing: .stream-card-pinned');
-}
-
 // Four-photo gallery checks.
 $quickPostSource = @file_get_contents($root . '/admin/quick-post.php') ?: '';
 $themingDocs = @file_get_contents($root . '/docs/THEMING.md') ?: '';
