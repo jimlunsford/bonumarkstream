@@ -13,7 +13,7 @@ Core compatibility targets:
 
 For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System Check**. mbstring is optional: Bonumark uses it when available and falls back to core string operations when it is absent.
 
-On PHP 8.4 and 8.5, opcache's JIT in function mode (`opcache.jit=function`, or a numeric setting such as `1235`) can compute some loops wrongly; this is a PHP bug. PHP's default, with the JIT off, and the JIT's tracing mode are not affected.
+On PHP 8.4 and 8.5, opcache's JIT can compute some loops wrongly; this is a PHP bug. It showed in Editor Recovery's alignment, in function mode (`opcache.jit=function`, or a numeric setting such as `1235`) and in tracing mode (`opcache.jit=tracing`), on every release tested: 8.4.11, 8.4.28, 8.5.4, 8.5.9 and 8.5.13. With the JIT off, PHP's default from 8.4, it does not occur, and PHP 8.3 gave the right result in every mode. The alignment is now written so that it gives the same result in every mode, and CI checks it on PHP 8.4 and 8.5; see [Continuous compatibility matrix](#continuous-compatibility-matrix). The safe setting is the JIT off: `opcache.jit=disable`, or `opcache.jit_buffer_size=0`.
 
 ## Browsers
 

@@ -398,6 +398,12 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs): a
  * best alignment matches the same lines to the same earlier text) and
  * strict (and to the same block).
  *
+ * Each number read back from $matches, $forward and $backward is cast to
+ * int: PHP 8.4 and 8.5 with opcache's JIT in tracing mode computed the sums
+ * and comparisons of those values wrongly without it (a PHP bug; see
+ * docs/COMPATIBILITY.md). scripts/editor-recovery-alignment-test.php checks
+ * that every JIT mode gives the result the JIT off gives.
+ *
  * @return list<array{match: int, forced: bool, strict: bool}>
  */
 function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups): array
@@ -413,13 +419,13 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
     for ($i = 0; $i <= $n; $i++) {
         $row = $i * $width;
         for ($j = 0; $j <= $m; $j++) {
-            $best = $i > 0 ? $forward[$row - $width + $j] : 0;
+            $best = $i > 0 ? (int)$forward[$row - $width + $j] : 0;
             if ($j > 0) {
-                if ($forward[$row + $j - 1] > $best) {
-                    $best = $forward[$row + $j - 1];
+                if ((int)$forward[$row + $j - 1] > $best) {
+                    $best = (int)$forward[$row + $j - 1];
                 }
                 foreach ($byEnd[$i][$j - 1] ?? [] as $index) {
-                    $value = $forward[$matches[$index][0] * $width + $j - 1] + $matches[$index][4];
+                    $value = (int)$forward[(int)$matches[$index][0] * $width + $j - 1] + (int)$matches[$index][4];
                     if ($value > $best) {
                         $best = $value;
                     }
@@ -428,17 +434,23 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
             $forward[$row + $j] = $best;
         }
     }
+    // The same from the end. The loops count up, and $i and $j count down
+    // with them: PHP 8.4 and 8.5 with opcache's JIT in function mode filled
+    // this table wrongly while the loops themselves counted down (a PHP bug;
+    // see docs/COMPATIBILITY.md).
     $backward = array_fill(0, ($n + 1) * $width, 0);
-    for ($i = $n; $i >= 0; $i--) {
+    for ($fromEnd = 0; $fromEnd <= $n; $fromEnd++) {
+        $i = $n - $fromEnd;
         $row = $i * $width;
-        for ($j = $m; $j >= 0; $j--) {
-            $best = $i < $n ? $backward[$row + $width + $j] : 0;
+        for ($fromRight = 0; $fromRight <= $m; $fromRight++) {
+            $j = $m - $fromRight;
+            $best = $i < $n ? (int)$backward[$row + $width + $j] : 0;
             if ($j < $m) {
-                if ($backward[$row + $j + 1] > $best) {
-                    $best = $backward[$row + $j + 1];
+                if ((int)$backward[$row + $j + 1] > $best) {
+                    $best = (int)$backward[$row + $j + 1];
                 }
                 foreach ($byStart[$i][$j] ?? [] as $index) {
-                    $value = $matches[$index][4] + $backward[($i + $matches[$index][1]) * $width + $j + 1];
+                    $value = (int)$matches[$index][4] + (int)$backward[($i + (int)$matches[$index][1]) * $width + $j + 1];
                     if ($value > $best) {
                         $best = $value;
                     }
@@ -447,20 +459,20 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
             $backward[$row + $j] = $best;
         }
     }
-    $best = $forward[$n * $width + $m];
+    $best = (int)$forward[$n * $width + $m];
 
     // One best alignment: a match wherever one is best, the same block before a rewrite.
     $path = [];
     $i = 0;
     $j = 0;
     while ($i < $n || $j < $m) {
-        $here = $backward[$i * $width + $j];
+        $here = (int)$backward[$i * $width + $j];
         $taken = null;
         if ($j < $m && isset($byStart[$i][$j])) {
             $candidates = $byStart[$i][$j];
-            usort($candidates, static fn(int $a, int $b): int => [$matches[$a][3] === 0 ? 0 : 1, -$matches[$a][1]] <=> [$matches[$b][3] === 0 ? 0 : 1, -$matches[$b][1]]);
+            usort($candidates, static fn(int $a, int $b): int => [(int)$matches[$a][3] === 0 ? 0 : 1, -(int)$matches[$a][1]] <=> [(int)$matches[$b][3] === 0 ? 0 : 1, -(int)$matches[$b][1]]);
             foreach ($candidates as $index) {
-                if ($matches[$index][4] + $backward[($i + $matches[$index][1]) * $width + $j + 1] === $here) {
+                if ((int)$matches[$index][4] + (int)$backward[($i + (int)$matches[$index][1]) * $width + $j + 1] === $here) {
                     $taken = $index;
                     break;
                 }
@@ -468,9 +480,9 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
         }
         if ($taken !== null) {
             $path[] = $taken;
-            $i += $matches[$taken][1];
+            $i += (int)$matches[$taken][1];
             $j++;
-        } elseif ($i < $n && $backward[($i + 1) * $width + $j] === $here) {
+        } elseif ($i < $n && (int)$backward[($i + 1) * $width + $j] === $here) {
             $i++;
         } else {
             $j++;
@@ -490,7 +502,7 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
         // The best alignment that leaves this line unmatched.
         $skip = 0;
         for ($k = 0; $k <= $m; $k++) {
-            $value = $forward[$start * $width + $k] + $backward[($start + 1) * $width + $k];
+            $value = (int)$forward[$start * $width + $k] + (int)$backward[($start + 1) * $width + $k];
             if ($value > $skip) {
                 $skip = $value;
             }
@@ -502,7 +514,7 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
                 continue;
             }
             [$otherStart, $otherLength, $otherGroup] = $matches[$other];
-            if ($forward[$otherStart * $width + $otherGroup] + $matches[$other][4] + $backward[($otherStart + $otherLength) * $width + $otherGroup + 1] !== $best) {
+            if ((int)$forward[$otherStart * $width + $otherGroup] + (int)$matches[$other][4] + (int)$backward[($otherStart + $otherLength) * $width + $otherGroup + 1] !== $best) {
                 continue;
             }
             $strict = false;
