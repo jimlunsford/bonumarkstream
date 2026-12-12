@@ -404,16 +404,19 @@ $post('site-identity',['site_name'=>'New identity','favicon_action'=>'remove']);
 bts_check_same($footer(),[0,[]],'Public footer is left out without footer text or credit');
 // Work 65C: with no favicon, a page names one empty icon, so a browser does
 // not ask the site for /favicon.ico, which it does not have, and shows its
-// own icon, as it did after that request failed. The site has no such file
-// beside index.php: the shipped Apache and Nginx rules answer 404 for it.
-// The check reads the folder, not the test server, whose PHP 8.4 and later
-// answer a missing file with index.php.
+// own icon, as it did after that request failed. The site answers 404 for
+// /favicon.ico, as the shipped Apache and Nginx rules do. Work 65D: the test
+// server answers a missing static file itself, with 404 and "Not Found", on
+// every PHP version; the built-in server of PHP 8.4 and later would answer
+// it with index.php.
 $icons=static fn(string $html):array=>preg_match('~<head\b.*?</head>~is',$html,$head)===1&&preg_match_all('~<link\b[^>]*\brel=["\'](?:shortcut )?icon["\'][^>]*>~i',$head[0],$links)>0?$links[0]:[];
+$static=static function(string $path) use($site):array{$jar=[];$r=bts_request($site,$path,$jar);return [$r['status'],$r['body']];};
 // Work 65D: the sign-in page, which has a page header of its own, too.
-bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),$icons(bts_request($site,'/admin/login.php',$guest)['body']),is_file($root.'/favicon.ico')],[['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],false],'With no favicon, Home, Admin and the sign-in page name one empty icon, as the site has no /favicon.ico');
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),$icons(bts_request($site,'/admin/login.php',$guest)['body']),$static('/favicon.ico')],[['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],['<link rel="icon" href="data:,">'],[404,'Not Found']],'With no favicon, Home, Admin and the sign-in page name one empty icon, as the site answers 404 for /favicon.ico');
+bts_check_same(array_map($static,['/assets/missing.css','/assets/missing.js','/assets/fonts/missing.woff2','/media/2026/01/missing.jpg','/media/2026/01/missing.mp4','/assets/themes/missing/theme.svg']),array_fill(0,6,[404,'Not Found']),'A missing stylesheet, script, font, image or media file answers 404, as the shipped Apache and Nginx rules answer it');
 // A favicon.ico of the owner's own beside index.php: the browser still asks for it.
 file_put_contents($root.'/favicon.ico','Synthetic icon of the owner');
-bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),$icons(bts_request($site,'/admin/login.php',$guest)['body'])],[[],[],[]],'With a favicon.ico of its own beside index.php, Home, Admin and the sign-in page name no icon, so the browser asks for that file');
+bts_check_same([$icons(bts_request($site,'/',$guest)['body']),$icons($get('site-identity')['body']),$icons(bts_request($site,'/admin/login.php',$guest)['body']),$static('/favicon.ico')],[[],[],[],[200,'Synthetic icon of the owner']],'With a favicon.ico of its own beside index.php, Home, Admin and the sign-in page name no icon, so the browser asks for that file, which the site serves');
 unlink($root.'/favicon.ico');
 // Work 65D: a favicon chosen in Site identity is named on the sign-in page
 // as on Home and Admin.
