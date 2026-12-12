@@ -613,6 +613,21 @@ $claims = [
     'An `<img>` tag in the text becomes an image too.' => [
         ref_is('<img src="/a.png" alt="A" title="T">', '<p><img src="/a.png" alt="A" loading="lazy" decoding="async" title="T"></p>'),
     ],
+    'Its attributes are read alike in double and in single quotes: `<img src=\'/media/2026/01/harbor.jpg\' alt=\'A harbor\'>` shows the same image as `<img src="/media/2026/01/harbor.jpg" alt="A harbor">`.' => [
+        ref_is("<img src='/media/2026/01/harbor.jpg' alt='A harbor'>", '<p><img src="/media/2026/01/harbor.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
+        ref_is('<img src="/media/2026/01/harbor.jpg" alt="A harbor">', '<p><img src="/media/2026/01/harbor.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
+        ref_is("<img src='/a.png' alt='A' title='T'>", '<p><img src="/a.png" alt="A" loading="lazy" decoding="async" title="T"></p>'),
+        ref_has("<img data-src='/b.png' alt='B'>", 'src="/b.png"'),
+        ref_has("<img srcset='/g.png 1x, /h.png 2x' alt='G'>", 'src="/g.png"'),
+        ref_has("<img src='/a.png' data-src='/b.png' alt='A'>", 'src="/a.png"'),
+        ref_has("<img src=\"/a.png\" alt='Mixed' title=\"T\">", 'src="/a.png" alt="Mixed" loading="lazy" decoding="async" title="T"'),
+        // The same escaping: a value is read with its entities, and written
+        // escaped once.
+        ref_has("<img src='/q.png' alt='Say \"hi\" &amp; wave' title='Q&amp;A <draft'>", 'alt="Say &quot;hi&quot; &amp; wave" loading="lazy" decoding="async" title="Q&amp;A &lt;draft"'),
+        ref_has('<img src="/q.png" alt="Say &quot;hi&quot; &amp; wave" title="Q&amp;A <draft">', 'alt="Say &quot;hi&quot; &amp; wave" loading="lazy" decoding="async" title="Q&amp;A &lt;draft"'),
+        ref_is("<img src='javascript:alert(1)' alt='x'>", '<p></p>'),
+        ref_is("<img alt='none'>", '<p></p>'),
+    ],
     'Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`.' => [
         ref_has('<img data-src="/b.png" alt="B">', 'src="/b.png"'),
         ref_has('<img data-lazy-src="/c.png" alt="C">', 'src="/c.png"'),

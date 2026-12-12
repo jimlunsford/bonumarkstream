@@ -491,12 +491,17 @@ function bms_markdown_image_html(string $src, string $alt = '', string $title = 
     return '<img src="' . htmlspecialchars($encodeSpaces ? str_replace(' ', '%20', $cleanSrc) : $cleanSrc, ENT_QUOTES, 'UTF-8') . '" alt="' . $altEscaped . '" loading="lazy" decoding="async"' . $titleAttr . '>';
 }
 
+/**
+ * The value of attribute $name of a raw <img> tag, written in double or
+ * single quotes, read alike, or '' when it has none. A value without quotes
+ * is found, so the attribute counts as written, but it is not read.
+ */
 function bms_markdown_attribute_value(string $attributes, string $name): string
 {
-    if (preg_match('/\b' . preg_quote($name, '/') . '\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $attributes, $match) !== 1) {
+    if (preg_match('/\b' . preg_quote($name, '/') . '\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|[^\s>]+)/i', $attributes, $match, PREG_UNMATCHED_AS_NULL) !== 1) {
         return '';
     }
-    return html_entity_decode((string)($match[2] ?? $match[3] ?? $match[4] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    return html_entity_decode((string)($match[1] ?? $match[2] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
 
 /**

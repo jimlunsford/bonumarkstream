@@ -235,6 +235,17 @@ $work65a = [
     ],
 ];
 
+// Work 65D: the corpus cases this Work changes, as Work 65A's above. A
+// case both Works change takes Work 65A's pieces first.
+$work65d = [
+    // Item 2: a raw <img> tag's attributes in single quotes are read as in
+    // double quotes.
+    'inline-img-quotes' => [
+        'Single: , double:' => 'Single: <img src="/media/single.jpg" alt="Single &amp; &quot;quoted&quot;" loading="lazy" decoding="async" title="Single title">, double:',
+        'and lazy . End' => 'and lazy <img src="/media/lazy-single.jpg" alt="Lazy" loading="lazy" decoding="async">. End',
+    ],
+];
+
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
 $before = is_array($snapshot['cases'] ?? null) ? $snapshot['cases'] : [];
 $runs = corpus_runs();
@@ -254,14 +265,23 @@ foreach ($runs as $run) {
         renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
         continue;
     }
-    if (isset($work65a[$id])) {
+    if (isset($work65a[$id]) || isset($work65d[$id])) {
         foreach (['public', 'plain'] as $mode) {
-            // A case may name what changes in each mode apart.
-            $pieces = is_array($work65a[$id]['public'] ?? null) ? $work65a[$id][$mode] : $work65a[$id];
-            $was = (string)($before[$id][$mode] ?? '');
-            $found = array_filter(array_keys($pieces), static fn(string $from): bool => substr_count($was, $from) === 1);
-            $expected = strtr($was, $pieces);
-            renderer_check(count($found) === count($pieces) && $now[$mode] === $expected, 'Corpus case ' . $id . ' (' . $mode . ') renders as at 7afeee0, but for what Work 65A changes' . ($now[$mode] === $expected ? '' : ' (' . json_encode($now[$mode], JSON_UNESCAPED_SLASHES) . ')'));
+            $expected = (string)($before[$id][$mode] ?? '');
+            $found = true;
+            $works = [];
+            foreach (['65A' => $work65a, '65D' => $work65d] as $work => $map) {
+                if (!isset($map[$id])) {
+                    continue;
+                }
+                // A case may name what changes in each mode apart.
+                $pieces = is_array($map[$id]['public'] ?? null) ? $map[$id][$mode] : $map[$id];
+                $was = $expected;
+                $found = $found && count(array_filter(array_keys($pieces), static fn(string $from): bool => substr_count($was, $from) === 1)) === count($pieces);
+                $expected = strtr($was, $pieces);
+                $works[] = 'Work ' . $work;
+            }
+            renderer_check($found && $now[$mode] === $expected, 'Corpus case ' . $id . ' (' . $mode . ') renders as at 7afeee0, but for what ' . implode(' and ', $works) . ' changes' . ($now[$mode] === $expected ? '' : ' (' . json_encode($now[$mode], JSON_UNESCAPED_SLASHES) . ')'));
         }
         continue;
     }
