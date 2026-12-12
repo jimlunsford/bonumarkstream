@@ -355,19 +355,23 @@ if (($supportedVersions[$releaseLine] ?? '') !== 'Yes') {
 // The CI workflow is repository-only, so it is checked only in a repository tree.
 if ($isRepositoryTree) {
     $compatibilityWorkflow = @file_get_contents($root . '/.github/workflows/compatibility.yml') ?: '';
+    // Its database parts run the tests scripts/release/ci-tests.json lists.
+    $compatibilityTests = @file_get_contents($root . '/scripts/release/ci-tests.json') ?: '';
     if (!str_contains($compatibilityWorkflow, "mysql:8.0")
         || !str_contains($compatibilityWorkflow, "mariadb:10.6")
-        || !str_contains($compatibilityWorkflow, 'php scripts/database-smoke-test.php')
-        || !str_contains($compatibilityWorkflow, 'php scripts/migration-recovery-smoke-test.php')
-        || !str_contains($compatibilityWorkflow, 'php scripts/api-database-smoke-test.php')
-        || !str_contains($compatibilityWorkflow, 'php scripts/security-hardening-test.php')
-        || !str_contains($compatibilityWorkflow, 'php scripts/security-hardening-runtime-test.php')
+        || !str_contains($compatibilityWorkflow, 'php scripts/release/ci-tests.php run')
+        || !str_contains($compatibilityTests, 'php scripts/database-smoke-test.php')
+        || !str_contains($compatibilityTests, 'php scripts/migration-recovery-smoke-test.php')
+        || !str_contains($compatibilityTests, 'php scripts/api-database-smoke-test.php')
+        || !str_contains($compatibilityTests, 'php scripts/security-hardening-test.php')
+        || !str_contains($compatibilityTests, 'php scripts/security-hardening-runtime-test.php')
         || !str_contains($compatibilityWorkflow, 'php scripts/release/test-tree.php')) {
         bm_smoke_fail($failures, 'Compatibility CI matrix is missing the documented floor targets, database smoke, recovery, or security regression tests, or the release package build its tests run in.');
     }
     // Every browser test needs the playwright-core this step installs, and
-    // runs after an earlier failure; so must this step.
-    if (preg_match('/^      - name: Prepare Chrome acceptance\n(?:        #.*\n)*        if: always\(\)\n/m', $compatibilityWorkflow) !== 1) {
+    // runs after an earlier failure; so must this step, in each part whose
+    // tests use Chrome.
+    if (preg_match('/^      - name: Prepare Chrome acceptance\n(?:        #.*\n)*        if: always\(\)(?: && [^\n]*)?\n/m', $compatibilityWorkflow) !== 1) {
         bm_smoke_fail($failures, 'Compatibility CI does not run Prepare Chrome acceptance after an earlier failure (if: always()), so one failure fails every browser test after it.');
     }
 }

@@ -1,12 +1,14 @@
 <?php
 /**
- * The list of the database tests of CI.
+ * Run the database tests of CI in parts.
  *
- *   php scripts/release/ci-tests.php list --setup SETUP [--json] [--list FILE]
+ *   php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]
+ *   php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]
+ *   php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--list FILE]
  *
  * scripts/release/ci-tests.json is the one list of the tests each database
  * setup of .github/workflows/compatibility.yml runs: for each test, its
- * name, its commands, where it runs, what must be prepared for it, and how
+ * name, its commands, where it runs, what its part must prepare, and how
  * long it takes. A test runs in every setup unless it names some. Its
  * commands run as a workflow step's did: in bash --noprofile --norc -euo
  * pipefail, in the test tree that scripts/release/test-tree.php builds, or,
@@ -14,9 +16,32 @@
  * list's variables added; ${RUNNER_TEMP} in a variable is the runner's
  * temporary folder.
  *
- * list prints a setup's tests.
+ * The parts. A setup's list is cut into N parts, by the time each test
+ * took in that setup. Each test goes, the longest first, to the part with
+ * the least time so far, the lower-numbered of two with the same; a test
+ * that runs on the strict release path instead of others goes with them,
+ * as one. The times counted are those off the strict path, the path of
+ * every pull request: on the strict path, the part with the strict
+ * upgrades takes a few minutes more. A part runs its tests in the list's
+ * order.
+ * The cut depends only on the list and N, so every part finds the same
+ * parts, and each test of the setup is in exactly one.
  *
- * Exit codes: 0 done, 1 failed, 2 usage.
+ * list prints a setup's tests, with the part of each when --parts is given.
+ *
+ * plan prints the tests of one part and, for the steps that prepare it,
+ * writes to GITHUB_OUTPUT (or --github-output): chrome and
+ * earlier_sources, each true or false.
+ *
+ * run runs the tests of one part, one at a time. A test that fails does
+ * not stop the others. A test the list keeps for the strict release path
+ * runs only when BMS_STRICT is 1, and one it keeps off that path only when
+ * it is not; either is reported as not on this path. TREE is --tree, or
+ * BMS_TEST_TREE, which test-tree.php writes. RUNNER_TEMP is a new
+ * temporary folder where it is not set. Exit 0 when every test that ran
+ * passed.
+ *
+ * Exit codes: 0 done or passed, 1 failed, 2 usage.
  */
 declare(strict_types=1);
 
@@ -31,8 +56,10 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/lib.php';
 
 const BMR_CI_USAGE = "Usage:\n"
-    . "  php scripts/release/ci-tests.php list --setup SETUP [--json] [--list FILE]";
-/** What can be prepared for a test. */
+    . "  php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php run --setup SETUP --part N --parts N [--tree TREE] [--list FILE]";
+/** What a part can prepare for its tests. */
 const BMR_CI_NEEDS = ['chrome', 'earlier sources'];
 /** The fields of a test, in the order the list writes them. */
 const BMR_CI_FIELDS = ['name', 'seconds', 'setups', 'strict', 'instead of', 'needs', 'directory', 'env', 'artifact', 'note', 'run'];
@@ -133,6 +160,57 @@ function bmr_ci_setup_tests(array $list, string $setup): array
     return array_values(array_filter($list['tests'], static fn(array $test): bool => !isset($test['setups']) || in_array($setup, $test['setups'], true)));
 }
 
+/**
+ * Cut $tests, the tests of $setup, into $parts parts.
+ *
+ * @return list<list<int>> for each part, the indexes of its tests in $tests, in order
+ */
+function bmr_ci_cut(array $tests, int $parts, string $setup): array
+{
+    // A strict test and the tests it runs instead of form one unit.
+    $unit = array_keys($tests);
+    $find = static function (int $index) use (&$unit): int {
+        while ($unit[$index] !== $index) {
+            $index = $unit[$index];
+        }
+        return $index;
+    };
+    $byName = array_flip(array_column($tests, 'name'));
+    foreach ($tests as $index => $test) {
+        foreach ($test['instead of'] ?? [] as $other) {
+            if (isset($byName[$other])) {
+                $a = $find($index);
+                $b = $find($byName[$other]);
+                $unit[max($a, $b)] = min($a, $b);
+            }
+        }
+    }
+    $units = [];
+    foreach (array_keys($tests) as $index) {
+        $units[$find($index)][] = $index;
+    }
+    // A unit counts as its time off the strict release path, the path of
+    // every pull request.
+    $weights = [];
+    foreach ($units as $first => $members) {
+        $weights[$first] = bmr_ci_seconds(array_map(static fn(int $index): array => $tests[$index], $members), $setup, false);
+    }
+    $order = array_keys($units);
+    usort($order, static fn(int $a, int $b): int => [$weights[$b], $a] <=> [$weights[$a], $b]);
+    $loads = array_fill(0, $parts, 0);
+    $cut = array_fill(0, $parts, []);
+    foreach ($order as $first) {
+        $part = (int)array_search(min($loads), $loads, true);
+        $loads[$part] += $weights[$first];
+        $cut[$part] = array_merge($cut[$part], $units[$first]);
+    }
+    foreach ($cut as &$indexes) {
+        sort($indexes);
+    }
+    unset($indexes);
+    return $cut;
+}
+
 /** The measured time of those of $tests that run in $setup on the strict release path, or off it. */
 function bmr_ci_seconds(array $tests, string $setup, bool $strict): int
 {
@@ -157,6 +235,12 @@ function bmr_ci_on_path(array $test, bool $strict): bool
     return !array_key_exists('strict', $test) || $test['strict'] === $strict;
 }
 
+/** Why $test does not run on this path. */
+function bmr_ci_off_path(array $test): string
+{
+    return $test['strict'] ? 'it runs only on the strict release path' : 'it runs only off the strict release path';
+}
+
 /** $seconds as minutes and seconds. */
 function bmr_ci_time(float $seconds): string
 {
@@ -164,11 +248,106 @@ function bmr_ci_time(float $seconds): string
     return $seconds >= 60 ? intdiv($seconds, 60) . ' min ' . ($seconds % 60) . ' s' : $seconds . ' s';
 }
 
+/** Append "$name=$value" lines to the GitHub output file, if there is one. */
+function bmr_ci_output(string $file, array $values): void
+{
+    if ($file === '') {
+        return;
+    }
+    $lines = '';
+    foreach ($values as $name => $value) {
+        $lines .= $name . '=' . $value . "\n";
+    }
+    if (file_put_contents($file, $lines, FILE_APPEND) === false) {
+        bmr_fail('Could not write ' . $file . '.');
+    }
+}
+
+/** A whole number of 1 or more given as an option, or a usage failure. */
+function bmr_ci_count(?string $value): int
+{
+    if ($value === null || preg_match('/^[1-9][0-9]*$/D', $value) !== 1) {
+        bmr_fail(BMR_CI_USAGE, 2);
+    }
+    return (int)$value;
+}
+
+/**
+ * Run $tests one at a time; returns each with its result.
+ *
+ * @param list<array<string,mixed>> $tests
+ * @return list<array{name:string,result:string,exit:int,seconds:float,note:string}>
+ */
+function bmr_ci_run(array $tests, string $tree, string $checkout, bool $strict): array
+{
+    $runnerTemp = (string)getenv('RUNNER_TEMP');
+    $results = [];
+    foreach ($tests as $test) {
+        $name = $test['name'];
+        if (!bmr_ci_on_path($test, $strict)) {
+            fwrite(STDOUT, "\nNot on this path: " . $name . ': ' . bmr_ci_off_path($test) . ".\n");
+            $results[] = ['name' => $name, 'result' => 'not on this path', 'exit' => 0, 'seconds' => 0.0, 'note' => bmr_ci_off_path($test)];
+            continue;
+        }
+        $environment = getenv();
+        foreach ($test['env'] ?? [] as $variable => $value) {
+            $environment[$variable] = str_replace('${RUNNER_TEMP}', $runnerTemp, $value);
+        }
+        $directory = ($test['directory'] ?? '') === 'checkout' ? $checkout : $tree;
+        $script = implode("\n", $test['run']) . "\n";
+        fwrite(STDOUT, "\n== " . $name . "\n"
+            . 'In ' . (($test['directory'] ?? '') === 'checkout' ? 'the repository checkout' : 'the test tree') . ', ' . $directory . "\n"
+            . implode('', array_map(static fn(string $variable, string $value): string => '  ' . $variable . '=' . $value . "\n", array_keys($test['env'] ?? []),
+                array_map(static fn(string $value): string => str_replace('${RUNNER_TEMP}', $runnerTemp, $value), array_values($test['env'] ?? []))))
+            . '  ' . str_replace("\n", "\n  ", rtrim($script)) . "\n\n");
+        $started = microtime(true);
+        $process = proc_open(['bash', '--noprofile', '--norc', '-euo', 'pipefail', '-c', $script], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $directory, $environment);
+        $code = 127;
+        $last = "\n";
+        if (is_resource($process)) {
+            while (!feof($pipes[1])) {
+                $chunk = fread($pipes[1], 65536);
+                if ($chunk === false) {
+                    break;
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                fwrite(STDOUT, $chunk);
+                $last = substr($chunk, -1);
+            }
+            fclose($pipes[1]);
+            $code = proc_close($process);
+        } else {
+            fwrite(STDOUT, "Could not start bash.\n");
+        }
+        $seconds = microtime(true) - $started;
+        fwrite(STDOUT, $last === "\n" ? '' : "\n");
+        if ($code === 0) {
+            fwrite(STDOUT, 'Passed: ' . $name . ', in ' . bmr_ci_time($seconds) . ".\n");
+        } else {
+            fwrite(STDOUT, 'FAILED: ' . $name . ' failed, with exit code ' . $code . ', after ' . bmr_ci_time($seconds) . ".\n");
+        }
+        $results[] = ['name' => $name, 'result' => $code === 0 ? 'passed' : 'failed', 'exit' => $code, 'seconds' => round($seconds, 1), 'note' => ''];
+    }
+    return $results;
+}
+
+/** Print how many tests of a run passed and failed. */
+function bmr_ci_report(array $results, string $title): void
+{
+    $counts = array_count_values(array_column($results, 'result'));
+    $time = array_sum(array_column($results, 'seconds'));
+    fwrite(STDOUT, "\n" . $title . ': ' . count($results) . ' tests, ' . ($counts['passed'] ?? 0) . ' passed, ' . ($counts['failed'] ?? 0) . ' failed'
+        . (isset($counts['not on this path']) ? ', ' . $counts['not on this path'] . ' not on this path' : '') . ', in ' . bmr_ci_time($time) . ".\n");
+}
+
 // ------------------------------------------------------------------- Main
 
 $arguments = array_slice($argv, 1);
 $command = (string)array_shift($arguments);
-$options = ['setup' => '', 'list' => bmr_root() . '/scripts/release/ci-tests.json'];
+$options = ['setup' => '', 'part' => null, 'parts' => null, 'tree' => '', 'github-output' => (string)getenv('GITHUB_OUTPUT'),
+    'list' => bmr_root() . '/scripts/release/ci-tests.json'];
 $json = false;
 while ($arguments !== []) {
     $argument = (string)array_shift($arguments);
@@ -181,7 +360,7 @@ while ($arguments !== []) {
     }
 }
 
-if ($command !== 'list') {
+if (!in_array($command, ['list', 'plan', 'run'], true)) {
     bmr_fail(BMR_CI_USAGE, 2);
 }
 $list = bmr_ci_load($options['list']);
@@ -194,18 +373,64 @@ $setupName = $list['setups'][$setup];
 $setupTests = bmr_ci_setup_tests($list, $setup);
 
 if ($command === 'list') {
+    $parts = $options['parts'] === null ? 0 : bmr_ci_count($options['parts']);
+    $partOf = [];
+    foreach ($parts === 0 ? [] : bmr_ci_cut($setupTests, $parts, $setup) as $part => $indexes) {
+        foreach ($indexes as $index) {
+            $partOf[$index] = $part + 1;
+        }
+    }
     if ($json) {
         $out = [];
-        foreach ($setupTests as $test) {
-            $out[] = ['seconds' => $test['seconds'][$setup]] + $test;
+        foreach ($setupTests as $index => $test) {
+            $out[] = ($parts === 0 ? [] : ['part' => $partOf[$index]]) + ['seconds' => $test['seconds'][$setup]] + $test;
         }
         fwrite(STDOUT, json_encode(['setup' => $setup, 'name' => $setupName, 'tests' => $out], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
         exit(0);
     }
-    fwrite(STDOUT, $setupName . ' (' . $setup . '): ' . count($setupTests) . ' tests, ' . bmr_ci_times($setupTests, $setup) . " measured\n");
-    foreach ($setupTests as $test) {
-        fwrite(STDOUT, sprintf('  %8s  %s%s', bmr_ci_time($test['seconds'][$setup]), $test['name'],
+    fwrite(STDOUT, $setupName . ' (' . $setup . '): ' . count($setupTests) . ' tests, ' . bmr_ci_times($setupTests, $setup) . ' measured' . ($parts === 0 ? '' : ', in ' . $parts . ' parts') . "\n");
+    foreach ($setupTests as $index => $test) {
+        fwrite(STDOUT, sprintf('  %s%8s  %s%s', $parts === 0 ? '' : 'part ' . $partOf[$index] . '  ', bmr_ci_time($test['seconds'][$setup]), $test['name'],
             array_key_exists('strict', $test) ? ' (' . ($test['strict'] ? 'strict path only' : 'not on the strict path') . ')' : '') . "\n");
     }
     exit(0);
 }
+
+// plan and run
+$part = bmr_ci_count($options['part']);
+$partCount = bmr_ci_count($options['parts']);
+if ($part > $partCount) {
+    bmr_fail('Part ' . $part . ' of ' . $partCount . ' does not exist.', 2);
+}
+$title = $setupName . ', part ' . $part . ' of ' . $partCount;
+$partTests = array_map(static fn(int $index): array => $setupTests[$index], bmr_ci_cut($setupTests, $partCount, $setup)[$part - 1]);
+
+if ($command === 'plan') {
+    $needs = array_merge(...array_map(static fn(array $test): array => $test['needs'] ?? [], $partTests ?: [[]]));
+    fwrite(STDOUT, $title . ': ' . count($partTests) . ' of the ' . count($setupTests) . ' tests, ' . bmr_ci_times($partTests, $setup) . ' measured;'
+        . ' the setup, ' . bmr_ci_times($setupTests, $setup) . "\n");
+    foreach ($partTests as $test) {
+        fwrite(STDOUT, sprintf("  %8s  %s\n", bmr_ci_time($test['seconds'][$setup]), $test['name']));
+    }
+    fwrite(STDOUT, 'Prepares: ' . (array_unique($needs) === [] ? 'nothing more' : implode(', ', array_unique($needs))) . "\n");
+    bmr_ci_output($options['github-output'], [
+        'chrome' => in_array('chrome', $needs, true) ? 'true' : 'false',
+        'earlier_sources' => in_array('earlier sources', $needs, true) ? 'true' : 'false',
+    ]);
+    exit(0);
+}
+
+// run
+$tree = $options['tree'] !== '' ? $options['tree'] : (string)getenv('BMS_TEST_TREE');
+if ($tree === '' || !is_dir($tree)) {
+    bmr_fail('Name the test tree with --tree, or set BMS_TEST_TREE: a folder that php scripts/release/test-tree.php built, or a checkout.', 2);
+}
+$tree = (string)realpath($tree);
+if ((string)getenv('RUNNER_TEMP') === '' || !is_dir((string)getenv('RUNNER_TEMP'))) {
+    putenv('RUNNER_TEMP=' . bmr_temp_dir('runner-temp'));
+}
+$strict = getenv('BMS_STRICT') === '1';
+fwrite(STDOUT, $title . ': ' . count($partTests) . ' tests, one at a time' . ($strict ? ', on the strict release path' : '') . ".\n");
+$results = bmr_ci_run($partTests, $tree, bmr_root(), $strict);
+bmr_ci_report($results, $title);
+exit(in_array('failed', array_column($results, 'result'), true) ? 1 : 0);

@@ -748,18 +748,20 @@ rtt_check(!str_contains((string)file_get_contents(bmr_root() . '/scripts/release
     'rehearse.php never runs git push: no git command it runs names push');
 
 // ---------------------------------------------------------------------------
-// Work 65B: scripts/release/ci-tests.php, the list of CI's database tests:
-// the real list, and a fixture list.
+// Work 65B: scripts/release/ci-tests.php, the list of CI's database tests
+// and the runner of its parts: the real list, and a fixture list.
 // ---------------------------------------------------------------------------
 
 fwrite(STDOUT, "\nscripts/release/ci-tests.php\n");
 $realList = json_decode((string)file_get_contents(bmr_root() . '/scripts/release/ci-tests.json'), true);
 foreach (array_keys($realList['setups']) as $setup) {
-    [$code, $output] = rtt_tool('ci-tests.php', ['list', '--setup', $setup, '--json']);
+    [$code, $output] = rtt_tool('ci-tests.php', ['list', '--setup', $setup, '--parts', '3', '--json']);
     $listed = json_decode($output, true);
     $expected = array_values(array_filter($realList['tests'], static fn(array $test): bool => !isset($test['setups']) || in_array($setup, $test['setups'], true)));
-    rtt_check($code === 0 && array_column($listed['tests'] ?? [], 'name') === array_column($expected, 'name'),
-        'ci-tests.php list: ' . $setup . '\'s ' . count($expected) . ' tests, in the list\'s order', $output);
+    $parts = array_count_values(array_column($listed['tests'] ?? [], 'part'));
+    ksort($parts);
+    rtt_check($code === 0 && array_column($listed['tests'], 'name') === array_column($expected, 'name') && array_keys($parts) === [1, 2, 3],
+        'ci-tests.php list: ' . $setup . '\'s ' . count($expected) . ' tests, each in one of its three parts (' . implode(', ', $parts) . ')', $output);
 }
 
 $work = bmr_temp_dir('test-ci-tests');
@@ -800,6 +802,56 @@ $ci = static function (array $arguments, bool $actions = false, array $environme
 rtt_check($code === 0 && str_contains($output, 'Setup A (a): 7 tests, 2 min 35 s (3 min 45 s on the strict release path) measured')
     && preg_match('/^ +50 s  First passes$/m', $output) === 1 && preg_match('/^ +1 min 30 s  Fifth, on the strict path \(strict path only\)$/m', $output) === 1,
     'ci-tests.php list prints a setup\'s tests, the time each took, and the setup\'s time on each path', $output);
+
+$cut = static function (string $setup, int $parts) use ($ci): array {
+    [, $output] = $ci(['list', '--setup', $setup, '--parts', (string)$parts, '--json']);
+    $byPart = [];
+    foreach (json_decode($output, true)['tests'] as $test) {
+        $byPart[$test['part']][] = $test['name'];
+    }
+    ksort($byPart);
+    return $byPart;
+};
+$cutA = $cut('a', 2);
+rtt_check($cutA === [
+    1 => ['First passes', 'Fourth, off the strict path', 'Fifth, on the strict path', 'Sixth, in the checkout, with no input'],
+    2 => ['Second fails', 'Third, in A only, with a variable', 'Seventh, in the test tree'],
+], 'The cut: the longest first, each to the part with the least time; a strict test goes with the tests it replaces, counted off the strict path; each part in the list\'s order',
+    json_encode($cutA));
+rtt_check(array_merge(...array_values($cut('b', 3))) !== [] && count(array_merge(...array_values($cut('b', 3)))) === 6
+    && !in_array('Third, in A only, with a variable', array_merge(...array_values($cut('b', 3))), true),
+    'A setup\'s parts hold only its own tests: B has six, without the test of A only');
+
+$outputFile = $work . '/github_output';
+[$code, $output] = $ci(['plan', '--setup', 'a', '--part', '2', '--parts', '2', '--github-output', $outputFile]);
+rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=true\nearlier_sources=true\n"
+    && str_contains($output, 'Setup A, part 2 of 2: 3 of the 7 tests, 1 min 15 s measured;'),
+    'ci-tests.php plan prints a part\'s tests and writes what its job prepares', $output . (string)@file_get_contents($outputFile));
+@unlink($outputFile);
+[$code, $output] = $ci(['plan', '--setup', 'a', '--part', '1', '--parts', '2', '--github-output', $outputFile]);
+rtt_check($code === 0 && (string)file_get_contents($outputFile) === "chrome=false\nearlier_sources=false\n"
+    && str_contains($output, 'Setup A, part 1 of 2: 4 of the 7 tests, 1 min 20 s (2 min 30 s on the strict release path) measured;'),
+    'ci-tests.php plan: a part prepares only what its tests need; its time on each path', $output);
+
+$temp = $work . '/runner-temp';
+mkdir($temp);
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '2', '--parts', '2', '--tree', $tree], false, ['RUNNER_TEMP' => $temp]);
+rtt_check($code === 1 && str_contains($output, 'FAILED: Second fails failed, with exit code 3, after')
+    && str_contains($output, 'Passed: Third, in A only, with a variable, in ') && str_contains($output, 'Passed: Seventh, in the test tree, in ')
+    && str_contains($output, 'Setup A, part 2 of 2: 3 tests, 2 passed, 1 failed, in '),
+    'ci-tests.php run: a failed test fails the part, and the others still run; a variable of the list sees RUNNER_TEMP; a test runs in the test tree', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree], false, ['RUNNER_TEMP' => $temp]);
+rtt_check($code === 0 && str_contains($output, "== First passes\n") && str_contains($output, "first output\nPassed: First passes, in ")
+    && str_contains($output, 'Not on this path: Fifth, on the strict path: it runs only on the strict release path.')
+    && str_contains($output, 'Setup A, part 1 of 2: 4 tests, 3 passed, 0 failed, 1 not on this path, in ')
+    && str_contains($output, 'Passed: Sixth, in the checkout, with no input, in '),
+    'ci-tests.php run: a strict test is not on this path off it; a test may run in the checkout, and reads no input', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree], false, ['RUNNER_TEMP' => $temp, 'BMS_STRICT' => '1']);
+rtt_check($code === 0 && str_contains($output, 'Not on this path: Fourth, off the strict path: it runs only off the strict release path.')
+    && str_contains($output, "== Fifth, on the strict path\n") && str_contains($output, 'on the strict release path.'),
+    'ci-tests.php run on the strict path runs the strict test instead of the one it replaces', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '3', '--parts', '2', '--tree', $tree]);
+rtt_check($code === 2 && str_contains($output, 'Part 3 of 2 does not exist.'), 'ci-tests.php run refuses a part the setup does not have', $output);
 
 // The list.
 $broken = $fixture;
