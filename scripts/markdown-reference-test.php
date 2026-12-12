@@ -671,7 +671,7 @@ $claims = [
     'An `<img>` tag without an address is removed.' => [
         ref_is('<img alt="none">', '<p></p>'),
     ],
-    'Written in place of a link\'s or an image\'s address, an `<img>` tag is that address, in angle brackets, whatever it starts with: `[The logo](<img/logo.png>)` links `img/logo.png`.' => [
+    'Written in place of a link\'s or an image\'s address, an `<img>` tag is that address, in angle brackets, whatever it starts with: a link or an image whose address is written `<img/logo.png>` points at `img/logo.png`.' => [
         ref_is('[The logo](<img/logo.png>)', '<p><a href="img/logo.png">The logo</a></p>'),
         ref_is('[x](<img.png>)', '<p><a href="img.png">x</a></p>'),
         ref_is('[x](<IMG.png> "T")', '<p><a href="IMG.png" title="T">x</a></p>'),
