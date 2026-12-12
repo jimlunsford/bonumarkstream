@@ -1479,6 +1479,9 @@
       previousFocus = document.activeElement;
       showItem(currentIndex);
       viewer.hidden = false;
+      // The page behind stays still: a theme may make the root element the
+      // page's scroller, so it is marked as well as the body.
+      document.documentElement.classList.add('stream-media-viewer-open');
       document.body.classList.add('stream-media-viewer-open');
       closeButton.focus();
     }
@@ -1490,6 +1493,7 @@
       viewer.hidden = true;
       viewerImage.removeAttribute('src');
       viewerImage.alt = '';
+      document.documentElement.classList.remove('stream-media-viewer-open');
       document.body.classList.remove('stream-media-viewer-open');
       currentItems = [];
       currentIndex = 0;
@@ -1609,6 +1613,15 @@
         setStatus('', false);
       }
 
+      // Focus goes back to Quick edit, or, while the post actions menu that
+      // holds it is closed, to the menu's toggle, as the button cannot take
+      // focus in a closed menu.
+      function returnFocus() {
+        var menu = openButton.closest('details');
+        var toggle = menu && !menu.open ? menu.querySelector('summary') : null;
+        (toggle || openButton).focus();
+      }
+
       function openEditor() {
         var menu = openButton.closest('details');
         if (menu) {
@@ -1635,7 +1648,7 @@
         cancelButton.addEventListener('click', function (event) {
           event.preventDefault();
           closeEditor(true);
-          openButton.focus();
+          returnFocus();
         });
       }
 
@@ -1644,7 +1657,7 @@
         if (event.key === 'Escape') {
           event.preventDefault();
           closeEditor(true);
-          openButton.focus();
+          returnFocus();
         }
       });
 
@@ -1694,7 +1707,7 @@
           }
           card.classList.toggle('has-no-text', content.innerHTML.trim() === '');
           closeEditor(false);
-          openButton.focus();
+          returnFocus();
         }).catch(function (error) {
           setStatus(error && error.message ? error.message : 'Quick edit could not be saved. Please try again.', true);
         }).finally(function () {

@@ -63,15 +63,17 @@
  * (the same script, public suite):
  *
  * - Home: Load More, then Quick edit and Move to trash on a card it added,
- *   and on a first-page card; a click inside an open post actions menu
- *   stays on the page.
+ *   and on a first-page card, where Escape, Cancel and Save give focus back
+ *   to the card's post actions toggle; a click inside an open post actions
+ *   menu stays on the page.
  * - The Profile editor's links, Featured work and photos editors: Add,
  *   Remove, limits, blank starter rows, type-dependent fields, reordering,
  *   and the order the Profile saves.
  * - The Profile's photos in their gallery grid, and the photo viewer on them
  *   and on a post's gallery: what it shows, the arrow keys, Previous, Escape
- *   and Close, focus, its boxes, the body's open class and overflow, and a
- *   second load of assets/stream.js.
+ *   and Close, focus, its boxes, the open class and overflow of the body and
+ *   the root element, the mouse wheel, which does not scroll the page while
+ *   the viewer is open, and a second load of assets/stream.js.
  * - Home's composer: its photo input, five photos refused, blob: previews
  *   that load and are revoked when replaced, reordering, the image sources
  *   the Content Security Policy allows, and the post it publishes.
@@ -498,6 +500,12 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     bts_check(($pageUrl['initial']['finalUrl'] ?? '') === $pagesBase . 'loading-page/' && empty($pageUrl['initial']['warning']) && ($moved['permalink'] ?? '') === '/pages/loading-page-moved/' && ($moved['finalUrl'] ?? '') === $pagesBase . 'loading-page-moved/' && !empty($moved['warning']),
         'Page editor: a new slug updates the permalink preview and the final URL, and on a published Page un-hides the live URL warning (' . bts_show([$pageUrl['initial'] ?? null, $moved]) . ')');
     bts_check(($pageUrl['restored']['permalink'] ?? '') === '/pages/loading-page/' && ($pageUrl['restored']['finalUrl'] ?? '') === $pagesBase . 'loading-page/' && isset($pageUrl['restored']['warning']) && empty($pageUrl['restored']['warning']), 'Page editor: the saved slug again restores the previews and hides the warning again (' . bts_show($pageUrl['restored'] ?? null) . ')');
+    $warnings = [];
+    foreach (['initial', 'moved', 'restored', 'fresh'] as $state) {
+        $warnings[$state] = isset($pageUrl[$state]['warning'], $pageUrl[$state]['warningShown']) ? ($pageUrl[$state]['warningShown'] ? 'drawn' : 'not drawn') . ($pageUrl[$state]['warning'] ? ', shown' : ', hidden') : 'missing';
+    }
+    bts_check($warnings === ['initial' => 'not drawn, hidden', 'moved' => 'drawn, shown', 'restored' => 'not drawn, hidden', 'fresh' => 'not drawn, hidden'],
+        'Page editor: Chrome draws "I understand this can change the live page URL." only while the script shows it, once the slug of a published Page changes (' . bts_show($warnings) . ')');
     $fresh = (array)($pageUrl['fresh'] ?? []);
     bts_check(($fresh['slug'] ?? '') === 'fresh-page-title' && ($fresh['permalink'] ?? '') === '/pages/fresh-page-title/' && ($fresh['finalUrl'] ?? '') === $pagesBase . 'fresh-page-title/', 'New Page: a typed title fills the slug, the permalink preview and the final URL (' . bts_show($fresh) . ')');
 
@@ -542,6 +550,16 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         'The place editor\'s empty preview has the --admin-border outline, and a preview with a label the stronger --admin-border-strong (' . bts_show([$empty['border'] ?? null, $filled['border'] ?? null]) . ')');
     bts_check(!empty($empty['markerHidden']) && isset($filled['markerHidden']) && empty($filled['markerHidden']) && !empty($filled['markerShown']) && !empty($editor['cleared']['markerHidden']),
         'The place editor marks the preview marker hidden while no public label exists, and shows it once a name is typed (' . bts_show([$empty['markerHidden'] ?? null, $filled['markerHidden'] ?? null, $filled['markerShown'] ?? null, $editor['cleared']['markerHidden'] ?? null]) . ')');
+    $drawnWhileHidden = [];
+    foreach (['empty' => $empty, 'filled' => $filled, 'cleared' => (array)($editor['cleared'] ?? [])] as $state => $preview) {
+        foreach (['marker', 'secondary'] as $part) {
+            if (!isset($preview[$part . 'Hidden'], $preview[$part . 'Shown']) || (!empty($preview[$part . 'Hidden']) && !empty($preview[$part . 'Shown']))) {
+                $drawnWhileHidden[] = $state . ' ' . $part;
+            }
+        }
+    }
+    bts_check($drawnWhileHidden === [] && !empty($empty['markerHidden']) && !empty($editor['cleared']['markerHidden']),
+        "The place editor draws neither the preview marker nor the preview's second line while it is hidden, as when no name is typed (" . ($drawnWhileHidden === [] ? 'none drawn while hidden' : 'drawn while hidden: ' . implode(', ', $drawnWhileHidden)) . ')');
     bts_check(($filled['icon'] ?? null) === ['width' => 20, 'height' => 20, 'fill' => 'none', 'stroke' => '1.8px'], "The place editor's preview marker is a 20-pixel outline pin (" . bts_show($filled['icon'] ?? null) . ')');
     $editorLayout = (array)($editor['layout'] ?? []);
     $wideEditor = (array)($editorLayout['desktop'] ?? []);
@@ -662,6 +680,10 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check(!empty($quickEdit['closed']) && ($quickEdit['text'] ?? '') === 'Edited after Load More.' && trim((string)($stored['plain']['content_body'] ?? '')) === 'Edited after Load More.', 'Quick edit saves a card that Load More added: the card shows the new text and the post stores it ("' . ($quickEdit['text'] ?? '') . '")');
     $escape = (array)($feed['escape'] ?? []);
     bts_check(!empty($escape['opened']) && !empty($escape['closed']) && !empty($escape['kept']) && !empty($escape['restored']), "Escape closes Quick edit on a first-page card without saving: the card shows its text again and the text box its saved value (" . bts_show($escape) . ')');
+    $cancel = (array)($feed['cancel'] ?? []);
+    bts_check(!empty($cancel['opened']) && !empty($cancel['closed']) && !empty($cancel['kept']), 'Cancel closes Quick edit on a first-page card without saving: the card shows its text again (' . bts_show($cancel) . ')');
+    bts_check(($escape['focus'] ?? '') === 'actions toggle' && ($cancel['focus'] ?? '') === 'actions toggle' && ($quickEdit['focus'] ?? '') === 'actions toggle',
+        "Escape, Cancel and Save give focus back to the post actions toggle of the card, as the closed menu's Quick edit button cannot take it (" . bts_show(['Escape' => $escape['focus'] ?? null, 'Cancel' => $cancel['focus'] ?? null, 'Save' => $quickEdit['focus'] ?? null]) . ')');
     $trash = (array)($feed['trash'] ?? []);
     $trashQuestion = 'Move this post to Trash? You can restore it from Admin.';
     bts_check(($trash['question'] ?? '') === $trashQuestion && !empty($trash['kept']), 'Move to trash on a card that Load More added asks "' . $trashQuestion . '", and declining keeps the card (asked "' . ($trash['question'] ?? '') . '")');
@@ -707,6 +729,14 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check(($photos['removed']['photos'] ?? null) === [$golden, $teal] && ($photos['removed']['removals'] ?? null) === ['tour-photo-1.png'] && ($photos['removed']['focus'] ?? '') === 'add', 'Profile photos: Remove takes a photo away, marks its file for removal and moves focus to Add Photo (' . bts_show($photos['removed'] ?? null) . ')');
     bts_check(($photos['added']['photos'] ?? null) === [$golden, $teal, '(new)'] && empty($photos['added']['disabled']) && ($photos['full']['max'] ?? '') === '4' && ($photos['full']['photos'] ?? null) === [$golden, $teal, '(new)', '(new)'] && !empty($photos['full']['disabled']) && ($photos['full']['limit'] ?? '') === 'Profile photos are limited to four images.',
         'Profile photos: Add Photo adds empty photo rows up to four, then is disabled with "Profile photos are limited to four images." (' . bts_show([$photos['added']['photos'] ?? null, $photos['full'] ?? null]) . ')');
+    // At its limit each Add button is hidden, where the limit message shows,
+    // and Chrome does not draw it; below the limit it is drawn again.
+    $addButtons = [];
+    foreach (['Add Link' => [$links['added'] ?? [], $links['full'] ?? [], $links['removed'] ?? []], 'Add featured item' => [$featured['initial'] ?? [], $added, $featured['removed'] ?? []], 'Add Photo' => [$photos['added'] ?? [], $photos['full'] ?? [], $photos['saving'] ?? []]] as $name => [$below, $full, $after]) {
+        $addButtons[$name] = [($below['addShown'] ?? null) === true ? 'drawn' : 'not drawn', ($full['addShown'] ?? null) === false ? 'not drawn at the limit' : 'drawn at the limit', ($after['addShown'] ?? null) === true ? 'drawn again' : 'not drawn again'];
+    }
+    bts_check($addButtons === array_fill_keys(['Add Link', 'Add featured item', 'Add Photo'], ['drawn', 'not drawn at the limit', 'drawn again']),
+        "The Profile editor's Add buttons are not drawn at their limits, where the limit message shows, and are drawn below them (" . bts_show($addButtons) . ')');
     bts_check(($photos['saving']['photos'] ?? null) === [$golden, $teal] && ($stored['photos'] ?? null) === [$golden, $teal], 'Saving the Profile stores its photos in the new order, without the removed one (' . implode(', ', (array)($stored['photos'] ?? [])) . ')');
 
     // The photo viewer.
@@ -729,8 +759,12 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     bts_check(($viewer['closed']['hidden'] ?? false) === true && !empty($viewer['closed']['returned']), 'Close photo viewer closes it and gives focus back to the photo\'s link (' . bts_show([$viewer['closed']['hidden'] ?? null, $viewer['closed']['returned'] ?? null]) . ')');
     bts_check(($opened['position'] ?? '') === 'fixed' && ($opened['box'] ?? null) === [0, 0, 1440, 900] && !empty($opened['covers']) && ($opened['close']['name'] ?? '') === 'Close photo viewer' && ($opened['close']['box'] ?? null) === [1380, 16, 44, 44] && !empty($opened['close']['onTop']),
         'The photo viewer covers the whole viewport above the page, with its 44-pixel Close button on top in the top right corner (' . bts_show([$opened['box'] ?? null, $opened['close'] ?? null]) . ')');
-    bts_check(!empty($opened['open']) && ($opened['overflow'] ?? '') === 'hidden' && isset($viewer['escaped']['open']) && empty($viewer['escaped']['open']) && ($viewer['escaped']['overflow'] ?? 'hidden') !== 'hidden',
-        "While the photo viewer is open the body is marked stream-media-viewer-open with overflow hidden, and closing the viewer clears both (" . bts_show([$opened['overflow'] ?? null, $viewer['escaped']['overflow'] ?? null]) . ')');
+    bts_check(!empty($opened['open']) && ($opened['overflow'] ?? '') === 'hidden' && !empty($opened['rootOpen']) && ($opened['rootOverflow'] ?? '') === 'hidden'
+        && isset($viewer['escaped']['open'], $viewer['escaped']['rootOpen']) && empty($viewer['escaped']['open']) && empty($viewer['escaped']['rootOpen']) && ($viewer['escaped']['overflow'] ?? 'hidden') !== 'hidden' && ($viewer['escaped']['rootOverflow'] ?? 'hidden') !== 'hidden',
+        "While the photo viewer is open the body and the root element are marked stream-media-viewer-open with overflow hidden, and closing the viewer clears all four (" . bts_show(['open' => [$opened['overflow'] ?? null, $opened['rootOverflow'] ?? null], 'closed' => [$viewer['escaped']['overflow'] ?? null, $viewer['escaped']['rootOverflow'] ?? null]]) . ')');
+    $scroll = (array)($viewer['scroll'] ?? []);
+    bts_check(isset($scroll['open']['before'], $scroll['open']['after'], $scroll['closed']['before'], $scroll['closed']['after']) && $scroll['open']['after'] === $scroll['open']['before'] && ($scroll['open']['room'] ?? 0) > 240 && $scroll['closed']['after'] > $scroll['closed']['before'],
+        "The mouse wheel over a post's open photo viewer leaves the page where it is, and scrolls the page once the viewer is closed (" . bts_show($scroll) . ')');
     $controllers = (array)($viewer['controllers'] ?? []);
     bts_check(($controllers['before'] ?? 0) === 1 && ($controllers['after'] ?? 0) === 1 && ($controllers['viewers'] ?? 0) === 1, 'Loading assets/stream.js a second time adds no second photo viewer or controller (' . bts_show($controllers) . ')');
     bts_check(($viewer['post']['status'] ?? '') === 'Photo 1 of 3' && ($viewer['post']['hidden'] ?? true) === false, "A Stream Post's gallery opens in the photo viewer as one set (" . ($viewer['post']['status'] ?? '') . ')');

@@ -456,6 +456,15 @@
       ]
     },
     {
+      "name": "Run public drawing browser regression",
+      "seconds": {"php81-mysql": 15, "php81-mariadb": 12, "php83-mysql": 14, "php83-mariadb": 12, "php84-mariadb": 14, "php85-mysql": 14},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/public-drawing-browser-test.cjs",
+        "php scripts/public-drawing-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run stepped export and import browser regression",
       "seconds": {"php81-mysql": 81, "php81-mariadb": 78, "php83-mysql": 78, "php83-mariadb": 78, "php84-mariadb": 79, "php85-mysql": 79},
       "needs": ["chrome"],

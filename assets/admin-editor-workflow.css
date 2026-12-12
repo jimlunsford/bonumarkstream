@@ -340,6 +340,11 @@ body.bonumark-admin .page-slug-warning {
   margin-top: 12px;
 }
 
+/* The editor's script shows the warning once the slug of a published Page changes; .checkbox-row's display must not show it before. */
+body.bonumark-admin .page-slug-warning[hidden] {
+  display: none;
+}
+
 /* Pages extends the flat Admin surfaces without changing the shared Stream editor. */
 body.bonumark-admin:is(.admin-screen-page-new, .admin-screen-page-edit) .editor-workspace {
   gap: 28px;

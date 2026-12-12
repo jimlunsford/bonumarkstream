@@ -855,10 +855,6 @@ body.bonumark-public .stream-pinned-feed {
   display: grid;
   gap: 0.85rem;
 }
-body.bonumark-public .stream-card-pinned {
-  border-color: var(--ledger-accent-line);
-}
-
 body.bonumark-public .stream-pin-form {
   display: inline-flex;
   margin: 0;
@@ -891,6 +887,11 @@ body.bonumark-public .stream-card {
   border: 1px solid var(--ledger-line);
   /* Keep card media clipped by its own wrapper. The card itself must allow its post-options menu to open below the action row. */
   overflow: visible;
+}
+
+/* After the card's own border, so a pinned card draws its accent line. */
+body.bonumark-public .stream-card.stream-card-pinned {
+  border-color: var(--ledger-accent-line);
 }
 
 body.bonumark-public .stream-card:has(.stream-post-actions-menu[open]) {
@@ -1239,6 +1240,13 @@ body.bonumark-public .stream-card-media video {
   max-height: 72vh;
   display: block;
   object-fit: contain;
+}
+
+/* A gallery photo fills its tile, as core's gallery sets, instead of the height a single photo takes. */
+body.bonumark-public .stream-media-gallery .stream-media-gallery-image {
+  height: 100%;
+  max-height: none;
+  object-fit: var(--bms-media-gallery-object-fit);
 }
 
 body.bonumark-public .stream-card-media audio {
@@ -2494,7 +2502,8 @@ body.bonumark-public .stream-page-content pre {
 
 body.bonumark-public .ledger-page-content pre code,
 body.bonumark-public .site-page-content pre code,
-body.bonumark-public .stream-page-content pre code {
+body.bonumark-public .stream-page-content pre code,
+body.bonumark-public .stream-card-content pre code {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -3673,6 +3682,38 @@ body.bonumark-public .stream-card-actions .stream-meta-pill-icon {
 
 body.bonumark-public .stream-single-card .stream-card-actions > a.stream-meta-pill {
   color: var(--ledger-muted);
+}
+
+/* The like button's message, such as "Too many like attempts. Try again in
+   a moment.", shows in a panel above the row, drawn as the Post options
+   menu is, while the button keeps showing its count, so the row keeps its
+   layout. */
+body.bonumark-public .stream-card-actions {
+  position: relative;
+}
+
+body.bonumark-public .stream-card-actions > .stream-like-button.has-like-error::after {
+  content: attr(data-like-count);
+}
+
+body.bonumark-public .stream-card-actions > .stream-like-button.has-like-error .stream-like-text {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: calc(100% + 0.45rem);
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--ledger-line);
+  border-radius: 0.75rem;
+  background: var(--ledger-panel-strong);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.32);
+  color: var(--ledger-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
 }
 
 /* Comments are a continuation of the post, not a second application card. */
