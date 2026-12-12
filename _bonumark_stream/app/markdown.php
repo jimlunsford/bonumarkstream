@@ -1,7 +1,7 @@
 <?php
-function bms_markdown_normalize_public_spacing(string $text): string
+function bms_markdown_normalize_public_spacing(string $text, string $space = ' '): string
 {
-    return str_replace(["\xC2\xA0", '&nbsp;', '&#160;', '&#xA0;', '&#xa0;'], ' ', $text);
+    return str_replace(["\xC2\xA0", '&nbsp;', '&#160;', '&#xA0;', '&#xa0;'], $space, $text);
 }
 
 function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): string
@@ -14,11 +14,18 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
  * lines reach here with the > marker removed and the rest of the line,
  * trailing spaces included, as written: a paragraph line there can end in
  * a line break, and a code line loses its trailing white space, as it
- * always has.
+ * always has. $written is the same text with each non-breaking space as a
+ * tab; it is made from $markdown when null.
  */
-function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted): string
+function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted, ?string $written = null): string
 {
     $markdown = str_replace(["\r\n", "\r"], "\n", $markdown);
+    // Every rule reads a non-breaking space as a space but a line break,
+    // which takes regular spaces, as in CommonMark. $written keeps the
+    // lines with each non-breaking space as a tab, for that: the tidying of
+    // imported images reads a tab as it reads a space, so the two keep the
+    // same lines.
+    $written = explode("\n", bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($written ?? $markdown, "\t")));
     $markdown = bms_markdown_normalize_public_spacing($markdown);
     $markdown = bms_markdown_normalize_imported_html_images($markdown);
 
@@ -27,6 +34,7 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted)
         // text, as bms_stream_first_heading_text() reads it, and the two are
         // left out together.
         $markdown = preg_replace('/\A\s*#\s+.+\n?/', '', $markdown, 1) ?? $markdown;
+        $written = array_slice($written, count($written) - substr_count($markdown, "\n") - 1);
     }
 
     $lines = explode("\n", $markdown);
@@ -80,11 +88,13 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted)
 
         if (preg_match('/^>\s?(.*)$/', $line)) {
             $quote = [];
+            $quoteWritten = [];
             while ($i < $count && preg_match('/^>\s?(.*)$/', $lines[$i], $m)) {
                 $quote[] = $m[1];
+                $quoteWritten[] = preg_replace('/^>\s?/', '', $written[$i], 1) ?? '';
                 $i++;
             }
-            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true) . '</blockquote>';
+            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true, implode("\n", $quoteWritten)) . '</blockquote>';
             continue;
         }
 
@@ -95,6 +105,7 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted)
         }
 
         $paragraph = [$lines[$i]];
+        $ends = [$written[$i]];
         $i++;
         while ($i < $count) {
             $next = rtrim($lines[$i]);
@@ -106,29 +117,33 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted)
                 break;
             }
             $paragraph[] = $lines[$i];
+            $ends[] = $written[$i];
             $i++;
         }
-        $html[] = '<p>' . bms_inline_markdown(bms_markdown_paragraph_text($paragraph)) . '</p>';
+        $html[] = '<p>' . bms_inline_markdown(bms_markdown_paragraph_text($paragraph, $ends)) . '</p>';
     }
 
     return implode("\n", $html);
 }
 
 /**
- * The text of a paragraph from its lines as written: each line trimmed, and
- * joined to the next by a new line where it ends in two or more spaces, a
- * line break, or else by a space. The last line never ends in a break.
+ * The text of a paragraph from its lines: each line trimmed, and joined to
+ * the next by a new line, a line break, where the line as written
+ * ($written, by default the line itself) ends in two or more regular
+ * spaces, or else by a space. A non-breaking space does not count toward a
+ * break, as in CommonMark. The last line never ends in a break.
  *
  * @param list<string> $lines
+ * @param list<string>|null $written
  */
-function bms_markdown_paragraph_text(array $lines): string
+function bms_markdown_paragraph_text(array $lines, ?array $written = null): string
 {
     $text = '';
     $last = count($lines) - 1;
     foreach ($lines as $index => $line) {
         $text .= trim($line);
         if ($index < $last) {
-            $text .= preg_match('/ {2,}$/', $line) === 1 ? "\n" : ' ';
+            $text .= preg_match('/ {2,}$/', $written[$index] ?? $line) === 1 ? "\n" : ' ';
         }
     }
     return $text;

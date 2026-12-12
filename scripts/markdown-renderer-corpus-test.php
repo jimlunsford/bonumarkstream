@@ -57,13 +57,15 @@
  * Work 65A: what readers see in a post.
  *
  * - Item 1, line breaks: a paragraph line that ends in two or more spaces
- *   ends in a line break, as the editor writes a typed one. The corpus
- *   cases paragraph-lines and paragraph-breaks must render 7afeee0's HTML
- *   with their breaks, and further inputs check spaces and tabs, the last
- *   line, quotes, code in a quote, bold, code spans, links, images, raw
- *   images, bare links, and escaping; where a break falls inside a code
- *   span, an attribute, a title, or a link's text, it reads as a space, as
- *   before.
+ *   ends in a line break, as the editor writes a typed one. Only regular
+ *   spaces count, as in CommonMark: a non-breaking space, typed or written
+ *   as &nbsp;, &#160;, or &#xA0;, does not. The corpus cases
+ *   paragraph-lines, paragraph-breaks, and paragraph-nbsp-ends must render
+ *   7afeee0's HTML with their breaks, and further inputs check spaces,
+ *   tabs, and non-breaking spaces, the last line, quotes, code in a quote,
+ *   bold, code spans, links, images, raw images, bare links, imported
+ *   image HTML, and escaping; where a break falls inside a code span, an
+ *   attribute, a title, or a link's text, it reads as a space, as before.
  * - Item 2, escaping: an image's alt text and title and a link's title show
  *   as written: & as &, not &amp;. The corpus case inline-escaping must
  *   render 7afeee0's HTML with each of them escaped once. Each field Work
@@ -208,6 +210,12 @@ $work65a = [
     'link-angle-lines' => [
         'A [split address](&lt;<a href="https://example.com/docs/split">https://example.com/docs/split</a> half.html&gt; "Split") and  here.' => 'A <a href="https://example.com/docs/split half.html" title="Split">split address</a> and <img src="/media/2026/01/split half.jpg" alt="a split image" loading="lazy" decoding="async"> here.',
         '<a href="https://example.com/a">https://example.com/a</a> b.html&gt;) stays text.' => '<a href="https://example.com/a">https://example.com/a</a><br>' . "\n" . 'b.html&gt;) stays text.',
+    ],
+    // Item 1: only regular spaces end a line in a line break, not
+    // non-breaking spaces, typed or written as &nbsp; or &#160;.
+    'paragraph-nbsp-ends' => [
+        'after one last line' => "after one<br>\nlast line",
+        'after one quoted end' => "after one<br>\nquoted end",
     ],
     // Item 5: a bare address ends before a quotation mark or an angle
     // bracket, and one that ends in & keeps it, shown once.
@@ -373,7 +381,23 @@ $breaks = [
     'A break inside a raw image is a space' => ["<img src=\"/i.png\"  \nalt=\"a  \nb\">", '<p><img src="/i.png" alt="a b" loading="lazy" decoding="async"></p>'],
     'A bare link ends before a break' => ["See https://example.com/x  \nnext", "<p>See <a href=\"https://example.com/x\">https://example.com/x</a><br>\nnext</p>"],
     'Text around a break is escaped once' => ["5 < 6 &  \n<b>x</b> \"q\"", "<p>5 &lt; 6 &amp;<br>\n&lt;b&gt;x&lt;/b&gt; \"q\"</p>"],
-    'A non-breaking space counts as a space' => ["a\u{00A0}\u{00A0}\nb", "<p>a<br>\nb</p>"],
+    // Only regular spaces end a line in a break, as in CommonMark: a
+    // non-breaking space, typed or written as a reference, does not count,
+    // though every other rule reads it as a space.
+    'Two non-breaking spaces do not' => ["a\u{00A0}\u{00A0}\nb", '<p>a b</p>'],
+    'A non-breaking space and a space do not' => ["a\u{00A0} \nb", '<p>a b</p>'],
+    'A space and a non-breaking space do not' => ["a \u{00A0}\nb", '<p>a b</p>'],
+    '&nbsp;, &#160;, &#xA0;, and &#xa0; do not' => ["a&nbsp;&nbsp;\nb&#160;&#160;\nc &#xA0;\nd&#xa0; \ne", '<p>a b c d e</p>'],
+    'Two spaces after a non-breaking space do' => ["a\u{00A0}  \nb", "<p>a<br>\nb</p>"],
+    'Two spaces after &nbsp; do' => ["a&nbsp;  \nb", "<p>a<br>\nb</p>"],
+    'Spaces around a non-breaking space, two at the end, do' => ["a \u{00A0}  \nb", "<p>a<br>\nb</p>"],
+    'In a quote, non-breaking spaces do not' => ["> a\u{00A0}\u{00A0}\n> b&nbsp; \n> c", '<blockquote><p>a b c</p></blockquote>'],
+    'In a quote with a non-breaking space after each >, two spaces do' => [">\u{00A0}a  \n>&nbsp;b", "<blockquote><p>a<br>\nb</p></blockquote>"],
+    'In a quote inside a quote, as written' => ["> > a\u{00A0} \n> > b  \n> > c", "<blockquote><blockquote><p>a b<br>\nc</p></blockquote></blockquote>"],
+    'A non-breaking space still reads as a space elsewhere' => ["#\u{00A0}Head\n\n-&nbsp;item\n\n>&#160;quote", '<h1 id="head">Head</h1>' . "\n<ul><li>item</li></ul>\n<blockquote><p>quote</p></blockquote>"],
+    'A code line keeps a non-breaking space as a space' => ["```\ncode\u{00A0}&nbsp;\n```", '<pre><code>code  </code></pre>'],
+    'Lines stay in step where an imported picture becomes its image' => ["<picture><img src=\"/i.png\"></picture>\na\u{00A0}\u{00A0}\nb  \nc", '<p><img src="/i.png" alt="Imported image" loading="lazy" decoding="async"></p>' . "\n<p>a b<br>\nc</p>"],
+    'Lines stay in step where an image comment holds a non-breaking space' => ["<!--&nbsp;wp:image -->\na&nbsp;&nbsp;\nb  \nc", "<p>a b<br>\nc</p>"],
 ];
 foreach ($breaks as $label => [$markdown, $expected]) {
     $html = bms_markdown_to_html($markdown, false);

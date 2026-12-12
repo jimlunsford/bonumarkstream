@@ -242,9 +242,9 @@
     return ' ' + name + '="' + escapeHtml(value) + '"';
   }
 
-  // bms_markdown_normalize_public_spacing()
-  function mdNormalizeSpacing(text) {
-    return String(text).replace(/\u00A0|&nbsp;|&#160;|&#xA0;|&#xa0;/g, ' ');
+  // bms_markdown_normalize_public_spacing(): space is ' ' unless given.
+  function mdNormalizeSpacing(text, space) {
+    return String(text).replace(/\u00A0|&nbsp;|&#160;|&#xA0;|&#xa0;/g, space === undefined ? ' ' : space);
   }
 
   function mdImportedHtmlPatterns() {
@@ -416,24 +416,26 @@
   }
 
   // A line of a paragraph that is not its last ends in a line break when it
-  // ends in two or more spaces (bms_markdown_paragraph_text()).
-  function mdHardBreakSpaces(lines, index) {
-    const spaces = index < lines.length - 1 ? lines[index].match(/ {2,}$/) : null;
+  // ends, as written, in two or more regular spaces: a non-breaking space
+  // does not count (bms_markdown_paragraph_text()). written holds the lines
+  // of the paragraph as written.
+  function mdHardBreakSpaces(written, index) {
+    const spaces = index < written.length - 1 ? String(written[index]).replace(/\r$/, '').match(/ {2,}$/) : null;
     return spaces ? spaces[0] : '';
   }
 
   // The lines of a paragraph, each trimmed, and with the spaces of a line
-  // break, on their own lines.
-  function mdParagraphText(lines) {
+  // break, on their own lines. written holds the same lines as written.
+  function mdParagraphText(lines, written) {
     return lines.map(function (line, index) {
-      return mdTrim(line) + mdHardBreakSpaces(lines, index);
+      return mdTrim(line) + mdHardBreakSpaces(written, index);
     }).join('\n');
   }
 
   // One level of a body: the whole body, or the inside of a quote. raw holds
-  // each line as written in the body; content the same line at this level,
-  // with its spacing normalized and, in a quote (quoted), its > marker
-  // removed.
+  // each line as written in the body, which a line break is read from;
+  // content the same line at this level, with its spacing normalized and,
+  // in a quote (quoted), its > marker removed.
   function mdBuildLevel(raw, content, quoted) {
     const level = { raw: raw, content: content, blocks: mdParseBlocks(content), quoted: quoted === true };
     level.parsed = level.blocks.slice();
@@ -445,7 +447,7 @@
         // are kept apart here, where a new line shows as a space too, so an
         // edited paragraph keeps the lines it was written in; a line that
         // ends in a break keeps its spaces, which mdRenderInline() reads.
-        block.text = mdParagraphText(content.slice(block.start, block.end));
+        block.text = mdParagraphText(content.slice(block.start, block.end), raw.slice(block.start, block.end));
       } else if (block.kind === 'heading') {
         const heading = line.match(MD_HEADING);
         block.level = heading[1].length;
@@ -925,10 +927,14 @@
     }).join('\n');
   }
 
-  // The HTML for the Preview pane and for pasted Markdown.
+  // The HTML for the Preview pane and for pasted Markdown. The lines as
+  // written, which a line break is read from, keep each non-breaking space
+  // as a tab, which the tidying of imported images reads as a space, so
+  // both keep the same lines (bms_markdown_render()).
   function mdRenderMarkdown(markdown) {
-    const lines = mdNormalizeImportedImages(mdNormalizeSpacing(String(markdown || '').replace(/\r\n?/g, '\n'))).split('\n');
-    return mdRenderLevel(mdBuildLevel(lines, lines), false);
+    const text = String(markdown || '').replace(/\r\n?/g, '\n');
+    const lines = mdNormalizeImportedImages(mdNormalizeSpacing(text)).split('\n');
+    return mdRenderLevel(mdBuildLevel(mdNormalizeImportedImages(mdNormalizeSpacing(text, '\t')).split('\n'), lines), false);
   }
 
   function markdownToHtml(markdown) {
@@ -1615,7 +1621,7 @@
       if (paragraph && texts.length === end - start) {
         lead = level.content[start + index].match(/^[ \t]*/)[0];
         // A line break keeps the spaces it was written with.
-        const spaces = mdHardBreakSpaces(level.content.slice(start, end), index);
+        const spaces = mdHardBreakSpaces(level.raw.slice(start, end), index);
         if (spaces && / {2}$/.test(text)) { text = text.slice(0, -2) + spaces; }
       }
       lines.push(mdNewLine(lead + text));
@@ -1644,9 +1650,9 @@
     if (block.kind === 'paragraph' && (tag === 'p' || tag === 'div')) {
       // A line reads trimmed, with two spaces where it ends in a line
       // break, as mdParagraphLines() writes it.
-      const lines = level.content.slice(block.start, block.end);
+      const written = level.raw.slice(block.start, block.end);
       return mdKeepLines(level, block.start, block.end, mdParagraphLines(Array.from(node.childNodes)), function (line, k) {
-        return mdTrim(line) + (mdHardBreakSpaces(lines, k - block.start) ? '  ' : '');
+        return mdTrim(line) + (mdHardBreakSpaces(written, k - block.start) ? '  ' : '');
       }, true);
     }
     if (block.kind === 'heading' && tag === 'h' + block.level) {

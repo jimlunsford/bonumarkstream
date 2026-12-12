@@ -14,7 +14,7 @@ Blank lines separate blocks. Bonumark reads each block from its first line and c
 ### Paragraphs
 
 - Lines next to each other form one paragraph: Bonumark joins them with a space. A blank line starts a new paragraph.
-- A line that ends in two or more spaces, non-breaking spaces included, ends in a line break: the next line starts on a new line of the same paragraph. The editor writes a line break typed in the Visual pane this way. One space, a tab, or a backslash at the end of a line makes no break, and the backslash is shown. The last line of a paragraph has no break.
+- A line that ends in two or more spaces ends in a line break: the next line starts on a new line of the same paragraph. The editor writes a line break typed in the Visual pane this way. Only regular spaces count: one space, a tab, a non-breaking space (typed, or written as `&nbsp;`, `&#160;`, or `&#xA0;`), or a backslash at the end of a line makes no break, and the backslash is shown. The last line of a paragraph has no break.
 - A heading, a list item, and a table cell are one line each. Where a line break falls inside code, a link's label, an image's alt text, or a title, it shows as a space.
 - A paragraph ends where the next line starts a heading, a code fence, a blockquote, a list item, or a table, even without a blank line.
 - A line of `---` directly under a paragraph line joins the paragraph as text. Leave a blank line above a horizontal rule.

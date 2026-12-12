@@ -131,6 +131,13 @@ function corpus_cases(): array
             ['blockquote p', 'next quoted line', ' edited', '> next quoted line', '> next quoted line edited'],
             ['blockquote pre', 'quoted code', '!', "> quoted code  \n", "> quoted code!\n"],
         ]],
+        // Work 65A: only regular spaces end a line in a line break: a line
+        // that ends in non-breaking spaces, typed or written as &nbsp;, does
+        // not, and two spaces after one do.
+        ['paragraph-nbsp-ends', "Ends in two non-breaking spaces{$nbsp}{$nbsp}\nends in one and a space{$nbsp} \nends in a space and one&nbsp;\nends in two spaces after one&nbsp;  \nlast line\n\n> Quoted&nbsp;&#160;\n> quoted two spaces after one{$nbsp}  \n> quoted end", [
+            ['p', 'last line', '!', 'last line', 'last line!'],
+            ['blockquote p', 'quoted end', '!', '> quoted end', '> quoted end!'],
+        ]],
         // Work 65A: alt text and titles show each character as written:
         // &, <, >, and quotes, and an entity typed as text.
         ['inline-escaping', "![Tom & Jerry \"live\" <3](https://example.com/tom.png \"Cats & <mice> 'n' more\")\n\nSee [the notes](https://example.com/notes \"Q&A <draft> 'one'\") & more.\n\n![a &amp; b](https://example.com/amp.png \"x > y\") last line", [
