@@ -1,6 +1,7 @@
 <?php
 /**
- * Editor recovery: blocks of a Stream Post that v0.8.7's editor rewrote.
+ * Editor recovery: blocks of a Stream Post or Page that v0.8.7's editor
+ * rewrote.
  *
  * A save from v0.8.7's full Admin editor sent the post's whole Markdown
  * through the editor's own conversion (see editor-v087.php) and stored what
@@ -8,13 +9,14 @@
  * image titles and code languages dropped, hard-wrapped lines joined, list
  * items split at their links, and more, in blocks nobody touched. A save
  * keeps the version before it as a revision, so a block as it was written is
- * often still in an earlier revision of the same Stream Post. Pages keep no
- * revisions and are not read.
+ * often still in an earlier revision of the same Stream Post. A Page keeps
+ * revisions of the saves made since Pages began keeping them (migration
+ * 0041), and none of earlier ones, so a Page is read only through those.
  *
  * Reading changes nothing. bms_editor_recovery_restore() puts an earlier
- * block back only when the owner asks, through the Stream Post body save that
- * Quick edit and Link Recovery use, after the version before it is kept as a
- * revision.
+ * block back only when the owner asks, through the body save that Quick edit
+ * and Link Recovery use (bms_update_post_body()), after the version before it
+ * is kept as a revision.
  *
  * How a block is found. The revisions of a post are read newest first, and
  * each is compared with the text saved after it (for the newest, the current
@@ -607,7 +609,7 @@ function bms_editor_recovery_analyze(array $row): array
 {
     $result = ['blocks' => [], 'revisions_read' => 0, 'revisions_capped' => false, 'unreadable' => false, 'bytes' => 0];
     $body = (string)($row['content_body'] ?? '');
-    if (trim($body) === '' || (string)($row['post_type'] ?? '') !== 'stream') {
+    if (trim($body) === '' || !in_array((string)($row['post_type'] ?? ''), ['stream', 'page'], true)) {
         return $result;
     }
     $currentLines = bms_editor_recovery_lines($body)['lines'];
@@ -1093,13 +1095,19 @@ function bms_editor_recovery_changes(string $original, string $current): array
     return $labels === [] ? ['Other changes'] : $labels;
 }
 
-/** The SQL condition for the posts the screen reads: Stream Posts outside Trash that have a revision. */
+/**
+ * The SQL condition for the posts the screen reads: Stream Posts and Pages
+ * outside Trash that have a revision. A revision kept without its post's id
+ * is matched by slug for Stream Posts only, as
+ * bms_link_recovery_revision_list() reads them.
+ */
 function bms_editor_recovery_candidate_sql(): string
 {
     $revisions = bms_table('revisions');
-    return "p.post_type = 'stream' AND p.status IN ('published', 'draft', 'scheduled')"
+    return "p.post_type IN ('stream', 'page') AND p.status IN ('published', 'draft', 'scheduled')"
         . " AND (EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id = p.id)"
-        . " OR EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id IS NULL AND r.slug = p.slug AND r.created_at >= p.created_at))";
+        . " OR (p.post_type = 'stream' AND EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id IS NULL AND r.slug = p.slug AND r.created_at >= p.created_at"
+        . (bms_revisions_post_type_ready() ? " AND r.post_type = 'stream'" : '') . ')))';
 }
 
 /**
@@ -1132,10 +1140,10 @@ function bms_editor_recovery_counts(int $before): array
     return ['total' => $total, 'newer' => $newer];
 }
 
-/** The posts row of a Stream Post the screen reads, or null. */
+/** The posts row of a Stream Post or Page the screen reads, or null. */
 function bms_editor_recovery_row(int $postId): ?array
 {
-    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE id = ? AND post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') LIMIT 1");
+    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE id = ? AND post_type IN ('stream', 'page') AND status IN ('published', 'draft', 'scheduled') LIMIT 1");
     $statement->execute([$postId]);
     $row = $statement->fetch(PDO::FETCH_ASSOC);
     $statement->closeCursor();
@@ -1205,6 +1213,7 @@ function bms_editor_recovery_page(int $before = 0): array
                 }
                 $items[] = [
                     'post_id' => (int)$row['id'],
+                    'post_type' => (string)$row['post_type'],
                     'status' => (string)$content['status'],
                     'title' => (string)$content['title'],
                     'slug' => (string)$content['slug'],
@@ -1303,7 +1312,7 @@ function bms_editor_recovery_apply(string $body, array $blocks): string
 }
 
 /**
- * Put earlier blocks back into one Stream Post: the blocks numbered
+ * Put earlier blocks back into one Stream Post or Page: the blocks numbered
  * $ordinals, as the screen showed them. $contentHash and $fingerprint are
  * the hash and plan fingerprint the screen showed; when either no longer
  * matches, nothing is written. The write itself succeeds only while the
@@ -1346,7 +1355,7 @@ function bms_editor_recovery_restore(int $postId, array $ordinals, string $conte
         $authorId = (int)$page['author_id'];
     }
     try {
-        bms_update_stream_post_body($page, $body, ['source' => 'editor_recovery', 'exact' => true, 'unchanged' => $row]);
+        bms_update_post_body($page, $body, ['source' => 'editor_recovery', 'exact' => true, 'unchanged' => $row]);
     } catch (BmsStreamPostChanged $e) {
         throw new BmsEditorRecoveryRefused('“' . $title . '” changed after this page loaded, so nothing was restored. Review its blocks again.');
     }

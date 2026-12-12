@@ -6,8 +6,8 @@
  * nested lists made flat, ordered lists numbered from 1, titles and code
  * languages dropped, hard-wrapped lines joined, list items split at their
  * links, and more. Admin → System → Editor Recovery lists the blocks of a
- * Stream Post that are v0.8.7's rewrite of a block in an earlier revision,
- * with that block, and puts one back only when the owner asks.
+ * Stream Post or Page that are v0.8.7's rewrite of a block in an earlier
+ * revision, with that block, and puts one back only when the owner asks.
  *
  * In a disposable install, with Stream Posts whose current Markdown is what
  * v0.8.7 stored (scripts/fixtures/editor-recovery-v087.json, written by
@@ -19,10 +19,11 @@
  *   it is now and as the revision had it, the revision, and what changed; so
  *   is a post saved from Markdown mode, saved twice, saved again unchanged, a
  *   draft, a scheduled post whose revision has no post id, and a revision
- *   kept as a file; a post the owner only edited (also one whose figure was
- *   deleted with the paragraph next to it edited), a post without revisions,
- *   a Page and a post in Trash are not listed, and the screen says Pages are
- *   not covered;
+ *   kept as a file, and a Page, from a revision it kept since Pages keep
+ *   revisions (Work 65E); a post the owner only edited (also one whose figure
+ *   was deleted with the paragraph next to it edited), a post without
+ *   revisions and a post in Trash are not listed, and the screen says a Page
+ *   edited before Pages kept revisions has none;
  * - a block the owner also edited, after v0.8.7 rewrote it or in the save
  *   that rewrote it, is unsure, with Compare Revision and no Restore; so is a
  *   block that cannot be lined up with one earlier block: one that two
@@ -34,11 +35,12 @@
  *   those blocks, keeps the version before as a revision, and changes no
  *   other byte or field; restoring every found block of each post gives back
  *   the text v0.8.7 was given, and nothing restored is listed again;
+ * - a Page's block is restored the same way, and the version before is kept
+ *   as a revision of the Page;
  * - a request without a valid token, a form for a post that changed after
- *   the page loaded, a request for an unsure block, and one for a Page change
- *   nothing; an edit saved after Restore's checks, as its write begins, is
- *   kept: Restore writes nothing, keeps no revision, and says the post
- *   changed;
+ *   the page loaded, and a request for an unsure block change nothing; an
+ *   edit saved after Restore's checks, as its write begins, is kept: Restore
+ *   writes nothing, keeps no revision, and says the post changed;
  * - posts saved by the editor of v0.5.0 to v0.8.5
  *   (scripts/fixtures/editor-recovery-v085.json, written the same way from
  *   v0.8.5's own editor and save, which v0.5.0 and v0.5.42 store too), from
@@ -190,7 +192,9 @@ function editor_recovery_expected(): array
  * v0.8.7 left it), and revisions, oldest first, each with a body and status,
  * post_id null for a revision recorded without a post id, file for one kept
  * as a file, and created_at. 'restored' is the body once every found block
- * is restored: what v0.8.7 was given.
+ * is restored: what v0.8.7 was given. A Page's revisions are ones it kept
+ * since Pages keep revisions, so they record the Page's post type where the
+ * revisions table has that column.
  */
 function editor_recovery_posts(array $v087): array
 {
@@ -243,11 +247,11 @@ function editor_recovery_posts(array $v087): array
     $posts['draft-post'] = $post('Draft post', $v087['code-language']['visual'], [$revision($v087['code-language']['original'], 'draft')], $v087['code-language']['original'], 'draft');
     $posts['file-revision'] = $post('File revision', $v087['image-title']['visual'], [['body' => $v087['image-title']['original'], 'status' => 'published', 'file' => true]], $v087['image-title']['original']);
     $posts['saved-again'] = $post('Saved again unchanged', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original']), $revision($v087['nested-list']['visual']), $revision($v087['nested-list']['visual'])], $v087['nested-list']['original']);
+    $posts['about-page'] = $post('About page', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], $v087['nested-list']['original'], 'published', 'page');
     // Not listed.
     // As above, with the edit in the paragraph next to the figure: one edit of the owner's.
     $posts['figure-beside-edit'] = $post('Figure deleted beside an edit', editor_recovery_replace($figure['visual'], 'Before the figure.', 'Before the figure, edited.'), [$revision($figure['original'])], null);
     $posts['owner-edit'] = $post('Owner edit only', editor_recovery_replace($v087['hard-wrap']['original'], 'line breaks.', 'line breaks, edited.'), [$revision($v087['hard-wrap']['original'])], null);
-    $posts['about-page'] = $post('About page', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], null, 'published', 'page');
     $posts['in-trash'] = $post('In Trash', $v087['nested-list']['visual'], [$revision($v087['nested-list']['original'])], null, 'trash');
     // A revision of an earlier post with this slug, recorded before this one was created, is not this post's.
     $posts['no-revisions'] = $post('No revisions', $v087['nested-list']['visual'], [['body' => $v087['nested-list']['original'], 'status' => 'published', 'post_id' => null, 'created_at' => '2024-01-01 00:00:00']], null);
@@ -266,6 +270,7 @@ function editor_recovery_seed(string $site, array $posts): array
             $post = $pdo->prepare('INSERT INTO `' . $prefix . 'posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?, \'\', ?, ?, \'database\', \'database\', ?, ?, ?, NULL, \'2025-01-02\', ?, ?, \'2025-01-02 00:00:00\', \'2025-01-02 00:00:00\', ?)');
             // The columns and values v0.8.7's bms_record_revision_from_page() wrote.
             $revision = $pdo->prepare('INSERT INTO `' . $prefix . 'revisions` (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'database\', ?, ?, ?)');
+            $typed = (bool)$pdo->query('SHOW COLUMNS FROM `' . $prefix . "revisions` LIKE 'post_type'")->fetch();
             $ids = [];
             $minute = 0;
             foreach ($items as $slug => $item) {
@@ -288,6 +293,9 @@ function editor_recovery_seed(string $site, array $posts): array
                         $body = null;
                     }
                     $revision->execute([array_key_exists('post_id', $earlier) ? $earlier['post_id'] : $id, $slug, $item['title'], $earlier['status'], $slug . '.md', $path, $body, json_encode($front, JSON_UNESCAPED_SLASHES), hash('sha256', (string)$earlier['body']), $owner, $created]);
+                    if ($page && $typed) {
+                        $pdo->prepare('UPDATE `' . $prefix . "revisions` SET post_type = 'page' WHERE id = ?")->execute([(int)$pdo->lastInsertId()]);
+                    }
                 }
             }
             // As on a real site, where migration 0031 or the publish itself
@@ -310,7 +318,8 @@ function editor_recovery_state(string $site, int $id): array
     return (array)bts_run($site, <<<'PHP'
         $row = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE id = ?');
         $row->execute([(int)$arguments['id']]);
-        $revisions = $pdo->prepare('SELECT id, post_id, status, content_body FROM `' . $prefix . 'revisions` WHERE post_id = ? ORDER BY id ASC');
+        $typed = (bool)$pdo->query('SHOW COLUMNS FROM `' . $prefix . "revisions` LIKE 'post_type'")->fetch();
+        $revisions = $pdo->prepare('SELECT id, post_id, ' . ($typed ? 'post_type, ' : '') . 'status, content_body FROM `' . $prefix . 'revisions` WHERE post_id = ? ORDER BY id ASC');
         $revisions->execute([(int)$arguments['id']]);
         bts_out(['row' => $row->fetch(PDO::FETCH_ASSOC), 'revisions' => $revisions->fetchAll(PDO::FETCH_ASSOC), 'all_revisions' => (int)$pdo->query('SELECT COUNT(*) FROM `' . $prefix . 'revisions`')->fetchColumn()]);
         PHP, ['id' => $id]);
@@ -498,17 +507,18 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     $first = $all['pages'][0];
     bts_check($first['status'] === 200 && array_filter($all['pages'], static fn(array $page): bool => $page['status'] !== 200) === [],
         'Admin → System → Recovery → Editor answers 200 on each of its ' . count($all['pages']) . ' pages (HTTP ' . $first['status'] . ')');
-    $candidates = count(array_filter($posts, static fn(array $post): bool => $post['type'] === 'stream' && $post['status'] !== 'trash' && $post['title'] !== 'No revisions'));
-    bts_check(($first['screen']['summary']['Stream Posts with revisions'] ?? '') === (string)$candidates,
-        'The summary counts the ' . $candidates . ' Stream Posts with revisions (' . ($first['screen']['summary']['Stream Posts with revisions'] ?? '?') . ')');
-    bts_check(str_contains($first['body'], 'Pages are not covered: they keep no revisions.'), 'The screen says Pages are not covered');
+    $candidates = count(array_filter($posts, static fn(array $post): bool => $post['status'] !== 'trash' && $post['title'] !== 'No revisions'));
+    bts_check(($first['screen']['summary']['Posts and Pages with revisions'] ?? '') === (string)$candidates,
+        'The summary counts the ' . $candidates . ' Stream Posts and Pages with revisions (' . ($first['screen']['summary']['Posts and Pages with revisions'] ?? '?') . ')');
+    bts_check(!str_contains($first['body'], 'Pages are not covered') && str_contains($first['body'], 'A Page has revisions only of the saves made since Pages began keeping them, so a Page edited before has no earlier version to compare.'),
+        'The screen no longer says Pages are not covered, and says a Page edited before has no earlier version');
     // The opening sentence names the editor of v0.5.0 to v0.8.7, so the note
     // under it no longer repeats which saves are listed (Work 59F, L59).
-    bts_check(!str_contains($first['body'], 'Saves made by v0.5.0 to v0.8.5') && str_contains($first['body'], 'Pages are not covered: they keep no revisions. Links written as'),
+    bts_check(!str_contains($first['body'], 'Saves made by v0.5.0 to v0.8.5') && str_contains($first['body'], 'so a Page edited before has no earlier version to compare. Links written as'),
         'The note under the opening sentence no longer repeats which saves are listed, and keeps what it says of Pages and Links');
     // The editor of every version whose saves are listed (Work 59F, L59).
     foreach ([
-        'Blocks of your Stream Posts that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor,' => 'The screen\'s opening sentence',
+        'Blocks of your Stream Posts and Pages that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor,' => 'The screen\'s opening sentence',
         'A block is found when the post holds exactly what the editor of v0.5.0 to v0.8.7 made of the earlier block;' => 'The explanation of Rewritten blocks',
     ] as $needle => $what) {
         bts_check(str_contains($first['body'], $needle), $what . ' names the editor of v0.5.0 to v0.8.7: ' . editor_recovery_show($needle));
@@ -571,6 +581,10 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check(($all['items']['Linked image, saved twice']['blocks'][0]['revision'] ?? 0) === (int)$twice['revisions'][0]['id']
         && ($all['items']['Saved again unchanged']['blocks'][0]['revision'] ?? 0) === (int)$saved['revisions'][0]['id'],
         'A post v0.8.7 saved more than once names the revision before the first of those saves');
+    $aboutPage = $all['pages'][$all['items']['About page']['page'] ?? 0]['body'] ?? '';
+    bts_check(isset($all['items']['About page']) && preg_match('#<article class="import-preview-item" id="editor-recovery-item-' . (int)$ids['about-page'] . '">\s*<div class="import-preview-meta"><span>Page</span>#', $aboutPage) === 1
+        && str_contains($aboutPage, '/admin/page-edit.php?type=published&amp;file=about-page.md') && str_contains($aboutPage, '/admin/revisions.php?type=page&amp;view=' . (int)($all['items']['About page']['blocks'][0]['revision'] ?? 0) . '&amp;slug=about-page'),
+        'A Page is listed as a Page, opens in the Page editor, and names its revision among the Page\'s revisions');
     $scheduled = $all['items']['Scheduled post']['blocks'][0] ?? [];
     bts_check(($scheduled['original'] ?? '') === "3. Third\n4. Fourth\n7. Seventh", 'A scheduled post\'s revision recorded without a post id is read');
 
@@ -606,7 +620,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     bts_check($compare['status'] === 200 && str_contains($compare['body'], 'One A'), 'Compare Revision opens the revision of an unsure block (HTTP ' . $compare['status'] . ')');
 
     // Not listed.
-    foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'About page' => 'A Page', 'In Trash' => 'A post in Trash'] as $title => $label) {
+    foreach (['Owner edit only' => 'A post the owner only edited', 'Figure deleted beside an edit' => 'A post whose figure the owner deleted with the paragraph next to it edited, in a save that shows no other sign of v0.8.7,', 'No revisions' => 'A post without revisions', 'In Trash' => 'A post in Trash'] as $title => $label) {
         bts_check(!isset($all['items'][$title]), $label . ' is not listed');
     }
     $tools = bts_request($site, '/admin/tools.php', $owner);
@@ -675,12 +689,6 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         PHP, ['id' => $editedId]);
     bts_request($site, '/admin/editor-recovery.php', $owner, ['csrf_token' => bts_token($screen['body']), 'post_id' => (string)$editedId, 'blocks' => (string)$forgery['ordinal'], 'content_hash' => $forgery['hash'], 'plan' => $forgery['plan']]);
     bts_check(editor_recovery_state($site, $editedId) === $state, 'A request to restore an unsure block changes nothing');
-    $pageId = (int)$ids['about-page'];
-    $state = editor_recovery_state($site, $pageId);
-    $pageHash = (string)bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/link-recovery.php"; $statement = $pdo->prepare("SELECT * FROM `" . $prefix . "posts` WHERE id = ?"); $statement->execute([(int)$arguments["id"]]); bts_out(bms_link_recovery_content_hash(bms_database_row_to_content_page($statement->fetch(PDO::FETCH_ASSOC))));', ['id' => $pageId]);
-    $pagePlan = hash('sha256', 'editor-recovery' . "\n" . $pageId . "\n" . json_encode([0 => ['from' => 3, 'to' => 7, 'insert' => null, 'original' => hash('sha256', "- One\n  - One A\n  - One B\n- Two\n    - Two A, deeper")]], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-    bts_request($site, '/admin/editor-recovery.php', $owner, ['csrf_token' => bts_token($screen['body']), 'post_id' => (string)$pageId, 'blocks' => '0', 'content_hash' => $pageHash, 'plan' => $pagePlan]);
-    bts_check(editor_recovery_state($site, $pageId) === $state, 'A request to restore a block of a Page changes nothing');
     $guest = [];
     $anonymous = bts_request($site, '/admin/editor-recovery.php', $guest);
     bts_check($anonymous['status'] === 302 && str_contains($anonymous['location'], 'login.php'), 'The screen asks a visitor to sign in');
@@ -714,6 +722,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
 
     // Restore every found block of every post.
     $all = editor_recovery_all_pages($site, $owner);
+    $pageBefore = editor_recovery_state($site, (int)$ids['about-page']);
     $restored = [];
     foreach ($posts as $slug => $post) {
         $item = $all['items'][$post['title']] ?? null;
@@ -731,6 +740,11 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     $draft = editor_recovery_state($site, (int)$ids['draft-post'])['row'];
     $scheduledRow = editor_recovery_state($site, (int)$ids['scheduled-post'])['row'];
     bts_check($draft['status'] === 'draft' && $scheduledRow['status'] === 'scheduled' && (string)$scheduledRow['scheduled_at'] === '2031-01-01 00:00:00', 'A draft stays a draft and a scheduled post stays scheduled');
+    $pageAfter = editor_recovery_state($site, (int)$ids['about-page']);
+    $pageNewest = end($pageAfter['revisions']);
+    bts_check(count($pageAfter['revisions']) === count($pageBefore['revisions']) + 1 && $pageNewest['content_body'] === $posts['about-page']['body'] && ($pageNewest['post_type'] ?? '') === 'page'
+        && editor_recovery_other_columns($pageAfter['row']) === editor_recovery_other_columns($pageBefore['row']),
+        'Restoring a Page\'s block keeps the Page as it was as a revision of the Page and changes no other field');
     $all = editor_recovery_all_pages($site, $owner);
     $left = [];
     foreach ($all['items'] as $title => $item) {
@@ -747,13 +761,13 @@ bts_section('Editor recovery screen', static function () use ($source): void {
     $owner = bts_login($empty);
     $response = bts_request($empty, '/admin/editor-recovery.php', $owner);
     $screen = editor_recovery_read_screen($response['body']);
-    bts_check($response['status'] === 200 && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post has a revision') && !$screen['risk'],
+    bts_check($response['status'] === 200 && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post or Page has a revision') && !$screen['risk'],
         'A site without revisions says no rewritten blocks were found, with no Restore label');
     editor_recovery_seed($empty, ['owner-edit' => ['title' => 'Only edited', 'status' => 'published', 'type' => 'stream', 'body' => "One paragraph, edited.\n\n- One\n  - One A\n", 'revisions' => [['body' => "One paragraph.\n\n- One\n  - One A\n", 'status' => 'published']], 'restored' => null]]);
     $response = bts_request($empty, '/admin/editor-recovery.php', $owner);
     $screen = editor_recovery_read_screen($response['body']);
-    bts_check($response['status'] === 200 && $screen['items'] === [] && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post holds a block that the editor of v0.5.0 to v0.8.7 made')
-        && ($screen['summary']['Stream Posts with revisions'] ?? '') === '1' && !$screen['risk'] && $screen['next'] === '',
+    bts_check($response['status'] === 200 && $screen['items'] === [] && $screen['empty'] === 'No rewritten blocks were found.' && str_contains($response['body'], 'No Stream Post or Page holds a block that the editor of v0.5.0 to v0.8.7 made')
+        && ($screen['summary']['Posts and Pages with revisions'] ?? '') === '1' && !$screen['risk'] && $screen['next'] === '',
         'A site whose posts the owner only edited says no rewritten blocks were found, with no Restore label (' . editor_recovery_show($screen['summary']) . ')');
 });
 
@@ -1033,7 +1047,7 @@ bts_section('Editor recovery with a large archive at memory_limit=128M', static 
             bts_check(count($result['screen']['items']) === 20 && $blocks($result) === 40 && ($result['screen']['summary']['Rewritten blocks on this page'] ?? '') === '40 found, 0 unsure',
                 'The ' . $label . ' lists 20 posts with their 2 found blocks each (' . count($result['screen']['items']) . ' posts, ' . $blocks($result) . ' blocks)');
         }
-        bts_check(($results['first page']['screen']['summary']['Stream Posts with revisions'] ?? '') === (string)$largeCount, 'The summary counts all ' . number_format($largeCount) . ' posts');
+        bts_check(($results['first page']['screen']['summary']['Posts and Pages with revisions'] ?? '') === (string)$largeCount, 'The summary counts all ' . number_format($largeCount) . ' posts');
         bts_check(array_key_first($results['first page']['screen']['items']) === 'Archived post ' . ($largeCount - 1) && array_key_first($results['next page']['screen']['items']) === 'Archived post ' . ($largeCount - 21),
             'Older posts continues where the first page ended (' . array_key_first($results['next page']['screen']['items']) . ')');
         $quiet = $results['page of posts without results'];

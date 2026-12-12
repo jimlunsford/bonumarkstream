@@ -16,7 +16,8 @@ try {
     if (bms_find_database_content_by_slug_status((string)$draft['slug'], 'draft', 'page')) {
         throw new RuntimeException('A draft page already uses this slug.');
     }
-    bms_update_existing_page($page, $draft, 'pages/drafts', $draftFile);
+    // The published Page is kept as a revision, as unpublishing a Stream Post keeps one.
+    bms_update_existing_page($page, $draft, 'pages/drafts', $draftFile, true);
     bms_flash('Moved page “' . $draft['title'] . '” back to drafts.', 'success');
     bms_redirect(bms_admin_url('page-edit.php?type=draft&file=' . urlencode($draftFile)));
 } catch (Throwable $e) {

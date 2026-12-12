@@ -481,6 +481,7 @@ bts_check($response['status'] === 302 && $row('menu-fixture-page-delete') === nu
 
 // The Page editor speaks of Pages (Work 62C): its Screen Controls list the
 // Page cards, and its Publish card and phone action bar name Page actions.
+// A saved Page's editor also has the Revisions card (Work 65E).
 $pageEditors = [
     'New' => ['/admin/page-new.php', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form'], '', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Options']],
     'Draft' => ['/admin/page-edit.php?type=draft&file=alpha.md', ['Preview → /admin/preview.php?type=page-draft&file=alpha.md&frame=1', 'Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Move Draft Page to Trash → trash-post-action-form /admin/page-delete.php'],
@@ -491,8 +492,9 @@ $pageEditors = [
 foreach ($pageEditors as $kind => [$path, $publish, $note, $phone]) {
     $html = bts_request($site, $path, $owner)['body'];
     $editor = bms_pages_test_editor($html);
-    bts_check($editor['toggles'] === ['page-url' => 'Page URL → Page URL', 'page-settings' => 'Page Settings → Page Settings'],
-        $kind . ' Page editor\'s Screen Controls toggle the Page URL and Page Settings cards only (' . implode('; ', $editor['toggles']) . ')');
+    $cards = ['page-url' => 'Page URL → Page URL', 'page-settings' => 'Page Settings → Page Settings'] + ($kind === 'New' ? [] : ['revisions' => 'Revisions → Revisions']);
+    bts_check($editor['toggles'] === $cards,
+        $kind . ' Page editor\'s Screen Controls toggle the Page URL and Page Settings cards' . ($kind === 'New' ? ' only' : ', and its Revisions card') . ' (' . implode('; ', $editor['toggles']) . ')');
     bts_check($editor['publish'] === $publish, $kind . ' Page editor\'s Publish card offers Page actions (' . implode('; ', $editor['publish']) . ')');
     bts_check($editor['note'] === $note && !str_contains($html, 'when the post has unsaved edits'), $kind . ' Page editor\'s preview guidance speaks of the page (' . ($editor['note'] ?: 'none') . ')');
     bts_check($editor['phone'] === $phone, $kind . ' Page editor\'s phone action bar offers ' . implode(', ', array_map(static fn(string $item): string => explode(' → ', $item)[0], $phone)) . ' (' . implode('; ', $editor['phone']) . ')');

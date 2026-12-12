@@ -288,23 +288,29 @@ function bms_stream_settings_fields(array $page, string $section): void
 
 
 
+/**
+ * The editor's Revisions card for a Stream Post or a Page: how many
+ * revisions it has, and a link to them.
+ */
 function bms_stream_revision_fields(array $page): void
 {
     $slug = (string)($page['slug'] ?? '');
+    $isPage = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page';
     $count = 0;
     if ($slug !== '') {
         try {
-            $count = bms_revision_count_for_slug($slug);
+            $count = bms_revision_count_for_slug($slug, $isPage ? 'page' : 'stream');
         } catch (Throwable $e) {
             $count = 0;
         }
     }
-    $url = bms_admin_url('revisions.php' . ($slug !== '' ? '?slug=' . urlencode($slug) : ''));
+    $query = array_filter(['type' => $isPage ? 'page' : '', 'slug' => $slug], static fn(string $value): bool => $value !== '');
+    $url = bms_admin_url('revisions.php' . ($query !== [] ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : ''));
     ?>
     <section class="side-card revisions-card editor-secondary-card" data-editor-card="revisions" data-editor-default-collapsed="1" aria-label="Revisions">
       <h3>Revisions</h3>
       <div class="source-row"><span>Saved versions</span><strong><?= (int)$count ?></strong></div>
-      <p class="field-help">Bonumark Stream keeps database revision snapshots so you have a recovery path when content changes.</p>
+      <p class="field-help">Bonumark Stream keeps database revision snapshots so you have a recovery path when content changes.<?= $isPage ? ' A Page keeps one each time it is saved; saves made before Pages kept revisions have none.' : '' ?></p>
       <a class="button-link secondary" href="<?= htmlspecialchars($url, ENT_QUOTES, 'UTF-8') ?>">View Revisions</a>
     </section>
     <?php
@@ -377,10 +383,15 @@ function bms_stream_media_fields(array $page = []): void
 }
 
 
-function bms_editor_screen_controls_action(string $contentType = 'stream'): array
+/**
+ * The editor's Screen Controls as a header action. $revisions says whether
+ * the editor shows a Revisions card: a Stream Post editor always lists it,
+ * and a Page editor when it edits a saved Page (Pages keep revisions).
+ */
+function bms_editor_screen_controls_action(string $contentType = 'stream', ?bool $revisions = null): array
 {
     ob_start();
-    bms_editor_screen_controls($contentType);
+    bms_editor_screen_controls($contentType, $revisions);
     return [
         'html' => ob_get_clean(),
         'class' => 'editor-screen-controls-action',
@@ -388,9 +399,10 @@ function bms_editor_screen_controls_action(string $contentType = 'stream'): arra
 }
 
 
-function bms_editor_screen_controls(string $contentType = 'stream'): void
+function bms_editor_screen_controls(string $contentType = 'stream', ?bool $revisions = null): void
 {
     $isPageContent = $contentType === 'page';
+    $revisions ??= !$isPageContent;
     ?>
     <section class="editor-screen-controls" data-editor-screen-controls-shell aria-label="Editor screen controls">
       <button type="button" class="secondary-button compact-button screen-controls-toggle" data-screen-controls-toggle aria-expanded="false" aria-controls="editor-screen-controls-panel">Screen Controls</button>
@@ -409,6 +421,7 @@ function bms_editor_screen_controls(string $contentType = 'stream'): void
             <?php if ($isPageContent): ?>
               <label><input type="checkbox" data-screen-card-toggle="page-url" checked> Page URL</label>
               <label><input type="checkbox" data-screen-card-toggle="page-settings" checked> Page Settings</label>
+              <?php if ($revisions): ?><label><input type="checkbox" data-screen-card-toggle="revisions" checked> Revisions</label><?php endif; ?>
             <?php else: ?>
               <label><input type="checkbox" data-screen-card-toggle="post-url" checked> Post URL</label>
               <label><input type="checkbox" data-screen-card-toggle="stream-post" checked> Stream Post</label>

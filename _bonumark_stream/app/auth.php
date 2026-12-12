@@ -1003,6 +1003,10 @@ function bms_require_revision_access(array $revision): void
 {
     $authorId = bms_revision_original_author_id($revision);
     bms_require_capability('restore_revisions', ['author_id' => (int)$authorId]);
+    if (bms_revision_post_type($revision) === 'page') {
+        // A Page's revision is the Page's: those who manage Pages may use it.
+        bms_require_capability('manage_pages');
+    }
 }
 
 function bms_require_content_file_access(string $section, string $filename, string $capability = 'edit_content', array $page = []): void

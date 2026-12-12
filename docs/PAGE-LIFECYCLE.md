@@ -1,6 +1,6 @@
 # Page lifecycle contract
 
-How Bonumark Stream creates a Page and restores one from Trash, and what each promises when a step fails. Both functions are in `_bonumark_stream/app/pages.php`.
+How Bonumark Stream creates a Page, restores one from Trash, and keeps its revisions, and what each promises when a step fails. The functions are in `_bonumark_stream/app/pages.php` and `_bonumark_stream/app/database.php`.
 
 ## Creating a Page
 
@@ -27,6 +27,16 @@ The term helpers are shared with `bms_upsert_database_content()`, `bms_sync_stre
 - It creates the Page with `bms_insert_new_page()`, in that function's own savepoint, and then deletes exactly one Trash row.
 - It returns only after the commit or the savepoint release succeeds. On any failure it rolls back: no Page is created, the Trash item stays, and the error reaches the caller.
 
+## Keeping revisions
+
+A Page keeps revisions as a Stream Post does. `bms_update_existing_page()` keeps one when it is asked to, through `bms_record_revision_from_page()`.
+
+- Saving a Page from the Page editor, and moving it to drafts, keep the Page as it stood before the change as a revision. The revision is written in the change's own transaction, so a change that fails keeps none. Publishing a draft with **Publish page** keeps none, as publishing a Stream Post keeps none.
+- A restore in Admin → System → **Recovery** keeps the Page as it stood before the restore as a revision, as it does for a Stream Post.
+- Each revision records the post type of what it was saved from (migration 0041), so a Page's revisions are listed, compared, and restored apart from those of a Stream Post with the same slug. The Page editor's **Revisions** card and a Page's Actions menu open them.
+- **Restore Over Current** writes the fields the Page editor saves (title, slug, date, descriptions, indexing setting, and body) back on the Page with the revision's file name or slug, through `bms_update_existing_page()`, which keeps the Page as it stood as a revision first. When no such Page is there, the revision becomes a new Page. **Restore as Draft** always makes a new draft Page, under a slug of its own when the revision's slug is taken.
+- Revisions are kept as long as a Stream Post's are. Saves made before migration 0041 kept no revision of a Page, and none is made up for them.
+
 ## What is not promised
 
 - An error that ends the whole transaction, such as an InnoDB deadlock, can discard a caller's earlier uncommitted work.
@@ -42,6 +52,9 @@ With a disposable database, set `BMS_DB_HOST`, `BMS_DB_NAME`, `BMS_DB_USER`, `BM
 php scripts/page-creation-runtime-test.php
 php scripts/page-restore-runtime-test.php
 php scripts/page-lifecycle-runtime-test.php
+php scripts/admin-content-runtime-test.php
 ```
+
+`scripts/admin-content-runtime-test.php` covers a Page's revisions on the Revisions screens (Pages keep revisions), and `scripts/page-lifecycle-runtime-test.php` the revision each save keeps.
 
 `scripts/page-creation-runtime-test.php` also runs its Chrome check of a failed creation, its retry with the same slug, and success when `BMS_CREATION_BROWSER_REPORT` names a folder for its report and `NODE_PATH` finds `playwright-core`. The tests inject their faults only into their own disposable copies of the application, never into application code.

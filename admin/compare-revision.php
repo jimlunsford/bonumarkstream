@@ -42,10 +42,11 @@ if ($revisionSource === '') {
 $currentSource = '';
 $currentLabel = '';
 $slug = bms_slugify((string)$revision['slug']);
+$postType = bms_revision_post_type($revision);
 foreach (['published', 'draft'] as $status) {
-    $currentPost = bms_find_database_content_by_slug_status($slug, $status, 'stream');
+    $currentPost = bms_find_database_content_by_slug_status($slug, $status, $postType);
     if ($currentPost) {
-        $section = $status === 'published' ? 'published' : 'drafts';
+        $section = bms_section_for_content($postType, $status);
         $filename = basename((string)($currentPost['filename'] ?? ($slug . '.md')));
         bms_require_content_file_access($section, $filename, 'edit_content', $currentPost);
         $currentSource = (string)($currentPost['body'] ?? '');
@@ -55,7 +56,7 @@ foreach (['published', 'draft'] as $status) {
 }
 $diff = bms_diff_lines($revisionSource, $currentSource);
 bms_admin_header('Compare Revision', [
-    ['label' => 'Revisions', 'href' => bms_admin_url('revisions.php?slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
+    ['label' => 'Revisions', 'href' => bms_admin_url('revisions.php?' . ($postType === 'page' ? 'type=page&' : '') . 'slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
 ]);
 ?>
 <section class="panel page-intro-panel"><p class="eyebrow">Revision comparison</p><h2><?= htmlspecialchars((string)($revision['title'] ?: $revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>

@@ -10,10 +10,24 @@ $viewRevision = $viewId > 0 ? bms_get_revision($viewId) : null;
 if ($viewRevision) {
     bms_require_revision_access($viewRevision);
 }
-$revisions = bms_list_revisions($slug !== '' ? $slug : null, 150);
+// The revisions of Stream Posts, or with type=page of Pages; a revision
+// that is open is listed with its own kind.
+$postType = isset($_GET['type']) ? ((string)$_GET['type'] === 'page' ? 'page' : 'stream') : ($viewRevision ? bms_revision_post_type($viewRevision) : 'stream');
+$isPage = $postType === 'page';
+if ($isPage) {
+    bms_require_capability('manage_pages');
+}
+$revisions = bms_list_revisions($slug !== '' ? $slug : null, 150, $postType);
+$listUrl = static function (array $query) use ($isPage): string {
+    $query = array_filter(['type' => $isPage ? 'page' : ''] + $query, static fn(string $value): bool => $value !== '');
+    return bms_admin_url('revisions.php' . ($query !== [] ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : ''));
+};
 
-$title = $slug !== '' ? 'Revisions: ' . $slug : 'Revisions';
-bms_admin_header($title, [
+$title = ($isPage ? 'Page revisions' : 'Revisions') . ($slug !== '' ? ': ' . $slug : '');
+bms_admin_header($title, $isPage ? [
+    ['label' => 'Pages', 'href' => bms_admin_url('pages.php'), 'style' => 'secondary'],
+    ['label' => 'Trash', 'href' => bms_admin_url('pages.php?status=trash'), 'style' => 'secondary'],
+] : [
     ['label' => 'Stream Posts', 'href' => bms_admin_url('content.php'), 'style' => 'secondary'],
     ['label' => 'Trash', 'href' => bms_admin_url('content.php?status=trash'), 'style' => 'secondary'],
 ]);
@@ -56,11 +70,11 @@ bms_admin_header($title, [
   <?php if (!$revisions): ?>
     <div class="empty-state">
       <h2>No revisions found.</h2>
-      <p>Revisions appear after drafts or published Stream Posts are edited.</p>
+      <p><?= $isPage ? 'Revisions appear after a Page is saved. A Page keeps one each time it is saved; saves made before Pages kept revisions have none.' : 'Revisions appear after drafts or published Stream Posts are edited.' ?></p>
     </div>
   <?php else: ?>
     <table class="admin-table content-table">
-      <thead><tr><th>Stream Post</th><th>Status</th><th>Author</th><th>Created</th><th>Content</th></tr></thead>
+      <thead><tr><th><?= $isPage ? 'Page' : 'Stream Post' ?></th><th>Status</th><th>Author</th><th>Created</th><th>Content</th></tr></thead>
       <tbody>
       <?php foreach ($revisions as $revision): ?>
         <?php
@@ -73,7 +87,7 @@ bms_admin_header($title, [
           <td class="title-column">
             <strong><?= htmlspecialchars($displayTitle, ENT_QUOTES, 'UTF-8') ?></strong>
             <div class="row-actions">
-              <a href="<?= htmlspecialchars(bms_admin_url('revisions.php?view=' . (int)$revision['id'] . ($slug !== '' ? '&slug=' . urlencode($slug) : '')), ENT_QUOTES, 'UTF-8') ?>">View Content</a>
+              <a href="<?= htmlspecialchars($listUrl(['view' => (string)(int)$revision['id'], 'slug' => $slug]), ENT_QUOTES, 'UTF-8') ?>">View Content</a>
               <span>|</span>
               <a href="<?= htmlspecialchars(bms_admin_url('compare-revision.php?id=' . (int)$revision['id']), ENT_QUOTES, 'UTF-8') ?>">Compare</a>
               <?php if ($exists): ?>

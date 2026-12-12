@@ -6,11 +6,13 @@
  * from the full Admin editor, even a link nobody touched, and the Link button
  * has written such addresses as # since v0.5.30. A save keeps the version
  * before it as a revision, so the original address is often still in an
- * earlier revision of the same Stream Post.
+ * earlier revision of the same Stream Post or Page. A Page keeps revisions of
+ * the saves made since Pages began keeping them, and none of earlier ones.
  *
  * Reading changes nothing. bms_link_recovery_restore() puts original
- * addresses back only when the owner asks, through the Stream Post body save
- * that Quick edit uses, after the version before it is kept as a revision.
+ * addresses back only when the owner asks, through the body save that Quick
+ * edit uses (bms_update_post_body()), after the version before it is kept as
+ * a revision.
  *
  * Links are read the way the public renderer reads them
  * (bms_inline_markdown()): code blocks and code spans hold no links, images
@@ -362,7 +364,8 @@ function bms_link_recovery_revision_list(array $row, int $limit = BMS_LINK_RECOV
     $sql = 'SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE post_id = ?';
     $parameters = [$postId];
     if ((string)($row['post_type'] ?? '') === 'stream' && trim((string)($row['slug'] ?? '')) !== '') {
-        $sql = 'SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE post_id = ? OR (post_id IS NULL AND slug = ? AND created_at >= ?)';
+        $sql = 'SELECT id, created_at, status FROM ' . bms_table('revisions') . ' WHERE post_id = ? OR (post_id IS NULL AND slug = ? AND created_at >= ?'
+            . (bms_revisions_post_type_ready() ? " AND post_type = 'stream'" : '') . ')';
         $parameters = [$postId, (string)$row['slug'], (string)($row['created_at'] ?? '1970-01-01 00:00:00')];
     }
     $statement = bms_db()->prepare($sql . ' ORDER BY id DESC LIMIT ' . max(1, $limit));
@@ -574,15 +577,20 @@ function bms_link_recovery_plan_fingerprint(int $postId, array $plan): string
     return hash('sha256', $postId . "\n" . json_encode($plan, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 }
 
-/** Whether Restore is offered for an item: Stream Posts only, since Pages keep no revisions. */
+/**
+ * Whether Restore is offered for an item: a Stream Post's, and a Page's once
+ * Pages keep revisions (migration 0041), since a restore keeps the version
+ * before it as a revision.
+ */
 function bms_link_recovery_item_restorable(array $item): bool
 {
-    return ($item['post_type'] ?? '') === 'stream';
+    $postType = (string)($item['post_type'] ?? '');
+    return $postType === 'stream' || ($postType === 'page' && bms_revisions_post_type_ready());
 }
 
 /**
- * Put original addresses back into one Stream Post: the links numbered
- * $ordinals among its # links, as the screen showed them. $contentHash and
+ * Put original addresses back into one Stream Post or Page: the links
+ * numbered $ordinals among its # links, as the screen showed them. $contentHash and
  * $fingerprint are the hash and plan fingerprint the screen showed; when
  * either no longer matches, nothing is written. The write itself succeeds
  * only while the post is still exactly as it was read here, so an edit
@@ -600,8 +608,8 @@ function bms_link_recovery_restore(int $postId, array $ordinals, string $content
         throw new BmsLinkRecoveryRefused('That post was not found. Nothing was restored.');
     }
     $page = bms_database_row_to_content_page($row);
-    if ($page['post_type'] !== 'stream') {
-        throw new BmsLinkRecoveryRefused('Pages keep no revisions, so Restore is not offered for them. Nothing was restored.');
+    if (!bms_link_recovery_item_restorable($page)) {
+        throw new BmsLinkRecoveryRefused('Pages keep revisions once the upgrade has finished, so Restore is not offered for them yet. Nothing was restored.');
     }
     $title = (string)$page['title'];
     if (!hash_equals(bms_link_recovery_content_hash($page), $contentHash)) {
@@ -640,7 +648,7 @@ function bms_link_recovery_restore(int $postId, array $ordinals, string $content
         $authorId = (int)$page['author_id'];
     }
     try {
-        bms_update_stream_post_body($page, $body, ['source' => 'link_recovery', 'exact' => true, 'unchanged' => $row]);
+        bms_update_post_body($page, $body, ['source' => 'link_recovery', 'exact' => true, 'unchanged' => $row]);
     } catch (BmsStreamPostChanged $e) {
         throw new BmsLinkRecoveryRefused('“' . $title . '” changed after this page loaded, so nothing was restored. Review its links again.');
     }
