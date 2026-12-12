@@ -12,6 +12,11 @@
  *   and the card after it in the line color: each side's color, and the
  *   pixel Chrome drew on the top border, which is that color laid over what
  *   Chrome draws there without the border.
+ * - Each photo of a post's gallery, on Home and on the post's own page,
+ *   fills its tile: where its box, its size and its object-fit put the
+ *   photo, clipped by the tile, is the whole tile. Its object-fit is the
+ *   gallery's --bms-media-gallery-object-fit, cover, and becomes contain
+ *   when the gallery sets the property to contain.
  *
  * BMS_PUBLIC_DRAWING_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Needs Chrome and the
@@ -61,6 +66,20 @@ function drawing_border_drawn(array $card): bool
     return true;
 }
 
+/** Whether two boxes, [left, top, width, height], are the same within a pixel. */
+function drawing_same_box(mixed $a, mixed $b): bool
+{
+    if (!is_array($a) || !is_array($b) || count($a) !== 4 || count($b) !== 4 || $a[2] <= 0 || $a[3] <= 0) {
+        return false;
+    }
+    foreach ([0, 1, 2, 3] as $index) {
+        if (abs((float)$a[$index] - (float)$b[$index]) > 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bts_section('Public pages in Chrome', static function () use ($source): void {
     if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core for the public pages (set NODE_PATH)')) {
         return;
@@ -95,6 +114,18 @@ bts_section('Public pages in Chrome', static function () use ($source): void {
             'At ' . $label . ", Home's pinned card has a border in the accent line color on every side, and the card after it in the line color (" . bts_show(['accent line' => $accent, 'line' => $line, 'pinned' => $pinned['colors'] ?? null, 'next' => $next['colors'] ?? null]) . ')');
         bts_check(drawing_border_drawn($pinned) && drawing_border_drawn($next) && ($pinned['colors'][0] ?? '') === $accent,
             'At ' . $label . ", Chrome draws the pinned card's top border in the accent line color, and the next card's in the line color (drawn " . bts_show($pinned['drawn'] ?? null) . ' over ' . bts_show($pinned['under'] ?? null) . ', and ' . bts_show($next['drawn'] ?? null) . ' over ' . bts_show($next['under'] ?? null) . ')');
+
+        foreach (['home' => 'on Home', 'post' => 'on its own page'] as $where => $place) {
+            $gallery = (array)($result[$size]['gallery'][$where] ?? []);
+            $tiles = (array)($gallery['tiles'] ?? []);
+            $filled = count($tiles) === 3;
+            foreach ($tiles as $tile) {
+                $filled = $filled && !empty($tile['loaded']) && drawing_same_box($tile['shown'] ?? null, $tile['tile'] ?? null);
+            }
+            bts_check($filled, 'At ' . $label . ", each of the three photos of a post's gallery " . $place . ' fills its tile (' . implode('; ', array_map(static fn(array $tile): string => 'tile ' . bts_show($tile['tile'] ?? null) . ', photo shown ' . bts_show($tile['shown'] ?? null) . ' with ' . ($tile['fit'] ?? '?'), $tiles)) . ')');
+            bts_check(($gallery['property'] ?? '') === 'cover' && array_column($tiles, 'fit') === ['cover', 'cover', 'cover'] && ($gallery['contain'] ?? null) === ['contain', 'contain', 'contain'],
+                'At ' . $label . ", the gallery's photos " . $place . ' take their object-fit from --bms-media-gallery-object-fit: cover as the theme sets it, contain once the gallery sets contain (' . bts_show([$gallery['property'] ?? null, array_column($tiles, 'fit'), $gallery['contain'] ?? null]) . ')');
+        }
     }
 
     $errors = (array)($result['errors'] ?? []);

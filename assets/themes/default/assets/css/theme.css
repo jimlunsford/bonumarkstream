@@ -1242,6 +1242,13 @@ body.bonumark-public .stream-card-media video {
   object-fit: contain;
 }
 
+/* A gallery photo fills its tile, as core's gallery sets, instead of the height a single photo takes. */
+body.bonumark-public .stream-media-gallery .stream-media-gallery-image {
+  height: 100%;
+  max-height: none;
+  object-fit: var(--bms-media-gallery-object-fit);
+}
+
 body.bonumark-public .stream-card-media audio {
   width: 100%;
   display: block;

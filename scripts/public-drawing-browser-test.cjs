@@ -14,6 +14,14 @@
 //            top border, the pixel Chrome drew, then the pixel it draws
 //            there with the border made transparent; tokens, the theme's
 //            line and accent line colors
+//   gallery  per page (Home's card of the harbor-walk post, the post's own
+//            page), the gallery's --bms-media-gallery-object-fit and, per
+//            tile, whether its photo loaded, the photo's object-fit and
+//            object-position, the tile's box and the part of it the photo
+//            shows (its box, its size and its fit decide where it is drawn,
+//            and the tile and the image clip it); under contain, each
+//            photo's object-fit once the gallery sets the property to
+//            contain
 //
 //   errors   page errors and failed steps
 const {chromium} = require('playwright-core');
@@ -62,6 +70,32 @@ const tokenColors = (names) => Object.fromEntries(names.map((name) => {
   probe.remove();
   return [name, value];
 }));
+
+// Runs in the page: each tile of a gallery, and where its photo shows.
+const galleryTiles = (gallery) => Array.from(gallery.querySelectorAll('.stream-media-gallery-item')).map((tile) => {
+  const image = tile.querySelector('.stream-media-gallery-image');
+  const style = getComputedStyle(image);
+  const box = image.getBoundingClientRect();
+  const frame = tile.getBoundingClientRect();
+  const across = box.width / image.naturalWidth;
+  const down = box.height / image.naturalHeight;
+  const scale = {cover: Math.max(across, down), contain: Math.min(across, down), none: 1, 'scale-down': Math.min(1, across, down)}[style.objectFit];
+  const width = scale === undefined ? box.width : image.naturalWidth * scale;
+  const height = scale === undefined ? box.height : image.naturalHeight * scale;
+  const [x, y] = style.objectPosition.split(' ').map((value) => parseFloat(value) / 100);
+  const left = Math.max(box.left + (box.width - width) * x, box.left, frame.left);
+  const top = Math.max(box.top + (box.height - height) * y, box.top, frame.top);
+  const right = Math.min(box.left + (box.width - width) * x + width, box.right, frame.right);
+  const bottom = Math.min(box.top + (box.height - height) * y + height, box.bottom, frame.bottom);
+  const round = (value) => Math.round(value * 10) / 10;
+  return {
+    loaded: image.complete && image.naturalWidth > 0,
+    fit: style.objectFit,
+    position: style.objectPosition,
+    tile: [frame.left, frame.top, frame.width, frame.height].map(round),
+    shown: [left, top, Math.max(0, right - left), Math.max(0, bottom - top)].map(round),
+  };
+});
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
@@ -123,6 +157,25 @@ const tokenColors = (names) => Object.fromEntries(names.map((name) => {
           record.pinned[name] = card;
         }
       });
+
+      // A post's gallery, on Home and on the post's own page.
+      record.gallery = {};
+      for (const [name, address, selector] of [['home', '/', '[data-stream-url="/stream/harbor-walk/"] .stream-media-gallery'], ['post', '/stream/harbor-walk/', '.stream-media-gallery']]) {
+        await step('Gallery on ' + name, async () => {
+          await page.goto(base + address);
+          const gallery = page.locator(selector).first();
+          await gallery.scrollIntoViewIfNeeded();
+          await gallery.evaluate((element) => Promise.race([
+            Promise.all(Array.from(element.querySelectorAll('img')).map((image) => image.decode().catch(() => null))),
+            new Promise((resolve) => setTimeout(resolve, 5000)),
+          ]));
+          const state = {property: await gallery.evaluate((element) => getComputedStyle(element).getPropertyValue('--bms-media-gallery-object-fit').trim()), tiles: await gallery.evaluate(galleryTiles)};
+          await gallery.evaluate((element) => element.style.setProperty('--bms-media-gallery-object-fit', 'contain'));
+          state.contain = (await gallery.evaluate(galleryTiles)).map((tile) => tile.fit);
+          await gallery.evaluate((element) => element.style.removeProperty('--bms-media-gallery-object-fit'));
+          record.gallery[name] = state;
+        });
+      }
       await context.close();
     }
   } catch (error) {
