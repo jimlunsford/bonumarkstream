@@ -542,6 +542,16 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         'The place editor\'s empty preview has the --admin-border outline, and a preview with a label the stronger --admin-border-strong (' . bts_show([$empty['border'] ?? null, $filled['border'] ?? null]) . ')');
     bts_check(!empty($empty['markerHidden']) && isset($filled['markerHidden']) && empty($filled['markerHidden']) && !empty($filled['markerShown']) && !empty($editor['cleared']['markerHidden']),
         'The place editor marks the preview marker hidden while no public label exists, and shows it once a name is typed (' . bts_show([$empty['markerHidden'] ?? null, $filled['markerHidden'] ?? null, $filled['markerShown'] ?? null, $editor['cleared']['markerHidden'] ?? null]) . ')');
+    $drawnWhileHidden = [];
+    foreach (['empty' => $empty, 'filled' => $filled, 'cleared' => (array)($editor['cleared'] ?? [])] as $state => $preview) {
+        foreach (['marker', 'secondary'] as $part) {
+            if (!isset($preview[$part . 'Hidden'], $preview[$part . 'Shown']) || (!empty($preview[$part . 'Hidden']) && !empty($preview[$part . 'Shown']))) {
+                $drawnWhileHidden[] = $state . ' ' . $part;
+            }
+        }
+    }
+    bts_check($drawnWhileHidden === [] && !empty($empty['markerHidden']) && !empty($editor['cleared']['markerHidden']),
+        "The place editor draws neither the preview marker nor the preview's second line while it is hidden, as when no name is typed (" . ($drawnWhileHidden === [] ? 'none drawn while hidden' : 'drawn while hidden: ' . implode(', ', $drawnWhileHidden)) . ')');
     bts_check(($filled['icon'] ?? null) === ['width' => 20, 'height' => 20, 'fill' => 'none', 'stroke' => '1.8px'], "The place editor's preview marker is a 20-pixel outline pin (" . bts_show($filled['icon'] ?? null) . ')');
     $editorLayout = (array)($editor['layout'] ?? []);
     $wideEditor = (array)($editorLayout['desktop'] ?? []);

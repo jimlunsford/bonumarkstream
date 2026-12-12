@@ -502,6 +502,8 @@ const editorState = (element, selectors) => {
           border: getComputedStyle(container).borderTopColor,
           markerHidden: marker.hidden,
           markerShown: shown(marker),
+          secondaryHidden: container.querySelector('[data-place-preview-secondary]').hidden,
+          secondaryShown: shown(container.querySelector('[data-place-preview-secondary]')),
           icon: {width: Math.round(icon.width), height: Math.round(icon.height), fill: getComputedStyle(marker.querySelector('svg')).fill, stroke: getComputedStyle(marker.querySelector('svg')).strokeWidth},
         };
       });
