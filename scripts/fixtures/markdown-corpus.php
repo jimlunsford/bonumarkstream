@@ -162,9 +162,10 @@ function corpus_cases(): array
             ['p', 'here.', '!', 'here.', 'here.!'],
             ['p', 'after.', ' Edited.', 'after.', 'after. Edited.'],
         ]],
-        // Work 65A: an address in angle brackets can run on to the next line
-        // of its paragraph, where the new line reads as a space; a line
-        // break inside it leaves the link as text.
+        // Work 65A: an address in angle brackets is on one line, as
+        // CommonMark reads it: a link or an image whose address in angle
+        // brackets runs on to the next line, or holds a line break, stays
+        // text.
         ['link-angle-lines', "A [split address](<https://example.com/docs/split\nhalf.html> \"Split\") and ![a split image](</media/2026/01/split\nhalf.jpg>) here.\n\nA [broken address](<https://example.com/a  \nb.html>) stays text.", [
             ['p', 'here.', '!', 'here.', 'here.!'],
         ]],

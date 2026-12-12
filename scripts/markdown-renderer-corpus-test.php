@@ -85,10 +85,11 @@
  *   inputs and from pairs 31 to 33 deep.
  * - Item 5, two rules made plain: an address in angle brackets, as in
  *   [text](<address>), is read, spaces and parentheses included, in links,
- *   images, images inside links, and media links, and can run on to the
- *   next line of its paragraph, where the new line reads as a space; a
- *   bare address ends before a quotation mark or an angle bracket, and one
- *   that ends in & keeps it, shown once. The corpus cases
+ *   images, images inside links, and media links, on one line, as
+ *   CommonMark reads it: one that runs on to the next line is not read, and
+ *   its link or image stays text; a bare address ends before a quotation
+ *   mark or an angle bracket, and one that ends in & keeps it, shown once.
+ *   The corpus cases
  *   link-angle-brackets, link-angle-lines, and bare-address-ends must
  *   render 7afeee0's HTML with each of these. The first line keeps the
  *   rule 213602e has: on the public page, a first line of just # takes its
@@ -98,7 +99,8 @@
  *   javascript: and data: addresses, and long addresses. Node.js checks
  *   that MD_ANGLE and MD_BARE_ADDRESS in assets/editor.js read what the
  *   server reads from 6,000 generated inputs each, MD_ANGLE in a
- *   paragraph's text as the editor holds it.
+ *   paragraph's text as the editor holds it, where neither reads an
+ *   address whose brackets hold a new line.
  * - Item 6, heading ids: they stay as they were, so links to a heading's
  *   anchor keep working. An id is made from the heading as written, its
  *   link addresses and titles included, whatever the heading shows. Every
@@ -207,8 +209,11 @@ $work65a = [
     // Item 5: an address in angle brackets runs on to the next line of its
     // paragraph, where the new line reads as a space; after a line break
     // (item 1) it is text.
+    // An image whose address in angle brackets runs on to the next line
+    // stays text, as its link does, and as the editor shows it: 7afeee0
+    // left the image out.
     'link-angle-lines' => [
-        'A [split address](&lt;<a href="https://example.com/docs/split">https://example.com/docs/split</a> half.html&gt; "Split") and  here.' => 'A <a href="https://example.com/docs/split half.html" title="Split">split address</a> and <img src="/media/2026/01/split half.jpg" alt="a split image" loading="lazy" decoding="async"> here.',
+        '"Split") and  here.' => '"Split") and ![a split image](&lt;/media/2026/01/split half.jpg&gt;) here.',
         '<a href="https://example.com/a">https://example.com/a</a> b.html&gt;) stays text.' => '<a href="https://example.com/a">https://example.com/a</a><br>' . "\n" . 'b.html&gt;) stays text.',
     ],
     // Item 1: only regular spaces end a line in a line break, not
@@ -528,7 +533,16 @@ $angles = [
     'An empty address points nowhere, as before' => ['[a](<>) and ![b](<>) after', '<p><a href="#">a</a> and  after</p>'],
     'A "<" inside is no angle address, as before' => ['[a](<x<y>)', '<p><a href="#">a</a></p>'],
     'A line break inside is no address' => ["[a](<x  \ny>)", "<p>[a](&lt;x<br>\ny&gt;)</p>"],
-    'An address that runs on to the next line holds a space there' => ["[a](</x\ny>) and ![b](</m\nn.png>)", '<p><a href="/x y">a</a> and <img src="/m n.png" alt="b" loading="lazy" decoding="async"></p>'],
+    // An address in angle brackets is on one line, as CommonMark reads it.
+    'An address that runs on to the next line is not read' => ["[a](</x\ny>) and ![b](</m\nn.png>)", '<p>[a](&lt;/x y&gt;) and ![b](&lt;/m n.png&gt;)</p>'],
+    'Nor one with a title after it' => ["[a](</x\ny> \"T\") and ![b](</m\nn.png> \"T\")", '<p>[a](&lt;/x y&gt; "T") and ![b](&lt;/m n.png&gt; "T")</p>'],
+    'Nor one with a new line right after the "<"' => ["[a](<\n/x>) and ![b](<\n/m.png>)", '<p>[a](&lt; /x&gt;) and ![b](&lt; /m.png&gt;)</p>'],
+    'Nor one inside a link' => ["[![b](</m\nn.png>)](<https://example.com/>)", '<p>[![b](&lt;/m n.png&gt;)](&lt;<a href="https://example.com/">https://example.com/</a>&gt;)</p>'],
+    'Nor one in a quote' => ["> [a](</x\n> y>)", '<blockquote><p>[a](&lt;/x y&gt;)</p></blockquote>'],
+    'A new line between the address and its title is a space, as before' => ["[a](<https://example.com/a b>\n\"T\")", '<p><a href="https://example.com/a b" title="T">a</a></p>'],
+    'A new line between two addresses is a space' => ["[a](<x>)\n[b](<y>)", '<p><a href="x">a</a> <a href="y">b</a></p>'],
+    'Text around an unread address keeps its emphasis and code' => ["**[a](</x\ny>)** and `[b](</z\nw>)`", '<p><strong>[a](&lt;/x y&gt;)</strong> and <code>[b](&lt;/z w&gt;)</code></p>'],
+    'A raw image there reads as before' => ["[a](<img src=\"/i.png\"\nalt=\"x\">)", '<p>[a](<img src="/i.png" alt="x" loading="lazy" decoding="async">)</p>'],
     'Emphasis characters stay in the address' => ['[a](<https://example.com/*x* _y_>)', '<p><a href="https://example.com/*x* _y_">a</a></p>'],
     'In code, it is code' => ['`[a](<x>)`', '<p><code>[a](&lt;x&gt;)</code></p>'],
     'Code inside the brackets is no address, as before' => ['[a](<`x`>)', '<p>[a](&lt;<code>x</code>&gt;)</p>'],
@@ -917,7 +931,8 @@ for ($i = 0; $i < 6000; $i++) {
 }
 // A paragraph's text as the editor holds it (mdParagraphText()): each line
 // trimmed, keeping two or more spaces it ends in when it is not the last,
-// and the lines joined with a new line.
+// and the lines joined with a new line. The public page reads the address
+// after "](", where a line join inside the brackets is no space.
 $editorText = static function (string $value): string {
     $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $value));
     $last = count($lines) - 1;
@@ -930,7 +945,7 @@ $editorReads = renderer_editor_angle_and_bare($source . '/assets/editor.js', arr
 renderer_check(isset($editorReads['angles']), 'Node.js runs MD_ANGLE and MD_BARE_ADDRESS from assets/editor.js' . (isset($editorReads['error']) ? ' (' . $editorReads['error'] . ')' : ''));
 $differences = [];
 $read = 0;
-$overLines = 0;
+$across = 0;
 $oneLine = 0;
 $paragraphs = 0;
 foreach ($angleInputs as $index => $value) {
@@ -941,10 +956,12 @@ foreach ($angleInputs as $index => $value) {
         continue;
     }
     $paragraphs++;
-    $page = preg_match('/^(?:' . bms_markdown_angle_pattern(true) . ')/', htmlspecialchars(bms_markdown_paragraph_text($lines), ENT_NOQUOTES, 'UTF-8'), $match) === 1 ? htmlspecialchars_decode($match[0], ENT_NOQUOTES) : null;
+    $text = htmlspecialchars(bms_markdown_paragraph_text(explode("\n", '](' . implode("\n", $lines))), ENT_NOQUOTES, 'UTF-8');
+    $page = preg_match('/^\]\((' . bms_markdown_angle_pattern(true) . ')/', $text, $match) === 1 ? htmlspecialchars_decode($match[1], ENT_NOQUOTES) : null;
     $read += $page !== null ? 1 : 0;
-    $overLines += $page !== null && is_string($editor) && str_contains($editor, "\n") ? 1 : 0;
-    $shown = is_string($editor) ? str_replace("\n", ' ', $editor) : $editor;
+    // Brackets that would hold a new line: neither reads an address there.
+    $across += preg_match('/^<[^<>]*\n[^<>]*>/', implode("\n", $lines)) === 1 ? 1 : 0;
+    $shown = $editor;
     $server = $page;
     if (count($lines) === 1 && !str_contains($value, "\r")) {
         $oneLine++;
@@ -954,7 +971,7 @@ foreach ($angleInputs as $index => $value) {
         $differences[] = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ': public page ' . json_encode($page, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', imports ' . json_encode($server, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ', editor ' . json_encode($editor, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 }
-renderer_check(isset($editorReads['angles']) && $differences === [] && $paragraphs > 4000 && $read > 1000 && $overLines > 100, 'MD_ANGLE reads the address the public page reads from ' . ($paragraphs - count($differences)) . ' of ' . $paragraphs . ' paragraphs, ' . $read . ' of them in angle brackets, ' . $overLines . ' running on to the next line; and on one line, ' . $oneLine . ' inputs, what imports read'
+renderer_check(isset($editorReads['angles']) && $differences === [] && $paragraphs > 4000 && $read > 1000 && $across > 100, 'MD_ANGLE reads the address the public page reads from ' . ($paragraphs - count($differences)) . ' of ' . $paragraphs . ' paragraphs, ' . $read . ' of them in angle brackets, and neither reads one from the ' . $across . ' whose brackets hold a new line; and on one line, ' . $oneLine . ' inputs, what imports read'
     . ($differences === [] ? '' : '; ' . implode('; ', array_slice($differences, 0, 6))));
 $differences = [];
 $compared = 0;

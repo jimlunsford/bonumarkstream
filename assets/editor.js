@@ -210,12 +210,10 @@
   })();
   // An address in angle brackets, as in [text](<address>)
   // (bms_markdown_angle_pattern()): it can hold spaces and any parentheses,
-  // but not "<", ">", or a line break. It can run on to the next line of
-  // its paragraph, as on the public page, which joins the lines with a
-  // space: in a paragraph's text (mdParagraphText()), a new line after a
-  // character other than a space, or right after the "<", is such a line,
-  // and one after spaces is a line break.
-  const MD_ANGLE = '<\\n?(?:[^<>\\r\\n]|[^<>\\r\\n ]\\n)*>';
+  // but not "<", ">", or a new line, so it is on one line, as CommonMark
+  // reads it. In a paragraph's text (mdParagraphText()), every line ends in
+  // a new line.
+  const MD_ANGLE = '<[^<>\\r\\n]*>';
   // A bare address (bms_autolink_plain_urls()): http:// or https://, up to
   // a space, a quotation mark, an angle bracket, or an inline element.
   const MD_BARE_ADDRESS = '\\bhttps?:\\/\\/[^ \\t\\n\\x0B\\f\\r<>"\\uE000-\\uF8FF]+';
@@ -716,9 +714,9 @@
   }
 
   // bms_markdown_angle_address(): an address as written, without the angle
-  // brackets of one written in them, a new line in it read as a space.
+  // brackets of one written in them.
   function mdAngleAddress(written) {
-    return MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1).replace(/\n/g, ' ') : written;
+    return MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written;
   }
 
   // bms_media_type_from_url()

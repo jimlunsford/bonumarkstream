@@ -133,6 +133,12 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
  * spaces, or else by a space. A non-breaking space does not count toward a
  * break, as in CommonMark. The last line never ends in a break.
  *
+ * Inside the angle brackets of a link's or an image's address, as in
+ * [text](<address>), the join is "\r" instead of a space: such an address
+ * is on one line, as CommonMark reads it, and cannot hold "\r"
+ * (bms_markdown_angle_pattern()). The inline rules read it as a space
+ * everywhere else (bms_markdown_one_line()).
+ *
  * @param list<string> $lines
  * @param list<string>|null $written
  */
@@ -143,10 +149,15 @@ function bms_markdown_paragraph_text(array $lines, ?array $written = null): stri
     foreach ($lines as $index => $line) {
         $text .= trim($line);
         if ($index < $last) {
-            $text .= preg_match('/ {2,}$/', $written[$index] ?? $line) === 1 ? "\n" : ' ';
+            $text .= preg_match('/ {2,}$/', $written[$index] ?? $line) === 1 ? "\n" : "\r";
         }
     }
-    return $text;
+    // White space before the "<" is not the address: there the join is a
+    // space, as an image's address is trimmed.
+    return preg_replace_callback('/\]\([ \t\r\x0B\0]*+<[^<>\n]*+>|\r/', static function (array $m): string {
+        $open = strpos($m[0], '<');
+        return $open === false ? ' ' : str_replace("\r", ' ', substr($m[0], 0, $open)) . substr($m[0], $open);
+    }, $text) ?? str_replace("\r", ' ', $text);
 }
 
 /**
@@ -532,13 +543,14 @@ function bms_markdown_normalize_raw_images(string $text, array &$placeholders, s
 
 /**
  * Inline text reaches the inline rules with a new line only where a
- * paragraph line ended in a line break (bms_markdown_paragraph_text()).
- * Where the break falls inside a code span, an attribute, or a title, it
- * reads as a space there, as every line join once did.
+ * paragraph line ended in a line break, and with "\r" where a line join
+ * falls inside an address in angle brackets (bms_markdown_paragraph_text()).
+ * Where either falls inside a code span, an attribute, or a title, it reads
+ * as a space there, as every line join once did.
  */
 function bms_markdown_one_line(string $value): string
 {
-    return str_replace("\n", ' ', $value);
+    return str_replace(["\n", "\r"], ' ', $value);
 }
 
 /**
@@ -566,13 +578,15 @@ function bms_markdown_address_pattern(): string
 /**
  * The pattern of a link's or an image's address written in angle brackets,
  * as CommonMark reads [text](<address>): it can hold spaces and any
- * parentheses, but not "<", ">", or a new line. With $escaped, it reads the
- * text the inline rules escaped, where the brackets are &lt; and &gt;. The
- * editor reads the same (MD_ANGLE in assets/editor.js).
+ * parentheses, but not "<", ">", or a new line, so it is on one line. With
+ * $escaped, it reads the text the inline rules escaped, where the brackets
+ * are &lt; and &gt; and a paragraph's lines are joined there with "\r"
+ * (bms_markdown_paragraph_text()). The editor reads the same (MD_ANGLE in
+ * assets/editor.js), and so do imports.
  */
 function bms_markdown_angle_pattern(bool $escaped = false): string
 {
-    return $escaped ? '&lt;(?:[^\n&]++|&amp;)*+&gt;' : '<[^<>\r\n]*+>';
+    return $escaped ? '&lt;(?:[^\r\n&]++|&amp;)*+&gt;' : '<[^<>\r\n]*+>';
 }
 
 /**
@@ -757,8 +771,10 @@ function bms_inline_markdown(string $text): string
 
     $text = bms_markdown_emphasis($text);
 
-    // A new line is left only where a paragraph line ended in a line break.
-    $text = str_replace("\n", "<br>\n", $text);
+    // A new line is left only where a paragraph line ended in a line break,
+    // and "\r" only where a line join fell inside the angle brackets of an
+    // address that was not read: there it is a space.
+    $text = str_replace(["\n", "\r"], ["<br>\n", ' '], $text);
 
     // One pass: a substituted value is never searched for further keys.
     $text = strtr($text, $placeholders);

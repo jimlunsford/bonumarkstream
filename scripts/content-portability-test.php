@@ -22,7 +22,8 @@
  * Work 65A: an image or link whose address is in angle brackets, as in
  * ![alt](<address>), is read as the public page reads it, spaces and
  * parentheses included, by the media choice, the preview, the files an
- * export carries, and the restore.
+ * export carries, and the restore. Such an address is on one line: where it
+ * runs on to the next line, none of them reads an image or link.
  *
  * Every check is reported, so a run against an older tree shows exactly which
  * pieces are missing.
@@ -317,7 +318,12 @@ bms_port_section('Addresses in angle brackets (Work 65A)', static function (): v
     bms_port_check('An export carries the files that addresses in angle brackets use', bms_portability_referenced_media($body, []) === ['media/2026/11/a.jpg' => 'A photo', 'media/2026/11/b.pdf' => '']);
     bms_port_check('A restore points a moved file at its new path, and keeps a reference whose file kept its path as written', bms_portability_rewrite_media_references($body, ['media/2026/11/a.jpg' => 'media/2026/11/a-1.jpg', 'media/2026/11/b.pdf' => 'media/2026/11/b.pdf']) === "![A photo](/media/2026/11/a-1.jpg \"T\") and [a file](</media/2026/11/b.pdf>) end");
     bms_port_check('A restore removes a left-out file in angle brackets', bms_import_remove_media_references($body, ['media/2026/11/a.jpg']) === 'and [a file](</media/2026/11/b.pdf>) end');
+    // An address in angle brackets is on one line: imports, the public page,
+    // and the editor read no image or link where it runs on to the next line.
+    $split = "![Split](<https://remote.example/split\nhalf.png>) and [split](<https://example.com/split\nhalf.html>) end";
+    bms_port_check('An image or link whose address in angle brackets runs on to the next line is not read, and stays as written', bms_markdown_references($split) === [] && bms_import_extract_remote_image_urls($split) === [] && bms_import_apply_media_policy_to_body($split, 'skip', $noCache)['body'] === $split && bms_portability_referenced_media($split, []) === []);
     if (function_exists('bms_markdown_to_html')) {
+        bms_port_check('The public page shows such an image and link as text', bms_markdown_to_html($split, false) === '<p>![Split](&lt;<a href="https://remote.example/split">https://remote.example/split</a> half.png&gt;) and [split](&lt;<a href="https://example.com/split">https://example.com/split</a> half.html&gt;) end</p>');
         bms_port_check('The public page reads the same addresses', bms_markdown_to_html("![Chart](<https://remote.example/chart (2024).png> \"Chart\") and [![Map](<https://remote.example/map.png>)](<https://example.com/maps (world)>)", false) === '<p><img src="https://remote.example/chart (2024).png" alt="Chart" loading="lazy" decoding="async" title="Chart"> and <a href="https://example.com/maps (world)"><img src="https://remote.example/map.png" alt="Map" loading="lazy" decoding="async"></a></p>');
     }
 });
