@@ -54,6 +54,18 @@ function bms_zip_entry_name(string $name): string
     return preg_replace('#/{2,}#', '/', $name) ?? '';
 }
 
+/**
+ * The name of the entry at $index, as bms_zip_entry_name() gives it once
+ * the spaces around it and the slashes before it are dropped, as the
+ * Bonumark export importer reads names. '' when the name is unsafe or no
+ * entry has that index.
+ */
+function bms_zip_entry_name_at(ZipArchive $zip, int $index): string
+{
+    $name = $zip->getNameIndex($index);
+    return is_string($name) ? bms_zip_entry_name(ltrim(trim(str_replace('\\', '/', $name)), '/')) : '';
+}
+
 /** True when the entry at $index is a symbolic link made on a Unix system. */
 function bms_zip_entry_is_symlink(ZipArchive $zip, int $index): bool
 {

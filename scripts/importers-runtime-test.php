@@ -132,6 +132,10 @@
  * written with %20, named without angle brackets, by its path or by its
  * path written with %20.
  *
+ * Spaces in srcset (Work 65E). A library file whose own name has a space,
+ * with sizes made for it, writes the space as %20 in each srcset entry, as
+ * in src.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -1018,6 +1022,14 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
             'named' => [$html('![Dusk](<https://elsewhere.example/Harbor at Dusk.png>)'), $html('![Dusk](https://elsewhere.example/Harbor%20at%20Dusk.png)')],
             'kept' => [$html('![Old](</media/2019/03/old harbor.png>)'), $html('![Old](<https://elsewhere.example/old harbor.png>)')],
             'plain' => [$html('![Old](/media/2019/03/old harbor.png)'), $html('![Old](/media/2019/03/old%20harbor.png)')],
+            'sized' => (static function () use ($pdo, $prefix, $owner, $html): array {
+                // Work 65E: the file in the media library, with its sizes.
+                $path = 'media/2019/03/old harbor.png';
+                $pdo->prepare('INSERT INTO `' . $prefix . 'media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1600, 900, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())')
+                    ->execute(['old harbor.png', 'old harbor.png', $path, 'image/png', (int)filesize(bms_public_path($path)), 'Old', '', $owner, bms_media_file_hash(bms_public_path($path)), 'unconfirmed', '']);
+                $report = bms_media_regenerate_image_variants((int)$pdo->lastInsertId());
+                return ['generated' => (int)($report['generated_now'] ?? 0), 'html' => [$html('![Old](/media/2019/03/old harbor.png)'), $html('![Old](</media/2019/03/old harbor.png>)')]];
+            })(),
         ]);
         PHP);
     [$angle, $encoded] = array_map('strval', (array)($matched['upload'] ?? []) + ['', '']);
@@ -1031,6 +1043,18 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
     // %20 in it.
     $plain = (array)($matched['plain'] ?? []);
     bts_check(count($plain) === 2 && count(array_filter($plain, static fn($html): bool => str_contains((string)$html, '<img src="/media/2019/03/old%20harbor.png" alt="Old"') && str_contains((string)$html, 'width="1600" height="900"'))) === 2, 'A library file whose own name has a space, named without angle brackets by its path with a space or with %20, is written with %20, with its width and height: ' . bts_show($plain));
+    // Work 65E: srcset parts each entry from its width at a space, so each
+    // entry writes the space in the file's name as %20, as src does.
+    $sized = (array)($matched['sized'] ?? []);
+    $entries = [];
+    foreach ((array)($sized['html'] ?? []) as $sizedHtml) {
+        $entries[] = preg_match('/ srcset="([^"]*)"/', (string)$sizedHtml, $srcset) === 1 ? preg_split('/,\s+/', $srcset[1]) : [];
+    }
+    $wellFormed = static fn(array $list): bool => $list !== [] && count(array_filter($list, static fn(string $entry): bool => preg_match('#^/media/\S+ [0-9]+w$#', $entry) === 1)) === count($list);
+    bts_check((int)($sized['generated'] ?? 0) > 0 && count($entries) === 2 && $entries[0] === $entries[1] && $wellFormed($entries[0])
+        && in_array('/media/2019/03/old%20harbor.png 1600w', $entries[0], true)
+        && str_contains((string)($sized['html'][0] ?? ''), '<img src="/media/2019/03/old%20harbor.png" alt="Old"'),
+        'A library file whose own name has a space writes it as %20 in each srcset entry, as in src: ' . bts_show($sized));
     bts_site_stop($site);
 });
 

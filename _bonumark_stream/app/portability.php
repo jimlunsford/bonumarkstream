@@ -3,9 +3,11 @@
  * Content portability: the Bonumark export format and how Import restores it.
  *
  * Export and Import are content-only. They carry Stream Posts, Pages, and the
- * media library. They never carry comments, accounts, settings, analytics,
- * Profiles, the Local Places directory, or ActivityPub state. Server backups
- * of the database and files are the full recovery path.
+ * media library, and a Full export carries their revisions too (see
+ * bms_portability_revision_document()). They never carry comments,
+ * accounts, settings, analytics, Profiles, the Local Places directory, or
+ * ActivityPub state. Server backups of the database and files are the full
+ * recovery path.
  */
 require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/media.php';
@@ -277,6 +279,132 @@ function bms_portability_post_tags(int $postId): array
         bms_log_lookup_failure('bms_portability_post_tags', $e);
         return [];
     }
+}
+
+/**
+ * The Markdown entry an export writes for the Stream Post or Page with
+ * $postType, $status and $slug, as bms_export_markdown_phase() names it, or
+ * '' for a post no export carries, such as one in Trash.
+ */
+function bms_portability_post_entry(string $postType, string $status, string $slug): string
+{
+    $folder = match ($postType . '/' . $status) {
+        'stream/published' => 'posts/published',
+        'stream/draft' => 'posts/drafts',
+        'stream/scheduled' => 'posts/scheduled',
+        'page/published' => 'pages/published',
+        'page/draft' => 'pages/drafts',
+        default => '',
+    };
+    $slug = bms_slugify($slug);
+    return $folder !== '' && $slug !== '' ? 'markdown/' . $folder . '/' . $slug . '.md' : '';
+}
+
+/** The entry of the revision with $id in a Full export. */
+function bms_portability_revision_entry(int $id): string
+{
+    return 'revisions/' . sprintf('%010d', $id) . '.json';
+}
+
+/**
+ * One revision as a Full export carries it: a JSON document with every
+ * value of its row, as stored, its creation time as a UTC instant, and the
+ * export's Markdown entry of its post in post, or '' when the export does
+ * not carry that post (it is in Trash or was deleted). Import gives the
+ * revision to the post it restores from that entry.
+ *
+ * $row is the revision's row with its post's post_type, slug and status as
+ * post_post_type, post_slug and post_status, or null ones. A revision kept
+ * without its text in the database carries the text of its file under
+ * content/revisions/, when the file is there; text_from says which:
+ * database, file, or none. One recorded without any text has a null body.
+ */
+function bms_portability_revision_document(array $row, bool $postsExported = true): string
+{
+    $body = (string)($row['content_body'] ?? '');
+    $frontMatter = (string)($row['content_front_matter'] ?? '');
+    $textFrom = trim($body) !== '' ? 'database' : 'none';
+    if ($textFrom === 'none') {
+        $raw = bms_revision_file_text((string)($row['markdown_path'] ?? ''));
+        if ($raw !== null) {
+            $parsed = bms_parse_markdown_string($raw);
+            $body = (string)($parsed['body'] ?? '');
+            if (trim($frontMatter) === '') {
+                $frontMatter = (string)json_encode(is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            }
+            $textFrom = 'file';
+        }
+    }
+    $post = '';
+    if ($postsExported && (int)($row['post_id'] ?? 0) > 0 && ($row['post_slug'] ?? null) !== null) {
+        $post = bms_portability_post_entry((string)($row['post_post_type'] ?? ''), (string)($row['post_status'] ?? ''), (string)$row['post_slug']);
+    }
+    $document = [
+        'format' => 'bonumark-revision',
+        'version' => 1,
+        'post_type' => (string)($row['post_type'] ?? 'stream') === 'page' ? 'page' : 'stream',
+        'post' => $post,
+        'post_slug' => $post !== '' ? (string)$row['post_slug'] : '',
+        'slug' => (string)($row['slug'] ?? ''),
+        'title' => (string)($row['title'] ?? ''),
+        'status' => (string)($row['status'] ?? ''),
+        'created_at' => bms_portability_iso_from_utc((string)($row['created_at'] ?? '')),
+        'original_filename' => (string)($row['original_filename'] ?? ''),
+        'markdown_path' => (string)($row['markdown_path'] ?? ''),
+        'content_source' => (string)($row['content_source'] ?? ''),
+        'content_hash' => (string)($row['content_hash'] ?? ''),
+        'text_from' => $textFrom,
+        'front_matter' => $frontMatter,
+        // A revision recorded without its text, whose file is not here.
+        'body' => $textFrom === 'none' && ($row['content_body'] ?? null) === null ? null : $body,
+    ];
+    return json_encode($document, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+}
+
+/**
+ * Read one revision of a Full export (bms_portability_revision_document()),
+ * checked and cleaned for storing, or null when it is not one. Its creation
+ * time is a UTC 'Y-m-d H:i:s' value.
+ *
+ * @return array{post_type:string,post:string,post_slug:string,slug:string,title:string,status:string,created_at:string,original_filename:string,markdown_path:?string,content_source:string,content_hash:?string,front_matter:string,body:?string}|null
+ */
+function bms_portability_read_revision_document(string $json): ?array
+{
+    $document = json_decode($json, true);
+    if (!is_array($document) || ($document['format'] ?? null) !== 'bonumark-revision' || (int)($document['version'] ?? 0) !== 1) {
+        return null;
+    }
+    $text = static fn(string $key): string => is_scalar($document[$key] ?? null) ? (string)$document[$key] : '';
+    $slug = bms_slugify($text('slug'));
+    $createdAt = bms_portability_utc_from_value($text('created_at'));
+    $status = $text('status');
+    if ($slug === '' || strlen($slug) > 190 || $createdAt === '' || preg_match('/^[a-z_]{1,30}$/D', $status) !== 1
+        || !array_key_exists('body', $document) || ($document['body'] !== null && !is_string($document['body']))) {
+        return null;
+    }
+    $post = $text('post');
+    $frontMatter = $text('front_matter');
+    if ($frontMatter !== '' && !is_array(json_decode($frontMatter, true))) {
+        $frontMatter = '{}';
+    }
+    $hash = $text('content_hash');
+    $path = $text('markdown_path');
+    $source = $text('content_source');
+    return [
+        'post_type' => $text('post_type') === 'page' ? 'page' : 'stream',
+        'post' => preg_match('#^markdown/(?:posts/(?:published|drafts|scheduled)|pages/(?:published|drafts))/[^/]+\.md$#D', $post) === 1 ? $post : '',
+        'post_slug' => $text('post_slug'),
+        'slug' => $slug,
+        'title' => bms_text_substr($text('title'), 0, 255),
+        'status' => $status,
+        'created_at' => $createdAt,
+        'original_filename' => bms_text_substr(basename(str_replace('\\', '/', $text('original_filename'))), 0, 255),
+        'markdown_path' => $path !== '' ? substr($path, 0, 255) : null,
+        'content_source' => preg_match('/^[a-z_]{1,30}$/D', $source) === 1 ? $source : 'database',
+        'content_hash' => preg_match('/^[\x21-\x7E]{1,64}$/D', $hash) === 1 ? $hash : null,
+        'front_matter' => $frontMatter,
+        'body' => $document['body'],
+    ];
 }
 
 /**

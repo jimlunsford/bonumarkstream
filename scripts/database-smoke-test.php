@@ -385,6 +385,17 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
             throw new RuntimeException("{$label} expected {$table} index was not created: {$index}");
         }
     }
+    // Each revision records the post type it was saved from, so Pages keep
+    // revisions apart from Stream Posts' (migration 0041, Work 65E).
+    $revisionType = $pdo->query("SHOW COLUMNS FROM `{$prefix}revisions` LIKE 'post_type'");
+    $revisionType = $revisionType ? $revisionType->fetch(PDO::FETCH_ASSOC) : false;
+    if (!is_array($revisionType) || trim((string)($revisionType['Default'] ?? ''), "'") !== 'stream' || strtoupper((string)($revisionType['Null'] ?? '')) !== 'NO') {
+        throw new RuntimeException("{$label} revisions do not record their post type, with stream as its default.");
+    }
+    $indexStmt = $pdo->query("SHOW INDEX FROM `{$prefix}revisions` WHERE Key_name = 'post_type_slug'");
+    if ($indexStmt === false || !$indexStmt->fetch()) {
+        throw new RuntimeException("{$label} expected revisions index was not created: post_type_slug");
+    }
     // Every rate limit keeps its hits in throttle_hits: the attempt tables
     // of earlier versions are gone.
     foreach (['login_attempts', 'password_reset_attempts', 'email_verification_attempts', 'api_rate_limit_attempts', 'stream_like_attempts'] as $table) {

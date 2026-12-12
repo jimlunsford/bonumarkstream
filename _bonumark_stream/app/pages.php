@@ -2,8 +2,12 @@
 require_once __DIR__ . '/renderer.php';
 require_once __DIR__ . '/scheduler.php';
 
-/** Update one existing Page and its terms without replacing its database identity. */
-function bms_update_existing_page(array $original, array $updated, string $section, string $filename): void
+/**
+ * Update one existing Page and its terms without replacing its database
+ * identity. With $keepRevision, the Page as it stood is kept as a revision
+ * first, in the same transaction, so a save that fails keeps none.
+ */
+function bms_update_existing_page(array $original, array $updated, string $section, string $filename, bool $keepRevision = false): void
 {
     $postId = (int)($original['post_id'] ?? $original['id'] ?? 0);
     if ($postId < 1 || (string)($original['post_type'] ?? $original['content_type'] ?? '') !== 'page'
@@ -40,6 +44,14 @@ function bms_update_existing_page(array $original, array $updated, string $secti
         $collision->execute(['post_type' => 'page', 'slug' => bms_slugify((string)$updated['slug']), 'status' => $status, 'id' => $postId]);
         if ($collision->fetchColumn() !== false) {
             throw new RuntimeException('Another page already uses this slug.');
+        }
+        if ($keepRevision) {
+            bms_record_revision_from_page(
+                bms_database_row_to_content_page($current),
+                (string)$current['status'] === 'published' ? 'published' : 'draft',
+                basename((string)$current['markdown_path']),
+                isset($current['author_id']) ? (int)$current['author_id'] : null
+            );
         }
 
         // The editor owns these fields. Retain saved metadata that it does not

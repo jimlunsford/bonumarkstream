@@ -312,6 +312,7 @@ final class BMS_ImportPreviewWriter
                 'root' => preg_match('#^[^/]+/$#D', (string)($library['root'] ?? '')) === 1 ? (string)$library['root'] : '',
             ],
             'place_references' => $this->places,
+            'revisions' => ['count' => max(0, (int)($result->revisions['count'] ?? 0))],
         ];
         $statement = bms_db()->prepare('UPDATE ' . bms_table('import_previews') . " SET state = 'ready', item_count = ?, problem_count = ?, media_count = ?, details_json = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?");
         $statement->execute([$this->itemPosition, $this->problemCount, $this->mediaPosition, (string)json_encode($details, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $this->previewId]);

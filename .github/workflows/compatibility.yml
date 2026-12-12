@@ -143,6 +143,7 @@ jobs:
           run_test scripts/activitypub-following-test.php
           run_test scripts/admin-comments-helpers-test.php
           run_test scripts/stream-order-test.php
+          run_test scripts/editor-recovery-alignment-test.php
           run_test scripts/palette-consistency-test.php
           run_test scripts/admin-css-test.php
           run_test scripts/theme-css-test.php
@@ -211,21 +212,22 @@ jobs:
           # site, so a time written in the server's zone instead of UTC
           # shows; BMS_TEST_DATABASE_OFF_UTC=1 makes a test that needs it
           # fail if the server is on UTC after all. Both run with opcache's
-          # JIT off, PHP's own default from 8.4: with the JIT in function
-          # mode, which the PHP set-up chooses otherwise, PHP 8.4 and 8.5
-          # compute some loops wrongly (a PHP bug; see docs/COMPATIBILITY.md).
+          # JIT on, PHP 8.4 in tracing mode and PHP 8.5 in function mode, so
+          # the whole list runs with the JIT in each mode: PHP 8.4 and 8.5
+          # computed some loops wrongly in both (a PHP bug; see
+          # docs/COMPATIBILITY.md).
           - setup: php84-mariadb
             php: '8.4'
             database_image: 'mariadb:11.4'
             database_label: 'MariaDB current LTS, server at UTC+05:45'
             database_time_zone: '<+0545>-5:45'
-            opcache_jit: disable
+            opcache_jit: tracing
             job_index: 4
           - setup: php85-mysql
             php: '8.5'
             database_image: 'mysql:8.4'
             database_label: 'MySQL current LTS'
-            opcache_jit: disable
+            opcache_jit: function
             job_index: 5
 
     services:
@@ -280,19 +282,19 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
           coverage: none
-          ini-values: ${{ matrix.opcache_jit && format('opcache.jit={0}', matrix.opcache_jit) || '' }}
+          ini-values: ${{ matrix.opcache_jit && format('opcache.jit={0}, opcache.jit_buffer_size=256M', matrix.opcache_jit) || '' }}
 
       - name: Show the PHP version and its opcache JIT setting
         working-directory: ${{ github.workspace }}
         # The test sites' servers run with opcache on, and with this JIT
         # setting. A part whose setup names one fails here if PHP has
-        # another.
+        # another, or no JIT buffer.
         env:
           BMS_EXPECTED_OPCACHE_JIT: ${{ matrix.opcache_jit }}
         run: |
           php -r 'echo "PHP ", PHP_VERSION, ": opcache.jit=", ini_get("opcache.jit"), ", opcache.jit_buffer_size=", ini_get("opcache.jit_buffer_size"), PHP_EOL;'
-          if [ -n "$BMS_EXPECTED_OPCACHE_JIT" ] && ! php -r 'exit(ini_get("opcache.jit") === getenv("BMS_EXPECTED_OPCACHE_JIT") ? 0 : 1);'; then
-            echo "::error::This job sets opcache.jit=$BMS_EXPECTED_OPCACHE_JIT, and PHP has another value."
+          if [ -n "$BMS_EXPECTED_OPCACHE_JIT" ] && ! php -r 'exit(ini_get("opcache.jit") === getenv("BMS_EXPECTED_OPCACHE_JIT") && (int)ini_get("opcache.jit_buffer_size") > 0 ? 0 : 1);'; then
+            echo "::error::This job sets opcache.jit=$BMS_EXPECTED_OPCACHE_JIT with a JIT buffer, and PHP has another value."
             exit 1
           fi
 
@@ -614,3 +616,123 @@ jobs:
           path: ${{ env.BMS_PACKAGE_ZIP }}
           if-no-files-found: error
           retention-days: 14
+
+  # Editor Recovery on PHP 8.4 and 8.5 with opcache's JIT in function mode
+  # (opcache.jit=function) and a JIT buffer, the mode in which PHP 8.4 and
+  # 8.5 compute some loops wrongly (a PHP bug; see docs/COMPATIBILITY.md).
+  # It runs the two Editor Recovery tests as scripts/release/ci-tests.json
+  # gives them for the database setup of the same PHP version, with a
+  # database server of that setup, Chrome, and the earlier builds the
+  # differential test runs.
+  php-jit:
+    name: PHP ${{ matrix.php }} / Editor Recovery with the JIT in function mode
+    needs: path-filter
+    if: needs.path-filter.outputs.database == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.4'
+            tests_of: php84-mariadb
+            database_image: 'mariadb:11.4'
+          - php: '8.5'
+            tests_of: php85-mysql
+            database_image: 'mysql:8.4'
+
+    services:
+      database:
+        image: ${{ matrix.database_image }}
+        env:
+          MYSQL_DATABASE: bonumark_ci
+          MYSQL_USER: bonumark
+          MYSQL_PASSWORD: bonumark_ci_password
+          MYSQL_ROOT_PASSWORD: bonumark_root_password
+          MYSQL_ROOT_HOST: '%'
+          MARIADB_DATABASE: bonumark_ci
+          MARIADB_USER: bonumark
+          MARIADB_PASSWORD: bonumark_ci_password
+          MARIADB_ROOT_PASSWORD: bonumark_root_password
+          MARIADB_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pbonumark_root_password || mariadb-admin ping -h 127.0.0.1 -uroot -pbonumark_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+
+    env:
+      BMS_DB_HOST: 127.0.0.1
+      BMS_DB_NAME: bonumark_ci
+      BMS_DB_USER: bonumark
+      BMS_DB_PASS: bonumark_ci_password
+      BMS_DB_DANGER_RESET: '1'
+      BMS_PLAYWRIGHT_CORE_VERSION: '1.62.1'
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+        working-directory: ../bonumark-stream-test
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, curl, fileinfo, zip, gd, mbstring, simplexml, opcache
+          coverage: none
+          ini-values: opcache.enable=1, opcache.jit=function, opcache.jit_buffer_size=256M
+
+      - name: Show the PHP version and its opcache JIT setting
+        working-directory: ${{ github.workspace }}
+        # The test sites' servers run with opcache on, and with this JIT
+        # setting. The job fails here if PHP has another.
+        run: |
+          php -r 'echo "PHP ", PHP_VERSION, ": opcache.jit=", ini_get("opcache.jit"), ", opcache.jit_buffer_size=", ini_get("opcache.jit_buffer_size"), PHP_EOL;'
+          if ! php -r 'exit(ini_get("opcache.enable") === "1" && ini_get("opcache.jit") === "function" && (int)ini_get("opcache.jit_buffer_size") > 0 ? 0 : 1);'; then
+            echo "::error::This job needs opcache on, with opcache.jit=function and a JIT buffer."
+            exit 1
+          fi
+
+      - name: Build the release package and the test tree
+        working-directory: ${{ github.workspace }}
+        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
+
+      - name: Prepare the earlier builds for the differential test
+        working-directory: ${{ github.workspace }}
+        # The builds the database parts prepare with the earlier sources,
+        # each as git archive packages it, in a folder named by its version.
+        run: |
+          builds_root="$RUNNER_TEMP/bonumark-stream-builds"
+          rm -rf "$builds_root"
+          for build in v0.8.7:2e25085412ccd0e58c1f90eb0117fccd57a56cc9 v0.8.5:52607fd8d332af544250b936744bd09c4cd23f07 \
+            v0.5.42:800ee4d99a7738d5db49c29f702378af8ff2613a v0.5.0:237c12a2073513b0d3dd3e4970c7ba38fdf9694a; do
+            mkdir -p "$builds_root/${build%%:*}"
+            git fetch --no-tags --depth=1 origin "${build#*:}"
+            git archive "${build#*:}" | tar -xf - -C "$builds_root/${build%%:*}"
+          done
+          echo "BMS_EDITOR_RECOVERY_BUILDS=$builds_root" >> "$GITHUB_ENV"
+
+      - name: Restore npm's cache for Chrome acceptance
+        if: always()
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-playwright-core-${{ env.BMS_PLAYWRIGHT_CORE_VERSION }}
+
+      - name: Prepare Chrome acceptance
+        # Runs after an earlier failure too, as in the database parts.
+        if: always()
+        run: |
+          google-chrome --version
+          npm install --prefix "$RUNNER_TEMP/bms-browser-tools" --ignore-scripts --no-audit --no-fund "playwright-core@$BMS_PLAYWRIGHT_CORE_VERSION"
+          echo "NODE_PATH=$RUNNER_TEMP/bms-browser-tools/node_modules" >> "$GITHUB_ENV"
+
+      - name: Run the Editor Recovery tests
+        # One at a time, after an earlier failure too, as in the database parts.
+        if: ${{ !cancelled() }}
+        working-directory: ${{ github.workspace }}
+        run: php scripts/release/ci-tests.php run --setup ${{ matrix.tests_of }} --test 'Run editor recovery HTTP regression test' --test 'Run editor recovery differential browser test'

@@ -1,6 +1,7 @@
 <?php
 /**
- * Editor recovery: blocks of a Stream Post that v0.8.7's editor rewrote.
+ * Editor recovery: blocks of a Stream Post or Page that v0.8.7's editor
+ * rewrote.
  *
  * A save from v0.8.7's full Admin editor sent the post's whole Markdown
  * through the editor's own conversion (see editor-v087.php) and stored what
@@ -8,13 +9,14 @@
  * image titles and code languages dropped, hard-wrapped lines joined, list
  * items split at their links, and more, in blocks nobody touched. A save
  * keeps the version before it as a revision, so a block as it was written is
- * often still in an earlier revision of the same Stream Post. Pages keep no
- * revisions and are not read.
+ * often still in an earlier revision of the same Stream Post. A Page keeps
+ * revisions of the saves made since Pages began keeping them (migration
+ * 0041), and none of earlier ones, so a Page is read only through those.
  *
  * Reading changes nothing. bms_editor_recovery_restore() puts an earlier
- * block back only when the owner asks, through the Stream Post body save that
- * Quick edit and Link Recovery use, after the version before it is kept as a
- * revision.
+ * block back only when the owner asks, through the body save that Quick edit
+ * and Link Recovery use (bms_update_post_body()), after the version before it
+ * is kept as a revision.
  *
  * How a block is found. The revisions of a post are read newest first, and
  * each is compared with the text saved after it (for the newest, the current
@@ -398,6 +400,12 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs): a
  * best alignment matches the same lines to the same earlier text) and
  * strict (and to the same block).
  *
+ * Each number read back from $matches, $forward and $backward is cast to
+ * int: PHP 8.4 and 8.5 with opcache's JIT in tracing mode computed the sums
+ * and comparisons of those values wrongly without it (a PHP bug; see
+ * docs/COMPATIBILITY.md). scripts/editor-recovery-alignment-test.php checks
+ * that every JIT mode gives the result the JIT off gives.
+ *
  * @return list<array{match: int, forced: bool, strict: bool}>
  */
 function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups): array
@@ -413,13 +421,13 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
     for ($i = 0; $i <= $n; $i++) {
         $row = $i * $width;
         for ($j = 0; $j <= $m; $j++) {
-            $best = $i > 0 ? $forward[$row - $width + $j] : 0;
+            $best = $i > 0 ? (int)$forward[$row - $width + $j] : 0;
             if ($j > 0) {
-                if ($forward[$row + $j - 1] > $best) {
-                    $best = $forward[$row + $j - 1];
+                if ((int)$forward[$row + $j - 1] > $best) {
+                    $best = (int)$forward[$row + $j - 1];
                 }
                 foreach ($byEnd[$i][$j - 1] ?? [] as $index) {
-                    $value = $forward[$matches[$index][0] * $width + $j - 1] + $matches[$index][4];
+                    $value = (int)$forward[(int)$matches[$index][0] * $width + $j - 1] + (int)$matches[$index][4];
                     if ($value > $best) {
                         $best = $value;
                     }
@@ -428,17 +436,23 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
             $forward[$row + $j] = $best;
         }
     }
+    // The same from the end. The loops count up, and $i and $j count down
+    // with them: PHP 8.4 and 8.5 with opcache's JIT in function mode filled
+    // this table wrongly while the loops themselves counted down (a PHP bug;
+    // see docs/COMPATIBILITY.md).
     $backward = array_fill(0, ($n + 1) * $width, 0);
-    for ($i = $n; $i >= 0; $i--) {
+    for ($fromEnd = 0; $fromEnd <= $n; $fromEnd++) {
+        $i = $n - $fromEnd;
         $row = $i * $width;
-        for ($j = $m; $j >= 0; $j--) {
-            $best = $i < $n ? $backward[$row + $width + $j] : 0;
+        for ($fromRight = 0; $fromRight <= $m; $fromRight++) {
+            $j = $m - $fromRight;
+            $best = $i < $n ? (int)$backward[$row + $width + $j] : 0;
             if ($j < $m) {
-                if ($backward[$row + $j + 1] > $best) {
-                    $best = $backward[$row + $j + 1];
+                if ((int)$backward[$row + $j + 1] > $best) {
+                    $best = (int)$backward[$row + $j + 1];
                 }
                 foreach ($byStart[$i][$j] ?? [] as $index) {
-                    $value = $matches[$index][4] + $backward[($i + $matches[$index][1]) * $width + $j + 1];
+                    $value = (int)$matches[$index][4] + (int)$backward[($i + (int)$matches[$index][1]) * $width + $j + 1];
                     if ($value > $best) {
                         $best = $value;
                     }
@@ -447,20 +461,20 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
             $backward[$row + $j] = $best;
         }
     }
-    $best = $forward[$n * $width + $m];
+    $best = (int)$forward[$n * $width + $m];
 
     // One best alignment: a match wherever one is best, the same block before a rewrite.
     $path = [];
     $i = 0;
     $j = 0;
     while ($i < $n || $j < $m) {
-        $here = $backward[$i * $width + $j];
+        $here = (int)$backward[$i * $width + $j];
         $taken = null;
         if ($j < $m && isset($byStart[$i][$j])) {
             $candidates = $byStart[$i][$j];
-            usort($candidates, static fn(int $a, int $b): int => [$matches[$a][3] === 0 ? 0 : 1, -$matches[$a][1]] <=> [$matches[$b][3] === 0 ? 0 : 1, -$matches[$b][1]]);
+            usort($candidates, static fn(int $a, int $b): int => [(int)$matches[$a][3] === 0 ? 0 : 1, -(int)$matches[$a][1]] <=> [(int)$matches[$b][3] === 0 ? 0 : 1, -(int)$matches[$b][1]]);
             foreach ($candidates as $index) {
-                if ($matches[$index][4] + $backward[($i + $matches[$index][1]) * $width + $j + 1] === $here) {
+                if ((int)$matches[$index][4] + (int)$backward[($i + (int)$matches[$index][1]) * $width + $j + 1] === $here) {
                     $taken = $index;
                     break;
                 }
@@ -468,9 +482,9 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
         }
         if ($taken !== null) {
             $path[] = $taken;
-            $i += $matches[$taken][1];
+            $i += (int)$matches[$taken][1];
             $j++;
-        } elseif ($i < $n && $backward[($i + 1) * $width + $j] === $here) {
+        } elseif ($i < $n && (int)$backward[($i + 1) * $width + $j] === $here) {
             $i++;
         } else {
             $j++;
@@ -490,7 +504,7 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
         // The best alignment that leaves this line unmatched.
         $skip = 0;
         for ($k = 0; $k <= $m; $k++) {
-            $value = $forward[$start * $width + $k] + $backward[($start + 1) * $width + $k];
+            $value = (int)$forward[$start * $width + $k] + (int)$backward[($start + 1) * $width + $k];
             if ($value > $skip) {
                 $skip = $value;
             }
@@ -502,7 +516,7 @@ function bms_editor_recovery_align(int $n, int $m, array $matches, array $groups
                 continue;
             }
             [$otherStart, $otherLength, $otherGroup] = $matches[$other];
-            if ($forward[$otherStart * $width + $otherGroup] + $matches[$other][4] + $backward[($otherStart + $otherLength) * $width + $otherGroup + 1] !== $best) {
+            if ((int)$forward[$otherStart * $width + $otherGroup] + (int)$matches[$other][4] + (int)$backward[($otherStart + $otherLength) * $width + $otherGroup + 1] !== $best) {
                 continue;
             }
             $strict = false;
@@ -595,7 +609,7 @@ function bms_editor_recovery_analyze(array $row): array
 {
     $result = ['blocks' => [], 'revisions_read' => 0, 'revisions_capped' => false, 'unreadable' => false, 'bytes' => 0];
     $body = (string)($row['content_body'] ?? '');
-    if (trim($body) === '' || (string)($row['post_type'] ?? '') !== 'stream') {
+    if (trim($body) === '' || !in_array((string)($row['post_type'] ?? ''), ['stream', 'page'], true)) {
         return $result;
     }
     $currentLines = bms_editor_recovery_lines($body)['lines'];
@@ -1081,13 +1095,19 @@ function bms_editor_recovery_changes(string $original, string $current): array
     return $labels === [] ? ['Other changes'] : $labels;
 }
 
-/** The SQL condition for the posts the screen reads: Stream Posts outside Trash that have a revision. */
+/**
+ * The SQL condition for the posts the screen reads: Stream Posts and Pages
+ * outside Trash that have a revision. A revision kept without its post's id
+ * is matched by slug for Stream Posts only, as
+ * bms_link_recovery_revision_list() reads them.
+ */
 function bms_editor_recovery_candidate_sql(): string
 {
     $revisions = bms_table('revisions');
-    return "p.post_type = 'stream' AND p.status IN ('published', 'draft', 'scheduled')"
+    return "p.post_type IN ('stream', 'page') AND p.status IN ('published', 'draft', 'scheduled')"
         . " AND (EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id = p.id)"
-        . " OR EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id IS NULL AND r.slug = p.slug AND r.created_at >= p.created_at))";
+        . " OR (p.post_type = 'stream' AND EXISTS (SELECT 1 FROM {$revisions} r WHERE r.post_id IS NULL AND r.slug = p.slug AND r.created_at >= p.created_at"
+        . (bms_revisions_post_type_ready() ? " AND r.post_type = 'stream'" : '') . ')))';
 }
 
 /**
@@ -1120,10 +1140,10 @@ function bms_editor_recovery_counts(int $before): array
     return ['total' => $total, 'newer' => $newer];
 }
 
-/** The posts row of a Stream Post the screen reads, or null. */
+/** The posts row of a Stream Post or Page the screen reads, or null. */
 function bms_editor_recovery_row(int $postId): ?array
 {
-    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE id = ? AND post_type = 'stream' AND status IN ('published', 'draft', 'scheduled') LIMIT 1");
+    $statement = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . " WHERE id = ? AND post_type IN ('stream', 'page') AND status IN ('published', 'draft', 'scheduled') LIMIT 1");
     $statement->execute([$postId]);
     $row = $statement->fetch(PDO::FETCH_ASSOC);
     $statement->closeCursor();
@@ -1193,6 +1213,7 @@ function bms_editor_recovery_page(int $before = 0): array
                 }
                 $items[] = [
                     'post_id' => (int)$row['id'],
+                    'post_type' => (string)$row['post_type'],
                     'status' => (string)$content['status'],
                     'title' => (string)$content['title'],
                     'slug' => (string)$content['slug'],
@@ -1291,7 +1312,7 @@ function bms_editor_recovery_apply(string $body, array $blocks): string
 }
 
 /**
- * Put earlier blocks back into one Stream Post: the blocks numbered
+ * Put earlier blocks back into one Stream Post or Page: the blocks numbered
  * $ordinals, as the screen showed them. $contentHash and $fingerprint are
  * the hash and plan fingerprint the screen showed; when either no longer
  * matches, nothing is written. The write itself succeeds only while the
@@ -1334,7 +1355,7 @@ function bms_editor_recovery_restore(int $postId, array $ordinals, string $conte
         $authorId = (int)$page['author_id'];
     }
     try {
-        bms_update_stream_post_body($page, $body, ['source' => 'editor_recovery', 'exact' => true, 'unchanged' => $row]);
+        bms_update_post_body($page, $body, ['source' => 'editor_recovery', 'exact' => true, 'unchanged' => $row]);
     } catch (BmsStreamPostChanged $e) {
         throw new BmsEditorRecoveryRefused('“' . $title . '” changed after this page loaded, so nothing was restored. Review its blocks again.');
     }

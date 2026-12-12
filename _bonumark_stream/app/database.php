@@ -1662,6 +1662,61 @@ function bms_database_content_page_for_status(array $page, string $status, strin
     return $updated;
 }
 
+/**
+ * Whether the revisions table records each revision's post type (migration
+ * 0041). Until it does, every revision is a Stream Post's, and a Page's
+ * revision is not kept, since it could not be told apart from one.
+ */
+function bms_revisions_post_type_ready(): bool
+{
+    static $ready = false;
+    if ($ready) {
+        return true;
+    }
+    if (!bms_is_installed() || !bms_has_database_config()) {
+        return false;
+    }
+    try {
+        $stmt = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('revisions') . " LIKE 'post_type'");
+        $ready = $stmt !== false && (bool)$stmt->fetch();
+    } catch (Throwable $e) {
+        $ready = false;
+    }
+    return $ready;
+}
+
+/**
+ * The text of the file under content/revisions/ that a revision's
+ * markdown_path names, or null when the path names no file there, the file
+ * is missing, or it is larger than $maxBytes. A revision recorded without
+ * its text in the database may have it in such a file, which earlier
+ * versions kept; every revision kept now holds its text in the database.
+ */
+function bms_revision_file_text(string $markdownPath, int $maxBytes = 4194304): ?string
+{
+    $path = trim(str_replace('\\', '/', $markdownPath));
+    if (preg_match('#^content/revisions/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.md$#D', $path) !== 1 || str_contains($path, '..')) {
+        return null;
+    }
+    $folder = realpath(bms_root_path('content/revisions'));
+    $file = realpath(bms_root_path($path));
+    if ($folder === false || $file === false || !str_starts_with($file, $folder . DIRECTORY_SEPARATOR) || !is_file($file)) {
+        return null;
+    }
+    $size = filesize($file);
+    if ($size === false || $size > $maxBytes) {
+        return null;
+    }
+    $raw = file_get_contents($file);
+    return is_string($raw) ? $raw : null;
+}
+
+/** The post type of a revision row: 'page' for a Page's, 'stream' for a Stream Post's. */
+function bms_revision_post_type(array $revision): string
+{
+    return (string)($revision['post_type'] ?? 'stream') === 'page' ? 'page' : 'stream';
+}
+
 function bms_revision_page_from_row(array $revision): array
 {
     $frontMatter = [];
@@ -1673,15 +1728,21 @@ function bms_revision_page_from_row(array $revision): array
         }
     }
     $body = (string)($revision['content_body'] ?? '');
+    $postType = bms_revision_post_type($revision);
+    $date = substr((string)($revision['created_at'] ?? date('Y-m-d')), 0, 10);
+    if ($postType === 'page' && is_string($frontMatter['date'] ?? null) && trim($frontMatter['date']) !== '') {
+        // A Page shows its date, which the editor sets: restore it as saved.
+        $date = trim($frontMatter['date']);
+    }
     return [
         'title' => (string)($revision['title'] ?? 'Restored Revision'),
         'slug' => (string)($revision['slug'] ?? ''),
         'status' => (string)($revision['status'] ?? 'draft'),
-        'content_type' => 'stream',
-        'post_type' => 'stream',
-        'date' => substr((string)($revision['created_at'] ?? date('Y-m-d')), 0, 10),
+        'content_type' => $postType,
+        'post_type' => $postType,
+        'date' => $date,
         'description' => (string)($frontMatter['description'] ?? ''),
-        'category' => 'Stream',
+        'category' => $postType === 'page' ? 'Page' : 'Stream',
         'tags' => [],
         'featured_media' => (string)($frontMatter['featured_media'] ?? ''),
         'media_gallery' => bms_normalize_media_gallery($frontMatter['media_gallery'] ?? [], (string)($frontMatter['featured_media'] ?? '')),
@@ -1693,6 +1754,43 @@ function bms_revision_page_from_row(array $revision): array
     ];
 }
 
+/**
+ * The page restoring a revision stores. A title, search title, or meta
+ * description that the helpers of v0.8.7 and earlier made from the
+ * revision's text, and that the text now gives differently, is made again
+ * as saving now makes it: migration 0036's rule, bms_generated_text_changes(),
+ * read from the revision's own text and values. A value the owner wrote,
+ * and one an import brought, stays. The revision itself is not changed.
+ */
+function bms_revision_page_for_restore(array $revision): array
+{
+    $page = bms_revision_page_from_row($revision);
+    require_once __DIR__ . '/generated-text-migration.php';
+    $changes = bms_generated_text_changes([
+        'post_type' => $page['post_type'],
+        'title' => $revision['title'] ?? null,
+        'description' => $page['front_matter']['description'] ?? null,
+        'content_body' => $revision['content_body'] ?? null,
+        'content_front_matter' => $revision['content_front_matter'] ?? null,
+    ]);
+    foreach ($changes as $field => $value) {
+        // The front matter keeps a copy of each; it changes with the value
+        // where the two are the same, as 0036 changes it.
+        if (array_key_exists($field, $page['front_matter']) && $page['front_matter'][$field] === $page[$field]) {
+            $page['front_matter'][$field] = $value;
+        }
+        $page[$field] = $value;
+    }
+    return $page;
+}
+
+/**
+ * Keep $page, a Stream Post or a Page as it stands before a change, as a
+ * revision: its body and front matter, under its slug, with $status
+ * ('published' or 'draft'), its post type, and the id of its post. A
+ * Page's revision is kept only once the revisions table records post types
+ * (migration 0041). A revision that cannot be kept never blocks the change.
+ */
 function bms_record_revision_from_page(array $page, string $status = 'published', string $originalFilename = '', ?int $authorId = null): void
 {
     if (!bms_is_installed()) {
@@ -1703,15 +1801,20 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
     if ($slug === '') {
         return;
     }
-    $post = bms_find_post_by_slug_status($slug, $status) ?: bms_find_post_by_slug_status($slug, 'published') ?: bms_find_post_by_slug_status($slug, 'draft');
+    $postType = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page' ? 'page' : 'stream';
+    $typed = bms_revisions_post_type_ready();
+    if ($postType === 'page' && !$typed) {
+        return;
+    }
+    $post = bms_find_post_by_slug_status($slug, $status, $postType) ?: bms_find_post_by_slug_status($slug, 'published', $postType) ?: bms_find_post_by_slug_status($slug, 'draft', $postType);
     $frontMatter = bms_content_front_matter_for_database($page);
     $frontMatterJson = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $body = (string)($page['body'] ?? '');
     $hash = hash('sha256', $body . "\n" . ($frontMatterJson ?: '{}'));
     $virtualPath = 'content/revisions/' . $slug . '/' . date('Ymd-His') . '-' . $status . '.md';
     try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('revisions') . ' (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (:post_id, :slug, :title, :status, :original_filename, :markdown_path, :content_body, :content_front_matter, :content_source, :content_hash, :author_id, NOW())');
-        $stmt->execute([
+        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('revisions') . ' (post_id, ' . ($typed ? 'post_type, ' : '') . 'slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (:post_id, ' . ($typed ? ':post_type, ' : '') . ':slug, :title, :status, :original_filename, :markdown_path, :content_body, :content_front_matter, :content_source, :content_hash, :author_id, NOW())');
+        $stmt->execute(($typed ? ['post_type' => $postType] : []) + [
             'post_id' => $post['id'] ?? null,
             'slug' => $slug,
             'title' => (string)($page['title'] ?? 'Untitled'),
@@ -1725,6 +1828,10 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
             'author_id' => $authorId ?? bms_current_user_id(),
         ]);
     } catch (Throwable $e) {
+        if ($postType === 'page') {
+            // Without its text a Page's revision restores nothing.
+            return;
+        }
         try {
             $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('revisions') . ' (post_id, slug, title, status, original_filename, markdown_path, content_hash, author_id, created_at) VALUES (:post_id, :slug, :title, :status, :original_filename, :markdown_path, :content_hash, :author_id, NOW())');
             $stmt->execute([
@@ -1860,12 +1967,27 @@ final class BmsStreamPostChanged extends RuntimeException
  */
 function bms_update_stream_post_body(array $page, string $body, array $options = []): array
 {
+    if ((string)($page['post_type'] ?? $page['content_type'] ?? 'stream') !== 'stream') {
+        throw new RuntimeException('Stream post could not be updated.');
+    }
+    return bms_update_post_body($page, $body, $options);
+}
+
+/**
+ * bms_update_stream_post_body() for a Stream Post or a Page: Link Recovery
+ * and Editor Recovery restore either through it. A Page's change is sent to
+ * no publication handler, as a Page's save sends none.
+ */
+function bms_update_post_body(array $page, string $body, array $options = []): array
+{
     if (!bms_is_installed() || !bms_database_content_columns_ready()) {
         throw new RuntimeException('Database-first content is unavailable.');
     }
 
     $postId = (int)($page['post_id'] ?? 0);
-    if ($postId < 1 || (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') !== 'stream') {
+    $postType = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream');
+    $label = $postType === 'page' ? 'Page' : 'Stream post';
+    if ($postId < 1 || !in_array($postType, ['stream', 'page'], true)) {
         throw new RuntimeException('Stream post could not be updated.');
     }
     $unchanged = $options['unchanged'] ?? null;
@@ -1879,7 +2001,7 @@ function bms_update_stream_post_body(array $page, string $body, array $options =
         $body = trim($body);
     }
     if (strlen($body) > 1024 * 1024 * 2) {
-        throw new RuntimeException('Stream post text is too large. Keep it under 2 MB.');
+        throw new RuntimeException($label . ' text is too large. Keep it under 2 MB.');
     }
 
     $updated = $page;
@@ -1894,7 +2016,7 @@ function bms_update_stream_post_body(array $page, string $body, array $options =
         'content_body' => $body,
         'content_hash' => $contentHash,
         'id' => $postId,
-        'post_type' => 'stream',
+        'post_type' => $postType,
     ];
     if ($unchanged !== null) {
         foreach (BMS_POST_CONTENT_COLUMNS as $index => $column) {
@@ -1911,13 +2033,15 @@ function bms_update_stream_post_body(array $page, string $body, array $options =
         if ($unchanged !== null) {
             throw new BmsStreamPostChanged('The post changed after it was read, so nothing was written.');
         }
-        throw new RuntimeException('Stream post could not be updated.');
+        throw new RuntimeException($label . ' could not be updated.');
     }
     bms_stream_sort_key_refresh($postId);
 
     $updated['content_hash'] = $contentHash;
     $updated['updated_at'] = gmdate('Y-m-d H:i:s');
-    bms_dispatch_publication_transition($page, $updated, ['source' => (string)($options['source'] ?? 'quick_edit')]);
+    if ($postType === 'stream') {
+        bms_dispatch_publication_transition($page, $updated, ['source' => (string)($options['source'] ?? 'quick_edit')]);
+    }
     return $updated;
 }
 
@@ -2069,17 +2193,33 @@ function bms_delete_post_metadata_by_filename(string $section, string $filename)
     bms_db()->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => (int)$id]);
 }
 
-function bms_list_revisions(?string $slug = null, int $limit = 100): array
+/**
+ * The newest $limit revisions of $postType ('stream' or 'page'), of the
+ * Stream Post or Page with $slug when one is given, newest first.
+ */
+function bms_list_revisions(?string $slug = null, int $limit = 100, string $postType = 'stream'): array
 {
     if (!bms_is_installed()) {
         return [];
     }
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    if ($postType === 'page' && !bms_revisions_post_type_ready()) {
+        return [];
+    }
     $limit = max(1, min(250, $limit));
     $sql = 'SELECT r.*, u.display_name AS author_name FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('users') . ' u ON u.id = r.author_id';
+    $conditions = [];
     $params = [];
+    if (bms_revisions_post_type_ready()) {
+        $conditions[] = 'r.post_type = :post_type';
+        $params['post_type'] = $postType;
+    }
     if ($slug !== null && trim($slug) !== '') {
-        $sql .= ' WHERE r.slug = :slug';
+        $conditions[] = 'r.slug = :slug';
         $params['slug'] = bms_slugify($slug);
+    }
+    if ($conditions !== []) {
+        $sql .= ' WHERE ' . implode(' AND ', $conditions);
     }
     $sql .= ' ORDER BY r.created_at DESC, r.id DESC LIMIT ' . $limit;
     $stmt = bms_db()->prepare($sql);
@@ -2087,13 +2227,23 @@ function bms_list_revisions(?string $slug = null, int $limit = 100): array
     return $stmt->fetchAll() ?: [];
 }
 
-function bms_revision_count_for_slug(string $slug): int
+/** How many revisions the Stream Post or Page ($postType) with $slug has. */
+function bms_revision_count_for_slug(string $slug, string $postType = 'stream'): int
 {
     if (!bms_is_installed()) {
         return 0;
     }
-    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('revisions') . ' WHERE slug = :slug');
-    $stmt->execute(['slug' => bms_slugify($slug)]);
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    if (!bms_revisions_post_type_ready()) {
+        if ($postType === 'page') {
+            return 0;
+        }
+        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('revisions') . ' WHERE slug = :slug');
+        $stmt->execute(['slug' => bms_slugify($slug)]);
+        return (int)$stmt->fetchColumn();
+    }
+    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('revisions') . ' WHERE post_type = :post_type AND slug = :slug');
+    $stmt->execute(['post_type' => $postType, 'slug' => bms_slugify($slug)]);
     return (int)$stmt->fetchColumn();
 }
 
@@ -2114,20 +2264,28 @@ function bms_restore_revision_as_draft(int $id): array
     if (!$revision) {
         throw new RuntimeException('Revision not found.');
     }
-    $page = bms_revision_page_from_row($revision);
+    $page = bms_revision_page_for_restore($revision);
+    $postType = bms_revision_post_type($revision);
     $slug = bms_slugify((string)($page['slug'] ?? $revision['slug'] ?? 'restored-revision'));
     $baseSlug = $slug !== '' ? $slug : 'restored-revision';
     $slug = $baseSlug;
     $i = 1;
-    while (bms_find_database_content_by_slug_status($slug, 'draft', 'stream') || bms_find_database_content_by_slug_status($slug, 'published', 'stream')) {
+    while (bms_find_database_content_by_slug_status($slug, 'draft', $postType) || bms_find_database_content_by_slug_status($slug, 'published', $postType)) {
         $slug = $baseSlug . '-revision-' . date('Ymd-His') . ($i > 1 ? '-' . $i : '');
         $i++;
     }
 
     $page['slug'] = $slug;
-    $restored = bms_database_content_page_for_status($page, 'draft', 'stream');
+    $restored = bms_database_content_page_for_status($page, 'draft', $postType);
     $filename = bms_database_content_filename_for_page($restored);
-    bms_sync_stream_metadata($restored, 'drafts', $filename, bms_revision_original_author_id($revision));
+    if ($postType === 'page') {
+        // A Page's revision becomes a new draft Page, inserted beside the
+        // Page, never written over another (docs/PAGE-LIFECYCLE.md).
+        require_once __DIR__ . '/pages.php';
+        bms_insert_new_page($restored, 'pages/drafts', $filename, bms_revision_original_author_id($revision));
+    } else {
+        bms_sync_stream_metadata($restored, 'drafts', $filename, bms_revision_original_author_id($revision));
+    }
     return $restored + ['filename' => $filename];
 }
 
@@ -2559,9 +2717,12 @@ function bms_restore_revision_over_current(int $id): array
     if (!$revision) {
         throw new RuntimeException('Revision not found.');
     }
-    $revisionPage = bms_revision_page_from_row($revision);
+    $revisionPage = bms_revision_page_for_restore($revision);
     $slug = bms_slugify((string)($revision['slug'] ?? $revisionPage['slug'] ?? 'restored-revision'));
     $targetStatus = (string)($revision['status'] ?? '') === 'published' ? 'published' : 'draft';
+    if (bms_revision_post_type($revision) === 'page') {
+        return bms_restore_page_revision_over_current($revision, $revisionPage, $slug, $targetStatus);
+    }
     $section = $targetStatus === 'published' ? 'published' : 'drafts';
     $filename = basename((string)($revision['original_filename'] ?: ($slug . '.md')));
     $currentPage = bms_find_database_content_by_markdown_path($section, $filename) ?: bms_find_database_content_by_slug_status($slug, $targetStatus, 'stream');
@@ -2583,6 +2744,32 @@ function bms_restore_revision_over_current(int $id): array
     if ($section === 'published') {
     }
     return $restored + ['filename' => $filename, 'restored_status' => $targetStatus];
+}
+
+/**
+ * bms_restore_revision_over_current() for a Page's revision: the Page with
+ * the revision's file name, or its slug, in the revision's status gets the
+ * revision's title, slug, date, descriptions, robots setting, and body, and
+ * keeps its other values. bms_update_existing_page() keeps the Page as it
+ * stood as a revision first, in the same transaction, and writes nothing
+ * when the Page changed after it was read. With no such Page, the revision
+ * becomes a new Page in that status.
+ */
+function bms_restore_page_revision_over_current(array $revision, array $revisionPage, string $slug, string $targetStatus): array
+{
+    require_once __DIR__ . '/pages.php';
+    $section = $targetStatus === 'published' ? 'pages/published' : 'pages/drafts';
+    $filename = basename((string)($revision['original_filename'] ?: ($slug . '.md')));
+    $currentPage = bms_find_database_content_by_markdown_path($section, $filename) ?: bms_find_database_content_by_slug_status($slug, $targetStatus, 'page');
+    $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => $slug]), $targetStatus, 'page');
+    $restoredFilename = bms_database_content_filename_for_page($restored);
+    if ($currentPage) {
+        bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
+        bms_update_existing_page($currentPage, $restored, $section, $restoredFilename, true);
+    } else {
+        bms_insert_new_page($restored, $section, $restoredFilename, bms_revision_original_author_id($revision));
+    }
+    return $restored + ['filename' => $restoredFilename, 'restored_status' => $targetStatus];
 }
 
 // Config is only a bootstrap fallback after installation. The persisted General

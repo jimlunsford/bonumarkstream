@@ -54,7 +54,7 @@
     },
     {
       "name": "Check JavaScript syntax and JSON",
-      "seconds": {"php81-mysql": 33, "php81-mariadb": 30, "php83-mysql": 28, "php83-mariadb": 28, "php84-mariadb": 30, "php85-mysql": 30},
+      "seconds": {"php81-mysql": 43, "php81-mariadb": 40, "php83-mysql": 38, "php83-mariadb": 38, "php84-mariadb": 40, "php85-mysql": 40},
       "run": [
         "while IFS= read -r -d '' file; do",
         "  node --check \"$file\" >/dev/null",
@@ -82,6 +82,7 @@
         "php scripts/admin-flash-exception-test.php",
         "php scripts/admin-error-messages-test.php",
         "php scripts/stream-order-test.php",
+        "php scripts/editor-recovery-alignment-test.php",
         "php scripts/palette-consistency-test.php",
         "php scripts/admin-css-test.php",
         "php scripts/theme-css-test.php",
@@ -609,6 +610,13 @@
       "seconds": {"php81-mysql": 6, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
       "run": [
         "php scripts/export-import-roundtrip-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run revisions in the Full export HTTP regression test",
+      "seconds": {"php81-mysql": 70, "php81-mariadb": 55, "php83-mysql": 65, "php83-mariadb": 55, "php84-mariadb": 60, "php85-mysql": 65},
+      "run": [
+        "php scripts/revisions-export-import-runtime-test.php"
       ]
     },
     {

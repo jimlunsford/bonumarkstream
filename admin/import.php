@@ -46,6 +46,37 @@ function bms_import_restore_flash_notes(array $restore): string
     return $notes;
 }
 
+/** How far the revision restore of a Bonumark Full export has come. */
+function bms_import_revision_progress_text(array $restore): string
+{
+    $read = (int)($restore['revisions_restored'] ?? 0) + (int)($restore['revisions_unattached'] ?? 0) + (int)($restore['revisions_present'] ?? 0) + (int)($restore['revisions_left_out'] ?? 0) + (int)($restore['revisions_failed'] ?? 0);
+    return 'Revisions: ' . number_format($read) . ' of ' . number_format((int)($restore['revisions_total'] ?? 0)) . ' read.';
+}
+
+/** Flash text for the revisions a Bonumark Full export carries, once they are restored; '' when it carries none. */
+function bms_import_revision_flash_notes(array $restore): string
+{
+    if ((int)($restore['revisions_total'] ?? 0) < 1 || empty($restore['revisions_done'])) {
+        return '';
+    }
+    $unattached = (int)($restore['revisions_unattached'] ?? 0);
+    $notes = ' Restored ' . number_format((int)($restore['revisions_restored'] ?? 0) + $unattached) . ' revision(s)'
+        . ($unattached > 0 ? ', ' . number_format($unattached) . ' of them of posts the export does not carry, such as posts in Trash, listed under their slug' : '') . '.';
+    $present = (int)($restore['revisions_present'] ?? 0);
+    if ($present > 0) {
+        $notes .= ' ' . number_format($present) . ' revision(s) were already on this site.';
+    }
+    $leftOut = (int)($restore['revisions_left_out'] ?? 0);
+    if ($leftOut > 0) {
+        $notes .= ' Left out ' . number_format($leftOut) . ' revision(s) of items that were not imported.';
+    }
+    $failed = (int)($restore['revisions_failed'] ?? 0);
+    if ($failed > 0) {
+        $notes .= ' ' . number_format($failed) . ' revision(s) could not be read and were not restored.';
+    }
+    return $notes;
+}
+
 /**
  * What a step's messages report about its items and media, in a form that
  * adds up over steps (bms_import_step_notes_add()): counts, the first five
@@ -342,7 +373,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // A Bluesky CAR file is imported as one set, from where it stopped.
         $rangeStart = $isBlueskyImport ? max(1, (int)$preview['next_position']) : max(1, (int)($_POST['range_start'] ?? $preview['next_position']));
         $batchSize = $isBlueskyImport ? 0 : max(0, (int)($_POST['batch_size'] ?? ($_POST['range_limit'] ?? 0)));
-        if ($rangeStart > $totalItems) {
+        // Every item is written and the revisions the export carries are
+        // still being restored: the next step goes on with them.
+        $revisionsOnly = (int)$preview['next_position'] > $totalItems && bms_import_revisions_pending($preview);
+        if ($rangeStart > $totalItems && !$revisionsOnly) {
             bms_import_step_end('stopped', 'The selected import batch has no items. Adjust the start item or batch size and try again.', 'error', bms_admin_url('import.php'));
         }
 
@@ -388,7 +422,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $restore = $preview['restore'];
             }
             $context = bms_import_commit_context($targetStatus, $preserveDates, $duplicatePolicy, $mediaPolicy, $restore, $federate, [(string)($preview['details']['earliest_published_at'] ?? '')], $previewId);
-            $step = bms_import_commit_step($preview, $context, $rangeStart, $batchSize, $deadline);
+            $step = $revisionsOnly
+                ? ['summary' => bms_import_empty_summary(), 'first' => 0, 'last' => (int)$preview['next_position'] - 1, 'attempted' => 0, 'next' => (int)$preview['next_position']]
+                : bms_import_commit_step($preview, $context, $rangeStart, $batchSize, $deadline);
             $summary = $step['summary'];
             bms_import_preview_save_progress($previewId, array_merge($preview['progress'], $choices, ['last_media_policy' => $mediaPolicy, 'started' => 1, 'last_batch_end' => $step['last']]));
             $counts = bms_import_preview_status_counts($previewId);
@@ -431,6 +467,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_import_step_end('done', $message, $summary['failed'] > 0 ? 'warning' : 'success', bms_admin_url('import.php') . '#import-confirm');
             }
 
+            // Every item is written. The revisions the export carries go to
+            // the posts written, about ten seconds at a time.
+            if (bms_import_revisions_pending(['restore' => $restore] + $preview)) {
+                $restore = bms_import_restore_revisions_step($preview, $restore, $deadline);
+                bms_import_preview_save_restore($previewId, $restore);
+                if (empty($restore['revisions_done'])) {
+                    // The notes of this step wait for the end of the import.
+                    bms_import_auto_notes_keep($previewId, $stepNotes, $restoreNotes);
+                    if (bms_admin_step_wants_json()) {
+                        bms_import_step_continue(bms_import_revision_progress_text($restore), '', 'info');
+                    }
+                    bms_import_step_end('done', 'Every prepared item is processed. Restoring the revisions of the imported posts: ' . bms_import_revision_progress_text($restore) . ' Select Continue Import to restore the rest.', 'info', bms_admin_url('import.php') . '#import-confirm');
+                }
+            }
+
             // The notes of the earlier steps admin-steps.js ran.
             $kept = bms_import_auto_notes_take($previewId);
             if ($kept !== null) {
@@ -459,7 +510,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($stepNotes['media_failed'] > 0) {
                 $message .= ' Some media could not be imported; details: ' . bms_import_flash_detail_summary($stepNotes['media_details']);
             }
-            $message .= $restoreNotes . $itemNotes;
+            $message .= $restoreNotes . bms_import_revision_flash_notes($restore) . $itemNotes;
             if ($counts['failed'] > 0) {
                 // The preview stays, so the owner can see every item that was
                 // not imported, and why.
@@ -559,7 +610,8 @@ bms_admin_header('Import', [
   $counts = bms_import_preview_status_counts($previewId);
   $processedTotal = $counts['imported'] + $counts['skipped'] + $counts['failed'];
   $nextStart = max(1, min(max(1, $totalItems), (int)$preview['next_position']));
-  $finished = !empty($progress['finished']) || (int)$preview['next_position'] > $totalItems;
+  $revisionsPending = bms_import_revisions_pending($preview);
+  $finished = (!empty($progress['finished']) || (int)$preview['next_position'] > $totalItems) && !$revisionsPending;
   $defaultOptions = bms_import_default_options($preview);
   $isBonumarkPreview = bms_import_preview_is_bonumark_export($preview);
   $selectedTargetStatus = $defaultOptions['target_status'];
@@ -573,7 +625,8 @@ bms_admin_header('Import', [
   $restoreState = is_array($preview['restore'] ?? null) ? $preview['restore'] : [];
   $restoreStarted = isset($restoreState['media_next']);
   $restoreInProgress = $restoreStarted && empty($restoreState['prepared']);
-  $buttonLabel = $processedTotal > 0 && $defaultBatchSize > 0 && !$isBlueskyPreview ? 'Import Next Batch' : ($restoreStarted || $processedTotal > 0 ? 'Continue Import' : 'Confirm Import');
+  $itemsWritten = (int)$preview['next_position'] > $totalItems;
+  $buttonLabel = $processedTotal > 0 && $defaultBatchSize > 0 && !$isBlueskyPreview && !$itemsWritten ? 'Import Next Batch' : ($restoreStarted || $processedTotal > 0 ? 'Continue Import' : 'Confirm Import');
   $filter = in_array((string)($_GET['items'] ?? ''), ['problems', 'failed'], true) ? (string)$_GET['items'] : '';
   if ($filter === 'problems' && (int)$preview['problem_count'] === 0) {
       $filter = '';
@@ -750,6 +803,8 @@ bms_admin_header('Import', [
         $stepStatus = '';
         if ($restoreInProgress) {
             $stepStatus = 'Media library: ' . (int)$restoreState['media_next'] . ' of ' . (int)($restoreState['media_total'] ?? 0) . ' file(s) restored. Continue Import restores the rest, about ten seconds at a time, then imports the posts.';
+        } elseif ($revisionsPending && $itemsWritten) {
+            $stepStatus = 'Every prepared item is processed. ' . bms_import_revision_progress_text($restoreState + ['revisions_total' => (int)($details['revisions']['count'] ?? 0)]) . ' Continue Import restores the rest of the revisions, about ten seconds at a time.';
         } elseif ($restoreStarted && $processedTotal === 0 && (int)($restoreState['media_total'] ?? 0) > 0) {
             $stepStatus = 'Media library restored. Continue Import imports the posts.';
         }

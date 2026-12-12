@@ -14,6 +14,18 @@
  * revision first, and the public page shows the restored text; Restore as
  * Draft makes a new draft and leaves the published post alone; Restore Over
  * Current on a draft's revision restores that draft and leaves it a draft.
+ * Restoring a revision v0.8.7 saved (Work 65E) makes the title, search
+ * title, and meta description v0.8.7 made short from its text again, as
+ * saving now makes them, with Restore Over Current and Restore as Draft
+ * alike; values the owner wrote, and values v0.8.7 already made right, are
+ * restored as they are, and the stored revisions do not change.
+ * Pages keep revisions (Work 65E): a save from the Page editor, and moving a
+ * Page to drafts, keep the Page as it stood as a revision of the Page; the
+ * Page editor counts them and links to them, as the Pages list does; Page
+ * revisions are listed, viewed and compared apart from a Stream Post's of
+ * the same slug; Restore Over Current puts the text back on the same Page,
+ * keeping the text it replaced, and Restore as Draft makes a new draft
+ * Page; a commenter cannot open them.
  *
  * Also: the Stream posts list has a hidden column header row, one list of
  * records, and one Actions disclosure per record holding its forms, whose
@@ -84,6 +96,40 @@ function rr_revisions(string $site, string $slug): array
         $stmt->execute([$arguments['slug']]);
         bts_out($stmt->fetchAll(PDO::FETCH_ASSOC));
         PHP, ['slug' => $slug]);
+}
+
+/** A Page's revisions for $slug, oldest first. */
+function rr_page_revisions(string $site, string $slug): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $stmt = $pdo->prepare('SELECT id, post_id, post_type, status, slug, content_body FROM `' . $prefix . "revisions` WHERE post_type = 'page' AND slug = ? ORDER BY id");
+        $stmt->execute([$arguments['slug']]);
+        bts_out($stmt->fetchAll(PDO::FETCH_ASSOC));
+        PHP, ['slug' => $slug]);
+}
+
+/** The Pages with $slug, or a slug that starts with "$slug-revision-": id, status, slug, title, body, and file. */
+function rr_pages(string $site, string $slug): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $stmt = $pdo->prepare('SELECT id, status, slug, title, content_body, markdown_path FROM `' . $prefix . "posts` WHERE post_type = 'page' AND (slug = ? OR slug LIKE ?) ORDER BY id");
+        $stmt->execute([$arguments['slug'], $arguments['slug'] . '-revision-%']);
+        bts_out($stmt->fetchAll(PDO::FETCH_ASSOC));
+        PHP, ['slug' => $slug]);
+}
+
+/** Save a Page through the Page editor with a new body, as the editor form submits it. */
+function rr_page_save(string $site, array &$cookies, string $type, string $file, string $body): array
+{
+    $path = '/admin/page-edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    $editor = bts_request($site, $path, $cookies);
+    if ($editor['status'] !== 200) {
+        throw new RuntimeException('The Page editor did not open ' . $file . ' (HTTP ' . $editor['status'] . ').');
+    }
+    $fields = bts_form_fields($editor['body'], 'name="body_markdown"');
+    $fields['body_markdown'] = $body;
+    $fields['stream_submit_action'] = 'save';
+    return bts_request($site, $path, $cookies, $fields);
 }
 
 /** A body as the checks compare it: without the line breaks a save adds around it. */
@@ -574,6 +620,200 @@ bts_section('Restore as Draft, and over a draft', static function () use ($site,
     bts_check(rr_text($published['content_body'] ?? '') === RR_ORIGINAL, 'The published post is still left alone');
     $kept = rr_revisions($site, (string)$draft['slug']);
     bts_check(rr_text((end($kept) ?: [])['content_body'] ?? '') === RR_REWRITE, 'The draft text it replaced is kept as a revision');
+});
+
+// Restoring a revision v0.8.7 saved (Work 65E). Through v0.8.7, a save made
+// the title, search title, and meta description left blank from text that
+// lost everything from a "<" on, so "I <3 this" was given the title "I".
+// Migrations 0036 and 0037 made those values again on posts and Trash
+// copies; a revision keeps them as it was saved. Restoring it applies 0036's
+// rule from the revision's own text: a value that is exactly what v0.8.7
+// made, and that the text now gives differently, becomes what saving now
+// stores; a value the owner wrote stays, and the revision is not changed.
+bts_section('Restoring a revision v0.8.7 saved makes its generated text again', static function () use ($site, &$owner, &$guest, $pdo, $prefix, $ownerId): void {
+    require_once bts_site($site)['root'] . '/_bonumark_stream/app/generated-text-migration.php';
+    $slug = 'old-text-fixture';
+    $created = '2026-04-02 09:15:00';
+    $hearts = 'I <3 this';
+    $list = "Intro <ul><li>a</li></ul> tail";
+    $plain = 'Plain text reads the same in both.';
+    $old = static fn(string $text): array => [
+        'title' => bms_generated_text_old_post_title($text, $created, '', [], 70),
+        'seo_title' => bms_generated_text_old_seo_title($text, $created, '', [], false),
+        'description' => bms_generated_text_old_description($text, $created, ''),
+    ];
+    $now = static fn(string $text): array => [
+        'title' => bms_stream_admin_title_from_body($text, $created, '', []),
+        'seo_title' => bms_stream_generated_seo_title($text, $created, '', []),
+        'description' => bms_stream_generated_description($text, $created, ''),
+    ];
+    bts_expect($old($hearts) === ['title' => 'I', 'seo_title' => 'I', 'description' => 'I'] && $old($list)['title'] === 'Intro',
+        'v0.8.7\'s generator reads "I <3 this" as "I" and the list as "Intro"');
+    bts_expect($now($hearts) === ['title' => $hearts, 'seo_title' => $hearts, 'description' => $hearts] && $now($list)['title'] !== 'Intro' && $old($plain) === $now($plain),
+        'Saving now makes them from the whole text, and the plain text as v0.8.7 did');
+
+    bms_upsert_database_content(['slug' => $slug, 'title' => 'Current fixture title', 'description' => 'Current description.', 'seo_title' => 'Current search title',
+        'body' => 'Current text of the post.', 'date' => '2026-04-02', 'stream_created_at' => $created], 'published', $slug . '.md', $ownerId);
+    $postId = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='{$slug}' AND post_type='stream'")->fetchColumn();
+    bts_expect($postId > 0, 'The published post is ready');
+
+    // A revision as v0.8.7 stored it: its values in the title column and in
+    // the front matter, with the text they were made from.
+    $revision = static function (string $text, array $values, string $stamp) use ($pdo, $prefix, $slug, $created, $postId, $ownerId): int {
+        $frontMatter = json_encode(['title' => $values['title'], 'slug' => $slug, 'status' => 'published', 'content_type' => 'stream', 'date' => substr($created, 0, 10),
+            'description' => $values['description'], 'category' => 'Stream', 'tags' => [], 'featured_media' => '', 'media_gallery' => [], 'stream_created_at' => $created,
+            'seo_title' => $values['seo_title'], 'robots' => ''], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $pdo->prepare("INSERT INTO `{$prefix}revisions` (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at)"
+            . " VALUES (?, ?, ?, 'published', ?, ?, ?, ?, 'database', ?, ?, ?)")
+            ->execute([$postId, $slug, $values['title'], $slug . '.md', 'content/revisions/' . $slug . '/' . $stamp . '-published.md', $text, $frontMatter,
+                hash('sha256', $text . "\n" . $frontMatter), $ownerId, DateTimeImmutable::createFromFormat('Ymd-His', $stamp)->format('Y-m-d H:i:s')]);
+        return (int)$pdo->lastInsertId();
+    };
+    $ids = [
+        'generated' => $revision($hearts, $old($hearts), '20260402-091500'),
+        'owner' => $revision($hearts, ['title' => 'Hearts', 'seo_title' => 'Hearts and more', 'description' => 'Own words about hearts.'], '20260402-091600'),
+        'mixed' => $revision($list, ['seo_title' => 'List words'] + $old($list), '20260402-091700'),
+        'right' => $revision($plain, $old($plain), '20260402-091800'),
+    ];
+    $stored = static function () use ($pdo, $prefix, $ids): array {
+        return $pdo->query("SELECT * FROM `{$prefix}revisions` WHERE id IN (" . implode(',', $ids) . ') ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    };
+    $before = $stored();
+    $values = static function (int $id) use ($pdo, $prefix): array {
+        $row = $pdo->query("SELECT title, description, content_front_matter FROM `{$prefix}posts` WHERE id = {$id}")->fetch(PDO::FETCH_ASSOC) ?: [];
+        $frontMatter = json_decode((string)($row['content_front_matter'] ?? ''), true) ?: [];
+        return ['title' => $row['title'] ?? null, 'seo_title' => $frontMatter['seo_title'] ?? null, 'description' => $row['description'] ?? null];
+    };
+    $newest = static function () use ($pdo, $prefix, $slug): int {
+        return (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug LIKE '{$slug}-revision-%' ORDER BY id DESC LIMIT 1")->fetchColumn();
+    };
+
+    $restored = rr_restore($site, $owner, $ids['generated'], 'current');
+    bts_expect($restored['status'] === 302, 'Restore Over Current of a revision whose values v0.8.7 made (HTTP ' . $restored['status'] . ')');
+    bts_check_same($values($postId), $now($hearts), 'The post\'s title, search title, and meta description, made from the revision\'s text');
+    $public = bts_request($site, '/stream/' . $slug . '/', $guest);
+    bts_check($public['status'] === 200 && str_contains($public['body'], '<meta name="description" content="I &lt;3 this">'), 'The public page\'s meta description reads "I <3 this"');
+
+    rr_restore($site, $owner, $ids['owner'], 'current');
+    bts_check_same($values($postId), ['title' => 'Hearts', 'seo_title' => 'Hearts and more', 'description' => 'Own words about hearts.'], 'Restore Over Current keeps the values the owner wrote');
+
+    $draft = rr_restore($site, $owner, $ids['mixed'], 'draft');
+    $draftId = $newest();
+    bts_expect($draft['status'] === 302 && $draftId > 0, 'Restore as Draft of the revision with a search title of the owner\'s makes a draft');
+    bts_check_same($values($draftId), ['title' => $now($list)['title'], 'seo_title' => 'List words', 'description' => $now($list)['description']],
+        'The draft has the title and meta description made from the whole text, and the owner\'s search title');
+
+    rr_restore($site, $owner, $ids['right'], 'draft');
+    bts_check($newest() > $draftId && $values($newest()) === $old($plain), 'A value v0.8.7 already made right is restored as it is');
+
+    bts_check($stored() === $before, 'The stored revisions are not changed');
+});
+
+
+// Pages keep revisions (Work 65E): as a Stream Post's save keeps the text it
+// replaced, so does a Page's, and the same screens list, view, compare and
+// restore them. A Stream Post with the Page's slug keeps its own.
+const RP_ORIGINAL = "Lighthouse line stays.\n\nOriginal beam line.";
+const RP_EDITED = "Lighthouse line stays.\n\nEdited beam line.";
+bts_section('Pages keep revisions', static function () use ($site, &$owner, &$guest, &$sessions, $pdo, $prefix, $ownerId): void {
+    $new = bts_request($site, '/admin/page-new.php', $owner);
+    $created = bts_request($site, '/admin/page-new.php', $owner, ['csrf_token' => bts_token($new['body']), 'content_kind' => 'page', 'page_title' => 'Lighthouse Page', 'page_slug' => 'lighthouse',
+        'body_markdown' => RP_ORIGINAL, 'page_date' => '2026-05-02', 'page_description' => 'About the lighthouse.', 'page_seo_title' => '', 'page_robots' => 'index,follow', 'stream_submit_action' => 'publish']);
+    $pages = rr_pages($site, 'lighthouse');
+    bts_expect($created['status'] === 302 && count($pages) === 1 && $pages[0]['status'] === 'published', 'The Page is published (HTTP ' . $created['status'] . ', ' . count($pages) . ' Pages)');
+    $pageId = (int)$pages[0]['id'];
+    bts_check(rr_page_revisions($site, 'lighthouse') === [], 'A new Page has no revisions');
+
+    // A Stream Post with the Page's slug, and a revision of its own.
+    bms_upsert_database_content(['slug' => 'lighthouse', 'title' => 'Lighthouse post', 'body' => 'Stream lighthouse text.', 'date' => '2026-05-01', 'stream_created_at' => '2026-05-01 08:00:00'], 'published', 'lighthouse.md', $ownerId);
+    $streamId = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE post_type = 'stream' AND slug = 'lighthouse'")->fetchColumn();
+    $pdo->prepare("INSERT INTO `{$prefix}revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at)"
+        . " VALUES (?, 'stream', 'lighthouse', 'Lighthouse post', 'published', 'lighthouse.md', 'content/revisions/lighthouse/20260501-080000-published.md', 'Stream lighthouse text, before.', '{}', 'database', ?, ?, '2026-05-01 08:00:00')")
+        ->execute([$streamId, hash('sha256', 'Stream lighthouse text, before.'), $ownerId]);
+    $streamRevision = (int)$pdo->lastInsertId();
+    bts_expect($streamId > 0 && $streamRevision > 0, 'A Stream Post with the Page\'s slug has a revision of its own');
+
+    $saved = rr_page_save($site, $owner, 'published', 'lighthouse.md', RP_EDITED);
+    $pages = rr_pages($site, 'lighthouse');
+    bts_expect($saved['status'] === 302 && count($pages) === 1 && rr_text($pages[0]['content_body']) === RP_EDITED, 'The Page editor saves the published Page');
+    $revisions = rr_page_revisions($site, 'lighthouse');
+    bts_expect(count($revisions) === 1, 'The save kept one revision of the Page (' . count($revisions) . ' kept)');
+    bts_check(rr_text($revisions[0]['content_body']) === RP_ORIGINAL && (int)$revisions[0]['post_id'] === $pageId && $revisions[0]['status'] === 'published',
+        'The revision holds the text the save replaced, for the same published Page');
+    $pageRevision = (int)$revisions[0]['id'];
+
+    $editor = bts_request($site, '/admin/page-edit.php?type=published&file=lighthouse.md', $owner);
+    bts_check(preg_match('#<span>Saved versions</span><strong>1</strong>#', $editor['body']) === 1 && str_contains($editor['body'], 'href="/admin/revisions.php?type=page&amp;slug=lighthouse"'),
+        'The Page editor counts the Page\'s revisions and links to them');
+    $list = bts_request($site, '/admin/pages.php', $owner);
+    bts_check(str_contains($list['body'], 'href="/admin/revisions.php?type=page&amp;slug=lighthouse"'), 'The Pages list links the Page to its revisions');
+
+    $compareLink = static fn(int $id): string => 'compare-revision.php?id=' . $id . '"';
+    $list = bts_request($site, '/admin/revisions.php?type=page&slug=lighthouse', $owner);
+    bts_check($list['status'] === 200 && str_contains($list['body'], 'Page revisions: lighthouse') && str_contains($list['body'], $compareLink($pageRevision)) && !str_contains($list['body'], $compareLink($streamRevision)),
+        'Page revisions lists the Page\'s revision, and not the Stream Post\'s of the same slug');
+    $list = bts_request($site, '/admin/revisions.php?slug=lighthouse', $owner);
+    bts_check(str_contains($list['body'], $compareLink($streamRevision)) && !str_contains($list['body'], $compareLink($pageRevision)), 'The Stream Post\'s revisions do not list the Page\'s');
+    $list = bts_request($site, '/admin/revisions.php', $owner);
+    bts_check(!str_contains($list['body'], $compareLink($pageRevision)), 'Nor does the list of all Stream Post revisions');
+    $list = bts_request($site, '/admin/revisions.php?type=page', $owner);
+    bts_check(str_contains($list['body'], $compareLink($pageRevision)) && !str_contains($list['body'], $compareLink($streamRevision)), 'The list of all Page revisions lists it, and no Stream Post\'s');
+
+    $view = bts_request($site, '/admin/revisions.php?view=' . $pageRevision, $owner);
+    bts_check($view['status'] === 200 && preg_match('#<textarea class="revision-source-view" readonly>([^<]*)</textarea>#', $view['body'], $textarea) === 1
+        && rr_text(html_entity_decode($textarea[1], ENT_QUOTES, 'UTF-8')) === RP_ORIGINAL && str_contains($view['body'], '<th>Page</th>'), 'View Content shows the Page revision\'s text among the Page\'s revisions');
+    $compare = bts_request($site, '/admin/compare-revision.php?id=' . $pageRevision, $owner);
+    bts_check_same(rr_diff($compare['body']), [['same', 'Lighthouse line stays.'], ['removed', 'Original beam line.'], ['added', 'Edited beam line.']], 'Compare of the Page revision with the current Page');
+    bts_check(str_contains($compare['body'], 'compared to database published record') && str_contains($compare['body'], 'href="/admin/revisions.php?type=page&amp;slug=lighthouse"'),
+        'Compare reads the current Page and links back to the Page\'s revisions');
+    $markedContextLinks = [];
+    foreach (['/admin/revisions.php?type=page&slug=lighthouse', '/admin/revisions.php?view=' . $pageRevision, '/admin/compare-revision.php?id=' . $pageRevision, '/admin/revisions.php?slug=lighthouse', '/admin/compare-revision.php?id=' . $streamRevision] as $path) {
+        preg_match_all('#<a class="admin-context-link is-active" href="[^"]*" aria-current="location"><span>([^<]+)</span></a>#', bts_request($site, $path, $owner)['body'], $marked);
+        $markedContextLinks[] = implode(', ', $marked[1]);
+    }
+    bts_check_same($markedContextLinks, ['Pages', 'Pages', 'Pages', 'Stream posts', 'Stream posts'],
+        'The Content navigation marks Pages on the Page\'s revision screens, and Stream posts on the Stream Post\'s');
+
+    $reader = $sessions['commenter'];
+    $refused = [bts_request($site, '/admin/revisions.php?type=page&slug=lighthouse', $reader)['status'], bts_request($site, '/admin/revisions.php?view=' . $pageRevision, $reader)['status'], bts_request($site, '/admin/compare-revision.php?id=' . $pageRevision, $reader)['status']];
+    bts_check($refused === [403, 403, 403], 'A commenter cannot open the Page\'s revisions (HTTP ' . implode(', ', $refused) . ')');
+
+    $restored = rr_restore($site, $owner, $pageRevision, 'current');
+    bts_expect($restored['status'] === 302, 'Restore Over Current of the Page revision answers with a redirect (HTTP ' . $restored['status'] . ')');
+    bts_check(str_contains($restored['location'], '/admin/page-edit.php?type=published&file=lighthouse.md'), 'It opens the published Page in the Page editor');
+    $pages = rr_pages($site, 'lighthouse');
+    bts_check(count($pages) === 1 && (int)$pages[0]['id'] === $pageId && $pages[0]['status'] === 'published' && rr_text($pages[0]['content_body']) === RP_ORIGINAL,
+        'The same Page holds the revision text again, still published, with no second copy');
+    $revisions = rr_page_revisions($site, 'lighthouse');
+    $kept = end($revisions) ?: [];
+    bts_check(count($revisions) === 2 && rr_text($kept['content_body'] ?? '') === RP_EDITED && (int)($kept['post_id'] ?? 0) === $pageId && ($kept['status'] ?? '') === 'published',
+        'The text it replaced is kept as a new revision of the Page');
+    $editor = bts_request($site, $restored['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored over the current published page: “Lighthouse Page”.'), 'The owner is told the Page was restored');
+    $public = bts_request($site, '/pages/lighthouse/', $guest);
+    bts_check($public['status'] === 200 && str_contains($public['body'], 'Original beam line.') && !str_contains($public['body'], 'Edited beam line.'), 'The public Page shows the restored text');
+
+    $draft = rr_restore($site, $owner, (int)($kept['id'] ?? 0), 'draft');
+    $pages = rr_pages($site, 'lighthouse');
+    $draftPage = array_values(array_filter($pages, static fn(array $page): bool => $page['status'] === 'draft'))[0] ?? [];
+    bts_check($draft['status'] === 302 && count($pages) === 2 && str_starts_with((string)($draftPage['slug'] ?? ''), 'lighthouse-revision-') && rr_text($draftPage['content_body'] ?? '') === RP_EDITED
+        && str_contains($draft['location'], '/admin/page-edit.php?type=draft&file=' . rawurlencode(basename((string)($draftPage['markdown_path'] ?? '')))),
+        'Restore as Draft makes a new draft Page with the revision text, under a slug of its own, and opens it in the Page editor');
+    $editor = bts_request($site, $draft['location'], $owner);
+    bts_check(str_contains(rr_flash($editor['body']), 'Revision restored as a new draft page: “Lighthouse Page”. Review it before publishing.'), 'The owner is told a draft Page was made');
+    $published = array_values(array_filter($pages, static fn(array $page): bool => $page['status'] === 'published'))[0] ?? [];
+    bts_check((int)($published['id'] ?? 0) === $pageId && rr_text($published['content_body'] ?? '') === RP_ORIGINAL, 'The published Page is left alone');
+
+    $unpublished = bts_request($site, '/admin/page-unpublish.php', $owner, ['csrf_token' => bts_token($editor['body']), 'file' => 'lighthouse.md']);
+    $revisions = rr_page_revisions($site, 'lighthouse');
+    $kept = end($revisions) ?: [];
+    bts_check($unpublished['status'] === 302 && count($revisions) === 3 && ($kept['status'] ?? '') === 'published' && rr_text($kept['content_body'] ?? '') === RP_ORIGINAL,
+        'Moving the Page to drafts keeps the published Page as a revision');
+
+    $stream = rr_posts($site, 'lighthouse');
+    $streamRevisions = $pdo->query("SELECT id FROM `{$prefix}revisions` WHERE post_type = 'stream' AND slug = 'lighthouse'")->fetchAll(PDO::FETCH_COLUMN);
+    bts_check(count($stream) === 1 && rr_text($stream[0]['content_body']) === 'Stream lighthouse text.' && array_map('intval', $streamRevisions) === [$streamRevision],
+        'The Stream Post with the same slug and its revision are left alone');
 });
 
 

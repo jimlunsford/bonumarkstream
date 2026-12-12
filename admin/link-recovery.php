@@ -18,6 +18,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($row !== null && in_array((string)$row['status'], ['published', 'scheduled'], true)) {
             bms_require_capability('publish_content');
         }
+        if ($row !== null && (string)$row['post_type'] === 'page') {
+            bms_require_capability('manage_pages');
+        }
         if ($ordinals === []) {
             throw new BmsLinkRecoveryRefused('Choose a link to restore. Nothing was restored.');
         }
@@ -131,7 +134,7 @@ echo bms_admin_recovery_views('link-recovery.php');
               <?php endif; ?>
             </div>
             <?php if (!$restorable): ?>
-              <p class="system-note">Pages keep no revisions, so Restore is not offered here: it could not keep the version before it. Put the address back in the Page editor.</p>
+              <p class="system-note">Pages keep revisions once the upgrade has finished, so Restore is not offered here yet: it could not keep the version before it. Put the address back in the Page editor.</p>
             <?php endif; ?>
             <div class="settings-record-header settings-history-record"><span>Link text</span><span>Earlier address</span><span>Now</span><span>Result</span><span>Earlier revision</span></div>
             <div class="settings-record-list">
@@ -143,7 +146,7 @@ echo bms_admin_recovery_views('link-recovery.php');
                   <div class="settings-record-cell"><span class="settings-mobile-label">Now</span><code>#</code></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Result</span><span class="static-pill <?= $link['state'] === 'found' ? 'generated' : 'warning' ?>"><?= $link['state'] === 'found' ? 'FOUND' : 'UNSURE' ?></span></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Earlier revision</span>
-                    <a class="system-text-link" href="<?= $escape(bms_admin_url('revisions.php?view=' . (int)($revision['id'] ?? 0) . '&slug=' . rawurlencode($item['slug']))) ?>"><?= $escape(bms_format_stored_datetime((string)($revision['created_at'] ?? '')) ?: 'Revision ' . (int)($revision['id'] ?? 0)) ?></a>
+                    <a class="system-text-link" href="<?= $escape(bms_admin_url('revisions.php?' . ($item['post_type'] === 'page' ? 'type=page&' : '') . 'view=' . (int)($revision['id'] ?? 0) . '&slug=' . rawurlencode($item['slug']))) ?>"><?= $escape(bms_format_stored_datetime((string)($revision['created_at'] ?? '')) ?: 'Revision ' . (int)($revision['id'] ?? 0)) ?></a>
                     <?php if ($link['state'] === 'found' && isset($plan[(int)$link['ordinal']])): ?>
                       <?= $restoreForm($item, [(int)$link['ordinal'] => $plan[(int)$link['ordinal']]], 'Restore', '“' . $linkText($link) . '” in “' . $item['title'] . '”', 'button-link secondary') ?>
                     <?php elseif ($link['state'] === 'unsure'): ?>
@@ -160,7 +163,7 @@ echo bms_admin_recovery_views('link-recovery.php');
     </section>
 
     <section class="system-section" id="links-original-unknown" aria-labelledby="links-original-unknown-heading">
-      <div class="settings-record-heading"><div><h2 id="links-original-unknown-heading">Original unknown</h2><p class="meta">No earlier revision has an address in the place of these links: Bonumark keeps no revisions of Pages, and a link may have been written as # from the start. If you know the address, put it back in the editor.</p></div></div>
+      <div class="settings-record-heading"><div><h2 id="links-original-unknown-heading">Original unknown</h2><p class="meta">No earlier revision has an address in the place of these links: a Page has revisions only of the saves made since Pages began keeping them, and a link may have been written as # from the start. If you know the address, put it back in the editor.</p></div></div>
       <?php if ($unknown === []): ?>
         <div class="settings-empty-state"><h3><?= $multiplePages ? 'None on this page.' : 'None.' ?></h3><p class="meta">An earlier address was found for every link <?= $multiplePages ? 'on this page' : 'that points at #' ?>.</p></div>
       <?php else: ?>

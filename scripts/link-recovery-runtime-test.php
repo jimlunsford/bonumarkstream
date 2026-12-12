@@ -22,11 +22,14 @@
  * - Restore of one link, and of every link of a post, writes back exactly
  *   those addresses, keeps the version before as a revision, and changes no
  *   other byte of the post or any other field;
+ * - a Page's link is restored the same way, and the version before is kept
+ *   as a revision of the Page (Work 65E); a Page saved from the Page editor
+ *   keeps the version before the save as a revision, so an address the save
+ *   turned into # is found there and restored;
  * - a request without a valid token, a form for a post that changed after
- *   the page loaded, a request for an unsure link, and one for a Page change
- *   nothing; an edit saved after Restore's checks, as its write begins, is
- *   kept: Restore writes nothing, keeps no revision, and says the post
- *   changed;
+ *   the page loaded, and a request for an unsure link change nothing; an
+ *   edit saved after Restore's checks, as its write begins, is kept: Restore
+ *   writes nothing, keeps no revision, and says the post changed;
  * - a site without # links says so;
  * - with about 15,000 posts that each have a # link and a revision, at
  *   memory_limit=128M, the first, second and last pages answer 200 and stay
@@ -56,7 +59,9 @@ const LINK_RECOVERY_MEMORY_CEILING = 48 * 1024 * 1024;
  * The items: current Markdown as v0.8.7 saved it, and what its revisions
  * held. 'revisions' are oldest first; null post_id records a revision without
  * a post id, as a scheduled post's save does; 'file' keeps the revision as a
- * file under content/revisions/ instead of in the database.
+ * file under content/revisions/ instead of in the database. A Page's
+ * revision is one a save kept since Pages keep revisions, so it records the
+ * Page's post type where the revisions table has that column.
  */
 function link_recovery_fixture(): array
 {
@@ -162,6 +167,7 @@ function link_recovery_seed(string $site): array
         $post = $pdo->prepare('INSERT INTO `' . $prefix . 'posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, ?, \'\', ?, ?, \'database\', \'database\', ?, ?, ?, NULL, \'2025-01-02\', ?, ?, \'2025-01-02 00:00:00\', \'2025-01-02 00:00:00\', ?)');
         // The columns and values v0.8.7's bms_record_revision_from_page() wrote.
         $revision = $pdo->prepare('INSERT INTO `' . $prefix . 'revisions` (post_id, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, \'database\', ?, ?, ?)');
+        $typed = (bool)$pdo->query('SHOW COLUMNS FROM `' . $prefix . "revisions` LIKE 'post_type'")->fetch();
         $ids = [];
         $minute = 0;
         foreach ($arguments['items'] as $slug => $item) {
@@ -184,6 +190,9 @@ function link_recovery_seed(string $site): array
                     $body = null;
                 }
                 $revision->execute([array_key_exists('post_id', $earlier) ? $earlier['post_id'] : $id, $slug, $item['title'], $earlier['status'], $slug . '.md', $path, $body, json_encode($front, JSON_UNESCAPED_SLASHES), hash('sha256', (string)$earlier['body']), $owner, $created]);
+                if ($page && $typed) {
+                    $pdo->prepare('UPDATE `' . $prefix . "revisions` SET post_type = 'page' WHERE id = ?")->execute([(int)$pdo->lastInsertId()]);
+                }
             }
         }
         // As on a real site, where migration 0031 or the publish itself
@@ -203,7 +212,8 @@ function link_recovery_state(string $site, int $id): array
     return (array)bts_run($site, <<<'PHP'
         $row = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE id = ?');
         $row->execute([(int)$arguments['id']]);
-        $revisions = $pdo->prepare('SELECT id, post_id, status, content_body FROM `' . $prefix . 'revisions` WHERE post_id = ? ORDER BY id ASC');
+        $typed = (bool)$pdo->query('SHOW COLUMNS FROM `' . $prefix . "revisions` LIKE 'post_type'")->fetch();
+        $revisions = $pdo->prepare('SELECT id, post_id, ' . ($typed ? 'post_type, ' : '') . 'status, content_body FROM `' . $prefix . 'revisions` WHERE post_id = ? ORDER BY id ASC');
         $revisions->execute([(int)$arguments['id']]);
         bts_out(['row' => $row->fetch(PDO::FETCH_ASSOC), 'revisions' => $revisions->fetchAll(PDO::FETCH_ASSOC), 'all_revisions' => (int)$pdo->query('SELECT COUNT(*) FROM `' . $prefix . 'revisions`')->fetchColumn()]);
         PHP, ['id' => $id]);
@@ -318,9 +328,11 @@ bts_section('Link recovery screen', static function () use ($source): void {
             }
         }
     }
-    bts_check(count($restoreRows) === 11 && !array_filter($restoreRows, static fn(string $row): bool => str_starts_with($row, 'Ambiguous') || str_starts_with($row, 'Contact page')),
-        'Restore is offered for each found link of a Stream Post, and not for the unsure link or the Page (' . count($restoreRows) . ')');
-    bts_check(str_contains($response['body'], 'Pages keep no revisions'), 'The Page says why Restore is not offered for it');
+    bts_check(count($restoreRows) === 12 && in_array('Contact page: Email', $restoreRows, true) && !array_filter($restoreRows, static fn(string $row): bool => str_starts_with($row, 'Ambiguous')),
+        'Restore is offered for each found link, the Page\'s too, and not for the unsure link (' . count($restoreRows) . ')');
+    bts_check(!str_contains($response['body'], 'Restore is not offered here') && str_contains($response['body'], 'a Page has revisions only of the saves made since Pages began keeping them'),
+        'The screen no longer says Pages keep no revisions, and says a Page has revisions only of saves made since');
+    bts_check(str_contains($response['body'], '/admin/revisions.php?type=page&amp;view='), 'A Page\'s earlier revision opens among the Page\'s revisions');
     bts_check(($screen['forms']['Mail and archive'] ?? [])[0] === 'Restore all 4 links in “Mail and archive”', 'A post with several found links offers Restore all (' . json_encode($screen['forms']['Mail and archive'] ?? []) . ')');
     $tools = bts_request($site, '/admin/tools.php', $owner);
     bts_check(str_contains($tools['body'], '/admin/link-recovery.php'), 'Admin → System lists Recovery, which opens on Links');
@@ -358,6 +370,17 @@ bts_section('Link recovery screen', static function () use ($source): void {
     $twice = link_recovery_state($site, $draft);
     bts_check($twice['row']['content_body'] === "\nSay [here](mailto:first@example.test) and then say [here](notes/second.html) again.\n" && $twice['row']['status'] === 'draft',
         'Two links with the same text get their own addresses back, in a draft that stays a draft');
+    // A Page's link.
+    $pageId = (int)$ids['contact-page'];
+    $before = link_recovery_state($site, $pageId);
+    $page = bts_request($site, '/admin/link-recovery.php', $owner);
+    $result = bts_request($site, '/admin/link-recovery.php', $owner, link_recovery_form($page['body'], 'Restore “Email” in “Contact page”'));
+    $after = link_recovery_state($site, $pageId);
+    $newest = end($after['revisions']);
+    bts_check($result['status'] === 302 && $after['row']['content_body'] === "\n[Email](mailto:page@example.test) us.\n" && link_recovery_other_columns($after['row']) === link_recovery_other_columns($before['row']),
+        'Restore writes back a Page\'s address and changes nothing else of the Page');
+    bts_check(count($after['revisions']) === count($before['revisions']) + 1 && $newest['content_body'] === "\n[Email](#) us.\n" && $newest['status'] === 'published' && ($newest['post_type'] ?? '') === 'page',
+        'Restore keeps the Page as it was as a revision of the Page');
     $public = bts_request($site, '/stream/v087-post/', $owner);
     bts_check(str_contains($public['body'], 'href="archive/2024/"') && str_contains($public['body'], 'href="tel:+15550100"') && str_contains($public['body'], 'href="contact.html"'),
         'The public page links the restored addresses, the phone number too');
@@ -385,12 +408,27 @@ bts_section('Link recovery screen', static function () use ($source): void {
     $fingerprint = hash('sha256', $ambiguous . "\n" . json_encode([0 => 'mailto:a@example.test'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     bts_request($site, '/admin/link-recovery.php', $owner, ['csrf_token' => bts_token($page['body']), 'post_id' => (string)$ambiguous, 'links' => '0', 'content_hash' => $hash, 'plan' => $fingerprint]);
     bts_check(link_recovery_state($site, $ambiguous) === $state, 'A request to restore an unsure link changes nothing');
-    $pageId = (int)$ids['contact-page'];
-    $state = link_recovery_state($site, $pageId);
-    $hash = (string)bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/link-recovery.php"; $row = bms_link_recovery_row((int)$arguments["id"]); bts_out(bms_link_recovery_content_hash(bms_database_row_to_content_page($row)));', ['id' => $pageId]);
-    $fingerprint = hash('sha256', $pageId . "\n" . json_encode([0 => 'mailto:page@example.test'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-    bts_request($site, '/admin/link-recovery.php', $owner, ['csrf_token' => bts_token($page['body']), 'post_id' => (string)$pageId, 'links' => '0', 'content_hash' => $hash, 'plan' => $fingerprint]);
-    bts_check(link_recovery_state($site, $pageId) === $state, 'A request to restore a Page\'s link changes nothing');
+
+    // A Page saved from the Page editor keeps the version before the save,
+    // so an address the save turned into # is found and restored.
+    $aboutId = (int)$ids['about-page'];
+    $editor = bts_request($site, '/admin/page-edit.php?type=published&file=about-page.md', $owner);
+    bts_check($editor['status'] === 200 && str_contains($editor['body'], '/admin/revisions.php?type=page&amp;slug=about-page'), 'The Page editor links the Page\'s revisions');
+    $fields = ['csrf_token' => bts_token($editor['body']), 'content_kind' => 'page', 'type' => 'published', 'file' => 'about-page.md', 'stream_submit_action' => 'save',
+        'page_title' => 'About page', 'page_slug' => 'about-page', 'page_date' => '2025-01-02', 'page_description' => '', 'page_seo_title' => '', 'page_robots' => 'index,follow'];
+    bts_request($site, '/admin/page-edit.php', $owner, $fields + ['body_markdown' => "Back [Home](/) and [write](mailto:about@example.test).\n"]);
+    $saved = bts_request($site, '/admin/page-edit.php', $owner, $fields + ['body_markdown' => "Back [Home](/) and [write](#).\n"]);
+    $state = link_recovery_state($site, $aboutId);
+    bts_check($saved['status'] === 302 && count($state['revisions']) === 2 && array_column($state['revisions'], 'post_type') === ['page', 'page'],
+        'Each save from the Page editor keeps the Page as it was as a revision of the Page (' . count($state['revisions']) . ')');
+    $page = bts_request($site, '/admin/link-recovery.php', $owner);
+    $screen = link_recovery_read_screen($page['body']);
+    bts_check(array_map(static fn(array $row): array => array_slice($row, 0, 4), $screen['found']['About page'] ?? []) === [['write', 'found', 'mailto:about@example.test', true]] && !isset($screen['unknown']['About page']),
+        'The address the save turned into # is found in the revision it kept, with Restore (' . json_encode($screen['found']['About page'] ?? null, JSON_UNESCAPED_SLASHES) . ')');
+    bts_request($site, '/admin/link-recovery.php', $owner, link_recovery_form($page['body'], 'Restore “write” in “About page”'));
+    $restored = link_recovery_state($site, $aboutId);
+    bts_check($restored['row']['content_body'] === str_replace('[write](#)', '[write](mailto:about@example.test)', (string)$state['row']['content_body']) && count($restored['revisions']) === 3,
+        'Restore puts it back in the Page and keeps one more revision (' . json_encode($restored['row']['content_body']) . ', ' . count($restored['revisions']) . ')');
     $guest = [];
     $anonymous = bts_request($site, '/admin/link-recovery.php', $guest);
     bts_check($anonymous['status'] === 302 && str_contains($anonymous['location'], 'login.php'), 'The screen asks a visitor to sign in');

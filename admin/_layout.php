@@ -62,7 +62,12 @@ function bms_admin_error_page(string $title, string $message, int $status = 404,
     exit;
 }
 
-function bms_admin_header(string $title, array $actions = []): void
+/**
+ * Opens an Admin screen. $navigationFile names the screen the area's
+ * context links mark as current, when it is not the screen itself: a
+ * Page's revision screens sit under Pages, not Stream posts.
+ */
+function bms_admin_header(string $title, array $actions = [], string $navigationFile = ''): void
 {
     bms_send_security_headers();
     if (bms_current_user_can('publish_content')) {
@@ -225,7 +230,7 @@ function bms_admin_header(string $title, array $actions = []): void
         $areaLabel = bms_admin_navigation_areas()[$currentArea]['label'];
         echo '<nav class="admin-context-nav" aria-label="' . htmlspecialchars($areaLabel, ENT_QUOTES, 'UTF-8') . ' navigation">';
         foreach ($contextLinks as $link) {
-            echo bms_admin_navigation_link($link, $currentAdminFile, 'admin-context-link');
+            echo bms_admin_navigation_link($link, $navigationFile !== '' ? basename($navigationFile) : $currentAdminFile, 'admin-context-link');
         }
         echo '</nav>';
     }

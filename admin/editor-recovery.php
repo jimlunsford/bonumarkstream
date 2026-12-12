@@ -18,6 +18,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($row !== null && in_array((string)$row['status'], ['published', 'scheduled'], true)) {
             bms_require_capability('publish_content');
         }
+        if ($row !== null && (string)$row['post_type'] === 'page') {
+            bms_require_capability('manage_pages');
+        }
         if ($ordinals === []) {
             throw new BmsEditorRecoveryRefused('Choose a block to restore. Nothing was restored.');
         }
@@ -43,7 +46,15 @@ try {
 
 $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
 $statusLabel = static fn(array $item): string => match ($item['status']) { 'published' => 'Published', 'scheduled' => 'Scheduled', default => 'Draft' };
-$editUrl = static fn(array $item): string => bms_admin_url('edit.php?type=' . rawurlencode($item['status']) . '&file=' . rawurlencode($item['filename']));
+$typeLabel = static fn(array $item): string => $item['post_type'] === 'page' ? 'Page' : 'Stream Post';
+$editUrl = static function (array $item): string {
+    if ($item['post_type'] === 'page') {
+        return bms_admin_url('page-edit.php?type=' . ($item['status'] === 'published' ? 'published' : 'draft') . '&file=' . rawurlencode($item['filename']));
+    }
+    return bms_admin_url('edit.php?type=' . rawurlencode($item['status']) . '&file=' . rawurlencode($item['filename']));
+};
+$revisionUrl = static fn(array $item, array $revision): string => bms_admin_url('revisions.php?' . ($item['post_type'] === 'page' ? 'type=page&' : '') . 'view=' . (int)($revision['id'] ?? 0) . '&slug=' . rawurlencode($item['slug']));
+$revisionsUrl = static fn(array $item): string => bms_admin_url('revisions.php?' . ($item['post_type'] === 'page' ? 'type=page&' : '') . 'slug=' . rawurlencode($item['slug']));
 $title = static fn(array $item): string => $item['title'] !== '' ? $item['title'] : 'Untitled';
 $where = static function (array $block): string {
     if ($block['insert'] !== null) {
@@ -81,20 +92,20 @@ bms_admin_header('Recovery');
 echo bms_admin_recovery_views('editor-recovery.php');
 ?>
 <div class="system-workspace">
-  <p class="system-intro">Blocks of your Stream Posts that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor, such as nested lists made flat, lists numbered again from 1, link and image titles, code languages and alternative text changed, and hard-wrapped lines joined, with the block as an earlier revision of the same post had it. Reading this page changes nothing. A block changes only when you choose Restore.</p>
-  <p class="system-note">Pages are not covered: they keep no revisions. Links written as <code>#</code> are also listed under <a href="<?= $escape(bms_admin_url('link-recovery.php')) ?>">Links</a>; restoring a block here puts back its links’ addresses too.</p>
+  <p class="system-intro">Blocks of your Stream Posts and Pages that the editor of v0.5.0 to v0.8.7 rewrote when a post was saved from the full editor, such as nested lists made flat, lists numbered again from 1, link and image titles, code languages and alternative text changed, and hard-wrapped lines joined, with the block as an earlier revision of the same post had it. Reading this page changes nothing. A block changes only when you choose Restore.</p>
+  <p class="system-note">A Page has revisions only of the saves made since Pages began keeping them, so a Page edited before has no earlier version to compare. Links written as <code>#</code> are also listed under <a href="<?= $escape(bms_admin_url('link-recovery.php')) ?>">Links</a>; restoring a block here puts back its links’ addresses too.</p>
   <?php if ($screen === null): ?>
     <div class="notice-stack"><div class="flash notice error" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Posts could not be read</strong><p><?= $escape($loadError) ?></p></div></div></div>
   <?php else: ?>
     <dl class="system-summary">
-      <div><dt>Stream Posts with revisions</dt><dd><?= (int)$screen['total_posts'] ?></dd></div>
+      <div><dt>Posts and Pages with revisions</dt><dd><?= (int)$screen['total_posts'] ?></dd></div>
       <div><dt>Checked on this page</dt><dd><?= $screen['examined'] > 0 ? ($first === $last ? 'Post ' . $first : 'Posts ' . $first . ' to ' . $last) . ', newest first' : 'None' ?></dd></div>
       <div><dt>Rewritten blocks on this page</dt><dd><?= $found ?> found, <?= $unsure ?> unsure</dd></div>
     </dl>
 
     <?php if ($screen['items'] === [] && $screen['before'] === 0 && !$screen['more']): ?>
     <section class="system-section" id="rewritten-blocks">
-      <div class="settings-empty-state"><h2>No rewritten blocks were found.</h2><p class="meta"><?= (int)$screen['total_posts'] === 0 ? 'No Stream Post has a revision, so there is nothing to compare.' : 'No Stream Post holds a block that the editor of v0.5.0 to v0.8.7 made of a block in one of its revisions.' ?></p></div>
+      <div class="settings-empty-state"><h2>No rewritten blocks were found.</h2><p class="meta"><?= (int)$screen['total_posts'] === 0 ? 'No Stream Post or Page has a revision, so there is nothing to compare.' : 'No Stream Post or Page holds a block that the editor of v0.5.0 to v0.8.7 made of a block in one of its revisions.' ?></p></div>
     </section>
     <?php else: ?>
     <section class="system-section" id="rewritten-blocks" aria-labelledby="rewritten-blocks-heading">
@@ -109,7 +120,7 @@ echo bms_admin_recovery_views('editor-recovery.php');
           $all = bms_editor_recovery_plan($item['blocks'], array_column($foundBlocks, 'ordinal'));
           ?>
           <article class="import-preview-item" id="editor-recovery-item-<?= (int)$item['post_id'] ?>">
-            <div class="import-preview-meta"><span>Stream Post</span><span><?= $escape($statusLabel($item)) ?></span></div>
+            <div class="import-preview-meta"><span><?= $escape($typeLabel($item)) ?></span><span><?= $escape($statusLabel($item)) ?></span></div>
             <h3><?= $escape($title($item)) ?></h3>
             <div class="settings-inline-actions">
               <a class="system-text-link" href="<?= $escape($editUrl($item)) ?>">Open in the editor<span class="screen-reader-text">: <?= $escape($title($item)) ?></span></a>
@@ -117,7 +128,7 @@ echo bms_admin_recovery_views('editor-recovery.php');
                 <?= $restoreForm($item, $all, 'Restore all ' . count($all) . ' blocks', 'in “' . $title($item) . '”') ?>
               <?php endif; ?>
             </div>
-            <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only this post’s newest revisions were compared: it has more than this screen reads for one post. A block the editor of v0.5.0 to v0.8.7 rewrote in an older save is not listed here; its older revisions are in <a href="<?= $escape(bms_admin_url('revisions.php?slug=' . rawurlencode($item['slug']))) ?>">Revisions</a>.</p><?php endif; ?>
+            <?php if (!empty($item['revisions_capped'])): ?><p class="system-note">Only this post’s newest revisions were compared: it has more than this screen reads for one post. A block the editor of v0.5.0 to v0.8.7 rewrote in an older save is not listed here; its older revisions are in <a href="<?= $escape($revisionsUrl($item)) ?>">Revisions</a>.</p><?php endif; ?>
             <?php if (!empty($item['unreadable'])): ?><p class="system-note">One of this post’s revisions holds text this check cannot convert as the editor of v0.5.0 to v0.8.7 did, so revisions older than it were not compared.</p><?php endif; ?>
             <?php foreach ($item['blocks'] as $block): ?>
               <?php $revision = (array)$block['revision']; $number = (int)$block['ordinal'] + 1; ?>
@@ -130,7 +141,7 @@ echo bms_admin_recovery_views('editor-recovery.php');
                     <div><dt>What changed</dt><dd><?= $escape(implode(', ', $block['changes'])) ?></dd></div>
                     <div><dt>Now</dt><dd><?= $block['insert'] !== null ? 'Not in the post' : $text((string)$block['current'], (bool)$block['current_cut']) ?></dd></div>
                     <div><dt>Original</dt><dd><?= $text((string)$block['original'], (bool)$block['original_cut']) ?></dd></div>
-                    <div><dt>Earlier revision</dt><dd><a class="system-text-link" href="<?= $escape(bms_admin_url('revisions.php?view=' . (int)($revision['id'] ?? 0) . '&slug=' . rawurlencode($item['slug']))) ?>"><?= $escape(bms_format_stored_datetime((string)($revision['created_at'] ?? '')) ?: 'Revision ' . (int)($revision['id'] ?? 0)) ?></a></dd></div>
+                    <div><dt>Earlier revision</dt><dd><a class="system-text-link" href="<?= $escape($revisionUrl($item, $revision)) ?>"><?= $escape(bms_format_stored_datetime((string)($revision['created_at'] ?? '')) ?: 'Revision ' . (int)($revision['id'] ?? 0)) ?></a></dd></div>
                   </dl>
                   <?php if ($block['original_cut'] || $block['current_cut']): ?><p class="system-note">The text is shortened here; Compare Revision shows all of it.</p><?php endif; ?>
                   <div class="settings-inline-actions">

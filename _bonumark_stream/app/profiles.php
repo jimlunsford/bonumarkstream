@@ -1068,7 +1068,7 @@ function bms_profile_modern_variant_srcset(string $relative, array $widths, bool
         }
 
         if ($generated !== '' && is_file(bms_public_path($generated))) {
-            $srcset[$width] = bms_url_path($generated) . ' ' . $width . 'w';
+            $srcset[$width] = bms_media_srcset_entry($generated, $width);
         }
     }
 
@@ -1122,11 +1122,11 @@ function bms_profile_image_variant_srcset(string $relative, array $widths, bool 
             $generated = bms_media_generate_responsive_variant($relative, $width, $dimensions);
         }
         if ($generated !== '' && is_file(bms_public_path($generated))) {
-            $srcset[$width] = bms_url_path($generated) . ' ' . $width . 'w';
+            $srcset[$width] = bms_media_srcset_entry($generated, $width);
         }
     }
 
-    $srcset[$sourceWidth] = bms_url_path($relative) . ' ' . $sourceWidth . 'w';
+    $srcset[$sourceWidth] = bms_media_srcset_entry($relative, $sourceWidth);
     ksort($srcset, SORT_NUMERIC);
     return array_values(array_unique($srcset));
 }

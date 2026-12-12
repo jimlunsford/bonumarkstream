@@ -30,6 +30,11 @@
  * dates, and every other value stay too, and nothing is sent to ActivityPub
  * followers. Whether the sitemap lists each post is then computed again,
  * since a post with media whose text read as nothing was marked noindex.
+ *
+ * Restoring a revision applies the same rule, bms_generated_text_changes(),
+ * to the values it restores, read from the revision's own text
+ * (bms_revision_page_for_restore() in database.php). Stored revisions are
+ * not changed.
  */
 
 require_once __DIR__ . '/functions.php';

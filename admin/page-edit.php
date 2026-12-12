@@ -50,7 +50,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_flash('Confirm the live URL change before saving this published page.', 'warning');
             bms_redirect(bms_admin_url('page-edit.php?type=published&file=' . urlencode($file)));
         }
-        bms_update_existing_page($page, $updatedPage, $targetSection, $newFilename);
+        // The Page as it stood is kept as a revision, as a Stream Post's save keeps one.
+        bms_update_existing_page($page, $updatedPage, $targetSection, $newFilename, true);
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave($file);
         $folderFile = bms_markdown_folder_file_after_save($page, 'Page');
@@ -75,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 bms_admin_header('Edit Page', [
     ['label' => 'Back to Pages', 'href' => bms_admin_url('pages.php'), 'style' => 'secondary'],
-    bms_editor_screen_controls_action('page'),
+    bms_editor_screen_controls_action('page', true),
 ]);
 ?>
 <section class="editor-panel editor-composer-panel">
@@ -93,6 +94,7 @@ bms_admin_header('Edit Page', [
         <?php bms_publish_sidebar($section, $section === 'pages/published' ? 'Save' : 'Save Draft', '', ['mode' => 'edit', 'content_type' => 'page', 'file' => $file, 'page' => $page]); ?>
         <?php bms_page_url_fields($page, $section); ?>
         <?php bms_page_settings_fields($page); ?>
+        <?php bms_stream_revision_fields($page); ?>
       </aside>
     </div>
   </form>

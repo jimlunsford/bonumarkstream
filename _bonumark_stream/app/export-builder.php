@@ -311,7 +311,7 @@ function bms_export_job_phases(string $kind): array
         'static' => ['static_posts', 'static_archive', 'static_index', 'static_pages', 'static_assets', 'static_media', 'export_txt', 'finish'],
         'media' => ['media', 'export_txt', 'finish'],
         'database' => ['database', 'database_file', 'export_txt', 'finish'],
-        'full' => ['markdown', 'markdown_files', 'versions', 'static_posts', 'static_archive', 'static_index', 'static_pages', 'static_assets', 'media', 'database', 'database_file', 'export_txt', 'finish'],
+        'full' => ['markdown', 'markdown_files', 'versions', 'revisions', 'revision_files', 'static_posts', 'static_archive', 'static_index', 'static_pages', 'static_assets', 'media', 'database', 'database_file', 'export_txt', 'finish'],
         default => throw new RuntimeException('Unknown export type.'),
     };
 }
@@ -321,6 +321,15 @@ function bms_export_step_seconds(): float
 {
     $limit = (int)ini_get('max_execution_time');
     return $limit > 0 ? max(2.0, min(10.0, $limit * 0.4)) : 10.0;
+}
+
+/**
+ * The version of an export job's state. It changes when the parts of an
+ * export change, as when the Full export began to carry revisions.
+ */
+function bms_export_job_version(): int
+{
+    return 2;
 }
 
 /** Seconds without a step after which an export the owner started is abandoned. */
@@ -352,7 +361,7 @@ function bms_export_job_start(string $kind): array
         throw new RuntimeException('Could not create export directory.');
     }
     $job = [
-        'version' => 1,
+        'version' => bms_export_job_version(),
         'token' => $token,
         'kind' => $kind,
         'user_id' => (int)(bms_current_user_id() ?? 0),
@@ -409,6 +418,13 @@ function bms_export_job_current(): ?array
     }
     $job = bms_export_job_load((string)($entry['token'] ?? ''));
     if ($job === null || (int)($job['user_id'] ?? -1) !== (int)(bms_current_user_id() ?? 0)) {
+        unset($_SESSION[bms_export_job_session_key()]);
+        return null;
+    }
+    if ((int)($job['version'] ?? 0) !== bms_export_job_version()) {
+        // Started by an earlier version, whose parts were numbered
+        // differently: the owner starts the export again.
+        bms_export_job_delete($job);
         unset($_SESSION[bms_export_job_session_key()]);
         return null;
     }
@@ -522,6 +538,13 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
             // Files an earlier version left in content/versions/, kept as
             // owner data. Nothing writes there now.
             return bms_export_directory_phase($cursor, $zip, $directory, 'versions', bms_content_path('versions'), 'content/versions', false, $timeUp);
+        case 'revisions':
+            return bms_export_revisions_phase($cursor, $zip, $timeUp);
+        case 'revision_files':
+            // Revision texts earlier versions kept as files, under
+            // content/revisions/. Each revision that names one also carries
+            // its text; the files are kept as they are, as owner data.
+            return bms_export_directory_phase($cursor, $zip, $directory, 'revision-files', bms_content_path('revisions'), 'content/revisions', false, $timeUp);
         case 'static_posts':
         case 'static_archive':
         case 'static_index':
@@ -558,6 +581,8 @@ function bms_export_job_progress_text(array $job): string
         'markdown' => 'Writing Stream Posts and Pages as Markdown',
         'markdown_files' => 'Writing the Markdown manifest and media library details',
         'versions' => 'Adding stored content versions',
+        'revisions' => 'Writing the revisions of Stream Posts and Pages',
+        'revision_files' => 'Adding stored revision files',
         'static_posts' => 'Writing the static copy of each published Stream Post',
         'static_archive' => 'Writing the static Stream archive',
         'static_index' => 'Writing the static home page, feeds, and sitemap',
@@ -665,6 +690,45 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
         return true;
     } finally {
         fclose($items);
+    }
+}
+
+/**
+ * The revisions of Stream Posts and Pages, for a Full export: each as the
+ * entry bms_portability_revision_entry() names, holding the document
+ * bms_portability_revision_document() writes. Revisions are read in the
+ * order they were kept, one at a time, so a revision of any size takes
+ * little memory, and the job's cursor names the last one written.
+ */
+function bms_export_revisions_phase(array &$cursor, BMS_ZipWriter $zip, callable $timeUp): bool
+{
+    if (!isset($cursor['after'])) {
+        $cursor = ['after' => 0, 'done' => 0, 'total' => (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('revisions'))->fetchColumn()];
+    }
+    // The posts the Markdown phase wrote, which revisions name.
+    $postsExported = bms_database_content_enabled() && bms_database_content_columns_ready();
+    $pdo = bms_db();
+    $next = $pdo->prepare('SELECT id FROM ' . bms_table('revisions') . ' WHERE id > ? ORDER BY id LIMIT 100');
+    $read = $pdo->prepare('SELECT r.*, p.post_type AS post_post_type, p.slug AS post_slug, p.status AS post_status FROM ' . bms_table('revisions') . ' r LEFT JOIN ' . bms_table('posts') . ' p ON p.id = r.post_id WHERE r.id = ?');
+    while (true) {
+        $next->execute([(int)$cursor['after']]);
+        $ids = array_map('intval', $next->fetchAll(PDO::FETCH_COLUMN));
+        if ($ids === []) {
+            return true;
+        }
+        foreach ($ids as $id) {
+            if ($timeUp()) {
+                return false;
+            }
+            $read->execute([$id]);
+            $row = $read->fetch(PDO::FETCH_ASSOC);
+            $read->closeCursor();
+            if (is_array($row)) {
+                $zip->addString(bms_portability_revision_entry($id), bms_portability_revision_document($row, $postsExported));
+            }
+            $cursor['after'] = $id;
+            $cursor['done'] = (int)$cursor['done'] + 1;
+        }
     }
 }
 

@@ -65,6 +65,13 @@ $related = static function (int $id) use ($pdo, $prefix): array {
     }
     return $data;
 };
+// Pages keep revisions (Work 65E): a save from the Page editor, and moving a
+// Page to drafts, keep the Page as it stood as $added new revisions, and
+// every relation it had stays as it was.
+$keeps = static function (array $before, array $after, int $added): bool {
+    return $after['post_terms'] === $before['post_terms'] && array_values(array_diff($before['revisions'], $after['revisions'])) === []
+        && count($after['revisions']) === count($before['revisions']) + $added;
+};
 $snapshot = static function () use ($pdo, $prefix): array {
     $data = [];
     foreach (['posts', 'post_terms', 'revisions', 'trash'] as $table) {
@@ -140,7 +147,7 @@ $form['body_markdown'] = "# Changed draft\n\nContent retained across publication
 $form['page_title'] = 'Changed draft title';
 $notice($edit($draft, $form), 'Draft page saved.');
 $draft = $checkPage($id, $form, 'draft', $ownerId, $createdAt);
-bts_expect($related($id) === $relations, 'Draft editing preserves category relationship and existing related identity');
+bts_expect($keeps($relations, $related($id), 1), 'Draft editing preserves category relationship and existing related identity, and keeps one revision');
 
 $expectedExtras[$id] = ['tags' => ['Imported tag'], 'featured_media' => 'media/page-fixture.jpg',
     'media_gallery' => ['media/page-fixture.jpg', 'media/page-second.jpg'], 'import_note' => 'Retained source metadata'];
@@ -160,10 +167,12 @@ $publishedAt = $published['published_at'];
 bts_expect($publishedAt !== null && $related($id) === $relations, 'Publication sets time and preserves related identity');
 $notice($action('page-unpublish', $published), 'back to drafts.');
 $draft = $checkPage($id, $form, 'draft', $ownerId, $createdAt);
-bts_expect($draft['published_at'] === $publishedAt && $related($id) === $relations, 'Unpublishing preserves first publication time and related records');
+bts_expect($draft['published_at'] === $publishedAt && $keeps($relations, $related($id), 1), 'Unpublishing preserves first publication time and related records, and keeps the published Page as a revision');
+$relations = $related($id);
 $notice($edit($draft, $form, 'publish'), 'Page published.');
 $published = $checkPage($id, $form, 'published', $ownerId, $createdAt);
-bts_expect($published['published_at'] === $publishedAt && $related($id) === $relations, 'Editor publication preserves ID relationships and first publication time');
+bts_expect($published['published_at'] === $publishedAt && $keeps($relations, $related($id), 1), 'Editor publication preserves ID relationships and first publication time, and keeps the draft as a revision');
+$relations = $related($id);
 
 $form['body_markdown'] = 'Updated published Page body.';
 $form['page_description'] = 'Updated description.';
@@ -171,7 +180,8 @@ $form['page_seo_title'] = 'Updated search title';
 $form['page_robots'] = 'index,follow';
 $notice($edit($published, $form), 'Updated page.');
 $published = $checkPage($id, $form, 'published', $ownerId, $createdAt);
-bts_expect($related($id) === $relations, 'Published edit preserves existing relations');
+bts_expect($keeps($relations, $related($id), 1), 'Published edit preserves existing relations and keeps one revision');
+$relations = $related($id);
 
 $before = $snapshot();
 $renamed = array_replace($form, ['page_slug' => 'renamed-published-page']);
@@ -179,7 +189,7 @@ $notice($edit($published, $renamed), 'Confirm the live URL change');
 bts_expect($snapshot() === $before, 'Unacknowledged live URL change preserves all content records');
 $notice($edit($published, $renamed, 'save', ['confirm_slug_change' => '1']), 'Updated page.');
 $published = $checkPage($id, $renamed, 'published', $ownerId, $createdAt);
-bts_expect($bySlug($form['page_slug'], 'published') === null && $related($id) === $relations, 'Published slug change moves URL without replacing ID or relationships');
+bts_expect($bySlug($form['page_slug'], 'published') === null && $keeps($relations, $related($id), 1), 'Published slug change moves URL without replacing ID or relationships, and keeps one revision');
 $form = $renamed;
 $editor = bts_request($site, $editPath($published), $owner);
 bts_expect(str_contains($editor['body'], '/pages/renamed-published-page/'), 'Editor View Page points to the new public URL');

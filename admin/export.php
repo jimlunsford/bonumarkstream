@@ -195,7 +195,7 @@ $staticReady = $staticRendererReady;
 <?php endif; ?>
 <section class="system-section export-scope"><h2>What Import can restore</h2>
 <dl class="system-facts">
-  <div><dt>Included</dt><dd>Stream Posts and Pages, including drafts and scheduled posts, with their dates and publication times, tags, SEO title and robots setting, link previews, locations, photo galleries, and pin state. Media library details: original file names, descriptions, and captions, including media no post uses. Full exports also carry the media files.</dd></div>
+  <div><dt>Included</dt><dd>Stream Posts and Pages, including drafts and scheduled posts, with their dates and publication times, tags, SEO title and robots setting, link previews, locations, photo galleries, and pin state. Media library details: original file names, descriptions, and captions, including media no post uses. Full exports also carry the media files and the revisions of Stream Posts and Pages.</dd></div>
   <div><dt>Not included</dt><dd>Comments, commenter accounts, settings, and analytics. Profiles, the Local Places directory, and ActivityPub state are not included either. The SQL file in Database and Full exports is a private reference copy; Import never runs it.</dd></div>
   <div><dt>Full recovery</dt><dd>Keep server backups of the database and the site files, including <code>_bonumark_stream/config.php</code> and <code>media/</code>. Restoring those backups is the only way to recover everything.</dd></div>
 </dl>
@@ -220,7 +220,7 @@ $staticReady = $staticRendererReady;
 <div class="system-export-list">
 <?php foreach ([
   'database' => ['Database', 'Database table contents as SQL INSERT records, for reference. This export does not include CREATE TABLE schema and is not a backup.'],
-  'full' => ['Full package', 'Markdown, content versions, static output, media and the private database export in one ZIP. Media files are included once, in media/. Import restores its posts, Pages, and media. This is not a server snapshot or a backup of configuration.'],
+  'full' => ['Full package', 'Markdown, content versions, revisions, static output, media and the private database export in one ZIP. Media files are included once, in media/. Import restores its posts, Pages, revisions, and media. This is not a server snapshot or a backup of configuration.'],
 ] as $key => $copy): ?>
 <form method="post" class="system-export-row" data-export-start>
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
@@ -230,7 +230,7 @@ $staticReady = $staticRendererReady;
 </form>
 <?php endforeach; ?>
 </div></section>
-<p class="system-note">Each export downloads as a ZIP. A large site's export is built in steps of about ten seconds until the download starts. Bonumark removes its temporary export files after streaming the download, when you cancel, and when an export fails. Import restores Stream Posts, Pages, and media from a Markdown or Full export; it does not execute the database SQL.</p>
+<p class="system-note">Each export downloads as a ZIP. A large site's export is built in steps of about ten seconds until the download starts. Bonumark removes its temporary export files after streaming the download, when you cancel, and when an export fails. Import restores Stream Posts, Pages, and media from a Markdown or Full export, and revisions from a Full export; it does not execute the database SQL.</p>
 </div>
 <script src="<?= htmlspecialchars(bms_asset_url('assets/admin-steps.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 <?php bms_admin_footer(); ?>
