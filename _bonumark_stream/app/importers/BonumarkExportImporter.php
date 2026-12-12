@@ -74,6 +74,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
         }
 
         $library = ['count' => 0];
+        $revisionCount = 0;
         $root = '';
         $stagingToken = '';
         try {
@@ -126,6 +127,11 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
 
             $stagingToken = bms_import_staging_token();
             $library = $this->prepareMediaLibrary($zip, $root, $referenced, $result);
+            $revisionCount = $this->revisionCount($zip, $root);
+            if ($revisionCount > 0) {
+                $result->revisions = ['count' => $revisionCount];
+                $result->addWarning('Found ' . number_format($revisionCount) . ' revision(s) of Stream Posts and Pages, restored after the posts when the import is confirmed.');
+            }
             if ($formatVersion < 2) {
                 $result->addWarning('This export was made by an earlier version. Publication times come from each post\'s saved creation time, and pin state and media library details are not included.');
             }
@@ -133,14 +139,14 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $zip->close();
         }
 
-        // Media is read from the export one file at a time while the import
-        // is confirmed, so the export is kept until then.
-        if ($library['count'] > 0) {
+        // Media and revisions are read from the export one at a time while
+        // the import is confirmed, so the export is kept until then.
+        if ($library['count'] > 0 || $revisionCount > 0) {
             try {
                 $result->mediaLibrary = ['token' => $stagingToken, 'archive' => bms_import_keep_archive($file, $stagingToken), 'root' => $root] + $result->mediaLibrary;
             } catch (Throwable $e) {
                 bms_import_cleanup_staging_token($stagingToken);
-                $result->addError('Bonumark Stream could not keep the export for its media restore. Check that the private import staging folder is writable, then try again.');
+                $result->addError('Bonumark Stream could not keep the export to restore its media and revisions. Check that the private import staging folder is writable, then try again.');
             }
         }
 
@@ -246,6 +252,18 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
         $opening = (string)fread($stream, 65536);
         fclose($stream);
         return preg_match('/"format_version"\s*:\s*(\d+)/', $opening, $match) === 1 ? max(1, (int)$match[1]) : 1;
+    }
+
+    /** How many revisions the export carries (bms_import_is_revision_entry()). */
+    private function revisionCount(ZipArchive $zip, string $root): int
+    {
+        $count = 0;
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            if (bms_import_is_revision_entry($this->safeZipName((string)$zip->getNameIndex($index)), $root)) {
+                $count++;
+            }
+        }
+        return $count;
     }
 
     /**

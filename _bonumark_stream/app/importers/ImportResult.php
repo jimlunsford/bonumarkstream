@@ -27,6 +27,14 @@ class BMS_ImportResult
      * @var array{token?:string,archive?:array<string,mixed>,items?:list<array<string,mixed>>}
      */
     public array $mediaLibrary = [];
+    /**
+     * The revisions a Bonumark Full export carries, restored from the kept
+     * export once its items are written: their count. Empty for importers
+     * that restore no revisions.
+     *
+     * @var array{count?:int}
+     */
+    public array $revisions = [];
     /** @var array<string,array<string,true>> slugs of the items so far, by content type, without a writer */
     private array $slugs = ['stream' => [], 'page' => []];
     private ?BMS_ImportPreviewWriter $writer;

@@ -613,6 +613,13 @@
       ]
     },
     {
+      "name": "Run revisions in the Full export HTTP regression test",
+      "seconds": {"php81-mysql": 70, "php81-mariadb": 55, "php83-mysql": 65, "php83-mariadb": 55, "php84-mariadb": 60, "php85-mysql": 65},
+      "run": [
+        "php scripts/revisions-export-import-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run web server URL and routing HTTP regression test",
       "seconds": {"php81-mysql": 27, "php81-mariadb": 20, "php83-mysql": 23, "php83-mariadb": 21, "php84-mariadb": 30, "php85-mysql": 33},
       "env": {

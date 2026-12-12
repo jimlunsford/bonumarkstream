@@ -395,21 +395,8 @@ function bms_link_recovery_revision_body(int $revisionId): ?string
     if (trim($body) !== '') {
         return $body;
     }
-    $path = trim(str_replace('\\', '/', (string)($revision['markdown_path'] ?? '')));
-    if (preg_match('#^content/revisions/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.md$#D', $path) !== 1 || str_contains($path, '..')) {
-        return null;
-    }
-    $folder = realpath(bms_root_path('content/revisions'));
-    $file = realpath(bms_root_path($path));
-    if ($folder === false || $file === false || !str_starts_with($file, $folder . DIRECTORY_SEPARATOR) || !is_file($file)) {
-        return null;
-    }
-    $size = filesize($file);
-    if ($size === false || $size > BMS_LINK_RECOVERY_MAX_FILE_BYTES) {
-        return null;
-    }
-    $raw = file_get_contents($file);
-    if (!is_string($raw)) {
+    $raw = bms_revision_file_text((string)($revision['markdown_path'] ?? ''), BMS_LINK_RECOVERY_MAX_FILE_BYTES);
+    if ($raw === null) {
         return null;
     }
     $parsed = bms_parse_markdown_string($raw);

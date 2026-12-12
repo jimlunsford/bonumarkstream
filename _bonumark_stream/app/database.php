@@ -1685,6 +1685,32 @@ function bms_revisions_post_type_ready(): bool
     return $ready;
 }
 
+/**
+ * The text of the file under content/revisions/ that a revision's
+ * markdown_path names, or null when the path names no file there, the file
+ * is missing, or it is larger than $maxBytes. A revision recorded without
+ * its text in the database may have it in such a file, which earlier
+ * versions kept; every revision kept now holds its text in the database.
+ */
+function bms_revision_file_text(string $markdownPath, int $maxBytes = 4194304): ?string
+{
+    $path = trim(str_replace('\\', '/', $markdownPath));
+    if (preg_match('#^content/revisions/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.md$#D', $path) !== 1 || str_contains($path, '..')) {
+        return null;
+    }
+    $folder = realpath(bms_root_path('content/revisions'));
+    $file = realpath(bms_root_path($path));
+    if ($folder === false || $file === false || !str_starts_with($file, $folder . DIRECTORY_SEPARATOR) || !is_file($file)) {
+        return null;
+    }
+    $size = filesize($file);
+    if ($size === false || $size > $maxBytes) {
+        return null;
+    }
+    $raw = file_get_contents($file);
+    return is_string($raw) ? $raw : null;
+}
+
 /** The post type of a revision row: 'page' for a Page's, 'stream' for a Stream Post's. */
 function bms_revision_post_type(array $revision): string
 {
