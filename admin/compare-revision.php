@@ -57,7 +57,7 @@ foreach (['published', 'draft'] as $status) {
 $diff = bms_diff_lines($revisionSource, $currentSource);
 bms_admin_header('Compare Revision', [
     ['label' => 'Revisions', 'href' => bms_admin_url('revisions.php?' . ($postType === 'page' ? 'type=page&' : '') . 'slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
-]);
+], $postType === 'page' ? 'page-edit.php' : '');
 ?>
 <section class="panel page-intro-panel"><p class="eyebrow">Revision comparison</p><h2><?= htmlspecialchars((string)($revision['title'] ?: $revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>
 <section class="panel revision-diff-panel">

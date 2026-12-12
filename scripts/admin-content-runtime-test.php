@@ -766,6 +766,13 @@ bts_section('Pages keep revisions', static function () use ($site, &$owner, &$gu
     bts_check_same(rr_diff($compare['body']), [['same', 'Lighthouse line stays.'], ['removed', 'Original beam line.'], ['added', 'Edited beam line.']], 'Compare of the Page revision with the current Page');
     bts_check(str_contains($compare['body'], 'compared to database published record') && str_contains($compare['body'], 'href="/admin/revisions.php?type=page&amp;slug=lighthouse"'),
         'Compare reads the current Page and links back to the Page\'s revisions');
+    $markedContextLinks = [];
+    foreach (['/admin/revisions.php?type=page&slug=lighthouse', '/admin/revisions.php?view=' . $pageRevision, '/admin/compare-revision.php?id=' . $pageRevision, '/admin/revisions.php?slug=lighthouse', '/admin/compare-revision.php?id=' . $streamRevision] as $path) {
+        preg_match_all('#<a class="admin-context-link is-active" href="[^"]*" aria-current="location"><span>([^<]+)</span></a>#', bts_request($site, $path, $owner)['body'], $marked);
+        $markedContextLinks[] = implode(', ', $marked[1]);
+    }
+    bts_check_same($markedContextLinks, ['Pages', 'Pages', 'Pages', 'Stream posts', 'Stream posts'],
+        'The Content navigation marks Pages on the Page\'s revision screens, and Stream posts on the Stream Post\'s');
 
     $reader = $sessions['commenter'];
     $refused = [bts_request($site, '/admin/revisions.php?type=page&slug=lighthouse', $reader)['status'], bts_request($site, '/admin/revisions.php?view=' . $pageRevision, $reader)['status'], bts_request($site, '/admin/compare-revision.php?id=' . $pageRevision, $reader)['status']];

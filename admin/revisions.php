@@ -30,7 +30,7 @@ bms_admin_header($title, $isPage ? [
 ] : [
     ['label' => 'Stream Posts', 'href' => bms_admin_url('content.php'), 'style' => 'secondary'],
     ['label' => 'Trash', 'href' => bms_admin_url('content.php?status=trash'), 'style' => 'secondary'],
-]);
+], $isPage ? 'page-edit.php' : '');
 ?>
 <?php if ($viewRevision): ?>
   <?php
