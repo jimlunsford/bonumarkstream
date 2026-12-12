@@ -143,6 +143,7 @@ jobs:
           run_test scripts/activitypub-following-test.php
           run_test scripts/admin-comments-helpers-test.php
           run_test scripts/stream-order-test.php
+          run_test scripts/editor-recovery-alignment-test.php
           run_test scripts/palette-consistency-test.php
           run_test scripts/admin-css-test.php
           run_test scripts/theme-css-test.php
