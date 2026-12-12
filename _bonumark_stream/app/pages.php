@@ -266,6 +266,7 @@ function bms_list_page_trash_items(): array
         $stmt = bms_db()->query("SELECT t.*, u.display_name AS deleted_by_name FROM " . bms_table('trash') . " t LEFT JOIN " . bms_table('users') . " u ON u.id = t.deleted_by WHERE t.original_status IN ('page_draft', 'page_published') ORDER BY t.deleted_at DESC, t.id DESC");
         $rows = $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_list_page_trash_items', $e);
         return [];
     }
     $items = [];

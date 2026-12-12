@@ -325,6 +325,7 @@ function bms_analytics_query_rows(string $sql, array $params = []): array
         $stmt->execute($params);
         return $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_analytics_query_rows', $e);
         return [];
     }
 }
@@ -369,6 +370,7 @@ function bms_analytics_content_label(array $row): string
             }
         }
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_analytics_content_label', $e);
         // Report paths remain usable when a content item has been removed.
     }
     return (string)($row['page_path'] ?? '/');

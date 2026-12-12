@@ -535,6 +535,7 @@ function bms_api_recent_audit_log(int $limit = 20): array
         $stmt = bms_db()->query('SELECT l.*, t.token_name, t.token_prefix, t.token_hint FROM ' . bms_table('api_audit_log') . ' l LEFT JOIN ' . bms_table('api_tokens') . ' t ON t.id = l.token_id ORDER BY l.created_at DESC, l.id DESC LIMIT ' . $limit);
         return $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_api_recent_audit_log', $e);
         return [];
     }
 }
@@ -715,6 +716,7 @@ function bms_api_token_author_id(array $token): ?int
                 return (int)$id;
             }
         } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_api_token_author_id', $e);
             return null;
         }
     }
@@ -724,6 +726,7 @@ function bms_api_token_author_id(array $token): ?int
         $id = $stmt->fetchColumn();
         return $id !== false ? (int)$id : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_api_token_author_id', $e);
         return null;
     }
 }

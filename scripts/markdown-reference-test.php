@@ -610,8 +610,9 @@ $claims = [
         ref_is('![A harbor](</media/2026/01/harbor at dusk.jpg>)', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
         ref_has('![a](</m/a (b.png>)', 'src="/m/a%20(b.png"'),
     ],
-    'When the image\'s file name is the name of a file in the site\'s media library, the image shows that file, wherever its address points.' => [
+    'When the image\'s file name is the name of a file in the site\'s media library, or the name that file was uploaded with, the image shows that file, wherever its address points.' => [
         ref_see('scripts/importers-runtime-test.php', 'A library image inside a link shows the library file'),
+        ref_see('scripts/admin-media-runtime-test.php', 'An image named by the original upload name of a library file shows that file'),
     ],
     'A `%20` in the address counts as a space there.' => [
         ref_see('scripts/importers-runtime-test.php', 'A file the library names harbor-at-dusk.png, named as Harbor at Dusk.png in angle brackets, shows that file, as the address written with %20'),

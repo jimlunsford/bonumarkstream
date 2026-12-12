@@ -152,6 +152,7 @@ function bms_portability_current_cutover(): string
         $stmt->execute(['setting_key' => 'stream_published_at_utc_cutover']);
         $value = trim((string)($stmt->fetchColumn() ?: ''));
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_portability_current_cutover', $e);
         $value = '';
     }
     $value = bms_normalize_utc_datetime($value);
@@ -273,6 +274,7 @@ function bms_portability_post_tags(int $postId): array
         $stmt->execute(['post_id' => $postId]);
         return array_values(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []));
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_portability_post_tags', $e);
         return [];
     }
 }
@@ -324,6 +326,7 @@ function bms_portability_media_manifest_items(): Generator
             $statement->execute([$after]);
             $rows = $statement->fetchAll() ?: [];
         } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_portability_media_manifest_items', $e);
             $rows = [];
         }
         foreach ($rows as $row) {

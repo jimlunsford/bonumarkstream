@@ -2358,6 +2358,7 @@ function bms_existing_stream_front_matter_for_slug(string $slug): array
                 return $page['front_matter'];
             }
         } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_existing_stream_front_matter_for_slug', $e);
             return [];
         }
     }
@@ -2892,7 +2893,7 @@ function bms_request_origin_is_same_site_or_absent(): bool
  * error, a transport error) is kept here: each earlier exception it was
  * thrown from is logged after it, with its class.
  */
-function bms_log_sanitized_exception(string $context, Throwable $e): void
+function bms_log_sanitized_exception(string $context, Throwable $e, string $kind = 'admin error'): void
 {
     $context = preg_replace('/[^a-z0-9._-]+/i', '-', trim($context)) ?: 'application';
     $parts = [];
@@ -2905,12 +2906,29 @@ function bms_log_sanitized_exception(string $context, Throwable $e): void
         }
         $parts[] = $depth === 0 ? $message : 'Caused by ' . get_class($current) . ': ' . $message;
     }
-    error_log('Bonumark Stream admin error [' . $context . ']: ' . implode(' | ', $parts));
+    error_log('Bonumark Stream ' . $kind . ' [' . $context . ']: ' . implode(' | ', $parts));
 }
 
 function bms_log_admin_exception(string $context, Throwable $e): void
 {
     bms_log_sanitized_exception($context, $e);
+}
+
+/**
+ * A lookup that answers a database error with its default, such as a
+ * setting's fallback, no post, or an empty list, keeps the page working:
+ * the error log says why it shows less. Each lookup is logged once a
+ * request, as "Bonumark Stream lookup failed [lookup]: ...", with secrets
+ * redacted (bms_log_sanitized_exception()).
+ */
+function bms_log_lookup_failure(string $lookup, Throwable $e): void
+{
+    static $logged = [];
+    if (isset($logged[$lookup])) {
+        return;
+    }
+    $logged[$lookup] = true;
+    bms_log_sanitized_exception($lookup, $e, 'lookup failed');
 }
 
 /**

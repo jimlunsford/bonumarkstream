@@ -882,6 +882,7 @@ function bms_media_list(int $limit = 100, string $search = '', string $status = 
         $stmt->execute($params);
         return $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_list', $e);
         return [];
     }
 }
@@ -897,6 +898,7 @@ function bms_media_find(int $id): ?array
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_find', $e);
         return null;
     }
 }
@@ -924,6 +926,7 @@ function bms_media_find_by_public_path(string $publicPath): ?array
         $row = $stmt->fetch();
         return is_array($row) ? $row : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_find_by_public_path', $e);
         return null;
     }
 }
@@ -1175,11 +1178,14 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
         try {
             $conditions = [];
             $params = [];
+            // Each placeholder is named once: the database refuses a name
+            // used twice, as it reads prepared statements.
             foreach ($directNames as $index => $name) {
                 $conditions[] = 'filename = :name' . $index;
-                $conditions[] = 'original_filename = :name' . $index;
+                $conditions[] = 'original_filename = :original' . $index;
                 $conditions[] = 'public_path LIKE :path' . $index;
                 $params['name' . $index] = $name;
+                $params['original' . $index] = $name;
                 $params['path' . $index] = '%/' . $name;
             }
             if ($stem !== '' && $extension !== '') {
@@ -1202,6 +1208,7 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
                 }
             }
         } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_media_find_existing_public_path_by_filename', $e);
             // File-system fallback below keeps public rendering resilient when the DB cannot be queried.
         }
     }
@@ -1743,6 +1750,7 @@ function bms_media_regeneration_candidates(string $mode = 'missing', int $afterI
         $stmt->execute($params);
         return $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_regeneration_candidates', $e);
         return [];
     }
 }
@@ -1773,6 +1781,7 @@ function bms_media_regeneration_count(string $mode = 'missing'): int
         $stmt->execute($params);
         return (int)$stmt->fetchColumn();
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_regeneration_count', $e);
         return 0;
     }
 }
@@ -1794,6 +1803,7 @@ function bms_media_regeneration_summary(): array
             'all_candidates' => $total,
         ];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_regeneration_summary', $e);
         return ['total_images' => 0, 'with_variants' => 0, 'missing_variants' => 0, 'all_candidates' => 0];
     }
 }
@@ -2188,6 +2198,7 @@ function bms_media_count(string $status = 'active'): int
         $stmt->execute($params);
         return (int)$stmt->fetchColumn();
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_count', $e);
         return 0;
     }
 }

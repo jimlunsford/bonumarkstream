@@ -102,6 +102,7 @@ function bms_activitypub_permalink_alias_target(string $slug): string
         }
         return bms_stream_url($currentSlug);
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_activitypub_permalink_alias_target', $e);
         return '';
     }
 }

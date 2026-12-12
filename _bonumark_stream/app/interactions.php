@@ -119,6 +119,7 @@ function bms_stream_post_record_by_slug(string $slug): ?array
         }
         return $row;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stream_post_record_by_slug', $e);
         return null;
     }
 }
@@ -144,6 +145,7 @@ function bms_stream_visitor_liked_slug(string $slug): bool
         ]);
         return $stmt->fetchColumn() !== false;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stream_visitor_liked_slug', $e);
         return false;
     }
 }
@@ -222,6 +224,7 @@ function bms_stream_like_status_for_slugs(array $slugs): array
 
         return $status;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_stream_like_status_for_slugs', $e);
         return [];
     }
 }

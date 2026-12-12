@@ -311,6 +311,7 @@ function bms_registration_list_invites(): array
         $stmt = bms_db()->query('SELECT * FROM ' . bms_table('registration_invites') . ' ORDER BY status ASC, created_at DESC, id DESC');
         return $stmt->fetchAll() ?: [];
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_registration_list_invites', $e);
         return [];
     }
 }

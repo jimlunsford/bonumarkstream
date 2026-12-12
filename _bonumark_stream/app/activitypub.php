@@ -33,6 +33,7 @@ function bms_activitypub_actor_retirement(): ?array
         $row = $stmt ? $stmt->fetch() : false;
         return is_array($row) ? $row : null;
     } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_activitypub_actor_retirement', $e);
         return null;
     }
 }

@@ -9,6 +9,10 @@
  * post's gallery in the order sent, and when a save fails after its photos
  * were stored, keeps no media record and no file of them.
  *
+ * Work 65D: an image named by a library file's original upload name shows
+ * that file, and a lookup the database cannot answer is logged once a
+ * request. No query of the application names a placeholder twice.
+ *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
  * Application files, sessions and the loopback HTTP server are temporary.
@@ -34,6 +38,52 @@ function bms_media_test_row(PDO $pdo, string $prefix, int $id): array
     $statement = $pdo->prepare("SELECT * FROM `{$prefix}media` WHERE id=?");
     $statement->execute([$id]);
     return $statement->fetch() ?: [];
+}
+
+/**
+ * Work 65D: the placeholders the application's PHP under $root names twice
+ * in one query, which the database refuses when it prepares the query: in
+ * one SQL string, or built from a name and a variable, as ':name' . $index,
+ * twice in one function. editor-v087.php is left out: it keeps v0.8.7's
+ * editor as it was, faults included, so it gives the bytes v0.8.7 gave.
+ */
+function bms_media_test_reused_placeholders(string $root): array
+{
+    $found = [];
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
+    foreach ($files as $file) {
+        $relative = substr((string)$file, strlen($root) + 1);
+        if (!str_ends_with($relative, '.php') || preg_match('#^(scripts|media|sessions)/#', $relative) === 1 || $relative === '_bonumark_stream/app/editor-v087.php') {
+            continue;
+        }
+        $tokens = array_values(array_filter(token_get_all((string)file_get_contents((string)$file)), static fn($token): bool => !is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+        $function = '';
+        $built = [];
+        foreach ($tokens as $index => $token) {
+            if (is_array($token) && $token[0] === T_FUNCTION && is_array($tokens[$index + 1] ?? null) && $tokens[$index + 1][0] === T_STRING) {
+                $function = $tokens[$index + 1][1];
+            }
+            if (!is_array($token) || $token[0] !== T_CONSTANT_ENCAPSED_STRING) {
+                continue;
+            }
+            $text = substr($token[1], 1, -1);
+            if (preg_match('/\b(?:SELECT|INSERT|UPDATE|DELETE)\b/', $text) === 1 && preg_match_all('/(?<![:\w]):([a-z_][a-z0-9_]*)/i', $text, $names) > 0) {
+                foreach (array_count_values($names[1]) as $name => $count) {
+                    if ($count > 1) {
+                        $found[] = $relative . ':' . $token[2] . ' :' . $name;
+                    }
+                }
+            }
+            if (preg_match('/(?<![:\w]):([a-z_][a-z0-9_]*)$/i', $text, $name) === 1 && ($tokens[$index + 1] ?? null) === '.' && is_array($tokens[$index + 2] ?? null) && $tokens[$index + 2][0] === T_VARIABLE) {
+                $key = $function . ' :' . $name[1] . ' . ' . $tokens[$index + 2][1];
+                if (isset($built[$key])) {
+                    $found[] = $relative . ':' . $token[2] . ' ' . $key;
+                }
+                $built[$key] = true;
+            }
+        }
+    }
+    return $found;
 }
 
 /** A page as a DOM, to read its cards, fields and links. */
@@ -147,6 +197,42 @@ foreach ($fixtures as $n => [$key, $name, $mime, $alt, $caption, $privacy, $note
     $seed->execute([$filename, $name, $relative, $mime, filesize($root . '/' . $relative), $mime === 'text/plain' ? null : 1, $mime === 'text/plain' ? null : 1, $alt, $caption, $key === 'document' ? $commenterId : $ownerId, $privacy, $note, null, $trashDate, sprintf('2026-01-%02d 12:00:00', $n + 1), sprintf('2026-01-%02d 12:00:00', $n + 1)]);
     $ids[$key] = (int)$pdo->lastInsertId();
 }
+
+// Work 65D: an image named by a library file's original upload name shows
+// that file, whose stored name is another; and a lookup the database
+// cannot answer says why in the error log, once a request, while the page
+// still shows the image at its written address.
+$byName = (array)bts_run($site, <<<'PHP'
+    require_once __DIR__ . '/_bonumark_stream/app/media.php';
+    require_once __DIR__ . '/_bonumark_stream/app/markdown.php';
+    $found = [
+        'path' => bms_media_find_existing_public_path_by_filename('amber-photo.png'),
+        'html' => bms_markdown_to_html('![Amber](https://example.com/photos/amber-photo.png)', false),
+    ];
+    $log = tempnam(sys_get_temp_dir(), 'bms-media-lookup-');
+    $previous = ini_set('error_log', $log);
+    $pdo->exec('RENAME TABLE `' . $prefix . 'media` TO `' . $prefix . 'media_away`');
+    try {
+        $failed = [
+            'path' => bms_media_find_existing_public_path_by_filename('amber-photo.png'),
+            'again' => bms_media_find_existing_public_path_by_filename('cobalt.png'),
+            'html' => bms_markdown_to_html('![Amber](https://example.com/photos/amber-photo.png)', false),
+        ];
+    } finally {
+        $pdo->exec('RENAME TABLE `' . $prefix . 'media_away` TO `' . $prefix . 'media`');
+        ini_set('error_log', $previous === false ? '' : $previous);
+    }
+    $failed['log'] = (string)file_get_contents($log);
+    unlink($log);
+    bts_out(['found' => $found, 'failed' => $failed]);
+    PHP);
+$amber = 'media/bms-' . str_pad('1', 24, '0', STR_PAD_LEFT) . '.png';
+bts_expect(($byName['found']['path'] ?? '') === $amber && str_contains((string)($byName['found']['html'] ?? ''), '<img src="/' . $amber . '" alt="Amber"'), 'An image named by the original upload name of a library file shows that file, stored as ' . basename($amber) . ' (' . bts_show($byName['found'] ?? null) . ')');
+$lookupLog = (string)($byName['failed']['log'] ?? '');
+bts_expect(($byName['failed']['path'] ?? null) === '' && ($byName['failed']['again'] ?? null) === '' && str_contains((string)($byName['failed']['html'] ?? ''), '<img src="https://example.com/photos/amber-photo.png" alt="Amber"'), 'Without its table, the lookup finds nothing and the page shows the image at its written address');
+bts_expect(substr_count($lookupLog, 'Bonumark Stream lookup failed [bms_media_find_existing_public_path_by_filename]: SQLSTATE[42S02]') === 1 && substr_count($lookupLog, 'lookup failed') === 1, 'The error log says once why the lookup found nothing (' . bts_show(trim($lookupLog)) . ')');
+$reused = bms_media_test_reused_placeholders($root);
+bts_check($reused === [], 'No query of the application names a placeholder twice (' . implode(', ', $reused) . ')');
 $active = bts_request($site, '/admin/media.php', $owner);
 $trash = bts_request($site, '/admin/media.php?status=trash', $owner);
 bts_expect(bms_media_test_ids($active['body']) === array_reverse(array_values(array_diff_key($ids, ['trash' => true]))), 'Active view retains created-date ordering and excludes Trash');
