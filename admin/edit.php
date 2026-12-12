@@ -96,13 +96,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 bms_redirect(bms_admin_url('edit.php?type=published&file=' . urlencode($file)));
             }
             bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
-            if (is_file($path)) {
-                @unlink($path);
-            }
             bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId);
+            $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
             bms_clear_submitted_autosave($file);
             bms_flash('Updated “' . $updatedPage['title'] . '”. The live stream post is current through dynamic rendering.', 'success');
+            if ($folderFile !== null) {
+                bms_flash($folderFile['message'], $folderFile['type']);
+            }
             bms_redirect(bms_admin_url('edit.php?type=published&file=' . urlencode($newFilename)));
         }
         if ($targetStatus === 'scheduled') {
@@ -114,13 +115,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_redirect(bms_admin_url('edit.php?type=scheduled&file=' . urlencode($newFilename)));
         }
         bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
-        if (is_file($path)) {
-            @unlink($path);
-        }
         bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId);
+        $folderFile = bms_markdown_folder_file_after_save($page, 'Stream Post');
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave($file);
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft saved.' : 'Draft saved. “' . $updatedPage['title'] . '” is ready to preview or publish.', 'success');
+        if ($folderFile !== null) {
+            bms_flash($folderFile['message'], $folderFile['type']);
+        }
         bms_redirect(bms_admin_url('edit.php?type=draft&file=' . urlencode($newFilename)));
     } catch (Throwable $e) {
         bms_log_admin_exception('edit', $e);
