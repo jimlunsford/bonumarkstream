@@ -1905,6 +1905,19 @@ function bms_media_delete_recorded_variants(array $media): void
     }
 }
 
+/**
+ * One entry of srcset: the address of the image at $relativePath, then its
+ * width. srcset parts an entry from its width at a space, so each space in
+ * the address, as in a media library file whose name has one, is written as
+ * %20, as src writes it (bms_markdown_image_html()). The other spaces HTML
+ * reads there, a tab, a line feed, a form feed and a carriage return, are
+ * written as their codes too.
+ */
+function bms_media_srcset_entry(string $relativePath, int $width): string
+{
+    return strtr(bms_url_path($relativePath), [' ' => '%20', "\t" => '%09', "\n" => '%0A', "\f" => '%0C', "\r" => '%0D']) . ' ' . $width . 'w';
+}
+
 function bms_media_responsive_image_data(string $url, string $alt = '', array $options = []): array
 {
     $url = trim($url);
@@ -1981,7 +1994,7 @@ function bms_media_responsive_image_data(string $url, string $alt = '', array $o
         if (!$variantDimensions || (int)$variantDimensions['width'] !== $width) {
             continue;
         }
-        $candidates[$width] = bms_url_path($path) . ' ' . $width . 'w';
+        $candidates[$width] = bms_media_srcset_entry($path, $width);
     }
 
     if (!$candidates) {
@@ -1990,7 +2003,7 @@ function bms_media_responsive_image_data(string $url, string $alt = '', array $o
 
     ksort($candidates, SORT_NUMERIC);
     if ($sourceWidth > 0) {
-        $candidates[$sourceWidth] = bms_url_path($relative) . ' ' . $sourceWidth . 'w';
+        $candidates[$sourceWidth] = bms_media_srcset_entry($relative, $sourceWidth);
     }
 
     $data['srcset'] = implode(', ', array_values(array_unique($candidates)));
