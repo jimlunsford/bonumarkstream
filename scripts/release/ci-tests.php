@@ -40,9 +40,12 @@
  * run runs the tests of one part, one at a time. A test that fails does
  * not stop the others. A test the list keeps for the strict release path
  * runs only when BMS_STRICT is 1, and one it keeps off that path only when
- * it is not; either is reported as not on this path. TREE is --tree, or
- * BMS_TEST_TREE, which test-tree.php writes. RUNNER_TEMP is a new
- * temporary folder where it is not set. With --results, it writes
+ * it is not; either is reported as not on this path. In GitHub Actions the
+ * output of each test is a group of the log, and a failed test is named in
+ * an error annotation. At the end it prints every test with its result and
+ * time, and the last lines of each failed test's output again. TREE is
+ * --tree, or BMS_TEST_TREE, which test-tree.php writes. RUNNER_TEMP is a
+ * new temporary folder where it is not set. With --results, it writes
  * FOLDER/part.json: the part, the path, the package tested, and each test
  * with its result and time. Exit 0 when every test that ran passed.
  *
@@ -93,6 +96,8 @@ const BMR_CI_USAGE = "Usage:\n"
 const BMR_CI_NEEDS = ['chrome', 'earlier sources', 'release ZIPs'];
 /** The fields of a test, in the order the list writes them. */
 const BMR_CI_FIELDS = ['name', 'seconds', 'setups', 'strict', 'instead of', 'needs', 'directory', 'env', 'artifact', 'note', 'run'];
+/** How many lines of a failed test's output the end of a run shows again. */
+const BMR_CI_TAIL = 300;
 const BMR_CI_DOWNLOADS = 'https://github.com/jimlunsford/bonumarkstream/releases/download/';
 
 /**
@@ -279,6 +284,13 @@ function bmr_ci_time(float $seconds): string
     return $seconds >= 60 ? intdiv($seconds, 60) . ' min ' . ($seconds % 60) . ' s' : $seconds . ' s';
 }
 
+/** Text for a workflow command's message, or, with $property, for one of its properties. */
+function bmr_ci_escape(string $text, bool $property = false): string
+{
+    $text = str_replace(['%', "\r", "\n"], ['%25', '%0D', '%0A'], $text);
+    return $property ? str_replace([':', ','], ['%3A', '%2C'], $text) : $text;
+}
+
 /** Append "$name=$value" lines to the GitHub output file, if there is one. */
 function bmr_ci_output(string $file, array $values): void
 {
@@ -303,21 +315,28 @@ function bmr_ci_count(?string $value): int
     return (int)$value;
 }
 
+/** The last $count lines of the file at $path. */
+function bmr_ci_tail(string $path, int $count): string
+{
+    $lines = preg_split('/\r?\n/', rtrim((string)@file_get_contents($path), "\n")) ?: [];
+    return implode("\n", array_slice($lines, -$count));
+}
+
 /**
  * Run $tests one at a time; returns each with its result.
  *
  * @param list<array<string,mixed>> $tests
- * @return list<array{name:string,result:string,exit:int,seconds:float,note:string}>
+ * @return list<array{name:string,result:string,exit:int,seconds:float,log:string,note:string}>
  */
-function bmr_ci_run(array $tests, string $tree, string $checkout, bool $strict): array
+function bmr_ci_run(array $tests, string $title, string $tree, string $checkout, bool $strict, bool $actions, string $logs): array
 {
     $runnerTemp = (string)getenv('RUNNER_TEMP');
     $results = [];
-    foreach ($tests as $test) {
+    foreach ($tests as $number => $test) {
         $name = $test['name'];
         if (!bmr_ci_on_path($test, $strict)) {
             fwrite(STDOUT, "\nNot on this path: " . $name . ': ' . bmr_ci_off_path($test) . ".\n");
-            $results[] = ['name' => $name, 'result' => 'not on this path', 'exit' => 0, 'seconds' => 0.0, 'note' => bmr_ci_off_path($test)];
+            $results[] = ['name' => $name, 'result' => 'not on this path', 'exit' => 0, 'seconds' => 0.0, 'log' => '', 'note' => bmr_ci_off_path($test)];
             continue;
         }
         $environment = getenv();
@@ -326,12 +345,14 @@ function bmr_ci_run(array $tests, string $tree, string $checkout, bool $strict):
         }
         $directory = ($test['directory'] ?? '') === 'checkout' ? $checkout : $tree;
         $script = implode("\n", $test['run']) . "\n";
-        fwrite(STDOUT, "\n== " . $name . "\n"
+        $log = $logs . '/' . sprintf('%03d', $number + 1) . '.log';
+        fwrite(STDOUT, ($actions ? '::group::' : "\n== ") . $name . "\n"
             . 'In ' . (($test['directory'] ?? '') === 'checkout' ? 'the repository checkout' : 'the test tree') . ', ' . $directory . "\n"
             . implode('', array_map(static fn(string $variable, string $value): string => '  ' . $variable . '=' . $value . "\n", array_keys($test['env'] ?? []),
                 array_map(static fn(string $value): string => str_replace('${RUNNER_TEMP}', $runnerTemp, $value), array_values($test['env'] ?? []))))
             . '  ' . str_replace("\n", "\n  ", rtrim($script)) . "\n\n");
         $started = microtime(true);
+        $handle = fopen($log, 'wb');
         $process = proc_open(['bash', '--noprofile', '--norc', '-euo', 'pipefail', '-c', $script], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, $directory, $environment);
         $code = 127;
         $last = "\n";
@@ -345,6 +366,9 @@ function bmr_ci_run(array $tests, string $tree, string $checkout, bool $strict):
                     continue;
                 }
                 fwrite(STDOUT, $chunk);
+                if ($handle !== false) {
+                    fwrite($handle, $chunk);
+                }
                 $last = substr($chunk, -1);
             }
             fclose($pipes[1]);
@@ -352,25 +376,55 @@ function bmr_ci_run(array $tests, string $tree, string $checkout, bool $strict):
         } else {
             fwrite(STDOUT, "Could not start bash.\n");
         }
+        if ($handle !== false) {
+            fclose($handle);
+        }
         $seconds = microtime(true) - $started;
-        fwrite(STDOUT, $last === "\n" ? '' : "\n");
+        fwrite(STDOUT, ($last === "\n" ? '' : "\n") . ($actions ? "::endgroup::\n" : ''));
         if ($code === 0) {
             fwrite(STDOUT, 'Passed: ' . $name . ', in ' . bmr_ci_time($seconds) . ".\n");
         } else {
-            fwrite(STDOUT, 'FAILED: ' . $name . ' failed, with exit code ' . $code . ', after ' . bmr_ci_time($seconds) . ".\n");
+            $message = $name . ' failed, with exit code ' . $code . ', after ' . bmr_ci_time($seconds) . '. Its output is in its group above, and its last lines at the end of this step.';
+            fwrite(STDOUT, $actions ? '::error title=' . bmr_ci_escape($title, true) . '::' . bmr_ci_escape($message) . "\n" : 'FAILED: ' . $message . "\n");
         }
-        $results[] = ['name' => $name, 'result' => $code === 0 ? 'passed' : 'failed', 'exit' => $code, 'seconds' => round($seconds, 1), 'note' => ''];
+        $results[] = ['name' => $name, 'result' => $code === 0 ? 'passed' : 'failed', 'exit' => $code, 'seconds' => round($seconds, 1), 'log' => $log, 'note' => ''];
     }
     return $results;
 }
 
-/** Print how many tests of a run passed and failed. */
+/** Print the results of a run, and write them to the step summary. */
 function bmr_ci_report(array $results, string $title): void
 {
     $counts = array_count_values(array_column($results, 'result'));
     $time = array_sum(array_column($results, 'seconds'));
-    fwrite(STDOUT, "\n" . $title . ': ' . count($results) . ' tests, ' . ($counts['passed'] ?? 0) . ' passed, ' . ($counts['failed'] ?? 0) . ' failed'
-        . (isset($counts['not on this path']) ? ', ' . $counts['not on this path'] . ' not on this path' : '') . ', in ' . bmr_ci_time($time) . ".\n");
+    $summary = $title . ': ' . count($results) . ' tests, ' . ($counts['passed'] ?? 0) . ' passed, ' . ($counts['failed'] ?? 0) . ' failed'
+        . (isset($counts['not on this path']) ? ', ' . $counts['not on this path'] . ' not on this path' : '') . ', in ' . bmr_ci_time($time) . '.';
+    $text = "\n" . $summary . "\n";
+    foreach ($results as $result) {
+        $text .= sprintf("  %-16s %10s  %s\n", match ($result['result']) {
+            'passed' => 'passed',
+            'failed' => 'FAILED',
+            default => 'not on this path',
+        }, $result['result'] === 'not on this path' ? '' : bmr_ci_time($result['seconds']), $result['name']);
+    }
+    foreach ($results as $result) {
+        if ($result['result'] === 'failed') {
+            $text .= "\n== " . $result['name'] . ' failed, with exit code ' . $result['exit'] . '. The last ' . BMR_CI_TAIL . " lines of its output, at most:\n"
+                . bmr_ci_tail($result['log'], BMR_CI_TAIL) . "\n";
+        }
+    }
+    fwrite(STDOUT, $text);
+    $stepSummary = (string)getenv('GITHUB_STEP_SUMMARY');
+    if ($stepSummary !== '') {
+        $markdown = '### ' . $title . "\n\n" . $summary . "\n\n| Result | Time | Test |\n|---|---|---|\n";
+        $rows = $results;
+        usort($rows, static fn(array $a, array $b): int => ($a['result'] === 'failed' ? 0 : 1) <=> ($b['result'] === 'failed' ? 0 : 1));
+        foreach ($rows as $result) {
+            $markdown .= '| ' . ($result['result'] === 'failed' ? '**failed**' : $result['result']) . ' | '
+                . ($result['result'] === 'not on this path' ? '' : bmr_ci_time($result['seconds'])) . ' | ' . str_replace('|', '\\|', $result['name']) . " |\n";
+        }
+        @file_put_contents($stepSummary, $markdown . "\n", FILE_APPEND);
+    }
 }
 
 /** The SHA-256 and name of the package BMS_PACKAGE_ZIP names, if any. */
@@ -661,16 +715,21 @@ $tree = (string)realpath($tree);
 if ((string)getenv('RUNNER_TEMP') === '' || !is_dir((string)getenv('RUNNER_TEMP'))) {
     putenv('RUNNER_TEMP=' . bmr_temp_dir('runner-temp'));
 }
+$logs = (string)getenv('RUNNER_TEMP') . '/bms-ci-logs-' . bin2hex(random_bytes(4));
+if (!mkdir($logs, 0700, true)) {
+    bmr_fail('Could not create ' . $logs . '.');
+}
 $strict = getenv('BMS_STRICT') === '1';
+$actions = getenv('GITHUB_ACTIONS') === 'true';
 fwrite(STDOUT, $title . ': ' . count($partTests) . ' tests, one at a time' . ($strict ? ', on the strict release path' : '') . ".\n");
-$results = bmr_ci_run($partTests, $tree, bmr_root(), $strict);
+$results = bmr_ci_run($partTests, $title, $tree, bmr_root(), $strict, $actions, $logs);
 bmr_ci_report($results, $title);
 if ($options['results'] !== '') {
     if (!is_dir($options['results']) && !mkdir($options['results'], 0755, true)) {
         bmr_fail('Could not create ' . $options['results'] . '.');
     }
     $record = ['setup' => $setup, 'name' => $setupName, 'part' => $part, 'parts' => $partCount, 'strict' => $strict, 'php' => PHP_VERSION,
-        'package' => bmr_ci_package(), 'tests' => $results];
+        'package' => bmr_ci_package(), 'tests' => array_map(static fn(array $result): array => array_diff_key($result, ['log' => true]), $results)];
     if (file_put_contents($options['results'] . '/part.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n") === false) {
         bmr_fail('Could not write ' . $options['results'] . '/part.json.');
     }

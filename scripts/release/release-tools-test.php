@@ -845,22 +845,27 @@ mkdir($temp);
 [$code, $output] = $ci(['run', '--setup', 'a', '--part', '2', '--parts', '2', '--tree', $tree, '--results', $results . '/part-results-a-2'], false, ['RUNNER_TEMP' => $temp]);
 $record = json_decode((string)@file_get_contents($results . '/part-results-a-2/part.json'), true);
 rtt_check($code === 1 && str_contains($output, 'FAILED: Second fails failed, with exit code 3, after')
-    && str_contains($output, 'Passed: Third, in A only, with a variable, in ') && str_contains($output, 'Passed: Seventh, in the test tree, in ')
+    && str_contains($output, "== Second fails failed, with exit code 3. The last 300 lines of its output, at most:\nsecond output\n")
+    && preg_match('/^  FAILED +\d+ s  Second fails$/m', $output) === 1 && preg_match('/^  passed +\d+ s  Seventh, in the test tree$/m', $output) === 1
     && str_contains($output, 'Setup A, part 2 of 2: 3 tests, 2 passed, 1 failed, in '),
-    'ci-tests.php run: a failed test fails the part, and the others still run; a variable of the list sees RUNNER_TEMP; a test runs in the test tree', $output);
+    'ci-tests.php run: a failed test fails the part, the others still run, and the end names it with the last lines of its output', $output);
 rtt_check(is_array($record) && $record['setup'] === 'a' && $record['part'] === 2 && $record['parts'] === 2 && $record['strict'] === false
     && array_column($record['tests'], 'result', 'name') === ['Second fails' => 'failed', 'Third, in A only, with a variable' => 'passed', 'Seventh, in the test tree' => 'passed'],
     'ci-tests.php run --results writes part.json: the part, the path, and each test\'s result; a variable of the list sees RUNNER_TEMP; a test runs in the test tree',
     (string)@file_get_contents($results . '/part-results-a-2/part.json'));
-[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree, '--results', $results . '/part-results-a-1'], false, ['RUNNER_TEMP' => $temp]);
-rtt_check($code === 0 && str_contains($output, "== First passes\n") && str_contains($output, "first output\nPassed: First passes, in ")
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '2', '--parts', '2', '--tree', $tree], true, ['RUNNER_TEMP' => $temp]);
+rtt_check($code === 1 && str_contains($output, "::group::Second fails\n")
+    && str_contains($output, "second output\n::endgroup::\n::error title=Setup A%2C part 2 of 2::Second fails failed, with exit code 3, after "),
+    'ci-tests.php run in GitHub Actions: a failed test\'s output is a group of the log, and an error annotation after it names the test', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree, '--results', $results . '/part-results-a-1'], true, ['RUNNER_TEMP' => $temp]);
+rtt_check($code === 0 && str_contains($output, "::group::First passes\n") && str_contains($output, "first output\n::endgroup::\nPassed: First passes, in ")
     && str_contains($output, 'Not on this path: Fifth, on the strict path: it runs only on the strict release path.')
     && str_contains($output, 'Setup A, part 1 of 2: 4 tests, 3 passed, 0 failed, 1 not on this path, in ')
-    && str_contains($output, 'Passed: Sixth, in the checkout, with no input, in '),
-    'ci-tests.php run: a strict test is not on this path off it; a test may run in the checkout, and reads no input', $output);
-[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree], false, ['RUNNER_TEMP' => $temp, 'BMS_STRICT' => '1']);
+    && preg_match('/^  passed +\d+ s  Sixth, in the checkout, with no input$/m', $output) === 1,
+    'ci-tests.php run in GitHub Actions: each test\'s output is a group of the log; a strict test is not on this path off it; a test may run in the checkout, and reads no input', $output);
+[$code, $output] = $ci(['run', '--setup', 'a', '--part', '1', '--parts', '2', '--tree', $tree], true, ['RUNNER_TEMP' => $temp, 'BMS_STRICT' => '1']);
 rtt_check($code === 0 && str_contains($output, 'Not on this path: Fourth, off the strict path: it runs only off the strict release path.')
-    && str_contains($output, "== Fifth, on the strict path\n") && str_contains($output, 'on the strict release path.'),
+    && str_contains($output, "::group::Fifth, on the strict path\n") && str_contains($output, 'on the strict release path.'),
     'ci-tests.php run on the strict path runs the strict test instead of the one it replaces', $output);
 [$code, $output] = $ci(['run', '--setup', 'a', '--part', '3', '--parts', '2', '--tree', $tree]);
 rtt_check($code === 2 && str_contains($output, 'Part 3 of 2 does not exist.'), 'ci-tests.php run refuses a part the setup does not have', $output);

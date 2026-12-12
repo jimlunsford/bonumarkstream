@@ -406,7 +406,10 @@ jobs:
 
       - name: Run this part's tests
         # One at a time, as scripts/release/ci-tests.json gives each, after
-        # an earlier failure too.
+        # an earlier failure too. Each test's output is a group of this log,
+        # and a failed test is named in an error annotation. The step ends
+        # with every test, its result and its time, then the last lines of
+        # each failed test's output.
         if: ${{ !cancelled() }}
         working-directory: ${{ github.workspace }}
         run: php scripts/release/ci-tests.php run --setup ${{ matrix.setup }} --part ${{ matrix.part }} --parts ${{ matrix.parts }} --results "$RUNNER_TEMP/bms-part-results"
