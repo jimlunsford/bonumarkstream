@@ -49,6 +49,7 @@ bts_section('Every Admin screen', static function () use ($source): void {
         $postId = (int)$pdo->lastInsertId();
         $post->execute([$owner, 'Scan draft', 'scan-draft', 'draft', 'stream', "\nA draft.\n", 'Stream', 'stream', 'content/drafts/scan-draft.md', null]);
         $post->execute([$owner, 'Scan page', 'scan-page', 'published', 'page', "\nA Page.\n", 'Page', 'page', 'content/pages/published/scan-page.md', gmdate('Y-m-d H:i:s')]);
+        $pageId = (int)$pdo->lastInsertId();
         $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES ('scanreader', 'Scan Reader', 'scanreader@example.test', UTC_TIMESTAMP(), ?, 'commenter', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
             ->execute([password_hash('Scan-Reader-Pass-51!', PASSWORD_DEFAULT)]);
         $reader = (int)$pdo->lastInsertId();
@@ -58,7 +59,7 @@ bts_section('Every Admin screen', static function () use ($source): void {
             ->execute([$postId, "\nAn earlier version.\n", $owner]);
         $revision = (int)$pdo->lastInsertId();
         $pdo->prepare('INSERT INTO `' . $prefix . "places` (name, category, area_label, locality, region, country, latitude, longitude, default_display_mode, created_at, updated_at) VALUES ('Scan Cafe', 'cafe', 'Downtown', 'Phoenix', 'Arizona', 'US', 33.4484, -112.0740, 'area', NOW(), NOW())")->execute();
-        bts_out(['reader' => $reader, 'revision' => $revision, 'place' => (int)$pdo->lastInsertId()]);
+        bts_out(['post' => $postId, 'page' => $pageId, 'reader' => $reader, 'revision' => $revision, 'place' => (int)$pdo->lastInsertId()]);
         PHP);
     $owner = bts_login($site);
 
@@ -71,14 +72,15 @@ bts_section('Every Admin screen', static function () use ($source): void {
     $uploaded = bts_request($site, '/admin/media-upload.php', $owner, ['csrf_token' => bts_token($form['body']), 'alt_text' => 'Scan image'], ['files' => ['media_file' => ['scan.png', 'image/png', $png]]]);
     preg_match('/id=(\d+)/', $uploaded['location'], $mediaId);
 
+    // Admin addresses a Stream Post or a Page by its id (Work 65F).
     $parameters = [
-        'edit.php' => '?type=published&file=scan-post.md',
-        'page-edit.php' => '?type=published&file=scan-page.md',
-        'quick-edit.php' => '?type=published&file=scan-post.md',
+        'edit.php' => '?id=' . (int)$ids['post'],
+        'page-edit.php' => '?id=' . (int)$ids['page'],
+        'quick-edit.php' => '?id=' . (int)$ids['post'],
         'media-edit.php' => '?id=' . (int)($mediaId[1] ?? 0),
         'user-edit.php' => '?id=' . (int)$ids['reader'],
         'compare-revision.php' => '?id=' . (int)$ids['revision'],
-        'revisions.php' => '?slug=scan-post',
+        'revisions.php' => '?post_id=' . (int)$ids['post'],
         'place-edit.php' => '?id=' . (int)$ids['place'],
         'theme-details.php' => '?slug=default',
         'comments.php' => '?status=pending',
