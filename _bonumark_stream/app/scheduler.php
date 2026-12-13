@@ -648,7 +648,8 @@ function bms_handle_web_cron_request(): never
     exit;
 }
 
-function bms_schedule_post_page(array $page, string $section, string $filename, ?int $authorId, string $scheduledAtUtc): int
+/** Save $page scheduled for $scheduledAtUtc; with $newPostOnly as a new post (bms_insert_database_content()). */
+function bms_schedule_post_page(array $page, string $section, string $filename, ?int $authorId, string $scheduledAtUtc, bool $newPostOnly = false): int
 {
     $page['status'] = 'scheduled';
     $page['content_status'] = 'scheduled';
@@ -656,5 +657,5 @@ function bms_schedule_post_page(array $page, string $section, string $filename, 
     $front = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
     $front['scheduled_at'] = $scheduledAtUtc;
     $page['front_matter'] = $front;
-    return bms_upsert_database_content($page, 'scheduled', $filename, $authorId);
+    return bms_upsert_database_content($page, 'scheduled', $filename, $authorId, $newPostOnly);
 }

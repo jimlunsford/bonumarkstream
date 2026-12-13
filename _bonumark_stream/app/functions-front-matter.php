@@ -84,7 +84,12 @@ function bms_parse_markdown_string(string $raw): array
     $frontMatter = [];
     $body = $raw;
 
-    if (preg_match('/\A---\R(.*?)\R---\R?(.*)\z/s', $raw, $matches)) {
+    // UTF-8 text is read by characters, as bms_parse_front_matter() reads
+    // its lines, so the two end a line at the same characters. Read by
+    // bytes, the last byte of a letter such as Å or ą counts as a line end,
+    // and a value holding "Å---" would end the front matter there.
+    $utf8 = preg_match('//u', $raw) === 1;
+    if (preg_match($utf8 ? '/\A---\R(.*?)\R---\R?(.*)\z/su' : '/\A---\R(.*?)\R---\R?(.*)\z/s', $raw, $matches)) {
         $frontMatterRaw = trim($matches[1]);
         $body = $matches[2];
         $frontMatter = bms_parse_front_matter($frontMatterRaw);
@@ -289,9 +294,16 @@ function bms_normalize_media_gallery(mixed $value, string $featuredMedia = ''): 
     return array_values($clean);
 }
 
+/**
+ * One front matter value: double-quoted, with backslash and quote escaped,
+ * on one line. Each character that ends a line where bms_parse_markdown_string()
+ * and bms_parse_front_matter() read one, every character \R matches in
+ * UTF-8 mode, becomes a space, so a value can never start a line of its own
+ * and be read as another key. A CR LF pair becomes one space.
+ */
 function bms_front_matter_quote(string $value): string
 {
-    $value = str_replace(["\r\n", "\r", "\n"], ' ', trim($value));
+    $value = trim(str_replace(["\r\n", "\r", "\n", "\x0B", "\x0C", "\u{0085}", "\u{2028}", "\u{2029}"], ' ', $value));
     $value = str_replace(['\\', '"'], ['\\\\', '\\"'], $value);
     return '"' . $value . '"';
 }

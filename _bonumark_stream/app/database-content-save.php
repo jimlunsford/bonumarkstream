@@ -98,7 +98,29 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
     return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
 }
 
-function bms_upsert_database_content(array $page, string $section, string $filename, ?int $authorId = null): int
+/** Thrown when a new post's slug is held by another post of its type and status. */
+final class BmsSlugTakenException extends RuntimeException
+{
+}
+
+/**
+ * Save $page as a new post, never over one that exists. The Remote API
+ * creates its posts this way: bms_upsert_database_content() would update the
+ * post of the same type that holds the page's slug and status. Throws
+ * BmsSlugTakenException when such a post holds them by the time the row is
+ * written, so the caller can choose the next free slug.
+ */
+function bms_insert_database_content(array $page, string $section, string $filename, ?int $authorId = null): int
+{
+    return bms_upsert_database_content($page, $section, $filename, $authorId, true);
+}
+
+/**
+ * Save $page: the post its post_id names, or else the post of its type with
+ * its slug and status, or a new post when there is none. With $newPostOnly
+ * the page is always a new post; see bms_insert_database_content().
+ */
+function bms_upsert_database_content(array $page, string $section, string $filename, ?int $authorId = null, bool $newPostOnly = false): int
 {
     if (!bms_is_installed() || !bms_database_content_columns_ready()) {
         return 0;
@@ -107,15 +129,21 @@ function bms_upsert_database_content(array $page, string $section, string $filen
     $pdo = bms_db();
     $existing = null;
     $requestedPostId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+    if ($newPostOnly && $requestedPostId > 0) {
+        throw new RuntimeException('A new post cannot be saved over the post with id ' . $requestedPostId . '.');
+    }
     try {
-        if ($requestedPostId > 0) {
+        if ($newPostOnly) {
+            $row = false;
+        } elseif ($requestedPostId > 0) {
             $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
             $stmt->execute(['id' => $requestedPostId]);
+            $row = $stmt->fetch();
         } else {
             $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
             $stmt->execute(['slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type']]);
+            $row = $stmt->fetch();
         }
-        $row = $stmt->fetch();
         $existing = is_array($row) ? $row : null;
     } catch (Throwable $e) {
         $existing = null;
@@ -183,11 +211,19 @@ function bms_upsert_database_content(array $page, string $section, string $filen
             && $record['post_type'] === 'stream'
             && bms_posts_federation_withheld_ready();
         $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at' . ($withheld ? ', federation_withheld' : '') . ') VALUES (:author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at' . ($withheld ? ', 1' : '') . ')');
-        $stmt->execute([
-            'author_id' => $record['author_id'], 'title' => $record['title'], 'slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type'], 'description' => $record['description'],
-            'content_body' => $record['content_body'], 'content_front_matter' => $record['content_front_matter'], 'content_source' => $record['content_source'], 'storage_mode' => $record['storage_mode'],
-            'category' => $record['category'], 'category_slug' => $record['category_slug'], 'markdown_path' => $record['markdown_path'], 'html_path' => $record['html_path'], 'date_published' => $record['date_published'], 'scheduled_at' => ($record['scheduled_at'] !== '' ? $record['scheduled_at'] : null), 'content_hash' => $record['content_hash'], 'published_at' => $record['status'] === 'published' ? gmdate('Y-m-d H:i:s') : null,
-        ]);
+        try {
+            $stmt->execute([
+                'author_id' => $record['author_id'], 'title' => $record['title'], 'slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type'], 'description' => $record['description'],
+                'content_body' => $record['content_body'], 'content_front_matter' => $record['content_front_matter'], 'content_source' => $record['content_source'], 'storage_mode' => $record['storage_mode'],
+                'category' => $record['category'], 'category_slug' => $record['category_slug'], 'markdown_path' => $record['markdown_path'], 'html_path' => $record['html_path'], 'date_published' => $record['date_published'], 'scheduled_at' => ($record['scheduled_at'] !== '' ? $record['scheduled_at'] : null), 'content_hash' => $record['content_hash'], 'published_at' => $record['status'] === 'published' ? gmdate('Y-m-d H:i:s') : null,
+            ]);
+        } catch (PDOException $e) {
+            // The posts table keeps one post of a type for each slug and status.
+            if ($newPostOnly && (string)$e->getCode() === '23000' && str_contains($e->getMessage(), 'post_type_slug_status')) {
+                throw new BmsSlugTakenException('Another post already uses this slug.', 0, $e);
+            }
+            throw $e;
+        }
         $postId = (int)$pdo->lastInsertId();
     }
     bms_stream_sort_key_refresh($postId);
