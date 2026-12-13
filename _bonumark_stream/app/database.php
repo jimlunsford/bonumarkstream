@@ -1814,6 +1814,31 @@ function bms_revision_file_text(string $markdownPath, int $maxBytes = 4194304): 
     return is_string($raw) ? $raw : null;
 }
 
+/**
+ * $revision with the text of its file under content/revisions/ when the
+ * database holds no body for it: early versions kept a revision's text in
+ * that file and left the body empty. The file's front matter stands in for
+ * front matter the row does not have. Recovery and the Full export read
+ * such a revision the same way, through bms_revision_file_text(). A
+ * revision with a body, or without such a file, is returned as it is.
+ */
+function bms_revision_with_file_text(array $revision): array
+{
+    if (trim((string)($revision['content_body'] ?? '')) !== '') {
+        return $revision;
+    }
+    $raw = bms_revision_file_text((string)($revision['markdown_path'] ?? ''));
+    if ($raw === null) {
+        return $revision;
+    }
+    $parsed = bms_parse_markdown_string($raw);
+    $revision['content_body'] = (string)($parsed['body'] ?? '');
+    if (trim((string)($revision['content_front_matter'] ?? '')) === '') {
+        $revision['content_front_matter'] = (string)json_encode(is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+    return $revision;
+}
+
 /** The post type of a revision row: 'page' for a Page's, 'stream' for a Stream Post's. */
 function bms_revision_post_type(array $revision): string
 {
@@ -1864,9 +1889,12 @@ function bms_revision_page_from_row(array $revision): array
  * as saving now makes it: migration 0036's rule, bms_generated_text_changes(),
  * read from the revision's own text and values. A value the owner wrote,
  * and one an import brought, stays. The revision itself is not changed.
+ * A revision whose text is only in its file under content/revisions/ is
+ * restored with that text (bms_revision_with_file_text()).
  */
 function bms_revision_page_for_restore(array $revision): array
 {
+    $revision = bms_revision_with_file_text($revision);
     $page = bms_revision_page_from_row($revision);
     require_once __DIR__ . '/generated-text-migration.php';
     $changes = bms_generated_text_changes([

@@ -728,6 +728,60 @@ bts_section('Restoring a revision v0.8.7 saved makes its generated text again', 
     bts_check($stored() === $before, 'The stored revisions are not changed');
 });
 
+// A revision as early versions kept it (Work 65F): its row holds no text,
+// and its text is in its file under content/revisions/. Restoring it
+// restores that text, read as Recovery and the Full export read it. A
+// revision whose file is not there restores no text, as before.
+const RF_TEXT = "The text an earlier version kept in a file.\n\nA second line of it.";
+bts_section('Restoring a revision whose text is only in its file', static function () use ($site, &$owner, &$guest, $pdo, $prefix, $ownerId, $root): void {
+    $slug = 'file-kept-fixture';
+    bms_upsert_database_content(['slug' => $slug, 'title' => 'File kept fixture', 'description' => 'Current description.', 'body' => 'Current text of the post.',
+        'date' => '2024-01-01', 'stream_created_at' => '2024-01-01 08:00:00'], 'published', $slug . '.md', $ownerId);
+    $postId = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='{$slug}' AND post_type='stream'")->fetchColumn();
+    bts_expect($postId > 0, 'The published post is ready');
+
+    // Rows as early versions kept them, without a body or front matter.
+    $revision = static function (string $stamp, ?string $text) use ($pdo, $prefix, $root, $slug, $postId, $ownerId): int {
+        $path = 'content/revisions/' . $slug . '/' . $stamp . '-published.md';
+        if ($text !== null) {
+            @mkdir($root . '/_bonumark_stream/content/revisions/' . $slug, 0775, true);
+            file_put_contents($root . '/_bonumark_stream/' . $path, $text);
+        }
+        $pdo->prepare("INSERT INTO `{$prefix}revisions` (post_id, slug, title, status, original_filename, markdown_path, content_hash, author_id, created_at)"
+            . " VALUES (?, ?, 'File kept fixture', 'published', ?, ?, ?, ?, ?)")
+            ->execute([$postId, $slug, $slug . '.md', $path, hash('sha256', (string)$text), $ownerId, DateTimeImmutable::createFromFormat('Ymd-His', $stamp)->format('Y-m-d H:i:s')]);
+        return (int)$pdo->lastInsertId();
+    };
+    $file = "---\ntitle: File kept fixture\nslug: {$slug}\nstatus: published\ndate: 2024-01-01\ndescription: The description its file kept.\n---\n\n" . RF_TEXT . "\n";
+    $ids = ['file' => $revision('20240101-080000', $file), 'missing' => $revision('20240101-090000', null)];
+    $stored = static fn(): array => $pdo->query("SELECT * FROM `{$prefix}revisions` WHERE id IN (" . implode(',', $ids) . ') ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $before = $stored();
+    bts_expect(count($before) === 2 && $before[0]['content_body'] === null && $before[0]['content_front_matter'] === null, 'The revision\'s row holds no text');
+    $post = static fn(int $id): array => $pdo->query("SELECT * FROM `{$prefix}posts` WHERE id = {$id}")->fetch(PDO::FETCH_ASSOC) ?: [];
+    $newest = static fn(): int => (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug LIKE '{$slug}-revision-%' ORDER BY id DESC LIMIT 1")->fetchColumn();
+
+    $draft = rr_restore($site, $owner, $ids['file'], 'draft');
+    $draftId = $newest();
+    bts_expect($draft['status'] === 302 && $draftId > 0, 'Restore as Draft makes a draft (HTTP ' . $draft['status'] . ')');
+    bts_check(rr_text($post($draftId)['content_body'] ?? '') === RF_TEXT, 'The draft holds the text of the revision\'s file');
+    bts_check(($post($draftId)['description'] ?? '') === 'The description its file kept.', 'The draft has the meta description of the file\'s front matter');
+
+    $over = rr_restore($site, $owner, $ids['file'], 'current');
+    $current = $post($postId);
+    bts_check($over['status'] === 302 && ($current['status'] ?? '') === 'published' && rr_text($current['content_body'] ?? '') === RF_TEXT,
+        'Restore Over Current puts the text of the revision\'s file back on the published post');
+    $public = bts_request($site, '/stream/' . $slug . '/', $guest);
+    bts_check($public['status'] === 200 && str_contains($public['body'], 'A second line of it.') && !str_contains($public['body'], 'Current text of the post.'), 'The public page shows that text');
+
+    // With no text, a post is given the starting text of an empty post.
+    $empty = rr_text(bms_parse_markdown_string(bms_build_markdown_document(['title' => 'File kept fixture'], ''))['body']);
+    rr_restore($site, $owner, $ids['missing'], 'draft');
+    bts_check($newest() > $draftId && rr_text($post($newest())['content_body'] ?? '') === $empty, 'A revision whose file is not there restores as before: the draft has the starting text of an empty post');
+
+    bts_check($stored() === $before, 'The stored revisions are not changed');
+    bts_check(@file_get_contents($root . '/_bonumark_stream/' . $before[0]['markdown_path']) === $file, 'The revision\'s file is kept as it is');
+});
+
 
 // Pages keep revisions (Work 65E): as a Stream Post's save keeps the text it
 // replaced, so does a Page's, and the same screens list, view, compare and
