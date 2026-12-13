@@ -1,0 +1,286 @@
+<?php
+/**
+ * Revisions follow their post (Work 66A): HTTP regression test.
+ *
+ * A revision belongs to the post it was kept from, by the post's id. Against
+ * a disposable site it checks that:
+ * - after a Stream Post's slug changes in Quick Edit, and a Page's in the
+ *   Page editor, the editor still counts the revision kept before, the
+ *   Revisions screen still lists it, Compare compares it with the post, and
+ *   Restore Over Current writes it over the same post, which keeps its new
+ *   slug and address: no second post is made under the old slug;
+ * - a revision kept without its post's id, as earlier versions kept some,
+ *   is listed and counted with the post that has its slug, and one under
+ *   another slug is not;
+ * - Restore Over Current keeps the post's status: a revision of a published
+ *   post restored after the post moved to drafts, or was scheduled, is
+ *   written over the draft or the scheduled post, which keeps its time, and
+ *   nothing is published; a revision kept without its post's id is written
+ *   over the post with its slug, whatever its status is now;
+ * - Restore Over Current never makes a post: a revision whose Stream Post or
+ *   Page is in Trash is refused, and so is one whose post is gone, and
+ *   nothing changes.
+ *
+ * Runs against a disposable install (scripts/fixtures/disposable-site.php).
+ * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
+ * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
+ * removed. Application files and the loopback HTTP server are temporary.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+/** Write a Stream Post or a Page as Admin stores it; returns its id. */
+function rf_seed(string $site, string $slug, string $section, string $body): int
+{
+    return (int)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $page = ['slug' => $arguments['slug'], 'title' => 'Title of ' . $arguments['slug'], 'description' => 'About ' . $arguments['slug'] . '.', 'body' => $arguments['body'], 'date' => '2026-04-05', 'stream_created_at' => '2026-04-05 08:00:00'];
+        bms_upsert_database_content($page, $arguments['section'], $arguments['slug'] . '.md', $owner);
+        $statement = $pdo->prepare('SELECT id FROM `' . $prefix . 'posts` WHERE slug = ? AND post_type = ? ORDER BY id DESC LIMIT 1');
+        $statement->execute([$arguments['slug'], str_starts_with($arguments['section'], 'pages/') ? 'page' : 'stream']);
+        bts_out((int)$statement->fetchColumn());
+        PHP, ['slug' => $slug, 'section' => $section, 'body' => $body]);
+}
+
+/** The posts of $type: id => [slug, status, body]. */
+function rf_posts(string $site, string $type): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $statement = $pdo->prepare('SELECT id, slug, status, content_body AS body FROM `' . $prefix . 'posts` WHERE post_type = ? ORDER BY id');
+        $statement->execute([$arguments['type']]);
+        $posts = [];
+        foreach ($statement->fetchAll() as $row) {
+            $posts[(string)$row['id']] = [(string)$row['slug'], (string)$row['status'], trim((string)$row['body'])];
+        }
+        bts_out($posts);
+        PHP, ['type' => $type]);
+}
+
+/** The ids of the revisions $post_id names, newest last. */
+function rf_revisions(string $site, int $postId): array
+{
+    return (array)bts_run($site, <<<'PHP'
+        $statement = $pdo->prepare('SELECT id FROM `' . $prefix . 'revisions` WHERE post_id = ? ORDER BY id');
+        $statement->execute([(int)$arguments['id']]);
+        bts_out(array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN)));
+        PHP, ['id' => $postId]);
+}
+
+/** The count of the editor's Revisions card. */
+function rf_card_count(string $html): int
+{
+    return preg_match('#<span>Saved versions</span><strong>(\d+)</strong>#', $html, $match) === 1 ? (int)$match[1] : -1;
+}
+
+/** The ids of the revisions the Revisions screen lists. */
+function rf_listed(string $html): array
+{
+    preg_match_all('#compare-revision\.php\?id=(\d+)#', $html, $matches);
+    return array_values(array_unique(array_map('intval', $matches[1])));
+}
+
+/** The notices a screen shows. */
+function rf_notice(string $html): string
+{
+    preg_match_all('#<div class="flash notice[^"]*"[^>]*>.*?</div></div>#s', $html, $matches);
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(implode(' ', $matches[0])), ENT_QUOTES, 'UTF-8')) ?? '');
+}
+
+/** Restore $revisionId over the current post; returns the notice the owner sees. */
+function rf_restore_over_current(string $site, array &$owner, int $revisionId): string
+{
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    $response = bts_request($site, '/admin/restore-revision.php', $owner, ['csrf_token' => $token, 'revision_id' => (string)$revisionId, 'restore_mode' => 'current']);
+    $location = (string)preg_replace('#^https?://[^/]+#', '', (string)$response['location']);
+    return $location !== '' ? rf_notice(bts_request($site, $location, $owner)['body']) : '(HTTP ' . $response['status'] . ')';
+}
+
+$site = bts_site_start(['config' => ['site_name' => 'Revisions Fixture', 'site_tagline' => 'Revisions follow their post']]);
+bts_expect(bts_site_answers($site), 'Isolated loopback server starts');
+$owner = bts_login($site);
+
+bts_section('A Stream Post\'s revisions follow it when its slug changes', static function () use ($site, &$owner): void {
+    $id = rf_seed($site, 'first-name', 'published', 'Version one.');
+    // Quick Edit keeps the published post as a revision, then renames it.
+    $screen = bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner);
+    $form = bts_form_fields($screen['body'], 'name="stream_title"');
+    $form['stream_slug'] = 'second-name';
+    bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner, $form);
+    $posts = rf_posts($site, 'stream');
+    $revisions = rf_revisions($site, $id);
+    bts_expect(($posts[(string)$id][0] ?? '') === 'second-name' && count($revisions) === 1, 'Quick Edit renamed the post to second-name and kept one revision of it');
+    // The post's text changes after the revision was kept.
+    bts_run($site, <<<'PHP'
+        $pdo->prepare('UPDATE `' . $prefix . "posts` SET content_body = 'Version two.' WHERE id = ?")->execute([(int)$arguments['id']]);
+        PHP, ['id' => $id]);
+
+    $editor = bts_request($site, '/admin/edit.php?id=' . $id, $owner);
+    bts_check(rf_card_count($editor['body']) === 1, 'The editor counts the revision kept before the rename (' . rf_card_count($editor['body']) . ')');
+    $list = bts_request($site, '/admin/revisions.php?post_id=' . $id, $owner);
+    bts_check(rf_listed($list['body']) === $revisions, 'The Revisions screen lists it (' . implode(', ', rf_listed($list['body'])) . ')');
+    $compare = bts_request($site, '/admin/compare-revision.php?id=' . $revisions[0], $owner);
+    bts_check(str_contains($compare['body'], 'compared to database published record') && str_contains($compare['body'], 'revisions.php?post_id=' . $id),
+        'Compare compares it with the renamed post, and links to the post\'s revisions');
+
+    $notice = rf_restore_over_current($site, $owner, $revisions[0]);
+    $after = rf_posts($site, 'stream');
+    bts_check(count($after) === count($posts), 'Restore Over Current makes no second post (' . count($after) . ' Stream Posts, ' . count($posts) . ' before; ' . $notice . ')');
+    bts_check(($after[(string)$id] ?? null) === ['second-name', 'published', 'Version one.'], 'The revision is written over the same post, which keeps its new slug and stays published (' . json_encode($after[(string)$id] ?? null) . ')');
+    $visitor = [];
+    $public = bts_request($site, '/stream/second-name/', $visitor);
+    bts_check($public['status'] === 200 && str_contains($public['body'], 'Version one.'), 'The post\'s address shows the restored text (HTTP ' . $public['status'] . ')');
+    bts_check(count(rf_revisions($site, $id)) === 2, 'The text Restore Over Current replaced is kept as a revision of the same post');
+});
+
+bts_section('A Page\'s revisions follow it when its slug changes', static function () use ($site, &$owner): void {
+    $id = rf_seed($site, 'about-us', 'pages/published', 'The Page as it was.');
+    // The Page editor's save: keeps the Page as it stood as a revision, then saves it renamed.
+    bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/pages.php';
+        $original = bms_find_database_content_by_id((int)$arguments['id'], ['pages/published']);
+        $updated = bms_parse_markdown_string(bms_build_markdown_document(['title' => 'About', 'slug' => 'about', 'status' => 'published', 'content_type' => 'page', 'date' => '2026-04-05', 'description' => 'About us.'], 'The Page as it is now.'));
+        bms_update_existing_page($original, $updated, 'pages/published', 'about.md', true);
+        PHP, ['id' => $id]);
+    $posts = rf_posts($site, 'page');
+    $revisions = rf_revisions($site, $id);
+    bts_expect(($posts[(string)$id][0] ?? '') === 'about' && count($revisions) === 1, 'The Page editor renamed the Page to about and kept one revision of it');
+
+    $editor = bts_request($site, '/admin/page-edit.php?id=' . $id, $owner);
+    bts_check(rf_card_count($editor['body']) === 1, 'The Page editor counts the revision kept before the rename (' . rf_card_count($editor['body']) . ')');
+    $list = bts_request($site, '/admin/revisions.php?post_id=' . $id, $owner);
+    bts_check(rf_listed($list['body']) === $revisions, 'The Revisions screen lists it (' . implode(', ', rf_listed($list['body'])) . ')');
+
+    $notice = rf_restore_over_current($site, $owner, $revisions[0]);
+    $after = rf_posts($site, 'page');
+    bts_check(count($after) === count($posts), 'Restore Over Current makes no second Page (' . count($after) . ' Pages, ' . count($posts) . ' before; ' . $notice . ')');
+    bts_check(($after[(string)$id] ?? null) === ['about', 'published', 'The Page as it was.'], 'The revision is written over the same Page, which keeps its new slug and stays published (' . json_encode($after[(string)$id] ?? null) . ')');
+    $visitor = [];
+    bts_check(bts_request($site, '/pages/about-us/', $visitor)['status'] === 404, 'No Page is published under the old slug');
+});
+
+bts_section('A revision kept without its post\'s id is found by the post\'s slug', static function () use ($site, &$owner): void {
+    $id = rf_seed($site, 'older-post', 'published', 'Text now.');
+    $legacy = (array)bts_run($site, <<<'PHP'
+        $ids = [];
+        foreach (['older-post' => 'Text kept before.', 'another-post' => 'Another post\'s text.'] as $slug => $body) {
+            $pdo->prepare('INSERT INTO `' . $prefix . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (NULL, 'stream', ?, ?, 'published', ?, ?, ?, '{}', 'database', ?, NULL, NOW())")
+                ->execute([$slug, 'Kept ' . $slug, $slug . '.md', 'content/revisions/' . $slug . '/20260101-000000-published.md', $body, hash('sha256', $body)]);
+            $ids[$slug] = (int)$pdo->lastInsertId();
+        }
+        bts_out($ids);
+        PHP);
+    $editor = bts_request($site, '/admin/edit.php?id=' . $id, $owner);
+    bts_check(rf_card_count($editor['body']) === 1, 'The editor counts the revision kept under the post\'s slug (' . rf_card_count($editor['body']) . ')');
+    $listed = rf_listed(bts_request($site, '/admin/revisions.php?post_id=' . $id, $owner)['body']);
+    bts_check($listed === [(int)$legacy['older-post']], 'The Revisions screen lists it, and not the one under another slug (' . implode(', ', $listed) . ')');
+});
+
+bts_section('Restore Over Current keeps the post\'s status', static function () use ($site, &$owner): void {
+    $id = rf_seed($site, 'moved-post', 'published', 'Published text.');
+    // Move to Drafts keeps the published post as a revision.
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$id]);
+    bts_run($site, <<<'PHP'
+        $pdo->prepare('UPDATE `' . $prefix . "posts` SET content_body = 'Draft text.' WHERE id = ?")->execute([(int)$arguments['id']]);
+        PHP, ['id' => $id]);
+    $revisions = rf_revisions($site, $id);
+    $posts = rf_posts($site, 'stream');
+    bts_expect(($posts[(string)$id][1] ?? '') === 'draft' && count($revisions) === 1, 'Move to Drafts moved the post to drafts and kept its published text as a revision');
+    $notice = rf_restore_over_current($site, $owner, $revisions[0]);
+    $after = rf_posts($site, 'stream');
+    bts_check(count($after) === count($posts) && ($after[(string)$id] ?? null) === ['moved-post', 'draft', 'Published text.'],
+        'The published revision is written over the draft, which stays a draft, and nothing is published (' . json_encode($after[(string)$id] ?? null) . '; ' . $notice . ')');
+
+    // Quick Edit keeps a published post as a revision when it schedules it.
+    $id = rf_seed($site, 'later-post', 'published', 'Published text.');
+    $screen = bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner);
+    $form = bts_form_fields($screen['body'], 'name="stream_title"');
+    $form['stream_status'] = 'scheduled';
+    $form['stream_scheduled_at'] = date('Y-m-d\\TH:i', time() + 30 * 86400);
+    bts_request($site, '/admin/quick-edit.php?id=' . $id, $owner, $form);
+    $scheduledAt = static fn(): string => (string)bts_run($site, <<<'PHP'
+        $statement = $pdo->prepare('SELECT scheduled_at FROM `' . $prefix . 'posts` WHERE id = ?');
+        $statement->execute([(int)$arguments['id']]);
+        bts_out((string)$statement->fetchColumn());
+        PHP, ['id' => $id]);
+    $when = $scheduledAt();
+    bts_run($site, <<<'PHP'
+        $pdo->prepare('UPDATE `' . $prefix . "posts` SET content_body = 'Scheduled text.' WHERE id = ?")->execute([(int)$arguments['id']]);
+        PHP, ['id' => $id]);
+    $revisions = rf_revisions($site, $id);
+    $posts = rf_posts($site, 'stream');
+    bts_expect(($posts[(string)$id][1] ?? '') === 'scheduled' && $when !== '' && count($revisions) === 1, 'Quick Edit scheduled the post and kept its published text as a revision');
+    $notice = rf_restore_over_current($site, $owner, $revisions[0]);
+    $after = rf_posts($site, 'stream');
+    bts_check(count($after) === count($posts) && ($after[(string)$id] ?? null) === ['later-post', 'scheduled', 'Published text.'] && $scheduledAt() === $when,
+        'The published revision is written over the scheduled post, which stays scheduled for the same time (' . json_encode($after[(string)$id] ?? null) . ', ' . $scheduledAt() . '; ' . $notice . ')');
+    $visitor = [];
+    bts_check(bts_request($site, '/stream/later-post/', $visitor)['status'] === 404, 'Nothing is published under its slug');
+
+    // A revision kept without its post's id, of the post when it was published.
+    $id = rf_seed($site, 'older-draft', 'drafts', 'Draft text now.');
+    $legacy = (int)bts_run($site, <<<'PHP'
+        $body = 'Published text before.';
+        $pdo->prepare('INSERT INTO `' . $prefix . "revisions` (post_id, post_type, slug, title, status, original_filename, markdown_path, content_body, content_front_matter, content_source, content_hash, author_id, created_at) VALUES (NULL, 'stream', 'older-draft', 'Kept older-draft', 'published', 'older-draft.md', 'content/revisions/older-draft/20260101-000000-published.md', ?, '{}', 'database', ?, NULL, NOW())")
+            ->execute([$body, hash('sha256', $body)]);
+        bts_out((int)$pdo->lastInsertId());
+        PHP);
+    $posts = rf_posts($site, 'stream');
+    $notice = rf_restore_over_current($site, $owner, $legacy);
+    $after = rf_posts($site, 'stream');
+    bts_check(count($after) === count($posts) && ($after[(string)$id] ?? null) === ['older-draft', 'draft', 'Published text before.'],
+        'A revision kept without its post\'s id is written over the post with its slug, now a draft, and nothing is published (' . json_encode($after[(string)$id] ?? null) . '; ' . $notice . ')');
+});
+
+bts_section('Restore Over Current never makes a post', static function () use ($site, &$owner): void {
+    $streamId = rf_seed($site, 'trashed-post', 'published', 'Trashed text.');
+    $pageId = rf_seed($site, 'trashed-page', 'pages/published', 'Trashed Page text.');
+    $goneId = rf_seed($site, 'gone-post', 'published', 'Gone text.');
+    // Each keeps a revision of itself as it was published.
+    $revisions = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $revisions = [];
+        foreach (['stream' => [$arguments['stream'], 'published'], 'page' => [$arguments['page'], 'pages/published'], 'gone' => [$arguments['gone'], 'published']] as $kind => [$id, $section]) {
+            $page = bms_find_database_content_by_id((int)$id, [$section]);
+            bms_record_revision_from_page($page, 'published', (string)$page['filename'], $owner);
+            $revisions[$kind] = (int)$pdo->query('SELECT MAX(id) FROM `' . $prefix . 'revisions` WHERE post_id = ' . (int)$id)->fetchColumn();
+        }
+        bts_out($revisions);
+        PHP, ['stream' => $streamId, 'page' => $pageId, 'gone' => $goneId]);
+    // Move to Trash: a Stream Post keeps its row in Trash, a Page keeps only its Trash record.
+    $token = bts_token(bts_request($site, '/admin/content.php', $owner)['body']);
+    bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$streamId, 'type' => 'published']);
+    bts_request($site, '/admin/page-delete.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$pageId, 'type' => 'published']);
+    bts_request($site, '/admin/delete.php', $owner, ['csrf_token' => $token, 'post_id' => (string)$goneId, 'type' => 'published']);
+    $trashId = (int)bts_run($site, <<<'PHP'
+        $statement = $pdo->prepare('SELECT id FROM `' . $prefix . 'trash` WHERE post_id = ? ORDER BY id DESC LIMIT 1');
+        $statement->execute([(int)$arguments['id']]);
+        bts_out((int)$statement->fetchColumn());
+        PHP, ['id' => $goneId]);
+    bts_request($site, '/admin/delete-permanent.php', $owner, ['csrf_token' => $token, 'trash_id' => (string)$trashId]);
+    $before = [rf_posts($site, 'stream'), rf_posts($site, 'page')];
+    bts_expect(($before[0][(string)$streamId][1] ?? '') === 'trash' && !isset($before[1][(string)$pageId]) && !isset($before[0][(string)$goneId]),
+        'The Stream Post and the Page are in Trash, and the third post is deleted permanently');
+    foreach (['stream' => 'post in Trash', 'page' => 'Page in Trash', 'gone' => 'post that is gone'] as $kind => $what) {
+        $notice = rf_restore_over_current($site, $owner, (int)$revisions[$kind]);
+        $expected = $kind === 'gone' ? 'no longer exists' : 'is in Trash';
+        bts_check(str_contains($notice, $expected) && [rf_posts($site, 'stream'), rf_posts($site, 'page')] === $before,
+            'Restore Over Current of a revision of a ' . $what . ' is refused, and makes no post (' . $notice . ')');
+    }
+    $visitor = [];
+    foreach (['/stream/trashed-post/', '/pages/trashed-page/', '/stream/gone-post/'] as $path) {
+        bts_check(bts_request($site, $path, $visitor)['status'] === 404, $path . ' is not published again');
+    }
+});
+
+bts_site_stop($site);
+bts_finish('Revisions follow their post test');

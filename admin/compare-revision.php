@@ -44,21 +44,28 @@ $currentSource = '';
 $currentLabel = '';
 $slug = bms_slugify((string)$revision['slug']);
 $postType = bms_revision_post_type($revision);
-foreach (['published', 'draft'] as $status) {
+$revisionPostId = (int)($revision['post_id'] ?? 0);
+// The current post is the one the revision belongs to, whatever its slug is
+// now. A revision kept without its post's id is compared with the post of
+// its type with its slug, published first.
+$currentPost = $revisionPostId > 0 ? bms_revision_current_post($revision) : null;
+foreach ($revisionPostId > 0 ? [] : ['published', 'draft'] as $status) {
     $currentPost = bms_find_database_content_by_slug_status($slug, $status, $postType);
     if ($currentPost) {
-        $section = bms_section_for_content($postType, $status);
-        $filename = basename((string)($currentPost['filename'] ?? ($slug . '.md')));
-        bms_require_content_file_access($section, $filename, 'edit_content', $currentPost);
-        $currentSource = (string)($currentPost['body'] ?? '');
-        $currentLabel = 'database ' . $status . ' record';
         break;
     }
 }
+if ($currentPost) {
+    bms_require_content_file_access((string)$currentPost['section'], (string)$currentPost['filename'], 'edit_content', $currentPost);
+    $currentSource = (string)($currentPost['body'] ?? '');
+    $currentLabel = 'database ' . (string)$currentPost['status'] . ' record';
+}
 $diff = bms_diff_lines($revisionSource, $currentSource);
 // The revisions of the post this revision belongs to, by the post's id; by
-// slug only when no post has the revision's slug any more.
-$revisionsPostId = bms_revision_list_post_id((string)$revision['slug'], $postType);
+// slug only when the revision names no post that is there.
+$revisionsPostId = $revisionPostId > 0 && bms_revision_list_post($revisionPostId) !== null
+    ? $revisionPostId
+    : bms_revision_list_post_id((string)$revision['slug'], $postType);
 bms_admin_header('Compare Revision', [
     ['label' => 'Revisions', 'href' => bms_admin_url($revisionsPostId > 0 ? 'revisions.php?post_id=' . $revisionsPostId : 'revisions.php?' . ($postType === 'page' ? 'type=page&' : '') . 'slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
 ], $postType === 'page' ? 'page-edit.php' : '');

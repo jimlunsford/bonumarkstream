@@ -27,8 +27,9 @@ if ($isPage) {
 if (!$byPostId && $slug !== '') {
     bms_admin_redirect_to_content_id('revisions.php', bms_revision_list_post_id($slug, $postType), ['type', 'slug'], 'post_id');
 }
-// An id that names no post lists nothing.
-$revisions = $byPostId && $listPost === null ? [] : bms_list_revisions($slug !== '' ? $slug : null, 150, $postType);
+// An id that names no post lists nothing. A post's revisions are those that
+// name it by its id, and those kept without its id under its slug.
+$revisions = $byPostId && $listPost === null ? [] : bms_list_revisions($slug !== '' ? $slug : null, 150, $postType, $listPost !== null ? $postId : 0);
 $listUrl = static function (array $query) use ($isPage, $listPost, $postId): string {
     $query = $listPost !== null
         ? ['post_id' => (string)$postId, 'view' => (string)($query['view'] ?? '')]

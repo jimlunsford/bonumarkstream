@@ -194,7 +194,12 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
     if ($postType === 'page' && !$typed) {
         return;
     }
-    $post = bms_find_post_by_slug_status($slug, $status, $postType) ?: bms_find_post_by_slug_status($slug, 'published', $postType) ?: bms_find_post_by_slug_status($slug, 'draft', $postType);
+    // The revision belongs to the post the page was read from; a page that
+    // names no post belongs to the post of its type with its slug.
+    $pagePostId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+    $post = $pagePostId > 0
+        ? ['id' => $pagePostId]
+        : (bms_find_post_by_slug_status($slug, $status, $postType) ?: bms_find_post_by_slug_status($slug, 'published', $postType) ?: bms_find_post_by_slug_status($slug, 'draft', $postType));
     $frontMatter = bms_content_front_matter_for_database($page);
     $frontMatterJson = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $body = (string)($page['body'] ?? '');
@@ -239,10 +244,28 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
 }
 
 /**
- * The newest $limit revisions of $postType ('stream' or 'page'), of the
- * Stream Post or Page with $slug when one is given, newest first.
+ * The SQL condition, and its parameters, for the revisions of the post with
+ * $postId: each revision that names the post by its id, and each kept
+ * without its post's id under the post's slug, $slug. A revision follows
+ * its post when the post's slug changes.
+ *
+ * @return array{0:string,1:array<string,int|string>}
  */
-function bms_list_revisions(?string $slug = null, int $limit = 100, string $postType = 'stream'): array
+function bms_revision_post_condition(int $postId, string $slug, string $alias = 'r'): array
+{
+    return [
+        '(' . $alias . '.post_id = :revision_post_id OR (' . $alias . '.post_id IS NULL AND ' . $alias . '.slug = :revision_slug))',
+        ['revision_post_id' => $postId, 'revision_slug' => bms_slugify($slug)],
+    ];
+}
+
+/**
+ * The newest $limit revisions of $postType ('stream' or 'page'), newest
+ * first: those of the post with $postId when it is given
+ * (bms_revision_post_condition(), with $slug, the post's slug), or those
+ * with $slug when only it is given, or all.
+ */
+function bms_list_revisions(?string $slug = null, int $limit = 100, string $postType = 'stream', int $postId = 0): array
 {
     if (!bms_is_installed()) {
         return [];
@@ -259,7 +282,11 @@ function bms_list_revisions(?string $slug = null, int $limit = 100, string $post
         $conditions[] = 'r.post_type = :post_type';
         $params['post_type'] = $postType;
     }
-    if ($slug !== null && trim($slug) !== '') {
+    if ($postId > 0) {
+        [$condition, $conditionParams] = bms_revision_post_condition($postId, (string)$slug);
+        $conditions[] = $condition;
+        $params += $conditionParams;
+    } elseif ($slug !== null && trim($slug) !== '') {
         $conditions[] = 'r.slug = :slug';
         $params['slug'] = bms_slugify($slug);
     }
@@ -317,23 +344,24 @@ function bms_revision_list_post_id(string $slug, string $postType): int
     }
 }
 
-/** How many revisions the Stream Post or Page ($postType) with $slug has. */
-function bms_revision_count_for_slug(string $slug, string $postType = 'stream'): int
+/**
+ * How many revisions the Stream Post or Page ($postType) with $postId has,
+ * as bms_list_revisions() lists them: $slug, its slug, finds those kept
+ * without its id.
+ */
+function bms_revision_count_for_post(int $postId, string $slug, string $postType = 'stream'): int
 {
-    if (!bms_is_installed()) {
+    if (!bms_is_installed() || $postId < 1) {
         return 0;
     }
     $postType = $postType === 'page' ? 'page' : 'stream';
-    if (!bms_revisions_post_type_ready()) {
-        if ($postType === 'page') {
-            return 0;
-        }
-        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('revisions') . ' WHERE slug = :slug');
-        $stmt->execute(['slug' => bms_slugify($slug)]);
-        return (int)$stmt->fetchColumn();
+    $typed = bms_revisions_post_type_ready();
+    if ($postType === 'page' && !$typed) {
+        return 0;
     }
-    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('revisions') . ' WHERE post_type = :post_type AND slug = :slug');
-    $stmt->execute(['post_type' => $postType, 'slug' => bms_slugify($slug)]);
+    [$condition, $params] = bms_revision_post_condition($postId, $slug);
+    $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('revisions') . ' r WHERE ' . ($typed ? 'r.post_type = :post_type AND ' : '') . $condition);
+    $stmt->execute(($typed ? ['post_type' => $postType] : []) + $params);
     return (int)$stmt->fetchColumn();
 }
 
@@ -449,6 +477,73 @@ function bms_delete_autosave(string $draftKey): void
     $stmt->execute(['draft_key' => $draftKey, 'user_id' => bms_current_user_id()]);
 }
 
+/**
+ * The post $revision belongs to, outside Trash: the Stream Post or Page
+ * with the revision's post id, in any status but Trash. A revision kept
+ * without its post's id belongs to the post of its type with its file name
+ * in its status, or else with its slug: in its status first, then
+ * published, draft or scheduled. Null when there is no such post; $inTrash
+ * then says whether the post with the revision's id is in Trash.
+ */
+function bms_revision_current_post(array $revision, ?bool &$inTrash = null): ?array
+{
+    $inTrash = false;
+    $postType = bms_revision_post_type($revision);
+    $postId = (int)($revision['post_id'] ?? 0);
+    if ($postId > 0) {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $postId]);
+        $row = $stmt->fetch();
+        if (is_array($row)) {
+            if ((string)$row['post_type'] !== $postType) {
+                return null;
+            }
+            if (in_array((string)$row['status'], ['draft', 'published', 'scheduled'], true)) {
+                return bms_database_row_to_content_page($row);
+            }
+            $inTrash = (string)$row['status'] === 'trash';
+            return null;
+        }
+        // A Page in Trash keeps no posts row: its Trash record keeps its id.
+        $trash = bms_db()->prepare('SELECT 1 FROM ' . bms_table('trash') . ' WHERE post_id = :id LIMIT 1');
+        $trash->execute(['id' => $postId]);
+        $inTrash = $trash->fetchColumn() !== false;
+        return null;
+    }
+    $slug = bms_slugify((string)($revision['slug'] ?? ''));
+    $status = (string)($revision['status'] ?? '') === 'published' ? 'published' : 'draft';
+    $filename = basename((string)(($revision['original_filename'] ?? '') ?: ($slug . '.md')));
+    $current = bms_find_database_content_by_markdown_path(bms_section_for_content($postType, $status), $filename);
+    foreach (array_unique([$status, 'published', 'draft', 'scheduled']) as $candidate) {
+        $current = $current ?: bms_find_database_content_by_slug_status($slug, $candidate, $postType);
+    }
+    return $current ?: null;
+}
+
+/**
+ * The post Restore Over Current writes $revision over
+ * (bms_revision_current_post()). It never makes a post: when the post is in
+ * Trash, or no longer exists, the restore is refused, and Restore as Draft
+ * makes a new draft from the revision.
+ */
+function bms_revision_post_for_restore(array $revision): array
+{
+    $current = bms_revision_current_post($revision, $inTrash);
+    if ($current !== null) {
+        return $current;
+    }
+    $noun = bms_revision_post_type($revision) === 'page' ? 'Page' : 'post';
+    throw new RuntimeException($inTrash
+        ? 'The ' . $noun . ' this revision belongs to is in Trash. Restore it from Trash first, or use Restore as Draft.'
+        : 'The ' . $noun . ' this revision belongs to no longer exists. Use Restore as Draft to make a new draft from it.');
+}
+
+/**
+ * Write $revision's text and values over the post it belongs to
+ * (bms_revision_post_for_restore()), keeping the post as it stood as a
+ * revision first. The post keeps its id, its slug and address, and its
+ * status, and a scheduled post its publish time.
+ */
 function bms_restore_revision_over_current(int $id): array
 {
     $revision = bms_get_revision($id);
@@ -456,54 +551,47 @@ function bms_restore_revision_over_current(int $id): array
         throw new RuntimeException('Revision not found.');
     }
     $revisionPage = bms_revision_page_for_restore($revision);
-    $slug = bms_slugify((string)($revision['slug'] ?? $revisionPage['slug'] ?? 'restored-revision'));
-    $targetStatus = (string)($revision['status'] ?? '') === 'published' ? 'published' : 'draft';
     if (bms_revision_post_type($revision) === 'page') {
-        return bms_restore_page_revision_over_current($revision, $revisionPage, $slug, $targetStatus);
+        return bms_restore_page_revision_over_current($revision, $revisionPage);
     }
-    $section = $targetStatus === 'published' ? 'published' : 'drafts';
-    $filename = basename((string)($revision['original_filename'] ?: ($slug . '.md')));
-    $currentPage = bms_find_database_content_by_markdown_path($section, $filename) ?: bms_find_database_content_by_slug_status($slug, $targetStatus, 'stream');
-    $targetAuthorId = null;
-    if ($currentPage) {
-        $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
-        if (function_exists('bms_require_content_file_access')) {
-            bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
-        }
-        bms_record_revision_from_page($currentPage, $targetStatus, $filename, $targetAuthorId);
+    $currentPage = bms_revision_post_for_restore($revision);
+    $status = (string)$currentPage['status'];
+    $section = (string)$currentPage['section'];
+    $filename = (string)$currentPage['filename'];
+    $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
+    if (function_exists('bms_require_content_file_access')) {
+        bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
     }
-    $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => $slug]), $targetStatus, 'stream');
-    if ($currentPage) {
-        $restored['post_id'] = (int)($currentPage['post_id'] ?? $currentPage['id'] ?? 0);
-        $restored['id'] = $restored['post_id'];
-    }
+    bms_record_revision_from_page($currentPage, $status === 'published' ? 'published' : 'draft', $filename, $targetAuthorId);
+    $restored = bms_stored_content_page_with($revisionPage, [
+        'slug' => (string)$currentPage['slug'],
+        'status' => $status,
+        'scheduled_at' => $status === 'scheduled' ? (string)$currentPage['scheduled_at'] : '',
+    ], 'stream');
+    $restored['post_id'] = (int)$currentPage['post_id'];
+    $restored['id'] = $restored['post_id'];
     $filename = bms_database_content_filename_for_page($restored);
     bms_sync_stream_metadata($restored, $section, $filename, $targetAuthorId ?? bms_revision_original_author_id($revision));
-    return $restored + ['filename' => $filename, 'restored_status' => $targetStatus];
+    return $restored + ['filename' => $filename, 'restored_status' => $status];
 }
 
 /**
- * bms_restore_revision_over_current() for a Page's revision: the Page with
- * the revision's file name, or its slug, in the revision's status gets the
- * revision's title, slug, date, descriptions, robots setting, and body, and
- * keeps its other values. bms_update_existing_page() keeps the Page as it
- * stood as a revision first, in the same transaction, and writes nothing
- * when the Page changed after it was read. With no such Page, the revision
- * becomes a new Page in that status.
+ * bms_restore_revision_over_current() for a Page's revision: the Page it
+ * belongs to gets the revision's title, date, descriptions, robots setting,
+ * and body, and keeps its slug and address, its status, and its other
+ * values. bms_update_existing_page() keeps the Page as it stood as a
+ * revision first, in the same transaction, and writes nothing when the Page
+ * changed after it was read.
  */
-function bms_restore_page_revision_over_current(array $revision, array $revisionPage, string $slug, string $targetStatus): array
+function bms_restore_page_revision_over_current(array $revision, array $revisionPage): array
 {
     require_once __DIR__ . '/pages.php';
-    $section = $targetStatus === 'published' ? 'pages/published' : 'pages/drafts';
-    $filename = basename((string)($revision['original_filename'] ?: ($slug . '.md')));
-    $currentPage = bms_find_database_content_by_markdown_path($section, $filename) ?: bms_find_database_content_by_slug_status($slug, $targetStatus, 'page');
-    $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => $slug]), $targetStatus, 'page');
+    $currentPage = bms_revision_post_for_restore($revision);
+    $status = (string)$currentPage['status'] === 'published' ? 'published' : 'draft';
+    $section = (string)$currentPage['section'];
+    $restored = bms_database_content_page_for_status(array_replace($revisionPage, ['slug' => (string)$currentPage['slug']]), $status, 'page');
     $restoredFilename = bms_database_content_filename_for_page($restored);
-    if ($currentPage) {
-        bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
-        bms_update_existing_page($currentPage, $restored, $section, $restoredFilename, true);
-    } else {
-        bms_insert_new_page($restored, $section, $restoredFilename, bms_revision_original_author_id($revision));
-    }
-    return $restored + ['filename' => $restoredFilename, 'restored_status' => $targetStatus];
+    bms_require_content_file_access($section, (string)$currentPage['filename'], 'edit_content', $currentPage);
+    bms_update_existing_page($currentPage, $restored, $section, $restoredFilename, true);
+    return $restored + ['filename' => $restoredFilename, 'restored_status' => $status];
 }

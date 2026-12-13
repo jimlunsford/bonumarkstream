@@ -296,16 +296,16 @@ function bms_stream_revision_fields(array $page): void
 {
     $slug = (string)($page['slug'] ?? '');
     $isPage = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page';
+    // The post's revisions, by its id (Work 65F), as the Revisions screen lists them.
+    $postId = (int)($page['post_id'] ?? 0);
     $count = 0;
-    if ($slug !== '') {
+    if ($postId > 0) {
         try {
-            $count = bms_revision_count_for_slug($slug, $isPage ? 'page' : 'stream');
+            $count = bms_revision_count_for_post($postId, $slug, $isPage ? 'page' : 'stream');
         } catch (Throwable $e) {
             $count = 0;
         }
     }
-    // The post's revisions, by its id (Work 65F).
-    $postId = (int)($page['post_id'] ?? 0);
     $query = $postId > 0
         ? ['post_id' => (string)$postId]
         : array_filter(['type' => $isPage ? 'page' : '', 'slug' => $slug], static fn(string $value): bool => $value !== '');

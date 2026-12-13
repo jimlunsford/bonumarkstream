@@ -426,6 +426,13 @@
       ]
     },
     {
+      "name": "Run revisions follow their post HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/revisions-follow-post-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Post metadata sync regression test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
