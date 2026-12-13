@@ -419,6 +419,13 @@
       ]
     },
     {
+      "name": "Run content actions keep values HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 6, "php83-mysql": 6, "php83-mariadb": 6, "php84-mariadb": 6, "php85-mysql": 6},
+      "run": [
+        "php scripts/content-actions-keep-values-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Post metadata sync regression test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

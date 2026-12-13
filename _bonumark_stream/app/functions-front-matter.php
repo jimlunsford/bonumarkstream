@@ -308,6 +308,15 @@ function bms_front_matter_quote(string $value): string
     return '"' . $value . '"';
 }
 
+/**
+ * The front matter keys bms_build_markdown_document() writes from the values
+ * it is given; it also writes status and content_type, which every save sets.
+ */
+function bms_document_front_matter_keys(): array
+{
+    return ['title', 'slug', 'date', 'description', 'category', 'tags', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at', 'seo_title', 'robots', 'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name', 'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'];
+}
+
 function bms_build_markdown_document(array $fields, string $body): string
 {
     $title = trim((string)($fields['title'] ?? 'Untitled'));
