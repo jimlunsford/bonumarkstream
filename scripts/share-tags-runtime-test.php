@@ -247,8 +247,15 @@ foreach (['' => 'at the domain\'s root', '/blog' => 'in a folder'] as $folder =>
 
         preg_match_all('#<loc>([^<]*/profile/[^<]*)</loc>#', (string)bts_request($site, '/sitemap.xml', $visitor)['body'], $served);
         $addresses = share_tags_profile_addresses($site);
-        bts_check_same($served[1], [$base . '/profile/owner', $base . '/profile/second'], 'The served sitemap\'s Profiles');
-        bts_check_same($addresses['sitemap_entries'], [$base . '/profile/owner', $base . '/profile/second'], 'The Profiles of the sitemap a static export writes');
+        // The sitemap lists Profiles by when each account last changed, to
+        // the second, and both accounts are made within a second or two of
+        // each other: they are compared in any order.
+        $sorted = static function (array $addresses): array {
+            sort($addresses);
+            return $addresses;
+        };
+        bts_check_same($sorted($served[1]), [$base . '/profile/owner', $base . '/profile/second'], 'The served sitemap\'s Profiles, in any order');
+        bts_check_same($sorted($addresses['sitemap_entries']), [$base . '/profile/owner', $base . '/profile/second'], 'The Profiles of the sitemap a static export writes, in any order');
         bts_check_same($addresses['profile_zip'], $base . '/profile/owner', 'The Profile ZIP\'s profile address');
     });
 
