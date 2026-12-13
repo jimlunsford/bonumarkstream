@@ -388,7 +388,7 @@ $stored = [
     ['_bonumark_stream/app/activitypub-inbox.php', "'last_error' => bms_text_substr(bms_failure_message(\$e, 'The follower response could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-follower-response'), 0, 1000),", 'A follower response delivery error record'],
     ['_bonumark_stream/app/activitypub-owner.php', "bms_failure_message(\$e, 'The activity could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-owner-delivery')", 'An owner activity delivery error record'],
     ['_bonumark_stream/app/import-media.php', "'Could not import media ' . \$url . ': ' . bms_failure_message(\$e, ", 'An import media warning'],
-    ['_bonumark_stream/app/importers.php', "'Could not restore media ' . basename(\$original) . ': ' . bms_failure_message(\$e, ", 'A media restore warning'],
+    ['_bonumark_stream/app/importers-restore.php', "'Could not restore media ' . basename(\$original) . ': ' . bms_failure_message(\$e, ", 'A media restore warning'],
     ['_bonumark_stream/app/media.php', "\$results['messages'][] = bms_failure_message(\$e, ", 'A bulk media action result'],
     ['_bonumark_stream/app/media-variants.php', "'message' => bms_failure_message(\$e, 'Its image sizes could not be made", 'An image size result'],
     ['_bonumark_stream/app/importers/BlueskyArchiveImporter.php', "'Bluesky archive import failed during preview: ' . bms_failure_message(\$e, ", 'A Bluesky archive preview error'],
