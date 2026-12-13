@@ -26,9 +26,9 @@ As of 2026-12-13:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65F) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65G) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: 65G, duplicated logic with the script split, in the 65+ block.
+- **Active Work:** none. Next: 65H, file splits, the last of the 65+ block.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -72,7 +72,7 @@ As of 2026-12-13:
 
 In order. Details are in the Backlog.
 
-1. The rest of the 65+ block: 65G duplicated logic with the script split, next; and 65H file splits, last
+1. The last of the 65+ block: 65H file splits, next
 2. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
 3. The closing audit
 
@@ -87,15 +87,12 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **65G: duplicated logic, with the script split.** Decided, and next.
-   - profile image pipelines, Stream and Page sync, publish and unpublish, slug generators, formatters;
-   - the editor and Stream scripts split, so visitors don't download editor code.
-2. **65H: file splits.** Decided. Oversized files split as pure moves, last, so nothing else conflicts with them.
-3. **Theme compatibility pass.** Decided. Its own repository and PR.
+1. **65H: file splits.** Decided, and next. Oversized files split as pure moves, last, so nothing else conflicts with them.
+2. **Theme compatibility pass.** Decided. Its own repository and PR.
    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
    - nested-list styling.
-4. **The closing audit.** Decided.
+3. **The closing audit.** Decided.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 
