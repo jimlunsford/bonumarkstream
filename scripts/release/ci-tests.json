@@ -433,6 +433,13 @@
       ]
     },
     {
+      "name": "Run restore needs text HTTP regression test",
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "run": [
+        "php scripts/revisions-restore-needs-text-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Post metadata sync regression test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

@@ -49,9 +49,7 @@ function bms_revision_file_text(string $markdownPath, int $maxBytes = 4194304): 
 
 /**
  * The file bms_revision_file_text() reads for $markdownPath, without reading
- * it: a file under content/revisions/ of at most $maxBytes, or null. The
- * Revisions list uses it to offer Restore only for a revision whose text it
- * can read.
+ * it: a file under content/revisions/ of at most $maxBytes, or null.
  */
 function bms_revision_file_path(string $markdownPath, int $maxBytes = 4194304): ?string
 {
@@ -94,6 +92,40 @@ function bms_revision_with_file_text(array $revision): array
         $revision['content_front_matter'] = (string)json_encode(is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     }
     return $revision;
+}
+
+/**
+ * Whether $revision has something to restore: its text, in the database or
+ * in its file under content/revisions/ (bms_revision_with_file_text()), or,
+ * for a Stream Post's revision, an image or a Local Place, which a Stream
+ * Post without text shows. Restoring a revision with none of them would
+ * save the post as the editor's placeholder, so View, Compare and the
+ * Revisions list offer no Restore for it, and both restores refuse it.
+ */
+function bms_revision_has_content(array $revision): bool
+{
+    $revision = bms_revision_with_file_text($revision);
+    if (trim((string)($revision['content_body'] ?? '')) !== '') {
+        return true;
+    }
+    if (bms_revision_post_type($revision) !== 'stream') {
+        return false;
+    }
+    $frontMatter = json_decode((string)($revision['content_front_matter'] ?? ''), true);
+    $media = is_array($frontMatter) ? ($frontMatter['featured_media'] ?? '') : '';
+    $place = is_array($frontMatter) ? ($frontMatter['location_place_id'] ?? 0) : 0;
+    return (is_string($media) && trim($media) !== '') || (is_scalar($place) && (int)$place > 0);
+}
+
+/**
+ * Refuse to restore $revision when it has nothing to restore
+ * (bms_revision_has_content()).
+ */
+function bms_require_revision_content(array $revision): void
+{
+    if (!bms_revision_has_content($revision)) {
+        throw new RuntimeException('This revision has no text to restore. Nothing was changed.');
+    }
 }
 
 /** The post type of a revision row: 'page' for a Page's, 'stream' for a Stream Post's. */
@@ -382,6 +414,7 @@ function bms_restore_revision_as_draft(int $id): array
     if (!$revision) {
         throw new RuntimeException('Revision not found.');
     }
+    bms_require_revision_content($revision);
     $page = bms_revision_page_for_restore($revision);
     $postType = bms_revision_post_type($revision);
     $slug = bms_slugify((string)($page['slug'] ?? $revision['slug'] ?? 'restored-revision'));
@@ -550,6 +583,7 @@ function bms_restore_revision_over_current(int $id): array
     if (!$revision) {
         throw new RuntimeException('Revision not found.');
     }
+    bms_require_revision_content($revision);
     $revisionPage = bms_revision_page_for_restore($revision);
     if (bms_revision_post_type($revision) === 'page') {
         return bms_restore_page_revision_over_current($revision, $revisionPage);
