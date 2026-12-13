@@ -478,12 +478,20 @@ bts_section('Admin actions name a post by its id', static function () use ($sour
         $refusedById = $send($kept, $reader, $readerToken);
         $refusedByFile = $send($keptFile, $reader, $readerToken);
         bts_check($refusedById['status'] === 403 && $refusedById === $refusedByFile && cid_state($site) === $state, $label . ' refuses a commenter by id as by file, and changes nothing (' . bts_show($refusedById) . ')');
+        // Work 65G: a refused request gets the same answer whether the post
+        // it names exists or not.
+        $refusedUnknown = $send(['post_id' => (string)CID_UNKNOWN], $reader, $readerToken);
+        bts_check($refusedUnknown === $refusedById && cid_state($site) === $state, $label . ' refuses a commenter the same way for a post that does not exist (' . bts_show($refusedUnknown) . ')');
         $noTokenById = $send($kept, $owner, '');
         $noTokenByFile = $send($keptFile, $owner, '');
         bts_check($noTokenById['status'] === 403 && $noTokenById === $noTokenByFile && cid_state($site) === $state, $label . ' refuses a request without the session\'s token by id as by file (' . bts_show($noTokenById) . ')');
 
         $published = in_array($section, ['published', 'pages/published'], true);
         $unknownFile = $send(['file' => 'no-such-post.md'], $owner, null);
+        // Work 65G: an unknown post is answered with a notice that says so,
+        // never with an error.
+        $said = (string)($unknownFile['notice'] ?? $unknownFile['json']['message'] ?? '');
+        bts_check($unknownFile['status'] < 500 && $said !== '', $label . ' answers an unknown post with a notice, not an error (' . bts_show($unknownFile) . ')');
         $comparable = static fn(array $answer): array => $sameLocation ? $answer : array_diff_key($answer, ['location' => true]);
         $cases = [
             'an unknown id' => [['post_id' => (string)CID_UNKNOWN], null],

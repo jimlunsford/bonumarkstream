@@ -44,6 +44,12 @@ if ($token === '' || !hash_equals((string)($_SESSION['csrf_token'] ?? ''), $toke
     bms_stream_trash_finish(['ok' => false, 'message' => 'Invalid request token. Reload the stream and try again.'], 403, $returnTo);
 }
 
+// Checked before the post is looked up, so a refused request gets the same
+// answer whether the post exists or not.
+if (!bms_current_user_can('edit_content')) {
+    bms_stream_trash_finish(['ok' => false, 'message' => 'You do not have permission to move this post to Trash.'], 403, $returnTo);
+}
+
 try {
     // The card's form names the post by its id (Work 65F); a card from a
     // page opened before names it by its file.
@@ -58,11 +64,6 @@ try {
         bms_stream_trash_finish(['ok' => false, 'message' => 'Stream post was not found. It may already be in Trash.'], 404, $returnTo);
     }
     $file = (string)$page['filename'];
-
-    $subject = bms_content_subject_for_file('published', $file, $page);
-    if (!bms_current_user_can('edit_content', $subject)) {
-        bms_stream_trash_finish(['ok' => false, 'message' => 'You do not have permission to move this post to Trash.'], 403, $returnTo);
-    }
 
     $expectedHash = strtolower(trim((string)($_POST['content_hash'] ?? '')));
     $currentHash = hash('sha256', (string)($page['raw'] ?? bms_database_content_raw($page)));
