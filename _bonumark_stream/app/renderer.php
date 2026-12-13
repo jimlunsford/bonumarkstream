@@ -96,6 +96,7 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
         'title' => $titleText,
         'description' => $descriptionText,
         'canonical' => bms_site_url($canonicalPath),
+        'image_meta' => bms_public_share_image_tags(),
         'feed_title' => $siteNameRaw . ' Stream Feed',
         'feed_url' => bms_site_url('feed.xml'),
         'style_url' => bms_asset_url('assets/style.css'),
@@ -882,17 +883,7 @@ function bms_stream_robots_directive(array $page): string
 
 function bms_stream_media_absolute_url(array $page): string
 {
-    $relative = bms_stream_media_url($page);
-    if ($relative === '') {
-        return '';
-    }
-    $basePath = bms_base_path();
-    if ($basePath !== '' && str_starts_with($relative, $basePath . '/')) {
-        $relative = substr($relative, strlen($basePath) + 1);
-    } else {
-        $relative = ltrim($relative, '/');
-    }
-    return bms_site_url($relative);
+    return bms_site_absolute_url(bms_stream_media_url($page));
 }
 
 function bms_render_stream_single(array $page): string
@@ -923,16 +914,15 @@ function bms_render_stream_single(array $page): string
     if ((int)($authorUser['id'] ?? 0) > 0
         && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') {
         $authorProfileUrl = bms_public_profile_url_for_user($authorUser);
-        // profiles.php, loaded above, turns the folder-relative Profile path
-        // into the site URL.
-        $authorProfileAbsolute = bms_profile_absolute_public_url($authorProfileUrl);
+        $authorProfileAbsolute = bms_site_absolute_url($authorProfileUrl);
         if ($authorProfileAbsolute !== '') {
             $publishedMeta .= '<meta property="article:author" content="' . htmlspecialchars($authorProfileAbsolute, ENT_QUOTES, 'UTF-8') . '">';
         }
     }
     $imageUrl = bms_stream_media_absolute_url($page);
     $imageMime = $imageUrl !== '' ? bms_stream_media_mime_from_url((string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? '')) : '';
-    $imageMeta = ($imageUrl !== '' && str_starts_with($imageMime, 'image/')) ? '<meta property="og:image" content="' . htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8') . '">' : '';
+    // A post without a featured image shows the Site identity share image.
+    $imageMeta = bms_public_share_image_tags($imageUrl !== '' && str_starts_with($imageMime, 'image/') ? ['url' => $imageUrl] : []);
     $robotsDirective = bms_stream_robots_directive($page);
     $robotsMeta = $robotsDirective !== '' ? '<meta name="robots" content="' . htmlspecialchars($robotsDirective, ENT_QUOTES, 'UTF-8') . '">' : '';
 
@@ -1032,6 +1022,7 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1, bool 
         'title' => $titleText,
         'description' => 'Search stream posts from ' . $siteNameRaw . '.',
         'canonical' => bms_site_url('search.php' . ($query !== '' ? '?q=' . rawurlencode($query) . ($pageNumber > 1 ? '&page=' . $pageNumber : '') : '')),
+        'image_meta' => bms_public_share_image_tags(),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),

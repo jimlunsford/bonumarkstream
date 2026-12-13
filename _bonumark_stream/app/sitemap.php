@@ -24,24 +24,6 @@ function bms_sitemap_include_profiles(): bool
 }
 
 
-function bms_sitemap_absolute_url(string $pathOrUrl): string
-{
-    $pathOrUrl = trim($pathOrUrl);
-    if ($pathOrUrl === '') {
-        return bms_site_url('');
-    }
-    if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $pathOrUrl) === 1) {
-        return $pathOrUrl;
-    }
-    if (str_starts_with($pathOrUrl, '/')) {
-        // A root-relative path, as bms_url_path() returns it, already starts
-        // with the site's folder.
-        $origin = bms_site_origin_url();
-        return $origin !== '' ? $origin . $pathOrUrl : $pathOrUrl;
-    }
-    return bms_site_url($pathOrUrl);
-}
-
 function bms_sitemap_timestamp(string $raw, ?DateTimeZone $timezone = null): ?int
 {
     // An offset in the value takes precedence over the field's default zone.
@@ -222,7 +204,7 @@ function bms_sitemap_url_entries(?array $streamPosts = null, ?array $pages = nul
     if (bms_sitemap_include_profiles()) {
         foreach (bms_sitemap_public_users() as $user) {
             $profileUrl = bms_public_profile_url_for_user($user);
-            bms_sitemap_add_url($urls, bms_sitemap_absolute_url($profileUrl), bms_sitemap_profile_lastmod($user), 'monthly', '0.4');
+            bms_sitemap_add_url($urls, bms_site_absolute_url($profileUrl), bms_sitemap_profile_lastmod($user), 'monthly', '0.4');
         }
     }
 
@@ -456,7 +438,7 @@ function bms_sitemap_tail_urls(): array
     }
     if (bms_sitemap_include_profiles()) {
         foreach (bms_sitemap_public_users() as $user) {
-            $add(bms_sitemap_absolute_url(bms_public_profile_url_for_user($user)), bms_sitemap_profile_lastmod($user), 'monthly', '0.4');
+            $add(bms_site_absolute_url(bms_public_profile_url_for_user($user)), bms_sitemap_profile_lastmod($user), 'monthly', '0.4');
         }
     }
     return $urls;

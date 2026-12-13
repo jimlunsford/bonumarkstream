@@ -644,9 +644,10 @@ bts_section('Commenter accounts', static function () use ($site, &$owner, $pdo, 
         $userSeed->execute([$username, $displayName, $username . '@example.test', '2026-01-01 12:00:00', password_hash('disposable-password', PASSWORD_DEFAULT), $accountStatus, null, null]);
         $made[$username] = (int)$pdo->lastInsertId();
     }
-    $picture = 'media/accounts-fixture/avatar.png';
+    // A picture is shown only from its own folder, media/avatars/ (Work 65H).
+    $picture = 'media/avatars/' . $made['avatarfixture'] . '/avatar.png';
     $pictureBytes = (string)base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
-    @mkdir($root . '/media/accounts-fixture', 0700, true);
+    @mkdir(dirname($root . '/' . $picture), 0700, true);
     file_put_contents($root . '/' . $picture, $pictureBytes);
     $pdo->prepare("UPDATE `{$prefix}users` SET avatar_path=?, profile_visibility='private' WHERE id=?")->execute([$picture, $made['avatarfixture']]);
     $accountStatus = static fn(string $username): string => (string)(bms_comments_test_row($pdo, $prefix, 'users', $made[$username])['status'] ?? 'missing');

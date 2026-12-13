@@ -50,8 +50,9 @@ function bms_profile_portability_export_media(array $user, array $identity): arr
             continue;
         }
 
-        $relative = ltrim($rawPath, '/');
-        if (!str_starts_with($relative, 'media/') || str_contains($relative, '..')) {
+        // A picture or cover is exported only from inside its own folder.
+        $relative = bms_profile_image_path($rawPath, $kind);
+        if ($relative === '') {
             continue;
         }
 
@@ -71,7 +72,7 @@ function bms_profile_portability_export_media(array $user, array $identity): arr
         if ($photoIndex > 4) {
             break;
         }
-        $relative = bms_profile_photo_normalize_path((string)($photo['path'] ?? ''), $userId);
+        $relative = bms_profile_image_path((string)($photo['path'] ?? ''), 'photo', $userId);
         if ($relative === '') {
             continue;
         }
@@ -116,7 +117,7 @@ function bms_profile_portability_public_media(array $media): array
 function bms_profile_portability_payload(array $user, array $identity, array $media): array
 {
     $username = bms_normalize_username((string)($user['username'] ?? ''));
-    $profileUrl = bms_profile_absolute_public_url(bms_public_profile_url_for_user($user));
+    $profileUrl = bms_site_absolute_url(bms_public_profile_url_for_user($user));
 
     return [
         'format' => 'bonumark-profile',

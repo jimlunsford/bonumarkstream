@@ -43,6 +43,8 @@ function bms_default_settings(): array
         'show_powered_by' => '1',
         'site_favicon_media_id' => '0',
         'site_favicon_path' => '',
+        'site_share_image_media_id' => '0',
+        'site_share_image_path' => '',
         'public_navigation_account_links_enabled' => '1',
         'remote_posting_enabled' => '0',
         'remote_posting_direct_publish_enabled' => '0',
@@ -1252,6 +1254,30 @@ function bms_site_url(string $path = ''): string
     $origin = bms_site_origin_url();
     $urlPath = bms_url_path($path);
     return $origin !== '' ? $origin . $urlPath : $urlPath;
+}
+
+/**
+ * The absolute URL of an address the site already holds: a full http(s)
+ * address is returned as it is, and a path, with or without the site's
+ * folder in front (as bms_url_path() returns it), is joined to the site URL.
+ * An empty address stays empty. Share tags, Profile links and the sitemap
+ * use it. ActivityPub keeps its own join to the site URL as written.
+ */
+function bms_site_absolute_url(string $pathOrUrl): string
+{
+    $pathOrUrl = trim($pathOrUrl);
+    if ($pathOrUrl === '') {
+        return '';
+    }
+    if (preg_match('#^https?://#i', $pathOrUrl) === 1) {
+        return $pathOrUrl;
+    }
+
+    $basePath = bms_base_path();
+    if ($basePath !== '' && ($pathOrUrl === $basePath || str_starts_with($pathOrUrl, $basePath . '/'))) {
+        $pathOrUrl = substr($pathOrUrl, strlen($basePath));
+    }
+    return bms_site_url(ltrim($pathOrUrl, '/'));
 }
 
 

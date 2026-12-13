@@ -183,7 +183,7 @@ $post=static function(string $route,array $data) use($site,&$owner,$csrf):array{
 $fields=[
     'settings-writing'=>['default_editor_mode','media_upload_limit_mb','media_privacy_mode','autosave_enabled'],
     'settings-reading'=>['stream_posts_per_page','stream_index_policy','stream_show_dates','sitemap_enabled','sitemap_include_stream_posts','sitemap_include_pages','sitemap_include_profiles','pwa_enabled','pwa_share_target_enabled','remember_login_enabled','remember_login_days'],
-    'site-identity'=>['site_name','site_tagline','homepage_eyebrow','site_footer_text','show_powered_by','favicon_action','site_favicon_media_id','site_favicon_file'],
+    'site-identity'=>['site_name','site_tagline','homepage_eyebrow','site_footer_text','show_powered_by','favicon_action','site_favicon_media_id','site_favicon_file','share_image_action','site_share_image_media_id'],
     'theme'=>[], 'theme-settings'=>['active_public_theme','theme_settings[accent]','theme_settings[density]','theme_settings[content_width]','theme_settings[show_page_updated_date]','theme_settings[menu_label]'],
     'navigation'=>['nav_action','primary_navigation_enabled','public_navigation_account_links_enabled','custom_label','custom_url','custom_target'],
     'security'=>[], 'registration'=>['action','registration_mode','registration_require_email_verification','registration_require_admin_approval','registration_honeypot_enabled','label','max_uses','expires_at'],
@@ -348,16 +348,18 @@ $r=$post('remote-posting',['action'=>'create_token','token_name'=>'','scopes'=>[
 
 $post('site-identity',['site_name'=>'New identity','site_tagline'=>'<a href="https://example.test">Safe</a><script>unsafe()</script>','homepage_eyebrow'=>'Hello','site_footer_text'=>'Footer','show_powered_by'=>1,'favicon_action'=>'keep']);
 bts_expect($setting('site_name')==='New identity'&&$setting('homepage_eyebrow')==='Hello'&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&!str_contains($setting('site_tagline'),'<script'),'Site identity persists text, credit and sanitization');
-// Site Identity: public framing beside the favicon, then one save bar after
-// both. The form as rendered saves the values it shows.
+// Site Identity: public framing, the favicon and the share image (Work
+// 65H), then one save bar after them. The form as rendered saves the values
+// it shows.
 $s=bms_settings_test_screen($get('site-identity')['body']);
 $form=bms_settings_test_nodes($s,'./div['.bms_settings_test_class('appearance-detail').']/form['.bms_settings_test_class('appearance-identity-form').']')[0]??null;
 $parts=[];foreach(bms_settings_test_nodes($s,'./*',$form??$s['body']) as $node){$parts[]=$node->nodeName.' '.$node->getAttribute('class');}
-bts_check_same($parts,['input ','div appearance-identity-layout','div panel appearance-save-bar'],'Site Identity form holds the two panels, then the save bar');
+bts_check_same($parts,['input ','div appearance-identity-layout','div panel appearance-save-bar'],'Site Identity form holds its panels, then the save bar');
 $panels=[];foreach(bms_settings_test_nodes($s,'./div['.bms_settings_test_class('appearance-identity-layout').']/*',$form??$s['body']) as $panel){$panels[]=[$panel->nodeName,bms_settings_test_text(bms_settings_test_nodes($s,'.//h2',$panel)[0]??null),bms_settings_test_names($s,$panel)];}
-bts_check_same($panels,[['section','Name and describe the site.',['site_name','site_tagline','homepage_eyebrow','site_footer_text','show_powered_by']],['aside','Browser and app identity.',['favicon_action','site_favicon_media_id','site_favicon_file']]],'Site Identity separates public framing from the favicon');
-bts_check_same(bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-favicon-current').']/div/*'),['Current favicon','Default Bonumark mark'],'Site Identity shows the current favicon');
+bts_check_same($panels,[['section','Name and describe the site.',['site_name','site_tagline','homepage_eyebrow','site_footer_text','show_powered_by']],['aside','Browser and app identity.',['favicon_action','site_favicon_media_id','site_favicon_file']],['aside','Link preview image.',['share_image_action','site_share_image_media_id']]],'Site Identity separates public framing, the favicon and the share image');
+bts_check_same(bms_settings_test_texts($s,'.//div['.bms_settings_test_class('appearance-favicon-current').']/div/*'),['Current favicon','Default Bonumark mark','Current share image','None'],'Site Identity shows the current favicon and share image');
 bts_check_same(bms_settings_test_texts($s,'.//select[@name="favicon_action"]/option'),['Keep current favicon','Use a Media Library image','Upload a new image','Remove favicon'],'Site Identity favicon actions');
+bts_check_same(bms_settings_test_texts($s,'.//select[@name="share_image_action"]/option'),['Keep current share image','Use a Media Library image','Remove share image'],'Site Identity share image actions');
 bts_check_same([bms_settings_test_texts($s,'.//button | .//input[@type="submit"]'),bms_settings_test_texts($s,'./div['.bms_settings_test_class('appearance-save-bar').']//button',$form??$s['body'])],[['Save site identity'],['Save site identity']],'Site Identity has one save action, in the save bar');
 $r=bts_request($site,'/admin/site-identity.php',$owner,bms_settings_test_form($s,$form));
 bts_check($r['status']===302&&str_contains($get('site-identity')['body'],'Site identity saved.')&&$setting('site_footer_text')==='Footer'&&$setting('show_powered_by')==='1'&&$setting('homepage_eyebrow')==='Hello','Site Identity form as rendered saves its values unchanged');

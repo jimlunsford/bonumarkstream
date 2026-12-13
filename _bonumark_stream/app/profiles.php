@@ -150,6 +150,7 @@ function bms_profile_image_kind(string $kind): array
             ],
         ],
         'photo' => [
+            'folder' => 'profile-photos',
             'extensions' => $jpgPngWebp,
             // Profile galleries render substantially smaller slots than normal Stream media.
             // Keep dedicated small candidates so phones and multi-column desktop layouts do
@@ -173,16 +174,59 @@ function bms_profile_image_kind(string $kind): array
 
 /**
  * $path as the stored path of a Profile image of $kind, or '' when it is
- * not one: a picture or cover under its media folder, a photo under
- * media/profile-photos/ (the account's own folder when $userId is given).
+ * not one: a path inside the kind's own folder of media/ (avatars/ for the
+ * profile picture, profile-covers/ for the cover, profile-photos/ for a
+ * photo, and there the account's own folder when $userId is given) with no
+ * ".." part. A full address is not a stored path. Only the text is read:
+ * bms_profile_image_path() also looks at the file.
+ */
+function bms_profile_image_stored_path(string $path, string $kind, int $userId = 0): string
+{
+    $path = trim(str_replace('\\', '/', $path));
+    if ($path === '' || preg_match('#^https?://#i', $path) === 1 || preg_match('/[\0\r\n]/', $path) === 1) {
+        return '';
+    }
+    $path = ltrim($path, '/');
+    if (!str_starts_with($path, 'media/')) {
+        $path = 'media/' . $path;
+    }
+    if (!str_starts_with($path, bms_profile_image_folder($kind, $userId) . '/') || preg_match('#(^|/)\.\.(/|$)#', $path) === 1) {
+        return '';
+    }
+    return $path;
+}
+
+/** The folder of media/ that holds the Profile images of $kind: the account's own folder there when $userId is given. */
+function bms_profile_image_folder(string $kind, int $userId = 0): string
+{
+    return 'media/' . bms_profile_image_kind($kind)['folder'] . ($userId > 0 ? '/' . $userId : '');
+}
+
+/**
+ * $path as the stored path of a Profile image of $kind
+ * (bms_profile_image_stored_path()), or '' when it is not one or when what
+ * is there, once links are followed, is outside the kind's folder (and the
+ * account's own folder there when $userId is given). A picture, cover or
+ * photo is checked here before it is shown or deleted.
  */
 function bms_profile_image_path(string $path, string $kind, int $userId = 0): string
 {
-    if ($kind === 'photo') {
-        return bms_profile_photo_normalize_path($path, $userId);
+    $relative = bms_profile_image_stored_path($path, $kind, $userId);
+    if ($relative === '') {
+        return '';
     }
-    $relative = $kind === 'avatar' ? bms_user_avatar_normalize_path($path) : bms_profile_cover_normalize_path($path);
-    return str_starts_with($relative, 'media/' . bms_profile_image_kind($kind)['folder'] . '/') ? $relative : '';
+    $file = bms_public_path($relative);
+    if (!file_exists($file) && !is_link($file)) {
+        // Nothing is there to show or delete.
+        return $relative;
+    }
+    $realFile = realpath($file);
+    $realFolder = realpath(bms_public_path(bms_profile_image_folder($kind)));
+    if ($realFile === false || $realFolder === false) {
+        return '';
+    }
+    $inside = rtrim(str_replace('\\', '/', $realFolder), '/') . '/' . ($userId > 0 ? $userId . '/' : '');
+    return str_starts_with(str_replace('\\', '/', $realFile), $inside) ? $relative : '';
 }
 
 /**
@@ -220,26 +264,18 @@ function bms_profile_image_generate_variants(string $path, string $kind): void
 }
 
 /**
- * Delete a stored Profile image and its candidates. Only a file under the
- * kind's folder is deleted; for a photo, under the account's own folder
- * when $userId is given.
+ * Delete a stored Profile image and its candidates, once
+ * bms_profile_image_path() finds it inside the kind's folder: for a photo,
+ * the account's own folder when $userId is given.
  */
 function bms_profile_image_delete_file(string $path, string $kind, int $userId = 0): void
 {
-    if ($kind === 'avatar') {
-        // A picture's path is used as stored: it must itself start with media/avatars/.
-        $relative = trim(str_replace('\\', '/', $path));
-        if (!str_starts_with(ltrim($relative, '/'), 'media/avatars/')) {
-            return;
-        }
-    } else {
-        $relative = bms_profile_image_path($path, $kind, $userId);
-        if ($relative === '') {
-            return;
-        }
+    $relative = bms_profile_image_path($path, $kind, $userId);
+    if ($relative === '') {
+        return;
     }
 
-    $file = bms_public_path(ltrim($relative, '/'));
+    $file = bms_public_path($relative);
     if (is_file($file)) {
         @unlink($file);
     }
@@ -350,9 +386,9 @@ function bms_profile_image_store_upload(array $valid, string $kind, int $userId)
 
 /**
  * Store an uploaded profile picture or cover for the signed-in account and
- * delete the one it replaces: the old picture before the new path is saved,
- * the old cover after. Returns the account for a picture, the Profile
- * identity for a cover.
+ * save its path, then delete the one it replaces. When the save fails, the
+ * new file is deleted and the old file and path stay as they were. Returns
+ * the account for a picture, the Profile identity for a cover.
  */
 function bms_update_current_user_profile_image(array $file, string $kind): array
 {
@@ -368,24 +404,31 @@ function bms_update_current_user_profile_image(array $file, string $kind): array
         return $kind === 'avatar' ? $current : bms_profile_identity_for_user($userId, $current);
     }
 
-    if ($kind === 'avatar') {
-        $path = bms_profile_image_store_upload($valid, $kind, $userId);
-        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
-        bms_user_avatar_save_path($userId, $path);
-        return bms_find_user_by_id($userId) ?? bms_current_user();
+    $identity = $kind === 'avatar' ? [] : bms_profile_identity_for_user($userId, $current);
+    $path = bms_profile_image_store_upload($valid, $kind, $userId);
+    try {
+        if ($kind === 'avatar') {
+            bms_user_avatar_save_path($userId, $path);
+        } else {
+            bms_profile_identity_save($userId, array_replace($identity, ['cover_image_path' => $path]), ['cover_image_path']);
+        }
+    } catch (Throwable $e) {
+        bms_profile_image_delete_file($path, $kind);
+        throw $e;
     }
 
-    $identity = bms_profile_identity_for_user($userId, $current);
-    $path = bms_profile_image_store_upload($valid, $kind, $userId);
-    bms_profile_identity_save($userId, array_replace($identity, ['cover_image_path' => $path]), ['cover_image_path']);
+    if ($kind === 'avatar') {
+        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
+        return bms_find_user_by_id($userId) ?? bms_current_user();
+    }
     bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
     return bms_profile_identity_for_user($userId, bms_find_user_by_id($userId) ?? $current);
 }
 
 /**
- * Delete the signed-in account's profile picture or cover and clear its
- * stored path. Returns the account for a picture, the Profile identity for
- * a cover.
+ * Clear the signed-in account's profile picture or cover, then delete its
+ * file. Returns the account for a picture, the Profile identity for a
+ * cover.
  */
 function bms_remove_current_user_profile_image(string $kind): array
 {
@@ -397,15 +440,15 @@ function bms_remove_current_user_profile_image(string $kind): array
     }
 
     if ($kind === 'avatar') {
-        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
         bms_user_avatar_save_path($userId, '');
+        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
         return bms_find_user_by_id($userId) ?? bms_current_user();
     }
 
     $identity = bms_profile_identity_for_user($userId, $current);
-    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('user_profiles') . " SET cover_image_path = '', updated_at = NOW() WHERE user_id = :user_id");
     $stmt->execute(['user_id' => $userId]);
+    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
     return bms_profile_identity_for_user($userId, $current);
 }
 
@@ -433,21 +476,6 @@ function bms_user_avatar_save_path(int $userId, string $path): void
 {
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET avatar_path = :avatar_path, updated_at = NOW() WHERE id = :id');
     $stmt->execute(['avatar_path' => $path, 'id' => $userId]);
-}
-
-function bms_user_avatar_normalize_path(string $path): string
-{
-    $path = trim(str_replace('\\', '/', $path));
-    if ($path === '' || preg_match('#^https?://#i', $path)) {
-        return $path;
-    }
-
-    $path = ltrim($path, '/');
-    if (!str_starts_with($path, 'media/')) {
-        $path = 'media/' . $path;
-    }
-
-    return $path;
 }
 
 function bms_user_avatar_ensure_variant(string $avatarPath, int $targetWidth): string
@@ -524,25 +552,24 @@ function bms_user_avatar_variant_url(string $avatarPath, int $targetWidth = 192,
     return '';
 }
 
+/**
+ * The address of an account's profile picture: a full address as stored,
+ * or a picture inside media/avatars/ (bms_profile_image_path()), at the
+ * candidate nearest $targetWidth. '' when it has none.
+ */
 function bms_user_avatar_url(array $user, int $targetWidth = 192, bool $allowLargerFallback = true): string
 {
-    $path = bms_user_avatar_normalize_path((string)($user['avatar_path'] ?? ''));
-    if ($path === '') {
-        return '';
-    }
-
-    if (preg_match('#^https?://#i', $path)) {
+    $path = trim(str_replace('\\', '/', (string)($user['avatar_path'] ?? '')));
+    if (preg_match('#^https?://#i', $path) === 1) {
         return $path;
     }
 
-    if (str_starts_with($path, 'media/avatars/')) {
-        $variant = bms_user_avatar_variant_url($path, $targetWidth, $allowLargerFallback);
-        if ($variant !== '') {
-            return $variant;
-        }
+    $relative = bms_profile_image_path($path, 'avatar');
+    if ($relative === '') {
+        return '';
     }
-
-    return bms_url_path($path);
+    $variant = bms_user_avatar_variant_url($relative, $targetWidth, $allowLargerFallback);
+    return $variant !== '' ? $variant : bms_url_path($relative);
 }
 
 function bms_user_avatar_markup(array $user, string $class = '', int $targetWidth = 96, ?int $displaySize = null, bool $allowLargerFallback = true): string
@@ -1027,28 +1054,6 @@ function bms_profile_resolved_featured_items(array $items): array
 }
 
 
-function bms_profile_photo_normalize_path(string $path, int $userId = 0): string
-{
-    $path = trim(str_replace('\\', '/', $path));
-    if ($path === '' || preg_match('#^https?://#i', $path) === 1) {
-        return '';
-    }
-    $path = ltrim($path, '/');
-    if (!str_starts_with($path, 'media/')) {
-        $path = 'media/' . $path;
-    }
-    if (!str_starts_with($path, 'media/profile-photos/')) {
-        return '';
-    }
-    if (preg_match('#(^|/)\.\.(/|$)#', $path) === 1 || preg_match('/[\r\n]/', $path) === 1) {
-        return '';
-    }
-    if ($userId > 0 && !str_starts_with($path, 'media/profile-photos/' . $userId . '/')) {
-        return '';
-    }
-    return $path;
-}
-
 function bms_profile_photo_text(string $value, int $limit): string
 {
     $value = trim($value);
@@ -1065,7 +1070,7 @@ function bms_profile_safe_photos(array $photos, int $userId = 0): array
         if (!is_array($photo) || count($safe) >= 4) {
             continue;
         }
-        $path = bms_profile_photo_normalize_path((string)($photo['path'] ?? ''), $userId);
+        $path = bms_profile_image_stored_path((string)($photo['path'] ?? ''), 'photo', $userId);
         if ($path === '') {
             continue;
         }
@@ -1518,7 +1523,7 @@ function bms_apply_current_user_profile_photos_from_request(array $post, array $
     $removePaths = is_array($post['profile_photo_remove_paths'] ?? null) ? $post['profile_photo_remove_paths'] : [];
     $remove = [];
     foreach ($removePaths as $path) {
-        $path = bms_profile_photo_normalize_path((string)$path, $userId);
+        $path = bms_profile_image_stored_path((string)$path, 'photo', $userId);
         if ($path !== '' && isset($currentByPath[$path])) {
             $remove[$path] = true;
         }
@@ -1539,7 +1544,7 @@ function bms_apply_current_user_profile_photos_from_request(array $post, array $
                 continue;
             }
             $row = $rows[$slot];
-            $existingPath = bms_profile_photo_normalize_path((string)($row['existing_path'] ?? ''), $userId);
+            $existingPath = bms_profile_image_stored_path((string)($row['existing_path'] ?? ''), 'photo', $userId);
             if ($existingPath !== '' && !isset($currentByPath[$existingPath])) {
                 $existingPath = '';
             }
@@ -1728,22 +1733,9 @@ function bms_update_current_user_identity(
     ];
 }
 
-function bms_profile_cover_normalize_path(string $path): string
-{
-    $path = trim(str_replace('\\', '/', $path));
-    if ($path === '') {
-        return '';
-    }
-    $path = ltrim($path, '/');
-    if (!str_starts_with($path, 'media/')) {
-        $path = 'media/' . $path;
-    }
-    return $path;
-}
-
 function bms_profile_cover_preload_markup(string $coverPath): string
 {
-    $relative = bms_profile_cover_normalize_path($coverPath);
+    $relative = bms_profile_image_path($coverPath, 'cover');
     if ($relative === '' || !is_file(bms_public_path($relative))) {
         return '';
     }
@@ -1986,23 +1978,6 @@ function bms_profile_metadata_description(array $user, array $identity): string
     return $name !== '' ? 'Public profile for ' . $name . '.' : '';
 }
 
-function bms_profile_absolute_public_url(string $pathOrUrl): string
-{
-    $pathOrUrl = trim($pathOrUrl);
-    if ($pathOrUrl === '') {
-        return '';
-    }
-    if (preg_match('#^https?://#i', $pathOrUrl) === 1) {
-        return $pathOrUrl;
-    }
-
-    $basePath = bms_base_path();
-    if ($basePath !== '' && ($pathOrUrl === $basePath || str_starts_with($pathOrUrl, $basePath . '/'))) {
-        $pathOrUrl = substr($pathOrUrl, strlen($basePath));
-    }
-    return bms_site_url(ltrim($pathOrUrl, '/'));
-}
-
 function bms_profile_metadata_same_as(array $user, array $links): array
 {
     $urls = [];
@@ -2069,7 +2044,12 @@ function bms_profile_structured_metadata(array $user, array $identity, array $li
     ];
 }
 
-function bms_profile_metadata_payload(?array $user, array $identity, array $links, array $interests, string $canonical, string $coverUrl = ''): array
+/**
+ * The head tags' data of a Profile. Its link preview image is its cover;
+ * without one, the Site identity share image ($shareImage, as
+ * bms_site_share_image() gives it); without that, its picture.
+ */
+function bms_profile_metadata_payload(?array $user, array $identity, array $links, array $interests, string $canonical, string $coverUrl = '', array $shareImage = []): array
 {
     if (!$user) {
         return [
@@ -2083,10 +2063,16 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
     $username = trim((string)($user['username'] ?? ''));
     $description = bms_profile_metadata_description($user, $identity);
     $visibility = (string)($user['profile_visibility'] ?? 'public') === 'private' ? 'private' : 'public';
-    $avatarUrl = bms_profile_absolute_public_url(bms_user_avatar_url($user, 192, true));
-    $coverAbsolute = bms_profile_absolute_public_url($coverUrl);
-    $imageUrl = $coverAbsolute !== '' ? $coverAbsolute : $avatarUrl;
-    $imageAlt = $imageUrl !== '' ? ($coverAbsolute !== '' ? $name . ' profile cover' : $name . ' profile picture') : '';
+    $avatarUrl = bms_site_absolute_url(bms_user_avatar_url($user, 192, true));
+    $coverAbsolute = bms_site_absolute_url($coverUrl);
+    $shareUrl = trim((string)($shareImage['url'] ?? ''));
+    if ($coverAbsolute !== '') {
+        [$imageUrl, $imageAlt, $twitterCard] = [$coverAbsolute, $name . ' profile cover', 'summary_large_image'];
+    } elseif ($shareUrl !== '') {
+        [$imageUrl, $imageAlt, $twitterCard] = [$shareUrl, trim((string)($shareImage['alt'] ?? '')), 'summary_large_image'];
+    } else {
+        [$imageUrl, $imageAlt, $twitterCard] = [$avatarUrl, $avatarUrl !== '' ? $name . ' profile picture' : '', 'summary'];
+    }
 
     return [
         'og_type' => 'profile',
@@ -2096,7 +2082,7 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
         'canonical' => $canonical,
         'image_url' => $imageUrl,
         'image_alt' => $imageAlt,
-        'twitter_card' => $coverAbsolute !== '' ? 'summary_large_image' : 'summary',
+        'twitter_card' => $twitterCard,
         'robots' => $visibility === 'private' ? 'noindex,nofollow' : '',
         'structured_data' => $visibility === 'public'
             ? bms_profile_structured_metadata($user, $identity, $links, $interests, $canonical, $description, $avatarUrl)
@@ -2135,14 +2121,14 @@ function bms_profile_page_html(?array $user): string
     $current = bms_current_user();
     $isOwner = $user && (int)($current['id'] ?? 0) > 0 && (int)($current['id'] ?? 0) === (int)($user['id'] ?? 0);
     $coverUrl = $user ? bms_profile_image_url((string)($identity['cover_image_path'] ?? ''), 'cover') : '';
-    $canonicalAbsolute = bms_profile_absolute_public_url($canonicalPath);
+    $canonicalAbsolute = bms_site_absolute_url($canonicalPath);
     $metadataDescription = $user ? bms_profile_metadata_description($user, $identity) : '';
     $socialTitle = $titleRaw;
     $headlineForMetadata = trim((string)($identity['headline'] ?? ''));
     if ($user && $headlineForMetadata !== '') {
         $socialTitle = bms_seo_join_title_parts([$titleRaw, $headlineForMetadata], 100);
     }
-    $profileMetadata = bms_profile_metadata_payload($user, $identity, $links, $interests, $canonicalAbsolute, $coverUrl);
+    $profileMetadata = bms_profile_metadata_payload($user, $identity, $links, $interests, $canonicalAbsolute, $coverUrl, bms_site_share_image());
     $coverMarkup = '';
     $coverPreloadMarkup = '';
     if ($coverUrl !== '') {

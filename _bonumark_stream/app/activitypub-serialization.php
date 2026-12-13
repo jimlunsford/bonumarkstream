@@ -152,6 +152,20 @@ function bms_activitypub_profile_media_url(string $value, ?string $baseUrl = nul
     return bms_activitypub_absolute_url('/' . $value, $baseUrl);
 }
 
+/**
+ * The address of the owner's profile picture or cover ($kind 'avatar' or
+ * 'cover'): a full address as stored, or a stored path that
+ * bms_profile_image_path() finds inside its folder.
+ */
+function bms_activitypub_profile_image_url(string $value, string $kind, ?string $baseUrl = null): string
+{
+    if (preg_match('#^https?://#i', trim($value)) !== 1) {
+        // profiles.php, which the actor's route loads, checks the stored path.
+        $value = function_exists('bms_profile_image_path') ? bms_profile_image_path($value, $kind) : '';
+    }
+    return bms_activitypub_profile_media_url($value, $baseUrl);
+}
+
 function bms_activitypub_media_type(string $url): string
 {
     $extension = strtolower(pathinfo((string)(parse_url($url, PHP_URL_PATH) ?? ''), PATHINFO_EXTENSION));
@@ -217,7 +231,7 @@ function bms_activitypub_actor_document(array $owner, array $identity = [], ?arr
         'following' => bms_activitypub_following_url($baseUrl),
     ];
 
-    $avatar = bms_activitypub_profile_media_url((string)($owner['avatar_path'] ?? ''), $baseUrl);
+    $avatar = bms_activitypub_profile_image_url((string)($owner['avatar_path'] ?? ''), 'avatar', $baseUrl);
     if ($avatar !== '') {
         $actor['icon'] = [
             'type' => 'Image',
@@ -225,7 +239,7 @@ function bms_activitypub_actor_document(array $owner, array $identity = [], ?arr
             'url' => $avatar,
         ];
     }
-    $cover = bms_activitypub_profile_media_url((string)($identity['cover_image_path'] ?? ''), $baseUrl);
+    $cover = bms_activitypub_profile_image_url((string)($identity['cover_image_path'] ?? ''), 'cover', $baseUrl);
     if ($cover !== '') {
         $actor['image'] = [
             'type' => 'Image',
