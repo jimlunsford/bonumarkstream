@@ -331,7 +331,7 @@ $claims = [
         ref_is("# Title\n\nBody", "<h1 id=\"title\">Title</h1>\n<p>Body</p>"),
         ref_is("#\nHarbor notes", '<p># Harbor notes</p>'),
         ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = bms_markdown_to_html($body, false);'),
-        ref_see('_bonumark_stream/app/profiles.php', '$aboutHtml = $aboutMarkdown !== \'\' ? bms_markdown_to_html($aboutMarkdown, false) : \'\';'),
+        ref_see('_bonumark_stream/app/profiles-page.php', '$aboutHtml = $aboutMarkdown !== \'\' ? bms_markdown_to_html($aboutMarkdown, false) : \'\';'),
     ],
     'Emphasis works in paragraphs, headings, list items, table cells, and link labels.' => [
         ref_is('*p*', '<p><em>p</em></p>'),

@@ -1,0 +1,168 @@
+<?php
+
+/**
+ * The Account page's activity: a member's counts of posts and comments, and
+ * their recent comments and posts. profiles.php loads this file.
+ */
+
+require_once __DIR__ . '/profiles.php';
+
+function bms_account_post_counts(int $userId): array
+{
+    $counts = ['published' => 0, 'draft' => 0, 'total' => 0];
+    if ($userId < 1 || !bms_is_installed()) {
+        return $counts;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT status, COUNT(*) AS total FROM ' . bms_table('posts') . ' WHERE author_id = :author_id GROUP BY status');
+        $stmt->execute(['author_id' => $userId]);
+        foreach (($stmt->fetchAll() ?: []) as $row) {
+            $status = (string)($row['status'] ?? '');
+            $total = (int)($row['total'] ?? 0);
+            if (array_key_exists($status, $counts)) {
+                $counts[$status] = $total;
+            }
+            $counts['total'] += $total;
+        }
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_post_counts', $e);
+        return ['published' => 0, 'draft' => 0, 'total' => 0];
+    }
+    return $counts;
+}
+
+function bms_account_comment_counts(int $userId): array
+{
+    $counts = ['approved' => 0, 'pending' => 0, 'trash' => 0, 'total' => 0];
+    if ($userId < 1 || !bms_is_installed()) {
+        return $counts;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT status, COUNT(*) AS total FROM ' . bms_table('comments') . ' WHERE user_id = :user_id GROUP BY status');
+        $stmt->execute(['user_id' => $userId]);
+        foreach (($stmt->fetchAll() ?: []) as $row) {
+            $status = (string)($row['status'] ?? '');
+            $total = (int)($row['total'] ?? 0);
+            if (array_key_exists($status, $counts)) {
+                $counts[$status] = $total;
+            }
+            $counts['total'] += $total;
+        }
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_comment_counts', $e);
+        return ['approved' => 0, 'pending' => 0, 'trash' => 0, 'total' => 0];
+    }
+    return $counts;
+}
+
+function bms_account_recent_comments(int $userId, int $limit = 10): array
+{
+    if ($userId < 1 || !bms_is_installed()) {
+        return [];
+    }
+    $limit = max(1, min(250, $limit));
+    try {
+        $stmt = bms_db()->prepare('SELECT c.id, c.post_slug, c.post_id, c.body, c.status, c.created_at, c.updated_at, p.title AS post_title, p.slug AS resolved_post_slug FROM ' . bms_table('comments') . ' c LEFT JOIN ' . bms_table('posts') . ' p ON p.id = c.post_id WHERE c.user_id = :user_id AND c.status IN (\'approved\', \'pending\') ORDER BY c.created_at DESC, c.id DESC LIMIT ' . $limit);
+        $stmt->execute(['user_id' => $userId]);
+        $items = [];
+        foreach (($stmt->fetchAll() ?: []) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $slug = bms_slugify((string)($row['resolved_post_slug'] ?? $row['post_slug'] ?? ''));
+            $body = trim((string)($row['body'] ?? ''));
+            $items[] = [
+                'id' => (int)($row['id'] ?? 0),
+                'post_slug' => $slug,
+                'post_title' => trim((string)($row['post_title'] ?? '')) ?: 'Stream Post',
+                'post_url' => $slug !== '' ? bms_stream_url($slug) . '#comments' : '',
+                'body' => $body,
+                'excerpt' => bms_account_activity_excerpt($body, 160),
+                'status' => function_exists('bms_comment_normalize_status') ? bms_comment_normalize_status((string)($row['status'] ?? 'pending')) : ((string)($row['status'] ?? 'pending') === 'approved' ? 'approved' : 'pending'),
+                'status_label' => function_exists('bms_comment_status_label') ? bms_comment_status_label((string)($row['status'] ?? 'pending')) : ucfirst((string)($row['status'] ?? 'pending')),
+                'created_at' => (string)($row['created_at'] ?? ''),
+                'updated_at' => (string)($row['updated_at'] ?? ''),
+                'raw' => $row,
+            ];
+        }
+        return $items;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_recent_comments', $e);
+        return [];
+    }
+}
+
+function bms_account_recent_stream_posts(int $userId, int $limit = 6): array
+{
+    if ($userId < 1 || !bms_is_installed()) {
+        return [];
+    }
+    $limit = max(1, min(20, $limit));
+    try {
+        $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, description, created_at, updated_at, published_at FROM ' . bms_table('posts') . ' WHERE author_id = :author_id AND status IN (\'published\', \'draft\') ORDER BY updated_at DESC, created_at DESC LIMIT ' . $limit);
+        $stmt->execute(['author_id' => $userId]);
+        $items = [];
+        foreach (($stmt->fetchAll() ?: []) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $slug = bms_slugify((string)($row['slug'] ?? ''));
+            $status = (string)($row['status'] ?? 'draft') === 'published' ? 'published' : 'draft';
+            $items[] = [
+                'id' => (int)($row['id'] ?? 0),
+                'title' => trim((string)($row['title'] ?? '')) ?: 'Stream Post',
+                'slug' => $slug,
+                'status' => $status,
+                'status_label' => $status === 'published' ? 'Published' : 'Draft',
+                'public_url' => ($status === 'published' && $slug !== '') ? bms_stream_url($slug) : '',
+                'edit_url' => bms_admin_content_edit_url(['post_id' => (int)($row['id'] ?? 0), 'post_type' => (string)($row['post_type'] ?? 'stream')]),
+                'updated_at' => (string)($row['updated_at'] ?? ''),
+                'created_at' => (string)($row['created_at'] ?? ''),
+                'raw' => $row,
+            ];
+        }
+        return $items;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_account_recent_stream_posts', $e);
+        return [];
+    }
+}
+
+function bms_account_activity_excerpt(string $body, int $limit = 160): string
+{
+    // Blocks keep their text apart, and a "<" that begins no tag stays, as
+    // in "I <3 this".
+    $text = trim(preg_replace('/\s+/', ' ', bms_html_strip_tags(bms_html_block_spaces($body))) ?? '');
+    if ($text === '') {
+        return '';
+    }
+    if (function_exists('mb_strlen') && function_exists('mb_substr')) {
+        return bms_text_length($text) > $limit ? rtrim(bms_text_substr($text, 0, max(0, $limit - 1))) . '…' : $text;
+    }
+    return strlen($text) > $limit ? rtrim(substr($text, 0, max(0, $limit - 1))) . '…' : $text;
+}
+
+function bms_account_dashboard_data(array $user): array
+{
+    $userId = (int)($user['id'] ?? 0);
+    $role = bms_normalize_role((string)($user['role'] ?? 'commenter'));
+    $visibility = (string)($user['profile_visibility'] ?? 'public') === 'private' ? 'private' : 'public';
+    $emailVerified = trim((string)($user['email_verified_at'] ?? '')) !== '';
+    $postCounts = bms_account_post_counts($userId);
+    $commentCounts = bms_account_comment_counts($userId);
+
+    return [
+        'role_label' => bms_role_label($role),
+        'status_label' => bms_user_status_label((string)($user['status'] ?? 'active')),
+        'visibility_label' => $visibility === 'private' ? 'Private' : 'Public',
+        'email_status_label' => $emailVerified ? 'Verified' : 'Unverified',
+        'member_since' => (string)($user['created_at'] ?? ''),
+        'post_counts' => $postCounts,
+        'comment_counts' => $commentCounts,
+        'profile_url' => bms_public_profile_url_for_user($user),
+        'can_write_posts' => $role === 'admin',
+        'can_comment' => in_array($role, ['admin', 'commenter'], true),
+        'recent_comments' => bms_account_recent_comments($userId),
+        'recent_posts' => bms_account_recent_stream_posts($userId),
+    ];
+}
