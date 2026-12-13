@@ -613,6 +613,13 @@
       ]
     },
     {
+      "name": "Run comments on Stream Posts HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/comments-stream-posts-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Comments and accounts HTTP regression test",
       "seconds": {"php81-mysql": 6, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 8, "php85-mysql": 8},
       "run": [
