@@ -4,13 +4,19 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 // stream.js reads several request endpoints from markup: Like buttons, the
-// comments mount and its form, and the composer's link preview, Local Places
-// picker, and scheduled-task heartbeat. Each request carries the visitor's
-// cookies, and several carry the CSRF token. A loader must only ever request
-// the same-origin core endpoint at its exact path below the Bonumark base,
-// and must ignore markup inside rendered post, Page, Profile, comment, or
-// Following content. The Stream Post editor's Local Places picker is held to
-// the same rules.
+// comments mount and its form, and, through assets/stream-owner.js, the
+// composer's link preview, Local Places picker, and scheduled-task
+// heartbeat. Each request carries the visitor's cookies, and several carry
+// the CSRF token. A loader must only ever request the same-origin core
+// endpoint at its exact path below the Bonumark base, and must ignore markup
+// inside rendered post, Page, Profile, comment, or Following content. The
+// Stream Post editor's Local Places picker is held to the same rules.
+//
+// The scripts the public scripts load themselves are held to them too:
+// stream.js loads the owner's tools, assets/stream-owner.js, only for a
+// composer, Quick edit or Move to trash outside user content, and the
+// composer loads assets/local-places.js when it opens, each only from the
+// same-origin core address of that file.
 //
 // Each page's scripts run in one fake page, in the order the page loads
 // them; scripts/script-loading-runtime-test.php checks that the pages load
@@ -20,8 +26,12 @@ const path = require('node:path');
 
 const treeRoot = process.env.BMS_STREAM_ENDPOINT_TEST_SOURCE ? path.resolve(process.env.BMS_STREAM_ENDPOINT_TEST_SOURCE) : path.join(__dirname, '..');
 const PAGE_SCRIPTS = {
-  // A public page with the composer.
-  public: ['assets/shared.js', 'assets/stream.js', 'assets/local-places.js'],
+  // A public page with the composer, once it has opened.
+  public: ['assets/shared.js', 'assets/stream.js', 'assets/stream-owner.js', 'assets/local-places.js'],
+  // A public page as it loads: stream.js loads the rest.
+  visitor: ['assets/shared.js', 'assets/stream.js'],
+  // The owner's public page before the composer opens.
+  owner: ['assets/shared.js', 'assets/stream.js', 'assets/stream-owner.js'],
   // The Stream Post editor, admin/edit.php: the scripts that can set up its
   // Local Places picker.
   editor: ['assets/shared.js', 'assets/editor.js', 'assets/local-places.js'],
@@ -63,6 +73,7 @@ class FakeElement {
   querySelector(selector) { return this.children[selector] || null; }
   querySelectorAll(selector) { return this.lists[selector] || []; }
   addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
+  removeEventListener(type, listener) { this.listeners[type] = (this.listeners[type] || []).filter((added) => added !== listener); }
   fire(type, event = {}) {
     (this.listeners[type] || []).forEach((listener) => listener(Object.assign({preventDefault() {}, stopPropagation() {}, target: this}, event)));
   }
@@ -87,25 +98,32 @@ class FakeElement {
   insertAdjacentElement(position, element) { this.adjacent = element; }
 }
 
-// Run a page's scripts against a fake page and return stream.js's handlers,
-// every request the scripts made, and the page's DOMContentLoaded. fetch
-// rejects unless a scenario resolves it, so the Like loader walks every
-// candidate endpoint it is willing to request. base is the address of the
-// folder that holds assets/, as the page names it, such as / or /blog/.
-function loadPage(kind, base, pageHref) {
+// Run a page's scripts against a fake page and return the handlers of
+// stream.js and stream-owner.js, every request the scripts made, the script
+// elements they added, and the page's DOMContentLoaded. fetch rejects unless
+// a scenario resolves it, so the Like loader walks every candidate endpoint
+// it is willing to request. base is the address of the folder that holds
+// assets/, as the page names it, such as / or /blog/; ownerScript is the
+// address stream.js's element names for the owner's tools.
+function loadPage(kind, base, pageHref, ownerScript = base + 'assets/stream-owner.js?v=1') {
   const requests = [];
   const timers = [];
   const loaded = [];
   const errors = [];
+  const added = [];
   let pickers = [];
   const files = PAGE_SCRIPTS[kind].filter((file) => fs.existsSync(path.join(treeRoot, file)));
-  const scriptElements = files.map((file) => new FakeElement('script', {src: base + file + '?v=1'}));
+  const scriptElements = files.map((file) => new FakeElement('script', Object.assign({src: base + file + '?v=1'}, file === 'assets/stream.js' ? {'data-stream-owner-script': ownerScript} : {})));
+  const body = new FakeElement('body');
+  body.appendChild = (child) => { added.push(child); return child; };
   const document = {
     readyState: 'loading', hidden: false, activeElement: null,
-    body: new FakeElement('body'),
+    body,
     addEventListener(type, listener) { if (type === 'DOMContentLoaded') { loaded.push(listener); } },
     dispatchEvent() {},
-    querySelector() { return null; },
+    querySelector(selector) {
+      return selector === 'script[data-stream-owner-script]' ? scriptElements.find((element) => element.hasAttribute('data-stream-owner-script')) || null : null;
+    },
     querySelectorAll(selector) {
       if (selector === 'script[src]') { return scriptElements; }
       if (selector === '[data-local-places]') { return pickers; }
@@ -140,10 +158,20 @@ function loadPage(kind, base, pageHref) {
   for (const file of files) {
     let source = fs.readFileSync(path.join(treeRoot, file), 'utf8');
     if (file === 'assets/stream.js') {
-      source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {setupLikes, hydrateLikes, setupComments, setupComposer, coreEndpoint: typeof coreEndpoint === "function" ? coreEndpoint : null}; }());');
+      source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {setupLikes, hydrateLikes, setupComments, setupComposer: typeof setupComposer === "function" ? setupComposer : null, setupOwnerTools: typeof setupOwnerTools === "function" ? setupOwnerTools : null, coreEndpoint: typeof coreEndpoint === "function" ? coreEndpoint : null}; }());');
+    }
+    if (file === 'assets/stream-owner.js') {
+      source = source.replace(/\}\(\)\);\s*$/, 'window.ownerHooks = {setupComposer}; }());');
     }
     vm.runInContext(source, context, {filename: file});
   }
+  // A script element a script added: run its file, as the browser does, and
+  // say it loaded.
+  const runAdded = (element) => {
+    const file = new URL(element.src).pathname.replace(/^.*\/(assets\/[^/]+)$/, '$1');
+    vm.runInContext(fs.readFileSync(path.join(treeRoot, file), 'utf8'), context, {filename: file});
+    element.fire('load');
+  };
   const runTimers = () => { while (timers.length) { timers.shift()(); } };
   // The page has loaded: run each DOMContentLoaded listener, as the browser
   // does. An editor listener that needs more of a page than this fake has
@@ -153,7 +181,7 @@ function loadPage(kind, base, pageHref) {
       try { listener(); } catch (error) { errors.push(String(error && error.message || error)); }
     });
   };
-  return {hooks: window.testHooks || {}, window, requests, runTimers, document, files, errors, ready, setPickers(list) { pickers = list; }};
+  return {hooks: Object.assign({}, window.testHooks || {}, window.ownerHooks || {}), window, requests, runTimers, document, files, errors, ready, added, runAdded, setPickers(list) { pickers = list; }};
 }
 
 function loadStream(scriptSrc, pageHref) {
@@ -186,7 +214,7 @@ function composerForm(endpoints, parent = null) {
   const textarea = new FakeElement('textarea', {'data-stream-body': ''}, {value: 'Worth reading https://example.com/article', parent: form});
   const csrf = new FakeElement('input', {name: 'csrf_token'}, {value: 'csrf-secret', parent: form});
   const preview = new FakeElement('div', {'data-link-preview': '', 'data-link-preview-endpoint': endpoints.preview || ''}, {parent: form});
-  const picker = new FakeElement('div', {'data-local-places': '', 'data-nearby-endpoint': endpoints.nearby || '', 'data-save-endpoint': endpoints.save || ''}, {parent: form});
+  const picker = new FakeElement('div', {'data-local-places': '', 'data-nearby-endpoint': endpoints.nearby || '', 'data-save-endpoint': endpoints.save || '', 'data-local-places-script': endpoints.places === undefined ? '/assets/local-places.js?v=1' : endpoints.places}, {parent: form});
   const nearby = new FakeElement('button', {'data-place-nearby': ''}, {parent: picker});
   const save = new FakeElement('button', {'data-place-save': ''}, {parent: picker});
   picker.children = {
@@ -196,7 +224,7 @@ function composerForm(endpoints, parent = null) {
     '[data-place-new-longitude]': new FakeElement('input', {}, {value: '-86.1581000'}),
     '[data-place-status]': new FakeElement('p'), '[data-place-create-status]': new FakeElement('p'),
   };
-  form.children = {'[data-stream-body]': textarea, 'input[name="csrf_token"]': csrf, '[data-link-preview]': preview};
+  form.children = {'[data-stream-body]': textarea, 'input[name="csrf_token"]': csrf, '[data-link-preview]': preview, '[data-local-places]': picker};
   form.lists = {'[data-local-places]': [picker]};
   return {form, nearby, save};
 }
@@ -335,6 +363,75 @@ function composerRequests(endpoints, options = {}) {
   assert.equal(page.requests.length, 1);
   assert.equal(page.requests[0].url, 'https://example.test/blog/comments.php?slug=post');
 
+  // The owner's tools: stream.js loads assets/stream-owner.js for a
+  // composer, Quick edit or Move to trash outside user content, from the
+  // core address of that file only, and once.
+  const ownerLoads = (ownerScript, found, options = {}) => {
+    const loaded = loadPage('visitor', options.base || '/', options.href || 'https://example.test/', ownerScript);
+    assert.equal(typeof loaded.hooks.setupOwnerTools, 'function', 'stream.js sets up the owner\'s tools (setupOwnerTools).');
+    const root = {querySelectorAll: (selector) => found[selector] || []};
+    loaded.hooks.setupOwnerTools(root);
+    loaded.hooks.setupOwnerTools(root);
+    return loaded.added.map((element) => element.src);
+  };
+  const ownerForm = (attribute, parent = null) => new FakeElement('form', {[attribute]: ''}, {parent});
+  const composerFound = (parent = null) => ({'[data-stream-form]': [ownerForm('data-stream-form', parent)]});
+  const actionsFound = (parent = null) => ({'[data-stream-quick-edit-form], [data-stream-trash-form]': [ownerForm('data-stream-quick-edit-form', parent), ownerForm('data-stream-trash-form', parent)]});
+  assert.deepEqual(ownerLoads('/assets/stream-owner.js?v=1', {}), [], "A page without the owner's tools loads no other script.");
+  assert.deepEqual(ownerLoads('/assets/stream-owner.js?v=1', composerFound()), ['https://example.test/assets/stream-owner.js?v=1'], "A composer loads the owner's script once, at its versioned core address.");
+  assert.deepEqual(ownerLoads('/assets/stream-owner.js?v=1', actionsFound()), ['https://example.test/assets/stream-owner.js?v=1'], "Quick edit and Move to trash load the owner's script once.");
+  assert.deepEqual(ownerLoads('/assets/stream-owner.js?v=1', Object.assign(composerFound(card), actionsFound(card))), [], "A composer, Quick edit or Move to trash form inside post content loads nothing.");
+  for (const declared of ['https://evil.example/assets/stream-owner.js', '//evil.example/assets/stream-owner.js', '/assets/stream-owner.js.bak', '/x/assets/stream-owner.js', '/assets/editor.js', '']) {
+    assert.deepEqual(ownerLoads(declared, composerFound()), [], "The owner's script declared at " + JSON.stringify(declared) + ' is not loaded.');
+  }
+  assert.deepEqual(ownerLoads('/blog/assets/stream-owner.js?v=1', composerFound(), {base: '/blog/', href: 'https://example.test/blog/'}), ['https://example.test/blog/assets/stream-owner.js?v=1'], "A subdirectory install loads its owner's script.");
+  assert.deepEqual(ownerLoads('/assets/stream-owner.js?v=1', composerFound(), {base: '/blog/', href: 'https://example.test/blog/'}), [], "A subdirectory install loads no owner's script outside its base.");
+
+  // The composer's Local Places picker: assets/local-places.js loads when
+  // the composer opens, the first time focus lands in it, from the core
+  // address the picker names, and only that.
+  const placesOpen = (places, options = {}) => {
+    const opened = loadPage('owner', options.base || '/', options.href || 'https://example.test/');
+    const composer = composerForm(Object.assign({}, core, places === undefined ? {} : {places}), options.parent || null);
+    opened.hooks.setupComposer(scope('[data-stream-form]', [composer.form]));
+    const before = opened.added.length;
+    composer.form.fire('focusin');
+    composer.form.fire('focusin');
+    return Object.assign({page: opened, before, added: opened.added.map((element) => element.src)}, composer);
+  };
+  let opened = placesOpen();
+  assert.equal(opened.before, 0, 'The composer loads no Local Places script before it opens.');
+  assert.deepEqual(opened.added, ['https://example.test/assets/local-places.js?v=1'], 'Opening the composer loads assets/local-places.js once, at its versioned core address.');
+  opened.page.runAdded(opened.page.added[0]);
+  await tick(); await tick();
+  opened.nearby.fire('click');
+  assert.deepEqual(opened.page.requests.map((request) => request.url).filter((url) => url.includes('places')), ['https://example.test/admin/places-nearby.php'], 'Once it has loaded, the picker reaches its core endpoint.');
+  for (const declared of ['https://evil.example/assets/local-places.js', '/assets/local-places.js.bak', '/x/assets/local-places.js', '/assets/stream-owner.js', '']) {
+    assert.deepEqual(placesOpen(declared).added, [], 'The Local Places script declared at ' + JSON.stringify(declared) + ' is not loaded.');
+  }
+  assert.deepEqual(placesOpen(undefined, {parent: card}).added, [], 'A composer inside post content loads no Local Places script.');
+  assert.deepEqual(placesOpen('/blog/assets/local-places.js?v=1', {base: '/blog/', href: 'https://example.test/blog/'}).added, ['https://example.test/blog/assets/local-places.js?v=1'], 'A subdirectory install loads its Local Places script.');
+  // Add location, pressed before the script has loaded, opens the picker
+  // once it has.
+  const early = loadPage('owner', '/', 'https://example.test/');
+  const pressed = composerForm(core);
+  const picker = pressed.form.lists['[data-local-places]'][0];
+  const toggle = new FakeElement('button', {'data-local-places-toggle': '', 'aria-expanded': 'false'}, {parent: pressed.form});
+  toggle.click = () => toggle.fire('click');
+  pressed.form.children['[data-local-places-toggle]'] = toggle;
+  picker.children['[data-place-id]'] = new FakeElement('input', {}, {value: ''});
+  picker.hidden = true;
+  early.hooks.setupComposer(scope('[data-stream-form]', [pressed.form]));
+  toggle.fire('click');
+  assert.equal(picker.hidden, true, 'Add location pressed before the Local Places script has loaded waits for it.');
+  assert.deepEqual(early.added.map((element) => element.src), ['https://example.test/assets/local-places.js?v=1'], 'Add location pressed first loads assets/local-places.js.');
+  early.runAdded(early.added[0]);
+  await tick(); await tick();
+  assert.equal(picker.hidden, false, 'Once the script has loaded, the picker opens for the Add location pressed before.');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  toggle.fire('click');
+  assert.equal(picker.hidden, true, 'Then Add location closes the picker, as Local Places does.');
+
   // The Stream Post editor's Local Places picker: the same rules.
   made = editorRequests(core);
   assert.deepEqual(made.map((request) => request.url).sort(), [
@@ -371,4 +468,5 @@ function composerRequests(endpoints, options = {}) {
   assert.equal(page.hooks.coreEndpoint('', ['comments.php']), '');
 
   console.log("PASS stream endpoints: Like, comments, link preview, Local Places (the composer's and the editor's), and heartbeat loaders request only same-origin core endpoints and ignore user content");
+  console.log("PASS script loads: stream.js loads the owner's tools, and the composer loads Local Places when it opens, only from their same-origin core addresses and never for user content");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

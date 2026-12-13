@@ -4,9 +4,12 @@
  * places endpoints and ignores pickers inside rendered user content. Needs
  * assets/shared.js, loaded before it.
  *
- * It sets up every picker on the page once the page has loaded.
- * window.BonumarkLocalPlaces.setup(root) sets up the pickers in root, such
- * as a composer that assets/stream.js loads later.
+ * The Stream Post editor loads it with the page. On public pages,
+ * assets/stream-owner.js loads it when the composer opens.
+ *
+ * It sets up every picker on the page once the page has loaded, or at once
+ * when it loads later. window.BonumarkLocalPlaces.setup(root) sets up the
+ * pickers in root, such as those of a composer shown later.
  */
 (function () {
   var shared = window.BonumarkShared;

@@ -5,7 +5,9 @@ const path = require('node:path');
 
 // A small DOM adapter exercises the shipped asynchronous handlers, without a browser dependency.
 // It also starts the whole script on pages marked as previews: the photo viewer starts, the live
-// interactions (Like, cards, Quick edit, Trash, comments, refresh, Load More) do not.
+// interactions (Like, cards, Quick edit, Trash, comments, refresh, Load More) do not. The owner's
+// tools are in assets/stream-owner.js, which stream.js loads only on a page that shows one: a
+// visitor's page loads no other script.
 class Element {
   constructor(attrs = {}) {
     this.attrs = attrs; this.dataset = {}; this.listeners = {}; this.disabled = false;
@@ -54,8 +56,8 @@ class CommentMount extends Element {
 const buttons = [button('post'), button('post'), button('other')];
 const links = [commentLink('post'), commentLink('post'), commentLink('other')];
 const mount = new CommentMount({'data-comments-endpoint': '/comments.php', 'data-comments-slug': 'post'});
-// The page loads stream.js from the site root, as core renders it.
-const streamScript = new Element({src: '/assets/stream.js?v=0.8.5'});
+// The page loads stream.js from the site root, as core renders it, naming the owner's script.
+const streamScript = new Element({src: '/assets/stream.js?v=0.8.5', 'data-stream-owner-script': '/assets/stream-owner.js?v=0.8.5'});
 const events = {}; const windowEvents = {}; const requests = []; let interval;
 const document = {
   readyState: 'loading', hidden: false, activeElement: null,
@@ -75,21 +77,27 @@ const context = {document, window, URL, Promise, Date, console,
   fetch(url, options) { return new Promise((resolve, reject) => requests.push({url, options, resolve, reject})); }
 };
 let source = fs.readFileSync(path.join(__dirname, '../assets/stream.js'), 'utf8');
-source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {hydrateLikes, setupLikes, setupComments, setupPublicInteractionRefresh, submitComposer, setupCards}; }());');
+source = source.replace(/\}\(\)\);\s*$/, 'window.testHooks = {hydrateLikes, setupLikes, setupComments, setupPublicInteractionRefresh, setupCards}; }());');
+// The composer's submit, from the owner's script.
+let ownerSource = fs.readFileSync(path.join(__dirname, '../assets/stream-owner.js'), 'utf8');
+ownerSource = ownerSource.replace(/\}\(\)\);\s*$/, 'window.ownerHooks = {submitComposer}; }());');
 // Public pages load assets/shared.js before stream.js.
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/shared.js'), 'utf8'), context);
 vm.runInContext(source, context);
-const api = window.testHooks;
+vm.runInContext(ownerSource, context);
+const api = Object.assign({}, window.testHooks, window.ownerHooks);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 // Starts shared.js and stream.js, as a page does, on a page whose body has bodyClass, and reports
-// which live interactions started.
+// which live interactions started. The owner's page shows Quick edit and Move to trash; when
+// stream.js adds a script element for assets/stream-owner.js, the script runs and the element
+// reports it loaded, as a browser does. A visitor's page shows neither.
 class PageElement extends Element {
   closest() { return null; }
   removeAttribute(k) { delete this.attrs[k]; }
   appendChild(e) { (this.appended ||= []).push(e); return e; }
 }
-async function startPage(bodyClass) {
+async function startPage(bodyClass, owner = true) {
   const like = button('post'); const card = new PageElement({'data-stream-url': '/post/'});
   const quickEdit = new PageElement(); const trash = new PageElement();
   const comments = new CommentMount({'data-comments-endpoint': '/comments.php', 'data-comments-slug': 'post'});
@@ -98,9 +106,10 @@ async function startPage(bodyClass) {
   const seen = {requests: 0, intervals: 0, documentEvents: [], windowEvents: []};
   const pageDocument = {readyState: 'complete', hidden: false, activeElement: null, body,
     addEventListener(k) { seen.documentEvents.push(k); }, getElementById() { return null; },
-    querySelector(k) { return ({'.pagination-load-more': pagination, '.pagination-load-more .pagination-older a': more, '.stream-feed': feed})[k] || null; },
-    querySelectorAll(k) { return ({'[data-stream-like]': [like], '[data-stream-card]': [card], '[data-stream-quick-edit-form]': [quickEdit],
-      '[data-stream-trash-form]': [trash], '[data-comments-mount]': [comments], 'script[src]': [streamScript]})[k] || []; },
+    querySelector(k) { return ({'.pagination-load-more': pagination, '.pagination-load-more .pagination-older a': more, '.stream-feed': feed, 'script[data-stream-owner-script]': streamScript})[k] || null; },
+    querySelectorAll(k) { return ({'[data-stream-like]': [like], '[data-stream-card]': [card], '[data-stream-quick-edit-form]': owner ? [quickEdit] : [],
+      '[data-stream-trash-form]': owner ? [trash] : [], '[data-stream-quick-edit-form], [data-stream-trash-form]': owner ? [quickEdit, trash] : [],
+      '[data-comments-mount]': [comments], 'script[src]': [streamScript]})[k] || []; },
     createElement() { return new PageElement(); }};
   const pageWindow = {location: {href: 'https://example.test/'}, addEventListener(k) { seen.windowEvents.push(k); },
     setInterval() { seen.intervals++; }, setTimeout() {}};
@@ -108,7 +117,14 @@ async function startPage(bodyClass) {
     CustomEvent: context.CustomEvent, FormData: context.FormData, fetch() { seen.requests++; return new Promise(() => {}); }});
   for (const script of ['shared.js', 'stream.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/' + script), 'utf8'), page);
   await tick();
+  const loaded = (body.appended || []).filter(e => typeof e.src === 'string').map(e => e.src);
+  for (const element of (body.appended || []).filter(e => typeof e.src === 'string' && /\/assets\/stream-owner\.js\?/.test(e.src))) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/stream-owner.js'), 'utf8'), page);
+    element.listeners.load();
+  }
+  await tick();
   return {
+    scripts: loaded,
     viewer: (body.appended || []).some(e => 'data-stream-media-viewer-modal' in e.attrs) && seen.documentEvents.includes('keydown'),
     live: {like: Object.keys(like.listeners), card: Object.keys(card.listeners).includes('click'),
       quickEdit: quickEdit.dataset.quickEditInitialized === '1' || body.classList.contains('stream-quick-edit-enhanced'),
@@ -233,14 +249,20 @@ function counts(likes, comments) {
   // Preview mode: both preview body classes leave every live interaction out.
   const started = await startPage('');
   assert.equal(started.viewer, true);
+  assert.deepEqual(started.scripts, ['https://example.test/assets/stream-owner.js?v=0.8.5'], "The owner's page loads the owner's script, once, from the address stream.js's element names.");
   assert.deepEqual(started.live, {like: ['click'], card: true, quickEdit: true, trash: ['submit'], comments: true, loadMore: ['click'], refresh: 3, requests: 2});
+  const visitor = await startPage('', false);
+  assert.deepEqual(visitor.scripts, [], "A visitor's page, with no composer, Quick edit or Move to trash, loads no other script.");
+  assert.deepEqual(visitor.live, {like: ['click'], card: true, quickEdit: false, trash: [], comments: true, loadMore: ['click'], refresh: 3, requests: 2});
   for (const previewClass of ['is-preview-mode', 'bonumark-preview-mode']) {
     const preview = await startPage(previewClass);
     assert.equal(preview.viewer, true, previewClass + ': the photo viewer starts');
+    assert.deepEqual(preview.scripts, [], previewClass + ": a preview loads no owner's script for Quick edit or Move to trash");
     assert.deepEqual(preview.live, {like: [], card: false, quickEdit: false, trash: [], comments: false, loadMore: [], refresh: 0, requests: 0}, previewClass);
   }
   console.log('PASS card selection, pointer drag, child control, modified click, blank-space and self-navigation guards; comment busy/focus contract');
   console.log('PASS composer: rejected input, interrupted response, retained attachments, corrected retry');
   console.log('PASS public interactions: initial/duplicate surfaces, ordering, local Like, async comment, draft retention, remote removal and visible-only polling');
+  console.log("PASS owner's tools: the owner's page loads assets/stream-owner.js once, which starts Quick edit and Trash; a visitor's page loads no other script");
   console.log('PASS preview mode: is-preview-mode and bonumark-preview-mode pages start the photo viewer and no Like, card, Quick edit, Trash, comment, refresh or Load More handler, and send no request');
 })().catch(error => {console.error(error); process.exitCode = 1;});

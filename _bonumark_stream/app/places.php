@@ -398,8 +398,9 @@ function bms_place_request_fields(string $currentSlug = ''): array
 /**
  * The script of the Local Places picker on an Admin screen that shows
  * bms_place_picker_markup(): assets/local-places.js. It uses
- * assets/shared.js, which the Admin layout loads first. Public pages with a
- * composer load both through their templates.
+ * assets/shared.js, which the Admin layout loads first. On public pages the
+ * composer loads it when it opens (assets/stream-owner.js), from the address
+ * the picker names in data-local-places-script.
  */
 function bms_place_picker_script_tags(): void
 {
@@ -422,7 +423,7 @@ function bms_place_picker_markup(array $page = [], string $context = 'editor'): 
 
     ob_start();
     ?>
-    <div id="<?= htmlspecialchars($pickerId, ENT_QUOTES, 'UTF-8') ?>" class="local-places-picker local-places-picker-<?= htmlspecialchars($context, ENT_QUOTES, 'UTF-8') ?>" data-local-places data-nearby-endpoint="<?= htmlspecialchars($nearbyEndpoint, ENT_QUOTES, 'UTF-8') ?>" data-save-endpoint="<?= htmlspecialchars($saveEndpoint, ENT_QUOTES, 'UTF-8') ?>"<?= $context === 'front' ? ' hidden' : '' ?>>
+    <div id="<?= htmlspecialchars($pickerId, ENT_QUOTES, 'UTF-8') ?>" class="local-places-picker local-places-picker-<?= htmlspecialchars($context, ENT_QUOTES, 'UTF-8') ?>" data-local-places data-nearby-endpoint="<?= htmlspecialchars($nearbyEndpoint, ENT_QUOTES, 'UTF-8') ?>" data-save-endpoint="<?= htmlspecialchars($saveEndpoint, ENT_QUOTES, 'UTF-8') ?>"<?= $context === 'front' ? ' data-local-places-script="' . htmlspecialchars(bms_asset_url('assets/local-places.js'), ENT_QUOTES, 'UTF-8') . '" hidden' : '' ?>>
       <input type="hidden" name="location_control_present" value="1">
       <input type="hidden" name="location_place_id" value="<?= $selectedId ?>" data-place-id>
       <input type="hidden" name="location_display_mode" value="<?= htmlspecialchars($selectedMode, ENT_QUOTES, 'UTF-8') ?>" data-place-display-mode>

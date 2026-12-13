@@ -260,6 +260,8 @@ function bms_handle_account_route(): void
         'site_name' => (string)bms_setting_or_config('site_name'),
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),
+        // The Profile editor's links, Featured work and photos.
+        'profile_editor_script_url' => $user && $accountSection === 'profile' ? bms_asset_url('assets/profile-editor.js') : '',
         'sign_out_script_url' => bms_asset_url('assets/sign-out.js'),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
         'favicon_tags' => bms_site_favicon_tags(),

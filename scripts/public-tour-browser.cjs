@@ -404,7 +404,9 @@ function forcedTargets() {
       }});
     });
     for (const [panel, toggle, wait] of [['schedule', '[data-stream-schedule-toggle]', '[data-stream-schedule-panel]:not([hidden])'],
-      ['location', '[data-local-places-toggle]', null], ['more', '[data-stream-more-menu] > summary', '[data-stream-more-menu][open]'],
+      // Add location opens the picker once its script, which the composer
+      // loads when it opens, has loaded.
+      ['location', '[data-local-places-toggle]', '[data-stream-form] [data-local-places]:not([hidden])'], ['more', '[data-stream-more-menu] > summary', '[data-stream-more-menu][open]'],
       ['advanced', '[data-stream-advanced-toggle]', '[data-stream-advanced-panel]:not([hidden])']]) {
       await attempt(prefix + 'owner-composer-' + panel, async () => {
         await go('/');

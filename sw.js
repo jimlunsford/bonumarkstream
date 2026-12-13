@@ -1,14 +1,14 @@
 const BMS_CACHE_NAME = 'bonumark-stream-static-v0.8.7';
 const BMS_CACHE_PREFIX = 'bonumark-stream-static-';
 // Site Identity PWA icons use versioned dynamic URLs and are intentionally not cached here.
-// Only files public pages load: every visitor's worker installs these. Other
-// files under assets/, the Admin's included, are cached when a page under the
+// Only files every visitor's public pages load: every visitor's worker
+// installs these. Other files under assets/, the owner's tools, the Local
+// Places picker and the Admin's included, are cached when a page under the
 // worker first uses them.
 const BMS_STATIC_ASSETS = [
   'assets/style.css',
   'assets/shared.js',
   'assets/stream.js',
-  'assets/local-places.js',
   'assets/pwa.js'
 ];
 

@@ -123,8 +123,7 @@ if (!function_exists('ml_close_document')) {
       <?= (string)($data['footer_html'] ?? '') ?>
     </div>
   </div>
-  <?php if ((string)($data['script_url'] ?? '') !== ''): ?><?php if ((string)($data['shared_script_url'] ?? '') !== ''): ?><script src="<?= ml_h((string)$data['shared_script_url']) ?>" defer></script><?php endif; ?><script src="<?= ml_h((string)$data['script_url']) ?>" defer></script><?php endif; ?>
-  <?php if ((string)($data['local_places_script_url'] ?? '') !== ''): ?><script src="<?= ml_h((string)$data['local_places_script_url']) ?>" defer></script><?php endif; ?>
+  <?php if ((string)($data['script_url'] ?? '') !== ''): ?><?php if ((string)($data['shared_script_url'] ?? '') !== ''): ?><script src="<?= ml_h((string)$data['shared_script_url']) ?>" defer></script><?php endif; ?><script src="<?= ml_h((string)$data['script_url']) ?>"<?php if ((string)($data['owner_script_url'] ?? '') !== ''): ?> data-stream-owner-script="<?= ml_h((string)$data['owner_script_url']) ?>"<?php endif; ?> defer></script><?php endif; ?>
 <?= (string)($data['theme_script_tags'] ?? '') ?></body>
 </html>
 <?php

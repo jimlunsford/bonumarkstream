@@ -3,9 +3,11 @@
  * JavaScript cleanup, static checks (Work 59B). No database or server is
  * used.
  *
- * 1. The dead code Work 59B removed stays gone: in assets/stream.js the
- *    unused clearPreview, the copy-link buttons for data-copy-url and the
- *    data-stream-counter counter, which no template emits; in
+ * 1. The dead code Work 59B removed stays gone: in assets/stream.js, and
+ *    in assets/stream-owner.js and assets/profile-editor.js, which hold code
+ *    it held before Work 65G, the unused clearPreview, the copy-link buttons
+ *    for data-copy-url and the data-stream-counter counter, which no
+ *    template emits; in
  *    assets/editor.js the select-all handler that assets/admin.js replaced.
  *    No template emits the markup they served, and admin.js still serves
  *    data-select-all.
@@ -195,13 +197,13 @@ JS;
 $expect(cleanup_code($sample, true) === $kept, 'The tokenizer removes comments and keeps strings, regular expressions and template code');
 $expect(cleanup_code($sample, false) === $code, 'Without strings, the tokenizer keeps only code');
 
-$stream = cleanup_code($scripts['assets/stream.js'] ?? '', true);
+$stream = cleanup_code(($scripts['assets/stream.js'] ?? '') . "\n" . ($scripts['assets/stream-owner.js'] ?? '') . "\n" . ($scripts['assets/profile-editor.js'] ?? ''), true);
 $editor = cleanup_code($scripts['assets/editor.js'] ?? '', true);
 $admin = cleanup_code($scripts['assets/admin.js'] ?? '', true);
 
 // 1. The removed code.
 $left = cleanup_present($stream, ['clearPreview', 'setupCopyLinks', 'data-copy-url', 'copyInitialized', 'data-stream-counter', 'updateCounter', 'near-limit']);
-$expect($left === [], 'assets/stream.js has no clearPreview, copy-link buttons or post counter' . ($left === [] ? '' : ': still ' . implode(', ', $left)));
+$expect($left === [], 'assets/stream.js, assets/stream-owner.js and assets/profile-editor.js have no clearPreview, copy-link buttons or post counter' . ($left === [] ? '' : ': still ' . implode(', ', $left)));
 $left = cleanup_present($editor, ['attachSelectAll', 'data-select-all']);
 $expect($left === [], 'assets/editor.js has no select-all handler' . ($left === [] ? '' : ': still ' . implode(', ', $left)));
 $expect(str_contains($admin, 'function attachSelectAllControls') && str_contains($admin, "querySelectorAll('[data-select-all]')"), 'assets/admin.js serves the data-select-all controls');
