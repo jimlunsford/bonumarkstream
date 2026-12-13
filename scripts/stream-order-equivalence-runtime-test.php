@@ -424,7 +424,8 @@ function equivalence_expected_lists(string $site, int $archivePages): array
                     $lists['admin ' . $status . ' ' . $sort . ' "' . $q . '"'] = array_map(static function (array $item): string {
                         $itemStatus = (string)($item['content_status'] ?? 'draft');
                         $type = $itemStatus === 'published' ? 'published' : ($itemStatus === 'scheduled' ? 'scheduled' : ($itemStatus === 'trash' ? 'trash' : 'draft'));
-                        return $type . '|' . ($type === 'trash' ? (string)(int)$item['trash_id'] : (string)($item['filename'] ?? ''));
+                        // Admin selects a post by its id (Work 65F).
+                        return $type . '|' . ($type === 'trash' ? (string)(int)$item['trash_id'] : (string)(int)($item['post_id'] ?? 0));
                     }, $items);
                 }
             }
@@ -541,7 +542,9 @@ bts_section('Stream order equivalence', static function () use ($source, $report
         $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'stream'], 'id DESC');
         return ['status' => (string)($row['status'] ?? ''), 'is_pinned' => (int)($row['is_pinned'] ?? -1), 'pinned_at' => $row['pinned_at'] ?? null, 'body' => trim((string)($row['content_body'] ?? ''))];
     };
-    $editor = '/admin/edit.php?type=published&file=june-nine.md';
+    // Admin addresses a post by its id (Work 65F).
+    $editorOf = static fn(string $slug): string => '/admin/edit.php?id=' . (int)(bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'stream'], 'id DESC')['id'] ?? 0);
+    $editor = $editorOf('june-nine');
     $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
     bts_request($site, $editor, $owner, ['body_markdown' => 'June nine, saved again.', 'stream_submit_action' => 'save'] + $fields);
     $saved = $pin('june-nine');
@@ -551,7 +554,7 @@ bts_section('Stream order equivalence', static function () use ($source, $report
     bts_request($site, '/admin/unpublish.php', $owner, ['csrf_token' => bts_token($content), 'file' => 'gap-after.md']);
     $drafted = $pin('gap-after');
     bts_check($drafted['status'] === 'draft' && $drafted['is_pinned'] === 0 && $drafted['pinned_at'] === null, 'A pinned post moved back to drafts is no longer pinned (' . bts_show($drafted) . ')');
-    $draftEditor = '/admin/edit.php?type=draft&file=gap-after.md';
+    $draftEditor = $editorOf('gap-after');
     $fields = bts_form_fields(bts_request($site, $draftEditor, $owner)['body'], 'name="body_markdown"');
     bts_request($site, $draftEditor, $owner, ['stream_submit_action' => 'publish'] + $fields);
     $republished = $pin('gap-after');

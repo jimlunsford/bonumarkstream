@@ -273,7 +273,7 @@ const editorState = (element, selectors) => {
         if (mode) await page.locator('[data-editor-mode="' + mode + '"]').click();
       }
     };
-    for (const [screen, url, field] of [['edit.php', '/admin/edit.php?type=published&file=' + args.post, 'stream_final_url'], ['page-edit.php', '/admin/page-edit.php?type=published&file=' + args.page, 'page_final_url']]) {
+    for (const [screen, url, field] of [['edit.php', '/admin/edit.php?id=' + args.postId, 'stream_final_url'], ['page-edit.php', '/admin/page-edit.php?id=' + args.pageId, 'page_final_url']]) {
       await step(screen + ' Copy', async () => {
         await page.goto(base + url);
         await page.locator('[data-side-card-toggle]').first().waitFor({state: 'attached'});
@@ -345,7 +345,7 @@ const editorState = (element, selectors) => {
     // The Page URL card: shown by default, its previews follow the slug,
     // and a new Page's follow its title.
     await step('page-edit.php Page URL', async () => {
-      await page.goto(base + '/admin/page-edit.php?type=published&file=' + args.page);
+      await page.goto(base + '/admin/page-edit.php?id=' + args.pageId);
       const card = page.locator('[data-editor-card="page-url"]');
       await card.waitFor({state: 'attached'});
       const previews = () => page.evaluate(() => {
@@ -381,7 +381,7 @@ const editorState = (element, selectors) => {
     const galleryLine = async () => ({text: (await galleryCount.textContent()).trim(), error: await galleryCount.evaluate((element) => element.classList.contains('is-error'))});
     const galleryPaths = () => page.locator('[data-editor-photo-gallery-fields] input[name="media_gallery[]"]').evaluateAll((inputs) => inputs.map((input) => input.value));
     await step('edit.php gallery', async () => {
-      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await page.goto(base + '/admin/edit.php?id=' + args.postId);
       await page.locator('[data-side-card-toggle]').first().waitFor({state: 'attached'});
       await reveal(galleryAdd);
       result.gallery.initial = await galleryLine();
@@ -416,7 +416,7 @@ const editorState = (element, selectors) => {
     });
 
     // Confirmations on the revision screens.
-    for (const [screen, url] of [['revisions.php', '/admin/revisions.php?slug=' + args.slug + '&view=' + args.revision], ['compare-revision.php', '/admin/compare-revision.php?id=' + args.revision]]) {
+    for (const [screen, url] of [['revisions.php', '/admin/revisions.php?post_id=' + args.postId + '&view=' + args.revision], ['compare-revision.php', '/admin/compare-revision.php?id=' + args.revision]]) {
       await step(screen + ' confirmation', async () => {
         await page.goto(base + url);
         const form = page.locator('form[data-confirm]').first();
@@ -539,7 +539,7 @@ const editorState = (element, selectors) => {
       }));
     });
     await step('edit.php Local Places picker', async () => {
-      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await page.goto(base + '/admin/edit.php?id=' + args.postId);
       await page.locator('.editor-location-card [data-side-card-toggle]').waitFor({state: 'attached'});
       if (await page.locator('.editor-location-card.is-collapsed').count()) {
         await page.locator('.editor-location-card [data-side-card-toggle]').click();
@@ -558,7 +558,7 @@ const editorState = (element, selectors) => {
     // Last, as it saves a place at the device's location: the picker's
     // add-place dialog.
     await step('edit.php add place', async () => {
-      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await page.goto(base + '/admin/edit.php?id=' + args.postId);
       await page.locator('.editor-location-card [data-side-card-toggle]').waitFor({state: 'attached'});
       if (await page.locator('.editor-location-card.is-collapsed').count()) {
         await page.locator('.editor-location-card [data-side-card-toggle]').click();
@@ -596,7 +596,7 @@ const editorState = (element, selectors) => {
     await step('edit.php waiting Markdown file', async () => {
       await page.setViewportSize({width: 390, height: 844});
       fs.writeFileSync(args.waiting, '---\ntitle: Loading post\nslug: loading-post\nstatus: published\n---\n\nA newer file, waiting to be imported.\n');
-      await page.goto(base + '/admin/edit.php?type=published&file=' + args.post);
+      await page.goto(base + '/admin/edit.php?id=' + args.postId);
       await Promise.all([page.waitForNavigation(), page.locator('.publish-main-button').first().click()]);
       result.waitingFile = await page.evaluate(() => ({
         notices: Array.from(document.querySelectorAll('.notice-stack .flash.notice')).map((notice) => {

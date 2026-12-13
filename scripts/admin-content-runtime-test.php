@@ -53,18 +53,34 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/fixtures/disposable-site.php';
 bts_require_database();
 
-/** Read submitted record identities rather than matching preview text or menus. */
+/**
+ * Read submitted record identities rather than matching preview text or
+ * menus: each record names its post by id (Work 65F), read here as its slug.
+ */
 function bms_content_test_record_slugs(string $html): array
 {
+    global $pdo, $prefix;
     preg_match_all('/<input\b[^>]*name="selected\[\]"[^>]*value="([^"]+)"/', $html, $matches);
     $slugs = [];
     foreach ($matches[1] as $value) {
         $parts = explode('|', html_entity_decode($value, ENT_QUOTES, 'UTF-8'), 2);
         if (($parts[0] ?? '') !== 'trash') {
-            $slugs[] = pathinfo($parts[1] ?? '', PATHINFO_FILENAME);
+            $statement = $pdo->prepare("SELECT slug FROM `{$prefix}posts` WHERE id=?");
+            $statement->execute([(int)($parts[1] ?? 0)]);
+            $slugs[] = (string)$statement->fetchColumn();
         }
     }
     return $slugs;
+}
+
+/** The id of the post whose file is $file in $section; Admin addresses a post by its id (Work 65F). 0 when there is none. */
+function cm_file_id(string $site, string $section, string $file): int
+{
+    return (int)bts_run($site, <<<'PHP'
+        $stmt = $pdo->prepare('SELECT id FROM `' . $prefix . 'posts` WHERE markdown_path = ? ORDER BY id LIMIT 1');
+        $stmt->execute(['content/' . $arguments['section'] . '/' . $arguments['file']]);
+        bts_out((int)$stmt->fetchColumn());
+        PHP, ['section' => $section, 'file' => $file]);
 }
 
 function bms_content_test_status(PDO $pdo, string $prefix, string $slug): string
@@ -121,7 +137,7 @@ function rr_pages(string $site, string $slug): array
 /** Save a Page through the Page editor with a new body, as the editor form submits it. */
 function rr_page_save(string $site, array &$cookies, string $type, string $file, string $body): array
 {
-    $path = '/admin/page-edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    $path = '/admin/page-edit.php?id=' . cm_file_id($site, $type === 'published' ? 'pages/published' : 'pages/drafts', $file);
     $editor = bts_request($site, $path, $cookies);
     if ($editor['status'] !== 200) {
         throw new RuntimeException('The Page editor did not open ' . $file . ' (HTTP ' . $editor['status'] . ').');
@@ -155,7 +171,7 @@ function rr_diff(string $html): array
 /** Save a post through the full editor with a new body, as the editor form submits it. */
 function rr_editor_save(string $site, array &$cookies, string $type, string $file, string $body): array
 {
-    $path = '/admin/edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    $path = '/admin/edit.php?id=' . cm_file_id($site, $type === 'draft' ? 'drafts' : $type, $file);
     $editor = bts_request($site, $path, $cookies);
     if ($editor['status'] !== 200) {
         throw new RuntimeException('The editor did not open ' . $file . ' (HTTP ' . $editor['status'] . ').');
@@ -346,7 +362,8 @@ foreach ($expected as $status => $slugs) {
     $pages[$status] = $response['body'];
 }
 $trashPage = bts_request($site, '/admin/content.php?status=trash', $owner);
-bts_expect(str_contains($trashPage['body'], 'value="trash|' . $trashId . '"') && !str_contains($trashPage['body'], 'file=alpha.md'), 'Trash filter exposes only the trash record');
+$alphaId = cm_file_id($site, 'drafts', 'alpha.md');
+bts_expect(str_contains($trashPage['body'], 'value="trash|' . $trashId . '"') && !str_contains($trashPage['body'], 'id=' . $alphaId . '"') && bms_content_test_record_slugs($trashPage['body']) === [], 'Trash filter exposes only the trash record');
 bts_expect(str_contains($trashPage['body'], 'name="empty_trash"') && str_contains($trashPage['body'], 'value="restore"') && str_contains($trashPage['body'], 'value="delete_permanent"'), 'Trash retains empty, bulk restore and permanent-delete controls');
 bts_expect(str_contains($pages['published'], 'Jan 4, 2026 8:00 AM'), 'Published UTC timestamp is displayed in the saved Indianapolis timezone');
 bts_expect(str_contains($pages['scheduled'], 'Scheduled') && str_contains($pages['scheduled'], (new DateTimeImmutable($scheduledUtc, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('America/Indiana/Indianapolis'))->format('M j, Y g:i A')), 'Scheduled record displays its status and correct site-local publication time');
@@ -362,15 +379,17 @@ bts_expect(bms_content_test_record_slugs($response['body']) === ['alpha', 'bravo
 $response = bts_request($site, '/admin/content.php?status=unexpected&sort=unexpected', $owner);
 bts_expect(bms_content_test_record_slugs($response['body']) === $expected['all'], 'Unknown status and sort retain safe existing defaults');
 
+// Each record's screens address its post by id (Work 65F).
 foreach (['draft' => 'alpha', 'scheduled' => 'charlie', 'published' => 'delta'] as $status => $slug) {
     $links = bts_links($pages[$status]);
+    $recordId = cm_file_id($site, $status === 'draft' ? 'drafts' : $status, $slug . '.md');
     foreach (['edit.php', 'quick-edit.php', 'preview.php'] as $endpoint) {
-        $wanted = '/admin/' . $endpoint . '?type=' . $status . '&file=' . $slug . '.md';
+        $wanted = '/admin/' . $endpoint . '?id=' . $recordId;
         bts_expect((bool)array_filter($links, static fn(array $link): bool => $link['href'] === $wanted), $status . ' retains its record-specific ' . $endpoint . ' destination');
         $response = bts_request($site, $wanted, $owner);
         bts_expect($response['status'] === 200, $status . ' ' . $endpoint . ' remains operational');
     }
-    bts_expect((bool)array_filter($links, static fn(array $link): bool => $link['href'] === '/admin/revisions.php?slug=' . $slug), $status . ' retains its record-specific revision history');
+    bts_expect((bool)array_filter($links, static fn(array $link): bool => $link['href'] === '/admin/revisions.php?post_id=' . $recordId), $status . ' retains its record-specific revision history');
 }
 $view = array_filter(bts_links($pages['published']), static fn(array $link): bool => $link['href'] === '/stream/delta/' && ($link['target'] ?? '') === '_blank' && str_contains($link['rel'] ?? '', 'noopener'));
 bts_expect($view !== [], 'Published record retains a safe View post link to its public URL');
@@ -433,14 +452,14 @@ $response = bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $t
 bts_expect($response['status'] === 302 && bms_content_test_status($pdo, $prefix, 'alpha') === 'published', 'Record-specific Publish retains full-editor draft content');
 $response = bts_request($site, '/admin/quick-edit.php?type=published&file=alpha.md', $owner, ['csrf_token' => $token, 'type' => 'published', 'file' => 'alpha.md', 'stream_title' => 'Quick edited fixture', 'stream_slug' => 'alpha', 'stream_status' => 'published', 'stream_date' => '2026-01-01', 'stream_description' => 'Quick edited description']);
 bts_expect($response['status'] === 302 && $pdo->query("SELECT title FROM `{$prefix}posts` WHERE slug='alpha'")->fetchColumn() === 'Quick edited fixture', 'Quick Edit persists metadata through its existing endpoint');
-$response = bts_request($site, '/admin/revisions.php?slug=alpha', $owner);
+$response = bts_request($site, '/admin/revisions.php?post_id=' . $alphaId, $owner);
 bts_expect($response['status'] === 200 && (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}revisions` WHERE slug='alpha'")->fetchColumn() > 0, 'Published Quick Edit retains a reachable revision history');
 
 $localSchedule = (new DateTimeImmutable('+5 days', new DateTimeZone('America/Indiana/Indianapolis')))->setTime(10, 45);
 $response = bts_request($site, '/admin/quick-edit.php?type=draft&file=bravo.md', $owner, ['csrf_token' => $token, 'type' => 'draft', 'file' => 'bravo.md', 'stream_title' => 'Scheduled through Quick Edit', 'stream_slug' => 'bravo', 'stream_status' => 'scheduled', 'stream_date' => '2026-01-02', 'stream_scheduled_at' => $localSchedule->format('Y-m-d\TH:i')]);
 $storedSchedule = $pdo->query("SELECT scheduled_at FROM `{$prefix}posts` WHERE slug='bravo'")->fetchColumn();
 bts_expect($response['status'] === 302 && bms_content_test_status($pdo, $prefix, 'bravo') === 'scheduled' && $storedSchedule === $localSchedule->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'), 'Quick Edit scheduling converts site-local time to the exact UTC storage time');
-$response = bts_request($site, '/admin/quick-edit.php?type=scheduled&file=bravo.md', $owner);
+$response = bts_request($site, '/admin/quick-edit.php?id=' . cm_file_id($site, 'scheduled', 'bravo.md'), $owner);
 bts_expect(str_contains($response['body'], 'value="' . $localSchedule->format('Y-m-d\TH:i') . '"') && str_contains($response['body'], 'America/Indiana/Indianapolis'), 'Scheduled editor round-trips local time and identifies its timezone');
 
 $beforeSecurity = $pdo->query("SELECT id,status,title,content_body,is_pinned,scheduled_at FROM `{$prefix}posts` ORDER BY id")->fetchAll();
@@ -520,7 +539,7 @@ bts_section('Saving keeps a revision', static function () use ($site, &$owner, &
     $view = bts_request($site, '/admin/revisions.php?view=' . $state['first'], $owner);
     bts_check($view['status'] === 200 && preg_match('#<textarea class="revision-source-view" readonly>([^<]*)</textarea>#', $view['body'], $textarea) === 1
         && rr_text(html_entity_decode($textarea[1], ENT_QUOTES, 'UTF-8')) === RR_ORIGINAL, 'View Content shows the revision text');
-    $list = bts_request($site, '/admin/revisions.php?slug=harbor-fixture', $owner);
+    $list = bts_request($site, '/admin/revisions.php?post_id=' . $state['post'], $owner);
     bts_check($list['status'] === 200 && str_contains($list['body'], 'compare-revision.php?id=' . $state['first']), 'Revisions lists the revision with a Compare link');
 });
 
@@ -563,7 +582,7 @@ bts_section('Requests that may not restore change nothing', static function () u
 bts_section('Restore Over Current', static function () use ($site, &$owner, &$guest, &$state): void {
     $restored = rr_restore($site, $owner, $state['first'], 'current');
     bts_expect($restored['status'] === 302, 'Restore Over Current answers with a redirect (HTTP ' . $restored['status'] . ')');
-    bts_check(str_contains($restored['location'], '/admin/edit.php?type=published&file=' . rawurlencode($state['file'])), 'It opens the published post in the editor');
+    bts_check(str_ends_with($restored['location'], '/admin/edit.php?id=' . $state['post']), 'It opens the published post in the editor');
 
     $posts = rr_posts($site, 'harbor-fixture');
     bts_check(count($posts) === 1 && (int)$posts[0]['id'] === $state['post'] && $posts[0]['status'] === 'published' && basename((string)$posts[0]['markdown_path']) === $state['file'],
@@ -596,7 +615,7 @@ bts_section('Restore as Draft, and over a draft', static function () use ($site,
     bts_check(str_starts_with((string)$draft['slug'], 'harbor-fixture-revision-') && rr_text($draft['content_body']) === RR_EDITED,
         'The draft holds the revision text under a slug of its own');
     $draftFile = basename((string)$draft['markdown_path']);
-    bts_check(str_contains($restored['location'], '/admin/edit.php?type=draft&file=' . rawurlencode($draftFile)), 'It opens the new draft in the editor');
+    bts_check(str_ends_with($restored['location'], '/admin/edit.php?id=' . (int)$draft['id']), 'It opens the new draft in the editor');
     $editor = bts_request($site, $restored['location'], $owner);
     bts_check(str_contains(rr_flash($editor['body']), 'Revision restored as a new draft: “' . $state['title'] . '”. Review it before publishing.'), 'The owner is told a draft was made');
     $published = array_values(array_filter($posts, static fn(array $post): bool => $post['status'] === 'published'))[0] ?? [];
@@ -610,7 +629,7 @@ bts_section('Restore as Draft, and over a draft', static function () use ($site,
     $draftRevision = end($draftRevisions) ?: [];
     bts_expect(($draftRevision['status'] ?? '') === 'draft' && rr_text($draftRevision['content_body'] ?? '') === RR_EDITED, 'Saving the draft keeps its text as a draft revision');
     $over = rr_restore($site, $owner, (int)$draftRevision['id'], 'current');
-    bts_check($over['status'] === 302 && str_contains($over['location'], '/admin/edit.php?type=draft&file=' . rawurlencode($draftFile)), 'Restore Over Current opens the draft in the editor');
+    bts_check($over['status'] === 302 && str_ends_with($over['location'], '/admin/edit.php?id=' . (int)$draft['id']), 'Restore Over Current opens the draft in the editor');
     $editor = bts_request($site, $over['location'], $owner);
     bts_check(str_contains(rr_flash($editor['body']), 'Revision restored over the current draft: “' . $state['title'] . '”.'), 'The owner is told the draft was restored');
     $posts = rr_posts($site, 'harbor-fixture');
@@ -742,17 +761,18 @@ bts_section('Pages keep revisions', static function () use ($site, &$owner, &$gu
         'The revision holds the text the save replaced, for the same published Page');
     $pageRevision = (int)$revisions[0]['id'];
 
-    $editor = bts_request($site, '/admin/page-edit.php?type=published&file=lighthouse.md', $owner);
-    bts_check(preg_match('#<span>Saved versions</span><strong>1</strong>#', $editor['body']) === 1 && str_contains($editor['body'], 'href="/admin/revisions.php?type=page&amp;slug=lighthouse"'),
+    // The Page's revisions are addressed by the Page's id (Work 65F).
+    $editor = bts_request($site, '/admin/page-edit.php?id=' . $pageId, $owner);
+    bts_check(preg_match('#<span>Saved versions</span><strong>1</strong>#', $editor['body']) === 1 && str_contains($editor['body'], 'href="/admin/revisions.php?post_id=' . $pageId . '"'),
         'The Page editor counts the Page\'s revisions and links to them');
     $list = bts_request($site, '/admin/pages.php', $owner);
-    bts_check(str_contains($list['body'], 'href="/admin/revisions.php?type=page&amp;slug=lighthouse"'), 'The Pages list links the Page to its revisions');
+    bts_check(str_contains($list['body'], 'href="/admin/revisions.php?post_id=' . $pageId . '"'), 'The Pages list links the Page to its revisions');
 
     $compareLink = static fn(int $id): string => 'compare-revision.php?id=' . $id . '"';
-    $list = bts_request($site, '/admin/revisions.php?type=page&slug=lighthouse', $owner);
+    $list = bts_request($site, '/admin/revisions.php?post_id=' . $pageId, $owner);
     bts_check($list['status'] === 200 && str_contains($list['body'], 'Page revisions: lighthouse') && str_contains($list['body'], $compareLink($pageRevision)) && !str_contains($list['body'], $compareLink($streamRevision)),
         'Page revisions lists the Page\'s revision, and not the Stream Post\'s of the same slug');
-    $list = bts_request($site, '/admin/revisions.php?slug=lighthouse', $owner);
+    $list = bts_request($site, '/admin/revisions.php?post_id=' . $streamId, $owner);
     bts_check(str_contains($list['body'], $compareLink($streamRevision)) && !str_contains($list['body'], $compareLink($pageRevision)), 'The Stream Post\'s revisions do not list the Page\'s');
     $list = bts_request($site, '/admin/revisions.php', $owner);
     bts_check(!str_contains($list['body'], $compareLink($pageRevision)), 'Nor does the list of all Stream Post revisions');
@@ -764,10 +784,10 @@ bts_section('Pages keep revisions', static function () use ($site, &$owner, &$gu
         && rr_text(html_entity_decode($textarea[1], ENT_QUOTES, 'UTF-8')) === RP_ORIGINAL && str_contains($view['body'], '<th>Page</th>'), 'View Content shows the Page revision\'s text among the Page\'s revisions');
     $compare = bts_request($site, '/admin/compare-revision.php?id=' . $pageRevision, $owner);
     bts_check_same(rr_diff($compare['body']), [['same', 'Lighthouse line stays.'], ['removed', 'Original beam line.'], ['added', 'Edited beam line.']], 'Compare of the Page revision with the current Page');
-    bts_check(str_contains($compare['body'], 'compared to database published record') && str_contains($compare['body'], 'href="/admin/revisions.php?type=page&amp;slug=lighthouse"'),
+    bts_check(str_contains($compare['body'], 'compared to database published record') && str_contains($compare['body'], 'href="/admin/revisions.php?post_id=' . $pageId . '"'),
         'Compare reads the current Page and links back to the Page\'s revisions');
     $markedContextLinks = [];
-    foreach (['/admin/revisions.php?type=page&slug=lighthouse', '/admin/revisions.php?view=' . $pageRevision, '/admin/compare-revision.php?id=' . $pageRevision, '/admin/revisions.php?slug=lighthouse', '/admin/compare-revision.php?id=' . $streamRevision] as $path) {
+    foreach (['/admin/revisions.php?post_id=' . $pageId, '/admin/revisions.php?view=' . $pageRevision, '/admin/compare-revision.php?id=' . $pageRevision, '/admin/revisions.php?post_id=' . $streamId, '/admin/compare-revision.php?id=' . $streamRevision] as $path) {
         preg_match_all('#<a class="admin-context-link is-active" href="[^"]*" aria-current="location"><span>([^<]+)</span></a>#', bts_request($site, $path, $owner)['body'], $marked);
         $markedContextLinks[] = implode(', ', $marked[1]);
     }
@@ -775,12 +795,12 @@ bts_section('Pages keep revisions', static function () use ($site, &$owner, &$gu
         'The Content navigation marks Pages on the Page\'s revision screens, and Stream posts on the Stream Post\'s');
 
     $reader = $sessions['commenter'];
-    $refused = [bts_request($site, '/admin/revisions.php?type=page&slug=lighthouse', $reader)['status'], bts_request($site, '/admin/revisions.php?view=' . $pageRevision, $reader)['status'], bts_request($site, '/admin/compare-revision.php?id=' . $pageRevision, $reader)['status']];
-    bts_check($refused === [403, 403, 403], 'A commenter cannot open the Page\'s revisions (HTTP ' . implode(', ', $refused) . ')');
+    $refused = [bts_request($site, '/admin/revisions.php?post_id=' . $pageId, $reader)['status'], bts_request($site, '/admin/revisions.php?type=page&slug=lighthouse', $reader)['status'], bts_request($site, '/admin/revisions.php?view=' . $pageRevision, $reader)['status'], bts_request($site, '/admin/compare-revision.php?id=' . $pageRevision, $reader)['status']];
+    bts_check($refused === [403, 403, 403, 403], 'A commenter cannot open the Page\'s revisions (HTTP ' . implode(', ', $refused) . ')');
 
     $restored = rr_restore($site, $owner, $pageRevision, 'current');
     bts_expect($restored['status'] === 302, 'Restore Over Current of the Page revision answers with a redirect (HTTP ' . $restored['status'] . ')');
-    bts_check(str_contains($restored['location'], '/admin/page-edit.php?type=published&file=lighthouse.md'), 'It opens the published Page in the Page editor');
+    bts_check(str_ends_with($restored['location'], '/admin/page-edit.php?id=' . $pageId), 'It opens the published Page in the Page editor');
     $pages = rr_pages($site, 'lighthouse');
     bts_check(count($pages) === 1 && (int)$pages[0]['id'] === $pageId && $pages[0]['status'] === 'published' && rr_text($pages[0]['content_body']) === RP_ORIGINAL,
         'The same Page holds the revision text again, still published, with no second copy');
@@ -797,7 +817,7 @@ bts_section('Pages keep revisions', static function () use ($site, &$owner, &$gu
     $pages = rr_pages($site, 'lighthouse');
     $draftPage = array_values(array_filter($pages, static fn(array $page): bool => $page['status'] === 'draft'))[0] ?? [];
     bts_check($draft['status'] === 302 && count($pages) === 2 && str_starts_with((string)($draftPage['slug'] ?? ''), 'lighthouse-revision-') && rr_text($draftPage['content_body'] ?? '') === RP_EDITED
-        && str_contains($draft['location'], '/admin/page-edit.php?type=draft&file=' . rawurlencode(basename((string)($draftPage['markdown_path'] ?? '')))),
+        && str_ends_with($draft['location'], '/admin/page-edit.php?id=' . (int)($draftPage['id'] ?? 0)),
         'Restore as Draft makes a new draft Page with the revision text, under a slug of its own, and opens it in the Page editor');
     $editor = bts_request($site, $draft['location'], $owner);
     bts_check(str_contains(rr_flash($editor['body']), 'Revision restored as a new draft page: “Lighthouse Page”. Review it before publishing.'), 'The owner is told a draft Page was made');
@@ -824,6 +844,12 @@ bts_section('Record list and Actions menus', static function () use ($site, &$ow
         bms_upsert_database_content(['slug' => $slug, 'title' => $title, 'description' => '', 'body' => 'Menu fixture body.', 'date' => substr($date, 0, 10), 'stream_created_at' => $date], $section, $slug . '.md', $ownerId);
         $pdo->prepare("UPDATE `{$prefix}posts` SET created_at=?, published_at=CASE WHEN status='published' THEN ? ELSE NULL END WHERE slug=?")->execute([$date, $date, $slug]);
     }
+    // Each record names its post by id (Work 65F).
+    $ids = [];
+    foreach (['menu-draft', 'menu-live'] as $slug) {
+        $ids[$slug] = (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug=" . $pdo->quote($slug))->fetchColumn();
+    }
+    $value = static fn(string $type, string $slug): string => $type . '|' . $ids[$slug];
     $path = '/admin/content.php?q=' . rawurlencode('Menu fixture body');
     $list = bts_request($site, $path, $owner);
     $xpath = cm_xpath($list['body']);
@@ -835,19 +861,19 @@ bts_section('Record list and Actions menus', static function () use ($site, &$ow
     $records = $xpath->query('//*[@role="list"][@aria-label="Stream posts"]');
     $holder = $records->item(0);
     $items = $holder === null ? [] : array_map(static fn(DOMNode $item): string => (string)$xpath->evaluate('string(.//input[@name="selected[]"]/@value)', $item), iterator_to_array($xpath->query('./*[@role="listitem"]', $holder)));
-    bts_check($records->length === 1 && $items === ['published|menu-live.md', 'draft|menu-draft.md'] && $xpath->query('//input[@name="selected[]"]')->length === 2,
+    bts_check($records->length === 1 && $items === [$value('published', 'menu-live'), $value('draft', 'menu-draft')] && $xpath->query('//input[@name="selected[]"]')->length === 2,
         'The records form one list named Stream posts, one list item per post (' . implode(', ', $items) . ')');
 
     $menus = cm_menus($list['body']);
-    foreach (['published|menu-live.md' => 'Menu live fixture', 'draft|menu-draft.md' => 'Menu draft fixture'] as $value => $title) {
-        $record = (array)($menus[$value] ?? []);
+    foreach ([$value('published', 'menu-live') => 'Menu live fixture', $value('draft', 'menu-draft') => 'Menu draft fixture'] as $key => $title) {
+        $record = (array)($menus[$key] ?? []);
         bts_check(($record['menus'] ?? 0) === 1 && ($record['summary'] ?? '') === 'Actions for ' . $title && ($record['outside'] ?? -1) === 0,
             'A record has one Actions disclosure, named for its post, which holds every form of the record (' . ($record['summary'] ?? 'none') . ')');
     }
     $labels = static fn(array $menus, string $value): array => array_keys((array)($menus[$value]['forms'] ?? []));
-    bts_check($labels($menus, 'draft|menu-draft.md') === ['Publish', 'Move to Trash'], 'A draft\'s Actions menu offers Publish and Move to Trash (' . implode(', ', $labels($menus, 'draft|menu-draft.md')) . ')');
-    bts_check($labels($menus, 'published|menu-live.md') === ['Pin to Stream', 'Move to drafts', 'Move to Trash'],
-        'A published post\'s Actions menu offers Pin to Stream, Move to drafts and Move to Trash (' . implode(', ', $labels($menus, 'published|menu-live.md')) . ')');
+    bts_check($labels($menus, $value('draft', 'menu-draft')) === ['Publish', 'Move to Trash'], 'A draft\'s Actions menu offers Publish and Move to Trash (' . implode(', ', $labels($menus, $value('draft', 'menu-draft'))) . ')');
+    bts_check($labels($menus, $value('published', 'menu-live')) === ['Pin to Stream', 'Move to drafts', 'Move to Trash'],
+        'A published post\'s Actions menu offers Pin to Stream, Move to drafts and Move to Trash (' . implode(', ', $labels($menus, $value('published', 'menu-live'))) . ')');
 
     $post = static function (string $slug) use ($pdo, $prefix): array {
         $statement = $pdo->prepare("SELECT status, is_pinned FROM `{$prefix}posts` WHERE slug=?");
@@ -858,10 +884,10 @@ bts_section('Record list and Actions menus', static function () use ($site, &$ow
         return cm_press($site, $owner, bts_request($site, $path, $owner)['body'], $value, $label);
     };
 
-    $response = $press('published|menu-live.md', 'Pin to Stream');
+    $response = $press($value('published', 'menu-live'), 'Pin to Stream');
     bts_check($response['status'] === 302 && (int)($post('menu-live')['is_pinned'] ?? 0) === 1, 'Pin to Stream pins the post');
     $list = bts_request($site, $path, $owner);
-    bts_check($labels(cm_menus($list['body']), 'published|menu-live.md') === ['Unpin from Stream', 'Move to drafts', 'Move to Trash'],
+    bts_check($labels(cm_menus($list['body']), $value('published', 'menu-live')) === ['Unpin from Stream', 'Move to drafts', 'Move to Trash'],
         'A pinned post\'s Actions menu offers Unpin from Stream in place of Pin to Stream');
     $pinnedCount = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts` WHERE post_type='stream' AND status='published' AND is_pinned=1")->fetchColumn();
     $tab = array_values(array_filter(bts_links(bts_landmark($list['body'], 'content-filter')), static fn(array $link): bool => str_starts_with($link['label'], 'Pinned')))[0] ?? [];
@@ -870,14 +896,14 @@ bts_section('Record list and Actions menus', static function () use ($site, &$ow
     $stillPinned = array_filter($pinnedSlugs, static fn(string $slug): bool => (int)($post($slug)['is_pinned'] ?? 0) === 1);
     bts_check(preg_replace('/\s+/', ' ', (string)($tab['label'] ?? '')) === 'Pinned ' . $pinnedCount && in_array('menu-live', $pinnedSlugs, true) && count($stillPinned) === count($pinnedSlugs),
         'The Pinned filter counts the pinned posts and opens the list of them (' . ($tab['label'] ?? 'no Pinned filter') . ': ' . implode(', ', $pinnedSlugs) . ')');
-    $response = $press('published|menu-live.md', 'Unpin from Stream');
+    $response = $press($value('published', 'menu-live'), 'Unpin from Stream');
     bts_check($response['status'] === 302 && (int)($post('menu-live')['is_pinned'] ?? 1) === 0, 'Unpin from Stream unpins the post');
 
-    $response = $press('published|menu-live.md', 'Move to drafts');
+    $response = $press($value('published', 'menu-live'), 'Move to drafts');
     bts_check($response['status'] === 302 && ($post('menu-live')['status'] ?? '') === 'draft', 'Move to drafts returns the published post to Drafts');
-    $response = $press('draft|menu-draft.md', 'Publish');
+    $response = $press($value('draft', 'menu-draft'), 'Publish');
     bts_check($response['status'] === 302 && ($post('menu-draft')['status'] ?? '') === 'published', 'Publish publishes the draft');
-    $response = $press('published|menu-draft.md', 'Move to Trash');
+    $response = $press($value('published', 'menu-draft'), 'Move to Trash');
     bts_check($response['status'] === 302 && ($post('menu-draft')['status'] ?? '') === 'trash' && ($post('menu-live')['status'] ?? '') === 'draft',
         'Move to Trash moves only that post to Trash');
 });
@@ -899,8 +925,8 @@ bts_section('Preview mode', static function () use ($site, &$owner, &$guest, $pd
     $thread = bts_request($site, '/comments.php?slug=preview-fixture', $guest);
     bts_expect(str_contains($thread['body'], 'An approved preview comment.'), 'The post has an approved public comment');
 
-    $editor = '/admin/edit.php?type=published&file=preview-fixture.md';
-    $pages = ['live' => bts_request($site, '/stream/preview-fixture/', $owner), 'preview' => bts_request($site, '/admin/preview.php?type=published&file=preview-fixture.md', $owner)];
+    $editor = '/admin/edit.php?id=' . $postId;
+    $pages = ['live' => bts_request($site, '/stream/preview-fixture/', $owner), 'preview' => bts_request($site, '/admin/preview.php?id=' . $postId, $owner)];
     bts_expect($pages['live']['status'] === 200 && $pages['preview']['status'] === 200, 'The permalink and the Admin preview of a published post open');
     $seen = [];
     foreach ($pages as $name => $response) {
@@ -967,7 +993,7 @@ bts_section('Preview header without a theme header layout', static function () u
         ];
     };
     $live = $header(bts_request($site, '/stream/preview-fixture/', $owner)['body']);
-    $preview = $header(bts_request($site, '/admin/preview.php?type=published&file=preview-fixture.md', $owner)['body']);
+    $preview = $header(bts_request($site, '/admin/preview.php?id=' . (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='preview-fixture'")->fetchColumn(), $owner)['body']);
     bts_expect($live['classes'] !== '' && !str_contains($live['classes'], 'is-declarative-site-header'), 'The permalink draws core\'s own site header (' . $live['classes'] . ')');
     bts_check($live['status'] === 'Live microblog' && $preview['status'] === 'Preview', 'The header\'s status chip reads Live microblog on the permalink and Preview in the preview (' . $live['status'] . ' / ' . $preview['status'] . ')');
     bts_check($live['count'] === [$published . ' posts'] && $preview['count'] === [], 'The header counts the published posts on the permalink and shows no count in the preview (' . implode(', ', $live['count']) . ' / ' . (implode(', ', $preview['count']) ?: 'none') . ')');
@@ -1003,7 +1029,7 @@ bts_section('Editor photo gallery', static function () use ($site, &$owner, $pdo
     }
     bms_upsert_database_content(['slug' => 'gallery-fixture', 'title' => 'Gallery fixture', 'description' => '', 'body' => 'Gallery fixture body.', 'date' => '2026-03-04',
         'stream_created_at' => '2026-03-04 08:00:00', 'featured_media' => $paths[0], 'media_gallery' => $paths], 'drafts', 'gallery-fixture.md', $ownerId);
-    $editorPath = '/admin/edit.php?type=draft&file=gallery-fixture.md';
+    $editorPath = '/admin/edit.php?id=' . (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug='gallery-fixture'")->fetchColumn();
     $stored = static function () use ($pdo, $prefix): array {
         $frontMatter = json_decode((string)$pdo->query("SELECT content_front_matter FROM `{$prefix}posts` WHERE slug='gallery-fixture'")->fetchColumn(), true);
         return [(array)($frontMatter['media_gallery'] ?? []), (string)($frontMatter['featured_media'] ?? '')];

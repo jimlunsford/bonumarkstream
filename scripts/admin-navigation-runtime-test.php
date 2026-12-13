@@ -234,43 +234,47 @@ $draft = bts_request($site, '/admin/quick-post.php', $sessions['owner'], [
     'stream_body' => 'Navigation fixture draft body.', 'stream_title' => 'Navigation fixture draft',
     'stream_slug' => 'navigation-fixture-draft', 'stream_submit_action' => 'continue', 'return_to' => $base . '/',
 ]);
-bts_expect($draft['status'] === 302 && str_contains($draft['location'], '/admin/edit.php?type=draft&file='), 'Frontend draft creation retains the continue-in-backend path');
-$editorPath = '/admin/edit.php?type=draft&file=navigation-fixture-draft.md';
+// Admin addresses a post by its id (Work 65F).
+$postIdOf = static fn(string $slug, string $type): int => (int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug=" . $pdo->quote($slug) . ' AND post_type=' . $pdo->quote($type) . ' ORDER BY id DESC LIMIT 1')->fetchColumn();
+$draftId = $postIdOf('navigation-fixture-draft', 'stream');
+bts_expect($draft['status'] === 302 && $draftId > 0 && str_ends_with($draft['location'], '/admin/edit.php?id=' . $draftId), 'Frontend draft creation retains the continue-in-backend path');
+$editorPath = '/admin/edit.php?id=' . $draftId;
 $editor = bts_request($site, $editorPath, $sessions['owner']);
 bts_expect($editor['status'] === 200 && str_contains($editor['body'], 'Navigation fixture draft body.'), 'Backend editor loads the saved draft through its direct URL');
 bms_navigation_test_active($editor['body'], 'Content', 'location');
 $saved = bts_request($site, $editorPath, $sessions['owner'], [
-    'csrf_token' => bts_token($editor['body']), 'type' => 'draft', 'file' => 'navigation-fixture-draft.md',
+    'csrf_token' => bts_token($editor['body']), 'type' => 'draft', 'id' => (string)$draftId,
     'stream_title' => 'Navigation fixture draft', 'stream_slug' => 'navigation-fixture-draft',
     'body_markdown' => 'Backend saved body.', 'stream_submit_action' => 'save',
 ]);
 $body = $pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE slug='navigation-fixture-draft' AND status='draft'")->fetchColumn();
 bts_expect($saved['status'] === 302 && trim((string)$body) === 'Backend saved body.', 'Backend editor preserves real draft save behavior');
-$revisions = bts_request($site, '/admin/revisions.php?slug=navigation-fixture-draft', $sessions['owner']);
+$revisions = bts_request($site, '/admin/revisions.php?post_id=' . $draftId, $sessions['owner']);
 bts_expect($revisions['status'] === 200 && str_contains($revisions['body'], 'navigation-fixture-draft'), 'Backend revision history remains reachable');
 bms_navigation_test_active($revisions['body'], 'Content', 'location');
 $page = bts_request($site, '/admin/page-new.php', $sessions['owner'], [
     'csrf_token' => bts_token($pages['page-new.php']), 'page_title' => 'Navigation fixture page',
     'page_slug' => 'navigation-fixture-page', 'body_markdown' => 'Page fixture body.', 'page_submit_action' => 'draft',
 ]);
-bts_expect($page['status'] === 302 && str_contains($page['location'], '/admin/page-edit.php?type=draft&file='), 'Backend Page creation retains its existing form endpoint and redirect');
-$pageEditor = bts_request($site, '/admin/page-edit.php?type=draft&file=navigation-fixture-page.md', $sessions['owner']);
+$pageId = $postIdOf('navigation-fixture-page', 'page');
+bts_expect($page['status'] === 302 && $pageId > 0 && str_ends_with($page['location'], '/admin/page-edit.php?id=' . $pageId), 'Backend Page creation retains its existing form endpoint and redirect');
+$pageEditor = bts_request($site, '/admin/page-edit.php?id=' . $pageId, $sessions['owner']);
 bts_expect($pageEditor['status'] === 200 && str_contains($pageEditor['body'], 'Page fixture body.'), 'Backend Page editor remains functional');
 bms_navigation_test_active($pageEditor['body'], 'Content', 'location');
 // Contextual public-object links must survive a cleanup of generic site links.
 $publishedPost = bts_request($site, '/admin/publish.php', $sessions['owner'], [
-    'csrf_token' => bts_token($editor['body']), 'file' => 'navigation-fixture-draft.md',
+    'csrf_token' => bts_token($editor['body']), 'id' => (string)$draftId,
 ]);
-bts_expect($publishedPost['status'] === 302 && str_contains($publishedPost['location'], '/admin/edit.php?type=published'), 'Disposable post publishes for contextual View Post verification');
+bts_expect($publishedPost['status'] === 302 && str_ends_with($publishedPost['location'], '/admin/edit.php?id=' . $draftId), 'Disposable post publishes for contextual View Post verification');
 // Seed the existing disposable Page as published. This tests link rendering,
 // not the separately owned Page draft-to-published transition workflow.
 $publishedPage = $pdo->prepare("UPDATE `{$prefix}posts` SET status='published', markdown_path='content/pages/published/navigation-fixture-page.md', html_path='pages/navigation-fixture-page/index.html', published_at=UTC_TIMESTAMP() WHERE slug='navigation-fixture-page' AND post_type='page' AND status='draft'");
 $publishedPage->execute();
 bts_expect($publishedPage->rowCount() === 1, 'Published Page fixture is ready for contextual View Page verification');
 foreach ([
-    ['/admin/quick-edit.php?type=published&file=navigation-fixture-draft.md', 'View Post', '/stream/navigation-fixture-draft/'],
+    ['/admin/quick-edit.php?id=' . $draftId, 'View Post', '/stream/navigation-fixture-draft/'],
     ['/admin/content.php?status=published', 'View post', '/stream/navigation-fixture-draft/'],
-    ['/admin/page-edit.php?type=published&file=navigation-fixture-page.md', 'View Page', '/pages/navigation-fixture-page/'],
+    ['/admin/page-edit.php?id=' . $pageId, 'View Page', '/pages/navigation-fixture-page/'],
     ['/admin/pages.php?status=published', 'View page', '/pages/navigation-fixture-page/'],
 ] as [$route, $label, $href]) {
     $response = bts_request($site, $route, $sessions['owner']);
@@ -318,7 +322,7 @@ $composed = static function (string $slug) use ($pdo, $prefix): array {
 };
 bts_check_same($composed('composer-chrome-draft'), [['draft', 'Composer draft from Chrome.', 'noindex,follow']], 'Save draft saves a draft with the slug and indexing chosen in Advanced options');
 $continued = (string)($steps['continue']['url'] ?? '');
-bts_check_same([(string)parse_url($continued, PHP_URL_PATH) . '?' . (string)parse_url($continued, PHP_URL_QUERY), trim((string)($steps['continue']['body'] ?? '')), $composed('composer-chrome-continue')], ['/admin/edit.php?type=draft&file=composer-chrome-continue.md', 'Composer continue from Chrome.', [['draft', 'Composer continue from Chrome.', '']]], 'Continue in full editor saves a draft and opens it in the editor');
+bts_check_same([(string)parse_url($continued, PHP_URL_PATH) . '?' . (string)parse_url($continued, PHP_URL_QUERY), trim((string)($steps['continue']['body'] ?? '')), $composed('composer-chrome-continue')], ['/admin/edit.php?id=' . $postIdOf('composer-chrome-continue', 'stream'), 'Composer continue from Chrome.', [['draft', 'Composer continue from Chrome.', '']]], 'Continue in full editor saves a draft and opens it in the editor');
 bts_check(($result['violations'] ?? []) === [], 'Chrome reports no Content Security Policy violation in the composer');
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Navigation and publishing requests introduce no migrations');
 

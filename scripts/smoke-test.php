@@ -1322,16 +1322,16 @@ if (!is_file($themeLayoutsPath)) {
             'enabled' => true,
             'endpoint' => '/admin/stream-quick-edit.php',
             'csrf_token' => 'probe-token',
-            'filename' => 'layout-probe.md',
+            'post_id' => 7,
             'body' => 'Prepared Stream Card body.',
             'content_hash' => 'probe-hash',
         ],
-        'edit_url' => '/admin/edit.php?file=layout-probe.md',
+        'edit_url' => '/admin/edit.php?id=7',
         'trash_action' => [
             'enabled' => true,
             'endpoint' => '/admin/stream-trash.php',
             'csrf_token' => 'probe-token',
-            'filename' => 'layout-probe.md',
+            'post_id' => 7,
             'content_hash' => 'probe-hash',
             'return_to' => '/',
             'single' => false,
@@ -1340,7 +1340,7 @@ if (!is_file($themeLayoutsPath)) {
         'pin_action_url' => '/admin/pin.php',
         'pin_csrf' => 'probe-token',
         'pin_return_to' => '/',
-        'pin_filename' => 'layout-probe.md',
+        'pin_post_id' => 7,
     ];
     $streamLayoutRenderTheme = array_merge($streamLayoutThemeProbe, $normalizedStreamLayoutTheme);
     $streamLayoutThemePath = $root . '/_bonumark_stream/themes/stream-layout-probe';

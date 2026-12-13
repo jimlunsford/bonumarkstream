@@ -50,9 +50,13 @@ $source = (string)getenv('BMS_PREAP_FEDERATION_TEST_SOURCE') ?: dirname(__DIR__)
 const PREAP_SEND_LABEL = 'Send to Followers as New Post';
 const PREAP_NOTE = 'Not sent to your fediverse followers.';
 
+/** The full editor of the post whose file is $file in the $type list: Admin addresses a post by its id (Work 65F). */
 function preap_editor_path(string $type, string $file): string
 {
-    return '/admin/edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    global $pdo, $prefix;
+    $statement = $pdo->prepare('SELECT id FROM `' . $prefix . 'posts` WHERE markdown_path = ?');
+    $statement->execute(['content/' . ($type === 'draft' ? 'drafts' : $type) . '/' . $file]);
+    return '/admin/edit.php?id=' . (int)$statement->fetchColumn();
 }
 
 /** Change a Stream Post's body through the full Admin editor and save it in place. */

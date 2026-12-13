@@ -583,7 +583,7 @@ bts_section('Editor recovery screen', static function () use ($source): void {
         'A post v0.8.7 saved more than once names the revision before the first of those saves');
     $aboutPage = $all['pages'][$all['items']['About page']['page'] ?? 0]['body'] ?? '';
     bts_check(isset($all['items']['About page']) && preg_match('#<article class="import-preview-item" id="editor-recovery-item-' . (int)$ids['about-page'] . '">\s*<div class="import-preview-meta"><span>Page</span>#', $aboutPage) === 1
-        && str_contains($aboutPage, '/admin/page-edit.php?type=published&amp;file=about-page.md') && str_contains($aboutPage, '/admin/revisions.php?type=page&amp;view=' . (int)($all['items']['About page']['blocks'][0]['revision'] ?? 0) . '&amp;slug=about-page'),
+        && str_contains($aboutPage, '/admin/page-edit.php?id=' . (int)$ids['about-page'] . '"') && str_contains($aboutPage, '/admin/revisions.php?post_id=' . (int)$ids['about-page'] . '&amp;view=' . (int)($all['items']['About page']['blocks'][0]['revision'] ?? 0) . '"'),
         'A Page is listed as a Page, opens in the Page editor, and names its revision among the Page\'s revisions');
     $scheduled = $all['items']['Scheduled post']['blocks'][0] ?? [];
     bts_check(($scheduled['original'] ?? '') === "3. Third\n4. Fourth\n7. Seventh", 'A scheduled post\'s revision recorded without a post id is read');
@@ -948,7 +948,7 @@ bts_section('Long histories, very long posts, and revisions the port cannot read
     foreach (['Five hundred and one revisions' => 'too-many-revisions', 'Long revisions' => 'too-much-text'] as $title => $slug) {
         $item = $items[$title] ?? null;
         bts_check($item !== null && $item['blocks'] === [] && $item['buttons'] === [] && $hasNote($item, $unread)
-            && in_array('/admin/revisions.php?slug=' . $slug, array_map(static fn(string $href): string => (string)preg_replace('#^https?://[^/]+#', '', $href), $item['links']), true),
+            && in_array('/admin/revisions.php?post_id=' . (int)$ids[$slug], array_map(static fn(string $href): string => (string)preg_replace('#^https?://[^/]+#', '', $href), $item['links']), true),
             ($slug === 'too-many-revisions' ? 'A post with more revisions than are read' : 'A post with more revision text than is read') . ' is listed with no blocks and no Restore, saying its older revisions were not compared, with a link to its revisions (' . $describe($item) . ')');
     }
     $named = static fn(?array $item, string $text): bool => $item !== null && array_filter($item['notes'], static fn(string $note): bool => str_contains($note, $text)) !== [];

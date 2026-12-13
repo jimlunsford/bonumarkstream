@@ -412,6 +412,13 @@
       ]
     },
     {
+      "name": "Run Admin content by id HTTP regression test",
+      "seconds": {"php81-mysql": 16, "php81-mariadb": 13, "php83-mysql": 16, "php83-mariadb": 13, "php84-mariadb": 16, "php85-mysql": 16},
+      "run": [
+        "php scripts/admin-content-id-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Pages management and editor HTTP regression test",
       "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
       "run": [

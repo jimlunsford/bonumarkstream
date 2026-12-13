@@ -103,7 +103,10 @@ foreach (['draft', 'published'] as $status) {
         fwrite(STDOUT, json_encode(['mode' => $negative ? 'baseline' : 'corrected', 'entry' => $entry, 'status' => $status, 'failure' => 'after category association', 'before_counts' => array_map('count', $before), 'after_counts' => array_map('count', $after), 'surviving_changes' => $delta, 'response' => array_diff_key($response, ['body' => true])], JSON_UNESCAPED_SLASHES) . "\n");
         bts_expect($negative ? $row !== null && $before !== $after : $row === null && $before === $after, $negative ? 'Baseline defect demonstrated: partial Page and term work survives' : 'Complete rollback preserves all pre-operation state');
         $retry = bts_request($site, '/admin/page-new.php', $owner, $fields($slug, $status));
-        bts_expect($retry['status'] === 302 && str_contains($retry['location'], 'file=' . $slug . ($negative ? '-2' : '') . '.md'), $negative ? 'Baseline HTTP retry creates a suffixed Page and leaves the partial original' : 'Retry succeeds after complete rollback');
+        // The Page editor's address names the Page by its id (Work 65F); the baseline's named its file.
+        $created = $activeRow($slug . ($negative ? '-2' : ''), $status);
+        $named = $negative ? str_contains($retry['location'], 'file=' . $slug . '-2.md') : str_ends_with($retry['location'], '/admin/page-edit.php?id=' . (int)($created['id'] ?? 0));
+        bts_expect($retry['status'] === 302 && $created !== null && $named, $negative ? 'Baseline HTTP retry creates a suffixed Page and leaves the partial original' : 'Retry succeeds after complete rollback');
         fwrite(STDOUT, json_encode(['retry' => $slug, 'http_status' => $retry['status'], 'location' => $retry['location']]) . "\n");
     }
 }
@@ -128,7 +131,7 @@ if (!$negative) {
         bms_sync_post_terms($id, array_replace($page, ['tags' => ['Existing tag', 'Existing tag']]));
         bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}post_terms` WHERE post_id=$id")->fetchColumn() === 2, 'Duplicate association remains a valid INSERT IGNORE outcome');
         $listing = bts_request($site, '/admin/pages.php?status=' . $status, $owner);
-        $edit = bts_request($site, '/admin/page-edit.php?type=' . $status . '&file=' . $slug . '.md', $owner);
+        $edit = bts_request($site, '/admin/page-edit.php?id=' . $id, $owner);
         bts_expect(str_contains($listing['body'], $page['title']) && $edit['status'] === 200 && str_contains($edit['body'], 'Synthetic'), $status . ': Admin discovery and editing');
         $public = bts_request($site, '/page.php?slug=' . $slug, $guest);
         bts_expect($status === 'published' ? $public['status'] === 200 && str_contains($public['body'], 'Synthetic') : $public['status'] === 404, $status . ': public visibility contract');
@@ -208,7 +211,8 @@ if (!$negative) {
     }
     bts_expect($response['status'] === 200 && str_contains($response['body'], 'Page creation failed.') && $snapshot() === $before, 'Native database association failure reaches HTTP error feedback and rolls back all writes');
     $retry = bts_request($site, '/admin/page-new.php', $owner, $fields('native-association-failure','published'));
-    bts_expect($retry['status'] === 302 && str_contains($retry['location'], 'file=native-association-failure.md'), 'Native database failure retries successfully with original slug');
+    $created = $activeRow('native-association-failure', 'published');
+    bts_expect($retry['status'] === 302 && $created !== null && str_ends_with($retry['location'], '/admin/page-edit.php?id=' . (int)$created['id']), 'Native database failure retries successfully with original slug');
     foreach (['page_title','body_markdown'] as $key) {
         $before = $snapshot(); $form = $fields('invalid-form','draft'); $form[$key] = '';
         $response = bts_request($site, '/admin/page-new.php', $owner, $form);

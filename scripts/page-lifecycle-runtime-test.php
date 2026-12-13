@@ -88,23 +88,24 @@ $fields = static function (string $slug, string $body = 'Original Page body.'): 
 };
 $tokenPage = bts_request($site, '/admin/page-new.php', $owner);
 $token = bts_token($tokenPage['body']);
-$create = static function (array $form, string $status = 'draft') use ($site, &$owner, $token, $bySlug): array {
+$create = static function (array $form, string $status = 'draft') use ($site, &$owner, $token, $row): array {
     $response = bts_request($site, '/admin/page-new.php', $owner, $form + [
         'csrf_token' => $token, 'page_submit_action' => $status === 'published' ? 'publish' : 'draft']);
-    bts_expect($response['status'] === 302 && str_contains($response['location'], 'page-edit.php?type=' . $status), 'Real form creates ' . $status . ' Page: ' . $form['page_slug']);
+    // The Page editor addresses the new Page by its id (Work 65F).
+    bts_expect($response['status'] === 302 && str_contains($response['location'], 'page-edit.php?id='), 'Real form creates ' . $status . ' Page: ' . $form['page_slug']);
     parse_str((string)parse_url($response['location'], PHP_URL_QUERY), $query);
-    $saved = $bySlug(pathinfo((string)($query['file'] ?? ''), PATHINFO_FILENAME), $status);
-    bts_expect($saved !== null && $saved['post_type'] === 'page', 'Created Page exists in the database');
+    $saved = $row((int)($query['id'] ?? 0));
+    bts_expect($saved !== null && $saved['post_type'] === 'page' && $saved['status'] === $status, 'Created Page exists in the database');
     return $saved;
 };
-$editPath = static fn(array $page): string => '/admin/page-edit.php?type=' . $page['status'] . '&file=' . rawurlencode($page['slug'] . '.md');
+$editPath = static fn(array $page): string => '/admin/page-edit.php?id=' . (int)$page['id'];
 $edit = static function (array $page, array $form, string $action = 'save', array $extra = []) use ($site, &$owner, $token, $editPath): array {
     return bts_request($site, $editPath($page), $owner, $form + $extra + [
-        'csrf_token' => $token, 'type' => $page['status'], 'file' => $page['slug'] . '.md', 'stream_submit_action' => $action]);
+        'csrf_token' => $token, 'type' => $page['status'], 'id' => (string)$page['id'], 'stream_submit_action' => $action]);
 };
 $action = static function (string $route, array $page) use ($site, &$owner, $token): array {
     return bts_request($site, '/admin/' . $route . '.php', $owner, [
-        'csrf_token' => $token, 'type' => $page['status'], 'file' => $page['slug'] . '.md']);
+        'csrf_token' => $token, 'type' => $page['status'], 'id' => (string)$page['id']]);
 };
 $notice = static function (array $response, string $message) use ($site, &$owner): void {
     bts_expect($response['status'] === 302, 'Operation retains its redirect');
@@ -193,7 +194,7 @@ bts_expect($bySlug($form['page_slug'], 'published') === null && $keeps($relation
 $form = $renamed;
 $editor = bts_request($site, $editPath($published), $owner);
 bts_expect(str_contains($editor['body'], '/pages/renamed-published-page/'), 'Editor View Page points to the new public URL');
-$preview = bts_request($site, '/admin/preview.php?type=page-published&file=renamed-published-page.md', $owner);
+$preview = bts_request($site, '/admin/preview.php?id=' . $id, $owner);
 bts_expect($preview['status'] === 200 && str_contains($preview['body'], $form['body_markdown']), 'Saved Page preview reads the same content');
 $public = bts_request($site, '/page.php?slug=renamed-published-page', $guest);
 bts_expect($public['status'] === 200 && str_contains($public['body'], $form['body_markdown']) && str_contains($public['body'], 'index,follow'), 'Public Page renders body and indexing metadata after rename');
@@ -283,9 +284,9 @@ foreach (['page_title', 'body_markdown'] as $required) {
 $protected = [
     ['/admin/page-new.php', $fields('unauthorized-page') + ['page_submit_action' => 'publish']],
     [$editPath($published), $form + ['stream_submit_action' => 'save']],
-    ['/admin/page-publish.php', ['file' => $slugDraft['slug'] . '.md']],
-    ['/admin/page-unpublish.php', ['file' => $published['slug'] . '.md']],
-    ['/admin/page-delete.php', ['file' => $published['slug'] . '.md', 'type' => 'published']],
+    ['/admin/page-publish.php', ['id' => (string)$slugDraft['id']]],
+    ['/admin/page-unpublish.php', ['id' => (string)$published['id']]],
+    ['/admin/page-delete.php', ['id' => (string)$published['id'], 'type' => 'published']],
     ['/admin/page-restore.php', ['trash_id' => '1']],
     ['/admin/page-delete-permanent.php', ['empty_page_trash' => '1']],
 ];
@@ -323,6 +324,8 @@ $streamId = (int)$stream['id'];
 $before = $snapshot();
 $pageAttack = bts_request($site, '/admin/page-edit.php?type=draft&file=stream-isolation-fixture.md', $owner, $fields('stream-isolation-fixture') + ['csrf_token' => $token]);
 bts_expect($pageAttack['status'] === 404 && $snapshot() === $before, 'Page editor cannot address a Stream record');
+$pageAttack = bts_request($site, '/admin/page-edit.php?id=' . $streamId, $owner, $fields('stream-isolation-fixture') + ['csrf_token' => $token, 'type' => 'draft', 'id' => (string)$streamId]);
+bts_expect($pageAttack['status'] === 404 && $snapshot() === $before, 'Page editor cannot address a Stream record by its id');
 $notice($action('page-publish', $stream), 'Draft page not found.');
 bts_expect($snapshot() === $before, 'Page publisher cannot address a Stream record');
 $streamResponse = bts_request($site, '/admin/publish.php', $owner, ['csrf_token' => $token, 'file' => 'stream-isolation-fixture.md']);

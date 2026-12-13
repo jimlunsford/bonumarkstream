@@ -332,7 +332,7 @@ bts_section('Link recovery screen', static function () use ($source): void {
         'Restore is offered for each found link, the Page\'s too, and not for the unsure link (' . count($restoreRows) . ')');
     bts_check(!str_contains($response['body'], 'Restore is not offered here') && str_contains($response['body'], 'a Page has revisions only of the saves made since Pages began keeping them'),
         'The screen no longer says Pages keep no revisions, and says a Page has revisions only of saves made since');
-    bts_check(str_contains($response['body'], '/admin/revisions.php?type=page&amp;view='), 'A Page\'s earlier revision opens among the Page\'s revisions');
+    bts_check(str_contains($response['body'], '/admin/revisions.php?post_id=' . (int)$ids['contact-page'] . '&amp;view='), 'A Page\'s earlier revision opens among the Page\'s revisions');
     bts_check(($screen['forms']['Mail and archive'] ?? [])[0] === 'Restore all 4 links in “Mail and archive”', 'A post with several found links offers Restore all (' . json_encode($screen['forms']['Mail and archive'] ?? []) . ')');
     $tools = bts_request($site, '/admin/tools.php', $owner);
     bts_check(str_contains($tools['body'], '/admin/link-recovery.php'), 'Admin → System lists Recovery, which opens on Links');
@@ -412,8 +412,8 @@ bts_section('Link recovery screen', static function () use ($source): void {
     // A Page saved from the Page editor keeps the version before the save,
     // so an address the save turned into # is found and restored.
     $aboutId = (int)$ids['about-page'];
-    $editor = bts_request($site, '/admin/page-edit.php?type=published&file=about-page.md', $owner);
-    bts_check($editor['status'] === 200 && str_contains($editor['body'], '/admin/revisions.php?type=page&amp;slug=about-page'), 'The Page editor links the Page\'s revisions');
+    $editor = bts_request($site, '/admin/page-edit.php?id=' . $aboutId, $owner);
+    bts_check($editor['status'] === 200 && str_contains($editor['body'], '/admin/revisions.php?post_id=' . $aboutId . '"'), 'The Page editor links the Page\'s revisions');
     $fields = ['csrf_token' => bts_token($editor['body']), 'content_kind' => 'page', 'type' => 'published', 'file' => 'about-page.md', 'stream_submit_action' => 'save',
         'page_title' => 'About page', 'page_slug' => 'about-page', 'page_date' => '2025-01-02', 'page_description' => '', 'page_seo_title' => '', 'page_robots' => 'index,follow'];
     bts_request($site, '/admin/page-edit.php', $owner, $fields + ['body_markdown' => "Back [Home](/) and [write](mailto:about@example.test).\n"]);

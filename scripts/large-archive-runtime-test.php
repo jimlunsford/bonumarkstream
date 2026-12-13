@@ -179,7 +179,13 @@ bts_section('Large archive', static function () use ($source, $largeCount, $memo
         $token = (string)($fixture['token'] ?? '');
         bts_check($token !== '', 'The fixture has a Remote API token for the list endpoint');
 
-        $routes = static function (int $published): array {
+        // Admin addresses a post by its id (Work 65F).
+        $ids = (array)bts_run($site, "\$stmt = \$pdo->prepare('SELECT slug, id FROM `' . \$prefix . 'posts` WHERE slug IN (?, ?)');\n\$stmt->execute(['archived-post-123', 'measured-page']);\nbts_out(\$stmt->fetchAll(PDO::FETCH_KEY_PAIR));");
+        $postId = (int)($ids['archived-post-123'] ?? 0);
+        $pageId = (int)($ids['measured-page'] ?? 0);
+        bts_check($postId > 0 && $pageId > 0, 'The fixture has the measured post and Page');
+
+        $routes = static function (int $published) use ($postId, $pageId): array {
             $lastPage = (int)ceil(($published - 0) / LARGE_ARCHIVE_PER_PAGE);
             return [
                 'home' => '/',
@@ -230,12 +236,12 @@ bts_section('Large archive', static function () use ($source, $largeCount, $memo
                 'ActivityPub outbox' => '/activitypub/outbox',
                 'WebFinger' => '/.well-known/webfinger?resource=acct:owner@stream.example',
                 'Following (signed in)' => '/following/',
-                'Admin editor' => '/admin/edit.php?type=published&file=archived-post-123.md',
-                'Admin preview' => '/admin/preview.php?type=published&file=archived-post-123.md',
-                'Admin quick edit' => '/admin/quick-edit.php?type=published&file=archived-post-123.md',
+                'Admin editor' => '/admin/edit.php?id=' . $postId,
+                'Admin preview' => '/admin/preview.php?id=' . $postId,
+                'Admin quick edit' => '/admin/quick-edit.php?id=' . $postId,
                 'Admin new post' => '/admin/new.php',
-                'Admin post revisions' => '/admin/revisions.php?slug=archived-post-123',
-                'Admin Page editor' => '/admin/page-edit.php?type=published&file=measured-page.md',
+                'Admin post revisions' => '/admin/revisions.php?post_id=' . $postId,
+                'Admin Page editor' => '/admin/page-edit.php?id=' . $pageId,
                 'Admin new Page' => '/admin/page-new.php',
                 'Admin Media' => '/admin/media.php',
                 'Admin media picker' => '/admin/media-picker.php',
