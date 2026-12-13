@@ -14,6 +14,8 @@ A Bonumark post's database ID is immutable for the lifetime of that logical post
 
 Trash records retain a nullable reference to the durable post ID. The nullable form preserves compatibility with historical trash records created before durable row identity was enforced. New code must not implement a lifecycle transition by deleting and reinserting an existing logical post.
 
+Pages are the one exception to keeping the row through Trash. Moving a Page to Trash removes its `posts` row, and its trash record keeps the Page's ID. Restoring the Page gives it back that ID when no row holds it. When a row does, or when the trash record holds no ID (a Page trashed by an earlier version), the restored Page gets a new ID.
+
 ## Account model
 
 Bonumark Stream has two account types:
