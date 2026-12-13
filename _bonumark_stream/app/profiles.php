@@ -2039,7 +2039,7 @@ function bms_account_recent_stream_posts(int $userId, int $limit = 6): array
     }
     $limit = max(1, min(20, $limit));
     try {
-        $stmt = bms_db()->prepare('SELECT id, title, slug, status, description, created_at, updated_at, published_at FROM ' . bms_table('posts') . ' WHERE author_id = :author_id AND status IN (\'published\', \'draft\') ORDER BY updated_at DESC, created_at DESC LIMIT ' . $limit);
+        $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, description, created_at, updated_at, published_at FROM ' . bms_table('posts') . ' WHERE author_id = :author_id AND status IN (\'published\', \'draft\') ORDER BY updated_at DESC, created_at DESC LIMIT ' . $limit);
         $stmt->execute(['author_id' => $userId]);
         $items = [];
         foreach (($stmt->fetchAll() ?: []) as $row) {
@@ -2055,7 +2055,7 @@ function bms_account_recent_stream_posts(int $userId, int $limit = 6): array
                 'status' => $status,
                 'status_label' => $status === 'published' ? 'Published' : 'Draft',
                 'public_url' => ($status === 'published' && $slug !== '') ? bms_stream_url($slug) : '',
-                'edit_url' => bms_admin_url('edit.php?section=' . ($status === 'published' ? 'published' : 'drafts') . '&file=' . rawurlencode($slug . '.md')),
+                'edit_url' => bms_admin_content_edit_url(['post_id' => (int)($row['id'] ?? 0), 'post_type' => (string)($row['post_type'] ?? 'stream')]),
                 'updated_at' => (string)($row['updated_at'] ?? ''),
                 'created_at' => (string)($row['created_at'] ?? ''),
                 'raw' => $row,

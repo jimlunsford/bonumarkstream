@@ -304,7 +304,11 @@ function bms_stream_revision_fields(array $page): void
             $count = 0;
         }
     }
-    $query = array_filter(['type' => $isPage ? 'page' : '', 'slug' => $slug], static fn(string $value): bool => $value !== '');
+    // The post's revisions, by its id (Work 65F).
+    $postId = (int)($page['post_id'] ?? 0);
+    $query = $postId > 0
+        ? ['post_id' => (string)$postId]
+        : array_filter(['type' => $isPage ? 'page' : '', 'slug' => $slug], static fn(string $value): bool => $value !== '');
     $url = bms_admin_url('revisions.php' . ($query !== [] ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : ''));
     ?>
     <section class="side-card revisions-card editor-secondary-card" data-editor-card="revisions" data-editor-default-collapsed="1" aria-label="Revisions">
@@ -517,7 +521,7 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
     if (!$isPageContent && !$isNew && $file !== '') {
         $canPublishThis = bms_current_user_can('publish_content', bms_content_subject_for_file($section, $file, $page));
     }
-    $previewType = $isPageContent ? ($isPublished ? 'page-published' : 'page-draft') : ($isPublished ? 'published' : ($isScheduled ? 'scheduled' : 'draft'));
+    $previewPostId = !$isNew && $file !== '' ? (int)($page['post_id'] ?? 0) : 0;
     $showScheduleControls = !$isPageContent && $canPublishThis && !$isPublished;
     // Followers never received this Stream Post, so changes to it send them nothing.
     $federationWithheld = !$isPageContent && !$isNew && $page !== []
@@ -556,8 +560,8 @@ function bms_publish_sidebar(string $section, string $buttonLabel, string $helpe
         <?php endif; ?>
       <?php else: ?>
         <div class="publish-preview-actions" aria-label="Preview actions">
-          <?php if ($file !== ''): ?>
-            <a class="button-link secondary compact-button" href="<?= htmlspecialchars(bms_admin_url('preview.php?type=' . urlencode($previewType) . '&file=' . urlencode($file) . '&frame=1'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">Preview</a>
+          <?php if ($previewPostId > 0): ?>
+            <a class="button-link secondary compact-button" href="<?= htmlspecialchars(bms_admin_url('preview.php?id=' . $previewPostId . '&frame=1'), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">Preview</a>
           <?php endif; ?>
           <?php if ($isPublished && $page): ?>
             <a class="button-link secondary compact-button" href="<?= htmlspecialchars($isPageContent ? bms_page_url_for_page($page) : bms_stream_url_for_post($page), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener"><?= $isPageContent ? 'View Page' : 'View Live' ?></a>

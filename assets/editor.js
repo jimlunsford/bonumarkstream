@@ -45,8 +45,14 @@
     return 'bonumark-editor-state:global';
   }
 
+  // The name of the record's file, which keys the editor's browser copies.
+  // The form names the record by its id; the file keeps the keys as they were.
+  function editorRecordFile(form) {
+    return form ? String(form.getAttribute('data-editor-file') || '') : '';
+  }
+
   function editorPostStateKey(form) {
-    const file = form && form.querySelector('input[name="file"]') ? form.querySelector('input[name="file"]').value : '';
+    const file = editorRecordFile(form);
     const type = form && form.querySelector('input[name="type"]') ? form.querySelector('input[name="type"]').value : 'new';
     const slug = form && form.querySelector('#stream_slug') ? form.querySelector('#stream_slug').value : '';
     const id = file || slug || 'new';
@@ -3389,9 +3395,9 @@
         if (explicitKey.indexOf('bonumark-autosave:') === 0) {
           return explicitKey.replace(/^bonumark-autosave:/, '');
         }
-        const fileField = form.querySelector('input[name="file"]');
-        if (fileField && fileField.value) {
-          return location.pathname + ':file:' + fileField.value;
+        const recordFile = editorRecordFile(form);
+        if (recordFile) {
+          return location.pathname + ':file:' + recordFile;
         }
         // Server-first autosave needs a stable key so a new-post recovery can follow the user across browsers.
         // Older builds used a random sessionStorage key, which kept new-post autosaves trapped on one machine.
@@ -3561,7 +3567,7 @@
         data.append('title', fieldValue('#stream_title'));
         data.append('slug', fieldValue('#stream_slug'));
         data.append('section', fieldValue('input[name="type"]') === 'published' ? 'published' : 'drafts');
-        data.append('filename', fieldValue('input[name="file"]'));
+        data.append('post_id', fieldValue('input[name="post_id"]'));
         data.append('date', fieldValue('#stream_date'));
         data.append('content_type', fieldValue('#stream_content_type'));
         data.append('description', fieldValue('#stream_description'));

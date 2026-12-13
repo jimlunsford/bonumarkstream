@@ -1735,8 +1735,8 @@
       form.dataset.streamTrashInitialized = '1';
 
       var submitButton = form.querySelector('[data-stream-trash-submit]');
-      var fileInput = form.querySelector('input[name="file"]');
-      var filename = fileInput ? fileInput.value : '';
+      var idInput = form.querySelector('input[name="post_id"]');
+      var postId = idInput ? idInput.value : '';
 
       form.addEventListener('submit', function (event) {
         if (!window.confirm('Move this post to Trash? You can restore it from Admin.')) {
@@ -1789,8 +1789,8 @@
           }
 
           document.querySelectorAll('[data-stream-trash-form]').forEach(function (matchingForm) {
-            var matchingFile = matchingForm.querySelector('input[name="file"]');
-            if (!matchingFile || matchingFile.value !== filename) {
+            var matchingId = matchingForm.querySelector('input[name="post_id"]');
+            if (!matchingId || matchingId.value !== postId) {
               return;
             }
             var matchingCard = matchingForm.closest('[data-stream-card]');

@@ -515,7 +515,7 @@ bts_section('A fresh install imports the revisions at memory_limit=128M', static
         'The revisions of the posts that are gone are restored without a post, and every other one with its post (' . $attached . ')');
     bts_check($value('stream|kept-in-file|published|2023-01-01 00:00:00', 'content_body') === null, 'The revision kept without any text is restored without text');
 
-    $list = bts_request($destination, '/admin/revisions.php?type=page&slug=about', $owner);
+    $list = bts_request($destination, '/admin/revisions.php?post_id=' . (int)(bts_row($destination, 'posts', 'slug = ? AND post_type = ?', ['about', 'page'])['id'] ?? 0), $owner);
     bts_check($list['status'] === 200 && substr_count($list['body'], '<td class="title-column">') === 2 && str_contains($list['body'], 'About us'), 'The Page lists its two revisions');
 
     // Editor Recovery and Link Recovery read the revisions as the first

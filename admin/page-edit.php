@@ -6,20 +6,28 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_pages');
 
-$type = (string)($_GET['type'] ?? $_POST['type'] ?? 'draft');
+// The Page editor's address names the Page by its id (Work 65F), as the
+// Stream Post editor's does: its form also sends the status it was opened
+// in, and an address or a form with the section and the file still works.
+$postId = bms_request_content_id($_GET);
+$requestedType = $_GET['type'] ?? $_POST['type'] ?? null;
+$type = (string)($requestedType ?? 'draft');
 $type = $type === 'published' ? 'published' : 'draft';
 $section = $type === 'published' ? 'pages/published' : 'pages/drafts';
 $file = basename((string)($_GET['file'] ?? $_POST['file'] ?? ''));
-$page = null;
-if ($file !== '') {
-    $page = bms_find_database_content_by_markdown_path($section, $file);
-}
-if ($file === '' || !$page) {
+$page = bms_admin_request_content($postId, $requestedType !== null ? [$section] : ['pages/drafts', 'pages/published'], $section, $file);
+if (!$page) {
     bms_admin_error_page('Page not found', 'The requested page content record could not be found.', 404, [
         ['label' => 'All Pages', 'href' => bms_admin_url('pages.php'), 'style' => 'primary'],
     ]);
 }
+$postId = (int)$page['post_id'];
+$section = (string)$page['section'];
+$type = $section === 'pages/published' ? 'published' : 'draft';
+$file = (string)$page['filename'];
+$editUrl = bms_admin_url('page-edit.php?id=' . $postId);
 bms_require_content_file_access($section, $file, 'edit_content', $page);
+bms_admin_redirect_to_content_id('page-edit.php', $postId);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     bms_verify_csrf();
@@ -31,11 +39,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $raw = str_replace(["\r\n", "\r"], "\n", $raw);
     if (trim((string)($_POST['page_title'] ?? '')) === '') {
         bms_flash('Page title is required.', 'error');
-        bms_redirect(bms_admin_url('page-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+        bms_redirect($editUrl);
     }
     if (trim((string)($_POST['body_markdown'] ?? '')) === '') {
         bms_flash('Page body cannot be empty.', 'error');
-        bms_redirect(bms_admin_url('page-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+        bms_redirect($editUrl);
     }
     try {
         $updatedPage = bms_parse_markdown_string($raw);
@@ -48,7 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($section === 'pages/published' && $oldSlug !== $newSlug && empty($_POST['confirm_slug_change'])) {
             bms_flash('Confirm the live URL change before saving this published page.', 'warning');
-            bms_redirect(bms_admin_url('page-edit.php?type=published&file=' . urlencode($file)));
+            bms_redirect($editUrl);
         }
         // The Page as it stood is kept as a revision, as a Stream Post's save keeps one.
         bms_update_existing_page($page, $updatedPage, $targetSection, $newFilename, true);
@@ -66,11 +74,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($folderFile !== null) {
             bms_flash($folderFile['message'], $folderFile['type']);
         }
-        bms_redirect(bms_admin_url('page-edit.php?type=' . ($targetStatus === 'published' ? 'published' : 'draft') . '&file=' . urlencode($newFilename)));
+        bms_redirect($editUrl);
     } catch (Throwable $e) {
         bms_log_admin_exception('page-edit', $e);
         bms_admin_flash_exception($e, 'Save failed. Please try again.');
-        bms_redirect(bms_admin_url('page-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+        bms_redirect($editUrl);
     }
 }
 
@@ -80,11 +88,11 @@ bms_admin_header('Edit Page', [
 ]);
 ?>
 <section class="editor-panel editor-composer-panel">
-  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form">
+  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="content_kind" value="page">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-    <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="post_id" value="<?= $postId ?>">
     <div class="editor-workspace">
       <div class="editor-primary-column">
         <?php bms_page_title_fields($page); ?>
@@ -108,18 +116,18 @@ bms_admin_header('Edit Page', [
     <?php if ($section !== 'pages/published'): ?>
       <form id="publish-draft-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('page-publish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
       </form>
     <?php else: ?>
       <form id="unpublish-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('page-unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
       </form>
     <?php endif; ?>
     <form id="trash-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete.php'), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-      <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="post_id" value="<?= $postId ?>">
     </form>
   </div>
 </section>

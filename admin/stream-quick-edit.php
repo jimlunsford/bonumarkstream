@@ -24,15 +24,19 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 try {
     bms_verify_csrf();
 
+    // The card's form names the post by its id (Work 65F); a card from a
+    // page opened before names it by its file.
+    $postId = bms_request_content_id($_POST, 'post_id');
     $file = basename((string)($_POST['file'] ?? ''));
-    if ($file === '') {
+    if ($postId < 1 && $file === '') {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'Stream post was not identified.'], 400);
     }
 
-    $page = bms_find_database_content_by_markdown_path('published', $file);
+    $page = bms_admin_request_content($postId, ['published'], 'published', $file);
     if (!$page || (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') !== 'stream') {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'Stream post was not found.'], 404);
     }
+    $file = (string)$page['filename'];
 
     $subject = bms_content_subject_for_file('published', $file, $page);
     if (!bms_current_user_can('edit_content', $subject)) {

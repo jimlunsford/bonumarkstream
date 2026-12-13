@@ -199,6 +199,7 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         $postId = (int)$pdo->lastInsertId();
         $post->execute([$owner, 'Loading draft', 'loading-draft', 'draft', 'stream', "\nA draft.\n", 'Stream', 'stream', 'content/drafts/loading-draft.md', null]);
         $post->execute([$owner, 'Loading page', 'loading-page', 'published', 'page', "\nA Page.\n", 'Page', 'page', 'content/pages/published/loading-page.md', gmdate('Y-m-d H:i:s')]);
+        $pageId = (int)$pdo->lastInsertId();
         bms_stream_sort_keys_refresh_all();
         $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES ('loadingreader', 'Loading Reader', 'loadingreader@example.test', UTC_TIMESTAMP(), ?, 'commenter', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
             ->execute([password_hash('Loading-Reader-Pass-59!', PASSWORD_DEFAULT)]);
@@ -227,7 +228,7 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         $note = $uri . '/statuses/1';
         $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_objects` (remote_actor_id, actor_uri, object_uri, object_type, content_html, content_text, content_hash, metadata_json, lifecycle_state, remote_published_at, fetched_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'Note', '<p>A remote note.</p>', 'A remote note.', ?, '{}', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP(), '2099-01-01 00:00:00', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
             ->execute([$actor, $uri, $note, hash('sha256', 'A remote note.')]);
-        bts_out(['reader' => $reader, 'revision' => $revision, 'place' => $place, 'trailhead' => $trailhead, 'trail_location' => $trailLabels['primary'] . ' · ' . $trailLabels['secondary'], 'note' => $note]);
+        bts_out(['post' => $postId, 'page' => $pageId, 'reader' => $reader, 'revision' => $revision, 'place' => $place, 'trailhead' => $trailhead, 'trail_location' => $trailLabels['primary'] . ' · ' . $trailLabels['secondary'], 'note' => $note]);
         PHP);
     $owner = bts_login($site);
 
@@ -280,13 +281,14 @@ bts_section('Scripts each page loads', static function () use ($source): void {
 
     // Every Admin screen.
     $parameters = [
-        'edit.php' => '?type=published&file=loading-post.md',
-        'page-edit.php' => '?type=published&file=loading-page.md',
-        'quick-edit.php' => '?type=published&file=loading-post.md',
+        // Admin addresses a post by its id (Work 65F).
+        'edit.php' => '?id=' . (int)$ids['post'],
+        'page-edit.php' => '?id=' . (int)$ids['page'],
+        'quick-edit.php' => '?id=' . (int)$ids['post'],
         'media-edit.php' => '?id=' . (int)($mediaId[1] ?? 0),
         'user-edit.php' => '?id=' . (int)$ids['reader'],
         'compare-revision.php' => '?id=' . (int)$ids['revision'],
-        'revisions.php' => '?slug=loading-post',
+        'revisions.php' => '?post_id=' . (int)$ids['post'],
         'place-edit.php' => '?id=' . (int)$ids['place'],
         'theme-details.php' => '?slug=default',
     ];
@@ -434,7 +436,7 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     // Files the gallery's picker uploads: a text file, then a photo.
     file_put_contents($report . '/gallery-note.txt', "A note, not a photo.\n");
     bpt_image($report . '/gallery-photo.png', 64, 48, [40, 70, 110], [230, 200, 120]);
-    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'files' => $report, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'slug' => 'loading-post', 'post' => 'loading-post.md', 'page' => 'loading-page.md', 'place' => (int)$ids['place'], 'waiting' => bts_site($site)['root'] . '/_bonumark_stream/content/published/loading-post.md']);
+    $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'files' => $report, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'postId' => (int)$ids['post'], 'pageId' => (int)$ids['page'], 'place' => (int)$ids['place'], 'waiting' => bts_site($site)['root'] . '/_bonumark_stream/content/published/loading-post.md']);
     $status = bts_command(['node', __DIR__ . '/script-loading-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log')['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     if (!bts_check($status === 0 && $result !== [], 'Chrome ran the script checks')) {

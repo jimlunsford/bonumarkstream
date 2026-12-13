@@ -372,7 +372,8 @@ bts_section('Saving in Admin keeps a waiting Markdown file', static function () 
 
     // Each is saved in its Admin editor with new text.
     foreach ($items as $slug => [$section, $status, $extra, $waits]) {
-        $editor = (str_starts_with($section, 'pages/') ? '/admin/page-edit.php' : '/admin/edit.php') . '?type=' . ($status === 'draft' ? 'draft' : 'published') . '&file=' . $slug . '.md';
+        $postId = (int)(bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, str_starts_with($section, 'pages/') ? 'page' : 'stream'])['id'] ?? 0);
+        $editor = (str_starts_with($section, 'pages/') ? '/admin/page-edit.php' : '/admin/edit.php') . '?id=' . $postId;
         $fields = bts_form_fields(bts_request($site, $editor, $owner)['body'], 'name="body_markdown"');
         $fields['body_markdown'] = 'Edited in Admin: ' . $slug . '.';
         $fields['stream_submit_action'] = 'save';

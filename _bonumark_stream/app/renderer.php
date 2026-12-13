@@ -628,14 +628,11 @@ function bms_render_stream_link_preview(array $page): string
     return bms_render_public_theme_template('link-preview', $view);
 }
 
+/** The full editor of a Stream Post, by its id (Work 65F); '' without one. */
 function bms_stream_edit_url(array $page): string
 {
-    $filename = basename((string)($page['filename'] ?? ''));
-    if ($filename === '') {
-        return '';
-    }
-    $type = ((string)($page['section'] ?? 'published')) === 'drafts' ? 'draft' : 'published';
-    return bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($filename));
+    $postId = (int)($page['post_id'] ?? 0);
+    return $postId > 0 ? bms_admin_url('edit.php?id=' . $postId) : '';
 }
 
 function bms_stream_card_view_data(array $page, bool $single = false, int $index = 0, bool $pinned = false): array
@@ -696,7 +693,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
                     'enabled' => true,
                     'endpoint' => bms_admin_url('stream-quick-edit.php'),
                     'csrf_token' => $csrfToken,
-                    'filename' => basename((string)($page['filename'] ?? '')),
+                    'post_id' => (int)($page['post_id'] ?? 0),
                     'body' => (string)($page['body'] ?? ''),
                     'content_hash' => $contentHash,
                 ];
@@ -707,7 +704,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
                     'enabled' => true,
                     'endpoint' => bms_admin_url('stream-trash.php'),
                     'csrf_token' => $csrfToken,
-                    'filename' => basename((string)($page['filename'] ?? '')),
+                    'post_id' => (int)($page['post_id'] ?? 0),
                     'content_hash' => $contentHash,
                     'return_to' => bms_stream_safe_return_url($trashReturnSource),
                     'single' => $single,
@@ -785,7 +782,7 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
         'pin_action_url' => $previewMode ? '' : $pinActionUrl,
         'pin_csrf' => $previewMode ? '' : $pinCsrf,
         'pin_return_to' => $previewMode ? '' : $pinReturnTo,
-        'pin_filename' => $previewMode ? '' : (string)($page['filename'] ?? ''),
+        'pin_post_id' => $previewMode ? 0 : (int)($page['post_id'] ?? 0),
     ];
 }
 
@@ -1175,10 +1172,14 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
 }
 
 
-function bms_unpublish_file(string $publishedFilename): array
+/**
+ * Move a published Stream Post back to Drafts: the post $page names when it
+ * is given (found by its id, Work 65F), or the one with $publishedFilename.
+ */
+function bms_unpublish_file(string $publishedFilename, ?array $page = null): array
 {
-    $filename = basename($publishedFilename);
-    $page = bms_find_database_content_by_markdown_path('published', $filename);
+    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $publishedFilename);
+    $page ??= bms_find_database_content_by_markdown_path('published', $filename);
     if (!$page) {
         throw new RuntimeException('Published stream post not found.');
     }
@@ -1200,12 +1201,19 @@ function bms_unpublish_file(string $publishedFilename): array
     return $result;
 }
 
-function bms_delete_content_file(string $type, string $filename): array
+/**
+ * Move a Stream Post to Trash: the post $page names when it is given (found
+ * by its id, Work 65F), or the one with $filename in the section of $type.
+ */
+function bms_delete_content_file(string $type, string $filename, ?array $page = null): array
 {
+    if ($page !== null) {
+        $type = (string)($page['status'] ?? 'draft');
+    }
     $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'scheduled' : 'drafts');
     $originalStatus = $section === 'published' ? 'published' : ($section === 'scheduled' ? 'scheduled' : 'draft');
-    $filename = basename($filename);
-    $page = bms_find_database_content_by_markdown_path($section, $filename);
+    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $filename);
+    $page ??= bms_find_database_content_by_markdown_path($section, $filename);
     if (!$page) {
         throw new RuntimeException('Content record not found.');
     }
@@ -1247,11 +1255,15 @@ function bms_delete_content_file(string $type, string $filename): array
     return $page;
 }
 
-function bms_publish_file(string $draftFilename): array
+/**
+ * Publish a draft or scheduled Stream Post: the post $page names when it is
+ * given (found by its id, Work 65F), or the one with $draftFilename.
+ */
+function bms_publish_file(string $draftFilename, ?array $page = null): array
 {
-    $filename = basename($draftFilename);
-    $sourceSection = 'drafts';
-    $page = bms_find_database_content_by_markdown_path('drafts', $filename);
+    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $draftFilename);
+    $sourceSection = $page !== null && (string)($page['section'] ?? '') === 'scheduled' ? 'scheduled' : 'drafts';
+    $page ??= bms_find_database_content_by_markdown_path('drafts', $filename);
     if (!$page) {
         $page = bms_find_database_content_by_markdown_path('scheduled', $filename);
         if ($page) {

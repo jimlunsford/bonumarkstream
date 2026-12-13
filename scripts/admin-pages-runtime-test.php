@@ -210,6 +210,8 @@ $row = static function (string $slug, string $type = 'page') use ($pdo, $prefix)
     $query->execute([$slug, $type]);
     return $query->fetch(PDO::FETCH_ASSOC) ?: null;
 };
+// Admin addresses a Page or a Stream Post by its id (Work 65F).
+$postId = static fn(string $slug, string $type = 'page'): int => (int)($row($slug, $type)['id'] ?? 0);
 $snapshot = static function () use ($pdo, $prefix): array {
     $data = [];
     foreach (['posts', 'post_terms', 'revisions', 'trash'] as $table) {
@@ -310,8 +312,8 @@ $response = bts_request($site, '/admin/pages.php?status=unexpected', $owner);
 bts_expect(array_keys(bms_pages_test_records($response['body'])) === $expectedTitles['all'], 'Unknown status falls back to All');
 foreach (['draft' => ['alpha', 'Amber title marker'], 'published' => ['charlie', 'Gamma public']] as $status => [$slug, $title]) {
     $record = bms_pages_test_records($views[$status])[$title];
-    $editUrl = '/admin/page-edit.php?type=' . $status . '&file=' . $slug . '.md';
-    $previewUrl = '/admin/preview.php?type=page-' . $status . '&file=' . $slug . '.md';
+    $editUrl = '/admin/page-edit.php?id=' . $postId($slug);
+    $previewUrl = '/admin/preview.php?id=' . $postId($slug);
     bts_expect(bms_pages_test_has_link($record, $editUrl, 'Edit'), $status . ' record exposes Edit as a named action');
     $beforeMenu = explode('<details', $record, 2)[0];
     bts_expect(bms_pages_test_has_link($beforeMenu, $editUrl, 'Edit'), $status . ' Edit is visible outside the Actions disclosure');
@@ -320,7 +322,7 @@ foreach (['draft' => ['alpha', 'Amber title marker'], 'published' => ['charlie',
     $preview = bts_request($site, $previewUrl, $owner);
     bts_expect($preview['status'] === 200 && str_contains($preview['body'], $status === 'draft' ? 'Draft body A.' : 'Cobalt body marker'), $status . ' saved preview renders Page content');
     foreach ([$status === 'published' ? 'page-unpublish.php' : 'page-publish.php', 'page-delete.php'] as $action) {
-        bts_expect(str_contains($record, 'action="/admin/' . $action . '"') && str_contains($record, 'name="file" value="' . $slug . '.md"'), $status . ' record retains native ' . $action . ' form identity');
+        bts_expect(str_contains($record, 'action="/admin/' . $action . '"') && str_contains($record, 'name="post_id" value="' . $postId($slug) . '"'), $status . ' record retains native ' . $action . ' form identity');
     }
 }
 bts_expect(bms_pages_test_has_link($gamma, '/pages/charlie/', 'View page'), 'Published record links to the existing public Page URL');
@@ -328,7 +330,7 @@ bts_expect(str_contains($views['trash'], 'name="empty_page_trash"') && str_conta
 bts_expect(str_contains(strtolower($views['trash']), 'cannot be undone'), 'Permanent deletion has a visible irreversible consequence');
 bts_expect($beforeRead === $snapshot(), 'Filtering, searching, list rendering and saved previews do not mutate database content');
 
-$editorPaths = ['New' => '/admin/page-new.php', 'Draft' => '/admin/page-edit.php?type=draft&file=alpha.md', 'Published' => '/admin/page-edit.php?type=published&file=charlie.md'];
+$editorPaths = ['New' => '/admin/page-new.php', 'Draft' => '/admin/page-edit.php?id=' . $postId('alpha'), 'Published' => '/admin/page-edit.php?id=' . $postId('charlie')];
 foreach ($editorPaths as $kind => $path) {
     $response = bts_request($site, $path, $owner);
     $html = $response['body'];
@@ -354,7 +356,7 @@ foreach ($editorPaths as $kind => $path) {
         bts_expect(str_contains($html, 'name="type" value="' . strtolower($kind) . '"') && str_contains($html, 'form="trash-post-action-form"'), $kind . ' editor retains existing identity and separate Trash action');
     }
 }
-$stream = bts_request($site, '/admin/edit.php?type=draft&file=stream-draft.md', $owner);
+$stream = bts_request($site, '/admin/edit.php?id=' . $postId('stream-draft', 'stream'), $owner);
 bts_expect($stream['status'] === 200 && str_contains($stream['body'], 'data-bonumark-editor') && str_contains($stream['body'], 'name="stream_title"') && !str_contains($stream['body'], 'name="page_title"'), 'Shared Stream editor remains operational with Stream fields');
 bts_expect(str_contains($stream['body'], 'Post Now') && str_contains($stream['body'], 'data-editor-card="stream-post"'), 'Shared Stream editor retains its publishing and settings labels');
 $missing = bts_request($site, '/admin/page-edit.php?type=draft&file=missing.md', $owner);
@@ -373,7 +375,7 @@ $saved = $row('ui-created');
 bts_expect($response['status'] === 302 && $saved['status'] === 'published' && $saved['id'] === $created['id'] && trim($saved['content_body']) === $form['body_markdown'], 'Redesigned editor publishes saved content through the corrected original identity');
 $metadata = json_decode($saved['content_front_matter'], true, 512, JSON_THROW_ON_ERROR);
 bts_expect($metadata['description'] === $form['page_description'] && $metadata['seo_title'] === $form['page_seo_title'] && $metadata['robots'] === $form['page_robots'] && (int)$saved['author_id'] === $ownerId, 'Page interface submission preserves author and SEO settings');
-$editPath = '/admin/page-edit.php?type=published&file=ui-created.md';
+$editPath = '/admin/page-edit.php?id=' . $postId('ui-created');
 foreach (['page_title' => 'Page title is required.', 'body_markdown' => 'Page body cannot be empty.'] as $invalid => $notice) {
     $response = bts_request($site, $editPath, $owner, ['csrf_token' => $token, $invalid => ''] + $form);
     $feedback = bts_request($site, $editPath, $owner);
@@ -484,9 +486,9 @@ bts_check($response['status'] === 302 && $row('menu-fixture-page-delete') === nu
 // A saved Page's editor also has the Revisions card (Work 65E).
 $pageEditors = [
     'New' => ['/admin/page-new.php', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form'], '', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Options']],
-    'Draft' => ['/admin/page-edit.php?type=draft&file=alpha.md', ['Preview → /admin/preview.php?type=page-draft&file=alpha.md&frame=1', 'Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Move Draft Page to Trash → trash-post-action-form /admin/page-delete.php'],
+    'Draft' => ['/admin/page-edit.php?id=' . $postId('alpha'), ['Preview → /admin/preview.php?id=' . $postId('alpha') . '&frame=1', 'Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Move Draft Page to Trash → trash-post-action-form /admin/page-delete.php'],
         'Preview uses the saved record. Save changes first when the page has unsaved edits.', ['Save Draft → stream-editor-form', 'Publish Page → stream-editor-form', 'Options']],
-    'Published' => ['/admin/page-edit.php?type=published&file=charlie.md', ['Preview → /admin/preview.php?type=page-published&file=charlie.md&frame=1', 'View Page → /pages/charlie/', 'Save → stream-editor-form', 'Move Page to Drafts → unpublish-post-action-form /admin/page-unpublish.php', 'Move Page to Trash → trash-post-action-form /admin/page-delete.php'],
+    'Published' => ['/admin/page-edit.php?id=' . $postId('charlie'), ['Preview → /admin/preview.php?id=' . $postId('charlie') . '&frame=1', 'View Page → /pages/charlie/', 'Save → stream-editor-form', 'Move Page to Drafts → unpublish-post-action-form /admin/page-unpublish.php', 'Move Page to Trash → trash-post-action-form /admin/page-delete.php'],
         '', ['Save → stream-editor-form', 'View Page → /pages/charlie/', 'Options']],
 ];
 foreach ($pageEditors as $kind => [$path, $publish, $note, $phone]) {
@@ -499,9 +501,9 @@ foreach ($pageEditors as $kind => [$path, $publish, $note, $phone]) {
     bts_check($editor['note'] === $note && !str_contains($html, 'when the post has unsaved edits'), $kind . ' Page editor\'s preview guidance speaks of the page (' . ($editor['note'] ?: 'none') . ')');
     bts_check($editor['phone'] === $phone, $kind . ' Page editor\'s phone action bar offers ' . implode(', ', array_map(static fn(string $item): string => explode(' → ', $item)[0], $phone)) . ' (' . implode('; ', $editor['phone']) . ')');
 }
-$preview = bts_request($site, '/admin/preview.php?type=page-draft&file=alpha.md&frame=1', $owner);
+$preview = bts_request($site, '/admin/preview.php?id=' . $postId('alpha') . '&frame=1', $owner);
 bts_check($preview['status'] === 200 && str_contains($preview['body'], 'Draft body A.'), 'The draft Page editor\'s Preview opens the saved Page');
-$streamEditor = bms_pages_test_editor(bts_request($site, '/admin/edit.php?type=draft&file=stream-draft.md', $owner)['body']);
+$streamEditor = bms_pages_test_editor(bts_request($site, '/admin/edit.php?id=' . $postId('stream-draft', 'stream'), $owner)['body']);
 bts_check($streamEditor['note'] === 'Preview uses the saved record. Save changes first when the post has unsaved edits.' && array_keys($streamEditor['toggles']) === ['post-url', 'stream-post', 'media', 'location', 'revisions'],
     'The Stream Post editor keeps its own cards and speaks of the post (' . implode(', ', array_keys($streamEditor['toggles'])) . '; ' . $streamEditor['note'] . ')');
 

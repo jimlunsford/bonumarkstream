@@ -6,19 +6,29 @@ require_once __DIR__ . '/../_bonumark_stream/app/scheduler.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 
-$type = $_GET['type'] ?? ($_POST['type'] ?? 'draft');
+// The editor's address names the post by its id (Work 65F). Its form also
+// sends the status it was opened in: a post that has left that status since
+// is not found, as a file in another section was not. An address with the
+// section and the file still opens the post, and a form from such a page is
+// still accepted.
+$postId = bms_request_content_id($_GET);
+$requestedType = $_GET['type'] ?? ($_POST['type'] ?? null);
+$type = $requestedType ?? 'draft';
 $type = in_array($type, ['draft', 'published', 'scheduled'], true) ? $type : 'draft';
 $file = basename($_GET['file'] ?? ($_POST['file'] ?? ''));
 $section = $type === 'published' ? 'published' : ($type === 'scheduled' ? 'scheduled' : 'drafts');
 
-$page = null;
-if ($file !== '') {
-    $page = bms_find_database_content_by_markdown_path($section, $file);
-}
-if (!$file || !$page) {
+$page = bms_admin_request_content($postId, $requestedType !== null ? [$section] : ['drafts', 'published', 'scheduled'], $section, $file);
+if (!$page) {
     bms_admin_error_page('Stream post not found', 'The requested Stream Post could not be found.', 404);
 }
+$postId = (int)$page['post_id'];
+$section = (string)$page['section'];
+$type = $section === 'drafts' ? 'draft' : $section;
+$file = (string)$page['filename'];
+$editUrl = bms_admin_url('edit.php?id=' . $postId);
 bms_require_content_file_access($section, $file, 'edit_content', $page);
+bms_admin_redirect_to_content_id('edit.php', $postId);
 $originalAuthorId = bms_content_author_id_for_file($section, $file);
 if ($originalAuthorId === null && (int)($page['author_id'] ?? 0) > 0) {
     $originalAuthorId = (int)$page['author_id'];
@@ -49,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_log_admin_exception('edit', $e);
 
             bms_admin_flash_exception($e, 'Scheduling failed. Please try again.');
-            bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+            bms_redirect($editUrl);
         }
     }
     $targetSection = $targetStatus === 'published' ? 'published' : ($targetStatus === 'scheduled' ? 'scheduled' : 'drafts');
@@ -58,12 +68,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (trim($raw) === '') {
         bms_flash('Stream post cannot be empty.', 'error');
-        bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+        bms_redirect($editUrl);
     }
 
     if (strlen($raw) > 1024 * 1024 * 2) {
         bms_flash('Stream post is too large. Keep files under 2 MB.', 'error');
-        bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+        bms_redirect($editUrl);
     }
 
     try {
@@ -78,14 +88,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $targetStatus = $targetStatus ?? ($section === 'published' ? 'published' : ($section === 'scheduled' ? 'scheduled' : 'draft'));
         if (!$sameRecord && bms_find_database_content_by_slug_status($newSlug, $targetStatus, 'stream')) {
             bms_flash('Another ' . ($targetStatus === 'published' ? 'published stream post' : ($targetStatus === 'scheduled' ? 'scheduled stream post' : 'draft')) . ' already uses this slug.', 'error');
-            bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+            bms_redirect($editUrl);
         }
 
         if (!$sameRecord) {
             foreach (['draft', 'published', 'scheduled'] as $conflictStatus) {
                 if ($conflictStatus !== $targetStatus && bms_find_database_content_by_slug_status($newSlug, $conflictStatus, 'stream')) {
                     bms_flash('Another stream post already uses this slug. Change the slug or edit the existing post.', 'error');
-                    bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+                    bms_redirect($editUrl);
                 }
             }
         }
@@ -93,7 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($targetStatus === 'published') {
             if ($oldSlug !== $newSlug && empty($_POST['confirm_slug_change'])) {
                 bms_flash('Confirm the live URL change before saving this published Stream Post.', 'warning');
-                bms_redirect(bms_admin_url('edit.php?type=published&file=' . urlencode($file)));
+                bms_redirect($editUrl);
             }
             bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
             bms_sync_stream_metadata($updatedPage, 'published', $newFilename, $originalAuthorId);
@@ -104,7 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($folderFile !== null) {
                 bms_flash($folderFile['message'], $folderFile['type']);
             }
-            bms_redirect(bms_admin_url('edit.php?type=published&file=' . urlencode($newFilename)));
+            bms_redirect($editUrl);
         }
         if ($targetStatus === 'scheduled') {
             bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
@@ -112,7 +122,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
             bms_clear_submitted_autosave($file);
             bms_flash('Scheduled “' . $updatedPage['title'] . '” for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
-            bms_redirect(bms_admin_url('edit.php?type=scheduled&file=' . urlencode($newFilename)));
+            bms_redirect($editUrl);
         }
         bms_record_revision_from_page($page, 'draft', $file, $originalAuthorId);
         bms_sync_stream_metadata($updatedPage, 'drafts', $newFilename, $originalAuthorId);
@@ -123,12 +133,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($folderFile !== null) {
             bms_flash($folderFile['message'], $folderFile['type']);
         }
-        bms_redirect(bms_admin_url('edit.php?type=draft&file=' . urlencode($newFilename)));
+        bms_redirect($editUrl);
     } catch (Throwable $e) {
         bms_log_admin_exception('edit', $e);
 
         bms_admin_flash_exception($e, 'Save failed. Please try again.');
-        bms_redirect(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+        bms_redirect($editUrl);
     }
 }
 
@@ -140,10 +150,10 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
     <p class="editor-page-helper"><span class="editor-page-helper-pill"><?= $section === 'published' ? 'Published' : ($section === 'scheduled' ? 'Scheduled' : 'Draft') ?></span> Editing database content record: <code><?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?></code></p>
   </div>
 
-  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form">
+  <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-    <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="post_id" value="<?= $postId ?>">
     <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="autosave_saved_at" value="<?= htmlspecialchars(bms_editor_autosave_saved_at($path), ENT_QUOTES, 'UTF-8') ?>">
     <div class="editor-workspace">
@@ -175,32 +185,32 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
     <?php if ($section !== 'published'): ?>
       <form id="publish-draft-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('publish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
         <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
       </form>
     <?php else: ?>
       <form id="pin-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('pin.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
         <input type="hidden" name="action" value="<?= bms_is_pinned_stream_post($page) ? 'unpin' : 'pin' ?>">
-        <input type="hidden" name="return_to" value="<?= htmlspecialchars(bms_admin_url('edit.php?type=published&file=' . rawurlencode($file)), ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="return_to" value="<?= htmlspecialchars($editUrl, ENT_QUOTES, 'UTF-8') ?>">
       </form>
       <form id="unpublish-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
       </form>
       <?php if (bms_activitypub_post_federation_status($page) === 'withheld'): ?>
         <form id="send-to-followers-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('send-to-followers.php'), ENT_QUOTES, 'UTF-8') ?>">
           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-          <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+          <input type="hidden" name="post_id" value="<?= $postId ?>">
         </form>
       <?php endif; ?>
     <?php endif; ?>
     <form id="trash-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('delete.php'), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-      <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="post_id" value="<?= $postId ?>">
     </form>
   </div>
 </section>

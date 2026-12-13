@@ -108,10 +108,12 @@ function sortkey_compose(string $site, array &$cookies, string $slug, string $bo
         'stream_submit_action' => $action, 'stream_slug' => $slug, 'stream_scheduled_at' => $scheduledAt]);
 }
 
-/** Save a post through the full editor, with a new body and a submit action. */
+/** Save a post through the full editor, with a new body and a submit action. Admin addresses the post by its id (Work 65F). */
 function sortkey_editor(string $site, array &$cookies, string $type, string $file, string $body, string $action = 'save'): array
 {
-    $path = '/admin/edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    $id = (int)bts_run($site, "\$stmt = \$pdo->prepare('SELECT id FROM `' . \$prefix . 'posts` WHERE markdown_path = ?');\n\$stmt->execute([\$arguments['path']]);\nbts_out((int)\$stmt->fetchColumn());",
+        ['path' => 'content/' . ($type === 'draft' ? 'drafts' : $type) . '/' . $file]);
+    $path = '/admin/edit.php?id=' . $id;
     $editor = bts_request($site, $path, $cookies);
     if ($editor['status'] !== 200) {
         throw new RuntimeException('The editor did not open ' . $file . ' (HTTP ' . $editor['status'] . ').');
@@ -464,7 +466,7 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
     foreach (array_merge(['actions-one', 'actions-two', 'actions-three', 'actions-draft'], $refusedSlugs) as $slug) {
         sortkey_compose($site, $owner, $slug, 'Written for the actions: ' . $slug . '.', $slug === 'actions-draft' ? 'draft' : 'publish');
     }
-    $file = static fn(string $slug): string => sortkey_file(sortkey_post($site, $slug));
+    $postId = static fn(string $slug): string => (string)(sortkey_post($site, $slug)['id'] ?? '');
     $reader = bts_login($site, 'reader');
     $visitor = [];
 
@@ -511,7 +513,7 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
     $form = sortkey_form_to($xpath, $card, '/admin/stream-quick-edit.php');
     $content = sortkey_find($xpath, $card, './/*[contains(concat(" ", normalize-space(@class), " "), " stream-card-content ")]');
     $fields = sortkey_fields($xpath, $form);
-    bts_check($form !== null && $form->hasAttribute('hidden') && str_ends_with($form->getAttribute('action'), '/admin/stream-quick-edit.php') && ($fields['file'] ?? '') === $file('actions-one')
+    bts_check($form !== null && $form->hasAttribute('hidden') && str_ends_with($form->getAttribute('action'), '/admin/stream-quick-edit.php') && ($fields['post_id'] ?? '') === $postId('actions-one')
         && trim((string)($fields['body'] ?? '')) === 'Written for the actions: actions-one.' && sortkey_text($content) === 'Written for the actions: actions-one.',
         'The card holds its text and a hidden Quick edit form with that text');
     $before = sortkey_row($site, 'actions-one');
@@ -541,7 +543,7 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
     $trashFields = sortkey_fields($xpath, $trashForm);
     $submit = sortkey_find($xpath, $trashForm, './/button[@type="submit"]');
     bts_check($trashForm !== null && sortkey_text($submit) === 'Move to trash'
-        && ($trashFields['file'] ?? '') === $file('actions-two') && ($trashFields['csrf_token'] ?? '') !== '' && ($trashFields['content_hash'] ?? '') !== '',
+        && ($trashFields['post_id'] ?? '') === $postId('actions-two') && ($trashFields['csrf_token'] ?? '') !== '' && ($trashFields['content_hash'] ?? '') !== '',
         'Move to trash is a form for the post, with the session\'s token');
     $json = ['headers' => ['Accept: application/json', 'X-Requested-With: XMLHttpRequest']];
     $status = static fn(string $slug = 'actions-two'): string => (string)(sortkey_post($site, $slug)['status'] ?? '');
@@ -574,7 +576,7 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
     [$xpath, $card] = sortkey_card(bts_request($site, '/', $owner)['body'], 'actions-three');
     $pinForm = sortkey_form_to($xpath, $card, '/admin/pin.php');
     $pinFields = sortkey_fields($xpath, $pinForm);
-    bts_check($pinForm !== null && sortkey_text($pinForm) === 'Pin to Stream' && ($pinFields['action'] ?? '') === 'pin' && ($pinFields['file'] ?? '') === $file('actions-three'),
+    bts_check($pinForm !== null && sortkey_text($pinForm) === 'Pin to Stream' && ($pinFields['action'] ?? '') === 'pin' && ($pinFields['post_id'] ?? '') === $postId('actions-three'),
         'Pin to Stream is a form that pins the post');
     $pinned = static fn(string $slug): bool => (bool)bts_run($site, "\$stmt = \$pdo->prepare('SELECT is_pinned FROM `' . \$prefix . 'posts` WHERE slug = ? ORDER BY id DESC LIMIT 1');\n\$stmt->execute([\$arguments['slug']]);\nbts_out((int)\$stmt->fetchColumn() === 1);", ['slug' => $slug]);
     $refused = [
@@ -584,7 +586,7 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
     ];
     $signedOutPin = [];
     foreach ($refused as $who => [$slug, $cookies, $changed]) {
-        $response = bts_request($site, '/admin/pin.php', $cookies, $changed + ['file' => $file($slug)] + $pinFields);
+        $response = bts_request($site, '/admin/pin.php', $cookies, $changed + ['post_id' => $postId($slug)] + $pinFields);
         $signedOutPin = $who === 'Signed out' ? $response : $signedOutPin;
         bts_check(!$pinned($slug) && ($response['status'] !== 302 || str_contains($response['location'], 'login.php')), $who . ', Pin to Stream leaves the post unpinned (HTTP ' . $response['status'] . ($response['location'] !== '' ? ' to ' . $response['location'] : '') . ')');
     }
@@ -596,7 +598,7 @@ bts_section('The Stream\'s post actions', static function () use ($source): void
         'The owner pins the post, and its card then offers Unpin from Stream');
     bts_request($site, '/admin/pin.php', $owner, sortkey_fields($xpath, $unpin));
     bts_check(!$pinned('actions-three'), 'Unpin from Stream unpins it');
-    bts_request($site, '/admin/pin.php', $owner, ['file' => $file('actions-draft')] + $pinFields);
+    bts_request($site, '/admin/pin.php', $owner, ['post_id' => $postId('actions-draft')] + $pinFields);
     bts_check(!$pinned('actions-draft') && (sortkey_post($site, 'actions-draft')['status'] ?? '') === 'draft', 'A draft cannot be pinned');
 
     // Like: the card's like button names the post and the address the

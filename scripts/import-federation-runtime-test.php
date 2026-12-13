@@ -83,8 +83,11 @@ function impfed_federate_checkbox(string $html): ?string
 /** Change a Stream Post's body through the full Admin editor and save it in place. */
 function impfed_editor_save(array &$cookies, string $type, string $file, string $body): array
 {
-    global $site;
-    $path = '/admin/edit.php?type=' . rawurlencode($type) . '&file=' . rawurlencode($file);
+    global $site, $pdo, $prefix;
+    // Admin addresses the post by its id (Work 65F).
+    $statement = $pdo->prepare('SELECT id FROM `' . $prefix . 'posts` WHERE markdown_path = ?');
+    $statement->execute(['content/' . ($type === 'draft' ? 'drafts' : $type) . '/' . $file]);
+    $path = '/admin/edit.php?id=' . (int)$statement->fetchColumn();
     $editor = bts_request($site, $path, $cookies);
     if ($editor['status'] !== 200) {
         throw new RuntimeException('The editor did not open for ' . $file . ' (HTTP ' . $editor['status'] . ').');

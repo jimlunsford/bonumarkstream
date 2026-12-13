@@ -47,15 +47,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (bms_find_database_content_by_slug_status((string)$createdPage['slug'], 'draft', 'page') || bms_find_database_content_by_slug_status((string)$createdPage['slug'], 'published', 'page')) {
             throw new RuntimeException('A page with this slug already exists. Change the slug or edit the existing page.');
         }
-        bms_insert_new_page($createdPage, $section, $filename, bms_current_user_id());
+        $newPageId = bms_insert_new_page($createdPage, $section, $filename, bms_current_user_id());
         bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
         bms_clear_submitted_autosave();
         if ($requestedStatus === 'published') {
             bms_flash('Page published. “' . $createdPage['title'] . '” is live through dynamic rendering.', 'success');
-            bms_redirect(bms_admin_url('page-edit.php?type=published&file=' . urlencode($filename)));
+            bms_redirect(bms_admin_url('page-edit.php?id=' . $newPageId));
         }
         bms_flash('Draft page created. “' . $createdPage['title'] . '” is ready to edit or publish.', 'success');
-        bms_redirect(bms_admin_url('page-edit.php?type=draft&file=' . urlencode($filename)));
+        bms_redirect(bms_admin_url('page-edit.php?id=' . $newPageId));
     } catch (Throwable $e) {
         bms_log_admin_exception('page-new', $e);
 

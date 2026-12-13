@@ -46,12 +46,7 @@ try {
 
 $typeLabel = static fn(array $item): string => $item['post_type'] === 'page' ? 'Page' : 'Stream Post';
 $statusLabel = static fn(array $item): string => match ($item['status']) { 'published' => 'Published', 'scheduled' => 'Scheduled', default => 'Draft' };
-$editUrl = static function (array $item): string {
-    if ($item['post_type'] === 'page') {
-        return bms_admin_url('page-edit.php?type=' . ($item['status'] === 'published' ? 'published' : 'draft') . '&file=' . rawurlencode($item['filename']));
-    }
-    return bms_admin_url('edit.php?type=' . rawurlencode($item['status']) . '&file=' . rawurlencode($item['filename']));
-};
+$editUrl = static fn(array $item): string => bms_admin_url(($item['post_type'] === 'page' ? 'page-edit.php' : 'edit.php') . '?id=' . (int)$item['post_id']);
 $linkText = static function (array $link): string {
     $text = trim(preg_replace('/\s+/u', ' ', (string)$link['label']) ?? (string)$link['label']);
     if ($text === '') {
@@ -146,7 +141,7 @@ echo bms_admin_recovery_views('link-recovery.php');
                   <div class="settings-record-cell"><span class="settings-mobile-label">Now</span><code>#</code></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Result</span><span class="static-pill <?= $link['state'] === 'found' ? 'generated' : 'warning' ?>"><?= $link['state'] === 'found' ? 'FOUND' : 'UNSURE' ?></span></div>
                   <div class="settings-record-cell"><span class="settings-mobile-label">Earlier revision</span>
-                    <a class="system-text-link" href="<?= $escape(bms_admin_url('revisions.php?' . ($item['post_type'] === 'page' ? 'type=page&' : '') . 'view=' . (int)($revision['id'] ?? 0) . '&slug=' . rawurlencode($item['slug']))) ?>"><?= $escape(bms_format_stored_datetime((string)($revision['created_at'] ?? '')) ?: 'Revision ' . (int)($revision['id'] ?? 0)) ?></a>
+                    <a class="system-text-link" href="<?= $escape(bms_admin_url('revisions.php?post_id=' . (int)$item['post_id'] . '&view=' . (int)($revision['id'] ?? 0))) ?>"><?= $escape(bms_format_stored_datetime((string)($revision['created_at'] ?? '')) ?: 'Revision ' . (int)($revision['id'] ?? 0)) ?></a>
                     <?php if ($link['state'] === 'found' && isset($plan[(int)$link['ordinal']])): ?>
                       <?= $restoreForm($item, [(int)$link['ordinal'] => $plan[(int)$link['ordinal']]], 'Restore', '“' . $linkText($link) . '” in “' . $item['title'] . '”', 'button-link secondary') ?>
                     <?php elseif ($link['state'] === 'unsure'): ?>

@@ -1258,6 +1258,107 @@ function bms_find_database_content_by_markdown_path(string $section, string $fil
     }
 }
 
+/**
+ * The Stream Post or Page whose posts row has the id $postId, as
+ * bms_find_database_content_by_markdown_path() returns one, while the row's
+ * status and type are those of one of $sections (drafts, published,
+ * scheduled, pages/drafts, pages/published). A row in Trash, or in another
+ * section, is not found, as a file in another section is not (Work 65F).
+ */
+function bms_find_database_content_by_id(int $postId, array $sections): ?array
+{
+    if ($postId < 1 || !bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return null;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $postId]);
+        $row = $stmt->fetch();
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_find_database_content_by_id', $e);
+        return null;
+    }
+    if (!is_array($row)) {
+        return null;
+    }
+    foreach ($sections as $section) {
+        $section = trim(str_replace('\\', '/', (string)$section), '/');
+        if (in_array($section, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published'], true)
+            && (string)($row['status'] ?? '') === bms_content_status_for_section($section)
+            && (string)($row['post_type'] ?? '') === bms_content_type_for_section($section)) {
+            return bms_database_row_to_content_page($row);
+        }
+    }
+    return null;
+}
+
+/**
+ * The post id $input, an Admin request's query ($_GET) or form ($_POST),
+ * names in $name; 0 when it names none. A screen reads it from its address,
+ * as id, and an action from its form, as post_id, where each read the post's
+ * file. A form field is never named id: it would take the place of the
+ * form's own id in scripts.
+ */
+function bms_request_content_id(array $input, string $name = 'id'): int
+{
+    $value = $input[$name] ?? '';
+    if (!is_string($value) || preg_match('/^[1-9][0-9]{0,17}$/', trim($value)) !== 1) {
+        return 0;
+    }
+    return (int)trim($value);
+}
+
+/**
+ * The Stream Post or Page an Admin request names (Work 65F): by its id, in
+ * one of $sections, or, from an address or a form made before Admin named
+ * content by its id, by $legacySection and $legacyFile, as before. Null when
+ * there is none: an unknown id, a row in Trash or in another section, or a
+ * file with no row.
+ */
+function bms_admin_request_content(int $postId, array $sections, string $legacySection, string $legacyFile): ?array
+{
+    if ($postId > 0) {
+        return bms_find_database_content_by_id($postId, $sections);
+    }
+    $legacyFile = basename($legacyFile);
+    if ($legacySection === '' || $legacyFile === '') {
+        return null;
+    }
+    return bms_find_database_content_by_markdown_path($legacySection, $legacyFile);
+}
+
+/** The Admin editor of a Stream Post or a Page, by its id; '' without one. */
+function bms_admin_content_edit_url(array $page): string
+{
+    $postId = (int)($page['post_id'] ?? 0);
+    if ($postId < 1) {
+        return '';
+    }
+    $postType = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream');
+    return bms_admin_url(($postType === 'page' ? 'page-edit.php' : 'edit.php') . '?id=' . $postId);
+}
+
+/**
+ * A GET for an Admin screen at an address made before Work 65F, which named
+ * a Stream Post or a Page by its section and file, goes to the screen's
+ * address by id: $script with $name set to $postId and the rest of the
+ * query string kept, less the $legacy names. A GET that names the post by
+ * $name is at that address already, and a POST, from a page opened before,
+ * is answered where it was sent.
+ */
+function bms_admin_redirect_to_content_id(string $script, int $postId, array $legacy = ['type', 'file'], string $name = 'id'): void
+{
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST' || $postId < 1 || isset($_GET[$name])) {
+        return;
+    }
+    $query = $_GET;
+    foreach ($legacy as $legacyName) {
+        unset($query[$legacyName]);
+    }
+    unset($query[$name]);
+    bms_redirect(bms_admin_url($script . '?' . http_build_query([$name => $postId] + $query)));
+}
+
 function bms_list_database_content_for_section(string $section): array
 {
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
@@ -1301,18 +1402,22 @@ function bms_list_pinned_stream_posts(): array
     }
 }
 
-function bms_set_stream_post_pinned_state(string $filename, bool $pinned): array
+/**
+ * Pin or unpin a published Stream Post: the post $page names when it is
+ * given (found by its id, Work 65F), or the one with $filename.
+ */
+function bms_set_stream_post_pinned_state(string $filename, bool $pinned, ?array $page = null): array
 {
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         throw new RuntimeException('Pinned posts are not available until the database upgrade has completed.');
     }
 
-    $filename = basename($filename);
+    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $filename);
     if ($filename === '') {
         throw new RuntimeException('A published stream post is required.');
     }
 
-    $page = bms_find_database_content_by_markdown_path('published', $filename);
+    $page ??= bms_find_database_content_by_markdown_path('published', $filename);
     if (!is_array($page) || !bms_is_stream_post($page)) {
         throw new RuntimeException('Only published stream posts can be pinned.');
     }
@@ -1711,6 +1816,31 @@ function bms_revision_file_text(string $markdownPath, int $maxBytes = 4194304): 
     return is_string($raw) ? $raw : null;
 }
 
+/**
+ * $revision with the text of its file under content/revisions/ when the
+ * database holds no body for it: early versions kept a revision's text in
+ * that file and left the body empty. The file's front matter stands in for
+ * front matter the row does not have. Recovery and the Full export read
+ * such a revision the same way, through bms_revision_file_text(). A
+ * revision with a body, or without such a file, is returned as it is.
+ */
+function bms_revision_with_file_text(array $revision): array
+{
+    if (trim((string)($revision['content_body'] ?? '')) !== '') {
+        return $revision;
+    }
+    $raw = bms_revision_file_text((string)($revision['markdown_path'] ?? ''));
+    if ($raw === null) {
+        return $revision;
+    }
+    $parsed = bms_parse_markdown_string($raw);
+    $revision['content_body'] = (string)($parsed['body'] ?? '');
+    if (trim((string)($revision['content_front_matter'] ?? '')) === '') {
+        $revision['content_front_matter'] = (string)json_encode(is_array($parsed['front_matter'] ?? null) ? $parsed['front_matter'] : [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+    return $revision;
+}
+
 /** The post type of a revision row: 'page' for a Page's, 'stream' for a Stream Post's. */
 function bms_revision_post_type(array $revision): string
 {
@@ -1761,9 +1891,12 @@ function bms_revision_page_from_row(array $revision): array
  * as saving now makes it: migration 0036's rule, bms_generated_text_changes(),
  * read from the revision's own text and values. A value the owner wrote,
  * and one an import brought, stays. The revision itself is not changed.
+ * A revision whose text is only in its file under content/revisions/ is
+ * restored with that text (bms_revision_with_file_text()).
  */
 function bms_revision_page_for_restore(array $revision): array
 {
+    $revision = bms_revision_with_file_text($revision);
     $page = bms_revision_page_from_row($revision);
     require_once __DIR__ . '/generated-text-migration.php';
     $changes = bms_generated_text_changes([
@@ -2176,21 +2309,14 @@ function bms_get_or_create_term(string $type, string $name): int
     return $id;
 }
 
-function bms_delete_post_metadata_by_filename(string $section, string $filename): void
+/** Delete the posts row with $postId and its terms. */
+function bms_delete_post_metadata_by_id(int $postId): void
 {
-    if (!bms_is_installed()) {
+    if (!bms_is_installed() || $postId < 1) {
         return;
     }
-    $status = trim($section, '/') === 'scheduled' ? 'scheduled' : (str_contains($section, 'published') ? 'published' : 'draft');
-    $path = 'content/' . trim($section, '/') . '/' . basename($filename);
-    $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE markdown_path = :markdown_path AND status = :status LIMIT 1');
-    $stmt->execute(['markdown_path' => $path, 'status' => $status]);
-    $id = $stmt->fetchColumn();
-    if ($id === false) {
-        return;
-    }
-    bms_db()->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => (int)$id]);
-    bms_db()->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => (int)$id]);
+    bms_db()->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
+    bms_db()->prepare('DELETE FROM ' . bms_table('posts') . ' WHERE id = :id')->execute(['id' => $postId]);
 }
 
 /**
@@ -2225,6 +2351,51 @@ function bms_list_revisions(?string $slug = null, int $limit = 100, string $post
     $stmt = bms_db()->prepare($sql);
     $stmt->execute($params);
     return $stmt->fetchAll() ?: [];
+}
+
+/**
+ * The slug and type of the post with $postId, in any status, Trash too: the
+ * revisions screen lists a post's revisions by them, as its address by slug
+ * did (Work 65F). Null when there is no such post.
+ */
+function bms_revision_list_post(int $postId): ?array
+{
+    if ($postId < 1 || !bms_is_installed() || !bms_database_content_columns_ready()) {
+        return null;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT slug, post_type FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $postId]);
+        $row = $stmt->fetch();
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_revision_list_post', $e);
+        return null;
+    }
+    if (!is_array($row) || !in_array((string)($row['post_type'] ?? ''), ['stream', 'page'], true)) {
+        return null;
+    }
+    return ['slug' => bms_slugify((string)$row['slug']), 'post_type' => (string)$row['post_type']];
+}
+
+/**
+ * The id of a post of $postType with $slug, published first, then a draft,
+ * a scheduled post, or one in Trash: the revisions screen's address by id
+ * lists the same revisions as its address by slug. 0 when there is none.
+ */
+function bms_revision_list_post_id(string $slug, string $postType): int
+{
+    $slug = bms_slugify($slug);
+    if ($slug === '' || !bms_is_installed() || !bms_database_content_columns_ready()) {
+        return 0;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('posts') . " WHERE slug = :slug AND post_type = :post_type ORDER BY CASE status WHEN 'published' THEN 0 WHEN 'draft' THEN 1 WHEN 'scheduled' THEN 2 ELSE 3 END, id LIMIT 1");
+        $stmt->execute(['slug' => $slug, 'post_type' => $postType === 'page' ? 'page' : 'stream']);
+        return (int)$stmt->fetchColumn();
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_revision_list_post_id', $e);
+        return 0;
+    }
 }
 
 /** How many revisions the Stream Post or Page ($postType) with $slug has. */

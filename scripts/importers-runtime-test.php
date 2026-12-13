@@ -389,10 +389,12 @@ bts_section('Slugs', static function () use ($source): void {
     bts_check(!in_array('stream-post', $slugs, true), 'No imported post gets the generic slug stream-post');
 
     // The slug made for a date stays put when the owner later saves the post.
-    $editor = bts_request($site, '/admin/edit.php?type=published&file=post-2024-03-10.md', $owner);
+    // Admin addresses the post by its id (Work 65F).
+    $editorPath = '/admin/edit.php?id=' . (int)(bts_row($site, 'posts', 'markdown_path = ?', ['content/published/post-2024-03-10.md'])['id'] ?? 0);
+    $editor = bts_request($site, $editorPath, $owner);
     $fields = bts_form_fields($editor['body'], 'name="body_markdown"');
     $fields['stream_submit_action'] = 'save';
-    bts_request($site, '/admin/edit.php?type=published&file=post-2024-03-10.md', $owner, $fields);
+    bts_request($site, $editorPath, $owner, $fields);
     $kept = bts_row($site, 'posts', 'title = ?', ['日本語のタイトル']);
     bts_check(($kept['slug'] ?? '') === 'post-2024-03-10', 'Saving that post in the editor keeps its slug (' . ($kept['slug'] ?? '(no post)') . ')');
     bts_site_stop($site);

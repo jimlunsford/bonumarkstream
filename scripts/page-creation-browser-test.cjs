@@ -40,7 +40,8 @@ const expect = (ok,label) => { if(!ok) throw Error(label); result.assertions.pus
    expect(!fs.existsSync(root+'/_bonumark_stream/app/creation-fault'),status+': controlled failure reached');
    const failed = status+'-failure.png'; await page.screenshot({path:path.join(out,failed),fullPage:true});result.screenshots.push(failed);
    await fill(); await submit();
-   expect(page.url().includes('page-edit.php?type='+status+'&file='+slug+'.md'),status+': retry keeps requested slug');
+   // The Page editor's address names the Page by its id (Work 65F).
+   expect(/\/admin\/page-edit\.php\?id=[1-9][0-9]*$/.test(page.url()) && await page.locator('[name=page_slug]').inputValue()===slug,status+': retry keeps requested slug');
    expect(await page.getByText(status==='draft' ? /Draft page created\./ : /Page published\./).isVisible(),status+': success feedback only after completed operation');
    expect(await page.locator('[name=page_title]').inputValue()==='Browser '+status,status+': editor retains submitted title');
    const success = status+'-retry.png'; await page.screenshot({path:path.join(out,success),fullPage:true});result.screenshots.push(success);

@@ -174,7 +174,9 @@ bts_section('The public posts, the feeds, and Admin → Content', static functio
             }
             bts_check_same($item['description'] ?? null, $expected, 'The description of its item in ' . $path . ', from ' . $what);
         }
-        $record = seo_text_record($content, 'file=' . $slug . '.md');
+        // Admin → Content names a post by its id (Work 65F).
+        $postId = (int)(bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'stream'])['id'] ?? 0);
+        $record = seo_text_record($content, 'edit.php?id=' . $postId . '"');
         if ($description === '') {
             bts_check_same($record['title'] ?? null, $expected, 'Its title in Admin → Content, from ' . $what);
             bts_check_same($record['preview'] ?? null, $expected, 'Its preview text in Admin → Content, from ' . $what);
