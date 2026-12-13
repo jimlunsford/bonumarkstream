@@ -579,7 +579,7 @@ try {
     file_put_contents($work . '/older-helper.php', <<<'PHP'
 <?php
 $site = $argv[1];
-$functions = $site . '/_bonumark_stream/app/functions.php';
+$functions = $site . '/_bonumark_stream/app/functions-files.php';
 $current = (string)file_get_contents($functions);
 $older = str_replace("'media/.htaccess' => true,", '', $current);
 if ($older === $current) {

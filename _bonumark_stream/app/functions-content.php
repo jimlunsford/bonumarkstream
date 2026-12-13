@@ -1,0 +1,348 @@
+<?php
+
+/**
+ * A Page's or a Stream post's fields as the editor sends them, and the
+ * lists of Pages, posts and Markdown Folders files. functions.php loads
+ * this file.
+ */
+
+require_once __DIR__ . '/functions.php';
+
+function bms_page_status_section(string $status): string
+{
+    return $status === 'published' ? 'pages/published' : 'pages/drafts';
+}
+
+function bms_page_slug_needs_generation(string $slug): bool
+{
+    $rawSlug = trim($slug);
+    if ($rawSlug === '') {
+        return true;
+    }
+
+    $cleanSlug = bms_slug_text($rawSlug);
+    if ($cleanSlug === '' || in_array($cleanSlug, ['untitled', 'generated-on-save'], true)) {
+        return true;
+    }
+
+    return preg_match('/^untitled-\d{8}(?:-\d{6})?$/', $cleanSlug) === 1;
+}
+
+function bms_page_prepare_metadata_fields(array $fields, string $body, string $currentSlug = ''): array
+{
+    require_once __DIR__ . '/renderer.php';
+    $title = trim((string)($fields['title'] ?? ''));
+    if ($title === '') {
+        $title = bms_first_heading($body) ?: 'Untitled Page';
+    }
+
+    $slugInput = trim((string)($fields['slug'] ?? ''));
+    $slug = bms_page_slug_needs_generation($slugInput) ? bms_page_unique_slug($title, $currentSlug) : bms_page_unique_slug($slugInput, $currentSlug);
+
+    $seoTitle = trim((string)($fields['seo_title'] ?? ''));
+    if ($seoTitle === bms_page_generated_seo_title($title) || $seoTitle === $title) {
+        $seoTitle = '';
+    }
+
+    $description = trim((string)($fields['description'] ?? ''));
+    if ($description === '') {
+        $description = bms_plain_excerpt($body, 160);
+    }
+
+    $fields['title'] = $title;
+    $fields['slug'] = $slug;
+    $fields['seo_title'] = $seoTitle;
+    $fields['description'] = $description;
+    $fields['content_type'] = 'page';
+    $fields['category'] = 'Page';
+    $fields['tags'] = '';
+
+    return $fields;
+}
+
+function bms_build_page_markdown_from_request(string $forcedStatus = 'draft', string $currentSlug = ''): string
+{
+    $body = (string)($_POST['body_markdown'] ?? '');
+    $fields = [
+        'title' => (string)($_POST['page_title'] ?? ''),
+        'slug' => (string)($_POST['page_slug'] ?? ''),
+        'status' => $forcedStatus,
+        'date' => (string)($_POST['page_date'] ?? date('Y-m-d')),
+        'content_type' => 'page',
+        'description' => (string)($_POST['page_description'] ?? ''),
+        'category' => 'Page',
+        'tags' => '',
+        'seo_title' => (string)($_POST['page_seo_title'] ?? ''),
+        'robots' => (string)($_POST['page_robots'] ?? ''),
+    ];
+    $fields = bms_page_prepare_metadata_fields($fields, $body, $currentSlug);
+    return bms_build_markdown_document($fields, $body);
+}
+
+function bms_list_page_records(string $status = 'published'): array
+{
+    $section = $status === 'published' ? 'pages/published' : 'pages/drafts';
+    return array_values(array_filter(bms_list_content_records($section), function (array $page): bool {
+        return bms_normalize_content_type((string)($page['content_type'] ?? $page['post_type'] ?? 'page')) === 'page';
+    }));
+}
+
+function bms_stream_slug_needs_generation(string $slug): bool
+{
+    $slug = bms_slugify($slug);
+    if ($slug === '') {
+        return true;
+    }
+
+    if (in_array($slug, ['untitled', 'generated-on-save'], true)) {
+        return true;
+    }
+
+    return preg_match('/^(stream|stream-post|untitled)-\d{8}(?:-\d{6})?$/', $slug) === 1;
+}
+
+function bms_stream_title_needs_generation(string $title): bool
+{
+    $title = trim($title);
+    if ($title === '' || strtolower($title) === 'untitled') {
+        return true;
+    }
+
+    return preg_match('/^Stream Post:\s+/i', $title) === 1;
+}
+
+function bms_stream_media_context_from_path(string $featuredMedia): array
+{
+    $featuredMedia = trim($featuredMedia);
+    if ($featuredMedia === '') {
+        return [];
+    }
+
+    return ['filename' => basename($featuredMedia)];
+}
+
+function bms_stream_prepare_metadata_fields(array $fields, string $body, string $currentSlug = ''): array
+{
+    $createdAt = trim((string)($fields['stream_created_at'] ?? $fields['created_at'] ?? $fields['date'] ?? date('Y-m-d H:i:s')));
+    $featuredMedia = trim((string)($fields['featured_media'] ?? ''));
+    $mediaGallery = bms_normalize_media_gallery($fields['media_gallery'] ?? [], $featuredMedia);
+    if ($mediaGallery) {
+        $featuredMedia = (string)$mediaGallery[0];
+        $fields['featured_media'] = $featuredMedia;
+        $fields['media_gallery'] = $mediaGallery;
+    }
+    $mediaContext = bms_stream_media_context_from_path($featuredMedia);
+    $metadataBody = $body;
+    if (trim($metadataBody) === '' && $featuredMedia === '') {
+        $locationLabel = trim((string)($fields['location_name'] ?? $fields['location_area'] ?? $fields['location_locality'] ?? ''));
+        if ($locationLabel !== '') {
+            $metadataBody = 'Checked in at ' . $locationLabel . '.';
+        }
+    }
+
+    $manualTitle = trim((string)($fields['title'] ?? ''));
+    $title = $manualTitle;
+    if (bms_stream_title_needs_generation($title)) {
+        $title = bms_stream_admin_title_from_body($metadataBody, $createdAt, $featuredMedia, $mediaContext);
+    }
+
+    $slugInput = trim((string)($fields['slug'] ?? ''));
+    if (bms_stream_slug_needs_generation($slugInput)) {
+        $slug = bms_stream_unique_slug(bms_stream_slug_base($metadataBody, $createdAt, $mediaContext, $manualTitle), $currentSlug);
+    } else {
+        $slug = bms_slugify($slugInput);
+    }
+
+    $seoTitle = trim((string)($fields['seo_title'] ?? ''));
+    if ($seoTitle === '') {
+        $seoTitle = bms_stream_generated_seo_title($metadataBody, $createdAt, $featuredMedia, $mediaContext);
+    }
+
+    $description = trim((string)($fields['description'] ?? ''));
+    if ($description === '') {
+        $description = bms_stream_generated_description($metadataBody, $createdAt, $featuredMedia);
+    }
+
+    $fields['title'] = $title;
+    $fields['slug'] = $slug;
+    $fields['seo_title'] = $seoTitle;
+    $fields['description'] = $description;
+    $fields['stream_created_at'] = $createdAt;
+
+    return $fields;
+}
+
+function bms_existing_stream_front_matter_for_slug(string $slug): array
+{
+    $slug = bms_slugify($slug);
+    if ($slug === '' || !function_exists('bms_find_database_content_by_slug_status')) {
+        return [];
+    }
+    foreach (['published', 'scheduled', 'draft'] as $status) {
+        try {
+            $page = bms_find_database_content_by_slug_status($slug, $status, 'stream');
+            if ($page && is_array($page['front_matter'] ?? null)) {
+                return $page['front_matter'];
+            }
+        } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_existing_stream_front_matter_for_slug', $e);
+            return [];
+        }
+    }
+    return [];
+}
+
+function bms_stream_link_preview_request_fields(string $currentSlug = ''): array
+{
+    $keys = ['link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name'];
+    if (array_key_exists('link_preview_enabled', $_POST)) {
+        if ((string)($_POST['link_preview_enabled'] ?? '0') !== '1') {
+            return [];
+        }
+        $fields = [];
+        foreach ($keys as $key) {
+            $fields[$key] = trim((string)($_POST[$key] ?? ''));
+        }
+        return trim((string)$fields['link_preview_url']) !== '' ? $fields : [];
+    }
+
+    $existing = bms_existing_stream_front_matter_for_slug($currentSlug);
+    $fields = [];
+    foreach ($keys as $key) {
+        $fields[$key] = trim((string)($existing[$key] ?? ''));
+    }
+    return trim((string)$fields['link_preview_url']) !== '' ? $fields : [];
+}
+
+function bms_build_markdown_from_request(string $forcedStatus = 'draft', string $currentSlug = ''): string
+{
+    $body = (string)($_POST['body_markdown'] ?? '');
+    $fields = [
+        'title' => (string)($_POST['stream_title'] ?? ''),
+        'slug' => (string)($_POST['stream_slug'] ?? ''),
+        'status' => $forcedStatus,
+        'date' => (string)($_POST['stream_date'] ?? date('Y-m-d')),
+        'content_type' => 'stream',
+        'description' => (string)($_POST['stream_description'] ?? ''),
+        'category' => 'Stream',
+        'tags' => '',
+        'featured_media' => (string)($_POST['featured_media'] ?? ''),
+        'media_gallery' => bms_normalize_media_gallery($_POST['media_gallery'] ?? [], (string)($_POST['featured_media'] ?? '')),
+        'stream_created_at' => (string)($_POST['stream_created_at'] ?? ($_POST['stream_date'] ?? date('Y-m-d H:i:s'))),
+        'scheduled_at' => (string)($_POST['stream_scheduled_at_utc'] ?? ''),
+        'seo_title' => (string)($_POST['stream_seo_title'] ?? ''),
+        'robots' => (string)($_POST['stream_robots'] ?? ''),
+    ];
+    $fields = array_merge($fields, bms_stream_link_preview_request_fields($currentSlug));
+    if (function_exists('bms_place_request_fields')) {
+        $fields = array_merge($fields, bms_place_request_fields($currentSlug));
+    }
+    $fields = bms_stream_prepare_metadata_fields($fields, $body, $currentSlug);
+
+    return bms_build_markdown_document($fields, $body);
+}
+
+/**
+ * The folders Markdown Folders imports, by the section each holds, with their
+ * paths from the site root. The import and System Check both read this list,
+ * so the folders System Check names are the folders that are imported.
+ *
+ * @return array<string,string>
+ */
+function bms_markdown_folder_sections(): array
+{
+    return [
+        'drafts' => '_bonumark_stream/content/drafts',
+        'published' => '_bonumark_stream/content/published',
+        'pages/drafts' => '_bonumark_stream/content/pages/drafts',
+        'pages/published' => '_bonumark_stream/content/pages/published',
+    ];
+}
+
+/**
+ * System Check's report of the folders Markdown Folders imports. It warns
+ * about a folder PHP cannot read, and about Markdown files left in
+ * _bonumark_stream/content/import-markdown/, which earlier versions of this
+ * check named but Markdown Folders has never read.
+ *
+ * @return array{label:string,status:string,message:string}
+ */
+function bms_markdown_folders_check_item(): array
+{
+    $folders = bms_markdown_folder_sections();
+    $message = 'Markdown Folders imports the .md files in ' . $folders['drafts'] . '/ and ' . $folders['published'] . '/ as Stream Posts, and in '
+        . $folders['pages/drafts'] . '/ and ' . $folders['pages/published'] . '/ as Pages, each as a draft or published by its folder. Create a folder with FTP or SFTP if it is not there yet.';
+    $problems = [];
+    foreach ($folders as $section => $relative) {
+        $path = bms_content_path($section);
+        if (is_dir($path) && !is_readable($path)) {
+            $problems[] = $relative . '/ is not readable by the PHP process, so its files are not imported.';
+        }
+    }
+    $unread = glob(bms_content_path('import-markdown') . '/*.md') ?: [];
+    if ($unread !== []) {
+        $problems[] = count($unread) . ' Markdown file(s) in _bonumark_stream/content/import-markdown/ are not imported. Move them into one of these folders.';
+    }
+    return [
+        'label' => 'Markdown Folders',
+        'status' => $problems === [] ? 'pass' : 'warn',
+        'message' => $message . ($problems === [] ? '' : ' ' . implode(' ', $problems)),
+    ];
+}
+
+/**
+ * The Markdown files of one Markdown Folders folder, parsed. $notes names, by
+ * section/filename, each file left out with the reason ('refused') and each
+ * file converted to UTF-8 with the encoding it was read as ('converted').
+ */
+function bms_list_import_markdown_files(string $section, ?array &$notes = null): array
+{
+    $notes = ['refused' => [], 'converted' => []];
+    $dir = bms_content_path($section);
+    if (!is_dir($dir)) {
+        return [];
+    }
+
+    $files = glob($dir . '/*.md') ?: [];
+    $items = [];
+    foreach ($files as $file) {
+        $name = $section . '/' . basename($file);
+        try {
+            $parsed = bms_parse_markdown_file($file);
+        } catch (Throwable $e) {
+            $notes['refused'][$name] = 'It could not be read. Check that the PHP process can read it.';
+            continue;
+        }
+        if ($parsed['encoding_problem'] !== '') {
+            $notes['refused'][$name] = $parsed['encoding_problem'];
+            continue;
+        }
+        if ($parsed['encoding_converted'] !== '') {
+            $notes['converted'][$name] = $parsed['encoding_converted'];
+        }
+        $parsed['filename'] = basename($file);
+        $parsed['path'] = $file;
+        $parsed['section'] = $section;
+        $parsed['content_storage'] = 'import-markdown';
+        $items[] = $parsed;
+    }
+
+    usort($items, function ($a, $b) {
+        return strcmp($b['date'] ?? '', $a['date'] ?? '');
+    });
+
+    return $items;
+}
+
+function bms_list_content_records(string $section): array
+{
+    if (function_exists('bms_database_content_enabled') && function_exists('bms_database_content_columns_ready') && bms_database_content_enabled() && bms_database_content_columns_ready()) {
+        try {
+            return bms_list_database_content_for_section($section);
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    return [];
+}

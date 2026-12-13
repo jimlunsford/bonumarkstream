@@ -217,9 +217,9 @@ bts_section('Only the client address function reads the connecting address', sta
     // bms_client_address() reads both; bms_is_https() reads the connecting
     // address to check it against the same list before honoring
     // X-Forwarded-Proto (forwarded-https-runtime-test.php).
-    $expected = ['_bonumark_stream/app/functions.php' => 3];
+    $expected = ['_bonumark_stream/app/functions-requests.php' => 3];
     bts_check($readers === $expected, 'Only bms_client_address() and bms_is_https() read the connecting address and X-Forwarded-For' . ($readers === $expected ? '' : ' (read in: ' . implode(', ', array_map(static fn(string $path, int $count): string => $path . ' x' . $count, array_keys($readers), $readers)) . ')'));
-    $functions = (string)@file_get_contents($source . '/_bonumark_stream/app/functions.php');
+    $functions = (string)@file_get_contents($source . '/_bonumark_stream/app/functions-requests.php');
     bts_check(preg_match('/function bms_client_address\(\): string\s*\{\s*return bms_client_address_from\(\s*\(string\)\(\$_SERVER\[\'REMOTE_ADDR\'\]/', $functions) === 1, 'The reads are in bms_client_address()');
     bts_check(preg_match('/function bms_is_https\(\): bool\s*\{\s*return bms_is_https_from\([^;]*\(string\)\(\$_SERVER\[\'REMOTE_ADDR\'\][^;]*bms_trusted_proxy_ranges\(/', $functions) === 1, 'bms_is_https() reads the connecting address only to check it against trusted_proxies');
 });

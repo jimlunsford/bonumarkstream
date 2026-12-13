@@ -1,0 +1,525 @@
+<?php
+
+/**
+ * System Check: its probes of the site's own address and the rows it
+ * shows. functions.php loads this file.
+ */
+
+require_once __DIR__ . '/functions.php';
+
+function bms_private_folder_probe_response(int $httpStatus, string $body, string $expectedMarker): array
+{
+    if (in_array($httpStatus, [401, 403, 404, 410], true)) {
+        return [
+            'status' => 'protected',
+            'message' => 'The _bonumark_stream private folder rejected direct HTTP access (HTTP ' . $httpStatus . ').',
+        ];
+    }
+
+    if ($httpStatus >= 200 && $httpStatus < 300) {
+        if ($expectedMarker !== '' && trim($body) === trim($expectedMarker)) {
+            return [
+                'status' => 'exposed',
+                'message' => 'The _bonumark_stream private folder is publicly reachable. Installation should not continue until server rules block it.',
+            ];
+        }
+        return [
+            'status' => 'unknown',
+            'message' => 'The private-path request returned HTTP ' . $httpStatus . ' without the expected private-file contents. Verify that the web server explicitly blocks _bonumark_stream.',
+        ];
+    }
+
+    if ($httpStatus >= 300 && $httpStatus < 400) {
+        return [
+            'status' => 'unknown',
+            'message' => 'The private-path request was redirected (HTTP ' . $httpStatus . '). Verify that the web server explicitly blocks _bonumark_stream.',
+        ];
+    }
+
+    if ($httpStatus >= 400 && $httpStatus < 500) {
+        return [
+            'status' => 'unknown',
+            'message' => 'The private-path request returned HTTP ' . $httpStatus . '. Verify that the web server explicitly blocks _bonumark_stream.',
+        ];
+    }
+
+    return [
+        'status' => 'unknown',
+        'message' => $httpStatus > 0
+            ? 'The private-path request returned HTTP ' . $httpStatus . '. Verify that the web server explicitly blocks _bonumark_stream.'
+            : 'Bonumark Stream could not obtain an HTTP response while testing private-folder exposure.',
+    ];
+}
+
+function bms_readonly_http_probe(string $url): array
+{
+    if (function_exists('curl_init')) {
+        $handle = curl_init($url);
+        if ($handle !== false) {
+            curl_setopt_array($handle, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_CONNECTTIMEOUT => 3,
+                CURLOPT_TIMEOUT => 4,
+                CURLOPT_USERAGENT => 'BonumarkStreamSecurityProbe/2.0',
+                CURLOPT_HEADER => false,
+            ]);
+            $body = curl_exec($handle);
+            $error = curl_error($handle);
+            $status = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+            unset($handle);
+            if ($body !== false) {
+                return ['ok' => true, 'status' => $status, 'body' => (string)$body, 'transport' => 'curl', 'error' => ''];
+            }
+            return ['ok' => false, 'status' => $status, 'body' => '', 'transport' => 'curl', 'error' => $error !== '' ? $error : 'cURL request failed.'];
+        }
+    }
+
+    if (!filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN)) {
+        return ['ok' => false, 'status' => 0, 'body' => '', 'transport' => 'none', 'error' => 'Neither PHP cURL nor allow_url_fopen is available for the read-only HTTP probe.'];
+    }
+
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => 4,
+            'ignore_errors' => true,
+            'follow_location' => 0,
+            'max_redirects' => 0,
+            'header' => "User-Agent: BonumarkStreamSecurityProbe/2.0\r\n",
+        ],
+    ]);
+    // The response headers come from the stream itself; PHP 8.5 deprecates
+    // the $http_response_header variable that file_get_contents() fills.
+    $stream = @fopen($url, 'rb', false, $context);
+    $body = $stream === false ? false : stream_get_contents($stream);
+    $headers = $stream === false ? [] : (array)(stream_get_meta_data($stream)['wrapper_data'] ?? []);
+    if ($stream !== false) {
+        fclose($stream);
+    }
+    $status = 0;
+    foreach ($headers as $header) {
+        if (preg_match('#^HTTP/\S+\s+(\d{3})#i', (string)$header, $matches) === 1) {
+            $status = (int)$matches[1];
+        }
+    }
+    if ($body === false && $status === 0) {
+        $last = error_get_last();
+        return ['ok' => false, 'status' => 0, 'body' => '', 'transport' => 'stream', 'error' => (string)($last['message'] ?? 'HTTP probe failed.')];
+    }
+    return ['ok' => true, 'status' => $status, 'body' => is_string($body) ? $body : '', 'transport' => 'stream', 'error' => ''];
+}
+
+/**
+ * This site's URL for the current web request: the request's scheme and host
+ * plus the Bonumark folder, such as https://example.com/blog. It is the same
+ * from the installer and from Admin scripts, and needs no configuration.
+ * Command-line runs get ''.
+ */
+function bms_request_site_url(): string
+{
+    $origin = bms_request_origin();
+    return $origin !== '' ? $origin . bms_request_base_path() : '';
+}
+
+function bms_probe_private_folder_exposure(?string $baseUrl = null): array
+{
+    // Without a URL, probe this site's folder as the installer does, never
+    // the folder of the running script (Admin scripts run from /admin/).
+    $baseUrl = $baseUrl !== null && trim($baseUrl) !== '' ? rtrim(trim($baseUrl), '/') : bms_request_site_url();
+    if ($baseUrl === '') {
+        return ['status' => 'unknown', 'message' => 'Could not determine the site URL to test private folder exposure.'];
+    }
+
+    $markerPath = bms_root_path('VERSION');
+    $expectedMarker = is_file($markerPath) ? trim((string)@file_get_contents($markerPath)) : '';
+    if ($expectedMarker === '') {
+        return ['status' => 'unknown', 'message' => 'Could not read the installed private VERSION marker for the read-only exposure test.'];
+    }
+
+    $probeUrl = $baseUrl . '/_bonumark_stream/VERSION';
+    $response = bms_readonly_http_probe($probeUrl);
+    if (empty($response['ok'])) {
+        $error = trim((string)($response['error'] ?? ''));
+        return [
+            'status' => 'unknown',
+            'message' => 'Could not complete the read-only private folder exposure test.' . ($error !== '' ? ' ' . $error : ''),
+        ];
+    }
+
+    return bms_private_folder_probe_response(
+        (int)($response['status'] ?? 0),
+        (string)($response['body'] ?? ''),
+        $expectedMarker
+    );
+}
+
+function bms_security_status(): array
+{
+    $items = [];
+    $items[] = [
+        'label' => 'PHP version',
+        'status' => version_compare(PHP_VERSION, '8.1.0', '>=') ? 'pass' : 'fail',
+        'message' => PHP_VERSION . (version_compare(PHP_VERSION, '8.2.0', '>=') ? ' is supported.' : (version_compare(PHP_VERSION, '8.1.0', '>=') ? ' is supported. PHP 8.2 or newer is recommended.' : ' is below the PHP 8.1 minimum target.')),
+    ];
+    $items[] = [
+        'label' => 'HTTPS',
+        'status' => bms_is_https() ? 'pass' : 'warn',
+        'message' => bms_is_https() ? 'Admin requests appear to be using HTTPS.' : 'HTTPS was not detected. Use HTTPS for real sites.',
+    ];
+    $webServer = bms_web_server_capability();
+    $items[] = [
+        'label' => 'Web server',
+        'status' => (string)($webServer['status'] ?? 'warning'),
+        'message' => (string)($webServer['message'] ?? 'Web server capability could not be determined.'),
+    ];
+    $items[] = [
+        'label' => 'PDO MySQL',
+        'status' => function_exists('bms_db_supports_mysql') && bms_db_supports_mysql() ? 'pass' : 'fail',
+        'message' => function_exists('bms_db_supports_mysql') && bms_db_supports_mysql() ? 'PDO MySQL is available.' : 'PDO MySQL is not available.',
+    ];
+
+    $dbStatus = 'warn';
+    $dbMessage = 'Database configuration has not been verified.';
+    if (function_exists('bms_has_database_config') && bms_has_database_config()) {
+        try {
+            if (function_exists('bms_db')) {
+                bms_db()->query('SELECT 1');
+                $dbStatus = 'pass';
+                $dbMessage = 'Database connection is working.';
+            }
+        } catch (Throwable $e) {
+            $dbStatus = 'fail';
+            $dbMessage = 'Database connection failed: ' . bms_database_error_summary($e);
+        }
+    }
+    $items[] = ['label' => 'Database connection', 'status' => $dbStatus, 'message' => $dbMessage];
+
+    $databaseCompatibilityStatus = 'warn';
+    $databaseCompatibilityMessage = 'Database server version has not been verified.';
+    if ($dbStatus === 'pass' && function_exists('bms_database_server_compatibility')) {
+        try {
+            $databaseCompatibility = bms_database_server_compatibility(bms_db());
+            $databaseCompatibilityStatus = !empty($databaseCompatibility['supported']) ? 'pass' : 'fail';
+            $databaseCompatibilityMessage = (string)($databaseCompatibility['message'] ?? 'Database compatibility could not be determined.');
+            if (!empty($databaseCompatibility['supported'])) {
+                $databaseCompatibilityMessage .= ' For production, use a database release that is still receiving vendor security updates.';
+            }
+        } catch (Throwable $e) {
+            $databaseCompatibilityStatus = 'warn';
+            $databaseCompatibilityMessage = 'Database server version could not be determined: ' . bms_database_error_summary($e);
+        }
+    }
+    $items[] = [
+        'label' => 'Database server compatibility',
+        'status' => $databaseCompatibilityStatus,
+        'message' => $databaseCompatibilityMessage,
+    ];
+
+    $migrationStatus = 'warn';
+    $migrationMessage = 'Database migration state could not be verified.';
+    if ($dbStatus === 'pass' && function_exists('bms_pending_migration_names')) {
+        try {
+            $recoveryState = function_exists('bms_upgrade_recovery_state') ? bms_upgrade_recovery_state() : [];
+            if ($recoveryState !== []) {
+                $migrationStatus = 'fail';
+                $migrationMessage = 'Database migration recovery is required for v' . (string)($recoveryState['to_version'] ?? 'unknown') . '. Complete the matching upgrade or owner-run migration workflow before normal operation.';
+            } else {
+                $pendingMigrations = bms_pending_migration_names(bms_db());
+                if ($pendingMigrations === []) {
+                    $migrationStatus = 'pass';
+                    $migrationMessage = 'No database migrations are pending.';
+                } else {
+                    $migrationStatus = 'fail';
+                    $sqlPending = array_diff($pendingMigrations, array_keys(bms_migration_step_files()));
+                    $migrationMessage = 'Pending database migrations: ' . implode(', ', $pendingMigrations) . ($sqlPending === []
+                        ? '. They are PHP steps an upgrade left, which run when you open an Admin page. php scripts/run-migrations.php --finish runs them from the command line, and the server error log has the detail of a step that failed.'
+                        : '. Locked-down/manual deployments should use scripts/run-migrations.php after taking a database backup.');
+                }
+            }
+        } catch (Throwable $e) {
+            $migrationStatus = 'warn';
+            $migrationMessage = 'Database migration state could not be verified: ' . bms_database_error_summary($e);
+        }
+    }
+    $items[] = [
+        'label' => 'Database migration state',
+        'status' => $migrationStatus,
+        'message' => $migrationMessage,
+    ];
+
+    // Earlier versions let several accounts share one email address. Those
+    // addresses were left unchanged and unclaimed by the upgrade; the owner
+    // decides which account keeps each one.
+    if ($dbStatus === 'pass' && function_exists('bms_users_shared_email_groups')) {
+        try {
+            $sharedGroups = bms_users_shared_email_groups();
+            if ($sharedGroups === []) {
+                $items[] = ['label' => 'Account email addresses', 'status' => 'pass', 'message' => 'Each account email address belongs to one account.'];
+            } else {
+                $names = array_map(static fn(array $group): string => implode(', ', $group), $sharedGroups);
+                $items[] = [
+                    'label' => 'Account email addresses',
+                    'status' => 'warn',
+                    'message' => 'These accounts share an email address: ' . implode('; ', $names) . '. In each group, open the accounts in Accounts and change the address on all but one. Until then, password recovery by that address reaches only the oldest active account, and the address cannot be used by any new account.',
+                ];
+            }
+        } catch (Throwable $e) {
+            $items[] = ['label' => 'Account email addresses', 'status' => 'warn', 'message' => 'Account email addresses could not be checked: ' . bms_database_error_summary($e)];
+        }
+    }
+
+    // The SMTP password is stored encrypted. A value an earlier version saved
+    // without encryption is encrypted the next time Mail reads it. This check
+    // only reports; it changes nothing.
+    if ($dbStatus === 'pass' && function_exists('bms_mail_smtp_password_state')) {
+        $smtpPasswordState = bms_mail_smtp_password_state();
+        $items[] = match ($smtpPasswordState) {
+            'unreadable' => ['label' => 'SMTP password storage', 'status' => 'warn', 'message' => 'The saved SMTP password cannot be decrypted with the security salt in config.php. Enter it again in Settings → Mail.'],
+            'plaintext' => ['label' => 'SMTP password storage', 'status' => 'warn', 'message' => 'The saved SMTP password is not encrypted yet. It is encrypted when Mail next reads it, which needs PHP OpenSSL and a security_salt of at least 32 characters in config.php.'],
+            'encrypted' => ['label' => 'SMTP password storage', 'status' => 'pass', 'message' => 'The saved SMTP password is stored encrypted. Exports never include it.'],
+            default => ['label' => 'SMTP password storage', 'status' => 'pass', 'message' => 'No SMTP password is saved.'],
+        };
+    }
+
+    $items[] = [
+        'label' => 'Config file',
+        'status' => is_file(bms_config_path()) ? 'pass' : 'warn',
+        'message' => is_file(bms_config_path()) ? '_bonumark_stream/config.php exists.' : 'Config file has not been created yet.',
+    ];
+    if (is_file(bms_config_path())) {
+        $items[] = bms_security_salt_check_item();
+    }
+    $probe = bms_probe_private_folder_exposure();
+    $items[] = [
+        'label' => 'Private folder exposure',
+        'status' => $probe['status'] === 'protected' ? 'pass' : ($probe['status'] === 'exposed' ? 'fail' : 'warn'),
+        'message' => $probe['message'],
+    ];
+    $items[] = bms_media_rules_check_item((string)($webServer['family'] ?? 'unknown'));
+    $items[] = bms_server_rules_check_item((string)($webServer['family'] ?? 'unknown'));
+
+    foreach (bms_runtime_directory_status() as $directory) {
+        $writable = !empty($directory['writable']);
+        $relativePath = (string)($directory['relative_path'] ?? 'runtime storage');
+        $purpose = trim((string)($directory['purpose'] ?? ''));
+        $items[] = [
+            'label' => (string)($directory['label'] ?? 'Runtime storage writable'),
+            'status' => $writable ? 'pass' : 'fail',
+            'message' => $writable
+                ? $relativePath . ' is writable.' . ($purpose !== '' ? ' ' . $purpose : '')
+                : $relativePath . ' is not writable by the PHP process.' . ($purpose !== '' ? ' ' . $purpose : ''),
+        ];
+    }
+    $items[] = bms_markdown_folders_check_item();
+
+    $automaticUpgrade = bms_automatic_upgrade_capability();
+    if (($automaticUpgrade['status'] ?? '') === 'available') {
+        $upgradeMessage = 'Package-managed application files are writable by the web/PHP process. Admin ZIP software upgrades are available.';
+        $upgradeStatus = 'pass';
+    } elseif (($automaticUpgrade['status'] ?? '') === 'unknown') {
+        $upgradeMessage = 'Web-based software upgrade capability could not be determined because the installed release manifest is unavailable or invalid.';
+        $upgradeStatus = 'warn';
+    } else {
+        $blocked = $automaticUpgrade['blocked'] ?? [];
+        $firstPath = (string)($blocked[0]['relative_path'] ?? 'package-managed application files');
+        $extra = max(0, count($blocked) - 1);
+        $upgradeMessage = 'Core operation is supported, but web-based software upgrades are unavailable because PHP cannot safely replace package-managed application files. First blocked path: ' . $firstPath . ($extra > 0 ? ' (+' . $extra . ' more).' : '.') . ' Keep the application tree locked and run php scripts/deploy-update.php as the application owner when shell access is available; otherwise use the documented manual/hosting-layer deployment workflow.';
+        $upgradeStatus = 'warn';
+    }
+    $items[] = [
+        'label' => 'Web-based software upgrades',
+        'status' => $upgradeStatus,
+        'message' => $upgradeMessage,
+    ];
+
+    $items[] = [
+        'label' => 'ZipArchive',
+        'status' => class_exists('ZipArchive') ? 'pass' : 'warn',
+        'message' => class_exists('ZipArchive')
+            ? 'ZipArchive is available for ZIP-based management and export features.'
+            : 'ZipArchive is unavailable. Core publishing still works, but Admin ZIP upgrades, theme ZIP installation, and ZIP export features are unavailable.',
+    ];
+    $items[] = [
+        'label' => 'cURL features',
+        'status' => function_exists('curl_init') ? 'pass' : 'warn',
+        'message' => function_exists('curl_init')
+            ? 'PHP cURL is available for safe link previews, remote media import, and the preferred read-only HTTP diagnostic transport.'
+            : 'PHP cURL is unavailable. Core publishing still works, but safe link previews and remote media import are unavailable; HTTP diagnostics fall back to allow_url_fopen when enabled.',
+    ];
+
+    $themeInstall = bms_theme_zip_install_capability();
+    $items[] = [
+        'label' => 'Theme ZIP installation',
+        'status' => !empty($themeInstall['available']) ? 'pass' : 'warn',
+        'message' => (string)($themeInstall['message'] ?? 'Theme ZIP installation capability could not be determined.'),
+    ];
+
+    $uploadCapability = bms_upload_limit_capability();
+    $items[] = [
+        'label' => 'Media upload ceiling',
+        'status' => (string)($uploadCapability['status'] ?? 'warning'),
+        'message' => (string)($uploadCapability['message'] ?? 'Media upload limits could not be determined.'),
+    ];
+    $items[] = [
+        'label' => 'Image validation',
+        'status' => function_exists('getimagesize') ? 'pass' : 'fail',
+        'message' => function_exists('getimagesize') ? 'getimagesize is available for validating uploaded images.' : 'getimagesize is missing. Media uploads cannot be safely validated.',
+    ];
+    $imageProcessingAvailable = class_exists('Imagick') || function_exists('imagecreatetruecolor');
+    $items[] = [
+        'label' => 'Image processing',
+        'status' => $imageProcessingAvailable ? 'pass' : 'warn',
+        'message' => $imageProcessingAvailable
+            ? (class_exists('Imagick') ? 'Imagick is available for image processing and generated variants.' : 'GD is available for image processing and generated variants.')
+            : 'GD and Imagick are unavailable. Core publishing still works, but image metadata cleaning, generated variants, and generated PWA icons are limited.',
+    ];
+    $items[] = [
+        'label' => 'File info',
+        'status' => function_exists('finfo_open') ? 'pass' : 'warn',
+        'message' => function_exists('finfo_open') ? 'Fileinfo is available for MIME checking uploads.' : 'Fileinfo is missing. Bonumark Stream will rely on image validation fallback checks.',
+    ];
+    $publicUrlProbe = bms_probe_public_url_mode();
+    $items[] = [
+        'label' => 'Public URL mode',
+        'status' => (string)($publicUrlProbe['status'] ?? 'warn'),
+        'message' => (string)($publicUrlProbe['message'] ?? 'Public URL routing could not be verified.'),
+    ];
+    if (function_exists('bms_activitypub_system_check_items')) {
+        foreach (bms_activitypub_system_check_items() as $activityPubItem) {
+            if (is_array($activityPubItem)) {
+                $items[] = $activityPubItem;
+            }
+        }
+    }
+    return $items;
+}
+
+/**
+ * System Check row for media/.htaccess, compared with the release's managed
+ * copy. Reports only; the upgraded code installs or repairs the file when an
+ * upgrade completes.
+ */
+function bms_media_rules_check_item(string $webServerFamily): array
+{
+    require_once __DIR__ . '/upgrader.php';
+    $label = 'Media folder rules';
+    $status = (string)(bms_upgrade_media_rules_state()['status'] ?? 'unavailable');
+    if ($status === 'current') {
+        return ['label' => $label, 'status' => 'pass', 'message' => $webServerFamily === 'nginx'
+            ? 'media/.htaccess matches this release. Nginx does not read it; the /media/ location in the shipped server block applies the same rules.'
+            : 'media/.htaccess matches this release. It stops Apache and LiteSpeed from running PHP in media/ and sends restrictive headers for uploaded files.'];
+    }
+    $repair = ' Copy media/.htaccess from the release ZIP into the site\'s media folder, or run php scripts/run-migrations.php --run as the application owner.';
+    if ($status === 'unavailable') {
+        return ['label' => $label, 'status' => 'warn', 'message' => 'media/.htaccess could not be checked because this release\'s copy of it is missing or does not match the release manifest.' . $repair];
+    }
+    $problem = match ($status) {
+        'missing' => 'media/.htaccess is missing.',
+        'modified' => 'media/.htaccess differs from this release\'s copy.',
+        default => 'media/.htaccess is not a regular file.',
+    };
+    if ($webServerFamily === 'nginx') {
+        return ['label' => $label, 'status' => 'warn', 'message' => $problem . ' Nginx does not read it and applies the same rules through the /media/ location in the shipped server block, but the file is part of the release.' . $repair];
+    }
+    return ['label' => $label, 'status' => 'fail', 'message' => $problem . ' On Apache and LiteSpeed it stops PHP from running in media/ and sends restrictive headers for uploaded files.' . $repair];
+}
+
+/**
+ * System Check row for the release's server rules files: the .htaccess file
+ * of each folder the site has, outside media/, which Media folder rules
+ * checks. Reports only. Opening an Admin page installs a missing one
+ * (bms_install_missing_server_rules_for_owner()), so one this row finds
+ * missing could not be installed.
+ */
+function bms_server_rules_check_item(string $webServerFamily): array
+{
+    require_once __DIR__ . '/server-rules.php';
+    $label = 'Server rules files';
+    $missing = array_values(array_diff(bms_server_rules_missing(), ['media/.htaccess']));
+    if ($missing === []) {
+        return ['label' => $label, 'status' => 'pass', 'message' => $webServerFamily === 'nginx'
+            ? 'Every .htaccess file of this release outside media/ is in place. Nginx does not read them; the shipped server block applies the same rules.'
+            : 'Every .htaccess file of this release outside media/ is in place.'];
+    }
+    $one = count($missing) === 1;
+    $message = bms_server_rules_list($missing) . ($one ? ' is' : ' are') . ' missing. Opening an Admin page installs a missing one from this release, but '
+        . ($one ? 'this one' : 'these') . ' could not be installed: the PHP process cannot write to ' . ($one ? 'its folder' : 'their folders')
+        . ', or this release\'s copy in _bonumark_stream/app/server-rules/ is missing or does not match the release manifest. Copy '
+        . ($one ? 'it' : 'them') . ' from the release ZIP.';
+    return ['label' => $label, 'status' => $webServerFamily === 'nginx' ? 'warn' : 'fail', 'message' => $message];
+}
+
+/**
+ * Classify a read-only clean-route probe response.
+ */
+function bms_public_url_probe_response(int $httpStatus, string $body): array
+{
+    if ($httpStatus === 200) {
+        $payload = json_decode($body, true);
+        if (is_array($payload)
+            && !empty($payload['ok'])
+            && (string)($payload['api'] ?? '') === 'bonumark-stream') {
+            return [
+                'status' => 'pass',
+                'message' => 'Bonumark clean URL routing reached the public API status endpoint successfully.',
+            ];
+        }
+        return [
+            'status' => 'fail',
+            'message' => 'The clean-route probe returned HTTP 200 but did not return the Bonumark API status marker. Verify web-server routing rules.',
+        ];
+    }
+
+    if ($httpStatus >= 300 && $httpStatus < 400) {
+        return [
+            'status' => 'warn',
+            'message' => 'The clean-route probe was redirected (HTTP ' . $httpStatus . '). Verify the configured base URL and web-server routing rules.',
+        ];
+    }
+
+    if ($httpStatus > 0) {
+        return [
+            'status' => 'fail',
+            'message' => 'The Bonumark clean-route probe returned HTTP ' . $httpStatus . '. Verify Apache/LiteSpeed rewrite processing or the shipped Nginx route configuration.',
+        ];
+    }
+
+    return [
+        'status' => 'warn',
+        'message' => 'Bonumark could not obtain an HTTP response while verifying clean URL routing.',
+    ];
+}
+
+/**
+ * Verify that a known Bonumark clean URL is reaching the application.
+ */
+function bms_probe_public_url_mode(?string $baseUrl = null): array
+{
+    $baseUrl = $baseUrl !== null && trim($baseUrl) !== ''
+        ? rtrim(trim($baseUrl), '/')
+        : rtrim((string)bms_setting_or_config('base_url'), '/');
+    if ($baseUrl === '') {
+        return [
+            'status' => 'warn',
+            'message' => 'Could not determine the configured site URL for the clean-route probe.',
+        ];
+    }
+
+    // The configured base URL already ends with the site's folder, such as
+    // https://example.com/blog, so only the route is added.
+    $url = $baseUrl . '/api/v1/status';
+    $response = bms_readonly_http_probe($url);
+    if (empty($response['ok'])) {
+        $error = trim((string)($response['error'] ?? ''));
+        return [
+            'status' => 'warn',
+            'message' => 'Could not complete the read-only clean-route probe.' . ($error !== '' ? ' ' . $error : ''),
+        ];
+    }
+
+    return bms_public_url_probe_response(
+        (int)($response['status'] ?? 0),
+        (string)($response['body'] ?? '')
+    );
+}

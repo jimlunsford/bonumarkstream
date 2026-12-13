@@ -183,7 +183,7 @@ foreach ($iterator as $file) {
         }
     }
 }
-$check(count($readers) === 1 && str_starts_with($readers[0], '_bonumark_stream/app/functions.php:'), 'Only bms_security_salt() reads the salt from config.php (' . implode(', ', $readers) . ')');
+$check(count($readers) === 1 && str_starts_with($readers[0], '_bonumark_stream/app/functions-security.php:'), 'Only bms_security_salt() reads the salt from config.php (' . implode(', ', $readers) . ')');
 
 // The salt as read: '' when config.php has none, never a fallback.
 file_put_contents($tree . '/_bonumark_stream/config.php', "<?php\nreturn ['site_name' => 'No salt'];\n");

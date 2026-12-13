@@ -163,10 +163,18 @@ $pdo = bms_db();
 $insertSetting = $pdo->prepare("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)");
 $migrationCount = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn();
 
+// System Check's rows and the automatic upgrade capability are renamed in
+// the files that define them, and functions.php gets stand-ins that answer
+// from data/system-test.json.
+foreach ([
+    'functions-system-check.php' => ['function bms_security_status(): array', 'function bms_system_test_real_security_status(): array'],
+    'functions-capabilities.php' => ['function bms_automatic_upgrade_capability(?array $relativePaths = null): array', 'function bms_system_test_real_upgrade_capability(?array $relativePaths = null): array'],
+] as $definer => [$from, $to]) {
+    $definer = $root . '/_bonumark_stream/app/' . $definer;
+    file_put_contents($definer, str_replace($from, $to, (string)file_get_contents($definer)));
+}
 $functionFile = $root . '/_bonumark_stream/app/functions.php';
 $functions = (string)file_get_contents($functionFile);
-$functions = str_replace('function bms_security_status(): array', 'function bms_system_test_real_security_status(): array', $functions);
-$functions = str_replace('function bms_automatic_upgrade_capability(?array $relativePaths = null): array', 'function bms_system_test_real_upgrade_capability(?array $relativePaths = null): array', $functions);
 $functions .= <<<'FIXTURE'
 
 function bms_security_status(): array {

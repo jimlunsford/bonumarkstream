@@ -1218,7 +1218,7 @@ bms_sec_section('#66', static function () use ($root): void {
     }
     bms_sec_check('#66', 'A script outside the application folder falls back to its own folder', bms_base_path_for_script('/other/tool.php', '/nonexistent/tool.php', $root) === '/other');
     bms_sec_check('#66', 'Command-line runs report no folder', bms_request_base_path() === '');
-    $functions = bms_sec_file('_bonumark_stream/app/functions.php');
+    $functions = bms_sec_file('_bonumark_stream/app/functions-urls.php');
     bms_sec_check('#66', 'Before installation the base path comes from the request', preg_match('/function bms_base_path\(\): string\s*\{[^}]*bms_is_installed\(\) \? \'\' : bms_request_base_path\(\)/s', $functions) === 1);
 });
 

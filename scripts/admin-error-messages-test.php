@@ -302,9 +302,9 @@ $expect(array_column(bms_error_messages_test_text_reads($libxmlSample), 'stateme
 // checked again.
 $textReads = [
     ['install.php', '$error = $e->getMessage();', 2, "The person installing typed those credentials and needs the driver's reason."],
-    ['_bonumark_stream/app/functions.php', 'return $ownMessage ? trim($e->getMessage())', 1, 'The rule itself: only a message Bonumark wrote is returned.'],
-    ['_bonumark_stream/app/functions.php', 'trim($current->getMessage())', 1, 'The error log writer, which redacts secrets.'],
-    ['_bonumark_stream/app/functions.php', '$text = $e->getMessage();', 1, 'System Check reads only the SQLSTATE code and the error number from it.'],
+    ['_bonumark_stream/app/functions-errors.php', 'return $ownMessage ? trim($e->getMessage())', 1, 'The rule itself: only a message Bonumark wrote is returned.'],
+    ['_bonumark_stream/app/functions-errors.php', 'trim($current->getMessage())', 1, 'The error log writer, which redacts secrets.'],
+    ['_bonumark_stream/app/functions-errors.php', '$text = $e->getMessage();', 1, 'System Check reads only the SQLSTATE code and the error number from it.'],
     ['_bonumark_stream/app/api.php', '$e instanceof BMS_Api_Exception ? $e->getMessage() :', 1, "The API's own exception: a fixed message, or a reason that meets the rule (bms_api_refused())."],
     ['_bonumark_stream/app/importers.php', '$message = $e->getMessage();', 1, 'Import compares a database error with known causes to name a plain reason.'],
     ['_bonumark_stream/app/database.php', '$message = strtolower($e->getMessage());', 1, 'A migration compares the text with errors that mean the change is already in place.'],
@@ -397,7 +397,7 @@ $stored = [
 foreach ($stored as [$file, $fragment, $label]) {
     $expect(substr_count((string)file_get_contents($root . '/' . $file), $fragment) === 1, $label . ' keeps only a message that meets the rule (' . $file . ')');
 }
-$functionsSource = (string)file_get_contents($root . '/_bonumark_stream/app/functions.php');
+$functionsSource = (string)file_get_contents($root . '/_bonumark_stream/app/functions-system-check.php');
 $statusStart = strpos($functionsSource, 'function bms_security_status(): array');
 $statusEnd = $statusStart === false ? false : strpos($functionsSource, "\nfunction ", $statusStart + 1);
 $statusSource = $statusStart === false ? '' : substr($functionsSource, $statusStart, $statusEnd === false ? null : $statusEnd - $statusStart);

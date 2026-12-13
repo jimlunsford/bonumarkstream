@@ -383,7 +383,7 @@ foreach ($iterator as $file) {
     }
 }
 $check($derives !== [] && array_filter($derives, static fn(string $at): bool => !str_starts_with($at, '_bonumark_stream/app/secrets.php:')) === [], 'Only secrets.php derives keys and seals secrets (' . implode(', ', $derives) . ')');
-$check(array_filter($readers, static fn(string $at): bool => !str_starts_with($at, '_bonumark_stream/app/secrets.php:') && !str_starts_with($at, '_bonumark_stream/app/functions.php:')) === [], 'Only secrets.php and functions.php read the salt (' . implode(', ', $readers) . ')');
+$check(array_filter($readers, static fn(string $at): bool => !str_starts_with($at, '_bonumark_stream/app/secrets.php:') && !str_starts_with($at, '_bonumark_stream/app/functions-security.php:')) === [], 'Only secrets.php and functions-security.php read the salt (' . implode(', ', $readers) . ')');
 
 // Optionally, an earlier tree run live: what each seals opens in the other,
 // and the form token each issues now the other accepts.

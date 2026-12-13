@@ -1,0 +1,244 @@
+<?php
+
+/**
+ * Text: plain text from HTML, the HTML Site Identity allows, lengths and
+ * case of UTF-8 text, usernames and slugs. functions.php loads this file.
+ */
+
+require_once __DIR__ . '/functions.php';
+
+/**
+ * The HTML elements whose text stays apart from the text beside it when
+ * tags are taken out: blocks, list items, table cells, and line breaks, as
+ * alternatives in a regular expression.
+ */
+const BMS_HTML_BLOCK_TAGS = 'address|article|aside|blockquote|br|caption|dd|details|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul';
+
+/**
+ * HTML with a space between the text of two blocks, list items, table
+ * cells, or lines, so that strip_tags() cannot run them together:
+ * "<li>a</li><li>b</li>" gives "a b", not "ab". A space is added only
+ * after a run of tags that begins or ends one of them and has text on
+ * both sides; inline tags such as <strong> and <a> get none. $blocks names
+ * the tags that count, as alternatives in a regular expression.
+ */
+function bms_html_block_spaces(string $html, string $blocks = BMS_HTML_BLOCK_TAGS): string
+{
+    if (!str_contains($html, '<')) {
+        return $html;
+    }
+    $result = preg_replace_callback('#(?:<[^<>]*>)+#', static function (array $match) use ($html, $blocks): string {
+        [$tags, $at] = $match[0];
+        $after = $at + strlen($tags);
+        if ($at === 0 || $after >= strlen($html) || str_contains(" \t\n\r\f\v", $html[$at - 1]) || str_contains(" \t\n\r\f\v", $html[$after])) {
+            return $tags;
+        }
+        $block = preg_match('#<\s*/?\s*(?:' . $blocks . ')\b#i', $tags) === 1;
+        return $block ? $tags . ' ' : $tags;
+    }, $html, flags: PREG_OFFSET_CAPTURE);
+    return $result ?? $html;
+}
+
+/**
+ * $html without its tags and comments, as strip_tags() gives it, except
+ * that a "<" that begins no tag stays, with the text after it. strip_tags()
+ * reads "<3 this" in "I <3 this", or "<b then" with no ">" after it, as a
+ * tag that runs to the next ">" or to the end. Here a tag is "<" and a
+ * letter, or "</" and a letter, up to the next ">" outside quotes; a
+ * comment runs from "<!--" to "-->", and "<!" or "<?" to the next ">".
+ */
+function bms_html_strip_tags(string $html): string
+{
+    if (!str_contains($html, '<')) {
+        return $html;
+    }
+    $text = preg_replace('#<!--.*?-->|<[!?][^<>]*>|</?[A-Za-z](?:[^<>"\']|"[^"]*"|\'[^\']*\')*>#s', '', $html);
+    return $text ?? strip_tags($html);
+}
+
+/**
+ * $text with $clean applied to all but its code spans, whose text is then
+ * put back as written, without the backticks: tags, entities, and Markdown
+ * marks in a code span stay, as the public page shows them, so
+ * "Use `<div>` here" keeps "<div>". A code span runs from a backtick to the
+ * next, as bms_inline_markdown() reads it.
+ */
+function bms_text_keep_code_spans(string $text, callable $clean): string
+{
+    if (!str_contains($text, '`')) {
+        return $clean($text);
+    }
+    // Two private-use characters mark each span's place. Authored text
+    // loses them first, so it cannot spell a mark.
+    $text = str_replace(["\u{E000}", "\u{E001}"], '', $text);
+    $spans = [];
+    $text = preg_replace_callback('/`([^`]+)`/', static function (array $match) use (&$spans): string {
+        $mark = "\u{E000}" . count($spans) . "\u{E001}";
+        $spans[$mark] = $match[1];
+        return $mark;
+    }, $text) ?? $text;
+    return strtr($clean($text), $spans);
+}
+
+/**
+ * $text as one line of plain text: tags out, entities decoded, white space
+ * collapsed. A "<" that begins no tag stays, with the text after it, so a
+ * site name or tagline such as "I <3 this" reads in full.
+ */
+function bms_plain_text(string $text): string
+{
+    $text = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = preg_replace('/\s+/', ' ', $text) ?? $text;
+    return trim($text);
+}
+
+/**
+ * The text between the links of a tagline or footer, as bms_plain_text()
+ * reads it, with the white space at its ends kept.
+ */
+function bms_site_identity_text_segment(string $text): string
+{
+    $text = html_entity_decode(bms_html_strip_tags(bms_html_block_spaces($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $text = preg_replace('/\s+/', ' ', $text) ?? $text;
+    return $text;
+}
+
+function bms_site_identity_allowed_link_url(string $url): string
+{
+    $url = trim(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    if ($url === '') {
+        return '';
+    }
+
+    if (str_starts_with($url, '/')) {
+        return preg_match('#^/[A-Za-z0-9._~!$&\'()*+,;=:@%/-]*(?:\?[A-Za-z0-9._~!$&\'()*+,;=:@%/?-]*)?(?:\#[A-Za-z0-9._~!$&\'()*+,;=:@%/?-]*)?$#', $url) === 1 ? $url : '';
+    }
+
+    $parts = parse_url($url);
+    $scheme = strtolower((string)($parts['scheme'] ?? ''));
+    if (!in_array($scheme, ['http', 'https'], true)) {
+        return '';
+    }
+
+    return filter_var($url, FILTER_VALIDATE_URL) ? $url : '';
+}
+
+function bms_site_identity_anchor_attributes(string $rawAttributes): array
+{
+    $attributes = [];
+    if (preg_match_all('/([a-zA-Z][a-zA-Z0-9:-]*)\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/', $rawAttributes, $matches, PREG_SET_ORDER) !== false) {
+        foreach ($matches as $match) {
+            $name = strtolower((string)$match[1]);
+            $value = (string)($match[3] ?? $match[4] ?? $match[5] ?? '');
+            $attributes[$name] = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+    }
+    return $attributes;
+}
+
+function bms_sanitize_site_identity_html(string $html): string
+{
+    $html = trim($html);
+    if ($html === '') {
+        return '';
+    }
+
+    $output = '';
+    $offset = 0;
+    $pattern = '/<a\s+([^>]*)>(.*?)<\/a>/is';
+    if (preg_match_all($pattern, $html, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER) === false) {
+        return htmlspecialchars(bms_plain_text($html), ENT_QUOTES, 'UTF-8');
+    }
+
+    foreach ($matches as $match) {
+        $start = (int)$match[0][1];
+        $length = strlen((string)$match[0][0]);
+        $before = substr($html, $offset, $start - $offset);
+        $output .= htmlspecialchars(bms_site_identity_text_segment($before), ENT_QUOTES, 'UTF-8');
+
+        $attributes = bms_site_identity_anchor_attributes((string)$match[1][0]);
+        $href = bms_site_identity_allowed_link_url((string)($attributes['href'] ?? ''));
+        $label = bms_plain_text((string)$match[2][0]);
+        if ($href !== '' && $label !== '') {
+            $title = bms_plain_text((string)($attributes['title'] ?? ''));
+            $target = (string)($attributes['target'] ?? '');
+            $target = in_array($target, ['_blank', '_self'], true) ? $target : '';
+            $rel = bms_plain_text((string)($attributes['rel'] ?? ''));
+            $relParts = preg_split('/\s+/', strtolower($rel), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            if ($target === '_blank') {
+                $relParts = array_merge($relParts, ['noopener', 'noreferrer']);
+            }
+            $relParts = array_values(array_unique(array_filter($relParts, static fn($part) => preg_match('/^[a-z0-9_-]+$/', $part) === 1)));
+
+            $output .= '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '"';
+            if ($title !== '') {
+                $output .= ' title="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '"';
+            }
+            if ($target !== '') {
+                $output .= ' target="' . htmlspecialchars($target, ENT_QUOTES, 'UTF-8') . '"';
+            }
+            if ($relParts) {
+                $output .= ' rel="' . htmlspecialchars(implode(' ', $relParts), ENT_QUOTES, 'UTF-8') . '"';
+            }
+            $output .= '>' . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . '</a>';
+        } else {
+            $output .= htmlspecialchars($label !== '' ? $label : bms_plain_text((string)$match[0][0]), ENT_QUOTES, 'UTF-8');
+        }
+        $offset = $start + $length;
+    }
+
+    $remaining = substr($html, $offset);
+    $output .= htmlspecialchars(bms_site_identity_text_segment($remaining), ENT_QUOTES, 'UTF-8');
+    $output = preg_replace('/\s+/', ' ', $output) ?? $output;
+    return trim($output);
+}
+
+function bms_site_identity_plain_text(string $html): string
+{
+    return bms_plain_text($html);
+}
+
+function bms_text_length(string $value): int
+{
+    return function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : count(preg_split('//u', $value, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+}
+
+function bms_text_substr(string $value, int $start, ?int $length = null): string
+{
+    if (function_exists('mb_substr')) {
+        return $length === null
+            ? (string)mb_substr($value, $start, null, 'UTF-8')
+            : (string)mb_substr($value, $start, $length, 'UTF-8');
+    }
+    $characters = preg_split('//u', $value, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    return implode('', array_slice($characters, $start, $length));
+}
+
+function bms_text_lower(string $value): string
+{
+    return function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
+}
+
+function bms_normalize_username(string $username): string
+{
+    $username = strtolower(trim($username));
+    $username = preg_replace('/[^a-z0-9._-]+/', '-', $username) ?? '';
+    $username = trim($username, '.-_');
+    return $username !== '' ? substr($username, 0, 64) : 'admin';
+}
+
+/**
+ * $text in lowercase, each run of characters other than a-z and 0-9 made one
+ * hyphen, with no hyphen at either end. It can be ''.
+ */
+function bms_slug_text(string $text): string
+{
+    return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower(trim($text))) ?? '', '-');
+}
+
+/** A slug for $text: bms_slug_text(), or untitled-<date>-<time> when that is ''. */
+function bms_slugify(string $text): string
+{
+    $text = bms_slug_text($text);
+    return $text !== '' ? $text : 'untitled-' . date('Ymd-His');
+}

@@ -434,9 +434,9 @@ bts_section('Only the shared helper requests what a post, an import or a remote 
             }
         }
     }
-    $others = array_filter($requests, static fn(string $at): bool => !str_starts_with($at, '_bonumark_stream/app/outbound-request.php:') && !str_starts_with($at, '_bonumark_stream/app/functions.php:'));
+    $others = array_filter($requests, static fn(string $at): bool => !str_starts_with($at, '_bonumark_stream/app/outbound-request.php:') && !str_starts_with($at, '_bonumark_stream/app/functions-system-check.php:'));
     bts_check($others === [] && count($requests) >= 3, 'Only outbound-request.php, and System Check\'s probe of the site\'s own address, make requests (' . implode(', ', $requests) . ')');
-    $functions = (string)file_get_contents($root . '/_bonumark_stream/app/functions.php');
+    $functions = (string)file_get_contents($root . '/_bonumark_stream/app/functions-system-check.php');
     bts_check(substr_count($functions, 'bms_readonly_http_probe($') === 2 && str_contains($functions, "\$probeUrl = \$baseUrl . '/_bonumark_stream/VERSION';") && str_contains($functions, "\$url = \$baseUrl . '/api/v1/status';"),
         'System Check\'s probe requests only the site\'s own address');
 });
