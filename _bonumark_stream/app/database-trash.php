@@ -1,0 +1,292 @@
+<?php
+
+/**
+ * Trash: recording what moves to Trash, listing it, restoring it and
+ * deleting it for good. database.php loads this file.
+ */
+
+require_once __DIR__ . '/database.php';
+
+function bms_record_trashed_content(array $page, string $originalStatus, string $originalFilename, string $trashFilename, string $trashPath = ''): void
+{
+    if (!bms_is_installed()) {
+        return;
+    }
+    $normalizedStatus = in_array($originalStatus, ['published', 'scheduled'], true) ? $originalStatus : 'draft';
+    $originalSection = $normalizedStatus === 'published' ? 'published' : ($normalizedStatus === 'scheduled' ? 'scheduled' : 'drafts');
+    $originalAuthorId = bms_content_author_id_for_file($originalSection, $originalFilename);
+    if ($originalAuthorId === null && (int)($page['author_id'] ?? 0) > 0) {
+        $originalAuthorId = (int)$page['author_id'];
+    }
+    $frontMatter = bms_content_front_matter_for_database($page);
+    $frontMatterJson = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $body = (string)($page['body'] ?? '');
+    $hash = hash('sha256', $body . "\n" . ($frontMatterJson ?: '{}'));
+    $virtualPath = trim($trashPath) !== ''
+        ? str_replace(rtrim(bms_root_path(), '/\\') . '/', '', $trashPath)
+        : 'content/trash/' . basename($trashFilename ?: (date('Ymd-His') . '-' . $normalizedStatus . '-' . bms_database_content_filename_for_page($page)));
+    $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+
+    try {
+        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (post_id, title, slug, original_status, original_filename, trash_filename, markdown_path, post_type, content_body, content_front_matter, content_source, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:post_id, :title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :post_type, :content_body, :content_front_matter, :content_source, :content_hash, :original_author_id, :deleted_by, NOW())');
+        $stmt->execute([
+            'post_id' => $postId > 0 ? $postId : null,
+            'title' => (string)($page['title'] ?? 'Untitled'),
+            'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'untitled'))),
+            'original_status' => $normalizedStatus,
+            'original_filename' => basename($originalFilename),
+            'trash_filename' => basename($trashFilename),
+            'markdown_path' => $virtualPath,
+            'post_type' => 'stream',
+            'content_body' => $body,
+            'content_front_matter' => $frontMatterJson ?: '{}',
+            'content_source' => 'database',
+            'content_hash' => $hash,
+            'original_author_id' => $originalAuthorId,
+            'deleted_by' => bms_current_user_id(),
+        ]);
+    } catch (Throwable $e) {
+        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (title, slug, original_status, original_filename, trash_filename, markdown_path, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :content_hash, :original_author_id, :deleted_by, NOW())');
+        $stmt->execute([
+            'title' => (string)($page['title'] ?? 'Untitled'),
+            'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'untitled'))),
+            'original_status' => $normalizedStatus,
+            'original_filename' => basename($originalFilename),
+            'trash_filename' => basename($trashFilename),
+            'markdown_path' => $virtualPath,
+            'content_hash' => $hash,
+            'original_author_id' => $originalAuthorId,
+            'deleted_by' => bms_current_user_id(),
+        ]);
+    }
+}
+
+function bms_trash_row_to_content_page(array $row, string $postType = 'stream'): array
+{
+    $frontMatter = [];
+    $encoded = (string)($row['content_front_matter'] ?? '');
+    if ($encoded !== '') {
+        $decoded = json_decode($encoded, true);
+        if (is_array($decoded)) {
+            $frontMatter = $decoded;
+        }
+    }
+    $body = (string)($row['content_body'] ?? '');
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    return [
+        'title' => (string)($row['title'] ?? ($postType === 'page' ? 'Untitled Page' : 'Untitled')),
+        'slug' => (string)($row['slug'] ?? ''),
+        'status' => (string)($row['original_status'] ?? 'draft'),
+        'content_type' => $postType,
+        'post_type' => $postType,
+        'date' => substr((string)($row['deleted_at'] ?? date('Y-m-d')), 0, 10),
+        'description' => (string)($frontMatter['description'] ?? ''),
+        'category' => $postType === 'page' ? 'Page' : 'Stream',
+        'tags' => [],
+        'body' => $body,
+        'front_matter' => $frontMatter,
+        'featured_media' => (string)($frontMatter['featured_media'] ?? ''),
+        'media_gallery' => bms_normalize_media_gallery($frontMatter['media_gallery'] ?? [], (string)($frontMatter['featured_media'] ?? '')),
+        'stream_created_at' => (string)($frontMatter['stream_created_at'] ?? ''),
+        'seo_title' => (string)($frontMatter['seo_title'] ?? ''),
+        'robots' => (string)($frontMatter['robots'] ?? ''),
+    ];
+}
+
+function bms_list_trash_items(): array
+{
+    if (!bms_is_installed()) {
+        return [];
+    }
+    try {
+        $stmt = bms_db()->query('SELECT t.*, u.display_name AS deleted_by_name FROM ' . bms_table('trash') . ' t LEFT JOIN ' . bms_table('users') . ' u ON u.id = t.deleted_by WHERE t.original_status NOT IN (\'page_draft\', \'page_published\') ORDER BY t.deleted_at DESC, t.id DESC');
+        $rows = $stmt->fetchAll() ?: [];
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_list_trash_items', $e);
+        return [];
+    }
+
+    return array_map('bms_trash_list_item', $rows);
+}
+
+/** One Trash row as Admin -> Content lists it. */
+function bms_trash_list_item(array $row): array
+{
+    $parsed = bms_trash_row_to_content_page($row, 'stream');
+    return array_replace($parsed, [
+        'trash_id' => (int)$row['id'],
+        'title' => (string)($parsed['title'] ?? $row['title'] ?? 'Untitled'),
+        'slug' => (string)($parsed['slug'] ?? $row['slug'] ?? ''),
+        'filename' => (string)$row['trash_filename'],
+        'original_filename' => (string)$row['original_filename'],
+        'original_status' => (string)$row['original_status'],
+        'content_status' => 'trash',
+        'section' => 'trash',
+        'path' => bms_root_path((string)($row['markdown_path'] ?? '')),
+        'deleted_at' => (string)$row['deleted_at'],
+        'author_id' => (int)($row['original_author_id'] ?? 0),
+        'original_author_id' => (int)($row['original_author_id'] ?? 0),
+        'deleted_by' => (int)($row['deleted_by'] ?? 0),
+        'deleted_by_name' => (string)($row['deleted_by_name'] ?? ''),
+        'date' => (string)($parsed['date'] ?? substr((string)$row['deleted_at'], 0, 10)),
+        'category' => 'Stream',
+        'tags' => [],
+        'content_storage' => 'database-trash',
+    ]);
+}
+
+/**
+ * The Stream Post Trash filter of bms_list_trash_items(), with the Admin ->
+ * Content search over the fields that list searches: title, front matter
+ * description, body, and slug.
+ *
+ * @return array{where:string,params:array<string,mixed>}
+ */
+function bms_trash_query_filters(string $adminSearch): array
+{
+    $where = "t.original_status NOT IN ('page_draft', 'page_published')";
+    $params = [];
+    if ($adminSearch !== '') {
+        $description = 'CASE WHEN JSON_VALID(t.content_front_matter) = 1 AND JSON_TYPE(JSON_EXTRACT(t.content_front_matter, \'$.description\')) = \'STRING\''
+            . ' THEN JSON_UNQUOTE(JSON_EXTRACT(t.content_front_matter, \'$.description\')) ELSE \'\' END';
+        $where .= ' AND ' . bms_admin_content_search_sql("CONCAT(t.title, ' ', " . $description . ", ' ', COALESCE(t.content_body, ''), ' ', t.slug)");
+        $params['bms_admin_search'] = bms_stream_like_escape(strtolower($adminSearch));
+    }
+    return ['where' => $where, 'params' => $params];
+}
+
+/** How many Stream Posts are in Trash, as bms_list_trash_items() lists them. */
+function bms_trash_count(string $adminSearch = ''): int
+{
+    if (!bms_is_installed()) {
+        return 0;
+    }
+    try {
+        $filters = bms_trash_query_filters($adminSearch);
+        $statement = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('trash') . ' t WHERE ' . $filters['where']);
+        $statement->execute($filters['params']);
+        return max(0, (int)$statement->fetchColumn());
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_trash_count', $e);
+        return 0;
+    }
+}
+
+/**
+ * One page of Trash as Admin -> Content lists it: latest deletion first, or
+ * earliest first, items deleted at the same moment by newest id either way,
+ * as the list sorted them. A page past the last shows the last page.
+ *
+ * @return array{total:int,page:int,total_pages:int,items:list<array>}
+ */
+function bms_trash_query_page(string $adminSearch, bool $oldestFirst, int $perPage, int $pageNumber): array
+{
+    $perPage = max(1, $perPage);
+    $total = bms_trash_count($adminSearch);
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $pageNumber = min($totalPages, max(1, $pageNumber));
+    $items = [];
+    if ($total > 0) {
+        try {
+            $filters = bms_trash_query_filters($adminSearch);
+            $statement = bms_db()->prepare('SELECT t.*, u.display_name AS deleted_by_name FROM ' . bms_table('trash') . ' t LEFT JOIN ' . bms_table('users') . ' u ON u.id = t.deleted_by WHERE ' . $filters['where']
+                . ' ORDER BY t.deleted_at ' . ($oldestFirst ? 'ASC' : 'DESC') . ', t.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($pageNumber - 1) * $perPage));
+            $statement->execute($filters['params']);
+            $items = array_map('bms_trash_list_item', $statement->fetchAll() ?: []);
+        } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_trash_query_page', $e);
+            $items = [];
+        }
+    }
+    return ['total' => $total, 'page' => $pageNumber, 'total_pages' => $totalPages, 'items' => $items];
+}
+
+function bms_get_trash_item(int $id): ?array
+{
+    if (!bms_is_installed()) {
+        return null;
+    }
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('trash') . ' WHERE id = :id AND original_status NOT IN (\'page_draft\', \'page_published\') LIMIT 1');
+    $stmt->execute(['id' => $id]);
+    $row = $stmt->fetch();
+    return is_array($row) ? $row : null;
+}
+
+function bms_restore_trash_item(int $id): array
+{
+    $item = bms_get_trash_item($id);
+    if (!$item) {
+        throw new RuntimeException('Trash item not found.');
+    }
+    $page = bms_trash_row_to_content_page($item, 'stream');
+    $originalStatus = (string)($item['original_status'] ?? 'draft');
+    $status = in_array($originalStatus, ['published', 'scheduled'], true) ? $originalStatus : 'draft';
+    $section = $status === 'published' ? 'published' : ($status === 'scheduled' ? 'scheduled' : 'drafts');
+    $restored = bms_database_content_page_for_status($page, $status, 'stream');
+    $filename = basename((string)($item['original_filename'] ?: bms_database_content_filename_for_page($restored)));
+    $slug = bms_slugify((string)($restored['slug'] ?? pathinfo($filename, PATHINFO_FILENAME)));
+    $linkedPostId = (int)($item['post_id'] ?? 0);
+    $conflict = bms_find_database_content_by_slug_status($slug, $status, 'stream');
+    if ($conflict && (int)($conflict['post_id'] ?? $conflict['id'] ?? 0) !== $linkedPostId) {
+        throw new RuntimeException('A ' . ($status === 'published' ? 'published stream post' : ($status === 'scheduled' ? 'scheduled stream post' : 'draft')) . ' already uses this slug. Rename or remove it first.');
+    }
+    if ($linkedPostId > 0) {
+        $linked = bms_db()->prepare('SELECT id, status, post_type FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $linked->execute(['id' => $linkedPostId]);
+        $linkedRow = $linked->fetch();
+        if (!is_array($linkedRow) || (string)($linkedRow['status'] ?? '') !== 'trash' || (string)($linkedRow['post_type'] ?? '') !== 'stream') {
+            throw new RuntimeException('The trashed post identity is unavailable or no longer in Trash.');
+        }
+        $restored['post_id'] = $linkedPostId;
+        $restored['id'] = $linkedPostId;
+    }
+    $originalAuthorId = (int)($item['original_author_id'] ?? 0);
+    $pdo = bms_db();
+    $pdo->beginTransaction();
+    try {
+        bms_sync_stream_metadata($restored, $section, $filename, $originalAuthorId > 0 ? $originalAuthorId : null);
+        $pdo->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => $id]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+    return $restored + ['filename' => $filename, 'restored_status' => $status];
+}
+
+function bms_delete_trash_item_permanently(int $id): ?array
+{
+    $item = bms_get_trash_item($id);
+    if (!$item) {
+        return null;
+    }
+    $path = bms_root_path((string)($item['markdown_path'] ?? ''));
+    if (is_file($path)) {
+        @unlink($path);
+    }
+    $postId = (int)($item['post_id'] ?? 0);
+    if ($postId > 0) {
+        $pdo = bms_db();
+        bms_activitypub_ensure_tombstone_before_permanent_delete($postId);
+        $pdo->prepare('DELETE FROM ' . bms_table('post_terms') . ' WHERE post_id = :post_id')->execute(['post_id' => $postId]);
+        $pdo->prepare("DELETE FROM " . bms_table('posts') . " WHERE id = :id AND status = 'trash'")->execute(['id' => $postId]);
+    }
+    bms_db()->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id')->execute(['id' => $id]);
+    return $item;
+}
+
+function bms_empty_trash(): int
+{
+    $items = bms_list_trash_items();
+    $count = 0;
+    foreach ($items as $item) {
+        $id = (int)($item['trash_id'] ?? 0);
+        if ($id > 0) {
+            bms_delete_trash_item_permanently($id);
+            $count++;
+        }
+    }
+    return $count;
+}

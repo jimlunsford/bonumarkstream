@@ -1,0 +1,332 @@
+<?php
+
+/**
+ * Saving a Page or a Stream post: its record, its copy in Markdown Folders,
+ * and importing Markdown Folders files. database.php loads this file.
+ */
+
+require_once __DIR__ . '/database.php';
+
+function bms_database_content_record_from_page(array $page, string $section, string $filename, ?int $authorId = null): array
+{
+    $postType = bms_content_type_for_section($section);
+    $status = bms_content_status_for_section($section);
+    $sectionPath = trim($section, '/');
+    $markdownPath = 'content/' . $sectionPath . '/' . basename($filename);
+    $htmlPath = null;
+    if ($status === 'published') {
+        $htmlPath = $postType === 'page'
+            ? trim(bms_page_relative_directory_for_page($page), '/') . '/index.html'
+            : trim(bms_stream_relative_directory_for_post($page), '/') . '/index.html';
+    }
+    $frontMatter = bms_content_front_matter_for_database($page);
+    $raw = (string)($page['raw'] ?? bms_database_content_raw($page));
+    $contentHash = bms_database_content_hash($page);
+
+    return [
+        'author_id' => $authorId,
+        'title' => (string)($page['title'] ?? ($postType === 'page' ? 'Untitled Page' : 'Untitled')),
+        'slug' => (string)($page['slug'] ?? pathinfo($filename, PATHINFO_FILENAME)),
+        'status' => $status,
+        'post_type' => $postType,
+        'description' => (string)($page['description'] ?? ''),
+        'content_body' => (string)($page['body'] ?? ''),
+        'content_front_matter' => json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        'content_source' => 'database',
+        'storage_mode' => 'database',
+        'category' => $postType === 'page' ? 'Page' : (string)($page['category'] ?? 'Stream'),
+        'category_slug' => $postType === 'page' ? 'page' : (string)($page['category_slug'] ?? bms_slugify((string)($page['category'] ?? 'Stream'))),
+        'markdown_path' => $markdownPath,
+        'html_path' => $htmlPath,
+        'date_published' => (string)($page['date'] ?? date('Y-m-d')),
+        'content_hash' => $contentHash,
+        'scheduled_at' => $status === 'scheduled' ? (string)($page['scheduled_at'] ?? $frontMatter['scheduled_at'] ?? '') : '',
+        'raw' => $raw,
+    ];
+}
+
+/** The content_hash a content record stores for $page: its body and its front matter. */
+function bms_database_content_hash(array $page): string
+{
+    return hash('sha256', (string)($page['body'] ?? '') . "\n" . json_encode(bms_content_front_matter_for_database($page), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+}
+
+/**
+ * The Markdown Folders file at the place a Stream Post or Page had before
+ * the Admin saved it, once the save is stored ($original is the item as it
+ * was before). Markdown Folders imports a file into the item with its slug
+ * and status, and Force re-import reads every file again, so a file left at
+ * that place could bring its text back over the edit. A file that holds
+ * exactly what the item held before the save, such as the file it was
+ * imported from, unchanged since, is removed. Any other file, such as one
+ * placed there to be imported later, is never deleted: it is moved into a
+ * set-aside/ folder beside it, which Markdown Folders does not read, under
+ * its own name, or with -2, -3 and so on when that name is taken. Returns
+ * the notice that tells the owner what happened to the file, or null when
+ * there was none.
+ *
+ * @return array{message:string,type:string}|null
+ */
+function bms_markdown_folder_file_after_save(array $original, string $noun): ?array
+{
+    $path = (string)($original['path'] ?? '');
+    if ($path === '' || !is_file($path)) {
+        return null;
+    }
+    $label = bms_site_path_label($path);
+    try {
+        $file = bms_parse_markdown_file($path);
+        $same = $file['encoding_problem'] === '' && hash_equals((string)($original['content_hash'] ?? ''), bms_database_content_hash($file));
+    } catch (Throwable $e) {
+        $same = false;
+    }
+    if ($same) {
+        if (@unlink($path)) {
+            return ['message' => 'Removed the Markdown file ' . $label . ': it held what this ' . $noun . ' held before you saved, so Markdown Folders cannot bring that text back over your edit.', 'type' => 'info'];
+        }
+        return ['message' => 'The Markdown file ' . $label . ' holds what this ' . $noun . ' held before you saved, and it could not be removed. A Force re-import would bring that text back over your edit: remove the file with FTP or SFTP.', 'type' => 'warning'];
+    }
+    $folder = dirname($path) . '/set-aside';
+    $name = pathinfo($path, PATHINFO_FILENAME);
+    $target = $folder . '/' . basename($path);
+    for ($number = 2; file_exists($target); $number++) {
+        $target = $folder . '/' . $name . '-' . $number . '.md';
+    }
+    if ((is_dir($folder) || @mkdir($folder, 0755, true)) && @rename($path, $target)) {
+        return ['message' => 'The Markdown file ' . $label . ' differed from this ' . $noun . ', so it was kept: it is now ' . bms_site_path_label($target) . ', where Markdown Folders does not import it. To import it, move it back and select Force re-import.', 'type' => 'warning'];
+    }
+    return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
+}
+
+function bms_upsert_database_content(array $page, string $section, string $filename, ?int $authorId = null): int
+{
+    if (!bms_is_installed() || !bms_database_content_columns_ready()) {
+        return 0;
+    }
+    $record = bms_database_content_record_from_page($page, $section, $filename, $authorId);
+    $pdo = bms_db();
+    $existing = null;
+    $requestedPostId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+    try {
+        if ($requestedPostId > 0) {
+            $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+            $stmt->execute(['id' => $requestedPostId]);
+        } else {
+            $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
+            $stmt->execute(['slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type']]);
+        }
+        $row = $stmt->fetch();
+        $existing = is_array($row) ? $row : null;
+    } catch (Throwable $e) {
+        $existing = null;
+    }
+    if ($requestedPostId > 0 && !$existing) {
+        throw new RuntimeException('The existing logical post could not be found. Bonumark will not recreate it with a different identity.');
+    }
+    if ($existing && (string)($existing['post_type'] ?? '') !== (string)$record['post_type']) {
+        throw new RuntimeException('The existing post identity belongs to a different content type.');
+    }
+
+    if ($authorId === null && $existing) {
+        $existingAuthor = (int)($existing['author_id'] ?? 0);
+        $record['author_id'] = $existingAuthor > 0 ? $existingAuthor : null;
+    } elseif ($record['author_id'] === null && !$existing) {
+        $record['author_id'] = bms_current_user_id();
+    }
+
+    if ($existing) {
+        // Keep this update positional. Some native MySQL/MariaDB PDO drivers have
+        // reported HY093 for this long named-parameter statement during post edits.
+        // Positional placeholders remove that driver-specific name-resolution path.
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('posts') . ' SET author_id = COALESCE(?, author_id), title = ?, slug = ?, status = ?, post_type = ?, description = ?, content_body = ?, content_front_matter = ?, content_source = ?, storage_mode = ?, category = ?, category_slug = ?, markdown_path = ?, html_path = ?, date_published = ?, scheduled_at = ?, content_hash = ?, is_pinned = CASE WHEN ? = 1 THEN is_pinned ELSE 0 END, pinned_at = CASE WHEN ? = 1 THEN pinned_at ELSE NULL END, updated_at = NOW(), published_at = CASE WHEN ? = \'published\' THEN COALESCE(published_at, NOW()) WHEN ? = \'scheduled\' THEN NULL ELSE published_at END WHERE id = ?');
+        $pinEligible = ($record['status'] === 'published' && $record['post_type'] === 'stream') ? 1 : 0;
+        $stmt->execute([
+            $record['author_id'],
+            $record['title'],
+            bms_slugify((string)$record['slug']),
+            $record['status'],
+            $record['post_type'],
+            $record['description'],
+            $record['content_body'],
+            $record['content_front_matter'],
+            $record['content_source'],
+            $record['storage_mode'],
+            $record['category'],
+            $record['category_slug'],
+            $record['markdown_path'],
+            $record['html_path'],
+            $record['date_published'],
+            ($record['scheduled_at'] !== '' ? $record['scheduled_at'] : null),
+            $record['content_hash'],
+            $pinEligible,
+            $pinEligible,
+            $record['status'],
+            $record['status'],
+            (int)$existing['id'],
+        ]);
+        $postId = (int)$existing['id'];
+        $previousSlug = bms_slugify((string)($existing['slug'] ?? ''));
+        $currentSlug = bms_slugify((string)$record['slug']);
+        if ($record['post_type'] === 'stream' && $previousSlug !== '' && $currentSlug !== '' && $previousSlug !== $currentSlug) {
+            $commentSlug = $pdo->prepare('UPDATE ' . bms_table('comments') . ' SET post_slug = :current_slug, updated_at = updated_at WHERE post_id = :post_id');
+            $commentSlug->execute(['current_slug' => $currentSlug, 'post_id' => $postId]);
+            $likeSlug = $pdo->prepare('UPDATE ' . bms_table('stream_likes') . ' SET post_slug = :current_slug WHERE post_id = :post_id');
+            $likeSlug->execute(['current_slug' => $currentSlug, 'post_id' => $postId]);
+        }
+    } else {
+        // A Stream Post an import writes already published, without the
+        // owner's choice to federate, is withheld from federation from the
+        // moment it exists. Imported drafts and scheduled posts are not: they
+        // federate when they are published, like native posts.
+        $withheld = bms_publication_import_withholds_federation()
+            && $record['status'] === 'published'
+            && $record['post_type'] === 'stream'
+            && bms_posts_federation_withheld_ready();
+        $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at' . ($withheld ? ', federation_withheld' : '') . ') VALUES (:author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at' . ($withheld ? ', 1' : '') . ')');
+        $stmt->execute([
+            'author_id' => $record['author_id'], 'title' => $record['title'], 'slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type'], 'description' => $record['description'],
+            'content_body' => $record['content_body'], 'content_front_matter' => $record['content_front_matter'], 'content_source' => $record['content_source'], 'storage_mode' => $record['storage_mode'],
+            'category' => $record['category'], 'category_slug' => $record['category_slug'], 'markdown_path' => $record['markdown_path'], 'html_path' => $record['html_path'], 'date_published' => $record['date_published'], 'scheduled_at' => ($record['scheduled_at'] !== '' ? $record['scheduled_at'] : null), 'content_hash' => $record['content_hash'], 'published_at' => $record['status'] === 'published' ? gmdate('Y-m-d H:i:s') : null,
+        ]);
+        $postId = (int)$pdo->lastInsertId();
+    }
+    bms_stream_sort_key_refresh($postId);
+    bms_sync_post_terms($postId, $page);
+    try {
+        $afterStmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $afterStmt->execute(['id' => $postId]);
+        $after = $afterStmt->fetch();
+        bms_dispatch_publication_transition($existing, is_array($after) ? $after : null, ['source' => 'database_upsert']);
+    } catch (Throwable $e) {
+        error_log('Bonumark Stream publication transition lookup failed: ' . $e->getMessage());
+    }
+    return $postId;
+}
+
+/**
+ * Import the private Markdown folders into database records. Like every
+ * import, it sends the Stream Posts it publishes to ActivityPub followers only
+ * when $federate is true; see bms_publication_import().
+ *
+ * Each file keeps its own publication time, stored in UTC, read as an
+ * uploaded Markdown file is with "Preserve imported dates": see
+ * bms_import_markdown_published_instant(). A file that names no time is
+ * published at the time of the import, as before. $report['times_approximate']
+ * names each file whose time could not be stored exactly on this site,
+ * $report['refused'] each file left out with the reason, and
+ * $report['converted'] each file converted to UTF-8; see
+ * bms_list_import_markdown_files().
+ */
+function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false, ?array &$report = null): int
+{
+    $report = ['times_approximate' => [], 'refused' => [], 'converted' => []];
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return 0;
+    }
+    if (!$force && (string)bms_setting('database_first_import_complete', '0') === '1') {
+        return 0;
+    }
+    require_once __DIR__ . '/importers.php';
+    $files = [];
+    foreach (array_keys(bms_markdown_folder_sections()) as $section) {
+        $notes = [];
+        $pages = bms_list_import_markdown_files($section, $notes);
+        $report['refused'] += $notes['refused'];
+        $report['converted'] += $notes['converted'];
+        foreach ($pages as $page) {
+            // The date is stored as an uploaded file's is: a date with a
+            // time, such as 2024-03-10T08:30:00-05:00, by its day.
+            $page['date'] = bms_import_normalize_date((string)($page['date'] ?? ''));
+            $files[] = ['section' => $section, 'page' => $page, 'published_at' => bms_import_markdown_published_instant($page)];
+        }
+    }
+    // Let this site read the files' publication times as UTC first; see
+    // bms_portability_prepare_publication_cutover().
+    $instants = array_values(array_filter(array_column($files, 'published_at')));
+    $cutover = $instants !== [] ? bms_portability_prepare_publication_cutover($instants) : '';
+    $approximate = [];
+    $count = bms_publication_import($federate, static function () use ($files, $cutover, &$approximate): int {
+        $count = 0;
+        foreach ($files as $file) {
+            $page = $file['page'];
+            $section = $file['section'];
+            $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
+            $postId = bms_upsert_database_content($page, $section, $filename, null);
+            if ($postId > 0 && $file['published_at'] !== '') {
+                $storage = bms_portability_published_at_storage($file['published_at'], $cutover);
+                $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . ' SET published_at = :published_at WHERE id = :id');
+                $stmt->execute(['published_at' => $storage['value'], 'id' => $postId]);
+                bms_stream_sort_key_refresh($postId);
+                if (!$storage['exact']) {
+                    $approximate[] = $section . '/' . $filename;
+                }
+            }
+            $count++;
+        }
+        return $count;
+    });
+    $report['times_approximate'] = $approximate;
+    bms_set_setting('database_first_import_complete', '1');
+    bms_set_setting('content_storage_mode', 'database');
+    return $count;
+}
+
+function bms_database_content_filename_for_page(array $page): string
+{
+    $slug = bms_slugify((string)($page['slug'] ?? ''));
+    if ($slug === '') {
+        $slug = bms_slugify((string)($page['title'] ?? 'content')) ?: 'content-' . date('Ymd-His');
+    }
+    return $slug . '.md';
+}
+
+function bms_database_content_page_for_status(array $page, string $status, string $postType = 'stream'): array
+{
+    $status = in_array($status, ['draft', 'published', 'scheduled'], true) ? $status : 'draft';
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $raw = bms_build_markdown_document([
+        'title' => (string)($page['title'] ?? ($postType === 'page' ? 'Untitled Page' : 'Untitled')),
+        'slug' => (string)($page['slug'] ?? ''),
+        'status' => $status,
+        'content_type' => $postType,
+        'date' => (string)($page['date'] ?? date('Y-m-d')),
+        'description' => (string)($page['description'] ?? ''),
+        'category' => $postType === 'page' ? 'Page' : (string)($page['category'] ?? 'Stream'),
+        'tags' => $page['tags'] ?? [],
+        'featured_media' => (string)($page['featured_media'] ?? $frontMatter['featured_media'] ?? ''),
+        'media_gallery' => bms_normalize_media_gallery(
+            $page['media_gallery'] ?? $frontMatter['media_gallery'] ?? [],
+            (string)($page['featured_media'] ?? $frontMatter['featured_media'] ?? '')
+        ),
+        'stream_created_at' => (string)($page['stream_created_at'] ?? $frontMatter['stream_created_at'] ?? ''),
+        'scheduled_at' => $status === 'scheduled' ? (string)($page['scheduled_at'] ?? $frontMatter['scheduled_at'] ?? '') : '',
+        'seo_title' => (string)($page['seo_title'] ?? $frontMatter['seo_title'] ?? ''),
+        'robots' => (string)($page['robots'] ?? $frontMatter['robots'] ?? ''),
+        'link_preview_url' => (string)($page['link_preview_url'] ?? $frontMatter['link_preview_url'] ?? ''),
+        'link_preview_title' => (string)($page['link_preview_title'] ?? $frontMatter['link_preview_title'] ?? ''),
+        'link_preview_description' => (string)($page['link_preview_description'] ?? $frontMatter['link_preview_description'] ?? ''),
+        'link_preview_image' => (string)($page['link_preview_image'] ?? $frontMatter['link_preview_image'] ?? ''),
+        'link_preview_site_name' => (string)($page['link_preview_site_name'] ?? $frontMatter['link_preview_site_name'] ?? ''),
+    ], (string)($page['body'] ?? ''));
+    $updated = bms_parse_markdown_string($raw);
+    $updated['content_type'] = $postType;
+    $updated['post_type'] = $postType;
+    $updated['status'] = $status;
+    $updated['content_status'] = $status;
+    $updated['raw'] = $raw;
+    if (isset($page['author_id'])) {
+        $updated['author_id'] = (int)$page['author_id'];
+    }
+    $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+    if ($postId > 0) {
+        $updated['post_id'] = $postId;
+        $updated['id'] = $postId;
+    }
+    foreach (['created_at', 'updated_at', 'published_at'] as $identityField) {
+        if (array_key_exists($identityField, $page)) {
+            $updated[$identityField] = $page[$identityField];
+        }
+    }
+    return $updated;
+}

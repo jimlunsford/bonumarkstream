@@ -1,0 +1,591 @@
+<?php
+
+/**
+ * Pages and Stream posts in the database: the section and status a post is
+ * in, a post's record read as a page, finding and listing posts, pinned
+ * posts, and who wrote a post. database.php loads this file.
+ */
+
+require_once __DIR__ . '/database.php';
+
+function bms_database_content_enabled(): bool
+{
+    if (!bms_is_installed() || !bms_has_database_config()) {
+        return false;
+    }
+    try {
+        return (string)bms_setting('content_storage_mode', 'database') === 'database';
+    } catch (Throwable $e) {
+        return true;
+    }
+}
+
+function bms_content_status_for_section(string $section): string
+{
+    $section = trim($section, '/');
+    if ($section === 'scheduled') {
+        return 'scheduled';
+    }
+    return str_contains($section, 'published') ? 'published' : 'draft';
+}
+
+function bms_content_type_for_section(string $section): string
+{
+    return str_starts_with(trim($section, '/'), 'pages/') ? 'page' : 'stream';
+}
+
+function bms_section_for_content(string $postType, string $status): string
+{
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    $status = in_array($status, ['draft', 'published', 'scheduled'], true) ? $status : 'draft';
+    if ($postType === 'page') {
+        return $status === 'published' ? 'pages/published' : 'pages/drafts';
+    }
+    if ($status === 'scheduled') {
+        return 'scheduled';
+    }
+    return $status === 'published' ? 'published' : 'drafts';
+}
+
+function bms_database_content_columns_ready(): bool
+{
+    static $ready = null;
+    if ($ready !== null) {
+        return $ready;
+    }
+    if (!bms_is_installed() || !bms_has_database_config()) {
+        $ready = false;
+        return false;
+    }
+    try {
+        $stmt = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'content_body'");
+        $ready = (bool)$stmt->fetch();
+    } catch (Throwable $e) {
+        $ready = false;
+    }
+    return $ready;
+}
+
+/**
+ * True once migration 0030 has added posts.federation_withheld. Only a found
+ * column is cached, so a site part way through its upgrade sees the column as
+ * soon as the migration adds it.
+ */
+function bms_posts_federation_withheld_ready(): bool
+{
+    static $ready = false;
+    if ($ready) {
+        return true;
+    }
+    if (!bms_is_installed() || !bms_has_database_config()) {
+        return false;
+    }
+    $stmt = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('posts') . " LIKE 'federation_withheld'");
+    $ready = $stmt !== false && (bool)$stmt->fetch();
+    return $ready;
+}
+
+/**
+ * True when this Stream Post is withheld from ActivityPub followers: it was
+ * published without reaching them, by an import the owner did not choose to
+ * federate (see bms_publication_import()) or while ActivityPub was not
+ * recording publications (see bms_activitypub_transition_is_withheld()). A
+ * database error is thrown, so a caller deciding whether to federate fails
+ * closed.
+ */
+function bms_post_federation_withheld(int $postId): bool
+{
+    if ($postId < 1 || !bms_posts_federation_withheld_ready()) {
+        return false;
+    }
+    $stmt = bms_db()->prepare('SELECT federation_withheld FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+    $stmt->execute(['id' => $postId]);
+    return (int)$stmt->fetchColumn() === 1;
+}
+
+/** Store whether a Stream Post is withheld from ActivityPub followers. */
+function bms_set_post_federation_withheld(int $postId, bool $withheld): void
+{
+    if ($postId < 1 || !bms_posts_federation_withheld_ready()) {
+        return;
+    }
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('posts') . " SET federation_withheld = :withheld WHERE id = :id AND post_type = 'stream'");
+    $stmt->execute(['withheld' => $withheld ? 1 : 0, 'id' => $postId]);
+    bms_stream_sort_key_refresh($postId);
+}
+
+function bms_content_front_matter_for_database(array $page): array
+{
+    $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    foreach (['seo_title','robots','featured_media','media_gallery','stream_created_at','scheduled_at','link_preview_url','link_preview_title','link_preview_description','link_preview_image','link_preview_site_name','location_place_id','location_name','location_category','location_area','location_locality','location_region','location_country','location_display_mode'] as $key) {
+        if (array_key_exists($key, $page) && !array_key_exists($key, $frontMatter)) {
+            $frontMatter[$key] = $page[$key];
+        }
+    }
+    return $frontMatter;
+}
+
+function bms_database_content_raw(array $page): string
+{
+    return bms_build_markdown_document([
+        'title' => (string)($page['title'] ?? 'Untitled'),
+        'slug' => (string)($page['slug'] ?? ''),
+        'status' => (string)($page['status'] ?? 'draft'),
+        'content_type' => (string)($page['content_type'] ?? $page['post_type'] ?? 'stream'),
+        'date' => (string)($page['date'] ?? date('Y-m-d')),
+        'description' => (string)($page['description'] ?? ''),
+        'category' => (string)($page['category'] ?? 'Stream'),
+        'tags' => $page['tags'] ?? [],
+        'featured_media' => (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''),
+        'media_gallery' => bms_normalize_media_gallery($page['media_gallery'] ?? $page['front_matter']['media_gallery'] ?? [], (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? '')),
+        'stream_created_at' => (string)($page['stream_created_at'] ?? $page['front_matter']['stream_created_at'] ?? ''),
+        'scheduled_at' => (string)($page['scheduled_at'] ?? $page['front_matter']['scheduled_at'] ?? ''),
+        'seo_title' => (string)($page['seo_title'] ?? $page['front_matter']['seo_title'] ?? ''),
+        'robots' => (string)($page['robots'] ?? $page['front_matter']['robots'] ?? ''),
+        'link_preview_url' => (string)($page['link_preview_url'] ?? $page['front_matter']['link_preview_url'] ?? ''),
+        'link_preview_title' => (string)($page['link_preview_title'] ?? $page['front_matter']['link_preview_title'] ?? ''),
+        'link_preview_description' => (string)($page['link_preview_description'] ?? $page['front_matter']['link_preview_description'] ?? ''),
+        'link_preview_image' => (string)($page['link_preview_image'] ?? $page['front_matter']['link_preview_image'] ?? ''),
+        'link_preview_site_name' => (string)($page['link_preview_site_name'] ?? $page['front_matter']['link_preview_site_name'] ?? ''),
+        'location_place_id' => (string)($page['location_place_id'] ?? $page['front_matter']['location_place_id'] ?? ''),
+        'location_name' => (string)($page['location_name'] ?? $page['front_matter']['location_name'] ?? ''),
+        'location_category' => (string)($page['location_category'] ?? $page['front_matter']['location_category'] ?? ''),
+        'location_area' => (string)($page['location_area'] ?? $page['front_matter']['location_area'] ?? ''),
+        'location_locality' => (string)($page['location_locality'] ?? $page['front_matter']['location_locality'] ?? ''),
+        'location_region' => (string)($page['location_region'] ?? $page['front_matter']['location_region'] ?? ''),
+        'location_country' => (string)($page['location_country'] ?? $page['front_matter']['location_country'] ?? ''),
+        'location_display_mode' => (string)($page['location_display_mode'] ?? $page['front_matter']['location_display_mode'] ?? ''),
+    ], (string)($page['body'] ?? ''));
+}
+
+function bms_database_row_to_content_page(array $row): array
+{
+    $frontMatter = [];
+    $encoded = (string)($row['content_front_matter'] ?? '');
+    if ($encoded !== '') {
+        $decoded = json_decode($encoded, true);
+        if (is_array($decoded)) {
+            $frontMatter = $decoded;
+        }
+    }
+
+    $postType = (string)($row['post_type'] ?? 'stream') === 'page' ? 'page' : 'stream';
+    $rawStatus = (string)($row['status'] ?? 'draft');
+    $status = in_array($rawStatus, ['draft', 'published', 'scheduled'], true) ? $rawStatus : 'draft';
+    $section = bms_section_for_content($postType, $status);
+    $slug = bms_slugify((string)($row['slug'] ?? ''));
+    $filename = basename((string)($row['markdown_path'] ?? ''));
+    if ($filename === '' || $filename === '.') {
+        $filename = ($slug !== '' ? $slug : 'content-' . (int)($row['id'] ?? 0)) . '.md';
+    }
+    $body = (string)($row['content_body'] ?? '');
+    $path = trim((string)($row['markdown_path'] ?? ''));
+
+    $date = (string)($row['date_published'] ?? '');
+    if ($date === '' || $date === '0000-00-00') {
+        $date = substr((string)($row['published_at'] ?? $row['created_at'] ?? date('Y-m-d')), 0, 10);
+    }
+    $streamCreatedAt = (string)($frontMatter['stream_created_at'] ?? ($row['published_at'] ?? $row['created_at'] ?? ''));
+    if ($status === 'published' && trim((string)($row['scheduled_at'] ?? '')) !== '') {
+        $streamCreatedAt = (string)$row['scheduled_at'];
+    } elseif ($status === 'published' && trim((string)($row['published_at'] ?? '')) !== '') {
+        $streamCreatedAt = (string)$row['published_at'];
+    }
+
+    $page = [
+        'post_id' => (int)($row['id'] ?? 0),
+        'author_id' => isset($row['author_id']) ? (int)$row['author_id'] : 0,
+        'title' => (string)($row['title'] ?? ($postType === 'page' ? 'Untitled Page' : 'Untitled')),
+        'slug' => $slug,
+        'status' => $status,
+        'content_type' => $postType,
+        'post_type' => $postType,
+        'description' => (string)($row['description'] ?? ''),
+        'category' => (string)($row['category'] ?? ($postType === 'page' ? 'Page' : 'Stream')),
+        'category_slug' => (string)($row['category_slug'] ?? ($postType === 'page' ? 'page' : 'stream')),
+        'date' => $date,
+        'created_at' => (string)($row['created_at'] ?? ''),
+        'updated_at' => (string)($row['updated_at'] ?? ''),
+        'published_at' => (string)($row['published_at'] ?? ''),
+        'scheduled_at' => (string)($row['scheduled_at'] ?? $frontMatter['scheduled_at'] ?? ''),
+        'content_hash' => (string)($row['content_hash'] ?? ''),
+        'is_pinned' => $postType === 'stream' && $status === 'published' && !empty($row['is_pinned']),
+        'pinned_at' => $postType === 'stream' && $status === 'published' ? (string)($row['pinned_at'] ?? '') : '',
+        'date_published' => (string)($row['date_published'] ?? ''),
+        'body' => $body,
+        'front_matter' => $frontMatter,
+        'featured_media' => (string)($frontMatter['featured_media'] ?? ''),
+        'media_gallery' => bms_normalize_media_gallery($frontMatter['media_gallery'] ?? [], (string)($frontMatter['featured_media'] ?? '')),
+        'stream_created_at' => $streamCreatedAt,
+        'seo_title' => (string)($frontMatter['seo_title'] ?? ''),
+        'robots' => (string)($frontMatter['robots'] ?? ''),
+        'link_preview_url' => (string)($frontMatter['link_preview_url'] ?? ''),
+        'link_preview_title' => (string)($frontMatter['link_preview_title'] ?? ''),
+        'link_preview_description' => (string)($frontMatter['link_preview_description'] ?? ''),
+        'link_preview_image' => (string)($frontMatter['link_preview_image'] ?? ''),
+        'link_preview_site_name' => (string)($frontMatter['link_preview_site_name'] ?? ''),
+        'location_place_id' => (string)($frontMatter['location_place_id'] ?? ''),
+        'location_name' => (string)($frontMatter['location_name'] ?? ''),
+        'location_category' => (string)($frontMatter['location_category'] ?? ''),
+        'location_area' => (string)($frontMatter['location_area'] ?? ''),
+        'location_locality' => (string)($frontMatter['location_locality'] ?? ''),
+        'location_region' => (string)($frontMatter['location_region'] ?? ''),
+        'location_country' => (string)($frontMatter['location_country'] ?? ''),
+        'location_display_mode' => (string)($frontMatter['location_display_mode'] ?? ''),
+        'filename' => $filename,
+        'path' => $path !== '' ? bms_root_path($path) : '',
+        'markdown_path' => $path,
+        'section' => $section,
+        'content_status' => $status,
+        'content_storage' => 'database',
+    ];
+    $page['raw'] = bms_database_content_raw($page);
+    return $page;
+}
+
+function bms_database_slug_exists(string $slug, string $currentSlug = '', string $postType = ''): bool
+{
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return false;
+    }
+    $slug = bms_slugify($slug);
+    $currentSlug = bms_slugify($currentSlug);
+    if ($slug === '' || ($currentSlug !== '' && $slug === $currentSlug)) {
+        return false;
+    }
+    try {
+        $sql = 'SELECT COUNT(*) FROM ' . bms_table('posts') . ' WHERE slug = :slug';
+        $params = ['slug' => $slug];
+        if ($postType === 'stream' || $postType === 'page') {
+            $sql .= ' AND post_type = :post_type';
+            $params['post_type'] = $postType;
+        }
+        $pdo = bms_db();
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        if ((int)$stmt->fetchColumn() > 0) {
+            return true;
+        }
+        if ($postType !== 'stream' || !bms_database_table_exists($pdo, bms_table('activitypub_permalink_aliases'))) {
+            return false;
+        }
+
+        $currentPostId = 0;
+        if ($currentSlug !== '') {
+            $current = $pdo->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE slug = :slug AND post_type = :post_type LIMIT 1');
+            $current->execute(['slug' => $currentSlug, 'post_type' => 'stream']);
+            $currentPostId = max(0, (int)($current->fetchColumn() ?: 0));
+        }
+        $aliasSql = 'SELECT COUNT(*) FROM ' . bms_table('activitypub_permalink_aliases') . ' WHERE slug = :slug';
+        $aliasParams = ['slug' => $slug];
+        if ($currentPostId > 0) {
+            $aliasSql .= ' AND post_id <> :post_id';
+            $aliasParams['post_id'] = $currentPostId;
+        }
+        $alias = $pdo->prepare($aliasSql);
+        $alias->execute($aliasParams);
+        return (int)$alias->fetchColumn() > 0;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_database_slug_exists', $e);
+        return false;
+    }
+}
+
+function bms_find_database_content_by_slug_status(string $slug, string $status = 'published', string $postType = 'stream'): ?array
+{
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return null;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
+        $stmt->execute(['slug' => bms_slugify($slug), 'status' => in_array($status, ['draft', 'published', 'scheduled'], true) ? $status : 'draft', 'post_type' => $postType === 'page' ? 'page' : 'stream']);
+        $row = $stmt->fetch();
+        return is_array($row) ? bms_database_row_to_content_page($row) : null;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_find_database_content_by_slug_status', $e);
+        return null;
+    }
+}
+
+function bms_find_database_content_by_markdown_path(string $section, string $filename): ?array
+{
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return null;
+    }
+    $section = trim(str_replace('\\', '/', $section), '/');
+    $status = bms_content_status_for_section($section);
+    $postType = bms_content_type_for_section($section);
+    $path = 'content/' . $section . '/' . basename($filename);
+    $slug = bms_slugify(pathinfo(basename($filename), PATHINFO_FILENAME));
+    try {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE ((markdown_path = :markdown_path) OR (slug = :slug)) AND status = :status AND post_type = :post_type LIMIT 1');
+        $stmt->execute(['markdown_path' => $path, 'slug' => $slug, 'status' => $status, 'post_type' => $postType]);
+        $row = $stmt->fetch();
+        return is_array($row) ? bms_database_row_to_content_page($row) : null;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_find_database_content_by_markdown_path', $e);
+        return null;
+    }
+}
+
+/**
+ * The Stream Post or Page whose posts row has the id $postId, as
+ * bms_find_database_content_by_markdown_path() returns one, while the row's
+ * status and type are those of one of $sections (drafts, published,
+ * scheduled, pages/drafts, pages/published). A row in Trash, or in another
+ * section, is not found, as a file in another section is not (Work 65F).
+ */
+function bms_find_database_content_by_id(int $postId, array $sections): ?array
+{
+    if ($postId < 1 || !bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return null;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $postId]);
+        $row = $stmt->fetch();
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_find_database_content_by_id', $e);
+        return null;
+    }
+    if (!is_array($row)) {
+        return null;
+    }
+    foreach ($sections as $section) {
+        $section = trim(str_replace('\\', '/', (string)$section), '/');
+        if (in_array($section, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published'], true)
+            && (string)($row['status'] ?? '') === bms_content_status_for_section($section)
+            && (string)($row['post_type'] ?? '') === bms_content_type_for_section($section)) {
+            return bms_database_row_to_content_page($row);
+        }
+    }
+    return null;
+}
+
+/**
+ * The post id $input, an Admin request's query ($_GET) or form ($_POST),
+ * names in $name; 0 when it names none. A screen reads it from its address,
+ * as id, and an action from its form, as post_id, where each read the post's
+ * file. A form field is never named id: it would take the place of the
+ * form's own id in scripts.
+ */
+function bms_request_content_id(array $input, string $name = 'id'): int
+{
+    $value = $input[$name] ?? '';
+    if (!is_string($value) || preg_match('/^[1-9][0-9]{0,17}$/', trim($value)) !== 1) {
+        return 0;
+    }
+    return (int)trim($value);
+}
+
+/**
+ * The Stream Post or Page an Admin request names (Work 65F): by its id, in
+ * one of $sections, or, from an address or a form made before Admin named
+ * content by its id, by $legacySection and $legacyFile, as before. Null when
+ * there is none: an unknown id, a row in Trash or in another section, or a
+ * file with no row.
+ */
+function bms_admin_request_content(int $postId, array $sections, string $legacySection, string $legacyFile): ?array
+{
+    if ($postId > 0) {
+        return bms_find_database_content_by_id($postId, $sections);
+    }
+    $legacyFile = basename($legacyFile);
+    if ($legacySection === '' || $legacyFile === '') {
+        return null;
+    }
+    return bms_find_database_content_by_markdown_path($legacySection, $legacyFile);
+}
+
+/** The Admin editor of a Stream Post or a Page, by its id; '' without one. */
+function bms_admin_content_edit_url(array $page): string
+{
+    $postId = (int)($page['post_id'] ?? 0);
+    if ($postId < 1) {
+        return '';
+    }
+    $postType = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream');
+    return bms_admin_url(($postType === 'page' ? 'page-edit.php' : 'edit.php') . '?id=' . $postId);
+}
+
+/**
+ * A GET for an Admin screen at an address made before Work 65F, which named
+ * a Stream Post or a Page by its section and file, goes to the screen's
+ * address by id: $script with $name set to $postId and the rest of the
+ * query string kept, less the $legacy names. A GET that names the post by
+ * $name is at that address already, and a POST, from a page opened before,
+ * is answered where it was sent.
+ */
+function bms_admin_redirect_to_content_id(string $script, int $postId, array $legacy = ['type', 'file'], string $name = 'id'): void
+{
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST' || $postId < 1 || isset($_GET[$name])) {
+        return;
+    }
+    $query = $_GET;
+    foreach ($legacy as $legacyName) {
+        unset($query[$legacyName]);
+    }
+    unset($query[$name]);
+    bms_redirect(bms_admin_url($script . '?' . http_build_query([$name => $postId] + $query)));
+}
+
+function bms_list_database_content_for_section(string $section): array
+{
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return [];
+    }
+    $section = trim(str_replace('\\', '/', $section), '/');
+    $status = bms_content_status_for_section($section);
+    $postType = bms_content_type_for_section($section);
+    try {
+        $stmt = bms_db()->prepare("SELECT * FROM " . bms_table('posts') . " WHERE status = :status AND post_type = :post_type ORDER BY CASE WHEN status = 'scheduled' THEN COALESCE(scheduled_at, created_at) ELSE COALESCE(published_at, created_at) END DESC, id DESC");
+        $stmt->execute(['status' => $status, 'post_type' => $postType]);
+        $rows = $stmt->fetchAll() ?: [];
+        return array_map('bms_database_row_to_content_page', $rows);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_list_database_content_for_section', $e);
+        return [];
+    }
+}
+
+function bms_is_pinned_stream_post(array $page): bool
+{
+    return (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'stream'
+        && (string)($page['status'] ?? $page['content_status'] ?? '') === 'published'
+        && !empty($page['is_pinned']);
+}
+
+function bms_list_pinned_stream_posts(): array
+{
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return [];
+    }
+
+    try {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE status = :status AND post_type = :post_type AND is_pinned = 1 ORDER BY pinned_at DESC, id DESC');
+        $stmt->execute(['status' => 'published', 'post_type' => 'stream']);
+        $rows = $stmt->fetchAll() ?: [];
+        return array_map('bms_database_row_to_content_page', $rows);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_list_pinned_stream_posts', $e);
+        return [];
+    }
+}
+
+/**
+ * Pin or unpin a published Stream Post: the post $page names when it is
+ * given (found by its id, Work 65F), or the one with $filename.
+ */
+function bms_set_stream_post_pinned_state(string $filename, bool $pinned, ?array $page = null): array
+{
+    if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        throw new RuntimeException('Pinned posts are not available until the database upgrade has completed.');
+    }
+
+    $filename = basename($page !== null ? (string)($page['filename'] ?? '') : $filename);
+    if ($filename === '') {
+        throw new RuntimeException('A published stream post is required.');
+    }
+
+    $page ??= bms_find_database_content_by_markdown_path('published', $filename);
+    if (!is_array($page) || !bms_is_stream_post($page)) {
+        throw new RuntimeException('Only published stream posts can be pinned.');
+    }
+
+    $postId = (int)($page['post_id'] ?? 0);
+    if ($postId < 1) {
+        throw new RuntimeException('The published stream post could not be found.');
+    }
+
+    $sql = $pinned
+        ? 'UPDATE ' . bms_table('posts') . ' SET is_pinned = 1, pinned_at = NOW(), updated_at = NOW() WHERE id = :id AND status = :status AND post_type = :post_type'
+        : 'UPDATE ' . bms_table('posts') . ' SET is_pinned = 0, pinned_at = NULL, updated_at = NOW() WHERE id = :id AND status = :status AND post_type = :post_type';
+    $stmt = bms_db()->prepare($sql);
+    $stmt->execute(['id' => $postId, 'status' => 'published', 'post_type' => 'stream']);
+    if ($stmt->rowCount() < 1) {
+        throw new RuntimeException('The published stream post could not be updated.');
+    }
+    bms_stream_sort_key_refresh($postId);
+
+    $page['is_pinned'] = $pinned;
+    $page['pinned_at'] = $pinned ? gmdate('Y-m-d H:i:s') : '';
+    return $page;
+}
+
+function bms_find_post_by_slug_status(string $slug, string $status, string $postType = 'stream'): ?array
+{
+    if (!bms_is_installed()) {
+        return null;
+    }
+    $postType = $postType === 'page' ? 'page' : 'stream';
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
+    $stmt->execute(['slug' => bms_slugify($slug), 'status' => $status, 'post_type' => $postType]);
+    $row = $stmt->fetch();
+    return is_array($row) ? $row : null;
+}
+
+function bms_find_post_by_markdown_path(string $section, string $filename): ?array
+{
+    if (!bms_is_installed()) {
+        return null;
+    }
+    $section = trim(str_replace('\\', '/', $section), '/');
+    if (!in_array($section, ['published', 'drafts', 'scheduled', 'pages/published', 'pages/drafts'], true)) {
+        $section = $section === 'published' ? 'published' : 'drafts';
+    }
+    $status = trim($section, '/') === 'scheduled' ? 'scheduled' : (str_contains($section, 'published') ? 'published' : 'draft');
+    $path = 'content/' . $section . '/' . basename($filename);
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE markdown_path = :markdown_path AND status = :status LIMIT 1');
+    $stmt->execute(['markdown_path' => $path, 'status' => $status]);
+    $row = $stmt->fetch();
+    return is_array($row) ? $row : null;
+}
+
+function bms_content_author_id_for_file(string $section, string $filename): ?int
+{
+    try {
+        $post = bms_find_post_by_markdown_path($section, $filename);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_content_author_id_for_file', $e);
+        return null;
+    }
+    $authorId = (int)($post['author_id'] ?? 0);
+    return $authorId > 0 ? $authorId : null;
+}
+
+function bms_post_author_id_by_id(int $postId): ?int
+{
+    if ($postId < 1 || !bms_is_installed()) {
+        return null;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT author_id FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $postId]);
+        $authorId = (int)$stmt->fetchColumn();
+        return $authorId > 0 ? $authorId : null;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_post_author_id_by_id', $e);
+        return null;
+    }
+}
+
+function bms_content_subject_for_file(string $section, string $filename, array $page = []): array
+{
+    $section = trim(str_replace('\\', '/', $section), '/');
+    if (!in_array($section, ['published', 'drafts', 'scheduled', 'pages/published', 'pages/drafts'], true)) {
+        $section = $section === 'published' ? 'published' : 'drafts';
+    }
+    $post = null;
+    try {
+        $post = bms_find_post_by_markdown_path($section, $filename);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_content_subject_for_file', $e);
+        $post = null;
+    }
+    return array_replace($page, [
+        'author_id' => (int)($post['author_id'] ?? 0),
+        'post_id' => (int)($post['id'] ?? 0),
+        'section' => $section,
+        'filename' => basename($filename),
+    ]);
+}
