@@ -16,9 +16,18 @@ function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): stri
  * a line break, and a code line loses its trailing white space, as it
  * always has. $written is the same text with each non-breaking space as a
  * tab; it is made from $markdown when null.
+ *
+ * $headings holds the headings of the whole text, quotes included
+ * (bms_markdown_heading()). The outermost call starts it, passes it to the
+ * quotes inside, and writes out the headings it held back once it has them
+ * all (bms_markdown_heading_ids_out()).
  */
-function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted, ?string $written = null): string
+function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted, ?string $written = null, ?array &$headings = null): string
 {
+    $outermost = $headings === null;
+    if ($outermost) {
+        $headings = ['ids' => [], 'held' => [], 'nonce' => ''];
+    }
     $markdown = str_replace(["\r\n", "\r"], "\n", $markdown);
     // Every rule reads a non-breaking space as a space but a line break,
     // which takes regular spaces, as in CommonMark. $written keeps the
@@ -68,10 +77,7 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
         }
 
         if (preg_match('/^(#{1,6})\s+(.+)$/', $line, $m)) {
-            $level = strlen($m[1]);
-            $text = trim($m[2]);
-            $id = bms_heading_id($text);
-            $html[] = '<h' . $level . ' id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '">' . bms_inline_markdown($text) . '</h' . $level . '>';
+            $html[] = bms_markdown_heading(strlen($m[1]), trim($m[2]), $headings);
             $i++;
             continue;
         }
@@ -97,7 +103,7 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
                 $quoteWritten[] = preg_replace('/^>\s?/', '', $written[$i], 1) ?? '';
                 $i++;
             }
-            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true, implode("\n", $quoteWritten)) . '</blockquote>';
+            $html[] = '<blockquote>' . bms_markdown_render(implode("\n", $quote), false, true, implode("\n", $quoteWritten), $headings) . '</blockquote>';
             continue;
         }
 
@@ -126,7 +132,56 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
         $html[] = '<p>' . bms_inline_markdown(bms_markdown_paragraph_text($paragraph, $ends)) . '</p>';
     }
 
-    return implode("\n", $html);
+    $html = implode("\n", $html);
+    return $outermost ? bms_markdown_heading_ids_out($html, $headings) : $html;
+}
+
+/**
+ * A heading's HTML, with its id (bms_heading_ids()). A heading whose id
+ * changed keeps its old id too, as a second anchor: an empty element at the
+ * start of the heading, which shows nothing and holds no text, so a link to
+ * the old id lands on the heading. Such a heading is held back as a
+ * placeholder in $headings until every heading of the text is known: where
+ * its new id is the id another heading has, it keeps its old id alone, so
+ * a link to that other heading still lands on it.
+ */
+function bms_markdown_heading(int $level, string $text, array &$headings): string
+{
+    [$id, $old] = bms_heading_ids($text);
+    $headings['ids'][$old ?? $id] = true;
+    $inner = bms_inline_markdown($text);
+    if ($old === null) {
+        return '<h' . $level . ' id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '">' . $inner . '</h' . $level . '>';
+    }
+    if ($headings['nonce'] === '') {
+        $headings['nonce'] = bms_markdown_placeholder_nonce();
+    }
+    // A key spelled as the inline placeholders are: the text of a code
+    // block may hold the marker, but cannot guess the nonce.
+    $key = bms_markdown_placeholder_key($headings['nonce'] . 'h', count($headings['held']));
+    $headings['held'][$key] = [$level, $id, $old, $inner];
+    return $key;
+}
+
+/**
+ * The HTML of a text with the headings bms_markdown_heading() held back
+ * written out, each with its new id and its old one as a second anchor, or
+ * with its old id alone where another heading of the text has the new one.
+ */
+function bms_markdown_heading_ids_out(string $html, array $headings): string
+{
+    if ($headings['held'] === []) {
+        return $html;
+    }
+    $out = [];
+    foreach ($headings['held'] as $key => [$level, $id, $old, $inner]) {
+        $open = isset($headings['ids'][$id])
+            ? '<h' . $level . ' id="' . htmlspecialchars($old, ENT_QUOTES, 'UTF-8') . '">'
+            : '<h' . $level . ' id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '"><span id="' . htmlspecialchars($old, ENT_QUOTES, 'UTF-8') . '"></span>';
+        $out[$key] = $open . $inner . '</h' . $level . '>';
+    }
+    // One pass: a heading's HTML is never searched for further keys.
+    return strtr($html, $out);
 }
 
 /**
@@ -545,12 +600,22 @@ function bms_markdown_normalize_raw_images(string $text, array &$placeholders, s
     if ($nonce === '') {
         $nonce = bms_markdown_placeholder_nonce();
     }
-    return preg_replace_callback('#(\]\([ \t\x0B\0]*+(?=<[^<>\r\n]*+>(?:\s+"[^"]*"|[ \t\x0B\0]*+)\)))?<img\b([^>]*)>#i', static function (array $matches) use (&$placeholders, $nonce): string {
+    return preg_replace_callback(bms_markdown_raw_image_pattern(), static function (array $matches) use (&$placeholders, $nonce): string {
         if (($matches[1] ?? '') !== '') {
             return (string)$matches[0];
         }
         return bms_markdown_raw_image((string)$matches[0], (string)($matches[2] ?? ''), $placeholders, $nonce);
     }, $text) ?? $text;
+}
+
+/**
+ * The pattern bms_markdown_normalize_raw_images() finds raw <img> tags
+ * with: group 1 is the "](" of an address's place before one, and group 2
+ * its attributes.
+ */
+function bms_markdown_raw_image_pattern(): string
+{
+    return '#(\]\([ \t\x0B\0]*+(?=<[^<>\r\n]*+>(?:\s+"[^"]*"|[ \t\x0B\0]*+)\)))?<img\b([^>]*)>#i';
 }
 
 /**
@@ -583,20 +648,34 @@ function bms_markdown_normalize_raw_images_left(string $text, array &$placeholde
  */
 function bms_markdown_raw_image(string $tag, string $attributes, array &$placeholders, string $nonce): string
 {
-    $attributes = bms_markdown_one_line($attributes);
-    if (bms_markdown_contains_placeholder($attributes)) {
+    $src = bms_markdown_raw_image_source($attributes);
+    if ($src === null) {
         // A placeholder inside raw image attributes is left as text.
         return $tag;
     }
-    $src = bms_markdown_image_source_from_attributes($attributes);
     if ($src === '') {
         return '';
     }
+    $attributes = bms_markdown_one_line($attributes);
     $alt = bms_markdown_attribute_value($attributes, 'alt');
     $title = bms_markdown_attribute_value($attributes, 'title');
     $key = bms_markdown_placeholder_key($nonce, count($placeholders));
     $placeholders[$key] = bms_markdown_image_html($src, $alt !== '' ? $alt : 'Imported image', $title);
     return $key;
+}
+
+/**
+ * The address of a raw <img> tag, from its attributes: '' when it has none,
+ * so bms_markdown_raw_image() removes the tag, or null when its attributes
+ * hold a placeholder, so the tag is left as text.
+ */
+function bms_markdown_raw_image_source(string $attributes): ?string
+{
+    $attributes = bms_markdown_one_line($attributes);
+    if (bms_markdown_contains_placeholder($attributes)) {
+        return null;
+    }
+    return bms_markdown_image_source_from_attributes($attributes);
 }
 
 /**
@@ -773,6 +852,58 @@ function bms_markdown_references(string $body, string $url = '[^)\s]+'): array
     return $references;
 }
 
+/**
+ * The patterns bms_inline_markdown() reads inline text with, in the order
+ * it reads them: code spans in the text as written, and then, in the text
+ * it escaped, images and links. Each of images and links has two: the
+ * second is read where PCRE gives up on the first, and the text is kept as
+ * it is where PCRE gives up on both. bms_markdown_link_destinations() reads
+ * with the same patterns.
+ *
+ * @return array{code: string, image: array{0: string, 1: string}, link: array{0: string, 1: string}}
+ */
+function bms_markdown_inline_patterns(): array
+{
+    static $patterns = null;
+    if ($patterns === null) {
+        $angle = bms_markdown_angle_pattern(true);
+        $address = bms_markdown_address_pattern();
+        $patterns = [
+            'code' => '/`([^`]+)`/',
+            'image' => [
+                '/!\[([^\]]*)\]\((' . $angle . '|' . $address . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/',
+                '/!\[([^\]]*)\]\((' . $angle . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/',
+            ],
+            'link' => [
+                '/\[([^\]]+)\]\((' . $angle . '|' . $address . '|[^\s)]+)(?:\s+"([^"]*)")?\)/',
+                '/\[([^\]]+)\]\((' . $angle . '|[^\s)]+)(?:\s+"([^"]*)")?\)/',
+            ],
+        ];
+    }
+    return $patterns;
+}
+
+/**
+ * Whether an image the image pattern found is an image: placeholders are
+ * never accepted inside an image's address, alt text, or title, so one that
+ * holds one stays text.
+ */
+function bms_markdown_image_taken(array $match): bool
+{
+    return !bms_markdown_contains_placeholder((string)$match[0]);
+}
+
+/**
+ * Whether a link the link pattern found is a link: placeholders are never
+ * accepted inside a link's address or title, so one that holds one stays
+ * text. The label may hold one, because it is element content, not an
+ * attribute.
+ */
+function bms_markdown_link_taken(array $match): bool
+{
+    return !bms_markdown_contains_placeholder((string)$match[2]) && !bms_markdown_contains_placeholder((string)($match[3] ?? ''));
+}
+
 function bms_inline_markdown(string $text): string
 {
     // Placeholder keys use a random per-call namespace and a marker character
@@ -781,7 +912,8 @@ function bms_inline_markdown(string $text): string
     $text = str_replace($marker, '', $text);
     $nonce = bms_markdown_placeholder_nonce();
     $placeholders = [];
-    $text = preg_replace_callback('/`([^`]+)`/', function ($m) use (&$placeholders, $nonce) {
+    $patterns = bms_markdown_inline_patterns();
+    $text = preg_replace_callback($patterns['code'], function ($m) use (&$placeholders, $nonce) {
         $key = bms_markdown_placeholder_key($nonce, count($placeholders));
         $placeholders[$key] = '<code>' . htmlspecialchars(bms_markdown_one_line($m[1]), ENT_QUOTES, 'UTF-8') . '</code>';
         return $key;
@@ -797,11 +929,8 @@ function bms_inline_markdown(string $text): string
     // An address in angle brackets may hold spaces and any parentheses. An
     // image's address may hold spaces without them too. Each space is written
     // as %20, and each tab as %09 (bms_markdown_angle_url()).
-    $angle = bms_markdown_angle_pattern(true);
-    $address = bms_markdown_address_pattern();
     $renderImage = function ($m) use (&$placeholders, $nonce) {
-        // Placeholders are never accepted inside an image URL, alt, or title.
-        if (bms_markdown_contains_placeholder((string)$m[0])) {
+        if (!bms_markdown_image_taken($m)) {
             return (string)$m[0];
         }
         $written = trim((string)$m[2]);
@@ -813,17 +942,15 @@ function bms_inline_markdown(string $text): string
         $placeholders[$key] = bms_markdown_image_html($src, bms_markdown_unescape(bms_markdown_one_line((string)$m[1])), isset($m[3]) ? bms_markdown_unescape(bms_markdown_one_line((string)$m[3])) : '');
         return $key;
     };
-    $text = preg_replace_callback('/!\[([^\]]*)\]\((' . $angle . '|' . $address . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $renderImage, $text)
-        ?? preg_replace_callback('/!\[([^\]]*)\]\((' . $angle . '|[^\r\n)]+?)(?:\s+"([^"]*)")?\)/', $renderImage, $text)
+    $text = preg_replace_callback($patterns['image'][0], $renderImage, $text)
+        ?? preg_replace_callback($patterns['image'][1], $renderImage, $text)
         ?? $text;
 
     // Links and media links are stored as placeholders too, so emphasis never
     // reaches an address or a title. Emphasis applies to the label alone,
     // before the code spans and images inside it are filled in.
     $renderLink = function ($m) use (&$placeholders, $nonce) {
-        // Placeholders are never accepted inside a link URL or title. The
-        // label may hold one, because it is element content, not an attribute.
-        if (bms_markdown_contains_placeholder((string)$m[2]) || bms_markdown_contains_placeholder((string)($m[3] ?? ''))) {
+        if (!bms_markdown_link_taken($m)) {
             return (string)$m[0];
         }
         $label = bms_media_label_text((string)$m[1]);
@@ -841,8 +968,8 @@ function bms_inline_markdown(string $text): string
         $placeholders[$key] = $html;
         return $key;
     };
-    $text = preg_replace_callback('/\[([^\]]+)\]\((' . $angle . '|' . $address . '|[^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
-        ?? preg_replace_callback('/\[([^\]]+)\]\((' . $angle . '|[^\s)]+)(?:\s+"([^"]*)")?\)/', $renderLink, $text)
+    $text = preg_replace_callback($patterns['link'][0], $renderLink, $text)
+        ?? preg_replace_callback($patterns['link'][1], $renderLink, $text)
         ?? $text;
 
     // An <img> tag in an address's place that no image or link took.
@@ -913,11 +1040,164 @@ function bms_clean_url(string $url): string
     return '#';
 }
 
+/**
+ * The id a heading had before Work 65G, from its text as written: the text
+ * without its tags, lowercased, with each run of characters other than A-Z,
+ * a-z, and 0-9 one "-", and no "-" at either end; "section" when nothing is
+ * left. A link's address and title are part of it, and a tag between two
+ * words joins them. bms_heading_ids() gives a heading's ids now.
+ */
 function bms_heading_id(string $text): string
 {
     $text = strip_tags($text);
     $text = preg_replace('/[^A-Za-z0-9]+/', '-', $text) ?? $text;
     return strtolower(trim($text, '-')) ?: 'section';
+}
+
+/**
+ * The ids of a heading, from its text as written: [id, old id or null].
+ *
+ * The id is made as bms_heading_id() makes it, from the text with each
+ * link written as its label alone, in its square brackets, without its
+ * address and title, and with each tag read as a space, so the words on its
+ * two sides stay apart: "See [the guide](https://example.com/guide) below"
+ * gets see-the-guide-below, and "Foo<br>Bar" foo-bar. Where that differs
+ * from the id bms_heading_id() gives, which the heading had before, that
+ * one is its old id; otherwise the old id is null.
+ *
+ * Links are read as bms_inline_markdown() reads them
+ * (bms_markdown_link_destinations()). Tags are what strip_tags() removes: a
+ * space goes before each run of "<" after the first character and after
+ * each run of ">", and strip_tags() keeps such a space where it removes a
+ * tag, and keeps every other character as it did. A space beside a "<" or
+ * a ">" that stays text does not change the id.
+ *
+ * @return array{0: string, 1: ?string}
+ */
+function bms_heading_ids(string $text): array
+{
+    $old = bms_heading_id($text);
+    // Without a "[" there is no link, and without a "<" no tag.
+    if (strpbrk($text, '[<') === false) {
+        return [$old, null];
+    }
+    $kept = '';
+    $at = 0;
+    foreach (bms_markdown_link_destinations($text) as [$start, $length]) {
+        $kept .= substr($text, $at, $start - $at);
+        $at = $start + $length;
+    }
+    $kept .= substr($text, $at);
+    $spaced = preg_replace(['/(?<=.)(?<!<)</s', '/>(?!>)/'], [' <', '> '], $kept) ?? $kept;
+    $id = bms_heading_id($spaced);
+    return [$id, $id === $old ? null : $old];
+}
+
+/**
+ * Where the links of inline text are, as bms_inline_markdown() reads them:
+ * for each link, in order, the offset in $text of the "(" after its label,
+ * and the length from there to its ")", its address and title between them.
+ *
+ * It takes the steps bms_inline_markdown() takes before it reads links,
+ * with the same patterns and the same choices: the placeholder marker is
+ * removed, code spans and raw <img> tags are held as placeholders, the text
+ * is escaped, and images are held as placeholders. Beside the text it
+ * reads, it keeps the offset in $text that each byte came from, so each
+ * link it reads is found where it is written.
+ *
+ * @return list<array{0: int, 1: int}>
+ */
+function bms_markdown_link_destinations(string $text): array
+{
+    $marker = bms_markdown_placeholder_marker();
+    $read = str_replace($marker, '', $text);
+    $from = [];
+    for ($i = 0, $length = strlen($text); $i < $length; $i++) {
+        if ($text[$i] !== $marker) {
+            $from[] = $i;
+        }
+    }
+    // Placeholders as bms_inline_markdown() makes them, of the same length,
+    // so the patterns read the same text.
+    $nonce = bms_markdown_placeholder_nonce();
+    $count = 0;
+    $hold = static function () use ($nonce, &$count): string {
+        return bms_markdown_placeholder_key($nonce, $count++);
+    };
+    $patterns = bms_markdown_inline_patterns();
+
+    [$read, $from] = bms_markdown_mapped_replace([$patterns['code']], static fn(array $m): string => $hold(), $read, $from);
+    [$read, $from] = bms_markdown_mapped_replace([bms_markdown_raw_image_pattern()], static function (array $m) use ($hold): string {
+        if (($m[1] ?? '') !== '') {
+            return $m[0];
+        }
+        $src = bms_markdown_raw_image_source($m[2] ?? '');
+        return $src === null ? $m[0] : ($src === '' ? '' : $hold());
+    }, $read, $from);
+
+    $escaped = htmlspecialchars($read, ENT_NOQUOTES, 'UTF-8');
+    $escapedFrom = [];
+    for ($i = 0, $length = strlen($read); $i < $length; $i++) {
+        array_push($escapedFrom, ...array_fill(0, ['&' => 5, '<' => 4, '>' => 4][$read[$i]] ?? 1, $from[$i]));
+    }
+    if (strlen($escaped) !== count($escapedFrom)) {
+        // Text that is not UTF-8 escapes to '', which holds no link.
+        return [];
+    }
+
+    [$read, $from] = bms_markdown_mapped_replace($patterns['image'], static fn(array $m): string => bms_markdown_image_taken($m) ? $hold() : $m[0], $escaped, $escapedFrom);
+    $links = [];
+    foreach (bms_markdown_mapped_replace($patterns['link'], static fn(array $m): string => bms_markdown_link_taken($m) ? $hold() : $m[0], $read, $from)[2] as $taken) {
+        // The "(" follows "[", the label, and "]"; the ")" ends the match.
+        $open = $taken[1][1] + strlen($taken[1][0]) + 1;
+        $close = $taken[0][1] + strlen($taken[0][0]) - 1;
+        $links[] = [$from[$open], $from[$close] - $from[$open] + 1];
+    }
+    return $links;
+}
+
+/**
+ * preg_replace_callback() with the first of $patterns PCRE does not give up
+ * on, as bms_inline_markdown() calls it, over $read, where $from holds the
+ * offset in the written text of each byte of $read. $replace gets the
+ * groups of each match, as preg_replace_callback() gives them, and returns
+ * its replacement. Returns the new text, the offset of each of its bytes,
+ * where the bytes of a replacement take the offset of the start of their
+ * match, and each match replaced, with the offset of each group. Where PCRE
+ * gives up on every pattern, the text is kept as it is.
+ *
+ * @param list<string> $patterns
+ * @param list<int> $from
+ * @return array{0: string, 1: list<int>, 2: list<array<int|string, array{0: string, 1: int}>>}
+ */
+function bms_markdown_mapped_replace(array $patterns, callable $replace, string $read, array $from): array
+{
+    foreach ($patterns as $pattern) {
+        $edits = [];
+        $result = preg_replace_callback($pattern, static function (array $m) use ($replace, &$edits): string {
+            $replacement = $replace(array_map(static fn(array $group): string => $group[0], $m));
+            if ($replacement !== $m[0][0]) {
+                $edits[] = [$m, $replacement];
+            }
+            return $replacement;
+        }, $read, -1, $count, PREG_OFFSET_CAPTURE);
+        if ($result === null) {
+            continue;
+        }
+        $map = [];
+        $at = 0;
+        foreach ($edits as [$m, $replacement]) {
+            [$whole, $offset] = $m[0];
+            array_push($map, ...array_slice($from, $at, $offset - $at));
+            if ($replacement !== '') {
+                array_push($map, ...array_fill(0, strlen($replacement), $from[$offset]));
+            }
+            $at = $offset + strlen($whole);
+        }
+        array_push($map, ...array_slice($from, $at));
+        return [$result, $map, array_map(static fn(array $edit): array => $edit[0], $edits)];
+    }
+    return [$read, $from, []];
 }
 
 function bms_is_table_start(array $lines, int $i): bool

@@ -152,6 +152,26 @@
  *   address, is written as %09, as each space is written as %20, by
  *   bms_markdown_to_html() and by mdRenderMarkdown().
  *
+ * Work 65G, item 5: heading ids.
+ *
+ * - A heading's id is made from its text as written, with each link as its
+ *   label alone, without its address and title, and with each tag read as
+ *   a space. A heading whose id this changes, one that held a link's
+ *   address or title or joined two words across a tag, keeps its old id as
+ *   a second anchor: an empty element at the start of the heading, which
+ *   shows nothing. Where the new id is the id another heading of the same
+ *   text has, the heading keeps its old id alone.
+ * - Every corpus case keeps the ids 7afeee0 gave it, as its id or as its
+ *   second anchor; only the corpus case heading-inline gets a new id.
+ * - The 842 headings of scripts/fixtures/markdown-heading-ids.json must
+ *   render the ids bf5ea7a gave them, each as its id and with no second
+ *   anchor, apart from the 338 the file names a new id for, which must have
+ *   the new id and the old one as their second anchor.
+ * - A heading without images, media, or tags gets the id of the text it
+ *   shows, on the pinned headings and on 4,000 generated ones. With each
+ *   tag read as a space, 20,000 generated headings keep the letters and
+ *   digits of their old ids, in order.
+ *
  * BMS_MARKDOWN_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Needs no database.
  */
@@ -313,6 +333,15 @@ $work65d = [
     ],
 ];
 
+// Work 65G: the corpus cases this Work changes, as Work 65A's above.
+$work65g = [
+    // Item 5: a heading's id leaves out a link's address and title, and the
+    // heading keeps its old id as a second, empty anchor at its start.
+    'heading-inline' => [
+        '<h2 id="heading-with-link-https-example-com-h-h-title-and-code-end">' => '<h2 id="heading-with-link-and-code-end"><span id="heading-with-link-https-example-com-h-h-title-and-code-end"></span>',
+    ],
+];
+
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
 $before = is_array($snapshot['cases'] ?? null) ? $snapshot['cases'] : [];
 $runs = corpus_runs();
@@ -332,12 +361,12 @@ foreach ($runs as $run) {
         renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
         continue;
     }
-    if (isset($work65a[$id]) || isset($work65d[$id])) {
+    if (isset($work65a[$id]) || isset($work65d[$id]) || isset($work65g[$id])) {
         foreach (['public', 'plain'] as $mode) {
             $expected = (string)($before[$id][$mode] ?? '');
             $found = true;
             $works = [];
-            foreach (['65A' => $work65a, '65D' => $work65d] as $work => $map) {
+            foreach (['65A' => $work65a, '65D' => $work65d, '65G' => $work65g] as $work => $map) {
                 if (!isset($map[$id])) {
                     continue;
                 }
@@ -727,61 +756,98 @@ foreach ($leading as $label => [$markdown, $public, $plain]) {
 }
 
 // Work 65A, item 6: heading ids stay as they were, so links to a heading's
-// anchor keep working. An id is made from the heading as written, its link
-// addresses and titles included, whatever the heading shows; where an
-// address in angle brackets reads as a tag, it is left out, as before.
-/** The headings in an HTML fragment: [level, id, HTML inside]. */
+// anchor keep working. Work 65G, item 5: an id is made from the heading as
+// written, with each link as its label alone and each tag as a space. A
+// heading whose id held a link's address or title, or joined two words
+// across a tag, keeps the id it had as a second, empty anchor at its start.
+/** The headings in an HTML fragment: [level, id, second anchor or null, HTML inside]. */
 function renderer_headings(string $html): array
 {
-    preg_match_all('/<h([1-6]) id="([^"]*)">(.*?)<\/h\1>/s', $html, $found, PREG_SET_ORDER);
-    return array_map(static fn(array $heading): array => [(int)$heading[1], $heading[2], $heading[3]], $found);
+    preg_match_all('/<h([1-6]) id="([^"]*)">(?:<span id="([^"]*)"><\/span>)?(.*?)<\/h\1>/s', $html, $found, PREG_SET_ORDER);
+    return array_map(static fn(array $heading): array => [(int)$heading[1], $heading[2], $heading[3] !== '' ? $heading[3] : null, $heading[4]], $found);
 }
-$levelsAndIds = static fn(string $html): array => array_map(static fn(array $heading): array => [$heading[0], $heading[1]], renderer_headings($html));
+// Each heading as [level, id], or [level, id, second anchor] where it has one.
+$levelsAndIds = static fn(string $html): array => array_map(static fn(array $heading): array => $heading[2] === null ? [$heading[0], $heading[1]] : [$heading[0], $heading[1], $heading[2]], renderer_headings($html));
+// Each heading as [level, the id it had before Work 65G]: its second anchor
+// where it has one, else its id.
+$earlierIds = static fn(string $html): array => array_map(static fn(array $heading): array => [$heading[0], $heading[2] ?? $heading[1]], renderer_headings($html));
 $changedIds = [];
+$anchored = [];
 $headingCount = 0;
 $linkedCount = 0;
 foreach ($runs as $run) {
     foreach (['public' => true, 'plain' => false] as $mode => $strip) {
         $html = bms_markdown_to_html($run['markdown'], $strip);
-        if ($levelsAndIds($html) !== $levelsAndIds((string)($before[$run['id']][$mode] ?? ''))) {
+        if ($earlierIds($html) !== $levelsAndIds((string)($before[$run['id']][$mode] ?? ''))) {
             $changedIds[] = $run['id'] . ' (' . $mode . ')';
+        }
+        foreach (renderer_headings($html) as $heading) {
+            if ($heading[2] !== null) {
+                $anchored[] = [$run['id'], $mode, $heading[1], $heading[2]];
+            }
         }
         if (!$strip) {
             $headingCount += count(renderer_headings($html));
-            $linkedCount += count(array_filter(renderer_headings($html), static fn(array $heading): bool => str_contains($heading[2], '<a ')));
+            $linkedCount += count(array_filter(renderer_headings($html), static fn(array $heading): bool => str_contains($heading[3], '<a ')));
         }
     }
 }
-renderer_check($changedIds === [] && $headingCount > 10 && $linkedCount > 0, 'Heading ids: every corpus case keeps the headings and ids 7afeee0 gave it, with and without the first H1 ('
+renderer_check($changedIds === [] && $headingCount > 10 && $linkedCount > 0, 'Heading ids: every corpus case keeps the headings and ids 7afeee0 gave it, with and without the first H1, each as its id or its second anchor ('
     . $headingCount . ' headings, ' . $linkedCount . ' with a link' . ($changedIds === [] ? '' : '; changed: ' . implode(', ', $changedIds)) . ')');
+$heading = ['heading-with-link-and-code-end', 'heading-with-link-https-example-com-h-h-title-and-code-end'];
+renderer_check($anchored === [['heading-inline', 'public', ...$heading], ['heading-inline', 'plain', ...$heading]], 'Heading ids: in the corpus, only the heading with a link gets a new id, and keeps its old id as its second anchor (' . json_encode($anchored, JSON_UNESCAPED_SLASHES) . ')');
 // [Markdown, the headings and ids it renders on the public page, and
-// without the first H1 stripped], each id as 213602e gave it.
+// without the first H1 stripped]. An old id is as 213602e gave it.
 $ids = [
-    'An address with parentheses' => ['## See [the guide](https://example.com/guide_(v2)) below', [[2, 'see-the-guide-https-example-com-guide-v2-below']]],
-    'An address with nested parentheses' => ['### [Foo](https://example.com/wiki/Foo_(bar_(baz)))', [[3, 'foo-https-example-com-wiki-foo-bar-baz']]],
-    'An address with a parenthesis left open' => ['## [Open](https://example.com/a_(b) end', [[2, 'open-https-example-com-a-b-end']]],
+    'An address with parentheses' => ['## See [the guide](https://example.com/guide_(v2)) below', [[2, 'see-the-guide-below', 'see-the-guide-https-example-com-guide-v2-below']]],
+    'An address with nested parentheses' => ['### [Foo](https://example.com/wiki/Foo_(bar_(baz)))', [[3, 'foo', 'foo-https-example-com-wiki-foo-bar-baz']]],
+    'An address with a parenthesis left open' => ['## [Open](https://example.com/a_(b) end', [[2, 'open-end', 'open-https-example-com-a-b-end']]],
     'A link with an address in angle brackets' => ['## Read [the draft](<https://example.com/my draft.html>)', [[2, 'read-the-draft']]],
     'An image with an address in angle brackets' => ['## ![A harbor](</media/2026/01/harbor at dusk.jpg>) at dusk', [[2, 'a-harbor-at-dusk']]],
-    'A link with an address in angle brackets and a title' => ['## [Docs](<docs/page one.html> "One")', [[2, 'docs-one']]],
+    'A link with an address in angle brackets and a title' => ['## [Docs](<docs/page one.html> "One")', [[2, 'docs', 'docs-one']]],
     'A bare address before a quotation mark' => ['## Visit https://example.com/"now"', [[2, 'visit-https-example-com-now']]],
     'A bare address in angle brackets' => ['## See <https://example.com/>', [[2, 'see']]],
     'A bare address with &' => ['## Go to https://example.com/?a=1&b=2', [[2, 'go-to-https-example-com-a-1-b-2']]],
-    'A link title with &' => ['## [Q&A](https://example.com/?a=1&b=2 "Tips & tricks")', [[2, 'q-a-https-example-com-a-1-b-2-tips-tricks']]],
+    'A link title with &' => ['## [Q&A](https://example.com/?a=1&b=2 "Tips & tricks")', [[2, 'q-a', 'q-a-https-example-com-a-1-b-2-tips-tricks']]],
     'Alt text with &, <, and >, and a title with &' => ['## ![Q&A <map>](https://example.com/q.png "Tom & Jerry")', [[2, 'q-a-https-example-com-q-png-tom-jerry']]],
-    'An image inside a link' => ['## [![A harbor](/media/2026/01/harbor.jpg)](https://example.com/harbor)', [[2, 'a-harbor-media-2026-01-harbor-jpg-https-example-com-harbor']]],
-    'An image inside a link, both with parentheses' => ['## [![Map](/media/m_(1).png "Map & key")](https://example.com/map_(old))', [[2, 'map-media-m-1-png-map-key-https-example-com-map-old']]],
-    'javascript: and data: addresses' => ['## [x](javascript:alert(1)) and ![y](data:text/html,z)', [[2, 'x-javascript-alert-1-and-y-data-text-html-z']]],
+    'An image inside a link' => ['## [![A harbor](/media/2026/01/harbor.jpg)](https://example.com/harbor)', [[2, 'a-harbor-media-2026-01-harbor-jpg', 'a-harbor-media-2026-01-harbor-jpg-https-example-com-harbor']]],
+    'An image inside a link, both with parentheses' => ['## [![Map](/media/m_(1).png "Map & key")](https://example.com/map_(old))', [[2, 'map-media-m-1-png-map-key', 'map-media-m-1-png-map-key-https-example-com-map-old']]],
+    'javascript: and data: addresses' => ['## [x](javascript:alert(1)) and ![y](data:text/html,z)', [[2, 'x-and-y-data-text-html-z', 'x-javascript-alert-1-and-y-data-text-html-z']]],
     'Two spaces at the end' => ["## Head  \nNext", [[2, 'head']]],
     'Two non-breaking spaces at the end' => ["## Head\u{00A0}\u{00A0}\nNext", [[2, 'head']]],
     'HTML and &' => ['## <b>Bold</b> & <i>it</i>', [[2, 'bold-it']]],
     'Quotation marks, &, and a tag' => ["## \"Quoted\" & 'single' <tag>", [[2, 'quoted-single']]],
     'Nothing but a tag' => ['## <br>', [[2, 'section']]],
-    'A first H1 with a link, and the heading after it' => ["# Title [x](https://example.com/(y))\n## Two", [[2, 'two']], [[1, 'title-x-https-example-com-y'], [2, 'two']]],
+    'A first H1 with a link, and the heading after it' => ["# Title [x](https://example.com/(y))\n## Two", [[2, 'two']], [[1, 'title-x', 'title-x-https-example-com-y'], [2, 'two']]],
     'The same heading twice' => ["# One\n# One", [[1, 'one']], [[1, 'one'], [1, 'one']]],
     // On the public page, a lone # on the first line takes this heading as
     // its text, as 213602e does, so it shows only without the first H1
     // stripped.
     'A heading after a lone # on the first line' => ["#\n## After the lone hash\nText", [], [[2, 'after-the-lone-hash']]],
+    // Work 65G, item 5: the two kinds of heading that get a new id.
+    'A tag between two words' => ['## Foo<br>Bar', [[2, 'foo-bar', 'foobar']]],
+    'A link in a heading' => ['## See [the guide](https://example.com/guide) below', [[2, 'see-the-guide-below', 'see-the-guide-https-example-com-guide-below']]],
+    'A tag with a space beside it' => ['## Foo <br>Bar', [[2, 'foo-bar']]],
+    'A tag and a link' => ['## Foo<br>Bar [baz](https://example.com/b)', [[2, 'foo-bar-baz', 'foobar-baz-https-example-com-b']]],
+    'A link in a quote' => ['> ## See [docs](/docs/)', [[2, 'see-docs', 'see-docs-docs']]],
+    // Where the new id is the id another heading of the same text has, the
+    // heading keeps its old id alone, so a link to the other heading still
+    // lands on it. The other heading may come first or last, may be in a
+    // quote, and may be the first H1, which counts only where it is shown.
+    'A new id that another heading after it has' => ["## Foo<br>Bar\n\n## Foo Bar", [[2, 'foobar'], [2, 'foo-bar']]],
+    'A new id that another heading before it has' => ["## Foo Bar\n\n## Foo<br>Bar", [[2, 'foo-bar'], [2, 'foobar']]],
+    'A new id that a heading in a quote has' => ["## See [the guide](https://example.com/guide) below\n\n> ## See the guide below", [[2, 'see-the-guide-https-example-com-guide-below'], [2, 'see-the-guide-below']]],
+    'A new id in a quote that a heading outside it has' => ["## See the guide below\n\n> ## See [the guide](https://example.com/guide) below", [[2, 'see-the-guide-below'], [2, 'see-the-guide-https-example-com-guide-below']]],
+    'A new id that the first H1 has' => ["# Foo Bar\n\n## Foo<br>Bar", [[2, 'foo-bar', 'foobar']], [[1, 'foo-bar'], [2, 'foobar']]],
+    'A new id that is the old id of another heading' => ["## [Foo](# \"Bar\")\n\n## Foo [Bar](/bar)", [[2, 'foo', 'foo-bar'], [2, 'foo-bar-bar']]],
+    // An old id another heading has too stays: a link to it lands on the
+    // first of them, as before.
+    'An old id another heading has' => ["## Foo<br>Bar\n\n## FooBar", [[2, 'foo-bar', 'foobar'], [2, 'foobar']]],
+    'An old id a heading before it has' => ["## FooBar\n\n## Foo<br>Bar", [[2, 'foobar'], [2, 'foo-bar', 'foobar']]],
+    // The same heading twice, and two headings whose new ids are the same:
+    // each gets the new id, as two headings with the same text do.
+    'A changed heading twice' => ["## Foo<br>Bar\n\n## Foo<br>Bar", [[2, 'foo-bar', 'foobar'], [2, 'foo-bar', 'foobar']]],
+    'Two changed headings with the same new id' => ["## Foo<br>Bar\n\n## [Foo](/x) Bar", [[2, 'foo-bar', 'foobar'], [2, 'foo-bar', 'foo-x-bar']]],
 ];
 foreach ($ids as $label => $case) {
     [$markdown, $public] = $case;
@@ -789,6 +855,134 @@ foreach ($ids as $label => $case) {
     $now = [$levelsAndIds(bms_markdown_to_html($markdown)), $levelsAndIds(bms_markdown_to_html($markdown, false))];
     renderer_check($now === [$public, $plain], 'Heading ids: ' . $label . ' (' . json_encode($now, JSON_UNESCAPED_SLASHES) . ')');
 }
+// The second anchor is an empty element at the start of the heading: it
+// shows nothing, and the heading's text and the rest of its HTML stay as
+// they were.
+$whole = [
+    '## Foo<br>Bar' => '<h2 id="foo-bar"><span id="foobar"></span>Foo&lt;br&gt;Bar</h2>',
+    '## See [the guide](https://example.com/guide) below' => '<h2 id="see-the-guide-below"><span id="see-the-guide-https-example-com-guide-below"></span>See <a href="https://example.com/guide">the guide</a> below</h2>',
+    "> ## Foo<br>Bar\n> text" => '<blockquote><h2 id="foo-bar"><span id="foobar"></span>Foo&lt;br&gt;Bar</h2>' . "\n" . '<p>text</p></blockquote>',
+    "## Foo<br>Bar\n\n```\n## Foo Bar\n```" => '<h2 id="foo-bar"><span id="foobar"></span>Foo&lt;br&gt;Bar</h2>' . "\n" . "<pre><code>## Foo Bar</code></pre>",
+];
+foreach ($whole as $markdown => $expected) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Heading ids: ' . json_encode($markdown, JSON_UNESCAPED_SLASHES) . ' renders ' . json_encode($html, JSON_UNESCAPED_SLASHES));
+}
+
+// Work 65G, item 5: the ids of 842 headings, each as bf5ea7a gave it, and
+// the new id of each heading that gets one. Every other heading keeps its
+// id byte for byte and gets no second anchor; each heading that gets a new
+// id keeps its old one as its second anchor. The headings are written by
+// hand, for each rule of the id and each kind of text a heading holds, and
+// generated: text with no "[" and no "<", which keeps its id; links, code,
+// emphasis, and bare addresses, whose new id is made from the text the
+// heading shows; tags, whose new id is made from the text with each tag
+// written as a space; and images, media links, and tags written with spaces
+// between them. Each heading is rendered alone, without the first H1
+// stripped.
+$pinned = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-heading-ids.json'), true);
+$pinned = is_array($pinned['headings'] ?? null) ? $pinned['headings'] : [];
+$pinMisses = [];
+$pinChanged = 0;
+foreach ($pinned as [$line, $oldId, $newId]) {
+    $level = strspn($line, '#');
+    $expected = $newId === null ? [[$level, $oldId]] : [[$level, $newId, $oldId]];
+    $now = $levelsAndIds(bms_markdown_to_html($line, false));
+    if ($now !== $expected) {
+        $pinMisses[] = json_encode([$line, $now], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+    $pinChanged += $newId === null ? 0 : 1;
+}
+renderer_check(count($pinned) >= 650 && $pinChanged > 100 && count($pinned) - $pinChanged > 400 && $pinMisses === [], 'Heading ids: ' . count($pinned) . ' headings keep the ids bf5ea7a gave them, ' . (count($pinned) - $pinChanged) . ' as their id and ' . $pinChanged . ' as their second anchor, under the new id'
+    . ($pinMisses === [] ? '' : ' (' . count($pinMisses) . ' differ; first: ' . implode('; ', array_slice($pinMisses, 0, 5)) . ')'));
+
+/** An id made from text, as the Markdown reference says: each run of characters other than A–Z, a–z, and 0–9 one "-", lowercased, "section" when nothing is left. */
+function renderer_slug(string $text): string
+{
+    return strtolower(trim((string)preg_replace('/[^A-Za-z0-9]+/', '-', $text), '-')) ?: 'section';
+}
+/**
+ * The id of the one heading $line renders alone, and its text as shown,
+ * with a space where each element starts and ends, as the Markdown has a
+ * mark there (` * _ [ ] ( )) or a space; null when the heading holds an
+ * image or a media player, or "![", or a tag outside a link's address, or
+ * shows a "<".
+ */
+function renderer_heading_shown(string $line): ?array
+{
+    $headings = renderer_headings(bms_markdown_to_html($line, false));
+    if (count($headings) !== 1 || preg_match('/<(?:img|audio|video)\b/', $headings[0][3]) === 1 || str_contains($line, '![') || str_contains((string)preg_replace('/\]\(\s*<[^<>]*>/', '', $line), '<')) {
+        return null;
+    }
+    $shown = htmlspecialchars_decode((string)preg_replace('/<[^>]*>/', ' ', $headings[0][3]), ENT_QUOTES);
+    return str_contains($shown, '<') ? null : [$headings[0][1], $shown];
+}
+// A link counts as its label: the id of a heading without images, media,
+// or tags is made from the text the heading shows, each link's label but
+// not its address or title. Checked on the pinned headings, and on 4,000
+// generated ones with links next to code spans, emphasis, brackets,
+// parentheses, quotation marks, and bare addresses.
+$shownMisses = [];
+$shownCount = 0;
+foreach ($pinned as [$line]) {
+    $shown = renderer_heading_shown($line);
+    if ($shown !== null) {
+        $shownCount++;
+        if ($shown[0] !== renderer_slug($shown[1])) {
+            $shownMisses[] = json_encode([$line, $shown], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        }
+    }
+}
+mt_srand(65705);
+$linkLabels = ['the guide', 'Foo', 'x', '`code` label', '**bold** label', 'a_b', 'Q&A', '1', 'https://example.com/l', '*it*', 'a ](b)', '`](x)`'];
+$linkAddresses = ['https://example.com/guide', 'https://example.com/guide_(v2)', 'https://example.com/w/F_(b_(c))', '/about/', 'about', '#top', 'mailto:me@example.com', 'tel:911', 'javascript:alert(1)', '<https://example.com/my draft.html>', '<docs/page one.html>', '<a (b>', '/', '#', 'https://example.com/a_(b', 'x(y)z', '../up', '`x`', 'a b', '(', ')'];
+$linkTitles = ['', '', ' "A tooltip"', ' "Tips & tricks"', ' "x](y)"', " 'single'"];
+$linkOthers = ['Alpha', 'beta', '42', 'x', ',', '&', '&amp;', '"q"', '(', ')', '[', ']', '](', '`code`', '`[a](b)`', '**', '*it*', '_i_', 'https://example.com/', '(see https://example.com/a_(b))', '[not a link]', '[a] (b)', '!'];
+$generatedShown = 0;
+for ($n = 0; $n < 4000; $n++) {
+    $text = '';
+    for ($i = mt_rand(1, 6); $i > 0; $i--) {
+        $piece = mt_rand(0, 2) === 0 ? $linkOthers[mt_rand(0, count($linkOthers) - 1)] : '[' . $linkLabels[mt_rand(0, count($linkLabels) - 1)] . '](' . $linkAddresses[mt_rand(0, count($linkAddresses) - 1)] . $linkTitles[mt_rand(0, count($linkTitles) - 1)] . ')';
+        $text .= ($text === '' || mt_rand(0, 2) === 0 ? '' : ' ') . $piece;
+    }
+    $line = '## ' . $text;
+    $shown = renderer_heading_shown($line);
+    if ($shown === null) {
+        continue;
+    }
+    $generatedShown++;
+    if ($shown[0] !== renderer_slug($shown[1])) {
+        $shownMisses[] = json_encode([$line, $shown], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+}
+renderer_check($shownMisses === [] && $shownCount > 300 && $generatedShown > 2500, 'Heading ids: a heading without images, media, or tags gets the id of the text it shows, each link as its label (' . $shownCount . ' pinned and ' . $generatedShown . ' generated headings'
+    . ($shownMisses === [] ? '' : '; ' . count($shownMisses) . ' differ; first: ' . implode('; ', array_slice($shownMisses, 0, 5))) . ')');
+// A tag counts as a space: the id of a heading without links keeps the
+// letters and digits of the id it had, in the same order, and only adds a
+// "-" where a tag stood between them. Checked on 20,000 generated headings
+// of words, tags, comments, processing instructions, quotation marks, and
+// stray < and >, read as PHP's strip_tags() reads them on each PHP version.
+$tagPieces = ['a', 'B', '1', ' ', '<', '>', '<br>', '</b>', '<!--', '-->', '<?', '?>', '<!', '"', "'", '<a title=">">', '<<', '>>', '-', '=', 'p', '<?xml', '<!doctype'];
+$tagMisses = [];
+$tagChanged = 0;
+for ($n = 0; $n < 20000; $n++) {
+    $text = '';
+    for ($i = mt_rand(1, 12); $i > 0; $i--) {
+        $text .= $tagPieces[mt_rand(0, count($tagPieces) - 1)];
+    }
+    $headings = renderer_headings(bms_markdown_to_html('## x' . $text . 'y', false));
+    if (count($headings) !== 1) {
+        continue;
+    }
+    $newId = $headings[0][1];
+    $oldId = $headings[0][2] ?? $newId;
+    $tagChanged += $headings[0][2] === null ? 0 : 1;
+    if (str_replace('-', '', $newId) !== str_replace('-', '', $oldId) || $oldId !== bms_heading_id('x' . $text . 'y') || ($headings[0][2] !== null && $newId === $oldId)) {
+        $tagMisses[] = json_encode(['x' . $text . 'y', $newId, $headings[0][2]], JSON_UNESCAPED_SLASHES);
+    }
+}
+renderer_check($tagMisses === [] && $tagChanged > 1000, 'Heading ids: with each tag read as a space, 20,000 generated headings keep the letters and digits of their old ids, in order (' . $tagChanged . ' get a new id'
+    . ($tagMisses === [] ? '' : '; ' . count($tagMisses) . ' differ; first: ' . implode('; ', array_slice($tagMisses, 0, 5))) . ')');
 
 // Work 59C (M15): the editor's copy of bms_clean_url(), mdCleanUrl() in
 // assets/editor.js, must answer as the server does for every URL.
