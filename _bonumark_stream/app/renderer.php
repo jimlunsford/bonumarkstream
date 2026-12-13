@@ -882,17 +882,7 @@ function bms_stream_robots_directive(array $page): string
 
 function bms_stream_media_absolute_url(array $page): string
 {
-    $relative = bms_stream_media_url($page);
-    if ($relative === '') {
-        return '';
-    }
-    $basePath = bms_base_path();
-    if ($basePath !== '' && str_starts_with($relative, $basePath . '/')) {
-        $relative = substr($relative, strlen($basePath) + 1);
-    } else {
-        $relative = ltrim($relative, '/');
-    }
-    return bms_site_url($relative);
+    return bms_site_absolute_url(bms_stream_media_url($page));
 }
 
 function bms_render_stream_single(array $page): string
@@ -923,9 +913,7 @@ function bms_render_stream_single(array $page): string
     if ((int)($authorUser['id'] ?? 0) > 0
         && (string)($authorUser['profile_visibility'] ?? 'public') === 'public') {
         $authorProfileUrl = bms_public_profile_url_for_user($authorUser);
-        // profiles.php, loaded above, turns the folder-relative Profile path
-        // into the site URL.
-        $authorProfileAbsolute = bms_profile_absolute_public_url($authorProfileUrl);
+        $authorProfileAbsolute = bms_site_absolute_url($authorProfileUrl);
         if ($authorProfileAbsolute !== '') {
             $publishedMeta .= '<meta property="article:author" content="' . htmlspecialchars($authorProfileAbsolute, ENT_QUOTES, 'UTF-8') . '">';
         }

@@ -116,7 +116,7 @@ function bms_profile_portability_public_media(array $media): array
 function bms_profile_portability_payload(array $user, array $identity, array $media): array
 {
     $username = bms_normalize_username((string)($user['username'] ?? ''));
-    $profileUrl = bms_profile_absolute_public_url(bms_public_profile_url_for_user($user));
+    $profileUrl = bms_site_absolute_url(bms_public_profile_url_for_user($user));
 
     return [
         'format' => 'bonumark-profile',

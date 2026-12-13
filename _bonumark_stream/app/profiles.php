@@ -1986,23 +1986,6 @@ function bms_profile_metadata_description(array $user, array $identity): string
     return $name !== '' ? 'Public profile for ' . $name . '.' : '';
 }
 
-function bms_profile_absolute_public_url(string $pathOrUrl): string
-{
-    $pathOrUrl = trim($pathOrUrl);
-    if ($pathOrUrl === '') {
-        return '';
-    }
-    if (preg_match('#^https?://#i', $pathOrUrl) === 1) {
-        return $pathOrUrl;
-    }
-
-    $basePath = bms_base_path();
-    if ($basePath !== '' && ($pathOrUrl === $basePath || str_starts_with($pathOrUrl, $basePath . '/'))) {
-        $pathOrUrl = substr($pathOrUrl, strlen($basePath));
-    }
-    return bms_site_url(ltrim($pathOrUrl, '/'));
-}
-
 function bms_profile_metadata_same_as(array $user, array $links): array
 {
     $urls = [];
@@ -2083,8 +2066,8 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
     $username = trim((string)($user['username'] ?? ''));
     $description = bms_profile_metadata_description($user, $identity);
     $visibility = (string)($user['profile_visibility'] ?? 'public') === 'private' ? 'private' : 'public';
-    $avatarUrl = bms_profile_absolute_public_url(bms_user_avatar_url($user, 192, true));
-    $coverAbsolute = bms_profile_absolute_public_url($coverUrl);
+    $avatarUrl = bms_site_absolute_url(bms_user_avatar_url($user, 192, true));
+    $coverAbsolute = bms_site_absolute_url($coverUrl);
     $imageUrl = $coverAbsolute !== '' ? $coverAbsolute : $avatarUrl;
     $imageAlt = $imageUrl !== '' ? ($coverAbsolute !== '' ? $name . ' profile cover' : $name . ' profile picture') : '';
 
@@ -2135,7 +2118,7 @@ function bms_profile_page_html(?array $user): string
     $current = bms_current_user();
     $isOwner = $user && (int)($current['id'] ?? 0) > 0 && (int)($current['id'] ?? 0) === (int)($user['id'] ?? 0);
     $coverUrl = $user ? bms_profile_image_url((string)($identity['cover_image_path'] ?? ''), 'cover') : '';
-    $canonicalAbsolute = bms_profile_absolute_public_url($canonicalPath);
+    $canonicalAbsolute = bms_site_absolute_url($canonicalPath);
     $metadataDescription = $user ? bms_profile_metadata_description($user, $identity) : '';
     $socialTitle = $titleRaw;
     $headlineForMetadata = trim((string)($identity['headline'] ?? ''));
