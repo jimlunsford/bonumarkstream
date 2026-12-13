@@ -1,6 +1,6 @@
 # Page lifecycle contract
 
-How Bonumark Stream creates a Page, restores one from Trash, and keeps its revisions, and what each promises when a step fails. The functions are in `_bonumark_stream/app/pages.php` and `_bonumark_stream/app/database.php`.
+How Bonumark Stream creates a Page, restores one from Trash, and keeps its revisions, and what each promises when a step fails. The functions are in `_bonumark_stream/app/pages.php`, and in `database-content-save.php`, `database-posts.php` and `database-revisions.php` beside it.
 
 ## Creating a Page
 
