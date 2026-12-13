@@ -149,6 +149,7 @@ function bms_render_page(array $page): string
         'page_title' => $titleRaw,
         'description' => $descriptionRaw,
         'canonical' => bms_site_url(bms_page_relative_directory_for_page($page) . '/'),
+        'image_meta' => bms_public_share_image_tags(),
         'robots_meta' => $robotsMeta,
         'style_url' => bms_asset_url('assets/style.css'),
         'script_url' => bms_asset_url('assets/stream.js'),

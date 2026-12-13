@@ -648,6 +648,15 @@ body.bonumark-admin .appearance-favicon-current img {
   object-fit: cover;
 }
 
+/* The share image keeps the favicon's height at every width, in the shape
+   link previews show it: 1200 by 630. */
+body.bonumark-admin .appearance-favicon-current.appearance-share-image-current img {
+  aspect-ratio: 40 / 21;
+  border-radius: var(--admin-radius-sm);
+  flex-basis: auto;
+  width: auto;
+}
+
 body.bonumark-admin .appearance-favicon-fallback {
   align-items: center;
   background: var(--admin-accent);

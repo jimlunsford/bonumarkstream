@@ -2052,7 +2052,12 @@ function bms_profile_structured_metadata(array $user, array $identity, array $li
     ];
 }
 
-function bms_profile_metadata_payload(?array $user, array $identity, array $links, array $interests, string $canonical, string $coverUrl = ''): array
+/**
+ * The head tags' data of a Profile. Its link preview image is its cover;
+ * without one, the Site identity share image ($shareImage, as
+ * bms_site_share_image() gives it); without that, its picture.
+ */
+function bms_profile_metadata_payload(?array $user, array $identity, array $links, array $interests, string $canonical, string $coverUrl = '', array $shareImage = []): array
 {
     if (!$user) {
         return [
@@ -2068,8 +2073,14 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
     $visibility = (string)($user['profile_visibility'] ?? 'public') === 'private' ? 'private' : 'public';
     $avatarUrl = bms_site_absolute_url(bms_user_avatar_url($user, 192, true));
     $coverAbsolute = bms_site_absolute_url($coverUrl);
-    $imageUrl = $coverAbsolute !== '' ? $coverAbsolute : $avatarUrl;
-    $imageAlt = $imageUrl !== '' ? ($coverAbsolute !== '' ? $name . ' profile cover' : $name . ' profile picture') : '';
+    $shareUrl = trim((string)($shareImage['url'] ?? ''));
+    if ($coverAbsolute !== '') {
+        [$imageUrl, $imageAlt, $twitterCard] = [$coverAbsolute, $name . ' profile cover', 'summary_large_image'];
+    } elseif ($shareUrl !== '') {
+        [$imageUrl, $imageAlt, $twitterCard] = [$shareUrl, trim((string)($shareImage['alt'] ?? '')), 'summary_large_image'];
+    } else {
+        [$imageUrl, $imageAlt, $twitterCard] = [$avatarUrl, $avatarUrl !== '' ? $name . ' profile picture' : '', 'summary'];
+    }
 
     return [
         'og_type' => 'profile',
@@ -2079,7 +2090,7 @@ function bms_profile_metadata_payload(?array $user, array $identity, array $link
         'canonical' => $canonical,
         'image_url' => $imageUrl,
         'image_alt' => $imageAlt,
-        'twitter_card' => $coverAbsolute !== '' ? 'summary_large_image' : 'summary',
+        'twitter_card' => $twitterCard,
         'robots' => $visibility === 'private' ? 'noindex,nofollow' : '',
         'structured_data' => $visibility === 'public'
             ? bms_profile_structured_metadata($user, $identity, $links, $interests, $canonical, $description, $avatarUrl)
@@ -2125,7 +2136,7 @@ function bms_profile_page_html(?array $user): string
     if ($user && $headlineForMetadata !== '') {
         $socialTitle = bms_seo_join_title_parts([$titleRaw, $headlineForMetadata], 100);
     }
-    $profileMetadata = bms_profile_metadata_payload($user, $identity, $links, $interests, $canonicalAbsolute, $coverUrl);
+    $profileMetadata = bms_profile_metadata_payload($user, $identity, $links, $interests, $canonicalAbsolute, $coverUrl, bms_site_share_image());
     $coverMarkup = '';
     $coverPreloadMarkup = '';
     if ($coverUrl !== '') {

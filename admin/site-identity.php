@@ -7,11 +7,12 @@ require_once __DIR__ . '/_layout.php';
 bms_require_login();
 bms_require_capability('manage_appearance');
 
-function bms_site_identity_favicon_media_options(): array
+/** The Media Library images the favicon and the share image can be picked from. */
+function bms_site_identity_image_media_options(): array
 {
     $items = bms_media_list(200, '', 'active');
     return array_values(array_filter($items, static function (array $media): bool {
-        return bms_site_favicon_is_image($media);
+        return bms_site_identity_image_is_usable($media);
     }));
 }
 
@@ -29,13 +30,14 @@ function bms_site_identity_validate_favicon_upload_name(array $file): void
     }
 }
 
-function bms_site_identity_store_favicon_media(array $media): void
+function bms_site_identity_store_image_media(string $kind, array $media): void
 {
-    if (!bms_site_favicon_is_image($media)) {
+    if (!bms_site_identity_image_is_usable($media)) {
         throw new RuntimeException('Choose an active image from the Media Library.');
     }
-    bms_set_setting('site_favicon_media_id', (string)(int)($media['id'] ?? 0));
-    bms_set_setting('site_favicon_path', (string)($media['public_path'] ?? ''));
+    [$idSetting, $pathSetting] = bms_site_identity_image_settings($kind);
+    bms_set_setting($idSetting, (string)(int)($media['id'] ?? 0));
+    bms_set_setting($pathSetting, (string)($media['public_path'] ?? ''));
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -46,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $footer = bms_sanitize_site_identity_html((string)($_POST['site_footer_text'] ?? ''));
     $powered = isset($_POST['show_powered_by']) ? '1' : '0';
     $faviconAction = (string)($_POST['favicon_action'] ?? 'keep');
+    $shareImageAction = (string)($_POST['share_image_action'] ?? 'keep');
     if ($siteName === '') {
         $siteName = 'Bonumark Stream';
     }
@@ -53,8 +56,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $eyebrow = 'Own your short-form publishing';
     }
     try {
-        // The favicon is checked first, so a refused favicon leaves every
-        // setting as it was.
+        // The share image and the favicon are checked first, so a refused
+        // image leaves every setting as it was. The share image goes first:
+        // checking it uploads nothing.
+        $shareImageMedia = null;
+        $shareImageMessage = '';
+        if ($shareImageAction === 'remove') {
+            $shareImageMessage = ' Share image removed.';
+        } elseif ($shareImageAction === 'select') {
+            $selectedShareImageId = max(0, (int)($_POST['site_share_image_media_id'] ?? 0));
+            if ($selectedShareImageId <= 0) {
+                throw new RuntimeException('Choose an image from the Media Library or select Keep current share image.');
+            }
+            $shareImageMedia = bms_media_find($selectedShareImageId);
+            if (!is_array($shareImageMedia)) {
+                throw new RuntimeException('The selected share image could not be found.');
+            }
+            if (!bms_site_identity_image_is_usable($shareImageMedia)) {
+                throw new RuntimeException('Choose an active image from the Media Library.');
+            }
+            $shareImageMessage = ' Share image selected.';
+        }
+
         $faviconMedia = null;
         $faviconMessage = '';
         $uploadedFile = is_array($_FILES['site_favicon_file'] ?? null) ? $_FILES['site_favicon_file'] : [];
@@ -77,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $faviconMessage = ' Favicon selected.';
         }
-        if ($faviconMedia !== null && !bms_site_favicon_is_image($faviconMedia)) {
+        if ($faviconMedia !== null && !bms_site_identity_image_is_usable($faviconMedia)) {
             throw new RuntimeException('Choose an active image from the Media Library.');
         }
 
@@ -87,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_set_setting('site_footer_text', $footer);
         bms_set_setting('show_powered_by', $powered);
         if ($faviconMedia !== null) {
-            bms_site_identity_store_favicon_media($faviconMedia);
+            bms_site_identity_store_image_media('favicon', $faviconMedia);
             $faviconView = bms_site_favicon_view_data();
             if (!empty($faviconView['id']) && empty($faviconView['is_square'])) {
                 bms_flash('Favicon saved. For best browser and mobile results, use a square image.', 'info');
@@ -96,8 +119,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_set_setting('site_favicon_media_id', '0');
             bms_set_setting('site_favicon_path', '');
         }
+        if ($shareImageMedia !== null) {
+            bms_site_identity_store_image_media('share_image', $shareImageMedia);
+        } elseif ($shareImageAction === 'remove') {
+            bms_set_setting('site_share_image_media_id', '0');
+            bms_set_setting('site_share_image_path', '');
+        }
 
-        bms_flash('Site identity saved. Dynamic public routes and admin pages use the updated identity immediately.' . $faviconMessage, 'success');
+        bms_flash('Site identity saved. Dynamic public routes and admin pages use the updated identity immediately.' . $faviconMessage . $shareImageMessage, 'success');
         bms_redirect(bms_admin_url('site-identity.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('site-identity', $e);
@@ -108,8 +137,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $currentFavicon = bms_site_favicon_view_data();
 $currentFaviconMedia = is_array($currentFavicon['media'] ?? null) ? $currentFavicon['media'] : null;
-$faviconOptions = bms_site_identity_favicon_media_options();
+$imageOptions = bms_site_identity_image_media_options();
 $currentFaviconId = (int)($currentFavicon['id'] ?? 0);
+$currentShareImage = bms_site_identity_image_view_data('share_image');
+$currentShareImageMedia = is_array($currentShareImage['media'] ?? null) ? $currentShareImage['media'] : null;
+$currentShareImageId = (int)($currentShareImage['id'] ?? 0);
+$shareImageReady = (string)($currentShareImage['url'] ?? '') !== '';
 
 $siteNameValue = (string)bms_setting_or_config('site_name');
 $siteTaglineValue = (string)bms_setting_or_config('site_tagline');
@@ -123,7 +156,7 @@ bms_admin_header('Site Identity', [
 ]);
 ?>
 <div class="appearance-detail">
-<p class="meta settings-detail-intro">Set the public site name, homepage label, footer and favicon.</p>
+<p class="meta settings-detail-intro">Set the public site name, homepage label, footer, favicon and share image.</p>
 
 <form method="post" enctype="multipart/form-data" class="appearance-identity-form">
   <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
@@ -204,7 +237,7 @@ bms_admin_header('Site Identity', [
           <label for="site_favicon_media_id">Media Library image</label>
           <select id="site_favicon_media_id" name="site_favicon_media_id">
             <option value="0">Choose an image</option>
-            <?php foreach ($faviconOptions as $media): ?>
+            <?php foreach ($imageOptions as $media): ?>
               <?php
                 $mediaId = (int)($media['id'] ?? 0);
                 $label = trim((string)($media['original_filename'] ?? $media['filename'] ?? ('Media #' . $mediaId)));
@@ -220,6 +253,56 @@ bms_admin_header('Site Identity', [
           <label for="site_favicon_file">Upload favicon image</label>
           <input id="site_favicon_file" type="file" name="site_favicon_file" accept="image/jpeg,image/png,image/gif,image/webp">
           <p class="field-help">JPG, PNG, GIF, or WebP. Use a square image, preferably at least 512 × 512.</p>
+        </div>
+      </div>
+    </aside>
+
+    <aside class="panel appearance-favicon-panel appearance-share-image-panel">
+      <div class="appearance-section-heading">
+        <div>
+          <p class="eyebrow">Share image</p>
+          <h2>Link preview image.</h2>
+        </div>
+      </div>
+
+      <div class="appearance-favicon-current appearance-share-image-current">
+        <?php if ($shareImageReady): ?>
+          <img src="<?= htmlspecialchars((string)$currentShareImage['url'], ENT_QUOTES, 'UTF-8') ?>" alt="Current share image preview" width="160" height="84">
+        <?php endif; ?>
+        <div>
+          <span>Current share image</span>
+          <strong><?= htmlspecialchars((string)($currentShareImageMedia['original_filename'] ?? $currentShareImageMedia['filename'] ?? ($shareImageReady ? 'Selected image' : 'None')), ENT_QUOTES, 'UTF-8') ?></strong>
+          <?php if (!empty($currentShareImage['width']) && !empty($currentShareImage['height'])): ?>
+            <small><?= (int)$currentShareImage['width'] ?> × <?= (int)$currentShareImage['height'] ?></small>
+          <?php endif; ?>
+        </div>
+      </div>
+
+      <div class="appearance-field-list appearance-favicon-controls">
+        <div class="appearance-field-card">
+          <label for="share_image_action">Share image action</label>
+          <select id="share_image_action" name="share_image_action">
+            <option value="keep" selected>Keep current share image</option>
+            <option value="select">Use a Media Library image</option>
+            <option value="remove">Remove share image</option>
+          </select>
+        </div>
+        <div class="appearance-field-card">
+          <label for="site_share_image_media_id">Media Library image</label>
+          <select id="site_share_image_media_id" name="site_share_image_media_id" aria-describedby="site_share_image_help">
+            <option value="0">Choose an image</option>
+            <?php foreach ($imageOptions as $media): ?>
+              <?php
+                $mediaId = (int)($media['id'] ?? 0);
+                $label = trim((string)($media['original_filename'] ?? $media['filename'] ?? ('Media #' . $mediaId)));
+                $width = (int)($media['width'] ?? 0);
+                $height = (int)($media['height'] ?? 0);
+                if ($width > 0 && $height > 0) { $label .= ' (' . $width . ' × ' . $height . ')'; }
+              ?>
+              <option value="<?= $mediaId ?>" <?= $mediaId === $currentShareImageId ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></option>
+            <?php endforeach; ?>
+          </select>
+          <p class="field-help" id="site_share_image_help">Shown when a page without its own image is shared on social sites. 1200 × 630 works best.</p>
         </div>
       </div>
     </aside>

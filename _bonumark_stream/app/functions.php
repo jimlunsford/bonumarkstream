@@ -43,6 +43,8 @@ function bms_default_settings(): array
         'show_powered_by' => '1',
         'site_favicon_media_id' => '0',
         'site_favicon_path' => '',
+        'site_share_image_media_id' => '0',
+        'site_share_image_path' => '',
         'public_navigation_account_links_enabled' => '1',
         'remote_posting_enabled' => '0',
         'remote_posting_direct_publish_enabled' => '0',

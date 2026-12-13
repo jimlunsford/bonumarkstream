@@ -35,14 +35,29 @@ function bms_show_powered_by(): bool
 
 
 
-function bms_site_favicon_media_id(): int
+/**
+ * The two settings that hold a Site identity image: the favicon, or the
+ * share image that link previews show for a page without an image of its
+ * own. Each is a Media Library image, kept by its id and its path.
+ *
+ * @return array{0:string,1:string} the setting of its id, then of its path
+ */
+function bms_site_identity_image_settings(string $kind): array
 {
-    return max(0, (int)bms_setting_or_config('site_favicon_media_id'));
+    return match ($kind) {
+        'favicon' => ['site_favicon_media_id', 'site_favicon_path'],
+        'share_image' => ['site_share_image_media_id', 'site_share_image_path'],
+    };
 }
 
-function bms_site_favicon_path(): string
+function bms_site_identity_image_media_id(string $kind): int
 {
-    $path = trim((string)bms_setting_or_config('site_favicon_path'));
+    return max(0, (int)bms_setting_or_config(bms_site_identity_image_settings($kind)[0]));
+}
+
+function bms_site_identity_image_path(string $kind): string
+{
+    $path = trim((string)bms_setting_or_config(bms_site_identity_image_settings($kind)[1]));
     $path = str_replace('\\', '/', $path);
     $path = trim($path, '/');
     if ($path === '' || str_contains($path, "\0") || preg_match('#(^|/)\.\.(/|$)#', $path) === 1) {
@@ -51,7 +66,8 @@ function bms_site_favicon_path(): string
     return str_starts_with($path, 'media/') ? $path : '';
 }
 
-function bms_site_favicon_is_image(array $media): bool
+/** Whether a Media Library item can be a Site identity image: an active JPG, PNG, GIF or WebP image in media/. */
+function bms_site_identity_image_is_usable(array $media): bool
 {
     if (bms_media_is_trashed($media)) {
         return false;
@@ -68,20 +84,20 @@ function bms_site_favicon_is_image(array $media): bool
     return in_array($extension, ['jpg', 'jpeg', 'png', 'gif', 'webp'], true);
 }
 
-function bms_site_favicon_media(): ?array
+function bms_site_identity_image_media(string $kind): ?array
 {
-    $id = bms_site_favicon_media_id();
+    $id = bms_site_identity_image_media_id($kind);
     if ($id > 0) {
         $media = bms_media_find($id);
-        if (is_array($media) && bms_site_favicon_is_image($media)) {
+        if (is_array($media) && bms_site_identity_image_is_usable($media)) {
             return $media;
         }
     }
 
-    $path = bms_site_favicon_path();
+    $path = bms_site_identity_image_path($kind);
     if ($path !== '') {
         $media = bms_media_find_by_public_path($path);
-        if (is_array($media) && bms_site_favicon_is_image($media)) {
+        if (is_array($media) && bms_site_identity_image_is_usable($media)) {
             return $media;
         }
     }
@@ -89,11 +105,17 @@ function bms_site_favicon_media(): ?array
     return null;
 }
 
-function bms_site_favicon_view_data(): array
+/**
+ * A Site identity image as pages show it: its Media Library item, or, while
+ * that item is not usable, as when it is in Trash, the file still at the
+ * stored path. alt is the item's alt text. An image that is set to nothing,
+ * or whose file is gone, has an empty url.
+ */
+function bms_site_identity_image_view_data(string $kind): array
 {
-    $media = bms_site_favicon_media();
+    $media = bms_site_identity_image_media($kind);
     if (!$media) {
-        $path = bms_site_favicon_path();
+        $path = bms_site_identity_image_path($kind);
         if ($path !== '') {
             $file = bms_public_path($path);
             if ($file !== '' && is_file($file)) {
@@ -110,6 +132,7 @@ function bms_site_favicon_view_data(): array
                     'mime' => $mime,
                     'width' => $width,
                     'height' => $height,
+                    'alt' => '',
                     'is_square' => $isSquare,
                     'apple_touch_icon' => $isSquare && $width >= 180 && $height >= 180,
                 ];
@@ -123,6 +146,7 @@ function bms_site_favicon_view_data(): array
             'mime' => '',
             'width' => 0,
             'height' => 0,
+            'alt' => '',
             'is_square' => false,
             'apple_touch_icon' => false,
         ];
@@ -139,9 +163,15 @@ function bms_site_favicon_view_data(): array
         'mime' => (string)($media['mime_type'] ?? ''),
         'width' => $width,
         'height' => $height,
+        'alt' => trim((string)($media['alt_text'] ?? '')),
         'is_square' => $isSquare,
         'apple_touch_icon' => $isSquare && $width >= 180 && $height >= 180,
     ];
+}
+
+function bms_site_favicon_view_data(): array
+{
+    return bms_site_identity_image_view_data('favicon');
 }
 
 /**
@@ -186,6 +216,51 @@ function bms_site_favicon_placeholder_tags(bool $xml = false): string
         return '';
     }
     return '  <link rel="icon" href="data:,"' . ($xml ? '/>' : '>') . "\n";
+}
+
+/**
+ * The Site identity share image, for link previews of a page without an
+ * image of its own: its absolute address and the alt text of its Media
+ * Library item. [] when none is set.
+ *
+ * @return array{url?:string,alt?:string}
+ */
+function bms_site_share_image(): array
+{
+    $image = bms_site_identity_image_view_data('share_image');
+    $url = bms_site_absolute_url((string)($image['url'] ?? ''));
+    return $url === '' ? [] : ['url' => $url, 'alt' => (string)($image['alt'] ?? '')];
+}
+
+/**
+ * A public page's image tags for link previews: og:image and twitter:image,
+ * each with its alt text when there is one, and twitter:card. $image is the
+ * page's own image, ['url' => its absolute address, 'alt' => its text]; a
+ * page without one uses the Site identity share image. With neither, the
+ * page names no image and its card is a summary.
+ */
+function bms_public_share_image_tags(array $image = []): string
+{
+    if (trim((string)($image['url'] ?? '')) === '') {
+        $image = bms_site_share_image();
+    }
+    $url = trim((string)($image['url'] ?? ''));
+    if ($url === '') {
+        return '<meta name="twitter:card" content="summary">';
+    }
+    $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+    $alt = trim((string)($image['alt'] ?? ''));
+    $safeAlt = htmlspecialchars($alt, ENT_QUOTES, 'UTF-8');
+    $tags = ['<meta property="og:image" content="' . $safeUrl . '">'];
+    if ($alt !== '') {
+        $tags[] = '<meta property="og:image:alt" content="' . $safeAlt . '">';
+    }
+    $tags[] = '<meta name="twitter:card" content="summary_large_image">';
+    $tags[] = '<meta name="twitter:image" content="' . $safeUrl . '">';
+    if ($alt !== '') {
+        $tags[] = '<meta name="twitter:image:alt" content="' . $safeAlt . '">';
+    }
+    return implode("\n  ", $tags);
 }
 
 /**

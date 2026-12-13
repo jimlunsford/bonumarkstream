@@ -14,6 +14,21 @@
  * to the site URL with one helper. Each gives the address it gave before, in
  * a site at the domain's root and in a site in a folder (/blog).
  *
+ * The share image. Admin → Settings → Site identity picks a share image
+ * from the Media Library's images, as it picks the favicon; it is empty by
+ * default. Every public page without an image of its own (Home, the Stream
+ * archive, search, a Page, a Stream Post without a featured image, a Profile
+ * without a cover) names it in og:image and twitter:image, with its alt text
+ * in og:image:alt and twitter:image:alt when the media item has one. Every
+ * public page says twitter:card: summary_large_image with an image, summary
+ * without. A Stream Post with a featured image and a Profile with a cover
+ * keep their own image; the post's also goes in twitter:image. With the
+ * setting empty, a page without an image names none. A refused share image
+ * saves nothing. Like the favicon, the share image is kept while its media
+ * item is in Trash, and is gone when the item is deleted for good; the Full
+ * export's private database copy holds its settings, as it holds the
+ * favicon's.
+ *
  * BMS_SHARE_TAGS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -239,5 +254,198 @@ foreach (['' => 'at the domain\'s root', '/blog' => 'in a folder'] as $folder =>
 
     bts_site_stop($site);
 }
+
+/** The image tags of a page's head, in this order; a missing one is null. */
+function share_tags_images(string $site, string $path): array
+{
+    $visitor = [];
+    $response = bts_request($site, $path, $visitor);
+    if ($response['status'] !== 200) {
+        throw new RuntimeException($path . ' answered HTTP ' . $response['status'] . '.');
+    }
+    return share_tags_pick(share_tags_head($response['body']), ['og:image', 'og:image:alt', 'twitter:card', 'twitter:image', 'twitter:image:alt']);
+}
+
+/** The image tags a page names for $url with $alt, or for no image when $url is null. */
+function share_tags_expected(?string $url, ?string $alt = null): array
+{
+    return $url === null
+        ? ['og:image' => null, 'og:image:alt' => null, 'twitter:card' => 'summary', 'twitter:image' => null, 'twitter:image:alt' => null]
+        : ['og:image' => $url, 'og:image:alt' => $alt, 'twitter:card' => 'summary_large_image', 'twitter:image' => $url, 'twitter:image:alt' => $alt];
+}
+
+/** A Media Library image: its file in media/uploads and its record. Returns its id. */
+function share_tags_media(string $site, string $name, int $width, int $height, string $alt, string $mime = 'image/png'): int
+{
+    return (int)bts_run($site, <<<'PHP'
+        $relative = 'media/uploads/2026/12/' . $arguments['name'];
+        $path = __DIR__ . '/' . $relative;
+        if (!is_dir(dirname($path))) {
+            mkdir(dirname($path), 0775, true);
+        }
+        if ($arguments['mime'] === 'image/png') {
+            $image = imagecreatetruecolor((int)$arguments['width'], (int)$arguments['height']);
+            imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 90, 160));
+            imagepng($image, $path);
+        } else {
+            file_put_contents($path, "Notes, not an image.\n");
+        }
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $pdo->prepare('INSERT INTO `' . $prefix . 'media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())')
+            ->execute([$arguments['name'], $arguments['name'], $relative, $arguments['mime'], (int)filesize($path), $arguments['mime'] === 'image/png' ? (int)$arguments['width'] : null, $arguments['mime'] === 'image/png' ? (int)$arguments['height'] : null, $arguments['alt'], '', $owner, hash_file('sha256', $path), 'unconfirmed', '']);
+        bts_out((int)$pdo->lastInsertId());
+        PHP, ['name' => $name, 'width' => $width, 'height' => $height, 'alt' => $alt, 'mime' => $mime]);
+}
+
+/** Save Admin → Settings → Site identity with its current fields and $fields. */
+function share_tags_save_identity(string $site, array &$owner, array $fields): array
+{
+    $page = bts_request($site, '/admin/site-identity.php', $owner);
+    $form = array_merge(bts_form_fields($page['body'], 'favicon_action'), $fields);
+    $response = bts_request($site, '/admin/site-identity.php', $owner, $form);
+    return $response['status'] === 302 ? bts_request($site, '/admin/site-identity.php', $owner) + ['saved' => true] : $response + ['saved' => false];
+}
+
+/** A Media Library action on an item, such as trash or delete_permanently. */
+function share_tags_media_action(string $site, array &$owner, int $id, string $action): void
+{
+    $page = bts_request($site, '/admin/media-edit.php?id=' . $id, $owner);
+    $response = bts_request($site, '/admin/media-edit.php?id=' . $id, $owner, ['csrf_token' => bts_token($page['body']), 'id' => (string)$id, 'action' => $action]);
+    if ($response['status'] !== 302) {
+        throw new RuntimeException('The media action ' . $action . ' answered HTTP ' . $response['status'] . '.');
+    }
+}
+
+/** The stored value of each setting, or null without a row. */
+function share_tags_settings(string $site, array $keys): array
+{
+    $values = [];
+    foreach ($keys as $key) {
+        $row = bts_row($site, 'settings', 'setting_key = ?', [$key], 'setting_key ASC');
+        $values[$key] = $row === [] ? null : (string)$row['setting_value'];
+    }
+    return $values;
+}
+
+$site = bts_site_start(['source' => $source, 'accounts' => ['second' => 'member']]);
+$base = bts_site($site)['base'];
+$origin = bts_site($site)['origin'];
+$paths = share_tags_prepare($site);
+$owner = bts_login($site);
+$form = bts_request($site, '/admin/page-new.php', $owner);
+bts_request($site, '/admin/page-new.php', $owner, ['csrf_token' => bts_token((string)$form['body']), 'page_title' => 'About', 'page_slug' => 'about', 'body_markdown' => 'About this site.', 'page_description' => '', 'page_submit_action' => 'publish']);
+bts_run($site, <<<'PHP'
+    $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+    $body = 'A photo-free note.';
+    $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Plain note', 'plain-note', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/plain-note.md', NULL, '2026-12-02', NULL, ?, '2026-12-02 09:00:00', '2026-12-02 09:00:00', '2026-12-02 09:00:00')")
+        ->execute([$owner, $body, hash('sha256', $body)]);
+    bts_out(true);
+    PHP);
+$withoutImage = ['Home' => '/', 'The Stream archive' => '/stream/', 'Search' => '/search.php?q=photo', 'A Page' => '/pages/about/', 'A Stream Post without a featured image' => '/stream/plain-note/'];
+$featured = $base . '/' . $paths['featured'];
+$cover = $base . '/' . $paths['cover'];
+$picture = $origin . $paths['second_picture_url'];
+$shareId = share_tags_media($site, 'share-card.png', 1200, 630, 'A harbor at dawn');
+$share = $base . '/media/uploads/2026/12/share-card.png';
+
+bts_section('Share tags with no share image', static function () use ($site, $withoutImage, $featured, $cover, $picture): void {
+    bts_check_same(share_tags_settings($site, ['site_share_image_media_id', 'site_share_image_path']), ['site_share_image_media_id' => '0', 'site_share_image_path' => ''], 'A new site stores an empty share image');
+    foreach ($withoutImage as $what => $path) {
+        bts_check_same(share_tags_images($site, $path), share_tags_expected(null), $what . ': no image, and twitter:card summary');
+    }
+    bts_check_same(share_tags_images($site, '/stream/local-photo/'), share_tags_expected($featured), 'A Stream Post with a featured image: it, in og:image and twitter:image, and twitter:card summary_large_image');
+    bts_check_same(share_tags_images($site, '/profile/owner'), share_tags_expected($cover, 'Owner profile cover'), 'A Profile with a cover: its cover, as before');
+    bts_check_same(share_tags_images($site, '/profile/second'), ['og:image' => $picture, 'og:image:alt' => 'Second profile picture', 'twitter:card' => 'summary', 'twitter:image' => $picture, 'twitter:image:alt' => 'Second profile picture'], 'A Profile without a cover: its picture and twitter:card summary, as before');
+});
+
+bts_section('Admin → Site identity picks the share image', static function () use ($site, &$owner, $shareId): void {
+    $page = bts_request($site, '/admin/site-identity.php', $owner);
+    preg_match_all('#<select id="site_share_image_media_id"[^>]*>(.*?)</select>#s', $page['body'], $select);
+    preg_match_all('#<option value="(\d+)"#', (string)($select[1][0] ?? ''), $options);
+    $documentId = share_tags_media($site, 'notes.txt', 0, 0, '', 'text/plain');
+    bts_check(in_array((string)$shareId, $options[1], true) && !in_array((string)$documentId, $options[1], true), 'The share image list offers the Media Library\'s images, not its other files');
+    bts_check(str_contains($page['body'], 'Shown when a page without its own image is shared on social sites. 1200 × 630 works best.'), 'One line of help under the field says where the share image is used and that 1200 × 630 works best');
+
+    $refused = [
+        [['share_image_action' => 'select', 'site_share_image_media_id' => '0'], 'Choose an image from the Media Library or select Keep current share image.'],
+        [['share_image_action' => 'select', 'site_share_image_media_id' => '999999'], 'The selected share image could not be found.'],
+        [['share_image_action' => 'select', 'site_share_image_media_id' => (string)$documentId], 'Choose an active image from the Media Library.'],
+    ];
+    foreach ($refused as [$fields, $message]) {
+        $response = share_tags_save_identity($site, $owner, ['site_name' => 'Changed by a refused save'] + $fields);
+        bts_check(!$response['saved'] && str_contains($response['body'], $message) && share_tags_settings($site, ['site_name', 'site_share_image_media_id'])['site_name'] !== 'Changed by a refused save', 'A refused share image says "' . $message . '" and saves nothing');
+    }
+
+    $saved = share_tags_save_identity($site, $owner, ['share_image_action' => 'select', 'site_share_image_media_id' => (string)$shareId]);
+    bts_check($saved['saved'] && str_contains($saved['body'], 'Share image selected.'), 'Using a Media Library image saves the share image and says so');
+    bts_check_same(share_tags_settings($site, ['site_share_image_media_id', 'site_share_image_path']), ['site_share_image_media_id' => (string)$shareId, 'site_share_image_path' => 'media/uploads/2026/12/share-card.png'], 'The share image is stored by its id and its path, as the favicon is');
+    bts_check(str_contains($saved['body'], 'share-card.png') && preg_match('#<option value="' . $shareId . '" selected>#', $saved['body']) === 1, 'Site identity shows the current share image and selects it in the list');
+});
+
+bts_section('Share tags with a share image', static function () use ($site, $withoutImage, $featured, $cover, $share): void {
+    foreach ($withoutImage as $what => $path) {
+        bts_check_same(share_tags_images($site, $path), share_tags_expected($share, 'A harbor at dawn'), $what . ': the share image, with its alt text');
+    }
+    bts_check_same(share_tags_images($site, '/stream/local-photo/'), share_tags_expected($featured), 'A Stream Post with a featured image keeps it');
+    bts_check_same(share_tags_images($site, '/profile/owner'), share_tags_expected($cover, 'Owner profile cover'), 'A Profile with a cover keeps it');
+    bts_check_same(share_tags_images($site, '/profile/second'), share_tags_expected($share, 'A harbor at dawn'), 'A Profile without a cover: the share image');
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "media` SET alt_text = '' WHERE public_path = ?")->execute(['media/uploads/2026/12/share-card.png']);
+    bts_check_same(share_tags_images($site, '/'), share_tags_expected($share), 'A share image without alt text: no alt tags');
+    bts_pdo()->prepare('UPDATE `' . bts_site($site)['prefix'] . "media` SET alt_text = 'A harbor at dawn' WHERE public_path = ?")->execute(['media/uploads/2026/12/share-card.png']);
+});
+
+bts_section('The share image follows the favicon', static function () use ($site, &$owner, $share, $shareId): void {
+    $iconId = share_tags_media($site, 'icon.png', 512, 512, 'Site icon');
+    share_tags_save_identity($site, $owner, ['favicon_action' => 'select', 'site_favicon_media_id' => (string)$iconId]);
+    $keys = ['site_favicon_media_id', 'site_favicon_path', 'site_share_image_media_id', 'site_share_image_path'];
+    $stored = share_tags_settings($site, $keys);
+    bts_check_same($stored, ['site_favicon_media_id' => (string)$iconId, 'site_favicon_path' => 'media/uploads/2026/12/icon.png', 'site_share_image_media_id' => (string)$shareId, 'site_share_image_path' => 'media/uploads/2026/12/share-card.png'], 'Both images are stored by id and path');
+
+    $copy = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/export-builder.php';
+        $directory = sys_get_temp_dir() . '/bms-share-database-' . bin2hex(random_bytes(4));
+        mkdir($directory, 0700, true);
+        $cursor = [];
+        while (!bms_export_database_phase($cursor, $directory, static fn(): bool => false)) {
+        }
+        $sql = (string)file_get_contents($directory . '/database.sql');
+        unlink($directory . '/database.sql');
+        rmdir($directory);
+        $rows = [];
+        foreach (explode("\n", $sql) as $line) {
+            if (preg_match('/^INSERT INTO `' . preg_quote($prefix, '/') . 'settings` \((.*?)\) VALUES \((.*)\);$/', $line, $match) !== 1) {
+                continue;
+            }
+            $columns = array_map(static fn(string $column): string => trim($column, ' `'), explode(',', $match[1]));
+            preg_match_all("/NULL|'((?:[^'\\\\]|\\\\.)*)'/", $match[2], $values);
+            $row = array_combine($columns, array_map('stripslashes', $values[1]));
+            if (is_array($row) && in_array($row['setting_key'] ?? '', $arguments['keys'], true)) {
+                $rows[$row['setting_key']] = $row['setting_value'] ?? null;
+            }
+        }
+        ksort($rows);
+        bts_out($rows);
+        PHP, ['keys' => $keys]);
+    ksort($stored);
+    bts_check_same($copy, $stored, 'The Full export\'s private database copy holds the share image\'s settings, as it holds the favicon\'s');
+
+    $icons = static function () use ($site): array {
+        $visitor = [];
+        preg_match_all('#<link rel="icon" href="([^"]*)"#', (string)bts_request($site, '/', $visitor)['body'], $match);
+        return $match[1];
+    };
+    share_tags_media_action($site, $owner, $iconId, 'trash');
+    share_tags_media_action($site, $owner, $shareId, 'trash');
+    bts_check_same([$icons(), share_tags_images($site, '/')], [['/media/uploads/2026/12/icon.png'], share_tags_expected($share)], 'With their media items in Trash, the favicon and the share image are still used, from their files; the share image has no alt text then');
+    share_tags_media_action($site, $owner, $iconId, 'delete_permanently');
+    share_tags_media_action($site, $owner, $shareId, 'delete_permanently');
+    bts_check_same([$icons(), share_tags_images($site, '/')], [['data:,'], share_tags_expected(null)], 'Deleted for good, neither is used: the empty icon, and no share image');
+    bts_check_same(share_tags_settings($site, $keys), $stored, 'Their settings keep the deleted items\' id and path, as the favicon\'s always did');
+
+    $removed = share_tags_save_identity($site, $owner, ['share_image_action' => 'remove']);
+    bts_check($removed['saved'] && str_contains($removed['body'], 'Share image removed.') && share_tags_settings($site, ['site_share_image_media_id', 'site_share_image_path']) === ['site_share_image_media_id' => '0', 'site_share_image_path' => ''], 'Remove share image empties the setting and says so');
+});
+
+bts_site_stop($site);
 
 bts_finish('Share tags test');
