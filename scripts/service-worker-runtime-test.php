@@ -22,9 +22,10 @@
  * (Work 64B): once the worker is active, it also caches what a page or
  * Chrome itself fetches through it, such as the app icon the manifest names,
  * at the versioned address it was fetched from, at whatever moment Chrome
- * fetches it. With the manifest answering 3 seconds late, so that Chrome
- * fetches the icon through the active worker, the checks still pass; a
- * worker whose install list names an app icon fails both.
+ * fetches it. With Chrome's request for the manifest held until the worker
+ * controls the page, so that Chrome fetches the icon through the active
+ * worker, the checks still pass; a worker whose install list names an app
+ * icon fails both.
  *
  * What the worker caches as the owner works (Work 62C): with the owner's
  * pages under the worker, it caches only static files under assets/, never
@@ -326,21 +327,21 @@ bts_section('The install checks and when Chrome fetches the app icon', static fu
     };
 
     // Chrome fetches the manifest's app icons after it reads the manifest.
-    // With the manifest answering 3 seconds late, the worker is active by
-    // then, and it caches the icon at the versioned address the manifest
-    // names. The install phase waits for Chrome's request for the icon,
-    // answered by the worker, and then for the worker's cache to hold it,
-    // before it reads the cache.
-    $manifest = $info['root'] . '/manifest.php';
-    $original = (string)file_get_contents($manifest);
-    file_put_contents($manifest, preg_replace('/^<\?php\n/', "<?php\nusleep(3000000);\n", $original, 1));
-    $late = $install('manifest-late', ['BMS_SW_INSTALL_WAIT' => '/assets/icons/bonumark-icon-192.png?']);
-    $stored = bsw_install_stored((array)($late['precached'] ?? []), $info['base']);
+    // The install phase holds Chrome's request for the manifest until the
+    // worker controls the page, so the worker answers Chrome's request for
+    // the icon and caches it at the versioned address the manifest names.
+    // It then waits for that request and for the worker's cache to hold it,
+    // before it reads the cache. (A manifest that answered 3 seconds late
+    // left this to chance: PHP's built-in server could keep the worker's own
+    // script waiting behind it, and Chrome then fetched the icon before the
+    // worker controlled the page.)
+    $held = $install('manifest-held', ['BMS_SW_INSTALL_HOLD' => '/manifest.php', 'BMS_SW_INSTALL_WAIT' => '/assets/icons/bonumark-icon-192.png?']);
+    $stored = bsw_install_stored((array)($held['precached'] ?? []), $info['base']);
     $icon = array_values(array_filter($stored['others'], static fn(string $address): bool => str_contains($address, '/assets/icons/bonumark-icon-192.png?')));
-    bts_check(($late['worker']['state'] ?? '') === 'activated' && ($late['awaited'] ?? false) === true && $icon !== [],
-        'With the manifest 3 seconds late, the worker\'s cache holds the 192x192 app icon Chrome fetched through it, at its versioned address, when the install is read (' . implode(', ', $icon) . ')');
+    $passed = ($held['worker']['state'] ?? '') === 'activated' && ($held['controlled'] ?? false) === true && ($held['awaited'] ?? false) === true && $icon !== [];
+    bts_check($passed, 'With the manifest held until the worker controls the page, the worker\'s cache holds the 192x192 app icon Chrome fetched through it, at its versioned address, when the install is read ('
+        . ($passed ? implode(', ', $icon) : 'held: ' . bts_show($held['held'] ?? null) . ', controlled: ' . bts_show($held['controlled'] ?? null) . ', awaited: ' . bts_show($held['awaited'] ?? null) . ', cached: ' . implode(', ', $icon)) . ')');
     bsw_check_install($stored);
-    file_put_contents($manifest, $original);
 
     // A worker whose install list names an app icon fails both checks.
     $worker = $info['root'] . '/sw.js';
