@@ -243,7 +243,7 @@ $editor = bts_request($site, $editorPath, $sessions['owner']);
 bts_expect($editor['status'] === 200 && str_contains($editor['body'], 'Navigation fixture draft body.'), 'Backend editor loads the saved draft through its direct URL');
 bms_navigation_test_active($editor['body'], 'Content', 'location');
 $saved = bts_request($site, $editorPath, $sessions['owner'], [
-    'csrf_token' => bts_token($editor['body']), 'type' => 'draft', 'id' => (string)$draftId,
+    'csrf_token' => bts_token($editor['body']), 'type' => 'draft', 'post_id' => (string)$draftId,
     'stream_title' => 'Navigation fixture draft', 'stream_slug' => 'navigation-fixture-draft',
     'body_markdown' => 'Backend saved body.', 'stream_submit_action' => 'save',
 ]);
@@ -263,7 +263,7 @@ bts_expect($pageEditor['status'] === 200 && str_contains($pageEditor['body'], 'P
 bms_navigation_test_active($pageEditor['body'], 'Content', 'location');
 // Contextual public-object links must survive a cleanup of generic site links.
 $publishedPost = bts_request($site, '/admin/publish.php', $sessions['owner'], [
-    'csrf_token' => bts_token($editor['body']), 'id' => (string)$draftId,
+    'csrf_token' => bts_token($editor['body']), 'post_id' => (string)$draftId,
 ]);
 bts_expect($publishedPost['status'] === 302 && str_ends_with($publishedPost['location'], '/admin/edit.php?id=' . $draftId), 'Disposable post publishes for contextual View Post verification');
 // Seed the existing disposable Page as published. This tests link rendering,

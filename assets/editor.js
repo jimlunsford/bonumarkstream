@@ -3567,7 +3567,7 @@
         data.append('title', fieldValue('#stream_title'));
         data.append('slug', fieldValue('#stream_slug'));
         data.append('section', fieldValue('input[name="type"]') === 'published' ? 'published' : 'drafts');
-        data.append('post_id', fieldValue('input[name="id"]'));
+        data.append('post_id', fieldValue('input[name="post_id"]'));
         data.append('date', fieldValue('#stream_date'));
         data.append('content_type', fieldValue('#stream_content_type'));
         data.append('description', fieldValue('#stream_description'));

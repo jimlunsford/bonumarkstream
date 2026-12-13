@@ -6,7 +6,7 @@ bms_verify_csrf();
 
 // The form names the post by its id (Work 65F) and the status it was shown
 // in; a form from a page opened before names it by that status and its file.
-$postId = bms_request_content_id($_POST);
+$postId = bms_request_content_id($_POST, 'post_id');
 $type = $_POST['type'] ?? 'draft';
 $file = basename($_POST['file'] ?? '');
 $type = in_array($type, ['published', 'scheduled', 'draft'], true) ? $type : 'draft';

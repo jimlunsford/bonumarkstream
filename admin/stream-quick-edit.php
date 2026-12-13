@@ -26,7 +26,7 @@ try {
 
     // The card's form names the post by its id (Work 65F); a card from a
     // page opened before names it by its file.
-    $postId = bms_request_content_id($_POST);
+    $postId = bms_request_content_id($_POST, 'post_id');
     $file = basename((string)($_POST['file'] ?? ''));
     if ($postId < 1 && $file === '') {
         bms_stream_quick_edit_json(['ok' => false, 'message' => 'Stream post was not identified.'], 400);

@@ -6,7 +6,7 @@ bms_verify_csrf();
 
 // The form names the published post by its id (Work 65F); a form from a
 // page opened before names it by its file.
-$postId = bms_request_content_id($_POST);
+$postId = bms_request_content_id($_POST, 'post_id');
 $file = basename($_POST['file'] ?? '');
 $page = null;
 if ($postId > 0) {

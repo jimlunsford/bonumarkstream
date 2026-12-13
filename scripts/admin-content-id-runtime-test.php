@@ -22,7 +22,9 @@
  * Last, the links and forms of Admin -> Content and Pages, the editors,
  * Revisions, Preview, the Stream's cards and a public Page, and the screens
  * a new Page, a new draft and a restored revision open, name each post by
- * its id, and none names it by its section and file.
+ * its id, and none names it by its section and file. A form sends the id as
+ * post_id: no form has a control named id, which would hide the form's own
+ * id from scripts.
  *
  * BMS_ADMIN_CONTENT_ID_TEST_SOURCE optionally selects the application tree
  * to test. Requires BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
@@ -203,6 +205,30 @@ function cid_by_file(array $targets): array
     return $found;
 }
 
+/**
+ * The forms of a page with a control named $name, inside the form or tied
+ * to it by its form attribute, by their action ('' for their own address).
+ */
+function cid_forms_with_control(string $html, string $name): array
+{
+    $document = new DOMDocument();
+    $previous = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    $xpath = new DOMXPath($document);
+    $found = [];
+    foreach ($xpath->query('//form') ?: [] as $form) {
+        $id = $form->getAttribute('id');
+        $inside = $xpath->query('.//*[@name="' . $name . '"]', $form);
+        $tied = $id === '' ? null : $xpath->query('//*[@form="' . $id . '"][@name="' . $name . '"]');
+        if (($inside !== false && $inside->length > 0) || ($tied !== null && $tied !== false && $tied->length > 0)) {
+            $found[] = cid_path($form->getAttribute('action'));
+        }
+    }
+    return $found;
+}
+
 /** Whether a page has a form to $action with the hidden field $name = $value. */
 function cid_has_form(array $targets, string $action, string $name, string $value): bool
 {
@@ -360,14 +386,14 @@ bts_section('The editors save a post named by its id', static function () use ($
         $saved = static fn(string $slug): string => trim((string)(cid_row($site, $ids[$slug])[$column] ?? ''));
 
         $fields = $form($base . '-by-id');
-        bts_check(($fields['id'] ?? '') === (string)$ids[$base . '-by-id'] && !isset($fields['file']), $screen . '\'s form names the post by its id, not its file');
+        bts_check(($fields['post_id'] ?? '') === (string)$ids[$base . '-by-id'] && !isset($fields['file']), $screen . '\'s form names the post by its id, not its file');
         $response = bts_request($site, $path . '?id=' . $ids[$base . '-by-id'], $owner, [$field => 'Saved by id.'] + $fields);
         bts_check($response['status'] === 302 && cid_path($response['location']) === $path . '?id=' . $ids[$base . '-by-id'] && $saved($base . '-by-id') === 'Saved by id.',
             $screen . ' saves the post its address names by id, and returns to that address (HTTP ' . $response['status'] . ' to ' . cid_path($response['location']) . ')');
 
         // A page opened before sent its section and file, to its own address.
         $fields = $form($base . '-by-file');
-        unset($fields['id']);
+        unset($fields['post_id']);
         $legacy = $path . '?type=' . $type . '&file=' . $base . '-by-file.md';
         $response = bts_request($site, $legacy, $owner, [$field => 'Saved by file.', 'file' => $base . '-by-file.md'] + $fields);
         bts_check($response['status'] === 302 && cid_path($response['location']) === $path . '?id=' . $ids[$base . '-by-file'] && $saved($base . '-by-file') === 'Saved by file.',
@@ -376,7 +402,7 @@ bts_section('The editors save a post named by its id', static function () use ($
         // The address names the post a form saves.
         $fields = $form($base . '-by-file');
         $before = $saved($base . '-other');
-        $response = bts_request($site, $legacy, $owner, [$field => 'Saved at the address by file.', 'file' => $base . '-by-file.md', 'id' => (string)$ids[$base . '-other']] + $fields);
+        $response = bts_request($site, $legacy, $owner, [$field => 'Saved at the address by file.', 'file' => $base . '-by-file.md', 'post_id' => (string)$ids[$base . '-other']] + $fields);
         bts_check($saved($base . '-by-file') === 'Saved at the address by file.' && $saved($base . '-other') === $before,
             $screen . ' saves the post its address names, whatever id the form carries');
 
@@ -439,14 +465,14 @@ bts_section('Admin actions name a post by its id', static function () use ($sour
         };
 
         $id = $ids['action-' . $n . '-by-id'];
-        $answer = $send(['id' => (string)$id], $owner, null);
+        $answer = $send(['post_id' => (string)$id], $owner, null);
         $row = cid_row($site, $id);
         bts_check($done($row, $answer) && ($location === null ? ($answer['json']['ok'] ?? false) === true : ($answer['location'] ?? '') === str_replace('{id}', (string)$id, $location)),
             $label . ' acts on the post its form names by id (' . bts_show($answer) . ')');
         $answer = $send(['file' => 'action-' . $n . '-by-file.md'], $owner, null);
         bts_check($done(cid_row($site, $ids['action-' . $n . '-by-file']), $answer), $label . ' still accepts a form from a page opened before, which names the post by its file (' . bts_show($answer) . ')');
 
-        $kept = ['id' => (string)$ids['action-' . $n . '-kept']];
+        $kept = ['post_id' => (string)$ids['action-' . $n . '-kept']];
         $keptFile = ['file' => 'action-' . $n . '-kept.md'];
         $state = cid_state($site);
         $refusedById = $send($kept, $reader, $readerToken);
@@ -460,9 +486,9 @@ bts_section('Admin actions name a post by its id', static function () use ($sour
         $unknownFile = $send(['file' => 'no-such-post.md'], $owner, null);
         $comparable = static fn(array $answer): array => $sameLocation ? $answer : array_diff_key($answer, ['location' => true]);
         $cases = [
-            'an unknown id' => [['id' => (string)CID_UNKNOWN], null],
-            'a post in Trash' => [['id' => (string)$common[($isPage ? 'action-page-trashed' : 'action-trashed') . ($published ? '-published' : '')]], ['file' => ($isPage ? 'action-page-trashed' : 'action-trashed') . ($published ? '-published' : '') . '.md']],
-            'the id of a ' . ($isPage ? 'Stream Post' : 'Page') => [['id' => (string)$common[$isPage ? ($published ? 'action-other-published' : 'action-other-draft') : ($published ? 'action-other-page-published' : 'action-other-page')]], null],
+            'an unknown id' => [['post_id' => (string)CID_UNKNOWN], null],
+            'a post in Trash' => [['post_id' => (string)$common[($isPage ? 'action-page-trashed' : 'action-trashed') . ($published ? '-published' : '')]], ['file' => ($isPage ? 'action-page-trashed' : 'action-trashed') . ($published ? '-published' : '') . '.md']],
+            'the id of a ' . ($isPage ? 'Stream Post' : 'Page') => [['post_id' => (string)$common[$isPage ? ($published ? 'action-other-published' : 'action-other-draft') : ($published ? 'action-other-page-published' : 'action-other-page')]], null],
             'a file with no row' => [null, ['file' => 'action-no-row.md']],
         ];
         foreach ($cases as $what => [$byId, $byFile]) {
@@ -558,13 +584,13 @@ bts_section('The editor\'s preview and backup copy name the post by its id', sta
         preg_match('#/stream/(current-preview[a-z0-9-]*)/#', $response['body'], $match);
         return ['status' => $response['status'], 'text' => str_contains($response['body'], 'The current text.'), 'slug' => $match[1] ?? ''];
     };
-    $byId = $preview(['id' => (string)$ids['current-preview']], $owner, $token);
+    $byId = $preview(['post_id' => (string)$ids['current-preview']], $owner, $token);
     $byFile = $preview(['file' => 'current-preview.md'], $owner, $token);
     bts_check($byId['status'] === 200 && $byId['text'] && $byId === $byFile, 'The preview of the editor\'s current text reads the post by its id as by its file (' . bts_show($byId) . ')');
-    $unknownId = $preview(['id' => (string)CID_UNKNOWN], $owner, $token);
+    $unknownId = $preview(['post_id' => (string)CID_UNKNOWN], $owner, $token);
     $unknownFile = $preview(['file' => 'no-such-post.md'], $owner, $token);
     bts_check($unknownId['status'] === 200 && $unknownId === $unknownFile, 'The preview answers an unknown id as an unknown file (' . bts_show($unknownId) . ')');
-    $refused = $preview(['id' => (string)$ids['current-preview']], $reader, $readerToken);
+    $refused = $preview(['post_id' => (string)$ids['current-preview']], $reader, $readerToken);
     bts_check($refused['status'] === 403, 'The preview refuses a commenter (HTTP ' . $refused['status'] . ')');
     bts_site_stop($site);
 });
@@ -598,12 +624,20 @@ bts_section('Admin\'s links and forms name each post by its id', static function
         'A public Page' => '/pages/links-page-published/',
     ];
     $targets = [];
+    $namedId = [];
     foreach ($screens as $name => $path) {
         $response = bts_request($site, $path, $owner);
         $targets[$name] = cid_targets($response['body']);
         $byFile = cid_by_file($targets[$name]);
         bts_check($response['status'] === 200 && $byFile === [], $name . ' names no post by its section and file (HTTP ' . $response['status'] . ($byFile === [] ? '' : '; ' . implode(', ', array_slice($byFile, 0, 4))) . ')');
+        foreach (cid_forms_with_control($response['body'], 'id') as $action) {
+            $namedId[] = $name . ', the form to ' . ($action !== '' ? $action : 'its own address');
+        }
     }
+    // The forms send a post's id as post_id. A control named id would take
+    // the place of its form's own id in scripts, where the editor finds the
+    // Publish and Save buttons tied to its form by that id.
+    bts_check($namedId === [], 'No form has a control named id, which would hide the form\'s own id from scripts' . ($namedId === [] ? '' : ' (' . implode('; ', array_slice(array_unique($namedId), 0, 6)) . ')'));
     $has = static fn(string $name, string $href): bool => in_array($href, $targets[$name]['links'], true);
     $content = 'Admin -> Content';
     $wanted = [];
@@ -617,21 +651,21 @@ bts_section('Admin\'s links and forms name each post by its id', static function
     }
     bts_check($wanted === [], 'Admin -> Content links each post\'s editor, Quick Edit, Preview and Revisions by its id' . ($wanted === [] ? '' : ' (missing ' . implode(', ', $wanted) . ')'));
     $published = (string)$ids['links-published'];
-    bts_check(cid_has_form($targets[$content], '/admin/pin.php', 'id', $published) && cid_has_form($targets[$content], '/admin/unpublish.php', 'id', $published)
-        && cid_has_form($targets[$content], '/admin/delete.php', 'id', $published) && cid_has_form($targets[$content], '/admin/publish.php', 'id', (string)$ids['links-draft']),
+    bts_check(cid_has_form($targets[$content], '/admin/pin.php', 'post_id', $published) && cid_has_form($targets[$content], '/admin/unpublish.php', 'post_id', $published)
+        && cid_has_form($targets[$content], '/admin/delete.php', 'post_id', $published) && cid_has_form($targets[$content], '/admin/publish.php', 'post_id', (string)$ids['links-draft']),
         'Admin -> Content\'s Pin, Move to drafts, Move to Trash and Publish forms name the post by its id');
     bts_check(cid_has_form($targets[$content], '/admin/content.php', 'selected[]', 'published|' . $published) || cid_has_form($targets[$content], '', 'selected[]', 'published|' . $published),
         'Admin -> Content selects a post for a bulk action by its id');
     $pages = 'Admin -> Pages';
     $pageId = (string)$ids['links-page'];
     bts_check($has($pages, '/admin/page-edit.php?id=' . $pageId) && $has($pages, '/admin/preview.php?id=' . $pageId) && $has($pages, '/admin/revisions.php?post_id=' . $pageId)
-        && cid_has_form($targets[$pages], '/admin/page-publish.php', 'id', $pageId) && cid_has_form($targets[$pages], '/admin/page-delete.php', 'id', $pageId),
+        && cid_has_form($targets[$pages], '/admin/page-publish.php', 'post_id', $pageId) && cid_has_form($targets[$pages], '/admin/page-delete.php', 'post_id', $pageId),
         'Admin -> Pages links each Page\'s editor, Preview and Revisions and names it in its forms by its id');
-    bts_check(cid_has_form($targets['Admin -> Pages, Published'], '/admin/page-unpublish.php', 'id', (string)$ids['links-page-published']), 'Admin -> Pages\' Unpublish form names the Page by its id');
+    bts_check(cid_has_form($targets['Admin -> Pages, Published'], '/admin/page-unpublish.php', 'post_id', (string)$ids['links-page-published']), 'Admin -> Pages\' Unpublish form names the Page by its id');
     $editorName = 'The Stream Post editor';
     bts_check($has($editorName, '/admin/preview.php?id=' . $published . '&frame=1') && $has($editorName, '/admin/revisions.php?post_id=' . $published),
         'The Stream Post editor links its post\'s Preview and Revisions by its id');
-    bts_check(cid_has_form($targets['The Stream Post editor, a draft'], '/admin/publish.php', 'id', (string)$ids['links-draft']) || cid_has_form($targets['The Stream Post editor, a draft'], '', 'id', (string)$ids['links-draft']),
+    bts_check(cid_has_form($targets['The Stream Post editor, a draft'], '/admin/publish.php', 'post_id', (string)$ids['links-draft']) || cid_has_form($targets['The Stream Post editor, a draft'], '', 'post_id', (string)$ids['links-draft']),
         'The Stream Post editor\'s forms name a draft by its id');
     bts_check($has('The Page editor', '/admin/preview.php?id=' . $ids['links-page-published'] . '&frame=1') && $has('The Page editor', '/admin/revisions.php?post_id=' . $ids['links-page-published']),
         'The Page editor links its Page\'s Preview and Revisions by its id');
@@ -639,8 +673,8 @@ bts_section('Admin\'s links and forms name each post by its id', static function
         'Revisions links a revision of the post by the post\'s id');
     bts_check($has('Compare', '/admin/revisions.php?post_id=' . $published), 'Compare links back to the post\'s revisions by its id');
     bts_check($has('Preview', '/admin/edit.php?id=' . $ids['links-draft']) && $has('A Page\'s Preview', '/admin/page-edit.php?id=' . $ids['links-page']), 'Preview\'s Back to Editor names the post by its id');
-    bts_check($has('The Stream', '/admin/edit.php?id=' . $published) && cid_has_form($targets['The Stream'], '/admin/pin.php', 'id', $published)
-        && cid_has_form($targets['The Stream'], '/admin/stream-trash.php', 'id', $published) && cid_has_form($targets['The Stream'], '/admin/stream-quick-edit.php', 'id', $published),
+    bts_check($has('The Stream', '/admin/edit.php?id=' . $published) && cid_has_form($targets['The Stream'], '/admin/pin.php', 'post_id', $published)
+        && cid_has_form($targets['The Stream'], '/admin/stream-trash.php', 'post_id', $published) && cid_has_form($targets['The Stream'], '/admin/stream-quick-edit.php', 'post_id', $published),
         'The Stream\'s card names its post by its id in Open full editor, Pin, Move to trash and Quick edit');
     bts_check($has('A public Page', '/admin/page-edit.php?id=' . $ids['links-page-published']), 'A public Page links the owner to its editor by its id');
 

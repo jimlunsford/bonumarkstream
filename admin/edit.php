@@ -153,7 +153,7 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
   <form id="stream-editor-form" method="post" class="editor-form editor-layout-form" data-editor-file="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-    <input type="hidden" name="id" value="<?= $postId ?>">
+    <input type="hidden" name="post_id" value="<?= $postId ?>">
     <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="autosave_saved_at" value="<?= htmlspecialchars(bms_editor_autosave_saved_at($path), ENT_QUOTES, 'UTF-8') ?>">
     <div class="editor-workspace">
@@ -185,32 +185,32 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
     <?php if ($section !== 'published'): ?>
       <form id="publish-draft-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('publish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="id" value="<?= $postId ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
         <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="autosave_key" value="<?= htmlspecialchars(bms_editor_autosave_key('edit', $file), ENT_QUOTES, 'UTF-8') ?>">
       </form>
     <?php else: ?>
       <form id="pin-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('pin.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="id" value="<?= $postId ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
         <input type="hidden" name="action" value="<?= bms_is_pinned_stream_post($page) ? 'unpin' : 'pin' ?>">
         <input type="hidden" name="return_to" value="<?= htmlspecialchars($editUrl, ENT_QUOTES, 'UTF-8') ?>">
       </form>
       <form id="unpublish-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="id" value="<?= $postId ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
       </form>
       <?php if (bms_activitypub_post_federation_status($page) === 'withheld'): ?>
         <form id="send-to-followers-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('send-to-followers.php'), ENT_QUOTES, 'UTF-8') ?>">
           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-          <input type="hidden" name="id" value="<?= $postId ?>">
+          <input type="hidden" name="post_id" value="<?= $postId ?>">
         </form>
       <?php endif; ?>
     <?php endif; ?>
     <form id="trash-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('delete.php'), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-      <input type="hidden" name="id" value="<?= $postId ?>">
+      <input type="hidden" name="post_id" value="<?= $postId ?>">
     </form>
   </div>
 </section>

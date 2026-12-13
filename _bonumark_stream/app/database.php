@@ -1295,7 +1295,9 @@ function bms_find_database_content_by_id(int $postId, array $sections): ?array
 /**
  * The post id $input, an Admin request's query ($_GET) or form ($_POST),
  * names in $name; 0 when it names none. A screen reads it from its address,
- * and an action from its form, where each read the post's file.
+ * as id, and an action from its form, as post_id, where each read the post's
+ * file. A form field is never named id: it would take the place of the
+ * form's own id in scripts.
  */
 function bms_request_content_id(array $input, string $name = 'id'): int
 {

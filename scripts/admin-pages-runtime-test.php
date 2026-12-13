@@ -322,7 +322,7 @@ foreach (['draft' => ['alpha', 'Amber title marker'], 'published' => ['charlie',
     $preview = bts_request($site, $previewUrl, $owner);
     bts_expect($preview['status'] === 200 && str_contains($preview['body'], $status === 'draft' ? 'Draft body A.' : 'Cobalt body marker'), $status . ' saved preview renders Page content');
     foreach ([$status === 'published' ? 'page-unpublish.php' : 'page-publish.php', 'page-delete.php'] as $action) {
-        bts_expect(str_contains($record, 'action="/admin/' . $action . '"') && str_contains($record, 'name="id" value="' . $postId($slug) . '"'), $status . ' record retains native ' . $action . ' form identity');
+        bts_expect(str_contains($record, 'action="/admin/' . $action . '"') && str_contains($record, 'name="post_id" value="' . $postId($slug) . '"'), $status . ' record retains native ' . $action . ' form identity');
     }
 }
 bts_expect(bms_pages_test_has_link($gamma, '/pages/charlie/', 'View page'), 'Published record links to the existing public Page URL');

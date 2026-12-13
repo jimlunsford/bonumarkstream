@@ -101,11 +101,11 @@ $create = static function (array $form, string $status = 'draft') use ($site, &$
 $editPath = static fn(array $page): string => '/admin/page-edit.php?id=' . (int)$page['id'];
 $edit = static function (array $page, array $form, string $action = 'save', array $extra = []) use ($site, &$owner, $token, $editPath): array {
     return bts_request($site, $editPath($page), $owner, $form + $extra + [
-        'csrf_token' => $token, 'type' => $page['status'], 'id' => (string)$page['id'], 'stream_submit_action' => $action]);
+        'csrf_token' => $token, 'type' => $page['status'], 'post_id' => (string)$page['id'], 'stream_submit_action' => $action]);
 };
 $action = static function (string $route, array $page) use ($site, &$owner, $token): array {
     return bts_request($site, '/admin/' . $route . '.php', $owner, [
-        'csrf_token' => $token, 'type' => $page['status'], 'id' => (string)$page['id']]);
+        'csrf_token' => $token, 'type' => $page['status'], 'post_id' => (string)$page['id']]);
 };
 $notice = static function (array $response, string $message) use ($site, &$owner): void {
     bts_expect($response['status'] === 302, 'Operation retains its redirect');
@@ -284,9 +284,9 @@ foreach (['page_title', 'body_markdown'] as $required) {
 $protected = [
     ['/admin/page-new.php', $fields('unauthorized-page') + ['page_submit_action' => 'publish']],
     [$editPath($published), $form + ['stream_submit_action' => 'save']],
-    ['/admin/page-publish.php', ['id' => (string)$slugDraft['id']]],
-    ['/admin/page-unpublish.php', ['id' => (string)$published['id']]],
-    ['/admin/page-delete.php', ['id' => (string)$published['id'], 'type' => 'published']],
+    ['/admin/page-publish.php', ['post_id' => (string)$slugDraft['id']]],
+    ['/admin/page-unpublish.php', ['post_id' => (string)$published['id']]],
+    ['/admin/page-delete.php', ['post_id' => (string)$published['id'], 'type' => 'published']],
     ['/admin/page-restore.php', ['trash_id' => '1']],
     ['/admin/page-delete-permanent.php', ['empty_page_trash' => '1']],
 ];
@@ -324,7 +324,7 @@ $streamId = (int)$stream['id'];
 $before = $snapshot();
 $pageAttack = bts_request($site, '/admin/page-edit.php?type=draft&file=stream-isolation-fixture.md', $owner, $fields('stream-isolation-fixture') + ['csrf_token' => $token]);
 bts_expect($pageAttack['status'] === 404 && $snapshot() === $before, 'Page editor cannot address a Stream record');
-$pageAttack = bts_request($site, '/admin/page-edit.php?id=' . $streamId, $owner, $fields('stream-isolation-fixture') + ['csrf_token' => $token, 'type' => 'draft', 'id' => (string)$streamId]);
+$pageAttack = bts_request($site, '/admin/page-edit.php?id=' . $streamId, $owner, $fields('stream-isolation-fixture') + ['csrf_token' => $token, 'type' => 'draft', 'post_id' => (string)$streamId]);
 bts_expect($pageAttack['status'] === 404 && $snapshot() === $before, 'Page editor cannot address a Stream record by its id');
 $notice($action('page-publish', $stream), 'Draft page not found.');
 bts_expect($snapshot() === $before, 'Page publisher cannot address a Stream record');

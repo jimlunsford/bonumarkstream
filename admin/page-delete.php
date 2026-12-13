@@ -6,7 +6,7 @@ bms_require_capability('manage_pages');
 bms_verify_csrf();
 // The form names the Page by its id (Work 65F) and the status it was shown
 // in; a form from a page opened before names it by that status and its file.
-$postId = bms_request_content_id($_POST);
+$postId = bms_request_content_id($_POST, 'post_id');
 $type = (string)($_POST['type'] ?? 'draft');
 $type = $type === 'published' ? 'published' : 'draft';
 $file = basename((string)($_POST['file'] ?? ''));

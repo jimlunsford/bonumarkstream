@@ -380,21 +380,21 @@ bms_admin_header('Content');
                     <?php if ($canPublishItem): ?>
                       <form method="post" action="<?= htmlspecialchars(bms_admin_url('pin.php'), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="id" value="<?= $postId ?>">
+                        <input type="hidden" name="post_id" value="<?= $postId ?>">
                         <input type="hidden" name="action" value="<?= $isPinned ? 'unpin' : 'pin' ?>">
                         <input type="hidden" name="return_to" value="<?= htmlspecialchars(bms_admin_url('content.php?status=' . rawurlencode($status)), ENT_QUOTES, 'UTF-8') ?>">
                         <button type="submit" class="content-action-button state-link"><?= $isPinned ? 'Unpin from Stream' : 'Pin to Stream' ?></button>
                       </form>
                       <form method="post" action="<?= htmlspecialchars(bms_admin_url('unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="id" value="<?= $postId ?>">
+                        <input type="hidden" name="post_id" value="<?= $postId ?>">
                         <button type="submit" class="content-action-button state-link">Move to drafts</button>
                       </form>
                     <?php endif; ?>
                   <?php elseif ($canPublishItem): ?>
                     <form method="post" action="<?= htmlspecialchars(bms_admin_url('publish.php'), ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                      <input type="hidden" name="id" value="<?= $postId ?>">
+                      <input type="hidden" name="post_id" value="<?= $postId ?>">
                       <input type="hidden" name="type" value="<?= htmlspecialchars($itemType, ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="return" value="content">
                       <button type="submit" class="content-action-button state-link">Publish</button>
@@ -403,7 +403,7 @@ bms_admin_header('Content');
                   <form method="post" action="<?= htmlspecialchars(bms_admin_url('delete.php'), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="type" value="<?= htmlspecialchars($itemType, ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="id" value="<?= $postId ?>">
+                    <input type="hidden" name="post_id" value="<?= $postId ?>">
                     <button type="submit" class="content-action-button danger-link">Move to Trash</button>
                   </form>
                 <?php endif; ?>

@@ -6,7 +6,7 @@ bms_verify_csrf();
 
 // The form names the draft or scheduled post by its id (Work 65F); a form
 // from a page opened before names it by its file.
-$postId = bms_request_content_id($_POST);
+$postId = bms_request_content_id($_POST, 'post_id');
 $file = basename($_POST['file'] ?? '');
 $return = (string)($_POST['return'] ?? 'edit');
 $type = (string)($_POST['type'] ?? 'draft');

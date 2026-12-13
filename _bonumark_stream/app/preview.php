@@ -39,7 +39,7 @@ function bms_preview_current_page_from_request(): array
     $currentSlug = '';
     // The editor names the post it edits by id (Work 65F); an editor opened
     // before that names its file.
-    $postId = bms_request_content_id($_POST);
+    $postId = bms_request_content_id($_POST, 'post_id');
     $file = basename((string)($_POST['file'] ?? ''));
     if ($postId > 0 || $file !== '') {
         $section = $contentKind === 'page' ? ($status === 'published' ? 'pages/published' : 'pages/drafts') : ($status === 'published' ? 'published' : 'drafts');

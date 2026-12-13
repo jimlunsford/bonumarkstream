@@ -434,8 +434,8 @@ function forcedTargets() {
     await attempt(prefix + 'notice-error', async () => {
       // The form names its post by its id; a tree from before names its file.
       await pinForm((form) => {
-        const field = form.querySelector('input[name="id"]') || form.querySelector('input[name="file"]');
-        field.value = field.name === 'id' ? '999999999' : 'no-such-post.md';
+        const field = form.querySelector('input[name="post_id"]') || form.querySelector('input[name="file"]');
+        field.value = field.name === 'post_id' ? '999999999' : 'no-such-post.md';
       });
       await page.locator('.stream-public-notice.is-error').waitFor();
       await record(prefix + 'notice-error');

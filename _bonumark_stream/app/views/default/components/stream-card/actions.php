@@ -54,7 +54,7 @@ $hasPinAction = (string)($data['pin_action'] ?? '') !== ''
                   <?php $pinning = (string)$data['pin_action'] === 'pin'; ?>
                   <form method="post" action="<?= htmlspecialchars((string)$data['pin_action_url'], ENT_QUOTES, 'UTF-8') ?>" class="stream-post-action-form stream-pin-form">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($data['pin_csrf'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="id" value="<?= (int)$data['pin_post_id'] ?>">
+                    <input type="hidden" name="post_id" value="<?= (int)$data['pin_post_id'] ?>">
                     <input type="hidden" name="action" value="<?= $pinning ? 'pin' : 'unpin' ?>">
                     <input type="hidden" name="return_to" value="<?= htmlspecialchars((string)($data['pin_return_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                     <button type="submit" class="stream-post-action-item stream-pin-button"><?= $pinning ? 'Pin to Stream' : 'Unpin from Stream' ?></button>
@@ -63,7 +63,7 @@ $hasPinAction = (string)($data['pin_action'] ?? '') !== ''
                 <?php if ($hasTrashAction): ?>
                   <form method="post" action="<?= htmlspecialchars((string)$trashAction['endpoint'], ENT_QUOTES, 'UTF-8') ?>" class="stream-post-action-form stream-trash-form" data-stream-trash-form data-stream-trash-single="<?= !empty($trashAction['single']) ? '1' : '0' ?>">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($trashAction['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="id" value="<?= (int)$trashAction['post_id'] ?>">
+                    <input type="hidden" name="post_id" value="<?= (int)$trashAction['post_id'] ?>">
                     <input type="hidden" name="content_hash" value="<?= htmlspecialchars((string)($trashAction['content_hash'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="return_to" value="<?= htmlspecialchars((string)($trashAction['return_to'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                     <button type="submit" class="stream-post-action-item stream-post-action-danger" data-stream-trash-submit>Move to trash</button>

@@ -6,7 +6,7 @@ bms_require_capability('manage_pages');
 bms_verify_csrf();
 // The form names the draft Page by its id (Work 65F); a form from a page
 // opened before names it by its file.
-$postId = bms_request_content_id($_POST);
+$postId = bms_request_content_id($_POST, 'post_id');
 $file = basename((string)($_POST['file'] ?? ''));
 try {
     $page = bms_admin_request_content($postId, ['pages/drafts'], 'pages/drafts', $file);

@@ -92,7 +92,7 @@ bms_admin_header('Edit Page', [
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="content_kind" value="page">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-    <input type="hidden" name="id" value="<?= $postId ?>">
+    <input type="hidden" name="post_id" value="<?= $postId ?>">
     <div class="editor-workspace">
       <div class="editor-primary-column">
         <?php bms_page_title_fields($page); ?>
@@ -116,18 +116,18 @@ bms_admin_header('Edit Page', [
     <?php if ($section !== 'pages/published'): ?>
       <form id="publish-draft-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('page-publish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="id" value="<?= $postId ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
       </form>
     <?php else: ?>
       <form id="unpublish-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('page-unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="id" value="<?= $postId ?>">
+        <input type="hidden" name="post_id" value="<?= $postId ?>">
       </form>
     <?php endif; ?>
     <form id="trash-post-action-form" method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete.php'), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-      <input type="hidden" name="id" value="<?= $postId ?>">
+      <input type="hidden" name="post_id" value="<?= $postId ?>">
     </form>
   </div>
 </section>

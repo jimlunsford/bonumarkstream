@@ -1735,7 +1735,7 @@
       form.dataset.streamTrashInitialized = '1';
 
       var submitButton = form.querySelector('[data-stream-trash-submit]');
-      var idInput = form.querySelector('input[name="id"]');
+      var idInput = form.querySelector('input[name="post_id"]');
       var postId = idInput ? idInput.value : '';
 
       form.addEventListener('submit', function (event) {
@@ -1789,7 +1789,7 @@
           }
 
           document.querySelectorAll('[data-stream-trash-form]').forEach(function (matchingForm) {
-            var matchingId = matchingForm.querySelector('input[name="id"]');
+            var matchingId = matchingForm.querySelector('input[name="post_id"]');
             if (!matchingId || matchingId.value !== postId) {
               return;
             }

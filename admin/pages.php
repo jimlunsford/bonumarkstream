@@ -228,20 +228,20 @@ bms_admin_header('Pages', [
                   <?php if ($itemStatus === 'published'): ?>
                     <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                      <input type="hidden" name="id" value="<?= $postId ?>">
+                      <input type="hidden" name="post_id" value="<?= $postId ?>">
                       <button type="submit" class="content-action-button state-link">Move to drafts</button>
                     </form>
                   <?php else: ?>
                     <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-publish.php'), ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                      <input type="hidden" name="id" value="<?= $postId ?>">
+                      <input type="hidden" name="post_id" value="<?= $postId ?>">
                       <button type="submit" class="content-action-button state-link">Publish page</button>
                     </form>
                   <?php endif; ?>
                   <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete.php'), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="type" value="<?= htmlspecialchars($itemStatus === 'published' ? 'published' : 'draft', ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="id" value="<?= $postId ?>">
+                    <input type="hidden" name="post_id" value="<?= $postId ?>">
                     <button type="submit" class="content-action-button danger-link">Move to Trash</button>
                   </form>
                 <?php endif; ?>

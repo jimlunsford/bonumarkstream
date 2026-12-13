@@ -151,7 +151,7 @@ bms_admin_header('Quick Edit', $headerActions);
   <form method="post">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-    <input type="hidden" name="id" value="<?= $postId ?>">
+    <input type="hidden" name="post_id" value="<?= $postId ?>">
 
     <label for="stream_title">Internal title</label>
     <input type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($page['title'], ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated as post text | site title if blank">
