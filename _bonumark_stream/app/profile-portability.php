@@ -1,6 +1,31 @@
 <?php
 require_once __DIR__ . '/profiles.php';
 
+/**
+ * The file a Profile image's stored path names, once links are followed:
+ * its real path, and its extension as the export names it ('.png', or ''
+ * for none it keeps). null when it is not a file inside media/.
+ */
+function bms_profile_portability_media_file(string $relative): ?array
+{
+    $realSource = realpath(bms_public_path($relative));
+    $realMediaRoot = realpath(bms_public_path('media'));
+    if ($realSource === false || $realMediaRoot === false || !is_file($realSource)) {
+        return null;
+    }
+
+    $mediaPrefix = rtrim(str_replace('\\', '/', $realMediaRoot), '/') . '/';
+    if (!str_starts_with(str_replace('\\', '/', $realSource), $mediaPrefix)) {
+        return null;
+    }
+
+    $extension = strtolower((string)pathinfo($realSource, PATHINFO_EXTENSION));
+    return [
+        'path' => $realSource,
+        'extension' => preg_match('/^[a-z0-9]{1,10}$/', $extension) === 1 ? '.' . $extension : '',
+    ];
+}
+
 function bms_profile_portability_export_media(array $user, array $identity): array
 {
     $media = [
@@ -30,25 +55,13 @@ function bms_profile_portability_export_media(array $user, array $identity): arr
             continue;
         }
 
-        $sourcePath = bms_public_path($relative);
-        $realSource = realpath($sourcePath);
-        $realMediaRoot = realpath(bms_public_path('media'));
-        if ($realSource === false || $realMediaRoot === false || !is_file($realSource)) {
+        $source = bms_profile_portability_media_file($relative);
+        if ($source === null) {
             continue;
         }
-
-        $mediaPrefix = rtrim(str_replace('\\', '/', $realMediaRoot), '/') . '/';
-        $sourceNormalized = str_replace('\\', '/', $realSource);
-        if (!str_starts_with($sourceNormalized, $mediaPrefix)) {
-            continue;
-        }
-
-        $extension = strtolower((string)pathinfo($realSource, PATHINFO_EXTENSION));
-        $extension = preg_match('/^[a-z0-9]{1,10}$/', $extension) === 1 ? '.' . $extension : '';
-        $exportPath = 'profile-media/' . $kind . $extension;
         $media[$kind] = [
-            'file' => $exportPath,
-            '_source_path' => $realSource,
+            'file' => 'profile-media/' . $kind . $source['extension'],
+            '_source_path' => $source['path'],
         ];
     }
 
@@ -62,24 +75,15 @@ function bms_profile_portability_export_media(array $user, array $identity): arr
         if ($relative === '') {
             continue;
         }
-        $sourcePath = bms_public_path($relative);
-        $realSource = realpath($sourcePath);
-        $realMediaRoot = realpath(bms_public_path('media'));
-        if ($realSource === false || $realMediaRoot === false || !is_file($realSource)) {
+        $source = bms_profile_portability_media_file($relative);
+        if ($source === null) {
             continue;
         }
-        $mediaPrefix = rtrim(str_replace('\\', '/', $realMediaRoot), '/') . '/';
-        $sourceNormalized = str_replace('\\', '/', $realSource);
-        if (!str_starts_with($sourceNormalized, $mediaPrefix)) {
-            continue;
-        }
-        $extension = strtolower((string)pathinfo($realSource, PATHINFO_EXTENSION));
-        $extension = preg_match('/^[a-z0-9]{1,10}$/', $extension) === 1 ? '.' . $extension : '';
         $media['photos'][] = [
-            'file' => 'profile-media/photo-' . $photoIndex . $extension,
+            'file' => 'profile-media/photo-' . $photoIndex . $source['extension'],
             'alt' => trim((string)($photo['alt'] ?? '')),
             'caption' => trim((string)($photo['caption'] ?? '')),
-            '_source_path' => $realSource,
+            '_source_path' => $source['path'],
         ];
         $photoIndex++;
     }

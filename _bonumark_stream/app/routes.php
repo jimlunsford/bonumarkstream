@@ -221,8 +221,8 @@ function bms_handle_account_route(): void
                     !empty($_POST['show_comment_count']),
                     !empty($_POST['show_member_since'])
                 );
-                bms_apply_current_user_avatar_from_request($_FILES, !empty($_POST['remove_avatar']));
-                bms_apply_current_user_profile_cover_from_request($_FILES, !empty($_POST['remove_cover_image']));
+                bms_apply_current_user_profile_image_from_request($_FILES, 'avatar', !empty($_POST['remove_avatar']));
+                bms_apply_current_user_profile_image_from_request($_FILES, 'cover', !empty($_POST['remove_cover_image']));
                 bms_apply_current_user_profile_photos_from_request($_POST, $_FILES);
                 bms_redirect(bms_url_path('account.php?section=profile'));
             }
@@ -292,8 +292,8 @@ function bms_handle_account_route(): void
         'profile_featured_stream_options' => $profileFeaturedOptions['stream'] ?? [],
         'profile_featured_page_options' => $profileFeaturedOptions['page'] ?? [],
         'profile_photo_rows' => $user ? bms_profile_photo_form_rows($profileIdentity, (int)$user['id']) : [],
-        'profile_cover_url' => $user ? bms_profile_cover_url($profileIdentity) : '',
-        'has_profile_cover' => $user ? bms_profile_cover_url($profileIdentity) !== '' : false,
+        'profile_cover_url' => $user ? bms_profile_image_url((string)($profileIdentity['cover_image_path'] ?? ''), 'cover') : '',
+        'has_profile_cover' => $user ? bms_profile_image_url((string)($profileIdentity['cover_image_path'] ?? ''), 'cover') !== '' : false,
         'profile_edit_url' => $user ? bms_url_path('account.php?section=profile') : '',
         'profile_export_url' => $user ? bms_url_path('profile-export.php') : '',
         'profile_export_available' => $user ? class_exists('ZipArchive') : false,

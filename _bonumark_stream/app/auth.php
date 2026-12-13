@@ -1457,15 +1457,13 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
     // An address the deleted account shared may now belong to one account.
     bms_users_claim_unique_emails();
 
-    if (function_exists('bms_user_avatar_delete_file')) {
-        bms_user_avatar_delete_file((string)($user['avatar_path'] ?? ''));
-    }
-    if ($profileCoverPath !== '' && function_exists('bms_profile_cover_delete_file')) {
-        bms_profile_cover_delete_file($profileCoverPath);
-    }
-    if ($profilePhotoPaths && function_exists('bms_profile_photo_delete_file')) {
+    if (function_exists('bms_profile_image_delete_file')) {
+        bms_profile_image_delete_file((string)($user['avatar_path'] ?? ''), 'avatar');
+        if ($profileCoverPath !== '') {
+            bms_profile_image_delete_file($profileCoverPath, 'cover');
+        }
         foreach ($profilePhotoPaths as $profilePhotoPath) {
-            bms_profile_photo_delete_file((string)$profilePhotoPath, $id);
+            bms_profile_image_delete_file((string)$profilePhotoPath, 'photo', $id);
         }
     }
 }
