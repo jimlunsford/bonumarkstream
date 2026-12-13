@@ -1261,7 +1261,9 @@ function bms_site_url(string $path = ''): string
  * address is returned as it is, and a path, with or without the site's
  * folder in front (as bms_url_path() returns it), is joined to the site URL.
  * An empty address stays empty. Share tags, Profile links and the sitemap
- * use it. ActivityPub keeps its own join to the site URL as written.
+ * use it. ActivityPub keeps its own join, to the site URL its serializers
+ * are given (bms_activitypub_absolute_url()), which gives a local address in
+ * a post the folder once in the same way (bms_activitypub_absolutize_html()).
  */
 function bms_site_absolute_url(string $pathOrUrl): string
 {

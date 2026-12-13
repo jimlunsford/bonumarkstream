@@ -755,6 +755,13 @@
       ]
     },
     {
+      "name": "Run ActivityPub folder addresses HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/activitypub-folder-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run remote reply text HTTP regression test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
