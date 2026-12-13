@@ -101,10 +101,26 @@ foreach ($pins['times'] as $pin) {
         shared_helpers_same($time((string)$pin['value']), $pin[$caller], 'Time of ' . json_encode($pin['value']) . ' for ' . $caller);
     }
 }
-// An import preview time of only spaces reads as now; the others read 0.
+// An import preview time of only spaces reads as main's code read it, which
+// depends on PHP: DateTimeImmutable reads it as now on PHP 8.3, and not on
+// PHP 8.4 or 8.5. The others read 0.
+$mainPreviewTimestamp = static function (string $value): int {
+    try {
+        return $value !== '' ? (new DateTimeImmutable($value, new DateTimeZone('UTC')))->getTimestamp() : 0;
+    } catch (Throwable $e) {
+        return 0;
+    }
+};
 $before = time();
 $spaces = bms_import_preview_timestamp('  ');
-shared_helpers_same($spaces >= $before && $spaces <= time() + 1, true, 'An import preview time of only spaces reads as now');
+$mainSpaces = $mainPreviewTimestamp('  ');
+$after = time();
+$readsAsNow = static fn(int $time): bool => $time >= $before && $time <= $after + 1;
+shared_helpers_same(
+    $readsAsNow($mainSpaces) ? $readsAsNow($spaces) : $spaces === $mainSpaces,
+    true,
+    'An import preview time of only spaces reads as main\'s code reads it on PHP ' . PHP_VERSION . ' (' . ($readsAsNow($mainSpaces) ? 'now' : (string)$mainSpaces) . ')'
+);
 shared_helpers_same(bms_scheduled_tasks_history_timestamp(['completed_at' => '  ']), 0, 'A task history time of only spaces reads 0');
 foreach ($pins['task_runs'] as $pin) {
     $run = ['source' => 'server_cron', 'status' => 'completed', 'completed_at' => $pin['completed_at']];
