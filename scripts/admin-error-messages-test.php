@@ -390,7 +390,7 @@ $stored = [
     ['_bonumark_stream/app/import-media.php', "'Could not import media ' . \$url . ': ' . bms_failure_message(\$e, ", 'An import media warning'],
     ['_bonumark_stream/app/importers.php', "'Could not restore media ' . basename(\$original) . ': ' . bms_failure_message(\$e, ", 'A media restore warning'],
     ['_bonumark_stream/app/media.php', "\$results['messages'][] = bms_failure_message(\$e, ", 'A bulk media action result'],
-    ['_bonumark_stream/app/media.php', "'message' => bms_failure_message(\$e, 'Its image sizes could not be made", 'An image size result'],
+    ['_bonumark_stream/app/media-variants.php', "'message' => bms_failure_message(\$e, 'Its image sizes could not be made", 'An image size result'],
     ['_bonumark_stream/app/importers/BlueskyArchiveImporter.php', "'Bluesky archive import failed during preview: ' . bms_failure_message(\$e, ", 'A Bluesky archive preview error'],
     ['_bonumark_stream/app/importers/TwitterArchiveImporter.php', "'Twitter/X archive import failed during preview: ' . bms_failure_message(\$e, ", 'A Twitter/X archive preview error'],
 ];
