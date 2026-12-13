@@ -279,6 +279,13 @@ try {
         preg_match_all('/<link rel="stylesheet" href="([^"]+)"/', $first['body'], $stylesheets);
         bts_check(count($stylesheets[1]) === 3 && array_filter($stylesheets[1], static fn(string $href): bool => !str_starts_with(html_entity_decode($href, ENT_QUOTES, 'UTF-8'), $p . '/assets/')) === [], $tag . 'The installer loads its stylesheets from ' . $p . '/assets/');
         bts_check(str_contains($first['body'], 'action="' . htmlspecialchars($p . '/install.php?step=key', ENT_QUOTES, 'UTF-8') . '"'), $tag . 'The setup key form posts to ' . $p . '/install.php');
+        // Work 65G: the installer names the site's icon as the sign-in page
+        // does: the empty icon at the site root, so the browser asks for no
+        // missing /favicon.ico, and none in a folder, where /favicon.ico
+        // belongs to the address above the site.
+        preg_match('~<head\b.*?</head>~is', $first['body'], $installerHead);
+        preg_match_all('~<link\b[^>]*\brel=["\'](?:shortcut )?icon["\'][^>]*>~i', $installerHead[0] ?? '', $installerIcons);
+        bts_check_same($installerIcons[0], $p === '' ? ['<link rel="icon" href="data:,">'] : [], $tag . ($p === '' ? 'The installer names one empty icon' : 'The installer in a folder names no icon'));
         $setCookies = array_map(static fn(string $line): string => trim((string)preg_replace('/^Set-Cookie:/i', '', $line)), bts_set_cookies($first));
         $sessionCookie = array_values(array_filter($setCookies, static fn(string $cookie): bool => str_starts_with($cookie, 'bms_session_')));
         bts_check($sessionCookie !== [] && preg_match('#;\s*path=' . preg_quote($p . '/', '#') . '(?:;|$)#i', $sessionCookie[0]) === 1, $tag . 'The installer session cookie is limited to ' . $p . '/');

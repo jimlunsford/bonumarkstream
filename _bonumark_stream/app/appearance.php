@@ -144,21 +144,27 @@ function bms_site_favicon_view_data(): array
     ];
 }
 
-function bms_site_favicon_tags(): string
+/**
+ * The site's icon tags for a page's head: the Site Identity favicon, or the
+ * empty icon of bms_site_favicon_placeholder_tags(). $xml writes each tag
+ * closed, as an XML document such as the sitemap's styled view needs.
+ */
+function bms_site_favicon_tags(bool $xml = false): string
 {
     $favicon = bms_site_favicon_view_data();
     $url = trim((string)($favicon['url'] ?? ''));
     if ($url === '') {
-        return bms_site_favicon_placeholder_tags();
+        return bms_site_favicon_placeholder_tags($xml);
     }
 
+    $end = $xml ? '/>' : '>';
     $safeUrl = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
     $mime = trim((string)($favicon['mime'] ?? ''));
     $typeAttribute = $mime !== '' ? ' type="' . htmlspecialchars($mime, ENT_QUOTES, 'UTF-8') . '"' : '';
-    $tags = '  <link rel="icon" href="' . $safeUrl . '"' . $typeAttribute . '>' . "\n";
-    $tags .= '  <link rel="shortcut icon" href="' . $safeUrl . '"' . $typeAttribute . '>' . "\n";
+    $tags = '  <link rel="icon" href="' . $safeUrl . '"' . $typeAttribute . $end . "\n";
+    $tags .= '  <link rel="shortcut icon" href="' . $safeUrl . '"' . $typeAttribute . $end . "\n";
     if (!empty($favicon['apple_touch_icon'])) {
-        $tags .= '  <link rel="apple-touch-icon" href="' . $safeUrl . '">' . "\n";
+        $tags .= '  <link rel="apple-touch-icon" href="' . $safeUrl . '"' . $end . "\n";
     }
     return $tags;
 }
@@ -172,14 +178,38 @@ function bms_site_favicon_tags(): string
  * favicon.ico beside index.php, and a static site export, whose host may
  * serve one, name no icon, as before.
  */
-function bms_site_favicon_placeholder_tags(): string
+function bms_site_favicon_placeholder_tags(bool $xml = false): string
 {
     if (bms_base_path() !== ''
         || is_file(bms_public_path('favicon.ico'))
         || (function_exists('bms_static_site_export_rendering') && bms_static_site_export_rendering())) {
         return '';
     }
-    return '  <link rel="icon" href="data:,">' . "\n";
+    return '  <link rel="icon" href="data:,"' . ($xml ? '/>' : '>') . "\n";
+}
+
+/**
+ * The head of the pages that stand outside the Admin shell and share the
+ * sign-in screen's look: the sign-in page and the installer. It names the
+ * site's icon as every other page does (bms_site_favicon_tags()), and ends
+ * with the opening body tag. $headTags go before the stylesheets, $scripts
+ * after them.
+ */
+function bms_sign_in_page_head(string $title, string $headTags = '', string $scripts = ''): string
+{
+    $styleUrl = htmlspecialchars(bms_asset_url('assets/style.css'), ENT_QUOTES, 'UTF-8');
+    $adminStyleUrl = htmlspecialchars(bms_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
+    $adminShellStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
+    return "<!doctype html>\n<html lang=\"en\">\n<head>\n"
+        . "  <meta charset=\"utf-8\">\n"
+        . "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        . '  <title>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . "</title>\n"
+        . bms_site_favicon_tags() . $headTags
+        . '  <link rel="stylesheet" href="' . $styleUrl . "\">\n"
+        . '  <link rel="stylesheet" href="' . $adminStyleUrl . "\">\n"
+        . '  <link rel="stylesheet" href="' . $adminShellStyleUrl . "\">\n"
+        . $scripts
+        . "</head>\n<body class=\"bonumark-admin-login\">\n";
 }
 
 function bms_default_navigation_items(): array

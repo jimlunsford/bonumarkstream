@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/pages.php';
 require_once __DIR__ . '/profiles.php';
+require_once __DIR__ . '/appearance.php';
 
 function bms_sitemap_enabled(): bool
 {
@@ -239,6 +240,10 @@ function bms_sitemap_url_entries(?array $streamPosts = null, ?array $pages = nul
 function bms_render_sitemap_xsl(): string
 {
     $stylesheetHref = bms_xml_escape(bms_asset_url('assets/sitemap.css'));
+    // The site's icon, as every page names it, in XML syntax. A brace in an
+    // attribute of the XSL would start an expression, so each is doubled.
+    $iconTags = strtr(rtrim(bms_site_favicon_tags(true)), ['{' => '{{', '}' => '}}']);
+    $iconTags = $iconTags !== '' ? "\n        " . trim(str_replace("\n  ", "\n        ", $iconTags)) : '';
     return <<<XSL
 <?xml version="1.0" encoding="UTF-8"?>
 <xsl:stylesheet version="1.0"
@@ -250,7 +255,7 @@ function bms_render_sitemap_xsl(): string
       <head>
         <meta charset="UTF-8"/>
         <meta name="viewport" content="width=device-width, initial-scale=1"/>
-        <title>Bonumark Stream Sitemap</title>
+        <title>Bonumark Stream Sitemap</title>{$iconTags}
         <link rel="stylesheet" href="{$stylesheetHref}"/>
       </head>
       <body>

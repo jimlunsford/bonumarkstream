@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/_bonumark_stream/app/database.php';
 require_once __DIR__ . '/_bonumark_stream/app/install-key.php';
+require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
 
 bms_send_security_headers();
 
@@ -224,12 +225,9 @@ function bm_seed_database(PDO $pdo, string $prefix, array $site, array $admin): 
 function bm_installer_header(string $title): void
 {
     bms_send_security_headers();
-    $styleUrl = htmlspecialchars(bms_asset_url('assets/style.css'), ENT_QUOTES, 'UTF-8');
-    $adminStyleUrl = htmlspecialchars(bms_asset_url('assets/admin.css'), ENT_QUOTES, 'UTF-8');
-    $adminShellStyleUrl = htmlspecialchars(bms_asset_url('assets/admin-shell.css'), ENT_QUOTES, 'UTF-8');
-    $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
-    // The installer shares the sign-in screen's Admin color tokens.
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . $safeTitle . '</title><link rel="stylesheet" href="' . $styleUrl . '"><link rel="stylesheet" href="' . $adminStyleUrl . '"><link rel="stylesheet" href="' . $adminShellStyleUrl . '"></head><body class="bonumark-admin-login"><main class="admin-wrap narrow install-wrap"><p class="eyebrow">Bonumark Stream install</p><h1>' . $safeTitle . '</h1>';
+    // The installer shares the sign-in page's header: its Admin color
+    // tokens, and the site's icon.
+    echo bms_sign_in_page_head($title) . '<main class="admin-wrap narrow install-wrap"><p class="eyebrow">Bonumark Stream install</p><h1>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h1>';
 }
 
 function bm_installer_footer(): void
