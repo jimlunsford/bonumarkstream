@@ -161,7 +161,12 @@ try {
     $commitAttempted = true;
     bms_db()->commit();
     $transactionStarted = false;
-    $successReturn = $submitAction === 'continue' ? bms_admin_url('edit.php?type=draft&file=' . rawurlencode($filename)) : $returnTo;
+    $successReturn = $returnTo;
+    if ($submitAction === 'continue') {
+        // The full editor addresses the new draft by its id (Work 65F).
+        $createdDraft = bms_find_database_content_by_markdown_path('drafts', $filename);
+        $successReturn = $createdDraft ? bms_admin_content_edit_url($createdDraft) : bms_admin_url('edit.php?type=draft&file=' . rawurlencode($filename));
+    }
     bms_composer_complete_request($requestKey, $successReturn);
 
     if ($submitAction === 'continue') {

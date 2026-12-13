@@ -4,7 +4,14 @@ require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 
-$slug = trim((string)($_GET['slug'] ?? ''));
+// A post's revisions are addressed by its id (Work 65F): post_id lists the
+// revisions of that Stream Post or Page, in any status. The older address by
+// slug, with type=page for a Page, redirects to the post's id, or still lists
+// the revisions with that slug when no post has it.
+$byPostId = isset($_GET['post_id']);
+$postId = $byPostId ? bms_request_content_id($_GET, 'post_id') : 0;
+$listPost = $byPostId ? bms_revision_list_post($postId) : null;
+$slug = $byPostId ? (string)($listPost['slug'] ?? '') : trim((string)($_GET['slug'] ?? ''));
 $viewId = (int)($_GET['view'] ?? 0);
 $viewRevision = $viewId > 0 ? bms_get_revision($viewId) : null;
 if ($viewRevision) {
@@ -12,14 +19,21 @@ if ($viewRevision) {
 }
 // The revisions of Stream Posts, or with type=page of Pages; a revision
 // that is open is listed with its own kind.
-$postType = isset($_GET['type']) ? ((string)$_GET['type'] === 'page' ? 'page' : 'stream') : ($viewRevision ? bms_revision_post_type($viewRevision) : 'stream');
+$postType = $listPost !== null ? (string)$listPost['post_type'] : (isset($_GET['type']) ? ((string)$_GET['type'] === 'page' ? 'page' : 'stream') : ($viewRevision ? bms_revision_post_type($viewRevision) : 'stream'));
 $isPage = $postType === 'page';
 if ($isPage) {
     bms_require_capability('manage_pages');
 }
-$revisions = bms_list_revisions($slug !== '' ? $slug : null, 150, $postType);
-$listUrl = static function (array $query) use ($isPage): string {
-    $query = array_filter(['type' => $isPage ? 'page' : ''] + $query, static fn(string $value): bool => $value !== '');
+if (!$byPostId && $slug !== '') {
+    bms_admin_redirect_to_content_id('revisions.php', bms_revision_list_post_id($slug, $postType), ['type', 'slug'], 'post_id');
+}
+// An id that names no post lists nothing.
+$revisions = $byPostId && $listPost === null ? [] : bms_list_revisions($slug !== '' ? $slug : null, 150, $postType);
+$listUrl = static function (array $query) use ($isPage, $listPost, $postId): string {
+    $query = $listPost !== null
+        ? ['post_id' => (string)$postId, 'view' => (string)($query['view'] ?? '')]
+        : ['type' => $isPage ? 'page' : ''] + $query;
+    $query = array_filter($query, static fn(string $value): bool => $value !== '');
     return bms_admin_url('revisions.php' . ($query !== [] ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : ''));
 };
 

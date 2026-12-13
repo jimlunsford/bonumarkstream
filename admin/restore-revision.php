@@ -8,6 +8,23 @@ $id = (int)($_POST['revision_id'] ?? 0);
 $mode = (string)($_POST['restore_mode'] ?? 'draft');
 $isPage = false;
 
+/**
+ * The editor of the post a restore wrote, by its id (Work 65F): the one post
+ * of its type with its slug in $status, which the address by file named.
+ */
+function bms_restored_revision_editor_url(array $page, string $status, bool $isPage): string
+{
+    $postId = (int)($page['post_id'] ?? 0);
+    if ($postId < 1) {
+        $restored = bms_find_database_content_by_slug_status((string)($page['slug'] ?? ''), $status, $isPage ? 'page' : 'stream');
+        $postId = (int)($restored['post_id'] ?? 0);
+    }
+    $editor = $isPage ? 'page-edit.php' : 'edit.php';
+    return $postId > 0
+        ? bms_admin_url($editor . '?id=' . $postId)
+        : bms_admin_url($editor . '?type=' . urlencode($status) . '&file=' . urlencode((string)($page['filename'] ?? '')));
+}
+
 try {
     $revision = bms_get_revision($id);
     if (!$revision) {
@@ -16,19 +33,18 @@ try {
     bms_require_revision_access($revision);
     // A Page's revision opens the Page editor; a Stream Post's, the post editor.
     $isPage = bms_revision_post_type($revision) === 'page';
-    $editor = $isPage ? 'page-edit.php' : 'edit.php';
 
     if ($mode === 'current') {
         $page = bms_restore_revision_over_current($id);
         $type = ($page['restored_status'] ?? 'draft') === 'published' ? 'published' : 'draft';
         $what = $isPage ? ($type === 'published' ? 'published page' : 'draft page') : ($type === 'published' ? 'published stream post' : 'draft');
         bms_flash('Revision restored over the current ' . $what . ': “' . $page['title'] . '”.', 'success');
-        bms_redirect(bms_admin_url($editor . '?type=' . urlencode($type) . '&file=' . urlencode((string)$page['filename'])));
+        bms_redirect(bms_restored_revision_editor_url($page, $type, $isPage));
     }
 
     $page = bms_restore_revision_as_draft($id);
     bms_flash('Revision restored as a new ' . ($isPage ? 'draft page' : 'draft') . ': “' . $page['title'] . '”. Review it before publishing.', 'success');
-    bms_redirect(bms_admin_url($editor . '?type=draft&file=' . urlencode((string)$page['filename'])));
+    bms_redirect(bms_restored_revision_editor_url($page, 'draft', $isPage));
 } catch (Throwable $e) {
     bms_log_admin_exception('restore-revision', $e);
 

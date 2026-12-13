@@ -37,11 +37,15 @@ function bms_preview_current_page_from_request(): array
     $type = (string)($_POST['type'] ?? $_POST['stream_status'] ?? 'draft');
     $status = $type === 'published' ? 'published' : 'draft';
     $currentSlug = '';
+    // The editor names the post it edits by id (Work 65F); an editor opened
+    // before that names its file.
+    $postId = bms_request_content_id($_POST);
     $file = basename((string)($_POST['file'] ?? ''));
-    if ($file !== '') {
+    if ($postId > 0 || $file !== '') {
         $section = $contentKind === 'page' ? ($status === 'published' ? 'pages/published' : 'pages/drafts') : ($status === 'published' ? 'published' : 'drafts');
-        $existing = bms_find_database_content_by_markdown_path($section, $file);
+        $existing = bms_admin_request_content($postId, [$section], $section, $file);
         if ($existing) {
+            $file = $postId > 0 ? (string)$existing['filename'] : $file;
             bms_require_content_file_access($section, $file, 'edit_content', $existing);
             $currentSlug = (string)($existing['slug'] ?? pathinfo($file, PATHINFO_FILENAME));
         }

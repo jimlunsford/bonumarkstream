@@ -5,7 +5,12 @@ require_once __DIR__ . '/../_bonumark_stream/app/scheduler.php';
 require_once __DIR__ . '/_layout.php';
 bms_require_login();
 
-$type = $_GET['type'] ?? ($_POST['type'] ?? 'draft');
+// Quick Edit names the post by its id (Work 65F), as the editor does: its
+// form also sends the status it was opened in, and an address or a form
+// with the section and the file still works.
+$postId = bms_request_content_id($_GET);
+$requestedType = $_GET['type'] ?? ($_POST['type'] ?? null);
+$type = $requestedType ?? 'draft';
 $type = in_array($type, ['published', 'scheduled'], true) ? $type : 'draft';
 $file = basename($_GET['file'] ?? ($_POST['file'] ?? ''));
 $section = match ($type) {
@@ -14,15 +19,18 @@ $section = match ($type) {
     default => 'drafts',
 };
 
-$page = null;
-if ($file !== '') {
-    $page = bms_find_database_content_by_markdown_path($section, $file);
-}
-if ($file === '' || !$page) {
+$page = bms_admin_request_content($postId, $requestedType !== null ? [$section] : ['drafts', 'published', 'scheduled'], $section, $file);
+if (!$page) {
     bms_admin_error_page('Stream post not found', 'The requested Stream Post could not be found.', 404);
 }
+$postId = (int)$page['post_id'];
+$section = (string)$page['section'];
+$type = $section === 'drafts' ? 'draft' : $section;
+$file = (string)$page['filename'];
+$quickEditUrl = bms_admin_url('quick-edit.php?id=' . $postId);
 
 bms_require_content_file_access($section, $file, 'edit_content', $page);
+bms_admin_redirect_to_content_id('quick-edit.php', $postId);
 $originalAuthorId = bms_content_author_id_for_file($section, $file);
 if ($originalAuthorId === null && (int)($page['author_id'] ?? 0) > 0) {
     $originalAuthorId = (int)$page['author_id'];
@@ -51,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             bms_log_admin_exception('quick-edit', $e);
 
             bms_admin_flash_exception($e, 'Quick edit failed. Please try again.');
-            bms_redirect(bms_admin_url('quick-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+            bms_redirect($quickEditUrl);
         }
     }
 
@@ -108,25 +116,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($targetStatus === 'published') {
             bms_flash('Quick edit saved. The live stream post is current through dynamic rendering.', 'success');
-            bms_redirect(bms_admin_url('quick-edit.php?type=published&file=' . urlencode($newFilename)));
+            bms_redirect($quickEditUrl);
         }
         if ($targetStatus === 'scheduled') {
             bms_flash('Quick edit saved. Scheduled for ' . bms_format_scheduled_datetime((string)$scheduledAtUtc) . '.', 'success');
-            bms_redirect(bms_admin_url('quick-edit.php?type=scheduled&file=' . urlencode($newFilename)));
+            bms_redirect($quickEditUrl);
         }
         bms_flash($section === 'scheduled' ? 'Schedule canceled. Draft details were updated.' : 'Quick edit saved. Draft details were updated.', 'success');
-        bms_redirect(bms_admin_url('quick-edit.php?type=draft&file=' . urlencode($newFilename)));
+        bms_redirect($quickEditUrl);
     } catch (Throwable $e) {
         bms_log_admin_exception('quick-edit', $e);
 
         bms_admin_flash_exception($e, 'Quick edit failed. Please try again.');
-        bms_redirect(bms_admin_url('quick-edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)));
+        bms_redirect($quickEditUrl);
     }
 }
 
 $headerActions = [
     ['label' => 'All Stream Posts', 'href' => bms_admin_url('content.php'), 'style' => 'secondary'],
-    ['label' => 'Full Editor', 'href' => bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)), 'style' => 'primary'],
+    ['label' => 'Full Editor', 'href' => bms_admin_url('edit.php?id=' . $postId), 'style' => 'primary'],
 ];
 if ($type === 'published') {
     $headerActions[] = bms_view_stream_post_action($page, 'View Post');
@@ -143,7 +151,7 @@ bms_admin_header('Quick Edit', $headerActions);
   <form method="post">
     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <input type="hidden" name="type" value="<?= htmlspecialchars($type, ENT_QUOTES, 'UTF-8') ?>">
-    <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+    <input type="hidden" name="id" value="<?= $postId ?>">
 
     <label for="stream_title">Internal title</label>
     <input type="text" id="stream_title" name="stream_title" value="<?= htmlspecialchars($page['title'], ENT_QUOTES, 'UTF-8') ?>" maxlength="180" placeholder="Generated as post text | site title if blank">
@@ -190,7 +198,7 @@ bms_admin_header('Quick Edit', $headerActions);
     <div class="form-actions-row">
       <button type="submit">Save Quick Edit</button>
       <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('content.php'), ENT_QUOTES, 'UTF-8') ?>">Cancel</a>
-      <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('edit.php?type=' . urlencode($type) . '&file=' . urlencode($file)), ENT_QUOTES, 'UTF-8') ?>">Open Full Editor</a>
+      <a class="button-link secondary" href="<?= htmlspecialchars(bms_admin_url('edit.php?id=' . $postId), ENT_QUOTES, 'UTF-8') ?>">Open Full Editor</a>
     </div>
   </form>
 </section>

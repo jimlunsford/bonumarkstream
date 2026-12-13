@@ -160,15 +160,13 @@ bms_admin_header('Pages', [
       <?php foreach ($items as $item): ?>
         <?php
           $itemStatus = (string)($item['content_status'] ?? 'draft');
-          $file = (string)($item['filename'] ?? '');
+          $postId = (int)($item['post_id'] ?? 0);
           $titleText = trim((string)($item['title'] ?? '')) ?: 'Untitled Page';
           $slug = trim((string)($item['slug'] ?? ''));
           $previewText = bms_pages_admin_preview_text($item);
           $viewUrl = $itemStatus === 'published' ? bms_page_url_for_page($item) : '';
           $displayUrl = $slug !== '' ? bms_page_url($slug) : '';
-          $editUrl = $itemStatus !== 'trash'
-              ? bms_admin_url('page-edit.php?type=' . ($itemStatus === 'published' ? 'published' : 'draft') . '&file=' . rawurlencode($file))
-              : '';
+          $editUrl = $itemStatus !== 'trash' ? bms_admin_url('page-edit.php?id=' . $postId) : '';
           $displayDate = $itemStatus === 'trash'
               ? bms_format_stored_datetime((string)($item['deleted_at'] ?? ''))
               : trim((string)($item['date'] ?? ''));
@@ -224,26 +222,26 @@ bms_admin_header('Pages', [
                     <button type="submit" class="content-action-button danger-link" aria-describedby="page-delete-warning-<?= (int)($item['trash_id'] ?? 0) ?>">Delete permanently</button>
                   </form>
                 <?php else: ?>
-                  <a href="<?= htmlspecialchars(bms_admin_url('preview.php?type=' . ($itemStatus === 'published' ? 'page-published' : 'page-draft') . '&file=' . rawurlencode($file)), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">Preview</a>
+                  <a href="<?= htmlspecialchars(bms_admin_url('preview.php?id=' . $postId), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">Preview</a>
                   <?php if ($viewUrl !== ''): ?><a href="<?= htmlspecialchars($viewUrl, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">View page</a><?php endif; ?>
-                  <a href="<?= htmlspecialchars(bms_admin_url('revisions.php?type=page&slug=' . urlencode((string)($item['slug'] ?? ''))), ENT_QUOTES, 'UTF-8') ?>">Revisions</a>
+                  <a href="<?= htmlspecialchars(bms_admin_url('revisions.php?post_id=' . $postId), ENT_QUOTES, 'UTF-8') ?>">Revisions</a>
                   <?php if ($itemStatus === 'published'): ?>
                     <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                      <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+                      <input type="hidden" name="id" value="<?= $postId ?>">
                       <button type="submit" class="content-action-button state-link">Move to drafts</button>
                     </form>
                   <?php else: ?>
                     <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-publish.php'), ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                      <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+                      <input type="hidden" name="id" value="<?= $postId ?>">
                       <button type="submit" class="content-action-button state-link">Publish page</button>
                     </form>
                   <?php endif; ?>
                   <form method="post" action="<?= htmlspecialchars(bms_admin_url('page-delete.php'), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="type" value="<?= htmlspecialchars($itemStatus === 'published' ? 'published' : 'draft', ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="id" value="<?= $postId ?>">
                     <button type="submit" class="content-action-button danger-link">Move to Trash</button>
                   </form>
                 <?php endif; ?>

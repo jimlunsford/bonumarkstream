@@ -4,12 +4,23 @@ require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
 bms_require_login();
 bms_verify_csrf();
 
+// The form names the published post by its id (Work 65F); a form from a
+// page opened before names it by its file. The owner goes back to the post's
+// editor.
+$postId = bms_request_content_id($_POST);
 $file = basename((string)($_POST['file'] ?? ''));
-$returnTo = $file !== ''
-    ? bms_admin_url('edit.php?type=published&file=' . rawurlencode($file))
-    : bms_admin_url('content.php?status=published');
-
-$page = $file !== '' ? bms_find_database_content_by_markdown_path('published', $file) : null;
+$page = $postId > 0 || $file !== '' ? bms_admin_request_content($postId, ['published'], 'published', $file) : null;
+if (is_array($page)) {
+    $file = (string)$page['filename'];
+    $returnTo = bms_admin_content_edit_url($page);
+} elseif ($postId > 0) {
+    $file = '';
+    $returnTo = bms_admin_url('edit.php?id=' . $postId);
+} else {
+    $returnTo = $file !== ''
+        ? bms_admin_url('edit.php?type=published&file=' . rawurlencode($file))
+        : bms_admin_url('content.php?status=published');
+}
 bms_require_content_file_access('published', $file, 'publish_content', is_array($page) ? $page : []);
 
 if (!is_array($page) || !bms_is_stream_post($page)) {

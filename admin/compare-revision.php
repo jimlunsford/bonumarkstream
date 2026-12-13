@@ -55,8 +55,11 @@ foreach (['published', 'draft'] as $status) {
     }
 }
 $diff = bms_diff_lines($revisionSource, $currentSource);
+// The revisions of the post this revision belongs to, by the post's id; by
+// slug only when no post has the revision's slug any more.
+$revisionsPostId = bms_revision_list_post_id((string)$revision['slug'], $postType);
 bms_admin_header('Compare Revision', [
-    ['label' => 'Revisions', 'href' => bms_admin_url('revisions.php?' . ($postType === 'page' ? 'type=page&' : '') . 'slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
+    ['label' => 'Revisions', 'href' => bms_admin_url($revisionsPostId > 0 ? 'revisions.php?post_id=' . $revisionsPostId : 'revisions.php?' . ($postType === 'page' ? 'type=page&' : '') . 'slug=' . urlencode((string)$revision['slug'])), 'style' => 'secondary'],
 ], $postType === 'page' ? 'page-edit.php' : '');
 ?>
 <section class="panel page-intro-panel"><p class="eyebrow">Revision comparison</p><h2><?= htmlspecialchars((string)($revision['title'] ?: $revision['slug']), ENT_QUOTES, 'UTF-8') ?></h2><p class="meta">Revision from <?= htmlspecialchars(bms_format_stored_datetime((string)$revision['created_at']), ENT_QUOTES, 'UTF-8') ?> compared to <?= htmlspecialchars($currentLabel !== '' ? $currentLabel : 'current content not found', ENT_QUOTES, 'UTF-8') ?>.</p></section>

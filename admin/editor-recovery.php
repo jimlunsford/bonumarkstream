@@ -47,14 +47,9 @@ try {
 $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
 $statusLabel = static fn(array $item): string => match ($item['status']) { 'published' => 'Published', 'scheduled' => 'Scheduled', default => 'Draft' };
 $typeLabel = static fn(array $item): string => $item['post_type'] === 'page' ? 'Page' : 'Stream Post';
-$editUrl = static function (array $item): string {
-    if ($item['post_type'] === 'page') {
-        return bms_admin_url('page-edit.php?type=' . ($item['status'] === 'published' ? 'published' : 'draft') . '&file=' . rawurlencode($item['filename']));
-    }
-    return bms_admin_url('edit.php?type=' . rawurlencode($item['status']) . '&file=' . rawurlencode($item['filename']));
-};
-$revisionUrl = static fn(array $item, array $revision): string => bms_admin_url('revisions.php?' . ($item['post_type'] === 'page' ? 'type=page&' : '') . 'view=' . (int)($revision['id'] ?? 0) . '&slug=' . rawurlencode($item['slug']));
-$revisionsUrl = static fn(array $item): string => bms_admin_url('revisions.php?' . ($item['post_type'] === 'page' ? 'type=page&' : '') . 'slug=' . rawurlencode($item['slug']));
+$editUrl = static fn(array $item): string => bms_admin_url(($item['post_type'] === 'page' ? 'page-edit.php' : 'edit.php') . '?id=' . (int)$item['post_id']);
+$revisionUrl = static fn(array $item, array $revision): string => bms_admin_url('revisions.php?post_id=' . (int)$item['post_id'] . '&view=' . (int)($revision['id'] ?? 0));
+$revisionsUrl = static fn(array $item): string => bms_admin_url('revisions.php?post_id=' . (int)$item['post_id']);
 $title = static fn(array $item): string => $item['title'] !== '' ? $item['title'] : 'Untitled';
 $where = static function (array $block): string {
     if ($block['insert'] !== null) {

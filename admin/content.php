@@ -35,12 +35,32 @@ function bms_content_selected_items(): array
             continue;
         }
         $type = in_array($parts[0], ['published', 'scheduled'], true) ? $parts[0] : 'draft';
+        // A post is selected by its id (Work 65F); a list opened before
+        // selects it by its file, which always ends in .md.
+        if (preg_match('/^[1-9][0-9]{0,17}$/', $parts[1]) === 1) {
+            $items[] = ['type' => $type, 'post_id' => (int)$parts[1], 'file' => ''];
+            continue;
+        }
         $file = basename($parts[1]);
         if ($file !== '') {
-            $items[] = ['type' => $type, 'file' => $file];
+            $items[] = ['type' => $type, 'post_id' => 0, 'file' => $file];
         }
     }
     return $items;
+}
+
+/**
+ * The post a bulk item names by its id, while it is in one of $sections, as
+ * [the post, its file]; [null, ''] when it is not. An item from a list opened
+ * before names its file, which the action looks up as it did: [null, file].
+ */
+function bms_content_selected_post(array $item, array $sections): array
+{
+    if ((int)$item['post_id'] < 1) {
+        return [null, (string)$item['file']];
+    }
+    $page = bms_find_database_content_by_id((int)$item['post_id'], $sections);
+    return [$page, $page !== null ? (string)$page['filename'] : ''];
 }
 
 $status = $_GET['status'] ?? 'all';
@@ -67,16 +87,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     foreach ($selected as $item) {
         try {
             if ($bulkAction === 'publish' && in_array($item['type'], ['draft', 'scheduled'], true)) {
-                bms_require_content_file_access($item['type'] === 'scheduled' ? 'scheduled' : 'drafts', $item['file'], 'publish_content');
-                bms_publish_file($item['file']);
+                [$page, $file] = bms_content_selected_post($item, ['drafts', 'scheduled']);
+                bms_require_content_file_access($item['type'] === 'scheduled' ? 'scheduled' : 'drafts', $file, 'publish_content');
+                if ($item['post_id'] > 0 && $page === null) {
+                    throw new RuntimeException('Draft or scheduled post not found.');
+                }
+                bms_publish_file($file, $page);
                 $done++;
             } elseif ($bulkAction === 'unpublish' && $item['type'] === 'published') {
-                bms_require_content_file_access('published', $item['file'], 'publish_content');
-                bms_unpublish_file($item['file']);
+                [$page, $file] = bms_content_selected_post($item, ['published']);
+                bms_require_content_file_access('published', $file, 'publish_content');
+                if ($item['post_id'] > 0 && $page === null) {
+                    throw new RuntimeException('Published stream post not found.');
+                }
+                bms_unpublish_file($file, $page);
                 $done++;
             } elseif ($bulkAction === 'trash' && in_array($item['type'], ['draft', 'scheduled', 'published'], true)) {
-                bms_require_content_file_access($item['type'] === 'published' ? 'published' : ($item['type'] === 'scheduled' ? 'scheduled' : 'drafts'), $item['file'], 'edit_content');
-                bms_delete_content_file($item['type'], $item['file']);
+                $section = $item['type'] === 'published' ? 'published' : ($item['type'] === 'scheduled' ? 'scheduled' : 'drafts');
+                [$page, $file] = bms_content_selected_post($item, [$section]);
+                bms_require_content_file_access($section, $file, 'edit_content');
+                if ($item['post_id'] > 0 && $page === null) {
+                    throw new RuntimeException('Content record not found.');
+                }
+                bms_delete_content_file($item['type'], $file, $page);
                 if ($item['type'] === 'published') {
                 }
                 $done++;
@@ -268,6 +301,7 @@ bms_admin_header('Content');
           $itemStatus = (string)($item['content_status'] ?? 'draft');
           $itemType = $itemStatus === 'published' ? 'published' : ($itemStatus === 'scheduled' ? 'scheduled' : ($itemStatus === 'trash' ? 'trash' : 'draft'));
           $file = (string)($item['filename'] ?? '');
+          $postId = (int)($item['post_id'] ?? 0);
           $canPublishItem = $itemStatus !== 'trash' ? bms_current_user_can('publish_content', bms_content_subject_for_file($itemStatus === 'published' ? 'published' : ($itemStatus === 'scheduled' ? 'scheduled' : 'drafts'), $file, $item)) : false;
           $itemTitle = trim((string)($item['title'] ?? ''));
           if ($itemTitle === '' || str_starts_with(strtolower($itemTitle), 'stream ')) {
@@ -279,11 +313,11 @@ bms_admin_header('Content');
           $displayDate = $itemStatus === 'trash'
               ? bms_format_stored_datetime((string)($item['deleted_at'] ?? ''))
               : bms_stream_display_date($item);
-          $editUrl = $itemStatus === 'trash' ? '' : bms_admin_url('edit.php?type=' . urlencode($itemType) . '&file=' . urlencode($file));
+          $editUrl = $itemStatus === 'trash' ? '' : bms_admin_url('edit.php?id=' . $postId);
         ?>
         <article class="content-record content-record-<?= htmlspecialchars($itemStatus, ENT_QUOTES, 'UTF-8') ?>" role="listitem">
           <label class="content-record-select">
-            <input type="checkbox" form="bulk-content-form" name="selected[]" value="<?= htmlspecialchars($itemType . '|' . ($itemType === 'trash' ? (int)$item['trash_id'] : $file), ENT_QUOTES, 'UTF-8') ?>" aria-label="Select <?= htmlspecialchars($itemTitle, ENT_QUOTES, 'UTF-8') ?>">
+            <input type="checkbox" form="bulk-content-form" name="selected[]" value="<?= htmlspecialchars($itemType . '|' . ($itemType === 'trash' ? (int)$item['trash_id'] : $postId), ENT_QUOTES, 'UTF-8') ?>" aria-label="Select <?= htmlspecialchars($itemTitle, ENT_QUOTES, 'UTF-8') ?>">
           </label>
 
           <div class="content-record-main">
@@ -338,29 +372,29 @@ bms_admin_header('Content');
                     <button type="submit" class="content-action-button danger-link">Delete permanently</button>
                   </form>
                 <?php else: ?>
-                  <a href="<?= htmlspecialchars(bms_admin_url('quick-edit.php?type=' . urlencode($itemType) . '&file=' . urlencode($file)), ENT_QUOTES, 'UTF-8') ?>">Quick edit</a>
-                  <a href="<?= htmlspecialchars(bms_admin_url('preview.php?type=' . urlencode($itemType) . '&file=' . urlencode($file)), ENT_QUOTES, 'UTF-8') ?>">Preview</a>
-                  <a href="<?= htmlspecialchars(bms_admin_url('revisions.php?slug=' . urlencode((string)$item['slug'])), ENT_QUOTES, 'UTF-8') ?>">Revisions</a>
+                  <a href="<?= htmlspecialchars(bms_admin_url('quick-edit.php?id=' . $postId), ENT_QUOTES, 'UTF-8') ?>">Quick edit</a>
+                  <a href="<?= htmlspecialchars(bms_admin_url('preview.php?id=' . $postId), ENT_QUOTES, 'UTF-8') ?>">Preview</a>
+                  <a href="<?= htmlspecialchars(bms_admin_url('revisions.php?post_id=' . $postId), ENT_QUOTES, 'UTF-8') ?>">Revisions</a>
                   <?php if ($itemStatus === 'published'): ?>
                     <a href="<?= htmlspecialchars(bms_stream_url_for_post($item), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">View post</a>
                     <?php if ($canPublishItem): ?>
                       <form method="post" action="<?= htmlspecialchars(bms_admin_url('pin.php'), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="id" value="<?= $postId ?>">
                         <input type="hidden" name="action" value="<?= $isPinned ? 'unpin' : 'pin' ?>">
                         <input type="hidden" name="return_to" value="<?= htmlspecialchars(bms_admin_url('content.php?status=' . rawurlencode($status)), ENT_QUOTES, 'UTF-8') ?>">
                         <button type="submit" class="content-action-button state-link"><?= $isPinned ? 'Unpin from Stream' : 'Pin to Stream' ?></button>
                       </form>
                       <form method="post" action="<?= htmlspecialchars(bms_admin_url('unpublish.php'), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="id" value="<?= $postId ?>">
                         <button type="submit" class="content-action-button state-link">Move to drafts</button>
                       </form>
                     <?php endif; ?>
                   <?php elseif ($canPublishItem): ?>
                     <form method="post" action="<?= htmlspecialchars(bms_admin_url('publish.php'), ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                      <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+                      <input type="hidden" name="id" value="<?= $postId ?>">
                       <input type="hidden" name="type" value="<?= htmlspecialchars($itemType, ENT_QUOTES, 'UTF-8') ?>">
                       <input type="hidden" name="return" value="content">
                       <button type="submit" class="content-action-button state-link">Publish</button>
@@ -369,7 +403,7 @@ bms_admin_header('Content');
                   <form method="post" action="<?= htmlspecialchars(bms_admin_url('delete.php'), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                     <input type="hidden" name="type" value="<?= htmlspecialchars($itemType, ENT_QUOTES, 'UTF-8') ?>">
-                    <input type="hidden" name="file" value="<?= htmlspecialchars($file, ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="id" value="<?= $postId ?>">
                     <button type="submit" class="content-action-button danger-link">Move to Trash</button>
                   </form>
                 <?php endif; ?>

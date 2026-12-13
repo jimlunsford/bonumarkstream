@@ -56,11 +56,19 @@ try {
     if (strlen($markdown) > 1024 * 1024 * 2) {
         throw new RuntimeException('Autosave is too large.');
     }
+    // The editor names its post by its id (Work 65F); an editor opened before
+    // sent the post's file. Either way the backup keeps the file's name.
+    $filename = basename((string)($_POST['filename'] ?? ''));
+    $postId = bms_request_content_id($_POST, 'post_id');
+    if ($postId > 0) {
+        $post = bms_find_database_content_by_id($postId, ['drafts', 'published', 'scheduled', 'pages/drafts', 'pages/published']);
+        $filename = $post !== null ? (string)$post['filename'] : '';
+    }
     $fields = [
         'title' => (string)($_POST['title'] ?? ''),
         'slug' => (string)($_POST['slug'] ?? ''),
         'section' => (string)($_POST['section'] ?? 'drafts'),
-        'filename' => basename((string)($_POST['filename'] ?? '')),
+        'filename' => $filename,
         'date' => (string)($_POST['date'] ?? ''),
         'content_type' => 'stream',
         'description' => (string)($_POST['description'] ?? ''),
