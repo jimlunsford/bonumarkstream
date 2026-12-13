@@ -420,10 +420,6 @@ body.bonumark-admin .operations-help-card {
 }
 
 /* Acceptance polish for the operational hub, diagnostics, and upgrade workflow. */
-body.admin-screen-tools .operations-group-list {
-  gap: 20px;
-}
-
 body.admin-screen-tools .operations-section-heading {
   margin-bottom: 16px;
   padding-bottom: 14px;
@@ -448,11 +444,6 @@ body.admin-screen-tools .operations-action-card .button-link {
 
 body.admin-screen-upgrade .operations-workflow-main {
   grid-area: main;
-}
-
-body.admin-screen-upgrade .operations-workflow-history {
-  grid-area: history;
-  margin: 0;
 }
 
 /* Make operational screens feel distinct from routine Settings forms. */

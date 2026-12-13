@@ -681,7 +681,6 @@ function bms_render_public_header(string $context = 'page', ?int $streamPostCoun
         'show_public_menu' => !$previewMode,
         'navigation_html' => $previewMode ? '' : $navHtml,
         'navigation_current_path' => $previewMode ? null : $currentPath,
-        'navigation_account_items_enabled' => $includeAccountNavigation,
         'title_tag' => $titleTag,
         'menu_label' => $menuLabel,
         'theme_settings' => $themeSettings,

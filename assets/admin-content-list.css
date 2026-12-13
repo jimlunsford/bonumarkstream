@@ -96,7 +96,7 @@ body.bonumark-admin .content-list-sort-link:focus-visible {
 }
 
 body.bonumark-admin .content-record-list {
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
 }
 
 body.bonumark-admin .content-record-header,

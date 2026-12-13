@@ -2912,8 +2912,6 @@ function bms_restore_revision_over_current(int $id): array
     }
     $filename = bms_database_content_filename_for_page($restored);
     bms_sync_stream_metadata($restored, $section, $filename, $targetAuthorId ?? bms_revision_original_author_id($revision));
-    if ($section === 'published') {
-    }
     return $restored + ['filename' => $filename, 'restored_status' => $targetStatus];
 }
 
