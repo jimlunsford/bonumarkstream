@@ -1799,6 +1799,22 @@ function bms_revisions_post_type_ready(): bool
  */
 function bms_revision_file_text(string $markdownPath, int $maxBytes = 4194304): ?string
 {
+    $file = bms_revision_file_path($markdownPath, $maxBytes);
+    if ($file === null) {
+        return null;
+    }
+    $raw = file_get_contents($file);
+    return is_string($raw) ? $raw : null;
+}
+
+/**
+ * The file bms_revision_file_text() reads for $markdownPath, without reading
+ * it: a file under content/revisions/ of at most $maxBytes, or null. The
+ * Revisions list uses it to offer Restore only for a revision whose text it
+ * can read.
+ */
+function bms_revision_file_path(string $markdownPath, int $maxBytes = 4194304): ?string
+{
     $path = trim(str_replace('\\', '/', $markdownPath));
     if (preg_match('#^content/revisions/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.md$#D', $path) !== 1 || str_contains($path, '..')) {
         return null;
@@ -1812,8 +1828,7 @@ function bms_revision_file_text(string $markdownPath, int $maxBytes = 4194304): 
     if ($size === false || $size > $maxBytes) {
         return null;
     }
-    $raw = file_get_contents($file);
-    return is_string($raw) ? $raw : null;
+    return $file;
 }
 
 /**

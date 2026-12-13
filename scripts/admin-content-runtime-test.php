@@ -754,6 +754,35 @@ bts_section('Restoring a revision whose text is only in its file', static functi
     };
     $file = "---\ntitle: File kept fixture\nslug: {$slug}\nstatus: published\ndate: 2024-01-01\ndescription: The description its file kept.\n---\n\n" . RF_TEXT . "\n";
     $ids = ['file' => $revision('20240101-080000', $file), 'missing' => $revision('20240101-090000', null)];
+
+    // Work 65G: View Content and Compare read the revision's file as
+    // Restore reads it (bms_revision_file_text()): the file under
+    // content/revisions/ it names. A revision whose path names a file
+    // anywhere else shows no text, and offers no Restore.
+    $outside = 'content/published/file-kept-elsewhere.md';
+    file_put_contents($root . '/_bonumark_stream/' . $outside, "Text of a file outside content/revisions/.\n");
+    $pdo->prepare("INSERT INTO `{$prefix}revisions` (post_id, slug, title, status, original_filename, markdown_path, content_hash, author_id, created_at)"
+        . " VALUES (?, ?, 'File kept fixture', 'published', ?, ?, '', ?, '2024-01-01 10:00:00')")->execute([$postId, $slug, $slug . '.md', $outside, $ownerId]);
+    $ids['outside'] = (int)$pdo->lastInsertId();
+    $source = static function (string $html): ?string {
+        return preg_match('#<textarea class="revision-source-view" readonly>([^<]*)</textarea>#', $html, $textarea) === 1 ? html_entity_decode($textarea[1], ENT_QUOTES, 'UTF-8') : null;
+    };
+    $view = static fn(int $id): array => bts_request($site, '/admin/revisions.php?view=' . $id, $owner);
+    $compareText = static fn(int $id): string => implode("\n", array_column(rr_diff(bts_request($site, '/admin/compare-revision.php?id=' . $id, $owner)['body']), 1));
+    bts_check($source($view($ids['file'])['body']) === $file, 'View Content shows the text of the revision\'s file under content/revisions/');
+    bts_check(str_contains($compareText($ids['file']), 'A second line of it.'), 'Compare compares the text of the revision\'s file under content/revisions/');
+    $outsideView = $view($ids['outside']);
+    bts_check($outsideView['status'] === 200 && $source($outsideView['body']) === null && str_contains($outsideView['body'], 'This revision content is unavailable.'),
+        'View Content shows no text for a revision whose path names a file outside content/revisions/, as Restore reads none');
+    $outsideCompare = bts_request($site, '/admin/compare-revision.php?id=' . $ids['outside'], $owner);
+    bts_check($outsideCompare['status'] === 200 && !str_contains($outsideCompare['body'], 'Text of a file outside') && str_contains($outsideCompare['body'], 'One side of the comparison is missing.'),
+        'Compare shows no text for a revision whose path names a file outside content/revisions/');
+    $listed = bts_request($site, '/admin/revisions.php?post_id=' . $postId, $owner)['body'];
+    $restoreFor = static fn(int $id): int => substr_count($listed, 'name="revision_id" value="' . $id . '"');
+    bts_check_same([$restoreFor($ids['file']), $restoreFor($ids['outside'])], [2, 0], 'Revisions offers Restore for the revision with its file, and none for the one whose path names a file outside content/revisions/');
+    $pdo->prepare("DELETE FROM `{$prefix}revisions` WHERE id = ?")->execute([$ids['outside']]);
+    unset($ids['outside']);
+    unlink($root . '/_bonumark_stream/' . $outside);
     $stored = static fn(): array => $pdo->query("SELECT * FROM `{$prefix}revisions` WHERE id IN (" . implode(',', $ids) . ') ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
     $before = $stored();
     bts_expect(count($before) === 2 && $before[0]['content_body'] === null && $before[0]['content_front_matter'] === null, 'The revision\'s row holds no text');

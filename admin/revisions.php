@@ -48,10 +48,11 @@ bms_admin_header($title, $isPage ? [
 ?>
 <?php if ($viewRevision): ?>
   <?php
+    // A revision without its text in the database may have it in its file
+    // under content/revisions/, read as Restore reads it.
     $revisionSource = (string)($viewRevision['content_body'] ?? '');
     if ($revisionSource === '') {
-        $revisionPath = bms_root_path((string)($viewRevision['markdown_path'] ?? ''));
-        $revisionSource = is_file($revisionPath) ? (string)file_get_contents($revisionPath) : '';
+        $revisionSource = (string)bms_revision_file_text((string)($viewRevision['markdown_path'] ?? ''));
     }
   ?>
   <section class="panel revision-view-panel">
@@ -92,9 +93,8 @@ bms_admin_header($title, $isPage ? [
       <tbody>
       <?php foreach ($revisions as $revision): ?>
         <?php
-          $path = bms_root_path((string)($revision['markdown_path'] ?? ''));
           $hasDatabaseContent = trim((string)($revision['content_body'] ?? '')) !== '';
-          $exists = $hasDatabaseContent || is_file($path);
+          $exists = $hasDatabaseContent || bms_revision_file_path((string)($revision['markdown_path'] ?? '')) !== null;
           $displayTitle = trim((string)($revision['title'] ?? '')) ?: (string)$revision['slug'];
         ?>
         <tr>

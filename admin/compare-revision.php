@@ -34,10 +34,11 @@ if (!$revision) {
     ]);
 }
 bms_require_revision_access($revision);
+// A revision without its text in the database may have it in its file under
+// content/revisions/, read as Restore reads it.
 $revisionSource = (string)($revision['content_body'] ?? '');
 if ($revisionSource === '') {
-    $revisionPath = bms_root_path((string)($revision['markdown_path'] ?? ''));
-    $revisionSource = is_file($revisionPath) ? (string)file_get_contents($revisionPath) : '';
+    $revisionSource = (string)bms_revision_file_text((string)($revision['markdown_path'] ?? ''));
 }
 $currentSource = '';
 $currentLabel = '';
