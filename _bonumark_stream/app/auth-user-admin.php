@@ -1,0 +1,454 @@
+<?php
+
+/**
+ * Admin's changes to accounts: listing and creating users, changing a role,
+ * status or account, resetting a password, storing a new password, and
+ * deleting a user. auth.php loads this file.
+ */
+
+require_once __DIR__ . '/auth.php';
+
+function bms_list_users(): array
+{
+    bms_require_installed();
+    $stmt = bms_db()->query('SELECT id, username, display_name, email, email_verified_at, role, status, profile_visibility, avatar_path, created_at, updated_at FROM ' . bms_table('users') . ' ORDER BY display_name ASC, username ASC');
+    return $stmt->fetchAll() ?: [];
+}
+
+function bms_create_user(string $username, string $displayName, string $email, string $role, string $password, string $status = 'active', bool $markEmailVerified = true): array
+{
+    $username = bms_normalize_username($username);
+    $displayName = trim($displayName);
+    $email = strtolower(trim($email));
+    $role = bms_normalize_role($role);
+    $status = bms_normalize_user_status($status);
+    if ($role === 'admin') {
+        throw new RuntimeException('The installer creates the only admin account. Additional accounts must be commenters.');
+    }
+    $role = 'commenter';
+    if (strlen($username) < 3) { throw new RuntimeException('Username must be at least 3 characters.'); }
+    if ($displayName === '') { throw new RuntimeException('Display name cannot be empty.'); }
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) { throw new RuntimeException('Enter a valid email address or leave it blank.'); }
+    bms_validate_password_policy($password, $username, $email);
+    $existing = bms_find_user_by_username_any($username);
+    if ($existing) { throw new RuntimeException('That username is already taken.'); }
+    if (bms_email_in_use($email)) { throw new RuntimeException(bms_email_in_use_message()); }
+    $claim = bms_users_has_column('email_normalized');
+    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('users') . ' (username, display_name, email, ' . ($claim ? 'email_normalized, ' : '') . 'email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (:username, :display_name, :email, ' . ($claim ? ':email_normalized, ' : '') . ':email_verified_at, :password_hash, :role, :status, NOW(), NOW())');
+    $params = [
+        'username' => $username,
+        'display_name' => $displayName,
+        'email' => $email,
+        'email_verified_at' => $markEmailVerified ? gmdate('Y-m-d H:i:s') : null,
+        'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+        'role' => $role,
+        'status' => $status,
+    ];
+    if ($claim) {
+        $params['email_normalized'] = $email !== '' ? $email : null;
+    }
+    try {
+        $stmt->execute($params);
+    } catch (PDOException $e) {
+        if (bms_is_duplicate_email_claim_error($e)) {
+            throw new RuntimeException(bms_email_in_use_message());
+        }
+        throw $e;
+    }
+    return bms_find_user_by_id_any((int)bms_db()->lastInsertId()) ?? [];
+}
+
+function bms_update_user_role_status(int $id, string $role, string $status): void
+{
+    $currentId = (int)(bms_current_user()['id'] ?? 0);
+    $existing = bms_find_user_by_id_any($id);
+    if (!$existing) {
+        throw new RuntimeException('Account was not found.');
+    }
+
+    $existingRole = bms_normalize_role((string)($existing['role'] ?? 'commenter'));
+    $role = $existingRole === 'admin' ? 'admin' : 'commenter';
+    $status = bms_normalize_user_status($status);
+
+    if ($id === $currentId && ($role !== 'admin' || $status !== 'active')) {
+        throw new RuntimeException('You cannot remove your own active admin access.');
+    }
+    if ($existingRole === 'admin' && $status !== 'active' && bms_active_admin_count($id) < 1) {
+        throw new RuntimeException('The site must keep one active admin account.');
+    }
+
+    $emailVerifiedSql = '';
+    if ($status === 'active') {
+        $emailVerifiedSql = ', email_verified_at = COALESCE(email_verified_at, NOW()), verification_token_hash = NULL, verification_token_expires_at = NULL';
+    } elseif ($status === 'inactive') {
+        // A deactivated account keeps no live verification or email-change link.
+        $emailVerifiedSql = ', verification_token_hash = NULL, verification_token_expires_at = NULL' . bms_users_pending_email_clear_sql();
+    }
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET role = :role, status = :status' . $emailVerifiedSql . ', updated_at = NOW() WHERE id = :id');
+        $stmt->execute(['role' => $role, 'status' => $status, 'id' => $id]);
+        bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
+ * Sign an account out everywhere when its status changes: every session
+ * moves to a stale credential generation and every remembered device is
+ * forgotten. Sessions and devices signed in before an account was
+ * deactivated must not come back when it is activated again.
+ */
+function bms_end_user_sessions_on_status_change(int $userId, string $previousStatus, string $newStatus): void
+{
+    if (bms_normalize_user_status($previousStatus) === bms_normalize_user_status($newStatus)) {
+        return;
+    }
+    bms_bump_user_session_version($userId);
+    bms_revoke_user_remember_tokens($userId);
+}
+
+function bms_active_admin_count(?int $excludeUserId = null): int
+{
+    $sql = 'SELECT COUNT(*) FROM ' . bms_table('users') . " WHERE role = 'admin' AND status = 'active'";
+    $params = [];
+    if ($excludeUserId !== null && $excludeUserId > 0) {
+        $sql .= ' AND id <> :exclude_id';
+        $params['exclude_id'] = $excludeUserId;
+    }
+    $stmt = bms_db()->prepare($sql);
+    $stmt->execute($params);
+    return (int)$stmt->fetchColumn();
+}
+
+function bms_user_delete_reassign_targets(int $excludeUserId): array
+{
+    bms_require_installed();
+    $stmt = bms_db()->prepare('SELECT id, username, display_name, role, status FROM ' . bms_table('users') . ' WHERE id <> :id AND status = :status ORDER BY display_name ASC, username ASC');
+    $stmt->execute(['id' => $excludeUserId, 'status' => 'active']);
+    return $stmt->fetchAll() ?: [];
+}
+
+function bms_admin_update_user_account(int $id, string $username, string $displayName, string $email, string $role, string $status, string $profileVisibility, bool $emailVerified, string $currentPassword = ''): array
+{
+    bms_require_capability('manage_users');
+    $existing = bms_find_user_by_id_any($id);
+    if (!$existing) {
+        throw new RuntimeException('User was not found.');
+    }
+
+    $currentId = (int)(bms_current_user()['id'] ?? 0);
+    $username = bms_normalize_username($username);
+    $displayName = trim($displayName);
+    $email = strtolower(trim($email));
+    $existingRole = bms_normalize_role((string)($existing['role'] ?? 'commenter'));
+    $role = $existingRole === 'admin' ? 'admin' : 'commenter';
+    $status = bms_normalize_user_status($status);
+    $profileVisibility = $profileVisibility === 'private' ? 'private' : 'public';
+
+    if (strlen($username) < 3) {
+        throw new RuntimeException('Username must be at least 3 characters.');
+    }
+    if ($displayName === '') {
+        throw new RuntimeException('Display name cannot be empty.');
+    }
+    if (strlen($displayName) > 120) {
+        throw new RuntimeException('Display name is too long. Keep it under 120 characters.');
+    }
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        throw new RuntimeException('Enter a valid email address or leave it blank.');
+    }
+
+    $stmt = bms_db()->prepare('SELECT id FROM ' . bms_table('users') . ' WHERE username = :username AND id <> :id LIMIT 1');
+    $stmt->execute(['username' => $username, 'id' => $id]);
+    if ($stmt->fetchColumn() !== false) {
+        throw new RuntimeException('That username is already taken.');
+    }
+
+    $wasActiveAdmin = $existingRole === 'admin' && (string)($existing['status'] ?? '') === 'active';
+    $willRemainActiveAdmin = $role === 'admin' && $status === 'active';
+    if ($wasActiveAdmin && !$willRemainActiveAdmin && bms_active_admin_count($id) < 1) {
+        throw new RuntimeException('The site must keep one active admin account.');
+    }
+    if ($id === $currentId && ($role !== 'admin' || $status !== 'active')) {
+        throw new RuntimeException('You cannot remove your own active admin access.');
+    }
+
+    $emailChanged = bms_normalize_email((string)($existing['email'] ?? '')) !== $email;
+    if ($emailChanged && $id === $currentId) {
+        // Changing your own recovery address needs your password, wherever
+        // the change is made.
+        $hash = (string)($existing['password_hash'] ?? '');
+        if ($hash === '' || !password_verify($currentPassword, $hash)) {
+            throw new RuntimeException('Enter your current password to change your own email address.');
+        }
+    }
+    if ($emailChanged && bms_email_in_use($email, $id)) {
+        throw new RuntimeException(bms_email_in_use_message());
+    }
+
+    $claimSql = '';
+    $params = [
+        'username' => $username,
+        'display_name' => $displayName,
+        'email' => $email,
+        'role' => $role,
+        'status' => $status,
+        'profile_visibility' => $profileVisibility,
+        'email_verified_at' => $emailVerified ? gmdate('Y-m-d H:i:s') : null,
+        'id' => $id,
+    ];
+    if ($emailChanged && bms_users_has_column('email_normalized')) {
+        $claimSql = ', email_normalized = :email_normalized' . bms_users_pending_email_clear_sql();
+        $params['email_normalized'] = $email !== '' ? $email : null;
+    }
+    $pdo = bms_db();
+    $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET username = :username, display_name = :display_name, email = :email' . $claimSql . ', role = :role, status = :status, profile_visibility = :profile_visibility, email_verified_at = :email_verified_at, verification_token_hash = NULL, verification_token_expires_at = NULL, updated_at = NOW() WHERE id = :id');
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $stmt->execute($params);
+        bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (PDOException $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if (bms_is_duplicate_email_claim_error($e)) {
+            throw new RuntimeException(bms_email_in_use_message());
+        }
+        throw $e;
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+    if ($emailChanged) {
+        bms_users_claim_unique_emails();
+    }
+
+    $current = bms_current_user();
+    if ($id === (int)($current['id'] ?? 0) && $role === 'admin') {
+        bms_set_setting('author_name', $displayName);
+    }
+
+    return bms_find_user_by_id_any($id) ?? [];
+}
+
+function bms_admin_reset_user_password(int $id, string $password, string $confirmPassword, string $currentPassword = ''): void
+{
+    bms_require_capability('manage_users');
+    $user = bms_find_user_by_id_any($id);
+    if (!$user) {
+        throw new RuntimeException('User was not found.');
+    }
+    // Resetting your own password needs your current password, as changing
+    // it from Account does. Resetting another account's password does not.
+    $resettingOwnPassword = $id === (int)(bms_current_user()['id'] ?? 0);
+    if ($resettingOwnPassword) {
+        $hash = (string)($user['password_hash'] ?? '');
+        if ($hash === '' || !password_verify($currentPassword, $hash)) {
+            throw new RuntimeException('Enter your current password to reset your own password.');
+        }
+    }
+    if ($password !== $confirmPassword) {
+        throw new RuntimeException('Password and confirmation do not match.');
+    }
+    bms_validate_password_policy($password, (string)($user['username'] ?? ''), (string)($user['email'] ?? ''));
+
+    $pdo = bms_db();
+    $version = bms_store_user_password($id, $password);
+    // Your own reset keeps this browser remembered, as the screen says.
+    // Another account's reset forgets every device it remembered.
+    if ($resettingOwnPassword) {
+        bms_revoke_other_remember_tokens($id);
+    } else {
+        bms_revoke_user_remember_tokens($id);
+    }
+
+    try {
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
+        $stmt->execute(['user_id' => $id]);
+    } catch (Throwable $e) {
+        // Password reset token cleanup should not block an admin password reset.
+    }
+
+    // Resetting your own password from Admin keeps this session signed in.
+    bms_rebind_current_session($id, $version);
+}
+
+/**
+ * Store a new password and move the account to a new credential generation
+ * in one transaction, so every other session signed in with the old password
+ * is signed out on its next request. Returns the new generation, or null
+ * before the session-binding migration has run.
+ */
+function bms_store_user_password(int $userId, string $password): ?int
+{
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :password_hash, updated_at = NOW() WHERE id = :id');
+        $stmt->execute([
+            'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+            'id' => $userId,
+        ]);
+        $version = bms_bump_user_session_version($userId);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+        return $version;
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmation): void
+{
+    bms_require_capability('manage_users');
+    $user = bms_find_user_by_id_any($id);
+    if (!$user) {
+        throw new RuntimeException('User was not found.');
+    }
+
+    $currentId = (int)(bms_current_user()['id'] ?? 0);
+    if ($id === $currentId) {
+        throw new RuntimeException('You cannot delete your own account while signed in.');
+    }
+
+    $username = (string)($user['username'] ?? '');
+    if (bms_normalize_username($confirmation) !== bms_normalize_username($username)) {
+        throw new RuntimeException('Type the username exactly to confirm account deletion.');
+    }
+
+    $isActiveAdmin = bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin' && (string)($user['status'] ?? '') === 'active';
+    if ($isActiveAdmin && bms_active_admin_count($id) < 1) {
+        throw new RuntimeException('The site must keep one active admin account.');
+    }
+
+    $reassignToUserId = max(0, $reassignToUserId);
+    if ($reassignToUserId === $id) {
+        throw new RuntimeException('Choose a different account for reassigned content.');
+    }
+    $reassignTargetId = $currentId > 0 ? $currentId : null;
+    if ($reassignToUserId > 0) {
+        $target = bms_find_user_by_id_any($reassignToUserId);
+        if (!$target || (string)($target['status'] ?? '') !== 'active') {
+            throw new RuntimeException('Choose an active account for reassigned content.');
+        }
+        $reassignTargetId = (int)$target['id'];
+    }
+
+    $pdo = bms_db();
+    $profileCoverPath = '';
+    $profilePhotoPaths = [];
+    try {
+        $profileStmt = $pdo->prepare('SELECT cover_image_path, profile_photos_json FROM ' . bms_table('user_profiles') . ' WHERE user_id = :id LIMIT 1');
+        $profileStmt->execute(['id' => $id]);
+        $profileRow = $profileStmt->fetch();
+        if (is_array($profileRow)) {
+            $profileCoverPath = (string)($profileRow['cover_image_path'] ?? '');
+            $profilePhotos = json_decode((string)($profileRow['profile_photos_json'] ?? '[]'), true);
+            if (is_array($profilePhotos)) {
+                foreach ($profilePhotos as $photo) {
+                    if (is_array($photo) && trim((string)($photo['path'] ?? '')) !== '') {
+                        $profilePhotoPaths[] = (string)$photo['path'];
+                    }
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        $profilePhotoPaths = [];
+        try {
+            $profileStmt = $pdo->prepare('SELECT cover_image_path FROM ' . bms_table('user_profiles') . ' WHERE user_id = :id LIMIT 1');
+            $profileStmt->execute(['id' => $id]);
+            $profileCoverPath = (string)($profileStmt->fetchColumn() ?: '');
+        } catch (Throwable $fallbackError) {
+            $profileCoverPath = '';
+        }
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $updates = [
+            ['posts', 'author_id'],
+            ['revisions', 'author_id'],
+            ['media', 'uploaded_by'],
+            ['comments', 'user_id'],
+            ['trash', 'original_author_id'],
+            ['trash', 'deleted_by'],
+        ];
+        foreach ($updates as [$table, $column]) {
+            try {
+                $stmt = $pdo->prepare('UPDATE ' . bms_table($table) . ' SET ' . $column . ' = :target WHERE ' . $column . ' = :id');
+                $stmt->execute(['target' => $reassignTargetId, 'id' => $id]);
+            } catch (Throwable $e) {
+                // Optional/legacy tables or columns should not block deletion cleanup.
+            }
+        }
+
+        $nullUpdates = [
+            ['autosaves', 'user_id'],
+            ['registration_invites', 'created_by'],
+            ['password_reset_tokens', 'user_id'],
+            ['api_tokens', 'created_by'],
+        ];
+        foreach ($nullUpdates as [$table, $column]) {
+            try {
+                $stmt = $pdo->prepare('UPDATE ' . bms_table($table) . ' SET ' . $column . ' = NULL WHERE ' . $column . ' = :id');
+                $stmt->execute(['id' => $id]);
+            } catch (Throwable $e) {
+                // Optional/legacy tables or NOT NULL columns should not block core account deletion.
+            }
+        }
+
+        try {
+            $stmt = $pdo->prepare('DELETE FROM ' . bms_table('password_reset_tokens') . ' WHERE user_id = :id');
+            $stmt->execute(['id' => $id]);
+        } catch (Throwable $e) {
+            // Cleanup-only.
+        }
+
+        try {
+            $stmt = $pdo->prepare('DELETE FROM ' . bms_table('user_profiles') . ' WHERE user_id = :id');
+            $stmt->execute(['id' => $id]);
+        } catch (Throwable $e) {
+            // Profile identity table is optional on pre-migration installs.
+        }
+
+        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $id]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+
+    // An address the deleted account shared may now belong to one account.
+    bms_users_claim_unique_emails();
+
+    if (function_exists('bms_profile_image_delete_file')) {
+        bms_profile_image_delete_file((string)($user['avatar_path'] ?? ''), 'avatar');
+        if ($profileCoverPath !== '') {
+            bms_profile_image_delete_file($profileCoverPath, 'cover');
+        }
+        foreach ($profilePhotoPaths as $profilePhotoPath) {
+            bms_profile_image_delete_file((string)$profilePhotoPath, 'photo', $id);
+        }
+    }
+}

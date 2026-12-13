@@ -1125,7 +1125,7 @@ bms_sec_section('#49', static function (): void {
 });
 
 bms_sec_section('L13', static function (): void {
-    $auth = bms_sec_file('_bonumark_stream/app/auth.php');
+    $auth = bms_sec_file('_bonumark_stream/app/auth-user-admin.php');
     bms_sec_check('L13', 'Resetting your own password in Admin verifies the current password', str_contains($auth, 'function bms_admin_reset_user_password(int $id, string $password, string $confirmPassword, string $currentPassword = \'\'): void') && str_contains($auth, 'Enter your current password to reset your own password.'));
     bms_sec_check('L13', 'Admin → Accounts asks for it on your own account', str_contains(bms_sec_file('admin/user-edit.php'), 'name="reset_current_password"'));
 });
