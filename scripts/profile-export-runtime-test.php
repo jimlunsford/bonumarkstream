@@ -48,6 +48,13 @@
  *   folder left alone, and deleting an account; and which media the Profile
  *   ZIP leaves out. An upload hook changes what PHP reports for a file, to
  *   reach the answers a browser cannot cause.
+ * - Stored paths that lead out of their folders (Work 65H): a picture, a
+ *   cover and a photo whose paths hold ".." or name a link to a file outside
+ *   the site are not shown on the Profile, in Edit Profile, in Admin
+ *   Accounts or in the ActivityPub actor, and removing them clears the
+ *   stored paths and deletes no file outside the folders. A new picture,
+ *   cover or photo whose save the database refuses leaves the stored paths,
+ *   the old file and its candidates as they were, and no new file.
  *
  * BMS_PROFILE_EXPORT_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit, to show what it does.
@@ -520,6 +527,17 @@ function profile_candidates(string $path, array $widths, string $type = '', int 
         $entries[] = '/' . $path . ' ' . $original . 'w';
     }
     return implode(', ', $entries);
+}
+
+/** The image addresses a page names: in <img>, <source>, <link> and <meta>, for finding one that should not be there. @return list<string> */
+function profile_image_addresses(string $html): array
+{
+    $xpath = profile_xpath($html);
+    $addresses = [];
+    foreach ($xpath->query('//img/@src | //img/@srcset | //source/@srcset | //link/@href | //link/@imagesrcset | //meta/@content') ?: [] as $attribute) {
+        $addresses[] = (string)$attribute->nodeValue;
+    }
+    return $addresses;
 }
 
 /** A user_profiles row without the columns $leave, for comparing what a save changed. */
@@ -1406,6 +1424,142 @@ bts_section('The Profile ZIP\'s media, and paths it leaves out', static function
     $entries = profile_zip_entries(profile_export_request($imageSite, $imageOwner)['body']);
     $json = json_decode($entries['profile.json'] ?? '', true);
     bts_check(($json['profile']['media'] ?? null) === ['avatar' => null, 'cover' => null] && array_values(array_filter(array_keys($entries), static fn(string $name): bool => str_starts_with($name, 'profile-media/'))) === ['profile-media/'], 'The Profile ZIP leaves out a picture and a cover whose paths hold ".."');
+});
+
+bts_section('Stored paths that lead out of their folders', static function () use ($imageSite, $imageRoot, &$imageOwner, $imageOwnerId): void {
+    $prefix = bts_site($imageSite)['prefix'];
+    $setUser = bts_pdo()->prepare('UPDATE `' . $prefix . 'users` SET avatar_path = ? WHERE id = ?');
+    $setProfile = bts_pdo()->prepare('UPDATE `' . $prefix . 'user_profiles` SET cover_image_path = ?, profile_photos_json = ? WHERE user_id = ?');
+    // A file outside the folders for each kind, with a candidate of its own,
+    // and a file outside the site that a link in each folder leads to.
+    $elsewhere = bts_temp_dir('outside-site') . '/elsewhere.png';
+    $outsideFiles = [$elsewhere];
+    foreach (['avatar', 'cover', 'photo'] as $kind) {
+        $path = 'media/uploads/outside-' . $kind . '.png';
+        array_push($outsideFiles, $path, substr(profile_candidate($path, 480), 1));
+    }
+    $links = [
+        'avatar' => 'media/avatars/' . $imageOwnerId . '/linked-avatar.png',
+        'cover' => 'media/profile-covers/' . $imageOwnerId . '/linked-cover.png',
+        'photo' => 'media/profile-photos/' . $imageOwnerId . '/linked-photo.png',
+    ];
+    foreach ($links as $link) {
+        is_dir(dirname($imageRoot . '/' . $link)) || mkdir(dirname($imageRoot . '/' . $link), 0755, true);
+        symlink($elsewhere, $imageRoot . '/' . $link);
+    }
+    $climbs = [
+        'avatar' => 'media/avatars/../uploads/outside-avatar.png',
+        'cover' => 'media/profile-covers/../uploads/outside-cover.png',
+        'photo' => 'media/profile-photos/' . $imageOwnerId . '/../../uploads/outside-photo.png',
+    ];
+
+    foreach (['".." parts' => $climbs, 'links that lead out of the site' => $links] as $label => $paths) {
+        foreach ($outsideFiles as $file) {
+            $file = str_starts_with($file, 'media/') ? $imageRoot . '/' . $file : $file;
+            is_dir(dirname($file)) || mkdir(dirname($file), 0755, true);
+            file_put_contents($file, profile_image('png', 480, 240));
+        }
+        $setUser->execute([$paths['avatar'], $imageOwnerId]);
+        $setProfile->execute([$paths['cover'], json_encode([['path' => $paths['photo'], 'alt' => 'Outside', 'caption' => '']], JSON_UNESCAPED_SLASHES), $imageOwnerId]);
+        $guest = [];
+        $shown = [];
+        foreach (['the public Profile' => bts_request($imageSite, '/profile/owner', $guest)['body'], 'Edit Profile' => bts_request($imageSite, '/account.php?section=profile', $imageOwner)['body'], 'Admin Accounts' => bts_request($imageSite, '/admin/users.php', $imageOwner)['body']] as $page => $body) {
+            foreach (profile_image_addresses($body) as $address) {
+                if (str_contains($address, 'outside-') || str_contains($address, 'linked-')) {
+                    $shown[] = $page . ': ' . $address;
+                }
+            }
+        }
+        bts_check_same($shown, [], 'A picture, a cover and a photo whose stored paths hold ' . $label . ' are not shown');
+        $actor = bts_run($imageSite, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/profiles.php';
+            require_once __DIR__ . '/_bonumark_stream/app/activitypub-serialization.php';
+            $owner = bms_find_user_by_id((int)$arguments['owner']) ?? [];
+            $document = bms_activitypub_actor_document($owner, bms_profile_identity_for_user((int)$arguments['owner'], $owner), null, 'https://example.test');
+            bts_out(['icon' => $document['icon']['url'] ?? null, 'image' => $document['image']['url'] ?? null]);
+            PHP, ['owner' => $imageOwnerId]);
+        bts_check_same($actor, ['icon' => null, 'image' => null], 'The ActivityPub actor names neither the picture nor the cover when their stored paths hold ' . $label);
+
+        $editor = profile_editor($imageSite, $imageOwner);
+        $fields = $editor['fields'] + ['remove_avatar' => '1', 'remove_cover_image' => '1'];
+        foreach ($fields as $name => $value) {
+            if ($value === $paths['photo'] && preg_match('/^profile_photos\[(\d)\]\[existing_path\]$/', (string)$name) === 1) {
+                $fields['profile_photo_remove_paths[0]'] = $paths['photo'];
+            }
+        }
+        bts_expect(profile_saved(profile_save($imageSite, $imageOwner, $editor, $fields)), 'Save Profile removes a picture, a cover and a photo whose stored paths hold ' . $label);
+        clearstatcache(true);
+        $user = bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId]);
+        $profile = profile_row($imageSite, $imageOwnerId);
+        $missing = array_values(array_filter($outsideFiles, static fn(string $file): bool => !is_file(str_starts_with($file, 'media/') ? $imageRoot . '/' . $file : $file)));
+        bts_check_same([(string)($user['avatar_path'] ?? '?'), (string)($profile['cover_image_path'] ?? '?'), $profile['profile_photos_json'] ?? null, $missing], ['', '', [], []], 'The stored paths are cleared, and every file outside the folders, with its candidate, is kept, after removing paths that hold ' . $label);
+    }
+    // A link is not followed out of its folder to delete what it leads to,
+    // and is itself left where it is.
+    bts_check_same(array_map(static fn(string $link): bool => is_link($imageRoot . '/' . $link), $links), ['avatar' => true, 'cover' => true, 'photo' => true], 'The links in the folders are left in place');
+    foreach ($links as $link) {
+        unlink($imageRoot . '/' . $link);
+    }
+});
+
+bts_section('A save that fails keeps the image it would replace', static function () use ($imageSite, $imageRoot, &$imageOwner, $imageOwnerId): void {
+    $prefix = bts_site($imageSite)['prefix'];
+    foreach (['avatar' => [300, 300], 'cover_image' => [1000, 400], 'profile_photo_files[0]' => [500, 400]] as $field => [$width, $height]) {
+        profile_upload_expect($imageSite, $imageOwner, $field, ['Kept.png', 'image/png', profile_image('png', $width, $height)], 'The owner saves ' . $field);
+    }
+    $old = [
+        'avatar' => (string)(bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId])['avatar_path'] ?? ''),
+        'cover' => (string)(profile_row($imageSite, $imageOwnerId)['cover_image_path'] ?? ''),
+        'photo' => (string)(profile_row($imageSite, $imageOwnerId)['profile_photos_json'][0]['path'] ?? ''),
+    ];
+    $folders = ['avatar' => 'avatars/' . $imageOwnerId, 'cover' => 'profile-covers/' . $imageOwnerId, 'photo' => 'profile-photos/' . $imageOwnerId];
+    // What a failed save should leave as it was: the rows, and each folder's files and candidates.
+    $state = static function () use ($imageSite, $imageRoot, $imageOwnerId, $folders): array {
+        clearstatcache(true);
+        $files = [];
+        foreach ($folders as $kind => $folder) {
+            $files[$kind] = [profile_media_files($imageRoot, $folder), profile_media_files($imageRoot, '_generated/' . $folder)];
+        }
+        return ['picture' => (string)(bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId])['avatar_path'] ?? ''), 'profile' => profile_row_without(profile_row($imageSite, $imageOwnerId), []), 'files' => $files];
+    };
+    $before = $state();
+    bts_check(in_array(basename($old['avatar']), $before['files']['avatar'][0], true) && $before['files']['avatar'][1] !== [] && in_array(basename($old['cover']), $before['files']['cover'][0], true) && $before['files']['cover'][1] !== [] && in_array(basename($old['photo']), $before['files']['photo'][0], true) && $before['files']['photo'][1] !== [], 'The picture, the cover and the photo have their files and candidates');
+
+    // The database refuses any other picture, cover or photo for the owner, as it might refuse any save.
+    $pdo = bts_pdo();
+    $constraints = [
+        ['users', $prefix . 'keep_picture', "username <> 'owner' OR avatar_path = " . $pdo->quote($old['avatar'])],
+        ['user_profiles', $prefix . 'keep_cover', 'user_id <> ' . $imageOwnerId . ' OR cover_image_path = ' . $pdo->quote($old['cover'])],
+        ['user_profiles', $prefix . 'keep_photo', 'user_id <> ' . $imageOwnerId . ' OR profile_photos_json LIKE ' . $pdo->quote('%' . basename($old['photo']) . '%')],
+    ];
+    foreach ($constraints as [$table, $name, $condition]) {
+        $pdo->exec('ALTER TABLE `' . $prefix . $table . '` ADD CONSTRAINT `' . $name . '` CHECK (' . $condition . ')');
+    }
+    try {
+        $refused = 'error: The request could not be completed. Try again or contact the site admin.';
+        bts_check_same(profile_upload($imageSite, $imageOwner, 'avatar', ['New.png', 'image/png', profile_image('png', 320, 320)]), $refused, 'A new profile picture the database refuses is answered with the reason');
+        bts_check_same($state(), $before, 'A refused profile picture leaves the stored paths, the old picture with its candidates, and no new file');
+        // Each refusal is compared with what was there just before it.
+        $before = $state();
+        bts_check_same(profile_upload($imageSite, $imageOwner, 'cover_image', ['New.png', 'image/png', profile_image('png', 1100, 400)]), $refused, 'A new cover the database refuses is answered with the reason');
+        bts_check_same($state(), $before, 'A refused cover leaves the stored paths, the old cover with its candidates, and no new file');
+        $before = $state();
+        $editor = profile_editor($imageSite, $imageOwner);
+        $slot = null;
+        foreach ($editor['fields'] as $name => $value) {
+            if ($value === $old['photo'] && preg_match('/^profile_photos\[(\d)\]\[existing_path\]$/', (string)$name, $match) === 1) {
+                $slot = (int)$match[1];
+            }
+        }
+        bts_expect($slot !== null, 'The editor shows the photo\'s row');
+        $response = profile_save($imageSite, $imageOwner, $editor, $editor['fields'], ['profile_photo_files[' . $slot . ']' => ['New.png', 'image/png', profile_image('png', 520, 400)]]);
+        bts_check_same($response['status'] === 200 ? profile_export_notice($response['body']) : profile_export_describe($response), $refused, 'A new photo in the photo\'s row the database refuses is answered with the reason');
+        bts_check_same($state(), $before, 'A refused photo leaves the stored paths, the old photo with its candidates, and no new file');
+    } finally {
+        foreach ($constraints as [$table, $name]) {
+            $pdo->exec('ALTER TABLE `' . $prefix . $table . '` DROP CONSTRAINT `' . $name . '`');
+        }
+    }
 });
 
 bts_site_stop($imageSite);
