@@ -27,9 +27,10 @@ if ($postId > 0) {
         }
     }
 }
-bms_require_content_file_access($section, $file, 'publish_content', is_array($page) ? $page : null);
+// An unknown post reaches bms_publish_file(), which says it was not found.
+bms_require_content_file_access($section, $file, 'publish_content', is_array($page) ? $page : []);
 try {
-    $page = bms_publish_file($file, $page);
+    $page = bms_publish_file($file, is_array($page) ? $page : null);
     bms_clear_submitted_autosave($file);
     bms_note_saved_editor_copy((string)($_POST['autosave_key'] ?? ''));
     bms_flash('Published “' . $page['title'] . '”. The stream post is live.', 'success');
