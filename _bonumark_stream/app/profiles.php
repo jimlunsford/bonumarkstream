@@ -86,9 +86,353 @@ function bms_user_initials(array $user): string
     return $initials !== '' ? $initials : 'B';
 }
 
-function bms_user_avatar_variant_widths(): array
+/**
+ * What differs between the Profile images: the profile picture ('avatar'),
+ * the cover ('cover') and the Profile photos ('photo'). The functions named
+ * bms_profile_image_* serve all three and read their differences here.
+ */
+function bms_profile_image_kind(string $kind): array
 {
-    return [96, 192];
+    $jpgPngWebp = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+    return match ($kind) {
+        'avatar' => [
+            'field' => 'avatar',
+            'folder' => 'avatars',
+            'file_prefix' => 'avatar',
+            'extensions' => ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'],
+            'max_bytes' => 1024 * 1024 * 4,
+            // Only the picture asks finfo for a type getimagesize() did not name.
+            'finfo' => true,
+            'widths' => [96, 192],
+            'webp' => false,
+            'messages' => [
+                'upload_signed_out' => 'You must be signed in to upload a profile picture.',
+                'remove_signed_out' => 'You must be signed in to remove a profile picture.',
+                'failed' => 'Profile picture upload failed. Choose an image and try again.',
+                'type' => 'Profile pictures must be JPG, PNG, GIF, or WebP images.',
+                'empty' => 'The profile picture file was empty.',
+                'too_large' => 'Profile picture is too large. Keep uploads under 4 MB.',
+                'unreadable' => 'Bonumark Stream could not read the profile picture file.',
+                'invalid' => 'The uploaded profile picture does not appear to be a valid image.',
+                'mismatch' => 'Profile picture type did not match the file extension.',
+                'folder' => 'Could not create the profile picture upload folder.',
+                'store' => 'Could not store the profile picture.',
+            ],
+        ],
+        'cover' => [
+            'field' => 'cover_image',
+            'folder' => 'profile-covers',
+            'file_prefix' => 'cover',
+            'extensions' => $jpgPngWebp,
+            'max_bytes' => 1024 * 1024 * 6,
+            'finfo' => false,
+            'widths' => [480, 640, 960, 1280, 1600],
+            'webp' => true,
+            'fallback_width' => 1280,
+            'sizes' => '(max-width: 760px) calc(100vw - 1rem), (max-width: 1120px) calc(100vw - 2rem), 1040px',
+            'picture_class' => 'profile-cover-picture',
+            // The cover loads first. Its <img> needs a size, given right after alt.
+            'image' => ['loading' => 'eager', 'decoding' => 'async', 'fetchpriority' => 'high', 'class' => 'profile-cover-image ledger-profile-cover-image'],
+            'needs_size' => true,
+            'size_first' => true,
+            'messages' => [
+                'upload_signed_out' => 'You must be signed in to upload a cover image.',
+                'remove_signed_out' => 'You must be signed in to remove a cover image.',
+                'failed' => 'Cover image upload failed. Choose an image and try again.',
+                'type' => 'Cover images must be JPG, PNG, or WebP images.',
+                'empty' => 'The cover image file was empty.',
+                'too_large' => 'Cover image is too large. Keep uploads under 6 MB.',
+                'unreadable' => 'Bonumark Stream could not read the cover image file.',
+                'invalid' => 'The uploaded cover does not appear to be a valid image.',
+                'mismatch' => 'Cover image type did not match the file extension.',
+                'folder' => 'Could not create the profile cover upload folder.',
+                'store' => 'Could not store the cover image.',
+            ],
+        ],
+        'photo' => [
+            'extensions' => $jpgPngWebp,
+            // Profile galleries render substantially smaller slots than normal Stream media.
+            // Keep dedicated small candidates so phones and multi-column desktop layouts do
+            // not have to download a 480px image for a roughly 140-260px rendered slot.
+            'widths' => [240, 360, 480, 800, 1200],
+            'webp' => true,
+            'fallback_width' => 480,
+            // `auto` lets modern browsers use the actual laid-out slot for lazy
+            // images, which stays accurate even when a code-free theme changes the
+            // gallery column count. The following lengths are safe fallbacks.
+            'sizes' => 'auto, (max-width: 640px) calc(50vw - 1.25rem), (max-width: 1100px) calc(50vw - 2rem), 520px',
+            'picture_class' => 'profile-photo-picture',
+            // Photos load lazily, at low priority. Their size, when known, comes after the class.
+            'image' => ['loading' => 'lazy', 'decoding' => 'async', 'fetchpriority' => 'low', 'class' => 'profile-photo-image'],
+            'needs_size' => false,
+            'size_first' => false,
+        ],
+        default => throw new InvalidArgumentException('Unknown Profile image kind: ' . $kind),
+    };
+}
+
+/**
+ * $path as the stored path of a Profile image of $kind, or '' when it is
+ * not one: a picture or cover under its media folder, a photo under
+ * media/profile-photos/ (the account's own folder when $userId is given).
+ */
+function bms_profile_image_path(string $path, string $kind, int $userId = 0): string
+{
+    if ($kind === 'photo') {
+        return bms_profile_photo_normalize_path($path, $userId);
+    }
+    $relative = $kind === 'avatar' ? bms_user_avatar_normalize_path($path) : bms_profile_cover_normalize_path($path);
+    return str_starts_with($relative, 'media/' . bms_profile_image_kind($kind)['folder'] . '/') ? $relative : '';
+}
+
+/**
+ * Make the candidates of a stored Profile image: a copy in its own type at
+ * each of the kind's widths below its own, and for a cover or photo a WebP
+ * copy at each width up to its own, and at its own when that is below the
+ * largest.
+ */
+function bms_profile_image_generate_variants(string $path, string $kind): void
+{
+    $relative = bms_profile_image_path($path, $kind);
+    if ($relative === '' || !is_file(bms_public_path($relative))) {
+        return;
+    }
+
+    $dimensions = bms_media_image_dimensions_for_public_path($relative);
+    $sourceWidth = (int)($dimensions['width'] ?? 0);
+    if ($sourceWidth < 1 || empty($dimensions['height'])) {
+        return;
+    }
+
+    $settings = bms_profile_image_kind($kind);
+    foreach ($settings['widths'] as $width) {
+        if ($width < $sourceWidth) {
+            bms_media_generate_responsive_variant($relative, $width, $dimensions);
+        }
+        if ($settings['webp'] && $width <= $sourceWidth) {
+            bms_profile_generate_modern_variant($relative, $width, $dimensions, bms_profile_modern_image_quality());
+        }
+    }
+
+    if ($settings['webp'] && $sourceWidth < max($settings['widths'])) {
+        bms_profile_generate_modern_variant($relative, $sourceWidth, $dimensions, bms_profile_modern_image_quality());
+    }
+}
+
+/**
+ * Delete a stored Profile image and its candidates. Only a file under the
+ * kind's folder is deleted; for a photo, under the account's own folder
+ * when $userId is given.
+ */
+function bms_profile_image_delete_file(string $path, string $kind, int $userId = 0): void
+{
+    if ($kind === 'avatar') {
+        // A picture's path is used as stored: it must itself start with media/avatars/.
+        $relative = trim(str_replace('\\', '/', $path));
+        if (!str_starts_with(ltrim($relative, '/'), 'media/avatars/')) {
+            return;
+        }
+    } else {
+        $relative = bms_profile_image_path($path, $kind, $userId);
+        if ($relative === '') {
+            return;
+        }
+    }
+
+    $file = bms_public_path(ltrim($relative, '/'));
+    if (is_file($file)) {
+        @unlink($file);
+    }
+    bms_media_delete_generated_variants($relative);
+}
+
+/** The address of a stored cover or photo, or '' when it is not one or its file is gone. */
+function bms_profile_image_url(string $path, string $kind, int $userId = 0): string
+{
+    $relative = bms_profile_image_path($path, $kind, $userId);
+    if ($relative === '' || !is_file(bms_public_path($relative))) {
+        return '';
+    }
+    return bms_url_path($relative);
+}
+
+/**
+ * Check an uploaded profile picture or cover: [] when no file was sent,
+ * otherwise its temporary file, type and size. A RuntimeException says why
+ * an upload is refused.
+ */
+function bms_profile_image_validate_upload(array $file, string $kind): array
+{
+    $settings = bms_profile_image_kind($kind);
+    $messages = $settings['messages'];
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return [];
+    }
+
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new RuntimeException($messages['failed']);
+    }
+
+    $originalName = (string)($file['name'] ?? $settings['file_prefix']);
+    $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+    $allowed = $settings['extensions'];
+    if (!isset($allowed[$extension])) {
+        throw new RuntimeException($messages['type']);
+    }
+
+    $size = (int)($file['size'] ?? 0);
+    if ($size <= 0) {
+        throw new RuntimeException($messages['empty']);
+    }
+    if ($size > $settings['max_bytes']) {
+        throw new RuntimeException($messages['too_large']);
+    }
+
+    $tmp = (string)($file['tmp_name'] ?? '');
+    if ($tmp === '' || !is_file($tmp)) {
+        throw new RuntimeException($messages['unreadable']);
+    }
+
+    $imageInfo = @getimagesize($tmp);
+    if (!is_array($imageInfo) || empty($imageInfo[0]) || empty($imageInfo[1])) {
+        throw new RuntimeException($messages['invalid']);
+    }
+
+    $mime = (string)($imageInfo['mime'] ?? '');
+    if ($mime === '' && $settings['finfo'] && function_exists('finfo_open')) {
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        if ($finfo) {
+            $mime = (string)finfo_file($finfo, $tmp);
+            unset($finfo);
+        }
+    }
+
+    if (!bms_media_mime_matches_extension($extension, $mime)) {
+        throw new RuntimeException($messages['mismatch']);
+    }
+
+    return [
+        'tmp' => $tmp,
+        'original_name' => $originalName,
+        'extension' => $extension,
+        'mime' => $mime !== '' ? $mime : (string)$allowed[$extension],
+        'width' => (int)$imageInfo[0],
+        'height' => (int)$imageInfo[1],
+    ];
+}
+
+/**
+ * Put a checked profile picture or cover upload in the account's folder, as
+ * <avatar|cover>-<date and time>-<8 hex digits>.<type>, make its candidates,
+ * and return its stored path.
+ */
+function bms_profile_image_store_upload(array $valid, string $kind, int $userId): string
+{
+    $settings = bms_profile_image_kind($kind);
+    $relative = $settings['folder'] . '/' . $userId . '/' . $settings['file_prefix'] . '-' . date('YmdHis') . '-' . bin2hex(random_bytes(4)) . '.' . (string)$valid['extension'];
+    $destination = bms_media_public_root($relative);
+    $dir = dirname($destination);
+    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+        throw new RuntimeException($settings['messages']['folder']);
+    }
+
+    $moved = is_uploaded_file((string)$valid['tmp'])
+        ? move_uploaded_file((string)$valid['tmp'], $destination)
+        : copy((string)$valid['tmp'], $destination);
+    if (!$moved) {
+        throw new RuntimeException($settings['messages']['store']);
+    }
+    @chmod($destination, 0644);
+    $path = 'media/' . $relative;
+    bms_profile_image_generate_variants($path, $kind);
+    return $path;
+}
+
+/**
+ * Store an uploaded profile picture or cover for the signed-in account and
+ * delete the one it replaces: the old picture before the new path is saved,
+ * the old cover after. Returns the account for a picture, the Profile
+ * identity for a cover.
+ */
+function bms_update_current_user_profile_image(array $file, string $kind): array
+{
+    $messages = bms_profile_image_kind($kind)['messages'];
+    $current = bms_current_user();
+    $userId = (int)($current['id'] ?? 0);
+    if ($userId < 1) {
+        throw new RuntimeException($messages['upload_signed_out']);
+    }
+
+    $valid = bms_profile_image_validate_upload($file, $kind);
+    if (!$valid) {
+        return $kind === 'avatar' ? $current : bms_profile_identity_for_user($userId, $current);
+    }
+
+    if ($kind === 'avatar') {
+        $path = bms_profile_image_store_upload($valid, $kind, $userId);
+        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
+        bms_user_avatar_save_path($userId, $path);
+        return bms_find_user_by_id($userId) ?? bms_current_user();
+    }
+
+    $identity = bms_profile_identity_for_user($userId, $current);
+    $path = bms_profile_image_store_upload($valid, $kind, $userId);
+    bms_profile_identity_save($userId, array_replace($identity, ['cover_image_path' => $path]), ['cover_image_path']);
+    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
+    return bms_profile_identity_for_user($userId, bms_find_user_by_id($userId) ?? $current);
+}
+
+/**
+ * Delete the signed-in account's profile picture or cover and clear its
+ * stored path. Returns the account for a picture, the Profile identity for
+ * a cover.
+ */
+function bms_remove_current_user_profile_image(string $kind): array
+{
+    $messages = bms_profile_image_kind($kind)['messages'];
+    $current = bms_current_user();
+    $userId = (int)($current['id'] ?? 0);
+    if ($userId < 1) {
+        throw new RuntimeException($messages['remove_signed_out']);
+    }
+
+    if ($kind === 'avatar') {
+        bms_profile_image_delete_file((string)($current['avatar_path'] ?? ''), $kind);
+        bms_user_avatar_save_path($userId, '');
+        return bms_find_user_by_id($userId) ?? bms_current_user();
+    }
+
+    $identity = bms_profile_identity_for_user($userId, $current);
+    bms_profile_image_delete_file((string)($identity['cover_image_path'] ?? ''), $kind);
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('user_profiles') . " SET cover_image_path = '', updated_at = NOW() WHERE user_id = :user_id");
+    $stmt->execute(['user_id' => $userId]);
+    return bms_profile_identity_for_user($userId, $current);
+}
+
+/**
+ * The profile picture or cover part of a Profile save: remove it when
+ * asked, otherwise store the file the request sent for it, if any.
+ */
+function bms_apply_current_user_profile_image_from_request(array $files, string $kind, bool $remove = false): array
+{
+    if ($remove) {
+        return bms_remove_current_user_profile_image($kind);
+    }
+
+    $file = $files[bms_profile_image_kind($kind)['field']] ?? null;
+    if (is_array($file) && (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE)) {
+        return bms_update_current_user_profile_image($file, $kind);
+    }
+
+    $current = bms_current_user();
+    return $kind === 'avatar' ? $current : bms_profile_identity_for_user((int)($current['id'] ?? 0), $current);
+}
+
+/** Save an account's profile picture path ('' for none). */
+function bms_user_avatar_save_path(int $userId, string $path): void
+{
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET avatar_path = :avatar_path, updated_at = NOW() WHERE id = :id');
+    $stmt->execute(['avatar_path' => $path, 'id' => $userId]);
 }
 
 function bms_user_avatar_normalize_path(string $path): string
@@ -106,32 +450,15 @@ function bms_user_avatar_normalize_path(string $path): string
     return $path;
 }
 
-function bms_user_avatar_generate_variants(string $avatarPath): void
-{
-    $relative = bms_user_avatar_normalize_path($avatarPath);
-    if ($relative === '' || preg_match('#^https?://#i', $relative) || !str_starts_with($relative, 'media/avatars/')) {
-        return;
-    }
-
-    $dimensions = bms_media_image_dimensions_for_public_path($relative);
-    if (empty($dimensions['width']) || empty($dimensions['height'])) {
-        return;
-    }
-
-    foreach (bms_user_avatar_variant_widths() as $width) {
-        bms_media_generate_responsive_variant($relative, (int)$width, $dimensions);
-    }
-}
-
 function bms_user_avatar_ensure_variant(string $avatarPath, int $targetWidth): string
 {
     $targetWidth = (int)$targetWidth;
-    if ($targetWidth < 1 || !in_array($targetWidth, bms_user_avatar_variant_widths(), true)) {
+    if ($targetWidth < 1 || !in_array($targetWidth, bms_profile_image_kind('avatar')['widths'], true)) {
         return '';
     }
 
-    $relative = bms_user_avatar_normalize_path($avatarPath);
-    if ($relative === '' || preg_match('#^https?://#i', $relative) || !str_starts_with($relative, 'media/avatars/')) {
+    $relative = bms_profile_image_path($avatarPath, 'avatar');
+    if ($relative === '') {
         return '';
     }
 
@@ -155,8 +482,8 @@ function bms_user_avatar_ensure_variant(string $avatarPath, int $targetWidth): s
 
 function bms_user_avatar_variant_url(string $avatarPath, int $targetWidth = 192, bool $allowLargerFallback = true): string
 {
-    $relative = bms_user_avatar_normalize_path($avatarPath);
-    if ($relative === '' || preg_match('#^https?://#i', $relative) || !str_starts_with($relative, 'media/avatars/')) {
+    $relative = bms_profile_image_path($avatarPath, 'avatar');
+    if ($relative === '') {
         return '';
     }
 
@@ -166,7 +493,7 @@ function bms_user_avatar_variant_url(string $avatarPath, int $targetWidth = 192,
         return bms_url_path($exact);
     }
 
-    $widths = bms_user_avatar_variant_widths();
+    $widths = bms_profile_image_kind('avatar')['widths'];
     sort($widths, SORT_NUMERIC);
     $preferred = [];
     foreach ($widths as $width) {
@@ -239,149 +566,6 @@ function bms_user_avatar_markup(array $user, string $class = '', int $targetWidt
     }
 
     return '<span class="stream-author-avatar stream-author-initials' . $extraClass . '">' . htmlspecialchars(bms_user_initials($user), ENT_QUOTES, 'UTF-8') . '</span>';
-}
-
-function bms_user_avatar_allowed_extensions(): array
-{
-    return ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'gif' => 'image/gif', 'webp' => 'image/webp'];
-}
-
-function bms_user_avatar_validate_upload(array $file): array
-{
-    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
-        return [];
-    }
-
-    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-        throw new RuntimeException('Profile picture upload failed. Choose an image and try again.');
-    }
-
-    $originalName = (string)($file['name'] ?? 'avatar');
-    $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-    $allowed = bms_user_avatar_allowed_extensions();
-    if (!isset($allowed[$extension])) {
-        throw new RuntimeException('Profile pictures must be JPG, PNG, GIF, or WebP images.');
-    }
-
-    $size = (int)($file['size'] ?? 0);
-    if ($size <= 0) {
-        throw new RuntimeException('The profile picture file was empty.');
-    }
-    if ($size > 1024 * 1024 * 4) {
-        throw new RuntimeException('Profile picture is too large. Keep uploads under 4 MB.');
-    }
-
-    $tmp = (string)($file['tmp_name'] ?? '');
-    if ($tmp === '' || !is_file($tmp)) {
-        throw new RuntimeException('Bonumark Stream could not read the profile picture file.');
-    }
-
-    $imageInfo = @getimagesize($tmp);
-    if (!is_array($imageInfo) || empty($imageInfo[0]) || empty($imageInfo[1])) {
-        throw new RuntimeException('The uploaded profile picture does not appear to be a valid image.');
-    }
-
-    $mime = (string)($imageInfo['mime'] ?? '');
-    if ($mime === '' && function_exists('finfo_open')) {
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        if ($finfo) {
-            $mime = (string)finfo_file($finfo, $tmp);
-            unset($finfo);
-        }
-    }
-
-    if (!bms_media_mime_matches_extension($extension, $mime)) {
-        throw new RuntimeException('Profile picture type did not match the file extension.');
-    }
-
-    return [
-        'tmp' => $tmp,
-        'original_name' => $originalName,
-        'extension' => $extension,
-        'mime' => $mime !== '' ? $mime : (string)$allowed[$extension],
-        'width' => (int)$imageInfo[0],
-        'height' => (int)$imageInfo[1],
-    ];
-}
-
-function bms_user_avatar_delete_file(string $avatarPath): void
-{
-    $avatarPath = trim(str_replace('\\', '/', $avatarPath));
-    if ($avatarPath === '' || !str_starts_with(ltrim($avatarPath, '/'), 'media/avatars/')) {
-        return;
-    }
-
-    $file = bms_public_path(ltrim($avatarPath, '/'));
-    if (is_file($file)) {
-        @unlink($file);
-    }
-    bms_media_delete_generated_variants($avatarPath);
-}
-
-function bms_remove_current_user_avatar(): array
-{
-    $current = bms_current_user();
-    $currentId = (int)($current['id'] ?? 0);
-    if ($currentId < 1) {
-        throw new RuntimeException('You must be signed in to remove a profile picture.');
-    }
-
-    bms_user_avatar_delete_file((string)($current['avatar_path'] ?? ''));
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET avatar_path = :avatar_path, updated_at = NOW() WHERE id = :id');
-    $stmt->execute(['avatar_path' => '', 'id' => $currentId]);
-    return bms_find_user_by_id($currentId) ?? bms_current_user();
-}
-
-function bms_update_current_user_avatar(array $file): array
-{
-    $current = bms_current_user();
-    $currentId = (int)($current['id'] ?? 0);
-    if ($currentId < 1) {
-        throw new RuntimeException('You must be signed in to upload a profile picture.');
-    }
-
-    $valid = bms_user_avatar_validate_upload($file);
-    if (!$valid) {
-        return $current;
-    }
-
-    $folder = 'avatars/' . $currentId;
-    $filename = 'avatar-' . date('YmdHis') . '-' . bin2hex(random_bytes(4)) . '.' . (string)$valid['extension'];
-    $relative = $folder . '/' . $filename;
-    $destination = bms_media_public_root($relative);
-    $dir = dirname($destination);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-        throw new RuntimeException('Could not create the profile picture upload folder.');
-    }
-
-    $moved = is_uploaded_file((string)$valid['tmp'])
-        ? move_uploaded_file((string)$valid['tmp'], $destination)
-        : copy((string)$valid['tmp'], $destination);
-    if (!$moved) {
-        throw new RuntimeException('Could not store the profile picture.');
-    }
-    @chmod($destination, 0644);
-    $avatarPath = 'media/' . $relative;
-    bms_user_avatar_generate_variants($avatarPath);
-
-    bms_user_avatar_delete_file((string)($current['avatar_path'] ?? ''));
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET avatar_path = :avatar_path, updated_at = NOW() WHERE id = :id');
-    $stmt->execute(['avatar_path' => $avatarPath, 'id' => $currentId]);
-    return bms_find_user_by_id($currentId) ?? bms_current_user();
-}
-
-function bms_apply_current_user_avatar_from_request(array $files, bool $removeAvatar = false): array
-{
-    if ($removeAvatar) {
-        return bms_remove_current_user_avatar();
-    }
-
-    $file = $files['avatar'] ?? null;
-    if (is_array($file) && (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE)) {
-        return bms_update_current_user_avatar($file);
-    }
-
-    return bms_current_user();
 }
 
 function bms_author_for_stream_page(array $page): array
@@ -517,6 +701,36 @@ function bms_profile_identity_for_user(int $userId, ?array $user = null): array
     }
 
     return $identity;
+}
+
+/**
+ * Write the account's user_profiles row from $identity, shaped as
+ * bms_profile_identity_for_user() returns it. A new row gets every column;
+ * an existing row only $columns.
+ */
+function bms_profile_identity_save(int $userId, array $identity, array $columns): void
+{
+    $values = [
+        'user_id' => $userId,
+        'headline' => (string)($identity['headline'] ?? ''),
+        'about_markdown' => (string)($identity['about_markdown'] ?? ''),
+        'location' => (string)($identity['location'] ?? ''),
+        'now_text' => (string)($identity['now_text'] ?? ''),
+        'cover_image_path' => (string)($identity['cover_image_path'] ?? ''),
+        'links_json' => json_encode($identity['links'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
+        'interests_json' => json_encode($identity['interests'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
+        'featured_items_json' => json_encode($identity['featured_items'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
+        'profile_photos_json' => json_encode($identity['profile_photos'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
+        'show_post_count' => !empty($identity['show_post_count']) ? 1 : 0,
+        'show_comment_count' => !empty($identity['show_comment_count']) ? 1 : 0,
+        'show_member_since' => !empty($identity['show_member_since']) ? 1 : 0,
+    ];
+    $updates = array_map(static fn(string $column): string => $column . ' = VALUES(' . $column . ')', $columns);
+    $updates[] = 'updated_at = NOW()';
+    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('user_profiles') . ' (' . implode(', ', array_keys($values)) . ', created_at, updated_at)'
+        . ' VALUES (:' . implode(', :', array_keys($values)) . ', NOW(), NOW())'
+        . ' ON DUPLICATE KEY UPDATE ' . implode(', ', $updates));
+    $stmt->execute($values);
 }
 
 function bms_profile_text_with_limit(string $value, int $limit, string $label): string
@@ -813,11 +1027,6 @@ function bms_profile_resolved_featured_items(array $items): array
 }
 
 
-function bms_profile_photo_allowed_extensions(): array
-{
-    return ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
-}
-
 function bms_profile_photo_normalize_path(string $path, int $userId = 0): string
 {
     $path = trim(str_replace('\\', '/', $path));
@@ -867,23 +1076,6 @@ function bms_profile_safe_photos(array $photos, int $userId = 0): array
         ];
     }
     return $safe;
-}
-
-function bms_profile_photo_url(string $path, int $userId = 0): string
-{
-    $relative = bms_profile_photo_normalize_path($path, $userId);
-    if ($relative === '' || !is_file(bms_public_path($relative))) {
-        return '';
-    }
-    return bms_url_path($relative);
-}
-
-function bms_profile_photo_variant_widths(): array
-{
-    // Profile galleries render substantially smaller slots than normal Stream media.
-    // Keep dedicated small candidates so phones and multi-column desktop layouts do
-    // not have to download a 480px image for a roughly 140-260px rendered slot.
-    return [240, 360, 480, 800, 1200];
 }
 
 function bms_profile_modern_image_quality(): int
@@ -1131,81 +1323,39 @@ function bms_profile_image_variant_srcset(string $relative, array $widths, bool 
     return array_values(array_unique($srcset));
 }
 
-function bms_profile_photo_generate_variants(string $path): void
+/**
+ * The attributes of a cover's or photo's <img>, or '' when $path is not a
+ * stored image of $kind. A missing smaller candidate is made once, for an
+ * image an earlier release stored with fewer of them.
+ */
+function bms_profile_image_attributes(string $path, string $kind, string $alt = ''): string
 {
-    $relative = bms_profile_photo_normalize_path($path);
-    if ($relative === '' || !is_file(bms_public_path($relative))) {
-        return;
-    }
-
-    $dimensions = bms_media_image_dimensions_for_public_path($relative);
-    if (!$dimensions) {
-        return;
-    }
-
-    foreach (bms_profile_photo_variant_widths() as $width) {
-        $width = (int)$width;
-        if ($width > 0 && $width < (int)($dimensions['width'] ?? 0)) {
-            bms_media_generate_responsive_variant($relative, $width, $dimensions);
-        }
-        if ($width > 0 && $width <= (int)($dimensions['width'] ?? 0)) {
-            bms_profile_generate_modern_variant(
-                $relative,
-                $width,
-                $dimensions,
-                bms_profile_modern_image_quality()
-            );
-        }
-    }
-
-    $sourceWidth = (int)($dimensions['width'] ?? 0);
-    $largestPreset = max(bms_profile_photo_variant_widths());
-    if ($sourceWidth > 0 && $sourceWidth < $largestPreset) {
-        bms_profile_generate_modern_variant(
-            $relative,
-            $sourceWidth,
-            $dimensions,
-            bms_profile_modern_image_quality()
-        );
-    }
-}
-
-function bms_profile_photo_image_attributes(string $path, string $alt = ''): string
-{
-    $relative = bms_profile_photo_normalize_path($path);
+    $relative = bms_profile_image_path($path, $kind);
     if ($relative === '' || !is_file(bms_public_path($relative))) {
         return '';
     }
 
-    $url = bms_url_path($relative);
+    $settings = bms_profile_image_kind($kind);
     $dimensions = bms_media_image_dimensions_for_public_path($relative);
-    $fallbackUrl = bms_profile_bounded_fallback_url($relative, 480, true);
-    $attributes = [
-        'src' => $fallbackUrl !== '' ? $fallbackUrl : $url,
-        'alt' => $alt,
-        'loading' => 'lazy',
-        'decoding' => 'async',
-        'fetchpriority' => 'low',
-        'class' => 'profile-photo-image',
-    ];
-
     $sourceWidth = (int)($dimensions['width'] ?? 0);
     $sourceHeight = (int)($dimensions['height'] ?? 0);
-    if ($sourceWidth > 0 && $sourceHeight > 0) {
-        $attributes['width'] = (string)$sourceWidth;
-        $attributes['height'] = (string)$sourceHeight;
+    $size = $sourceWidth > 0 && $sourceHeight > 0 ? ['width' => (string)$sourceWidth, 'height' => (string)$sourceHeight] : [];
+    if ($size === [] && $settings['needs_size']) {
+        return '';
     }
 
-    // Existing Profile photos from older releases may only have the former
-    // 480/800/1200 derivatives. Generate the bounded small candidates once when
-    // they are first needed; new uploads generate the full set immediately.
-    $srcset = bms_profile_image_variant_srcset($relative, bms_profile_photo_variant_widths(), true);
+    // Covers and photos are not in the Media Library table, so their
+    // generated files are read directly rather than through recorded variants.
+    $srcset = bms_profile_image_variant_srcset($relative, $settings['widths'], true);
+    $fallbackUrl = bms_profile_bounded_fallback_url($relative, $settings['fallback_width'], true);
+    $attributes = [
+        'src' => $fallbackUrl !== '' ? $fallbackUrl : bms_url_path($relative),
+        'alt' => $alt,
+    ];
+    $attributes = $settings['size_first'] ? $attributes + $size + $settings['image'] : $attributes + $settings['image'] + $size;
     if ($srcset) {
         $attributes['srcset'] = implode(', ', $srcset);
-        // `auto` lets modern browsers use the actual laid-out slot for lazy
-        // images, which stays accurate even when a code-free theme changes the
-        // gallery column count. The following lengths are safe fallbacks.
-        $attributes['sizes'] = 'auto, (max-width: 640px) calc(50vw - 1.25rem), (max-width: 1100px) calc(50vw - 2rem), 520px';
+        $attributes['sizes'] = $settings['sizes'];
     }
 
     $html = [];
@@ -1215,22 +1365,27 @@ function bms_profile_photo_image_attributes(string $path, string $alt = ''): str
     return implode(' ', $html);
 }
 
-function bms_profile_photo_picture_markup(string $path, string $alt = ''): string
+/**
+ * A cover or photo as shown: a <picture> with a WebP source before its
+ * <img>, or the <img> alone when the image is WebP itself or has no WebP
+ * candidates; '' when $path is not a stored image of $kind.
+ */
+function bms_profile_image_picture_markup(string $path, string $kind, string $alt = ''): string
 {
-    $relative = bms_profile_photo_normalize_path($path);
-    $attributes = bms_profile_photo_image_attributes($path, $alt);
+    $relative = bms_profile_image_path($path, $kind);
+    $attributes = bms_profile_image_attributes($path, $kind, $alt);
     if ($relative === '' || $attributes === '') {
         return '';
     }
 
-    $modernSrcset = bms_profile_modern_variant_srcset($relative, bms_profile_photo_variant_widths(), true);
+    $settings = bms_profile_image_kind($kind);
+    $modernSrcset = bms_profile_modern_variant_srcset($relative, $settings['widths'], true);
     if (!$modernSrcset || strtolower((string)(bms_media_image_dimensions_for_public_path($relative)['mime'] ?? '')) === 'image/webp') {
         return '<img ' . $attributes . '>';
     }
 
-    $sizes = 'auto, (max-width: 640px) calc(50vw - 1.25rem), (max-width: 1100px) calc(50vw - 2rem), 520px';
-    return '<picture class="profile-photo-picture">'
-        . '<source type="image/webp" srcset="' . htmlspecialchars(implode(', ', $modernSrcset), ENT_QUOTES, 'UTF-8') . '" sizes="' . htmlspecialchars($sizes, ENT_QUOTES, 'UTF-8') . '">'
+    return '<picture class="' . $settings['picture_class'] . '">'
+        . '<source type="image/webp" srcset="' . htmlspecialchars(implode(', ', $modernSrcset), ENT_QUOTES, 'UTF-8') . '" sizes="' . htmlspecialchars($settings['sizes'], ENT_QUOTES, 'UTF-8') . '">'
         . '<img ' . $attributes . '>'
         . '</picture>';
 }
@@ -1239,11 +1394,11 @@ function bms_profile_public_photos(array $identity, int $userId): array
 {
     $items = [];
     foreach (bms_profile_safe_photos(is_array($identity['profile_photos'] ?? null) ? $identity['profile_photos'] : [], $userId) as $photo) {
-        $url = bms_profile_photo_url((string)$photo['path'], $userId);
+        $url = bms_profile_image_url((string)$photo['path'], 'photo', $userId);
         if ($url === '') {
             continue;
         }
-        $attributes = bms_profile_photo_image_attributes((string)$photo['path'], (string)$photo['alt']);
+        $attributes = bms_profile_image_attributes((string)$photo['path'], 'photo', (string)$photo['alt']);
         if ($attributes === '') {
             continue;
         }
@@ -1253,7 +1408,7 @@ function bms_profile_public_photos(array $identity, int $userId): array
             'alt' => (string)$photo['alt'],
             'caption' => (string)$photo['caption'],
             'image_attributes' => $attributes,
-            'image_markup' => bms_profile_photo_picture_markup((string)$photo['path'], (string)$photo['alt']),
+            'image_markup' => bms_profile_image_picture_markup((string)$photo['path'], 'photo', (string)$photo['alt']),
         ];
         if (count($items) >= 4) {
             break;
@@ -1271,7 +1426,7 @@ function bms_profile_photo_form_rows(array $identity, int $userId): array
             break;
         }
         $photo['slot'] = $slot;
-        $photo['url'] = bms_profile_photo_url((string)$photo['path'], $userId);
+        $photo['url'] = bms_profile_image_url((string)$photo['path'], 'photo', $userId);
         $photo['starter'] = false;
         $rows[] = $photo;
         $slot++;
@@ -1309,7 +1464,7 @@ function bms_profile_photo_store_upload(array $file, int $userId): string
     $valid = bms_media_validate_upload($file);
     $extension = strtolower((string)($valid['extension'] ?? ''));
     $mime = strtolower((string)($valid['mime'] ?? ''));
-    $allowed = bms_profile_photo_allowed_extensions();
+    $allowed = bms_profile_image_kind('photo')['extensions'];
     if (!isset($allowed[$extension]) || !in_array($mime, array_values($allowed), true)) {
         throw new RuntimeException('Profile photos must be JPG, PNG, or WebP images.');
     }
@@ -1332,7 +1487,7 @@ function bms_profile_photo_store_upload(array $file, int $userId): string
         bms_media_privacy_store_upload($valid, $destination);
         @chmod($destination, 0644);
         $publicPath = 'media/' . $relativeWithinMedia;
-        bms_profile_photo_generate_variants($publicPath);
+        bms_profile_image_generate_variants($publicPath, 'photo');
         return $publicPath;
     } catch (Throwable $e) {
         if (is_file($destination)) {
@@ -1341,19 +1496,6 @@ function bms_profile_photo_store_upload(array $file, int $userId): string
         bms_media_delete_generated_variants('media/' . $relativeWithinMedia);
         throw $e;
     }
-}
-
-function bms_profile_photo_delete_file(string $path, int $userId = 0): void
-{
-    $relative = bms_profile_photo_normalize_path($path, $userId);
-    if ($relative === '') {
-        return;
-    }
-    $file = bms_public_path($relative);
-    if (is_file($file)) {
-        @unlink($file);
-    }
-    bms_media_delete_generated_variants($relative);
 }
 
 function bms_apply_current_user_profile_photos_from_request(array $post, array $files): array
@@ -1447,37 +1589,16 @@ function bms_apply_current_user_profile_photos_from_request(array $post, array $
             $replacedOrRemoved[$path] = true;
         }
 
-        $stmt = bms_db()->prepare(
-            'INSERT INTO ' . bms_table('user_profiles') . ' (user_id, headline, about_markdown, location, now_text, cover_image_path, links_json, interests_json, featured_items_json, profile_photos_json, show_post_count, show_comment_count, show_member_since, created_at, updated_at)
-'
-            . 'VALUES (:user_id, :headline, :about_markdown, :location, :now_text, :cover_image_path, :links_json, :interests_json, :featured_items_json, :profile_photos_json, :show_post_count, :show_comment_count, :show_member_since, NOW(), NOW())
-'
-            . 'ON DUPLICATE KEY UPDATE profile_photos_json = VALUES(profile_photos_json), updated_at = NOW()'
-        );
-        $stmt->execute([
-            'user_id' => $userId,
-            'headline' => (string)($identity['headline'] ?? ''),
-            'about_markdown' => (string)($identity['about_markdown'] ?? ''),
-            'location' => (string)($identity['location'] ?? ''),
-            'now_text' => (string)($identity['now_text'] ?? ''),
-            'cover_image_path' => (string)($identity['cover_image_path'] ?? ''),
-            'links_json' => json_encode($identity['links'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'interests_json' => json_encode($identity['interests'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'featured_items_json' => json_encode($identity['featured_items'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'profile_photos_json' => json_encode(array_values($photos), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'show_post_count' => !empty($identity['show_post_count']) ? 1 : 0,
-            'show_comment_count' => !empty($identity['show_comment_count']) ? 1 : 0,
-            'show_member_since' => !empty($identity['show_member_since']) ? 1 : 0,
-        ]);
+        bms_profile_identity_save($userId, array_replace($identity, ['profile_photos' => array_values($photos)]), ['profile_photos_json']);
     } catch (Throwable $e) {
         foreach ($newPaths as $path) {
-            bms_profile_photo_delete_file((string)$path, $userId);
+            bms_profile_image_delete_file((string)$path, 'photo', $userId);
         }
         throw $e;
     }
 
     foreach (array_keys($replacedOrRemoved) as $path) {
-        bms_profile_photo_delete_file((string)$path, $userId);
+        bms_profile_image_delete_file((string)$path, 'photo', $userId);
     }
 
     return bms_profile_identity_for_user($userId, $current);
@@ -1572,27 +1693,19 @@ function bms_update_current_user_identity(
             'id' => $currentId,
         ]);
 
-        $stmt = $pdo->prepare(
-            'INSERT INTO ' . bms_table('user_profiles') . ' (user_id, headline, about_markdown, location, now_text, cover_image_path, links_json, interests_json, featured_items_json, profile_photos_json, show_post_count, show_comment_count, show_member_since, created_at, updated_at)
-             VALUES (:user_id, :headline, :about_markdown, :location, :now_text, :cover_image_path, :links_json, :interests_json, :featured_items_json, :profile_photos_json, :show_post_count, :show_comment_count, :show_member_since, NOW(), NOW())
-             ON DUPLICATE KEY UPDATE headline = VALUES(headline), about_markdown = VALUES(about_markdown), location = VALUES(location), now_text = VALUES(now_text), links_json = VALUES(links_json), interests_json = VALUES(interests_json), featured_items_json = VALUES(featured_items_json), profile_photos_json = VALUES(profile_photos_json), show_post_count = VALUES(show_post_count), show_comment_count = VALUES(show_comment_count), show_member_since = VALUES(show_member_since), updated_at = NOW()'
-        );
         $existingIdentity = bms_profile_identity_for_user($currentId, $current);
-        $stmt->execute([
-            'user_id' => $currentId,
+        bms_profile_identity_save($currentId, array_replace($existingIdentity, [
             'headline' => $headline,
             'about_markdown' => $aboutMarkdown,
             'location' => $location,
             'now_text' => $nowText,
-            'cover_image_path' => (string)($existingIdentity['cover_image_path'] ?? ''),
-            'links_json' => json_encode($links, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'interests_json' => json_encode($interests, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'featured_items_json' => json_encode($featuredItems, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'profile_photos_json' => json_encode($existingIdentity['profile_photos'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-            'show_post_count' => $showPostCount ? 1 : 0,
-            'show_comment_count' => $showCommentCount ? 1 : 0,
-            'show_member_since' => $showMemberSince ? 1 : 0,
-        ]);
+            'links' => $links,
+            'interests' => $interests,
+            'featured_items' => $featuredItems,
+            'show_post_count' => $showPostCount,
+            'show_comment_count' => $showCommentCount,
+            'show_member_since' => $showMemberSince,
+        ]), ['headline', 'about_markdown', 'location', 'now_text', 'links_json', 'interests_json', 'featured_items_json', 'profile_photos_json', 'show_post_count', 'show_comment_count', 'show_member_since']);
 
         if (bms_normalize_role((string)($current['role'] ?? 'commenter')) === 'admin') {
             bms_set_setting('author_name', $displayName);
@@ -1615,16 +1728,6 @@ function bms_update_current_user_identity(
     ];
 }
 
-function bms_profile_cover_allowed_extensions(): array
-{
-    return ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
-}
-
-function bms_profile_cover_variant_widths(): array
-{
-    return [480, 640, 960, 1280, 1600];
-}
-
 function bms_profile_cover_normalize_path(string $path): string
 {
     $path = trim(str_replace('\\', '/', $path));
@@ -1638,181 +1741,6 @@ function bms_profile_cover_normalize_path(string $path): string
     return $path;
 }
 
-function bms_profile_cover_validate_upload(array $file): array
-{
-    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
-        return [];
-    }
-    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-        throw new RuntimeException('Cover image upload failed. Choose an image and try again.');
-    }
-
-    $originalName = (string)($file['name'] ?? 'cover');
-    $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-    $allowed = bms_profile_cover_allowed_extensions();
-    if (!isset($allowed[$extension])) {
-        throw new RuntimeException('Cover images must be JPG, PNG, or WebP images.');
-    }
-
-    $size = (int)($file['size'] ?? 0);
-    if ($size <= 0) {
-        throw new RuntimeException('The cover image file was empty.');
-    }
-    if ($size > 1024 * 1024 * 6) {
-        throw new RuntimeException('Cover image is too large. Keep uploads under 6 MB.');
-    }
-
-    $tmp = (string)($file['tmp_name'] ?? '');
-    if ($tmp === '' || !is_file($tmp)) {
-        throw new RuntimeException('Bonumark Stream could not read the cover image file.');
-    }
-
-    $imageInfo = @getimagesize($tmp);
-    if (!is_array($imageInfo) || empty($imageInfo[0]) || empty($imageInfo[1])) {
-        throw new RuntimeException('The uploaded cover does not appear to be a valid image.');
-    }
-
-    $mime = (string)($imageInfo['mime'] ?? '');
-    if (!bms_media_mime_matches_extension($extension, $mime)) {
-        throw new RuntimeException('Cover image type did not match the file extension.');
-    }
-
-    return [
-        'tmp' => $tmp,
-        'extension' => $extension,
-        'mime' => $mime !== '' ? $mime : (string)$allowed[$extension],
-        'width' => (int)$imageInfo[0],
-        'height' => (int)$imageInfo[1],
-    ];
-}
-
-function bms_profile_cover_generate_variants(string $coverPath): void
-{
-    $relative = bms_profile_cover_normalize_path($coverPath);
-    if ($relative === '' || !str_starts_with($relative, 'media/profile-covers/')) {
-        return;
-    }
-
-    $dimensions = bms_media_image_dimensions_for_public_path($relative);
-    if (empty($dimensions['width']) || empty($dimensions['height'])) {
-        return;
-    }
-
-    foreach (bms_profile_cover_variant_widths() as $width) {
-        $width = (int)$width;
-        if ($width > 0 && $width < (int)($dimensions['width'] ?? 0)) {
-            bms_media_generate_responsive_variant($relative, $width, $dimensions);
-        }
-        if ($width > 0 && $width <= (int)($dimensions['width'] ?? 0)) {
-            bms_profile_generate_modern_variant(
-                $relative,
-                $width,
-                $dimensions,
-                bms_profile_modern_image_quality()
-            );
-        }
-    }
-
-    $sourceWidth = (int)($dimensions['width'] ?? 0);
-    $largestPreset = max(bms_profile_cover_variant_widths());
-    if ($sourceWidth > 0 && $sourceWidth < $largestPreset) {
-        bms_profile_generate_modern_variant(
-            $relative,
-            $sourceWidth,
-            $dimensions,
-            bms_profile_modern_image_quality()
-        );
-    }
-}
-
-function bms_profile_cover_delete_file(string $coverPath): void
-{
-    $relative = bms_profile_cover_normalize_path($coverPath);
-    if ($relative === '' || !str_starts_with($relative, 'media/profile-covers/')) {
-        return;
-    }
-
-    $file = bms_public_path($relative);
-    if (is_file($file)) {
-        @unlink($file);
-    }
-    bms_media_delete_generated_variants($relative);
-}
-
-function bms_profile_cover_url(array $identity): string
-{
-    $relative = bms_profile_cover_normalize_path((string)($identity['cover_image_path'] ?? ''));
-    if ($relative === '' || !str_starts_with($relative, 'media/profile-covers/')) {
-        return '';
-    }
-    if (!is_file(bms_public_path($relative))) {
-        return '';
-    }
-    return bms_url_path($relative);
-}
-
-function bms_profile_cover_image_attributes(string $coverPath, string $alt = ''): string
-{
-    $relative = bms_profile_cover_normalize_path($coverPath);
-    if ($relative === '' || !str_starts_with($relative, 'media/profile-covers/') || !is_file(bms_public_path($relative))) {
-        return '';
-    }
-
-    $dimensions = bms_media_image_dimensions_for_public_path($relative);
-    $sourceWidth = (int)($dimensions['width'] ?? 0);
-    $sourceHeight = (int)($dimensions['height'] ?? 0);
-    if ($sourceWidth < 1 || $sourceHeight < 1) {
-        return '';
-    }
-
-    // Cover uploads intentionally live outside the Media Library table, so they
-    // cannot use the generic recorded-variant lookup. Consume the verified
-    // generated files directly and create a missing small candidate once for
-    // upgraded installs.
-    $srcset = bms_profile_image_variant_srcset($relative, bms_profile_cover_variant_widths(), true);
-    $fallbackUrl = bms_profile_bounded_fallback_url($relative, 1280, true);
-    $attributes = [
-        'src' => $fallbackUrl !== '' ? $fallbackUrl : bms_url_path($relative),
-        'alt' => $alt,
-        'width' => (string)$sourceWidth,
-        'height' => (string)$sourceHeight,
-        'loading' => 'eager',
-        'decoding' => 'async',
-        'fetchpriority' => 'high',
-        'class' => 'profile-cover-image ledger-profile-cover-image',
-    ];
-    if ($srcset) {
-        $attributes['srcset'] = implode(', ', $srcset);
-        $attributes['sizes'] = '(max-width: 760px) calc(100vw - 1rem), (max-width: 1120px) calc(100vw - 2rem), 1040px';
-    }
-
-    $html = [];
-    foreach ($attributes as $name => $value) {
-        $html[] = $name . '="' . htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8') . '"';
-    }
-    return implode(' ', $html);
-}
-
-function bms_profile_cover_picture_markup(string $coverPath, string $alt = ''): string
-{
-    $relative = bms_profile_cover_normalize_path($coverPath);
-    $attributes = bms_profile_cover_image_attributes($coverPath, $alt);
-    if ($relative === '' || $attributes === '') {
-        return '';
-    }
-
-    $modernSrcset = bms_profile_modern_variant_srcset($relative, bms_profile_cover_variant_widths(), true);
-    if (!$modernSrcset || strtolower((string)(bms_media_image_dimensions_for_public_path($relative)['mime'] ?? '')) === 'image/webp') {
-        return '<img ' . $attributes . '>';
-    }
-
-    $sizes = '(max-width: 760px) calc(100vw - 1rem), (max-width: 1120px) calc(100vw - 2rem), 1040px';
-    return '<picture class="profile-cover-picture">'
-        . '<source type="image/webp" srcset="' . htmlspecialchars(implode(', ', $modernSrcset), ENT_QUOTES, 'UTF-8') . '" sizes="' . htmlspecialchars($sizes, ENT_QUOTES, 'UTF-8') . '">'
-        . '<img ' . $attributes . '>'
-        . '</picture>';
-}
-
 function bms_profile_cover_preload_markup(string $coverPath): string
 {
     $relative = bms_profile_cover_normalize_path($coverPath);
@@ -1820,8 +1748,9 @@ function bms_profile_cover_preload_markup(string $coverPath): string
         return '';
     }
 
-    $sizes = '(max-width: 760px) calc(100vw - 1rem), (max-width: 1120px) calc(100vw - 2rem), 1040px';
-    $modernSrcset = bms_profile_modern_variant_srcset($relative, bms_profile_cover_variant_widths(), true);
+    $settings = bms_profile_image_kind('cover');
+    $sizes = $settings['sizes'];
+    $modernSrcset = bms_profile_modern_variant_srcset($relative, $settings['widths'], true);
     if ($modernSrcset) {
         $last = (string)end($modernSrcset);
         $href = preg_replace('/\s+\d+w$/', '', $last) ?: bms_url_path($relative);
@@ -1830,103 +1759,14 @@ function bms_profile_cover_preload_markup(string $coverPath): string
             . '" imagesizes="' . htmlspecialchars($sizes, ENT_QUOTES, 'UTF-8') . '" fetchpriority="high">';
     }
 
-    $fallbackSrcset = bms_profile_image_variant_srcset($relative, bms_profile_cover_variant_widths(), true);
+    $fallbackSrcset = bms_profile_image_variant_srcset($relative, $settings['widths'], true);
     if (!$fallbackSrcset) {
         return '';
     }
-    $href = bms_profile_bounded_fallback_url($relative, 1280, true);
+    $href = bms_profile_bounded_fallback_url($relative, $settings['fallback_width'], true);
     return '<link rel="preload" as="image" href="' . htmlspecialchars($href !== '' ? $href : bms_url_path($relative), ENT_QUOTES, 'UTF-8')
         . '" imagesrcset="' . htmlspecialchars(implode(', ', $fallbackSrcset), ENT_QUOTES, 'UTF-8')
         . '" imagesizes="' . htmlspecialchars($sizes, ENT_QUOTES, 'UTF-8') . '" fetchpriority="high">';
-}
-
-function bms_update_current_user_profile_cover(array $file): array
-{
-    $current = bms_current_user();
-    $currentId = (int)($current['id'] ?? 0);
-    if ($currentId < 1) {
-        throw new RuntimeException('You must be signed in to upload a cover image.');
-    }
-
-    $valid = bms_profile_cover_validate_upload($file);
-    if (!$valid) {
-        return bms_profile_identity_for_user($currentId, $current);
-    }
-
-    $identity = bms_profile_identity_for_user($currentId, $current);
-    $folder = 'profile-covers/' . $currentId;
-    $filename = 'cover-' . date('YmdHis') . '-' . bin2hex(random_bytes(4)) . '.' . (string)$valid['extension'];
-    $relative = $folder . '/' . $filename;
-    $destination = bms_media_public_root($relative);
-    $dir = dirname($destination);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-        throw new RuntimeException('Could not create the profile cover upload folder.');
-    }
-
-    $moved = is_uploaded_file((string)$valid['tmp'])
-        ? move_uploaded_file((string)$valid['tmp'], $destination)
-        : copy((string)$valid['tmp'], $destination);
-    if (!$moved) {
-        throw new RuntimeException('Could not store the cover image.');
-    }
-    @chmod($destination, 0644);
-
-    $coverPath = 'media/' . $relative;
-    bms_profile_cover_generate_variants($coverPath);
-
-    $stmt = bms_db()->prepare(
-        'INSERT INTO ' . bms_table('user_profiles') . ' (user_id, headline, about_markdown, location, now_text, cover_image_path, links_json, interests_json, featured_items_json, profile_photos_json, show_post_count, show_comment_count, show_member_since, created_at, updated_at)
-         VALUES (:user_id, :headline, :about_markdown, :location, :now_text, :cover_image_path, :links_json, :interests_json, :featured_items_json, :profile_photos_json, :show_post_count, :show_comment_count, :show_member_since, NOW(), NOW())
-         ON DUPLICATE KEY UPDATE cover_image_path = VALUES(cover_image_path), updated_at = NOW()'
-    );
-    $stmt->execute([
-        'user_id' => $currentId,
-        'headline' => (string)($identity['headline'] ?? ''),
-        'about_markdown' => (string)($identity['about_markdown'] ?? ''),
-        'location' => (string)($identity['location'] ?? ''),
-        'now_text' => (string)($identity['now_text'] ?? ''),
-        'cover_image_path' => $coverPath,
-        'links_json' => json_encode($identity['links'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-        'interests_json' => json_encode($identity['interests'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-        'featured_items_json' => json_encode($identity['featured_items'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-        'profile_photos_json' => json_encode($identity['profile_photos'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]',
-        'show_post_count' => !empty($identity['show_post_count']) ? 1 : 0,
-        'show_comment_count' => !empty($identity['show_comment_count']) ? 1 : 0,
-        'show_member_since' => !empty($identity['show_member_since']) ? 1 : 0,
-    ]);
-
-    bms_profile_cover_delete_file((string)($identity['cover_image_path'] ?? ''));
-    return bms_profile_identity_for_user($currentId, bms_find_user_by_id($currentId) ?? $current);
-}
-
-function bms_remove_current_user_profile_cover(): array
-{
-    $current = bms_current_user();
-    $currentId = (int)($current['id'] ?? 0);
-    if ($currentId < 1) {
-        throw new RuntimeException('You must be signed in to remove a cover image.');
-    }
-
-    $identity = bms_profile_identity_for_user($currentId, $current);
-    bms_profile_cover_delete_file((string)($identity['cover_image_path'] ?? ''));
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('user_profiles') . " SET cover_image_path = '', updated_at = NOW() WHERE user_id = :user_id");
-    $stmt->execute(['user_id' => $currentId]);
-    return bms_profile_identity_for_user($currentId, $current);
-}
-
-function bms_apply_current_user_profile_cover_from_request(array $files, bool $removeCover = false): array
-{
-    if ($removeCover) {
-        return bms_remove_current_user_profile_cover();
-    }
-
-    $file = $files['cover_image'] ?? null;
-    if (is_array($file) && (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE)) {
-        return bms_update_current_user_profile_cover($file);
-    }
-
-    $current = bms_current_user();
-    return bms_profile_identity_for_user((int)($current['id'] ?? 0), $current);
 }
 
 function bms_public_site_owner_user(): ?array
@@ -2294,7 +2134,7 @@ function bms_profile_page_html(?array $user): string
     $showMemberSince = $user && !empty($identity['show_member_since']);
     $current = bms_current_user();
     $isOwner = $user && (int)($current['id'] ?? 0) > 0 && (int)($current['id'] ?? 0) === (int)($user['id'] ?? 0);
-    $coverUrl = $user ? bms_profile_cover_url($identity) : '';
+    $coverUrl = $user ? bms_profile_image_url((string)($identity['cover_image_path'] ?? ''), 'cover') : '';
     $canonicalAbsolute = bms_profile_absolute_public_url($canonicalPath);
     $metadataDescription = $user ? bms_profile_metadata_description($user, $identity) : '';
     $socialTitle = $titleRaw;
@@ -2307,7 +2147,7 @@ function bms_profile_page_html(?array $user): string
     $coverPreloadMarkup = '';
     if ($coverUrl !== '') {
         $coverPath = (string)($identity['cover_image_path'] ?? '');
-        $coverMarkup = bms_profile_cover_picture_markup($coverPath, '');
+        $coverMarkup = bms_profile_image_picture_markup($coverPath, 'cover', '');
         $coverPreloadMarkup = bms_profile_cover_preload_markup($coverPath);
     }
 

@@ -154,17 +154,8 @@ function bms_activitypub_recent_durable_task_history(array $history, int $thresh
             || (string)($run['status'] ?? '') !== 'completed') {
             continue;
         }
-        $completedAt = trim((string)($run['completed_at'] ?? ''));
-        if ($completedAt === '') {
-            continue;
-        }
-        try {
-            $completed = new DateTimeImmutable($completedAt, new DateTimeZone('UTC'));
-        } catch (Throwable $e) {
-            continue;
-        }
-        $timestamp = $completed->getTimestamp();
-        if ($timestamp <= $now + 300 && max(0, $now - $timestamp) <= $thresholdSeconds) {
+        $timestamp = bms_parse_timestamp(trim((string)($run['completed_at'] ?? '')), bms_utc_timezone());
+        if ($timestamp !== null && $timestamp <= $now + 300 && max(0, $now - $timestamp) <= $thresholdSeconds) {
             return true;
         }
     }

@@ -457,7 +457,7 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             $result->addWarning($warning);
         }
         if ($counts['included'] > 0) {
-            $result->addWarning('Found ' . $counts['included'] . ' media library file(s), ' . bms_format_bytes_compact($bytes) . ' in all, to restore during confirmation' . ($counts['unused'] > 0 ? ', including ' . $counts['unused'] . ' that no post uses' : '') . '.');
+            $result->addWarning('Found ' . $counts['included'] . ' media library file(s), ' . bms_format_bytes($bytes) . ' in all, to restore during confirmation' . ($counts['unused'] > 0 ? ', including ' . $counts['unused'] . ' that no post uses' : '') . '.');
         }
         if ($missing > 0) {
             $result->addWarning($missing . ' media file(s) listed in this export are not included in it. A Markdown export carries media details only; use a Full export to move media files.');

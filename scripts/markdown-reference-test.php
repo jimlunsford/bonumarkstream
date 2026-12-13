@@ -240,7 +240,7 @@ $claims = [
         ref_is('## a ##', '<h2 id="a">a ##</h2>'),
     ],
     'A heading can hold emphasis, code, and links.' => [
-        ref_is('## *e* `c` [l](/x)', '<h2 id="e-c-l-x"><em>e</em> <code>c</code> <a href="/x">l</a></h2>'),
+        ref_is('## *e* `c` [l](/x)', '<h2 id="e-c-l"><span id="e-c-l-x"></span><em>e</em> <code>c</code> <a href="/x">l</a></h2>'),
     ],
     'Each heading gets an `id`, so a link can point at it: `[See above](#a-level-2-heading)`.' => [
         ref_is('## A level-2 heading', '<h2 id="a-level-2-heading">A level-2 heading</h2>'),
@@ -254,10 +254,46 @@ $claims = [
     '`## Café & Crème` gets the id `caf-cr-me`.' => [
         ref_is('## Café & Crème', '<h2 id="caf-cr-me">Café &amp; Crème</h2>'),
     ],
-    'Two headings with the same text get the same id, and the address of a link in a heading becomes part of its id.' => [
+    'A link counts as its label alone, without its address and title: `## See [the guide](https://example.com/guide) below` gets the id `see-the-guide-below`.' => [
+        ref_has('## See [the guide](https://example.com/guide) below', '<h2 id="see-the-guide-below">'),
+        ref_has('## [x](https://example.com/a_(b) "Tip")', '<h2 id="x">'),
+        ref_has('## Read [the draft](<https://example.com/my draft.html> "Draft") now', '<h2 id="read-the-draft-now">'),
+        ref_has('## Hear [the clip](/media/clip.mp3)', '<h2 id="hear-the-clip">'),
+        ref_has('## foo[bar](/x)baz', '<h2 id="foo-bar-baz">'),
+        // A link in code is not a link, and an image keeps its address.
+        ref_is('## `[x](/y)` z', '<h2 id="x-y-z"><code>[x](/y)</code> z</h2>'),
+        ref_has('## ![A harbor](/h.jpg) at dusk', '<h2 id="a-harbor-h-jpg-at-dusk">'),
+        ref_see('scripts/markdown-renderer-corpus-test.php', 'a heading without images, media, or tags gets the id of the text it shows'),
+    ],
+    'In the id, an HTML tag counts as a space, though the heading shows it as typed: `## Foo<br>Bar` gets the id `foo-bar`.' => [
+        ref_is('## Foo<br>Bar', '<h2 id="foo-bar"><span id="foobar"></span>Foo&lt;br&gt;Bar</h2>'),
+        ref_has('## <b>Bold</b>&<i>it</i>', '<h2 id="bold-it">'),
+        ref_has('## Foo<!-- note -->Bar', '<h2 id="foo-bar">'),
+        ref_has('## Foo <br> Bar', '<h2 id="foo-bar">'),
+    ],
+    'Two headings with the same text get the same id.' => [
         ref_is("## Same\n\n## Same", "<h2 id=\"same\">Same</h2>\n<h2 id=\"same\">Same</h2>"),
-        ref_has('## See [docs](https://example.com/a)', 'id="see-docs-https-example-com-a"'),
-        ref_has('## [x](https://example.com/a_(b))', 'id="x-https-example-com-a-b"'),
+        ref_is("## Foo<br>Bar\n\n## Foo<br>Bar", "<h2 id=\"foo-bar\"><span id=\"foobar\"></span>Foo&lt;br&gt;Bar</h2>\n<h2 id=\"foo-bar\"><span id=\"foobar\"></span>Foo&lt;br&gt;Bar</h2>"),
+    ],
+    'Earlier versions put a link\'s address and title in the id, and joined the words on the two sides of a tag: `## Foo<br>Bar` got the id `foobar`.' => [
+        ref_has('## Foo<br>Bar', '<span id="foobar"></span>'),
+        ref_has('## See [docs](https://example.com/a "Tip")', '<span id="see-docs-https-example-com-a-tip"></span>'),
+        ref_has('## [x](https://example.com/a_(b))', '<span id="x-https-example-com-a-b"></span>'),
+        ref_see('scripts/markdown-renderer-corpus-test.php', "/fixtures/markdown-heading-ids.json"),
+    ],
+    'A heading whose id changed so keeps its earlier id as a second anchor, an empty element at its start that shows nothing, so a link to `#foobar` still lands on the heading.' => [
+        ref_is('## Foo<br>Bar', '<h2 id="foo-bar"><span id="foobar"></span>Foo&lt;br&gt;Bar</h2>'),
+        ref_is('[Foo](#foobar)', '<p><a href="#foobar">Foo</a></p>'),
+        ref_is('## See [docs](/docs/)', '<h2 id="see-docs"><span id="see-docs-docs"></span>See <a href="/docs/">docs</a></h2>'),
+        // A heading whose id did not change has no second anchor.
+        ref_is('## Foo Bar', '<h2 id="foo-bar">Foo Bar</h2>'),
+        ref_is('## Read [the draft](<https://example.com/my draft.html>)', '<h2 id="read-the-draft">Read <a href="https://example.com/my%20draft.html">the draft</a></h2>'),
+    ],
+    'Where the new id is the id of another heading in the same post, Page, or About text, the heading keeps its earlier id alone, so a link to that other heading still lands on it.' => [
+        ref_is("## Foo Bar\n\n## Foo<br>Bar", "<h2 id=\"foo-bar\">Foo Bar</h2>\n<h2 id=\"foobar\">Foo&lt;br&gt;Bar</h2>"),
+        ref_is("## Foo<br>Bar\n\n## Foo Bar", "<h2 id=\"foobar\">Foo&lt;br&gt;Bar</h2>\n<h2 id=\"foo-bar\">Foo Bar</h2>"),
+        ref_is("> ## Foo<br>Bar\n\n## Foo Bar", "<blockquote><h2 id=\"foobar\">Foo&lt;br&gt;Bar</h2></blockquote>\n<h2 id=\"foo-bar\">Foo Bar</h2>"),
+        ref_public("# Foo Bar\n\n## Foo<br>Bar", '<h2 id="foo-bar"><span id="foobar"></span>Foo&lt;br&gt;Bar</h2>'),
     ],
     'A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out.' => [
         ref_public("# Title\n\nBody", '<p>Body</p>'),

@@ -69,14 +69,6 @@ function bms_import_previews_ready(): bool
     return $ready;
 }
 
-/** A slug as the duplicate checks compare it: lowercase letters, digits, and hyphens. */
-function bms_import_slug_key(string $slug): string
-{
-    $slug = strtolower(trim($slug));
-    $slug = preg_replace('/[^a-z0-9]+/', '-', $slug) ?? '';
-    return trim($slug, '-');
-}
-
 /** The name Import shows for an item: its title, else its slug, else its number. */
 function bms_import_item_label(string $title, string $slug, int $position): string
 {
@@ -126,13 +118,13 @@ function bms_import_item_problems(BMS_ImportItem $item, int $encodedBytes = 0): 
     if ($titleLength > 255) {
         $problems[] = 'Its title is ' . number_format($titleLength) . ' characters long. Bonumark Stream stores titles of up to 255 characters.';
     }
-    $slug = bms_import_slug_key($item->slug);
+    $slug = bms_slug_text($item->slug);
     if (strlen($slug) > 190) {
         $problems[] = 'Its slug is ' . number_format(strlen($slug)) . ' characters long. Bonumark Stream stores slugs of up to 190 characters.';
     }
     foreach ($item->contentType === 'page' ? [] : $item->tags as $tag) {
         $tag = trim((string)$tag);
-        $tagLength = max(bms_text_length($tag), strlen(bms_import_slug_key($tag)));
+        $tagLength = max(bms_text_length($tag), strlen(bms_slug_text($tag)));
         if ($tagLength > 190) {
             $problems[] = 'Its tag “' . rtrim(bms_text_substr($tag, 0, 40)) . '…” is ' . number_format($tagLength) . ' characters long. Bonumark Stream stores tags of up to 190 characters.';
         }
@@ -145,7 +137,7 @@ function bms_import_item_problems(BMS_ImportItem $item, int $encodedBytes = 0): 
     }
     $limit = bms_import_database_packet_limit();
     if ($encodedBytes > $limit) {
-        $problems[] = 'It is larger than this database server accepts in one statement (' . bms_format_bytes_compact($limit) . '). Ask your host to raise max_allowed_packet, then create the preview again.';
+        $problems[] = 'It is larger than this database server accepts in one statement (' . bms_format_bytes($limit) . '). Ask your host to raise max_allowed_packet, then create the preview again.';
     }
     return $problems;
 }
@@ -225,7 +217,7 @@ final class BMS_ImportPreviewWriter
      */
     public function slugTaken(string $slug, string $type): bool
     {
-        $key = substr(bms_import_slug_key($slug), 0, 190);
+        $key = substr(bms_slug_text($slug), 0, 190);
         if ($key === '') {
             return false;
         }
@@ -260,7 +252,7 @@ final class BMS_ImportPreviewWriter
         $this->items[] = [
             'position' => $position,
             'content_type' => $type,
-            'slug' => substr(bms_import_slug_key($item->slug), 0, 190),
+            'slug' => substr(bms_slug_text($item->slug), 0, 190),
             'label' => bms_import_item_label($item->title, $item->slug, $position),
             'item_json' => $encoded,
             'problems' => $problems !== [] ? (string)json_encode($problems, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
@@ -505,11 +497,7 @@ function bms_import_preview_refusal_notice(): void
 /** A UTC DATETIME from the preview tables as a Unix time, or 0. */
 function bms_import_preview_timestamp(string $value): int
 {
-    try {
-        return $value !== '' ? (new DateTimeImmutable($value, new DateTimeZone('UTC')))->getTimestamp() : 0;
-    } catch (Throwable $e) {
-        return 0;
-    }
+    return bms_parse_timestamp($value, bms_utc_timezone()) ?? 0;
 }
 
 /** Record that the preview was just used, so it does not expire. */

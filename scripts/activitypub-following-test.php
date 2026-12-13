@@ -207,6 +207,8 @@ bms_ap_following_assert(str_contains($followingController, "bms_flash(\$type ===
 $followingCss = (string)file_get_contents(__DIR__ . '/../assets/following.css');
 $activityPubAdmin = (string)file_get_contents(__DIR__ . '/../admin/activitypub.php');
 $streamJs = (string)file_get_contents(__DIR__ . '/../assets/stream.js');
+// The composer's script, which assets/stream.js loads for the owner.
+$streamOwnerJs = (string)file_get_contents(__DIR__ . '/../assets/stream-owner.js');
 $composerTemplate = (string)file_get_contents(__DIR__ . '/../_bonumark_stream/app/views/default/templates/composer.php');
 $renderer = (string)file_get_contents(__DIR__ . '/../_bonumark_stream/app/renderer.php');
 bms_ap_following_assert(str_contains($followingController, "!bms_current_user_can('view_admin')") && str_contains($followingController, 'bms_public_preview_mode() || bms_static_site_export_rendering()'), 'Owner reaction data is missing permission, preview, or export gates.');
@@ -256,7 +258,7 @@ bms_ap_following_assert($replyComposerControl === [
     'data-schedule-label' => 'Schedule',
     'data-schedule-busy-label' => 'Scheduling...',
 ], 'The reply composer does not preserve its caller-supplied labels across publish and schedule state.');
-bms_ap_following_assert(str_contains($streamJs, "submit.getAttribute('data-publish-label')") && str_contains($streamJs, "submit.getAttribute('data-publish-busy-label')") && str_contains($streamJs, 'scheduleSubmitLabel(isActive)'), 'Scheduling no longer restores the shared composer publish labels supplied by its caller.');
+bms_ap_following_assert(str_contains($streamOwnerJs, "submit.getAttribute('data-publish-label')") && str_contains($streamOwnerJs, "submit.getAttribute('data-publish-busy-label')") && str_contains($streamOwnerJs, 'scheduleSubmitLabel(isActive)'), 'Scheduling no longer restores the shared composer publish labels supplied by its caller.');
 bms_ap_following_assert(str_contains($renderer, "'reply_object_uri'") && str_contains($renderer, "'textarea_label'"), 'Frontend composer overrides do not expose the bounded reply contract.');
 bms_ap_following_assert(str_contains($quickPost, 'bms_activitypub_save_owner_reply_post') && str_contains($quickPost, "\$_POST['activitypub_reply_object_uri']"), 'Quick Post does not preserve remote reply metadata through normal frontend publishing.');
 bms_ap_following_assert(!str_contains($template, 'following-reply-control') && !str_contains($template, '>Reply</summary>'), 'A redundant disclosure still separates remote replies from the frontend composer experience.');

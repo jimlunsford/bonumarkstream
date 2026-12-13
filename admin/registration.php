@@ -65,12 +65,6 @@ $invites = bms_registration_list_invites();
 $pendingCounts = bms_user_pending_counts();
 $modeLabel = bms_registration_modes()[$mode] ?? $mode;
 $registrationEnabled = $mode !== 'disabled';
-$verificationSummaryLabel = $verify
-    ? ($registrationEnabled ? 'Required' : 'Required when enabled')
-    : ($registrationEnabled ? 'Not required' : 'Not required when enabled');
-$approvalSummaryLabel = $approval
-    ? ($registrationEnabled ? 'Required' : 'Required when enabled')
-    : ($registrationEnabled ? 'Not required' : 'Not required when enabled');
 $publicVerificationLabel = $verify
     ? ($registrationEnabled ? 'Email confirmation required' : 'Required when enabled')
     : ($registrationEnabled ? 'No email confirmation' : 'Not required when enabled');

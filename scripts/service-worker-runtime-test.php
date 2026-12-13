@@ -13,9 +13,11 @@
  * Every visitor's worker installs the precache list, so it holds only files
  * public pages load (Work 59B): no file that only Admin screens load is
  * precached, and none is in the worker's cache after a visitor's first
- * visit. The install stores exactly the five files every public page loads
- * (style.css, shared.js, stream.js, local-places.js and pwa.js) and no app
- * icon (Work 62C). Those two checks count what the worker's cache holds at
+ * visit. Nor is the composer's or an editor's code (Work 65G): the owner's
+ * tools, assets/stream-owner.js, the Local Places picker,
+ * assets/local-places.js, the Profile editor's script or the editor's. The
+ * install stores exactly the four files every public page loads (style.css,
+ * shared.js, stream.js and pwa.js) and no app icon (Work 62C). Those two checks count what the worker's cache holds at
  * the plain addresses the install fetches, its scope and a file's path
  * (Work 64B): once the worker is active, it also caches what a page or
  * Chrome itself fetches through it, such as the app icon the manifest names,
@@ -141,7 +143,7 @@ function bsw_paths(array $addresses): array
  * fetched from, which for every file a page or the manifest names carries a
  * version, so only the plain addresses count. Returns the paths stored at
  * plain addresses (paths), sorted; the other addresses (others); the app
- * icons among the paths (icons); and whether the paths are exactly the five
+ * icons among the paths (icons); and whether the paths are exactly the four
  * files every public page loads (exact).
  */
 function bsw_install_stored(array $addresses, string $base): array
@@ -161,14 +163,14 @@ function bsw_install_stored(array $addresses, string $base): array
     sort($paths);
     $icons = array_values(array_filter($paths, static fn(string $path): bool => str_starts_with($path, 'assets/icons/') || str_contains($path, 'icon')));
     return ['paths' => $paths, 'others' => $others, 'icons' => $icons,
-        'exact' => $paths === ['assets/local-places.js', 'assets/pwa.js', 'assets/shared.js', 'assets/stream.js', 'assets/style.css']];
+        'exact' => $paths === ['assets/pwa.js', 'assets/shared.js', 'assets/stream.js', 'assets/style.css']];
 }
 
-/** Check what bsw_install_stored() found: exactly the five files, and no app icon. */
+/** Check what bsw_install_stored() found: exactly the four files, and no app icon. */
 function bsw_check_install(array $stored): void
 {
     $others = $stored['others'] === [] ? '' : '; also cached by then, fetched through the worker: ' . implode(', ', array_map(static fn(string $address): string => preg_replace('#^https?://[^/]+#', '', $address) ?? $address, $stored['others']));
-    bts_check($stored['exact'], 'On a first visit, the worker\'s install stores exactly style.css, shared.js, stream.js, local-places.js and pwa.js (' . implode(', ', $stored['paths']) . $others . ')');
+    bts_check($stored['exact'], 'On a first visit, the worker\'s install stores exactly style.css, shared.js, stream.js and pwa.js (' . implode(', ', $stored['paths']) . $others . ')');
     bts_check($stored['paths'] !== [] && $stored['icons'] === [], 'The worker\'s install stores no app icon' . ($stored['icons'] === [] ? '' : ': ' . implode(', ', $stored['icons'])));
 }
 
@@ -240,6 +242,8 @@ bts_section('Service worker', static function () use ($source, $report, $profile
     bts_check($precache !== [] && $uncached === [], 'The service worker holds every file it precaches (' . ($uncached === [] ? count($precache) . ' files' : 'missing ' . implode(', ', $uncached)) . ')');
     $adminCached = array_values(array_intersect($adminOnly, array_keys($cached)));
     bts_check($cached !== [] && $adminCached === [], "A visitor's service worker holds no file that only Admin screens load" . ($adminCached === [] ? ' (' . count($cached) . ' files cached)' : ': ' . implode(', ', $adminCached)));
+    $ownerCode = array_values(array_intersect(['assets/stream-owner.js', 'assets/local-places.js', 'assets/profile-editor.js', 'assets/editor.js'], array_keys($cached)));
+    bts_check($cached !== [] && $ownerCode === [], "A visitor's service worker holds no composer or editor code" . ($ownerCode === [] ? ' (' . implode(', ', array_keys($cached)) . ')' : ': ' . implode(', ', $ownerCode)));
     $stylesheet = (string)($install['page']['stylesheet'] ?? '');
     bts_check($stylesheet !== '' && in_array($stylesheet, (array)($install['page']['cached'] ?? []), true), 'The service worker caches the theme stylesheet at the address the page links (' . $stylesheet . ')');
     foreach (['192x192' => 'assets/icons/bonumark-icon-192.png', '512x512' => 'assets/icons/bonumark-icon-512.png'] as $sizes => $path) {

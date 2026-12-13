@@ -1,0 +1,572 @@
+{
+    "bytes": [
+        {
+            "bytes": 0,
+            "compact": "0 B",
+            "media": "0 B",
+            "twitter": "0 B",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 1,
+            "compact": "1 B",
+            "media": "1 B",
+            "twitter": "1 B",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 512,
+            "compact": "512 B",
+            "media": "512 B",
+            "twitter": "512 B",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 1023,
+            "compact": "1023 B",
+            "media": "1023 B",
+            "twitter": "1023 B",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 1024,
+            "compact": "1 KB",
+            "media": "1 KB",
+            "twitter": "1 KB",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 1025,
+            "compact": "1 KB",
+            "media": "1 KB",
+            "twitter": "1 KB",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 1536,
+            "compact": "1.5 KB",
+            "media": "1.5 KB",
+            "twitter": "1.5 KB",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 10239,
+            "compact": "10 KB",
+            "media": "10 KB",
+            "twitter": "10 KB",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 10240,
+            "compact": "10 KB",
+            "media": "10 KB",
+            "twitter": "10 KB",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 10291,
+            "compact": "10 KB",
+            "media": "10 KB",
+            "twitter": "10 KB",
+            "wordpress": "0.0 MB"
+        },
+        {
+            "bytes": 102400,
+            "compact": "100 KB",
+            "media": "100 KB",
+            "twitter": "100 KB",
+            "wordpress": "0.1 MB"
+        },
+        {
+            "bytes": 1048575,
+            "compact": "1024 KB",
+            "media": "1024 KB",
+            "twitter": "1024 KB",
+            "wordpress": "1.0 MB"
+        },
+        {
+            "bytes": 1048576,
+            "compact": "1 MB",
+            "media": "1 MB",
+            "twitter": "1 MB",
+            "wordpress": "1.0 MB"
+        },
+        {
+            "bytes": 1258291,
+            "compact": "1.2 MB",
+            "media": "1.2 MB",
+            "twitter": "1.2 MB",
+            "wordpress": "1.2 MB"
+        },
+        {
+            "bytes": 1572864,
+            "compact": "1.5 MB",
+            "media": "1.5 MB",
+            "twitter": "1.5 MB",
+            "wordpress": "1.5 MB"
+        },
+        {
+            "bytes": 10485760,
+            "compact": "10 MB",
+            "media": "10 MB",
+            "twitter": "10 MB",
+            "wordpress": "10.0 MB"
+        },
+        {
+            "bytes": 10747904,
+            "compact": "10 MB",
+            "media": "10.3 MB",
+            "twitter": "10.3 MB",
+            "wordpress": "10.3 MB"
+        },
+        {
+            "bytes": 104857600,
+            "compact": "100 MB",
+            "media": "100 MB",
+            "twitter": "100 MB",
+            "wordpress": "100.0 MB"
+        },
+        {
+            "bytes": 1073741823,
+            "compact": "1024 MB",
+            "media": "1024 MB",
+            "twitter": "1024 MB",
+            "wordpress": "1,024.0 MB"
+        },
+        {
+            "bytes": 1073741824,
+            "compact": "1 GB",
+            "media": "1024 MB",
+            "twitter": "1024 MB",
+            "wordpress": "1,024.0 MB"
+        },
+        {
+            "bytes": 1610612736,
+            "compact": "1.5 GB",
+            "media": "1536 MB",
+            "twitter": "1536 MB",
+            "wordpress": "1,536.0 MB"
+        },
+        {
+            "bytes": 1099511627776,
+            "compact": "1 TB",
+            "media": "1048576 MB",
+            "twitter": "1048576 MB",
+            "wordpress": "1,048,576.0 MB"
+        },
+        {
+            "bytes": 1125899906842624,
+            "compact": "1 PB",
+            "media": "1073741824 MB",
+            "twitter": "1073741824 MB",
+            "wordpress": "1,073,741,824.0 MB"
+        },
+        {
+            "bytes": 2251799813685248,
+            "compact": "2 PB",
+            "media": "2147483648 MB",
+            "twitter": "2147483648 MB",
+            "wordpress": "2,147,483,648.0 MB"
+        },
+        {
+            "bytes": 1152921504606846976,
+            "compact": "1024 PB",
+            "media": "1099511627776 MB",
+            "twitter": "1099511627776 MB",
+            "wordpress": "1,099,511,627,776.0 MB"
+        },
+        {
+            "bytes": -5,
+            "compact": "-5 B",
+            "media": "-5 B",
+            "twitter": "-5 B",
+            "wordpress": "0.0 MB"
+        }
+    ],
+    "slugs": [
+        {
+            "text": "Hello World",
+            "post": "hello-world",
+            "term": "hello-world",
+            "page": "hello-world",
+            "import": "hello-world",
+            "package": "hello-world",
+            "theme": "hello-world",
+            "theme_or_empty": "hello-world"
+        },
+        {
+            "text": "  Hello--World  ",
+            "post": "hello-world",
+            "term": "hello-world",
+            "page": "hello-world",
+            "import": "hello-world",
+            "package": "hello-world",
+            "theme": "hello--world",
+            "theme_or_empty": "hello--world"
+        },
+        {
+            "text": "Ünïcödé façade",
+            "post": "n-c-d-fa-ade",
+            "term": "n-c-d-fa-ade",
+            "page": "n-c-d-fa-ade",
+            "import": "n-c-d-fa-ade",
+            "package": "n-c-d-fa-ade",
+            "theme": "n-c-d-fa-ade",
+            "theme_or_empty": "n-c-d-fa-ade"
+        },
+        {
+            "text": "",
+            "post": "untitled-<date>-<time>",
+            "term": "untitled-<date>-<time>",
+            "page": "",
+            "import": "",
+            "package": "",
+            "theme": "default",
+            "theme_or_empty": ""
+        },
+        {
+            "text": "   ",
+            "post": "untitled-<date>-<time>",
+            "term": "untitled-<date>-<time>",
+            "page": "",
+            "import": "",
+            "package": "",
+            "theme": "default",
+            "theme_or_empty": ""
+        },
+        {
+            "text": "---",
+            "post": "untitled-<date>-<time>",
+            "term": "untitled-<date>-<time>",
+            "page": "",
+            "import": "",
+            "package": "",
+            "theme": "default",
+            "theme_or_empty": ""
+        },
+        {
+            "text": "0",
+            "post": "0",
+            "term": "0",
+            "page": "0",
+            "import": "0",
+            "package": "",
+            "theme": "0",
+            "theme_or_empty": "0"
+        },
+        {
+            "text": " 0 ",
+            "post": "0",
+            "term": "0",
+            "page": "0",
+            "import": "0",
+            "package": "",
+            "theme": "0",
+            "theme_or_empty": "0"
+        },
+        {
+            "text": "0!",
+            "post": "0",
+            "term": "0",
+            "page": "0",
+            "import": "0",
+            "package": "0",
+            "theme": "0",
+            "theme_or_empty": "0"
+        },
+        {
+            "text": "-0-",
+            "post": "0",
+            "term": "0",
+            "page": "0",
+            "import": "0",
+            "package": "0",
+            "theme": "0",
+            "theme_or_empty": "0"
+        },
+        {
+            "text": "00",
+            "post": "00",
+            "term": "00",
+            "page": "00",
+            "import": "00",
+            "package": "00",
+            "theme": "00",
+            "theme_or_empty": "00"
+        },
+        {
+            "text": "Café au lait",
+            "post": "caf-au-lait",
+            "term": "caf-au-lait",
+            "page": "caf-au-lait",
+            "import": "caf-au-lait",
+            "package": "caf-au-lait",
+            "theme": "caf-au-lait",
+            "theme_or_empty": "caf-au-lait"
+        },
+        {
+            "text": "a/b\\c_d",
+            "post": "a-b-c-d",
+            "term": "a-b-c-d",
+            "page": "a-b-c-d",
+            "import": "a-b-c-d",
+            "package": "a-b-c-d",
+            "theme": "a-b-c_d",
+            "theme_or_empty": "a-b-c_d"
+        },
+        {
+            "text": "UPPER Case 42",
+            "post": "upper-case-42",
+            "term": "upper-case-42",
+            "page": "upper-case-42",
+            "import": "upper-case-42",
+            "package": "upper-case-42",
+            "theme": "upper-case-42",
+            "theme_or_empty": "upper-case-42"
+        },
+        {
+            "text": "emoji 😀 text",
+            "post": "emoji-text",
+            "term": "emoji-text",
+            "page": "emoji-text",
+            "import": "emoji-text",
+            "package": "emoji-text",
+            "theme": "emoji-text",
+            "theme_or_empty": "emoji-text"
+        },
+        {
+            "text": "tab\tnew\nline",
+            "post": "tab-new-line",
+            "term": "tab-new-line",
+            "page": "tab-new-line",
+            "import": "tab-new-line",
+            "package": "tab-new-line",
+            "theme": "tab-new-line",
+            "theme_or_empty": "tab-new-line"
+        },
+        {
+            "text": "-lead-and-trail-",
+            "post": "lead-and-trail",
+            "term": "lead-and-trail",
+            "page": "lead-and-trail",
+            "import": "lead-and-trail",
+            "package": "lead-and-trail",
+            "theme": "lead-and-trail",
+            "theme_or_empty": "lead-and-trail"
+        },
+        {
+            "text": "admin",
+            "post": "admin",
+            "term": "admin",
+            "page": "admin",
+            "import": "admin",
+            "package": "admin",
+            "theme": "admin",
+            "theme_or_empty": "admin"
+        },
+        {
+            "text": "x.y.z",
+            "post": "x-y-z",
+            "term": "x-y-z",
+            "page": "x-y-z",
+            "import": "x-y-z",
+            "package": "x-y-z",
+            "theme": "x-y-z",
+            "theme_or_empty": "x-y-z"
+        },
+        {
+            "text": "__under__score__",
+            "post": "under-score",
+            "term": "under-score",
+            "page": "under-score",
+            "import": "under-score",
+            "package": "under-score",
+            "theme": "under__score",
+            "theme_or_empty": "under__score"
+        },
+        {
+            "text": "long-name-long-name-long-name-long-name-long-name-long-name-long-name-long-name-",
+            "post": "long-name-long-name-long-name-long-name-long-name-long-name-long-name-long-name",
+            "term": "long-name-long-name-long-name-long-name-long-name-long-name-long-name-long-name",
+            "page": "long-name-long-name-long-name-long-name-long-name-long-name-long-name-long-name",
+            "import": "long-name-long-name-long-name-long-name-long-name-long-name-long-name-long-name",
+            "package": "long-name-long-name-long-name-long-name-long-name-long-name-long-name-long-name",
+            "theme": "long-name-long-name-long-name-long-name-long-name-long-name-long",
+            "theme_or_empty": "long-name-long-name-long-name-long-name-long-name-long-name-long"
+        }
+    ],
+    "times": [
+        {
+            "value": "2026-03-08 06:59:59",
+            "import_preview": 1772953199,
+            "task_history": 1772953199,
+            "sort": 1772953199,
+            "sort_utc": 1772953199,
+            "sort_indianapolis": 1772967599,
+            "sitemap": 1772953199,
+            "sitemap_indianapolis": 1772967599
+        },
+        {
+            "value": "2026-03-08 07:00:00",
+            "import_preview": 1772953200,
+            "task_history": 1772953200,
+            "sort": 1772953200,
+            "sort_utc": 1772953200,
+            "sort_indianapolis": 1772967600,
+            "sitemap": 1772953200,
+            "sitemap_indianapolis": 1772967600
+        },
+        {
+            "value": "2026-11-01 05:30:00",
+            "import_preview": 1793511000,
+            "task_history": 1793511000,
+            "sort": 1793511000,
+            "sort_utc": 1793511000,
+            "sort_indianapolis": 1793529000,
+            "sitemap": 1793511000,
+            "sitemap_indianapolis": 1793529000
+        },
+        {
+            "value": "2026-01-01T12:00:00+02:00",
+            "import_preview": 1767261600,
+            "task_history": 1767261600,
+            "sort": 1767261600,
+            "sort_utc": 1767261600,
+            "sort_indianapolis": 1767261600,
+            "sitemap": 1767261600,
+            "sitemap_indianapolis": 1767261600
+        },
+        {
+            "value": "2026-01-01T12:00:00Z",
+            "import_preview": 1767268800,
+            "task_history": 1767268800,
+            "sort": 1767268800,
+            "sort_utc": 1767268800,
+            "sort_indianapolis": 1767268800,
+            "sitemap": 1767268800,
+            "sitemap_indianapolis": 1767268800
+        },
+        {
+            "value": "",
+            "import_preview": 0,
+            "task_history": 0,
+            "sort": 0,
+            "sort_utc": 0,
+            "sort_indianapolis": 0,
+            "sitemap": null,
+            "sitemap_indianapolis": null
+        },
+        {
+            "value": " 2026-01-01 00:00:00 ",
+            "import_preview": 1767225600,
+            "task_history": 1767225600,
+            "sort": 1767225600,
+            "sort_utc": 1767225600,
+            "sort_indianapolis": 1767243600,
+            "sitemap": 1767225600,
+            "sitemap_indianapolis": 1767243600
+        },
+        {
+            "value": "not a date",
+            "import_preview": 0,
+            "task_history": 0,
+            "sort": 0,
+            "sort_utc": 0,
+            "sort_indianapolis": 0,
+            "sitemap": null,
+            "sitemap_indianapolis": null
+        },
+        {
+            "value": "2026-02-30 10:00:00",
+            "import_preview": 1772445600,
+            "task_history": 1772445600,
+            "sort": 1772445600,
+            "sort_utc": 1772445600,
+            "sort_indianapolis": 1772463600,
+            "sitemap": 1772445600,
+            "sitemap_indianapolis": 1772463600
+        },
+        {
+            "value": "@1700000000",
+            "import_preview": 1700000000,
+            "task_history": 1700000000,
+            "sort": 1700000000,
+            "sort_utc": 1700000000,
+            "sort_indianapolis": 1700000000,
+            "sitemap": 1700000000,
+            "sitemap_indianapolis": 1700000000
+        },
+        {
+            "value": "0000-00-00 00:00:00",
+            "import_preview": -62169984000,
+            "task_history": -62169984000,
+            "sort": -62169984000,
+            "sort_utc": -62169984000,
+            "sort_indianapolis": -62169963322,
+            "sitemap": -62169984000,
+            "sitemap_indianapolis": -62169963322
+        },
+        {
+            "value": "2026-07-04",
+            "import_preview": 1783123200,
+            "task_history": 1783123200,
+            "sort": 1783123200,
+            "sort_utc": 1783123200,
+            "sort_indianapolis": 1783137600,
+            "sitemap": 1783123200,
+            "sitemap_indianapolis": 1783137600
+        },
+        {
+            "value": "1999-12-31 23:59:59",
+            "import_preview": 946684799,
+            "task_history": 946684799,
+            "sort": 946684799,
+            "sort_utc": 946684799,
+            "sort_indianapolis": 946702799,
+            "sitemap": 946684799,
+            "sitemap_indianapolis": 946702799
+        }
+    ],
+    "task_runs": [
+        {
+            "completed_at": "2025-12-31 23:50:00",
+            "recent": true,
+            "recent_near_epoch": false
+        },
+        {
+            "completed_at": "2025-12-31 23:00:00",
+            "recent": false,
+            "recent_near_epoch": false
+        },
+        {
+            "completed_at": "2026-01-01 00:04:00",
+            "recent": true,
+            "recent_near_epoch": false
+        },
+        {
+            "completed_at": "2026-01-01 00:06:00",
+            "recent": false,
+            "recent_near_epoch": false
+        },
+        {
+            "completed_at": "",
+            "recent": false,
+            "recent_near_epoch": false
+        },
+        {
+            "completed_at": "  ",
+            "recent": false,
+            "recent_near_epoch": false
+        },
+        {
+            "completed_at": "not a date",
+            "recent": false,
+            "recent_near_epoch": false
+        },
+        {
+            "completed_at": " 2025-12-31 23:55:00 ",
+            "recent": true,
+            "recent_near_epoch": false
+        }
+    ]
+}

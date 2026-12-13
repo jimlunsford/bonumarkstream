@@ -82,8 +82,7 @@ function bms_composer_response(bool $ok, string $returnTo, string $message = '',
 {
     if (str_contains((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json')) {
         http_response_code($ok ? 200 : $status);
-        header('Content-Type: application/json; charset=UTF-8');
-        header('Cache-Control: no-store');
+        bms_json_headers('no-store', false, 'UTF-8');
         echo json_encode(['ok' => $ok, 'redirect' => $ok ? $returnTo : null, 'message' => $message], JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }

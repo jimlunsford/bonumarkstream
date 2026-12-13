@@ -1,7 +1,8 @@
 /*
  * Bonumark Stream: what the public scripts and the Admin share. Pages load
- * this before the scripts that use it: assets/stream.js,
- * assets/local-places.js, and in Admin assets/admin.js, assets/editor.js,
+ * this before the scripts that use it: assets/stream.js, and the scripts it
+ * loads, assets/stream-owner.js and assets/local-places.js, and in Admin
+ * assets/admin.js, assets/editor.js, assets/local-places.js,
  * assets/admin-places.js and assets/admin-steps.js.
  *
  * window.BonumarkShared:
@@ -18,6 +19,8 @@
  *   startHeartbeat(endpoint, token)
  *                               asks the scheduled-post runner at endpoint to
  *                               publish what is due, every 30 seconds
+ *   loadScript(declared, path)  loads the core script at path, from the
+ *                               address declared, once
  */
 (function () {
   // Rendered post, Page, Profile, comment, and Following content. Markup
@@ -133,12 +136,48 @@
     window.setInterval(ping, 30000);
   }
 
+  // Loads the core script at path below the Bonumark base, such as
+  // 'assets/stream-owner.js', from the address a core element declares for
+  // it: the same-origin address of that file, with the version query that
+  // keeps browsers from using an older copy. Each script loads once: every
+  // call for it gets the same promise, which resolves once the script has
+  // run. It rejects when the declared address is not that file, and when
+  // the script does not load, after which a later call tries again.
+  var scriptLoads = {};
+  function loadScript(declared, path) {
+    if (scriptLoads[path]) {
+      return scriptLoads[path];
+    }
+    var address = coreEndpoint(declared, [path]);
+    if (!address) {
+      return Promise.reject(new Error('Not the address of ' + path + '.'));
+    }
+    address += new URL(String(declared).trim(), window.location.href).search;
+    scriptLoads[path] = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.addEventListener('load', function () {
+        resolve();
+      });
+      script.addEventListener('error', function () {
+        delete scriptLoads[path];
+        if (script.parentNode) {
+          script.parentNode.removeChild(script);
+        }
+        reject(new Error(path + ' did not load.'));
+      });
+      script.src = address;
+      (document.head || document.body).appendChild(script);
+    });
+    return scriptLoads[path];
+  }
+
   window.BonumarkShared = {
     insideUserContent: insideUserContent,
     coreEndpoint: coreEndpoint,
     assetBase: assetBase,
     csrfToken: csrfToken,
     setStatus: setStatus,
-    startHeartbeat: startHeartbeat
+    startHeartbeat: startHeartbeat,
+    loadScript: loadScript
   };
 }());

@@ -451,9 +451,7 @@ function bms_inject_public_analytics_script(string $html): string
 
 function bms_handle_analytics_collector_request(): void
 {
-    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-    header('Pragma: no-cache');
-    header('Content-Type: application/json; charset=UTF-8');
+    bms_json_headers('no-store, no-cache, must-revalidate, max-age=0', true, 'UTF-8');
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST' || !bms_is_installed() || !bms_analytics_enabled() || !bms_analytics_same_origin_request()) {
         http_response_code(204);

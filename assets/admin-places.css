@@ -207,7 +207,7 @@ body.bonumark-admin .places-record-header {
 }
 
 body.bonumark-admin .places-record-list {
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
 }
 
 body.bonumark-admin .places-record {

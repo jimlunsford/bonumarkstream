@@ -102,7 +102,7 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
 
             if (trim($item->body) === '' && trim($item->featuredMedia) === '') {
                 $result->addWarning($this->textTooLarge($xmlItem)
-                    ? 'Skipped WordPress post ' . ($index + 1) . $this->postName($xmlItem) . ' because it is too large to read (' . number_format(strlen($xmlItem) / 1048576, 1) . ' MB).'
+                    ? 'Skipped WordPress post ' . ($index + 1) . $this->postName($xmlItem) . ' because it is too large to read (' . bms_format_bytes(strlen($xmlItem), 'megabytes') . ').'
                     : 'Skipped WordPress post ' . ($index + 1) . ' because it had no importable body or featured image.');
                 continue;
             }

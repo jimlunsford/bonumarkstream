@@ -55,6 +55,16 @@
 //   tokens       the Admin color tokens the checks compare with
 //
 // public suite
+//   visitor      per page a signed-out visitor opens (home, post, page), the
+//                scripts it loaded, path and size in bytes, once the page
+//                and Home's composer mount have loaded
+//   places       the owner's Home: the scripts it loaded (load), then, after
+//                a first press of Add location, the scripts that followed,
+//                whether the picker shows, Add location's aria-expanded and
+//                where focus is (opened); on a
+//                second visit, the Local Places script elements and whether
+//                its code ran, before and after focus moves into the
+//                composer's text box (focused)
 //   feed         Home's cards before and after Load More, Quick edit on a
 //                loaded card, and Escape and Cancel on a first-page card
 //                (and, for each, where focus went after it), and Move to
@@ -87,7 +97,7 @@ const args = JSON.parse(rawArguments || '{}');
 const suite = args.suite === 'public' ? 'public' : 'admin';
 fs.mkdirSync(out, {recursive: true});
 const result = suite === 'public'
-  ? {feed: {}, menu: {}, profile: {}, viewer: {}, composer: {}, violations: [], errors: []}
+  ? {visitor: {}, places: {}, feed: {}, menu: {}, profile: {}, viewer: {}, composer: {}, violations: [], errors: []}
   : {copy: {}, mediaPicker: {}, media: {}, pageUrl: {}, confirm: {}, heartbeat: {}, gallery: {}, places: {}, waitingFile: {}, tokens: {}, violations: [], errors: []};
 
 // Runs in the page: the computed color of each Admin color token.
@@ -628,6 +638,74 @@ const editorState = (element, selectors) => {
           await target.locator('summary.stream-post-actions-toggle').click();
         }
       };
+      // The assets/… path of a script address.
+      const scriptPath = (url) => new URL(url).pathname.replace(/^.*?\/(assets\/[^/]+\.js)$/, '$1');
+      // A signed-out visitor's Home, a Stream Post and a Page: the scripts
+      // each loads, with their sizes (Work 65G).
+      await step('Visitor scripts', async () => {
+        const visitor = await browser.newContext({viewport: {width: 1440, height: 900}});
+        await visitor.route('**/*', (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+        try {
+          for (const [label, address] of [['home', '/'], ['post', '/stream/harbor-walk/'], ['page', '/pages/about/']]) {
+            const target = await visitor.newPage();
+            watch(target);
+            const responses = [];
+            target.on('response', (response) => {
+              if (response.request().resourceType() === 'script') responses.push(response);
+            });
+            await target.goto(base + address);
+            // Home's composer mount asks the server once the page has loaded.
+            await target.waitForLoadState('networkidle');
+            result.visitor[label] = await Promise.all(responses.map(async (response) => ({path: scriptPath(response.url()), bytes: (await response.body()).length})));
+            await target.close();
+          }
+        } finally {
+          await visitor.close();
+        }
+      });
+      // The owner's Home: the composer's Local Places picker loads when the
+      // composer opens (Work 65G).
+      await step('Local Places when the composer opens', async () => {
+        const requested = [];
+        const listener = (request) => {
+          if (request.resourceType() === 'script') requested.push(scriptPath(request.url()));
+        };
+        const placesState = () => page.evaluate(() => ({
+          elements: document.querySelectorAll('script[src*="assets/local-places.js"]').length,
+          ran: typeof window.BonumarkLocalPlaces === 'object',
+        }));
+        page.on('request', listener);
+        try {
+          await page.goto(base + '/');
+          await page.waitForLoadState('networkidle');
+          result.places.load = requested.splice(0);
+          const form = page.locator('[data-stream-form]').first();
+          await form.locator('[data-local-places-toggle]').click();
+          await page.waitForFunction(() => {
+            const picker = document.querySelector('[data-stream-form] [data-local-places]');
+            return Boolean(picker && !picker.hidden);
+          }, null, {timeout: 5000}).catch(() => null);
+          result.places.opened = await form.evaluate((element) => {
+            const picker = element.querySelector('[data-local-places]');
+            const toggle = element.querySelector('[data-local-places-toggle]');
+            return {
+              shown: Boolean(picker && !picker.hidden),
+              expanded: toggle ? toggle.getAttribute('aria-expanded') : null,
+              focus: document.activeElement === toggle ? 'Add location' : (picker && document.activeElement === picker.querySelector('[data-place-select]') ? 'place list' : (document.activeElement ? document.activeElement.tagName.toLowerCase() : '')),
+            };
+          });
+          result.places.opened.scripts = requested.splice(0);
+          // A second visit: focus moving into the composer opens it.
+          await page.goto(base + '/');
+          await page.waitForLoadState('networkidle');
+          const before = await placesState();
+          await page.locator('[data-stream-form] [data-stream-body]').first().focus();
+          await page.waitForFunction(() => typeof window.BonumarkLocalPlaces === 'object', null, {timeout: 5000}).catch(() => null);
+          result.places.focused = {before, after: await placesState()};
+        } finally {
+          page.off('request', listener);
+        }
+      });
       await step('Home Load More', async () => {
         await page.goto(base + '/');
         result.feed.first = await cards();

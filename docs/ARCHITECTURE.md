@@ -14,6 +14,8 @@ A Bonumark post's database ID is immutable for the lifetime of that logical post
 
 Trash records retain a nullable reference to the durable post ID. The nullable form preserves compatibility with historical trash records created before durable row identity was enforced. New code must not implement a lifecycle transition by deleting and reinserting an existing logical post.
 
+Pages are the one exception to keeping the row through Trash. Moving a Page to Trash removes its `posts` row, and its trash record keeps the Page's ID. Restoring the Page gives it back that ID when no row holds it. When a row does, or when the trash record holds no ID (a Page trashed by an earlier version), the restored Page gets a new ID.
+
 ## Account model
 
 Bonumark Stream has two account types:
@@ -38,7 +40,7 @@ Home, the Stream archive and Load More, the feeds, search, the sitemap, and Admi
 
 The Stream order has one definition, in PHP: `bms_sort_stream_posts()` orders posts by `bms_stream_sort_timestamp()`, newest first, then by file name, then in the order the database listed them. Each post stores its place in that order on its row (`sort_time`, `sort_file`, `sort_tie`), with `in_sitemap`, all computed by `bms_stream_sort_key()` in `_bonumark_stream/app/stream-sort-key.php`. Lists order by those columns, and the keys `stream_order` and `stream_order_all` serve each list's `ORDER BY … LIMIT` without sorting the archive. The sitemap reads its posts in batches on the stored order and becomes a sitemap index past 50,000 URLs; a file of the index finds its first post through `stream_order`.
 
-Code that writes a posts row calls `bms_stream_sort_key_refresh()` for it. A change to a setting the key reads (the timezone, the published-time cutover, or the single-post indexing policy) recomputes every post. Static Site Export reads its posts on the stored order as well, with `bms_stream_query_each()`, a batch at a time. `bms_sort_stream_posts()` still orders a Profile's posts, and the sitemap of a site whose posts migration 0033 has not keyed yet. `scripts/stream-sort-key-runtime-test.php` checks that each path that writes a post stores what PHP computes, and `scripts/stream-order-equivalence-runtime-test.php` that every list matches the order before the keys were stored.
+Code that writes a posts row calls `bms_stream_sort_key_refresh()` for it. A change to a setting the key reads (the timezone, the published-time cutover, or the single-post indexing policy) recomputes every post. Static Site Export reads its posts on the stored order as well, with `bms_stream_query_each()`, a batch at a time. `bms_sort_stream_posts()` still orders the sitemap of a site whose posts migration 0033 has not keyed yet. A Profile lists no posts; it shows only their count. `scripts/stream-sort-key-runtime-test.php` checks that each path that writes a post stores what PHP computes, and `scripts/stream-order-equivalence-runtime-test.php` that every list matches the order before the keys were stored.
 
 ## Imports and exports in steps
 

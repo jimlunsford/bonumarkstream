@@ -141,7 +141,7 @@ body.bonumark-admin .appearance-theme-card.has-errors {
 body.bonumark-admin .appearance-theme-preview,
 body.bonumark-admin .appearance-active-theme-preview,
 body.bonumark-admin .appearance-detail-preview {
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
   min-width: 0;
   overflow: hidden;
   position: relative;

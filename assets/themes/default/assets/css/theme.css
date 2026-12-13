@@ -1424,16 +1424,6 @@ body.bonumark-public .comment-form-actions {
   gap: 0.8rem;
 }
 
-body.bonumark-public .avatar-remove-control {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-body.bonumark-public .avatar-remove-control input {
-  width: auto;
-}
-
 @media (max-width: 760px) {
   body.bonumark-public .ledger-header-inner {
     grid-template-columns: 1fr;

@@ -399,6 +399,26 @@ $trashed = $query->fetch(PDO::FETCH_ASSOC);
 bts_expect($row($trashId) === null && $trashed && trim($trashed['content_body']) === 'Original Page body.', 'Page Trash retains its existing body-preservation behavior');
 $trashList = bts_request($site, '/admin/pages.php?status=trash', $owner);
 bts_expect($trashList['status'] === 200 && str_contains($trashList['body'], 'page-trash-fixture'), 'Page Trash remains discoverable');
+
+// Restoring a Page from Trash gives it back its old id when no row holds that
+// id; when a row does, the Page gets a new id, as before.
+$restoreFromTrash = static function (array $trashed) use ($site, &$owner, $token, $notice, $bySlug): ?array {
+    $notice(bts_request($site, '/admin/page-restore.php', $owner, ['csrf_token' => $token, 'trash_id' => (string)$trashed['id']]), 'Restored page');
+    return $bySlug('page-trash-fixture', 'draft');
+};
+bts_check((int)($trashed['post_id'] ?? 0) === $trashId, 'Page Trash keeps the Page id');
+$restored = $restoreFromTrash($trashed);
+bts_expect($restored !== null, 'The restored Page is a draft again');
+bts_check((int)$restored['id'] === $trashId, 'Restoring a Page gives it back its old id');
+bts_expect($restored !== null && trim((string)$restored['content_body']) === 'Original Page body.' && $restored['title'] === 'Page page-trash-fixture', 'The restored Page keeps its content');
+$notice($action('page-delete', $restored), 'Moved page');
+$query->execute(['page-trash-fixture']);
+$trashedAgain = $query->fetch(PDO::FETCH_ASSOC);
+$pdo->prepare("INSERT INTO `{$prefix}posts` (id, title, slug, status, post_type, content_body, created_at, updated_at) VALUES (?, 'Holds the id', 'holds-the-id', 'draft', 'stream', 'Holds the id.', NOW(), NOW())")->execute([$trashId]);
+$restoredAgain = $restoreFromTrash($trashedAgain);
+bts_expect($restoredAgain !== null && (int)$restoredAgain['id'] !== $trashId && (int)$restoredAgain['id'] > 0, 'A Page whose old id another row holds is restored with a new id');
+bts_expect(($row($trashId)['slug'] ?? '') === 'holds-the-id', 'The row holding the id is unchanged');
+$pdo->prepare("DELETE FROM `{$prefix}posts` WHERE id=?")->execute([$trashId]);
 bts_expect($row($streamId) === $streamBefore, 'Page lifecycle and Trash do not change Stream content');
 bts_expect((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}migrations`")->fetchColumn() === $migrationCount, 'Page correction introduces no migration');
 

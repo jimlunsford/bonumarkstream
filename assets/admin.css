@@ -1491,7 +1491,7 @@ body.bonumark-admin .content-toolbar {
 }
 
 .media-edit-preview {
-  background: var(--admin-surface-3, #0b0b0b);
+  background: var(--admin-bg, #0b0b0b);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 16px;
@@ -1502,7 +1502,7 @@ body.bonumark-admin .content-toolbar {
   max-height: 520px;
   object-fit: contain;
   border-radius: 10px;
-  background: var(--admin-surface-3, #050505);
+  background: var(--admin-bg, #050505);
 }
 
 .media-detail-list {
@@ -1710,7 +1710,7 @@ body.bonumark-admin .content-toolbar {
 
 .media-picker-item img {
   aspect-ratio: 4 / 3;
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
   border-radius: 8px;
   object-fit: contain;
   width: 100%;
@@ -1765,7 +1765,7 @@ body.bonumark-admin .content-toolbar {
 .welcome-steps .stat-card { min-height: 8rem; }
 .feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
 .feature-grid > div { border: 1px solid var(--admin-border, rgba(255,255,255,.1)); border-radius: 1rem; background: var(--admin-surface, rgba(255,255,255,.035)); padding: 1rem; }
-.diff-view { white-space: pre-wrap; overflow: auto; background: var(--admin-surface-3, #07101f); border: 1px solid var(--admin-border, rgba(255,255,255,.1)); border-radius: .8rem; padding: 1rem; line-height: 1.45; }
+.diff-view { white-space: pre-wrap; overflow: auto; background: var(--admin-bg, #07101f); border: 1px solid var(--admin-border, rgba(255,255,255,.1)); border-radius: .8rem; padding: 1rem; line-height: 1.45; }
 .diff-line { display: block; padding: .05rem .35rem; border-left: 3px solid transparent; }
 .diff-line.added { background: var(--admin-surface-raised, rgba(34,197,94,.08)); border-left-color: var(--admin-success, #22c55e); }
 .diff-line.removed { background: var(--admin-surface-raised, rgba(239,68,68,.08)); border-left-color: var(--admin-danger, #ef4444); }
@@ -1984,7 +1984,7 @@ body.bonumark-admin .media-picker-item {
 body.bonumark-admin .media-picker-thumb {
   align-items: center;
   aspect-ratio: 4 / 3;
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
   border-radius: 10px;
   display: flex;
   justify-content: center;
@@ -2018,7 +2018,7 @@ body.bonumark-admin .visual-preview audio {
 
 body.bonumark-admin .visual-editor video,
 body.bonumark-admin .visual-preview video {
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
   display: block;
   margin: 1rem 0;
   max-height: 420px;
@@ -2310,7 +2310,7 @@ body.bonumark-admin .dual-editor.is-focus-mode .side-card-toggle {
 /* Backend Composer Visual Editor Fidelity Pass */
 body.bonumark-admin .visual-editor figure,
 body.bonumark-admin .visual-preview figure {
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
   border: 1px solid var(--admin-border);
   border-radius: 14px;
   margin: 1.2rem 0;
@@ -3246,7 +3246,7 @@ body.bonumark-admin .restore-zone {
 
 /* Image variant admin cards */
 body.bonumark-admin .media-diagnostic-card {
-  background: var(--admin-surface-3);
+  background: var(--admin-bg);
   border: 1px solid var(--line);
   border-radius: 14px;
   margin-bottom: 20px;

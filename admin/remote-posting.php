@@ -11,9 +11,7 @@ function bms_admin_api_token_state(array $token): string
     if ($status !== 'active') {
         return $status;
     }
-    $expiresAt = trim((string)($token['expires_at'] ?? ''));
-    $expiresTimestamp = $expiresAt !== '' ? strtotime($expiresAt) : false;
-    return $expiresTimestamp !== false && $expiresTimestamp < time() ? 'expired' : 'active';
+    return bms_api_token_expired($token) ? 'expired' : 'active';
 }
 
 $newPlainToken = '';

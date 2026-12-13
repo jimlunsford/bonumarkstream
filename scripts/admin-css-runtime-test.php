@@ -287,12 +287,12 @@ bts_section('Admin layout', static function () use ($source, $report): void {
         }
 
         $operations = [
-            'header' => $p('.operations-workflow-history .operations-record-header', ['display', 'grid-template-columns']),
-            'record' => $p('.operations-workflow-history .operations-record:not(.operations-record-header)', ['grid-template-columns', 'column-gap', 'padding-top', 'border-top-width', 'border-top-style', 'border-top-color']),
-            'records' => $p('.operations-workflow-history .operations-record:not(.operations-record-header)', [], ['all' => true]),
-            'labels' => $p('.operations-workflow-history .operations-mobile-label', ['display'], ['each' => true]),
-            'version' => $p('.operations-workflow-history .is-version-change'),
-            'versionValue' => $p('.operations-workflow-history .is-version-change strong', ['display', 'flex-wrap', 'column-gap']),
+            'header' => $p('.system-upgrade-flow > .system-section:last-child .operations-record-header', ['display', 'grid-template-columns']),
+            'record' => $p('.system-upgrade-flow > .system-section:last-child .operations-record:not(.operations-record-header)', ['grid-template-columns', 'column-gap', 'padding-top', 'border-top-width', 'border-top-style', 'border-top-color']),
+            'records' => $p('.system-upgrade-flow > .system-section:last-child .operations-record:not(.operations-record-header)', [], ['all' => true]),
+            'labels' => $p('.system-upgrade-flow > .system-section:last-child .operations-mobile-label', ['display'], ['each' => true]),
+            'version' => $p('.system-upgrade-flow > .system-section:last-child .is-version-change'),
+            'versionValue' => $p('.system-upgrade-flow > .system-section:last-child .is-version-change strong', ['display', 'flex-wrap', 'column-gap']),
             'panelHeading' => $p('.operations-panel-heading', ['flex-direction']),
             'formActions' => $p('.operations-form-actions', ['display', 'grid-template-columns']),
             'confirm' => $p('.upgrade-confirm-actions', ['display', 'flex-direction', 'align-items']),

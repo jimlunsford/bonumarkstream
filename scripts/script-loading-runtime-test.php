@@ -10,11 +10,24 @@
  * loads:
  *
  * - Every public page that loads assets/stream.js loads assets/shared.js
- *   before it.
- * - The Local Places picker, assets/local-places.js, loads after
- *   assets/shared.js on every page that shows a picker or a composer mount
- *   (Home, a Following conversation, the Stream Post editor), and on no
- *   other page. scripts/stream-endpoint-test.js checks the picker itself.
+ *   before it, and names the owner's tools, assets/stream-owner.js, at its
+ *   versioned address on the element that loads assets/stream.js (Work
+ *   65G).
+ * - No public page loads composer or editor code with the page (Work 65G):
+ *   not the owner's tools, assets/stream-owner.js, which assets/stream.js
+ *   loads only on a page that shows them, not the Local Places picker,
+ *   assets/local-places.js, which the composer loads when it opens, and not
+ *   the editor's script. The Profile editor's script,
+ *   assets/profile-editor.js, loads on the Account page's Profile editor and
+ *   on no other page. Home and a Following conversation show a composer or a
+ *   composer mount. assets/shared.js and assets/stream.js, which every public
+ *   page loads, declare none of the functions of the composer, Quick edit,
+ *   Move to trash, the Profile editor or the Local Places picker.
+ *   scripts/stream-endpoint-test.js checks the picker itself and the
+ *   addresses these scripts load from.
+ * - In the Admin, the Local Places picker, assets/local-places.js, loads
+ *   after assets/shared.js on the Stream Post editor, which shows a picker,
+ *   and on no other screen.
  * - The editor's script, assets/editor.js, loads on the Admin screens that
  *   show an editor and on no other; every Admin screen loads assets/admin.js,
  *   after assets/shared.js, whose helpers the Admin scripts use, and no
@@ -66,6 +79,13 @@
  * Then, on a public-tour site (scripts/fixtures/public-tour.php), in Chrome
  * (the same script, public suite):
  *
+ * - A signed-out visitor's Home, a Stream Post and a Page load assets/shared.js
+ *   and assets/stream.js and no other script: no composer or editor code
+ *   (Work 65G). The check names each script and its size.
+ * - The owner's Home loads the owner's tools, assets/stream-owner.js, and
+ *   not the Local Places picker, assets/local-places.js, which loads when the
+ *   composer opens: when focus first lands in it, or on a first press of Add
+ *   location, which then opens the picker.
  * - Home: Load More, then Quick edit and Move to trash on a card it added,
  *   and on a first-page card, where Escape, Cancel and Save give focus back
  *   to the card's post actions toggle; a click inside an open post actions
@@ -249,15 +269,20 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         'A Stream Post (owner)' => ['/stream/loading-post/', $owner, false],
         'A Stream Post (visitor)' => ['/stream/loading-post/', $visitor, false],
         'A Page (owner)' => ['/pages/loading-page/', $owner, false],
+        'A Page (visitor)' => ['/pages/loading-page/', $visitor, false],
         'The Stream archive (visitor)' => ['/stream/', $visitor, false],
         'Search (visitor)' => ['/search.php?q=loading', $visitor, false],
         'The account page (visitor)' => ['/account.php', $visitor, false],
+        'The account page (owner)' => ['/account.php', $owner, false],
+        'The Profile editor (owner)' => ['/account.php?section=profile', $owner, false],
         'Following (owner)' => ['/following/', $owner, false],
         'A Following conversation (owner)' => ['/following/conversation/?object=' . rawurlencode((string)$ids['note']), $owner, true],
     ];
     $sharedFirst = [];
-    $pickerWrong = [];
-    $pickerOrder = [];
+    $ownerNamed = [];
+    $withPage = [];
+    $profileEditor = [];
+    $ownerScript = bts_run($site, "bts_out(bms_asset_url('assets/stream-owner.js'));");
     foreach ($public as $label => [$path, $cookies, $expectPicker]) {
         $response = bts_request($site, $path, $cookies);
         if (!bts_check($response['status'] === 200, $label . ' opens (HTTP ' . $response['status'] . ')')) {
@@ -269,15 +294,31 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         if (in_array('assets/stream.js', $scripts, true) && !loading_before($scripts, 'assets/shared.js', 'assets/stream.js')) {
             $sharedFirst[] = $label . ' (' . implode(', ', $scripts) . ')';
         }
-        if (in_array('assets/local-places.js', $scripts, true) !== $hasPicker) {
-            $pickerWrong[] = $label . ' (' . implode(', ', $scripts) . ')';
-        } elseif ($hasPicker && !loading_before($scripts, 'assets/shared.js', 'assets/local-places.js')) {
-            $pickerOrder[] = $label;
+        // The element that loads assets/stream.js names the owner's tools.
+        if (in_array('assets/stream.js', $scripts, true) && (preg_match('#<script\b[^>]*\bsrc="[^"]*/assets/stream\.js\?[^"]*"[^>]*\bdata-stream-owner-script="([^"]*)"#', $response['body'], $named) !== 1 || html_entity_decode($named[1]) !== $ownerScript)) {
+            $ownerNamed[] = $label;
+        }
+        $loaded = array_values(array_intersect($scripts, ['assets/stream-owner.js', 'assets/local-places.js', 'assets/editor.js']));
+        if ($loaded !== []) {
+            $withPage[] = $label . ' (' . implode(', ', $loaded) . ')';
+        }
+        if (in_array('assets/profile-editor.js', $scripts, true)) {
+            $profileEditor[] = $label;
         }
     }
     bts_check($sharedFirst === [], 'Every public page that loads assets/stream.js loads assets/shared.js before it' . ($sharedFirst === [] ? '' : ': not ' . implode('; ', $sharedFirst)));
-    bts_check($pickerWrong === [], 'Public pages load assets/local-places.js when they show a Local Places picker or a composer mount, and only then' . ($pickerWrong === [] ? '' : ': not ' . implode('; ', $pickerWrong)));
-    bts_check($pickerOrder === [], 'Public pages load assets/local-places.js after assets/shared.js' . ($pickerOrder === [] ? '' : ': not ' . implode('; ', $pickerOrder)));
+    bts_check($ownerNamed === [], "Every public page that loads assets/stream.js names the owner's tools on its element, at " . $ownerScript . ($ownerNamed === [] ? '' : ': not ' . implode('; ', $ownerNamed)));
+    bts_check($withPage === [], "No public page loads the owner's tools, the Local Places picker or the editor with the page" . ($withPage === [] ? '' : ': ' . implode('; ', $withPage)));
+    bts_check($profileEditor === ['The Profile editor (owner)'], "The Account page's Profile editor is the public page that loads assets/profile-editor.js (" . implode(', ', $profileEditor) . ')');
+    // The scripts every public page loads hold none of that code.
+    $ownerCode = [];
+    foreach (['assets/shared.js', 'assets/stream.js'] as $script) {
+        preg_match_all('/\bfunction\s+(submitComposer|setupComposer|setupQuickEdits|setupStreamTrash|setupProfileEditor|setupProfileFeaturedEditor|setupProfilePhotosEditor|setupLocalPlaces)\s*\(/', (string)@file_get_contents(bts_site($site)['root'] . '/' . $script), $found);
+        foreach ($found[1] as $name) {
+            $ownerCode[] = $script . ' ' . $name;
+        }
+    }
+    bts_check($ownerCode === [], 'assets/shared.js and assets/stream.js, which every public page loads, hold no code of the composer, Quick edit, Move to trash, the Profile editor or the Local Places picker' . ($ownerCode === [] ? '' : ': ' . implode(', ', $ownerCode)));
 
     // Every Admin screen.
     $parameters = [
@@ -687,6 +728,31 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
             'composed' => ['status' => $composed['status'] ?? '', 'originals' => $originals],
         ]);
         PHP);
+
+    // A signed-out visitor downloads no composer or editor code (Work 65G).
+    $visitorScripts = [];
+    foreach (['home' => 'Home', 'post' => 'A Stream Post', 'page' => 'A Page'] as $key => $label) {
+        $visitorScripts[$label] = array_map(static fn(array $script): string => $script['path'] . ' (' . $script['bytes'] . ' bytes)', (array)($result['visitor'][$key] ?? []));
+    }
+    // In any order: Chrome reports each script as its download ends.
+    $visitorPaths = array_map(static function (array $scripts): array {
+        $paths = array_map(static fn(string $script): string => strtok($script, ' '), $scripts);
+        sort($paths);
+        return $paths;
+    }, $visitorScripts);
+    bts_check($visitorPaths === array_fill_keys(['Home', 'A Stream Post', 'A Page'], ['assets/shared.js', 'assets/stream.js']),
+        "A signed-out visitor's Home, Stream Post and Page load assets/shared.js and assets/stream.js and no other script: no composer or editor code (" . bts_show($visitorScripts) . ')');
+    // The owner's Home: Local Places loads when the composer opens.
+    $places = (array)($result['places'] ?? []);
+    $placesLoad = (array)($places['load'] ?? []);
+    bts_check(in_array('assets/stream-owner.js', $placesLoad, true) && !in_array('assets/local-places.js', $placesLoad, true),
+        "The owner's Home loads the owner's tools, assets/stream-owner.js, and not the Local Places picker, assets/local-places.js (" . implode(', ', $placesLoad) . ')');
+    $placesOpened = (array)($places['opened'] ?? []);
+    bts_check(($placesOpened['scripts'] ?? null) === ['assets/local-places.js'] && ($placesOpened['shown'] ?? false) === true && ($placesOpened['expanded'] ?? '') === 'true' && ($placesOpened['focus'] ?? '') === 'Add location',
+        "A first press of the composer's Add location loads assets/local-places.js, then opens the picker, and focus stays on Add location (" . bts_show($placesOpened) . ')');
+    $focused = (array)($places['focused'] ?? []);
+    bts_check(($focused['before'] ?? null) === ['elements' => 0, 'ran' => false] && ($focused['after'] ?? null) === ['elements' => 1, 'ran' => true],
+        "On Home, assets/local-places.js loads once focus moves into the composer, and not before (" . bts_show($focused) . ')');
 
     // Home: Load More, then Quick edit and Move to trash.
     $feed = (array)($result['feed'] ?? []);

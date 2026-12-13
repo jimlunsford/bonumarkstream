@@ -4,8 +4,7 @@ require_once __DIR__ . '/../_bonumark_stream/app/scheduler.php';
 
 bms_require_login();
 bms_require_capability('publish_content');
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store, private');
+bms_json_headers('no-store, private');
 
 try {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

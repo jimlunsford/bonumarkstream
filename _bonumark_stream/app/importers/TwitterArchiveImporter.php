@@ -149,7 +149,7 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
                 $result->addWarning('Detected ' . count($mediaEntries) . ' archive media file(s). Supported local image files are staged during preview and imported into Media during confirmation.');
             }
             if ($stagedBytes > 0) {
-                $result->addWarning('Staged ' . $this->humanBytes($stagedBytes) . ' of local Twitter/X image media for this preview.');
+                $result->addWarning('Staged ' . bms_format_bytes($stagedBytes, 'tenths') . ' of local Twitter/X image media for this preview.');
             }
             if ($totalSeen === 0) {
                 $result->addError('Tweet data files were found, but no tweet records could be read.');
@@ -549,16 +549,5 @@ class BMS_TwitterArchiveImporter implements BMS_ImporterInterface
         if ($sample) {
             $result->addWarning('Archive diagnostic sample: ' . implode(', ', $sample) . '.');
         }
-    }
-
-    private function humanBytes(int $bytes): string
-    {
-        if ($bytes >= 1024 * 1024) {
-            return round($bytes / 1024 / 1024, 1) . ' MB';
-        }
-        if ($bytes >= 1024) {
-            return round($bytes / 1024, 1) . ' KB';
-        }
-        return $bytes . ' B';
     }
 }

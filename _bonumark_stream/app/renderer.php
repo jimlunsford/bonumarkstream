@@ -108,7 +108,6 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
         'footer_html' => bms_render_public_footer($navCurrentPath),
         'notices_html' => $notices,
         'composer_html' => $composer,
-        'local_places_script_url' => $composer !== '' ? bms_asset_url('assets/local-places.js') : '',
         'pinned_posts_html' => $pinnedItems,
         'feed_html' => $feedItems,
         'items_html' => $items,
@@ -1188,17 +1187,27 @@ function bms_unpublish_file(string $publishedFilename, ?array $page = null): arr
     if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $authorId = (int)$page['author_id'];
     }
+    // The revision is kept first, so a refused move keeps it too.
     bms_record_revision_from_page($page, 'published', $filename, $authorId);
-    $draft = bms_database_content_page_for_status($page, 'draft', 'stream');
-    $draftFilename = bms_database_content_filename_for_page($draft);
-    if (bms_find_database_content_by_slug_status((string)($draft['slug'] ?? ''), 'draft', 'stream')) {
-        throw new RuntimeException('A draft with this slug already exists. Delete or rename the draft first.');
+    return bms_move_post_to_status($page, 'draft', 'stream', 'A draft with this slug already exists. Delete or rename the draft first.',
+        static fn(array $draft, string $draftFilename) => bms_sync_stream_metadata($draft, 'drafts', $draftFilename, $authorId));
+}
+
+/**
+ * $page moved to $status ('published' or 'draft'), with its new filename,
+ * after $write($moved, $filename) saved it. $type is 'stream' or 'page'. A
+ * post of $type that already has the slug in $status stops the move with
+ * the message $taken, before anything is written.
+ */
+function bms_move_post_to_status(array $page, string $status, string $type, string $taken, Closure $write): array
+{
+    $moved = bms_database_content_page_for_status($page, $status, $type);
+    $filename = bms_database_content_filename_for_page($moved);
+    if (bms_find_database_content_by_slug_status((string)($moved['slug'] ?? ''), $status, $type)) {
+        throw new RuntimeException($taken);
     }
-
-    bms_sync_stream_metadata($draft, 'drafts', $draftFilename, $authorId);
-
-    $result = $draft + ['filename' => $draftFilename];
-    return $result;
+    $write($moved, $filename);
+    return $moved + ['filename' => $filename];
 }
 
 /**
@@ -1278,14 +1287,6 @@ function bms_publish_file(string $draftFilename, ?array $page = null): array
     if ($authorId === null && (int)($page['author_id'] ?? 0) > 0) {
         $authorId = (int)$page['author_id'];
     }
-    $published = bms_database_content_page_for_status($page, 'published', 'stream');
-    $publishedFilename = bms_database_content_filename_for_page($published);
-    $existingPublished = bms_find_database_content_by_slug_status((string)($published['slug'] ?? ''), 'published', 'stream');
-    if ($existingPublished) {
-        throw new RuntimeException('A published stream post already uses this slug.');
-    }
-
-    bms_sync_stream_metadata($published, 'published', $publishedFilename, $authorId);
-
-    return $published + ['filename' => $publishedFilename];
+    return bms_move_post_to_status($page, 'published', 'stream', 'A published stream post already uses this slug.',
+        static fn(array $published, string $publishedFilename) => bms_sync_stream_metadata($published, 'published', $publishedFilename, $authorId));
 }

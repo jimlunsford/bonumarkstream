@@ -95,7 +95,7 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
       <div class="media-detail-list">
         <div><span>File</span><strong><?= htmlspecialchars((string)($media['original_filename'] ?? $media['filename']), ENT_QUOTES, 'UTF-8') ?></strong></div>
         <div><span>Kind</span><strong><?= htmlspecialchars($kind, ENT_QUOTES, 'UTF-8') ?></strong></div>
-        <div><span>Size</span><strong><?= htmlspecialchars(bms_media_human_size((int)($media['file_size'] ?? 0)), ENT_QUOTES, 'UTF-8') ?></strong></div>
+        <div><span>Size</span><strong><?= htmlspecialchars(bms_format_bytes((int)($media['file_size'] ?? 0), 'tenths'), ENT_QUOTES, 'UTF-8') ?></strong></div>
         <div><span>Dimensions</span><strong><?= htmlspecialchars($dimensions, ENT_QUOTES, 'UTF-8') ?></strong></div>
         <div><span>Type</span><strong><?= htmlspecialchars((string)($media['mime_type'] ?? ''), ENT_QUOTES, 'UTF-8') ?></strong></div>
         <div><span>Usage</span><strong><?= htmlspecialchars($usageSummary, ENT_QUOTES, 'UTF-8') ?></strong></div>
@@ -148,7 +148,7 @@ bms_admin_header($isTrashed ? 'Edit Trashed Media' : 'Edit Media', [
                       <p class="field-help"><?= htmlspecialchars((string)$target['reason'], ENT_QUOTES, 'UTF-8') ?></p>
                     <?php endif; ?>
                   </div>
-                  <span class="status-pill <?= !empty($target['exists']) ? 'published' : 'draft' ?>"><?= !empty($target['exists']) ? htmlspecialchars(bms_media_human_size((int)($target['file_size'] ?? 0)), ENT_QUOTES, 'UTF-8') : 'Missing' ?></span>
+                  <span class="status-pill <?= !empty($target['exists']) ? 'published' : 'draft' ?>"><?= !empty($target['exists']) ? htmlspecialchars(bms_format_bytes((int)($target['file_size'] ?? 0), 'tenths'), ENT_QUOTES, 'UTF-8') : 'Missing' ?></span>
                 </div>
               <?php endforeach; ?>
             </div>

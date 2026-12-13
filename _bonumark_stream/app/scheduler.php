@@ -171,16 +171,8 @@ function bms_scheduled_tasks_status(): array
 
 function bms_scheduled_tasks_history_timestamp(array $run, string $field = 'completed_at'): int
 {
-    $value = trim((string)($run[$field] ?? ''));
-    if ($value === '') {
-        return 0;
-    }
-    try {
-        // Scheduled-task history is persisted in UTC through gmdate().
-        return (new DateTimeImmutable($value, bms_utc_timezone()))->getTimestamp();
-    } catch (Throwable $e) {
-        return 0;
-    }
+    // Scheduled-task history is persisted in UTC through gmdate().
+    return bms_parse_timestamp(trim((string)($run[$field] ?? '')), bms_utc_timezone()) ?? 0;
 }
 
 function bms_scheduled_tasks_format_timestamp(int $timestamp): string
@@ -626,8 +618,7 @@ function bms_maybe_publish_due_scheduled_posts_for_public_request(string $contex
 
 function bms_handle_web_cron_request(): never
 {
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store, private');
+    bms_json_headers('no-store, private');
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if ($method !== 'GET' && $method !== 'POST') {
         http_response_code(405);

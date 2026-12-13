@@ -118,7 +118,7 @@ function bms_media_validate_upload(array $file): array
     }
     $limitBytes = bms_current_media_upload_limit_bytes();
     if ($size > $limitBytes) {
-        throw new RuntimeException('Media file is too large. Keep uploads under ' . bms_media_human_size($limitBytes) . '.');
+        throw new RuntimeException('Media file is too large. Keep uploads under ' . bms_format_bytes($limitBytes, 'tenths') . '.');
     }
 
     $tmp = (string)($file['tmp_name'] ?? '');
@@ -2329,13 +2329,3 @@ function bms_media_usage_summary(array $media): string
     return 'Referenced in at least ' . $count . ' content records.';
 }
 
-function bms_media_human_size(int $bytes): string
-{
-    if ($bytes >= 1024 * 1024) {
-        return round($bytes / 1024 / 1024, 1) . ' MB';
-    }
-    if ($bytes >= 1024) {
-        return round($bytes / 1024, 1) . ' KB';
-    }
-    return $bytes . ' B';
-}

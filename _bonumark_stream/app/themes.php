@@ -5,10 +5,8 @@ require_once __DIR__ . '/theme-layouts.php';
 
 function bms_theme_slug(string $slug): string
 {
-    $slug = strtolower(trim($slug));
-    $slug = preg_replace('/[^a-z0-9_-]+/', '-', $slug) ?? '';
-    $slug = trim($slug, '-_');
-    return $slug !== '' ? substr($slug, 0, 64) : 'default';
+    $slug = bms_theme_slug_or_empty($slug);
+    return $slug !== '' ? $slug : 'default';
 }
 
 function bms_theme_slug_or_empty(string $slug): string
@@ -1280,9 +1278,14 @@ function bms_render_public_theme_template(string $template, array $data = []): ?
     $data['favicon_tags'] = $data['favicon_tags'] ?? (function_exists('bms_site_favicon_tags') ? bms_site_favicon_tags() : '');
     $data['pwa_tags'] = $data['pwa_tags'] ?? bms_pwa_meta_tags();
     // assets/stream.js uses what assets/shared.js defines: a document that
-    // loads it loads assets/shared.js first.
+    // loads it loads assets/shared.js first. Its element names the address
+    // of the owner's tools, assets/stream-owner.js, which it loads only when
+    // the page shows one of them.
     if ((string)($data['script_url'] ?? '') !== '' && !isset($data['shared_script_url'])) {
         $data['shared_script_url'] = bms_asset_url('assets/shared.js');
+    }
+    if ((string)($data['script_url'] ?? '') !== '' && !isset($data['owner_script_url'])) {
+        $data['owner_script_url'] = bms_asset_url('assets/stream-owner.js');
     }
     $privateSurface = !empty($data['private_surface']);
     if (!$privateSurface) {

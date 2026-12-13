@@ -944,21 +944,30 @@ function bms_php_ini_bytes(string $value): ?int
     return (int)floor($bytes);
 }
 
-function bms_format_bytes_compact(int $bytes): string
+/**
+ * $bytes as a size people read. 'compact' counts up to PB and drops the
+ * tenths from 10 up: 950 B, 1.5 KB, 12 MB, 1.5 GB. 'tenths' counts up to MB
+ * and keeps the tenths: 1.5 KB, 12.3 MB, 1536 MB. 'megabytes' counts in MB
+ * with one decimal and a thousands comma: 0.8 MB, 1,536.0 MB.
+ */
+function bms_format_bytes(int $bytes, string $style = 'compact'): string
 {
+    if ($style === 'megabytes') {
+        return number_format($bytes / 1048576, 1) . ' MB';
+    }
     if ($bytes < 1024) {
         return $bytes . ' B';
     }
-    $units = ['KB', 'MB', 'GB', 'TB', 'PB'];
+    $units = $style === 'tenths' ? ['KB', 'MB'] : ['KB', 'MB', 'GB', 'TB', 'PB'];
     $value = (float)$bytes;
     foreach ($units as $unit) {
         $value /= 1024;
-        if ($value < 1024 || $unit === 'PB') {
-            $rounded = $value >= 10 ? round($value, 0) : round($value, 1);
-            return rtrim(rtrim(number_format($rounded, 1, '.', ''), '0'), '.') . ' ' . $unit;
+        if ($value < 1024 || $unit === end($units)) {
+            break;
         }
     }
-    return $bytes . ' B';
+    $rounded = $style !== 'tenths' && $value >= 10 ? round($value, 0) : round($value, 1);
+    return rtrim(rtrim(number_format($rounded, 1, '.', ''), '0'), '.') . ' ' . $unit;
 }
 
 /**
@@ -993,7 +1002,7 @@ function bms_upload_limit_capability(): array
         'PHP upload_max_filesize ' . ($uploadRaw !== '' ? $uploadRaw : 'unknown'),
         'PHP post_max_size ' . ($postRaw !== '' ? $postRaw : 'unknown'),
     ];
-    $message = implode('; ', $parts) . '. Effective PHP/Bonumark file ceiling is no higher than ' . bms_format_bytes_compact($effective) . '. A web server or reverse proxy can impose a lower request limit.';
+    $message = implode('; ', $parts) . '. Effective PHP/Bonumark file ceiling is no higher than ' . bms_format_bytes($effective) . '. A web server or reverse proxy can impose a lower request limit.';
     if ($status !== 'pass') {
         $message .= ' The hosting PHP limits are lower than the configured Bonumark media limit.';
     }
@@ -1275,17 +1284,20 @@ function bms_normalize_username(string $username): string
     return $username !== '' ? substr($username, 0, 64) : 'admin';
 }
 
-function bms_slugify(string $text): string
+/**
+ * $text in lowercase, each run of characters other than a-z and 0-9 made one
+ * hyphen, with no hyphen at either end. It can be ''.
+ */
+function bms_slug_text(string $text): string
 {
-    $text = strtolower(trim($text));
-    $text = preg_replace('/[^a-z0-9]+/i', '-', $text);
-    $text = trim($text ?? '', '-');
-    return $text !== '' ? $text : 'untitled-' . date('Ymd-His');
+    return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower(trim($text))) ?? '', '-');
 }
 
-function bms_term_slug(string $text): string
+/** A slug for $text: bms_slug_text(), or untitled-<date>-<time> when that is ''. */
+function bms_slugify(string $text): string
 {
-    return bms_slugify($text);
+    $text = bms_slug_text($text);
+    return $text !== '' ? $text : 'untitled-' . date('Ymd-His');
 }
 
 function bms_stream_clean_text_for_seo(string $text): string
@@ -1741,29 +1753,44 @@ function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): str
         $baseSlug = 'stream-post-' . date('Ymd');
     }
 
-    $currentSlug = bms_slugify($currentSlug);
-    $slug = $baseSlug;
-    $counter = 2;
-    while (true) {
-        // A file waiting in a Markdown Folders folder holds its slug too:
-        // its import replaces a post with the same slug and status.
-        $published = bms_content_path('published/' . $slug . '.md');
-        $draft = bms_content_path('drafts/' . $slug . '.md');
-        $databaseConflict = function_exists('bms_database_slug_exists') && bms_database_slug_exists($slug, $currentSlug, 'stream');
-        $conflicts = ($currentSlug === '' || $slug !== $currentSlug) && ($databaseConflict || is_file($published) || is_file($draft));
-        if (!$conflicts) {
-            return $slug;
-        }
-        $slug = $baseSlug . '-' . $counter;
-        $counter++;
-    }
+    return bms_first_free_slug($baseSlug, bms_slug_held_by(['stream'], bms_slugify($currentSlug)));
 }
 
-function bms_page_clean_slug_candidate(string $slug): string
+/** $base, or the first of $base-2, $base-3, ... that $taken answers false for. */
+function bms_first_free_slug(string $base, Closure $taken): string
 {
-    $slug = strtolower(trim($slug));
-    $slug = preg_replace('/[^a-z0-9]+/i', '-', $slug) ?? '';
-    return trim($slug, '-');
+    $slug = $base;
+    for ($counter = 2; $taken($slug); $counter++) {
+        $slug = $base . '-' . $counter;
+    }
+    return $slug;
+}
+
+/**
+ * Answers whether a slug is held by content of $types ('stream', 'page')
+ * other than the post at $currentSlug. A file waiting in a Markdown Folders
+ * folder holds its slug too: its import replaces a post with the same slug
+ * and status.
+ *
+ * @param list<string> $types
+ * @return Closure(string):bool
+ */
+function bms_slug_held_by(array $types, string $currentSlug): Closure
+{
+    return static function (string $slug) use ($types, $currentSlug): bool {
+        if ($currentSlug !== '' && $slug === $currentSlug) {
+            return false;
+        }
+        foreach ($types as $type) {
+            $folder = $type === 'page' ? 'pages/' : '';
+            if ((function_exists('bms_database_slug_exists') && bms_database_slug_exists($slug, $currentSlug, $type))
+                || is_file(bms_content_path($folder . 'published/' . $slug . '.md'))
+                || is_file(bms_content_path($folder . 'drafts/' . $slug . '.md'))) {
+                return true;
+            }
+        }
+        return false;
+    };
 }
 
 function bms_page_generated_seo_title(string $title): string
@@ -1778,7 +1805,7 @@ function bms_page_generated_seo_title(string $title): string
 
 function bms_page_unique_slug(string $baseSlug, string $currentSlug = ''): string
 {
-    $baseSlug = bms_page_clean_slug_candidate($baseSlug);
+    $baseSlug = bms_slug_text($baseSlug);
     if ($baseSlug === '') {
         $baseSlug = 'page';
     }
@@ -1788,23 +1815,8 @@ function bms_page_unique_slug(string $baseSlug, string $currentSlug = ''): strin
         $baseSlug = 'page-' . $baseSlug;
     }
 
-    $currentSlug = bms_slugify($currentSlug);
-    $slug = $baseSlug;
-    $counter = 2;
-    while (true) {
-        // Files waiting in the Markdown Folders folders hold their slugs too.
-        $published = bms_content_path('pages/published/' . $slug . '.md');
-        $draft = bms_content_path('pages/drafts/' . $slug . '.md');
-        $streamPublished = bms_content_path('published/' . $slug . '.md');
-        $streamDraft = bms_content_path('drafts/' . $slug . '.md');
-        $databaseConflict = function_exists('bms_database_slug_exists') && (bms_database_slug_exists($slug, $currentSlug, 'page') || bms_database_slug_exists($slug, $currentSlug, 'stream'));
-        $conflicts = ($currentSlug === '' || $slug !== $currentSlug) && ($databaseConflict || is_file($published) || is_file($draft) || is_file($streamPublished) || is_file($streamDraft));
-        if (!$conflicts) {
-            return $slug;
-        }
-        $slug = $baseSlug . '-' . $counter;
-        $counter++;
-    }
+    // A Page slug must also differ from every Stream Post slug.
+    return bms_first_free_slug($baseSlug, bms_slug_held_by(['page', 'stream'], bms_slugify($currentSlug)));
 }
 
 function bms_page_status_section(string $status): string
@@ -1819,7 +1831,7 @@ function bms_page_slug_needs_generation(string $slug): bool
         return true;
     }
 
-    $cleanSlug = bms_page_clean_slug_candidate($rawSlug);
+    $cleanSlug = bms_slug_text($rawSlug);
     if ($cleanSlug === '' || in_array($cleanSlug, ['untitled', 'generated-on-save'], true)) {
         return true;
     }
@@ -2102,9 +2114,9 @@ function bms_parse_markdown_string(string $raw): array
         'description' => trim((string)$description),
         'date' => trim((string)$date),
         'category' => $category,
-        'category_slug' => bms_term_slug($category),
+        'category_slug' => bms_slugify($category),
         'tags' => $tags,
-        'tag_slugs' => array_map('bms_term_slug', $tags),
+        'tag_slugs' => array_map('bms_slugify', $tags),
         'status' => trim((string)$status),
         'content_type' => $contentType,
         'post_type' => $contentType,
@@ -2618,20 +2630,26 @@ function bms_filter_main_stream_posts(array $pages): array
     return array_values(array_filter($pages, static fn(array $page): bool => !isset($replyIds[(int)($page['post_id'] ?? $page['id'] ?? 0)])));
 }
 
+/**
+ * $value as a Unix time, read in $timezone (PHP's default zone when null)
+ * unless it names its own offset; null when $value is '' or not a date.
+ */
+function bms_parse_timestamp(string $value, ?DateTimeZone $timezone = null): ?int
+{
+    if ($value === '') {
+        return null;
+    }
+    try {
+        return (new DateTimeImmutable($value, $timezone))->getTimestamp();
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
 function bms_datetime_sort_timestamp(string $raw, ?DateTimeZone $timezone = null): int
 {
     $raw = trim($raw);
-    if ($raw === '') {
-        return 0;
-    }
-
-    try {
-        $date = $timezone instanceof DateTimeZone ? new DateTimeImmutable($raw, $timezone) : new DateTimeImmutable($raw);
-        return $date->getTimestamp();
-    } catch (Throwable $e) {
-        $time = strtotime($raw);
-        return $time === false ? 0 : (int)$time;
-    }
+    return bms_parse_timestamp($raw, $timezone) ?? (int)strtotime($raw);
 }
 
 function bms_stream_sort_timestamp(array $page): int
@@ -2998,6 +3016,23 @@ function bms_admin_step_wants_json(): bool
 }
 
 /**
+ * Send the headers of a JSON answer: its Content-Type, its Cache-Control
+ * unless $cacheControl is '', and Pragma: no-cache for older caches when
+ * $pragma is true. The composer and the analytics collector spell the
+ * charset UTF-8, as they always have; every other answer says utf-8.
+ */
+function bms_json_headers(string $cacheControl = 'no-store', bool $pragma = false, string $charset = 'utf-8'): void
+{
+    header('Content-Type: application/json; charset=' . $charset);
+    if ($cacheControl !== '') {
+        header('Cache-Control: ' . $cacheControl);
+    }
+    if ($pragma) {
+        header('Pragma: no-cache');
+    }
+}
+
+/**
  * Answer a step assets/admin-steps.js sent, and stop. $state is what
  * admin-steps.js does next: 'continue' sends the next step, 'ready'
  * downloads the finished export, 'done' opens $payload['url'], where a flash
@@ -3006,8 +3041,7 @@ function bms_admin_step_wants_json(): bool
  */
 function bms_admin_step_json(string $state, array $payload = []): never
 {
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    bms_json_headers('no-store, no-cache, must-revalidate, max-age=0');
     echo json_encode(['state' => $state] + $payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }

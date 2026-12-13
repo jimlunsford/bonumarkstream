@@ -203,6 +203,29 @@ function bms_handle_page_route(): void
 }
 
 
+/**
+ * Publish a draft Page ($status 'published'), or move a published Page back
+ * to drafts ($status 'draft'), as Admin -> Pages does. The form names the
+ * Page by its id (Work 65F); a form from a page opened before names it by
+ * its file. Moving a Page to drafts keeps it as a revision, as unpublishing
+ * a Stream Post keeps one. Returns the Page as it was and as it now is.
+ *
+ * @return array{0:array,1:array}
+ */
+function bms_page_move_to_status(int $postId, string $file, string $status): array
+{
+    $publish = $status === 'published';
+    $section = $publish ? 'pages/drafts' : 'pages/published';
+    $page = bms_admin_request_content($postId, [$section], $section, $file);
+    if (!$page) {
+        throw new RuntimeException($publish ? 'Draft page not found.' : 'Published page not found.');
+    }
+    bms_require_content_file_access($section, (string)$page['filename'], 'publish_content', $page);
+    $moved = bms_move_post_to_status($page, $publish ? 'published' : 'draft', 'page', $publish ? 'A published page already uses this slug.' : 'A draft page already uses this slug.',
+        static fn(array $moved, string $filename) => bms_update_existing_page($page, $moved, $publish ? 'pages/published' : 'pages/drafts', $filename, !$publish));
+    return [$page, $moved];
+}
+
 function bms_page_trash_original_status(string $status): string
 {
     return $status === 'published' ? 'page_published' : 'page_draft';
@@ -236,9 +259,12 @@ function bms_record_trashed_page(array $page, string $originalStatus, string $or
     $virtualPath = trim($trashPath) !== ''
         ? str_replace(rtrim(bms_root_path(), '/\\') . '/', '', $trashPath)
         : 'content/pages/trash/' . basename($trashFilename ?: (date('Ymd-His') . '-page-' . $normalizedStatus . '-' . bms_database_content_filename_for_page($page)));
+    // The trash record keeps the Page's id, so restoring it can give it back.
+    $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
     try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (title, slug, original_status, original_filename, trash_filename, markdown_path, post_type, content_body, content_front_matter, content_source, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :post_type, :content_body, :content_front_matter, :content_source, :content_hash, :original_author_id, :deleted_by, NOW())');
+        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (post_id, title, slug, original_status, original_filename, trash_filename, markdown_path, post_type, content_body, content_front_matter, content_source, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:post_id, :title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :post_type, :content_body, :content_front_matter, :content_source, :content_hash, :original_author_id, :deleted_by, NOW())');
         $stmt->execute([
+            'post_id' => $postId > 0 ? $postId : null,
             'title' => (string)($page['title'] ?? 'Untitled Page'),
             'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'page'))),
             'original_status' => bms_page_trash_original_status($normalizedStatus),
@@ -329,8 +355,10 @@ function bms_require_page_trash_item_access(int $id): array
 
 /** Insert a new Page without adopting another record's identity.
  * The Page and its terms commit together, or remain inside the caller transaction.
+ * $postId gives the Page a chosen id, which no row may hold: restoring a Page
+ * from Trash gives it back its own.
  */
-function bms_insert_new_page(array $page, string $section, string $filename, ?int $authorId = null): int
+function bms_insert_new_page(array $page, string $section, string $filename, ?int $authorId = null, ?int $postId = null): int
 {
     if (!bms_is_installed() || !bms_database_content_columns_ready() || !in_array($section, ['pages/drafts', 'pages/published'], true)) {
         throw new RuntimeException('Database Page storage is required for creation.');
@@ -352,8 +380,12 @@ function bms_insert_new_page(array $page, string $section, string $filename, ?in
         // New Pages must INSERT, never upsert a competing Page. The existing
         // unique type/slug/status key arbitrates concurrent creation on both
         // supported engines, including READ COMMITTED without gap locks.
-        $insert = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at) VALUES (:author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at)');
-        if ($insert === false || !$insert->execute($record) || $insert->rowCount() !== 1 || ($postId = (int)$pdo->lastInsertId()) < 1) {
+        $chosenId = $postId !== null && $postId > 0;
+        if ($chosenId) {
+            $record['id'] = $postId;
+        }
+        $insert = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (' . ($chosenId ? 'id, ' : '') . 'author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at) VALUES (' . ($chosenId ? ':id, ' : '') . ':author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at)');
+        if ($insert === false || !$insert->execute($record) || $insert->rowCount() !== 1 || ($postId = $chosenId ? (int)$postId : (int)$pdo->lastInsertId()) < 1) {
             throw new RuntimeException('The new Page could not be created.');
         }
         bms_stream_sort_key_refresh($postId);
@@ -440,7 +472,17 @@ function bms_restore_page_trash_item(int $id): array
             throw new RuntimeException('A ' . ($status === 'published' ? 'published page' : 'draft page') . ' already uses this slug. Rename or remove it first.');
         }
         $originalAuthorId = (int)($item['original_author_id'] ?? 0);
-        bms_insert_new_page($restored, $section, $filename, $originalAuthorId > 0 ? $originalAuthorId : bms_current_user_id());
+        // The Page gets back its old id when no row holds it; otherwise, or
+        // when its trash record names none, it gets a new id.
+        $oldId = (int)($item['post_id'] ?? 0);
+        if ($oldId > 0) {
+            $holder = $pdo->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE id = :id FOR UPDATE');
+            $holder->execute(['id' => $oldId]);
+            if ($holder->fetchColumn() !== false) {
+                $oldId = 0;
+            }
+        }
+        bms_insert_new_page($restored, $section, $filename, $originalAuthorId > 0 ? $originalAuthorId : bms_current_user_id(), $oldId > 0 ? $oldId : null);
         $delete = $pdo->prepare('DELETE FROM ' . bms_table('trash') . ' WHERE id = :id');
         if (!$delete->execute(['id' => $id]) || $delete->rowCount() !== 1) {
             throw new RuntimeException('The restored Page Trash record could not be removed.');

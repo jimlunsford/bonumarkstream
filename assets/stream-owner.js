@@ -1,0 +1,981 @@
+/*
+ * Bonumark Stream: the owner's tools on public pages: the Stream composer,
+ * and Quick edit and Move to trash on a post's card. assets/stream.js loads
+ * this script when a page shows one of them, which only the owner's pages
+ * do; it needs assets/shared.js, loaded before both.
+ *
+ * window.BonumarkStreamOwner:
+ *   setupComposer(root)     sets up the composers in root
+ *   setupPostActions(root)  sets up Quick edit and Move to trash in root
+ *
+ * The composer's Local Places picker needs assets/local-places.js, which
+ * loads when the composer opens: the first time focus or a press lands in
+ * it, not when the page loads.
+ */
+(function () {
+  var shared = window.BonumarkShared;
+  if (!shared) {
+    return;
+  }
+  var insideUserContent = shared.insideUserContent;
+  var coreEndpoint = shared.coreEndpoint;
+
+  // The composer's Local Places picker. assets/local-places.js loads when
+  // the composer opens, the first time focus or a press lands in the form,
+  // from the address the picker names in data-local-places-script. Add
+  // location, pressed before the script has loaded, opens the picker once
+  // it has. A script that does not load is tried again the next time.
+  function setupPlacesWhenOpened(form) {
+    var picker = form.querySelector('[data-local-places]');
+    if (!picker) {
+      return;
+    }
+    if (window.BonumarkLocalPlaces) {
+      window.BonumarkLocalPlaces.setup(form);
+      return;
+    }
+    var toggle = form.querySelector('[data-local-places-toggle]');
+    var loading = false;
+    var toggled = false;
+
+    function holdToggle() {
+      toggled = !toggled;
+    }
+
+    function open() {
+      if (loading) {
+        return;
+      }
+      loading = true;
+      shared.loadScript(picker.getAttribute('data-local-places-script'), 'assets/local-places.js').then(function () {
+        form.removeEventListener('focusin', open);
+        form.removeEventListener('pointerdown', open);
+        if (toggle) {
+          toggle.removeEventListener('click', holdToggle);
+          toggle.removeEventListener('click', open);
+        }
+        if (window.BonumarkLocalPlaces) {
+          window.BonumarkLocalPlaces.setup(form);
+        }
+        if (toggle && toggled) {
+          toggled = false;
+          toggle.click();
+        }
+      }, function () {
+        loading = false;
+        toggled = false;
+      });
+    }
+
+    form.addEventListener('focusin', open);
+    form.addEventListener('pointerdown', open);
+    if (toggle) {
+      toggle.addEventListener('click', holdToggle);
+      toggle.addEventListener('click', open);
+    }
+  }
+
+  function submitComposer(form, button, readyLabel) {
+    var notice = form.querySelector('[data-composer-error]');
+    if (!notice) {
+      notice = document.createElement('p');
+      notice.setAttribute('data-composer-error', '');
+      notice.setAttribute('role', 'alert');
+      notice.className = 'stream-compose-notice is-error';
+      form.appendChild(notice);
+    }
+    notice.textContent = '';
+    return fetch(form.getAttribute('action'), {
+      method: 'POST', body: new FormData(form), credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (response) {
+      return response.json().then(function (result) {
+        if (!response.ok || !result || result.ok !== true) {
+          throw new Error(result && result.message ? result.message : 'The post could not be saved. Your text is preserved.');
+        }
+        if (!result.redirect) { throw new Error('The save result could not be confirmed. Check your Stream and Drafts before starting another post.'); }
+        window.location.href = result.redirect;
+      });
+    }).catch(function (error) {
+      notice.textContent = error && error.name !== 'SyntaxError' && error.name !== 'TypeError' && error.message ? error.message : 'The connection failed. Your text and attachments are preserved. Retry this submission to check its saved result.';
+    }).finally(function () {
+      form.dataset.composerSubmitting = '0';
+      if (button) { button.disabled = false; button.textContent = readyLabel; button.classList.remove('is-busy'); }
+    });
+  }
+
+  function setupComposer(root) {
+    var scope = root || document;
+    var forms = scope.querySelectorAll('[data-stream-form]');
+
+    forms.forEach(function (form) {
+      if (form.dataset.streamInitialized === '1' || insideUserContent(form)) {
+        return;
+      }
+      form.dataset.streamInitialized = '1';
+      setupPlacesWhenOpened(form);
+
+      var input = form.querySelector('[data-stream-file]');
+      var preview = form.querySelector('[data-stream-preview]');
+      var textarea = form.querySelector('[data-stream-body]');
+      var submit = form.querySelector('[data-stream-submit]');
+      var submitButtons = form.querySelectorAll('[data-stream-action]');
+      var scheduleToggle = form.querySelector('[data-stream-schedule-toggle]');
+      var schedulePanel = form.querySelector('[data-stream-schedule-panel]');
+      var scheduleInput = form.querySelector('[data-stream-scheduled-at]');
+      var scheduleCancel = form.querySelector('[data-stream-schedule-cancel]');
+      var submitActionInput = form.querySelector('[data-stream-submit-action]');
+      var scheduleEnabledInput = form.querySelector('[data-stream-schedule-enabled]');
+      var scheduledRunnerUrl = coreEndpoint(form.getAttribute('data-stream-scheduled-runner-url'), ['admin/scheduled-runner.php']);
+      var linkPreview = form.querySelector('[data-link-preview]');
+      var linkPreviewEnabled = form.querySelector('[data-link-preview-enabled]');
+      var linkPreviewFields = form.querySelectorAll('[data-link-preview-field]');
+      var linkPreviewEndpoint = linkPreview ? coreEndpoint(linkPreview.getAttribute('data-link-preview-endpoint'), ['admin/link-preview.php']) : '';
+      var linkPreviewTimer = null;
+      var linkPreviewLastUrl = '';
+      var linkPreviewRemovedUrl = '';
+      var linkPreviewRequestId = 0;
+      var moreMenu = form.querySelector('[data-stream-more-menu]');
+      var advancedToggle = form.querySelector('[data-stream-advanced-toggle]');
+      var advancedPanel = form.querySelector('[data-stream-advanced-panel]');
+      var advancedClose = form.querySelector('[data-stream-advanced-close]');
+
+      function setAdvancedOpen(isOpen, shouldFocus) {
+        if (!advancedPanel) {
+          return;
+        }
+        advancedPanel.hidden = !isOpen;
+        form.classList.toggle('has-advanced-options', isOpen);
+        if (advancedToggle) {
+          advancedToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        }
+        if (moreMenu) {
+          moreMenu.open = false;
+        }
+        if (shouldFocus) {
+          if (isOpen) {
+            var firstField = advancedPanel.querySelector('input, textarea, select');
+            if (firstField) {
+              firstField.focus();
+            }
+          } else if (textarea) {
+            textarea.focus();
+          }
+        }
+      }
+
+      if (advancedToggle && advancedPanel) {
+        advancedToggle.addEventListener('click', function (event) {
+          event.preventDefault();
+          setAdvancedOpen(advancedPanel.hidden, true);
+        });
+      }
+
+      if (advancedClose && advancedPanel) {
+        advancedClose.addEventListener('click', function (event) {
+          event.preventDefault();
+          setAdvancedOpen(false, true);
+        });
+      }
+
+      document.addEventListener('click', function (event) {
+        if (moreMenu && moreMenu.open && !moreMenu.contains(event.target)) {
+          moreMenu.open = false;
+        }
+      });
+
+      form.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+          if (moreMenu && moreMenu.open) {
+            moreMenu.open = false;
+            var moreSummary = moreMenu.querySelector('summary');
+            if (moreSummary) {
+              moreSummary.focus();
+            }
+            return;
+          }
+          if (advancedPanel && !advancedPanel.hidden) {
+            setAdvancedOpen(false, true);
+          }
+        }
+      });
+
+      function autoGrow() {
+        if (!textarea) {
+          return;
+        }
+        textarea.style.height = 'auto';
+        textarea.style.height = Math.min(textarea.scrollHeight, 260) + 'px';
+      }
+
+      var selectedFiles = [];
+      var previewObjectUrls = [];
+
+      function revokePreviewObjectUrls() {
+        if (!window.URL || !window.URL.revokeObjectURL) {
+          previewObjectUrls = [];
+          return;
+        }
+        previewObjectUrls.forEach(function (objectUrl) {
+          window.URL.revokeObjectURL(objectUrl);
+        });
+        previewObjectUrls = [];
+      }
+
+      function typeLabel(file) {
+        var type = file && file.type ? file.type : '';
+        if (type.indexOf('image/') === 0) {
+          return 'Photo';
+        }
+        if (type.indexOf('video/') === 0) {
+          return 'Video attachment';
+        }
+        if (type.indexOf('audio/') === 0) {
+          return 'Audio attachment';
+        }
+        return 'Document attachment';
+      }
+
+      function syncInputFiles() {
+        if (!input || typeof DataTransfer === 'undefined') {
+          return false;
+        }
+        var transfer = new DataTransfer();
+        selectedFiles.forEach(function (file) {
+          transfer.items.add(file);
+        });
+        input.files = transfer.files;
+        return true;
+      }
+
+      function previewMessage(message, isError) {
+        revokePreviewObjectUrls();
+        if (!preview) {
+          return;
+        }
+        preview.innerHTML = '';
+        var note = document.createElement('p');
+        note.className = 'stream-compose-preview-message';
+        note.textContent = message;
+        preview.appendChild(note);
+        preview.hidden = false;
+        preview.classList.add('is-visible');
+        preview.classList.toggle('has-error', !!isError);
+      }
+
+      function removeSelectedFile(index) {
+        selectedFiles.splice(index, 1);
+        if (!syncInputFiles()) {
+          selectedFiles = [];
+          if (input) input.value = '';
+        }
+        renderSelectedFiles();
+      }
+
+      function moveSelectedFile(index, direction) {
+        var target = index + direction;
+        if (target < 0 || target >= selectedFiles.length) {
+          return;
+        }
+        var moved = selectedFiles.splice(index, 1)[0];
+        selectedFiles.splice(target, 0, moved);
+        syncInputFiles();
+        renderSelectedFiles();
+      }
+
+      function buildPreviewNode(file, index) {
+        var wrapper = document.createElement('div');
+        wrapper.className = 'stream-compose-preview-item';
+
+        if (file && file.type && file.type.indexOf('image/') === 0 && window.URL && window.URL.createObjectURL) {
+          var thumb = document.createElement('div');
+          thumb.className = 'stream-compose-preview-thumb';
+          var img = document.createElement('img');
+          img.alt = '';
+          var objectUrl = window.URL.createObjectURL(file);
+          previewObjectUrls.push(objectUrl);
+          img.src = objectUrl;
+          thumb.appendChild(img);
+          wrapper.appendChild(thumb);
+        } else {
+          var icon = document.createElement('div');
+          icon.className = 'stream-compose-preview-icon';
+          icon.setAttribute('aria-hidden', 'true');
+          icon.textContent = '📎';
+          wrapper.appendChild(icon);
+        }
+
+        var metaWrap = document.createElement('div');
+        metaWrap.className = 'stream-compose-preview-meta';
+        var name = document.createElement('div');
+        name.className = 'stream-compose-preview-name';
+        name.textContent = file && file.name ? file.name : 'Attached media';
+        metaWrap.appendChild(name);
+        var meta = document.createElement('div');
+        meta.className = 'stream-compose-preview-type';
+        meta.textContent = typeLabel(file) + (selectedFiles.length > 1 ? ' ' + (index + 1) + ' of ' + selectedFiles.length : '');
+        metaWrap.appendChild(meta);
+
+        var actions = document.createElement('div');
+        actions.className = 'stream-compose-preview-actions';
+        if (selectedFiles.length > 1) {
+          var left = document.createElement('button');
+          left.type = 'button';
+          left.className = 'stream-compose-preview-move';
+          left.textContent = '←';
+          left.disabled = index === 0;
+          left.setAttribute('aria-label', 'Move photo left');
+          left.addEventListener('click', function (event) {
+            event.preventDefault();
+            moveSelectedFile(index, -1);
+          });
+          actions.appendChild(left);
+
+          var right = document.createElement('button');
+          right.type = 'button';
+          right.className = 'stream-compose-preview-move';
+          right.textContent = '→';
+          right.disabled = index === selectedFiles.length - 1;
+          right.setAttribute('aria-label', 'Move photo right');
+          right.addEventListener('click', function (event) {
+            event.preventDefault();
+            moveSelectedFile(index, 1);
+          });
+          actions.appendChild(right);
+        }
+
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'stream-compose-preview-remove';
+        remove.textContent = 'Remove';
+        remove.setAttribute('aria-label', 'Remove ' + (file && file.name ? file.name : 'attachment'));
+        remove.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          removeSelectedFile(index);
+          if (input) input.focus();
+        });
+        actions.appendChild(remove);
+        metaWrap.appendChild(actions);
+        wrapper.appendChild(metaWrap);
+        return wrapper;
+      }
+
+      function renderSelectedFiles() {
+        revokePreviewObjectUrls();
+        if (!preview) {
+          return;
+        }
+        preview.innerHTML = '';
+        preview.classList.remove('has-error');
+        if (!selectedFiles.length) {
+          preview.classList.remove('is-visible');
+          return;
+        }
+        var wrapper = document.createElement('div');
+        wrapper.className = 'stream-compose-preview-inner' + (selectedFiles.length > 1 ? ' is-gallery' : '');
+        selectedFiles.forEach(function (file, index) {
+          wrapper.appendChild(buildPreviewNode(file, index));
+        });
+        preview.appendChild(wrapper);
+        preview.hidden = false;
+        preview.classList.add('is-visible');
+      }
+
+      function setSelectedFiles(files) {
+        var maxFiles = input ? parseInt(input.getAttribute('data-stream-max-files') || '4', 10) : 4;
+        maxFiles = Math.max(1, Math.min(4, isNaN(maxFiles) ? 4 : maxFiles));
+        var next = Array.prototype.slice.call(files || []);
+        if (next.length > maxFiles) {
+          selectedFiles = [];
+          if (input) input.value = '';
+          previewMessage('Choose no more than ' + maxFiles + ' photos.', true);
+          return;
+        }
+        if (next.length > 1 && next.some(function (file) { return !file.type || file.type.indexOf('image/') !== 0; })) {
+          selectedFiles = [];
+          if (input) input.value = '';
+          previewMessage('Multiple attachments must all be photos. Choose one file for audio, video, or documents.', true);
+          return;
+        }
+        selectedFiles = next;
+        syncInputFiles();
+        renderSelectedFiles();
+      }
+
+      function firstUrl(text) {
+        var match = String(text || '').match(/\bhttps?:\/\/[^\s<>()\[\]{}"']+/i);
+        if (!match) {
+          return '';
+        }
+        return match[0].replace(/[\.,;:!?]+$/g, '');
+      }
+
+      function setLinkPreviewFields(previewData, enabled) {
+        if (linkPreviewEnabled) {
+          linkPreviewEnabled.value = enabled ? '1' : '0';
+        }
+        var data = previewData || {};
+        linkPreviewFields.forEach(function (field) {
+          var key = field.getAttribute('data-link-preview-field') || '';
+          field.value = enabled ? String(data[key] || '') : '';
+        });
+      }
+
+      function clearLinkPreview(rememberUrl) {
+        if (linkPreview) {
+          linkPreview.innerHTML = '';
+          linkPreview.hidden = true;
+          linkPreview.classList.remove('is-visible', 'is-loading', 'has-error');
+        }
+        setLinkPreviewFields({}, false);
+        if (rememberUrl && linkPreviewLastUrl) {
+          linkPreviewRemovedUrl = linkPreviewLastUrl;
+        }
+      }
+
+      function buildLinkPreviewNode(data) {
+        var wrapper = document.createElement('div');
+        wrapper.className = 'stream-compose-link-preview-inner';
+
+        var dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.className = 'stream-compose-link-preview-dismiss';
+        dismiss.textContent = '×';
+        dismiss.setAttribute('aria-label', 'Remove link preview and post as a plain link');
+        dismiss.setAttribute('title', 'Post as link only');
+        dismiss.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          clearLinkPreview(true);
+          if (textarea) {
+            textarea.focus();
+          }
+        });
+        wrapper.appendChild(dismiss);
+
+        if (data.image) {
+          wrapper.classList.add('has-image');
+          var media = document.createElement('div');
+          media.className = 'stream-compose-link-preview-image';
+          var img = document.createElement('img');
+          img.alt = '';
+          img.src = data.image;
+          img.addEventListener('error', function () {
+            media.remove();
+            wrapper.classList.remove('has-image');
+            wrapper.classList.add('no-image');
+          });
+          media.appendChild(img);
+          wrapper.appendChild(media);
+        } else {
+          wrapper.classList.add('no-image');
+        }
+
+        var body = document.createElement('div');
+        body.className = 'stream-compose-link-preview-body';
+
+        if (data.site_name) {
+          var site = document.createElement('div');
+          site.className = 'stream-compose-link-preview-site';
+          site.textContent = data.site_name;
+          body.appendChild(site);
+        }
+
+        var title = document.createElement('div');
+        title.className = 'stream-compose-link-preview-title';
+        title.textContent = data.title || data.url || 'Link preview';
+        body.appendChild(title);
+
+        if (data.description) {
+          var description = document.createElement('div');
+          description.className = 'stream-compose-link-preview-description';
+          description.textContent = data.description;
+          body.appendChild(description);
+        }
+
+        wrapper.appendChild(body);
+        return wrapper;
+      }
+
+      function showLinkPreview(data) {
+        if (!linkPreview || !data || !data.url) {
+          return;
+        }
+        linkPreview.innerHTML = '';
+        linkPreview.appendChild(buildLinkPreviewNode(data));
+        linkPreview.hidden = false;
+        linkPreview.classList.add('is-visible');
+        linkPreview.classList.remove('is-loading', 'has-error');
+        linkPreviewLastUrl = data.url;
+        setLinkPreviewFields(data, true);
+      }
+
+      function fetchLinkPreview(url) {
+        if (!linkPreview || !linkPreviewEndpoint || typeof fetch !== 'function') {
+          return;
+        }
+        if (!url || url === linkPreviewRemovedUrl || url === linkPreviewLastUrl) {
+          return;
+        }
+        var token = shared.csrfToken(form);
+        var body = new URLSearchParams();
+        body.set('url', url);
+        if (token) {
+          body.set('csrf_token', token);
+        }
+        var requestId = ++linkPreviewRequestId;
+        linkPreview.hidden = false;
+        linkPreview.innerHTML = '<div class="stream-compose-link-preview-loading">Loading link preview…</div>';
+        linkPreview.classList.add('is-visible', 'is-loading');
+        linkPreview.classList.remove('has-error');
+        fetch(linkPreviewEndpoint, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: body.toString()
+        }).then(function (response) {
+          return response.json().then(function (json) {
+            if (!response.ok || !json || json.ok !== true) {
+              throw new Error(json && json.message ? json.message : 'Preview unavailable.');
+            }
+            return json.preview || null;
+          });
+        }).then(function (previewData) {
+          if (requestId !== linkPreviewRequestId) {
+            return;
+          }
+          showLinkPreview(previewData);
+        }).catch(function () {
+          if (requestId !== linkPreviewRequestId) {
+            return;
+          }
+          clearLinkPreview(false);
+        });
+      }
+
+      function scheduleLinkPreview() {
+        if (!textarea || !linkPreview) {
+          return;
+        }
+        var url = firstUrl(textarea.value);
+        if (!url) {
+          linkPreviewLastUrl = '';
+          linkPreviewRemovedUrl = '';
+          clearLinkPreview(false);
+          return;
+        }
+        if (url === linkPreviewRemovedUrl || url === linkPreviewLastUrl) {
+          return;
+        }
+        if (linkPreviewTimer) {
+          window.clearTimeout(linkPreviewTimer);
+        }
+        linkPreviewTimer = window.setTimeout(function () {
+          fetchLinkPreview(url);
+        }, 550);
+      }
+
+      function scheduleSubmitLabel(isScheduling) {
+        if (!submit) {
+          return;
+        }
+        var readyLabel = isScheduling
+          ? (submit.getAttribute('data-schedule-label') || 'Schedule')
+          : (submit.getAttribute('data-publish-label') || submit.getAttribute('data-ready-label') || 'Post');
+        var busyLabel = isScheduling
+          ? (submit.getAttribute('data-schedule-busy-label') || 'Scheduling...')
+          : (submit.getAttribute('data-publish-busy-label') || submit.getAttribute('data-busy-label') || 'Posting...');
+        if (submitActionInput) {
+          submitActionInput.value = isScheduling ? 'schedule' : 'publish';
+        }
+        if (scheduleEnabledInput) {
+          scheduleEnabledInput.value = isScheduling ? '1' : '0';
+        }
+        submit.textContent = readyLabel;
+        submit.setAttribute('data-ready-label', readyLabel);
+        submit.setAttribute('data-busy-label', busyLabel);
+      }
+
+      function setScheduleActive(isActive, shouldFocus) {
+        form.classList.toggle('is-scheduling', isActive);
+        if (schedulePanel) {
+          schedulePanel.hidden = !isActive;
+        }
+        if (scheduleToggle) {
+          scheduleToggle.classList.toggle('is-active', isActive);
+          scheduleToggle.setAttribute('aria-expanded', isActive ? 'true' : 'false');
+          scheduleToggle.setAttribute('aria-label', isActive ? 'Cancel scheduling' : 'Schedule post');
+          scheduleToggle.setAttribute('title', isActive ? 'Cancel scheduling' : 'Schedule post');
+        }
+        if (scheduleInput) {
+          if (isActive) {
+            scheduleInput.setAttribute('required', 'required');
+          } else {
+            scheduleInput.removeAttribute('required');
+            scheduleInput.value = '';
+          }
+        }
+        scheduleSubmitLabel(isActive);
+        if (isActive && shouldFocus && scheduleInput) {
+          scheduleInput.focus();
+        } else if (!isActive && shouldFocus && textarea) {
+          textarea.focus();
+        }
+      }
+
+      if (scheduleToggle && schedulePanel) {
+        scheduleToggle.addEventListener('click', function (event) {
+          event.preventDefault();
+          setScheduleActive(!form.classList.contains('is-scheduling'), true);
+        });
+      }
+
+      if (scheduleCancel) {
+        scheduleCancel.addEventListener('click', function (event) {
+          event.preventDefault();
+          setScheduleActive(false, true);
+        });
+      }
+
+      setScheduleActive(!!(scheduleInput && scheduleInput.value), false);
+      shared.startHeartbeat(scheduledRunnerUrl, function () {
+        return shared.csrfToken(form);
+      });
+
+      if (textarea) {
+        textarea.addEventListener('input', function () {
+          autoGrow();
+          scheduleLinkPreview();
+        });
+        autoGrow();
+        scheduleLinkPreview();
+      }
+
+      if (submitButtons.length) {
+        form.addEventListener('submit', function (event) {
+          if (form.dataset.composerSubmitting === '1') { event.preventDefault(); return; }
+          var isScheduling = form.classList.contains('is-scheduling');
+          var activeSubmit = event.submitter && event.submitter.getAttribute ? event.submitter : submit;
+          if (!activeSubmit || !activeSubmit.getAttribute) {
+            activeSubmit = submit;
+          }
+          var requestedAction = activeSubmit ? (activeSubmit.getAttribute('data-stream-action') || '') : '';
+          if (activeSubmit && activeSubmit.hasAttribute('data-stream-primary-submit') && isScheduling) {
+            requestedAction = 'schedule';
+          }
+          if (!requestedAction) {
+            requestedAction = isScheduling ? 'schedule' : 'publish';
+          }
+          if (submitActionInput) {
+            submitActionInput.value = requestedAction;
+          }
+          if (scheduleEnabledInput) {
+            scheduleEnabledInput.value = requestedAction === 'schedule' ? '1' : '0';
+          }
+          if (requestedAction === 'schedule' && scheduleInput && !scheduleInput.value) {
+            return;
+          }
+          var readyLabel = activeSubmit ? activeSubmit.textContent : '';
+          if (activeSubmit) {
+            activeSubmit.disabled = true;
+            activeSubmit.textContent = activeSubmit.getAttribute('data-busy-label') || (requestedAction === 'schedule' ? 'Scheduling...' : (requestedAction === 'continue' ? 'Opening editor...' : 'Saving...'));
+            activeSubmit.classList.add('is-busy');
+          }
+          if (typeof fetch === 'function') {
+            event.preventDefault();
+            form.dataset.composerSubmitting = '1';
+            submitComposer(form, activeSubmit, readyLabel);
+          }
+        });
+      }
+
+      if (input && preview) {
+        input.addEventListener('change', function () {
+          setSelectedFiles(input.files || []);
+        });
+      }
+
+
+      if (window.location && /(?:^|[?&])compose=1(?:&|$)/.test(window.location.search || '')) {
+        window.setTimeout(function () {
+          if (form.scrollIntoView) {
+            try {
+              form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } catch (error) {
+              form.scrollIntoView();
+            }
+          }
+          if (textarea) {
+            textarea.focus();
+          }
+        }, 80);
+      }
+    });
+  }
+
+
+  function setupQuickEdits(root) {
+    var scope = root || document;
+    var forms = scope.querySelectorAll('[data-stream-quick-edit-form]');
+    if (forms.length && document.body) {
+      document.body.classList.add('stream-quick-edit-enhanced');
+    }
+    forms.forEach(function (form) {
+      if (form.dataset.quickEditInitialized === '1') {
+        return;
+      }
+      form.dataset.quickEditInitialized = '1';
+
+      var card = form.closest('[data-stream-card]');
+      var content = card ? card.querySelector('[data-stream-quick-edit-content]') : null;
+      var openButton = card ? card.querySelector('[data-stream-quick-edit-open]') : null;
+      var cancelButton = form.querySelector('[data-stream-quick-edit-cancel]');
+      var saveButton = form.querySelector('[data-stream-quick-edit-save]');
+      var textarea = form.querySelector('[data-stream-quick-edit-textarea]');
+      var status = form.querySelector('[data-stream-quick-edit-status]');
+      var hashInput = form.querySelector('[data-stream-quick-edit-hash]');
+      var currentBody = textarea ? textarea.value : '';
+
+      if (!card || !content || !openButton || !textarea) {
+        return;
+      }
+
+      var setStatus = shared.setStatus.bind(null, status);
+
+      function sizeTextarea() {
+        textarea.style.height = 'auto';
+        textarea.style.height = Math.min(Math.max(textarea.scrollHeight, 112), Math.max(window.innerHeight * 0.65, 240)) + 'px';
+      }
+
+      function closeEditor(restoreValue) {
+        if (restoreValue) {
+          textarea.value = currentBody;
+        }
+        form.hidden = true;
+        content.hidden = false;
+        card.classList.remove('is-quick-editing');
+        setStatus('', false);
+      }
+
+      // Focus goes back to Quick edit, or, while the post actions menu that
+      // holds it is closed, to the menu's toggle, as the button cannot take
+      // focus in a closed menu.
+      function returnFocus() {
+        var menu = openButton.closest('details');
+        var toggle = menu && !menu.open ? menu.querySelector('summary') : null;
+        (toggle || openButton).focus();
+      }
+
+      function openEditor() {
+        var menu = openButton.closest('details');
+        if (menu) {
+          menu.open = false;
+        }
+        content.hidden = true;
+        form.hidden = false;
+        card.classList.add('is-quick-editing');
+        textarea.value = currentBody;
+        sizeTextarea();
+        window.setTimeout(function () {
+          textarea.focus();
+          textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+        }, 0);
+      }
+
+      openButton.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        openEditor();
+      });
+
+      if (cancelButton) {
+        cancelButton.addEventListener('click', function (event) {
+          event.preventDefault();
+          closeEditor(true);
+          returnFocus();
+        });
+      }
+
+      textarea.addEventListener('input', sizeTextarea);
+      textarea.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeEditor(true);
+          returnFocus();
+        }
+      });
+
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof fetch !== 'function' || form.dataset.saving === '1') {
+          return;
+        }
+
+        form.dataset.saving = '1';
+        if (saveButton) {
+          saveButton.disabled = true;
+          saveButton.textContent = 'Saving…';
+        }
+        if (cancelButton) {
+          cancelButton.disabled = true;
+        }
+        setStatus('Saving…', false);
+
+        fetch(form.action, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: new FormData(form)
+        }).then(function (response) {
+          return response.json().catch(function () {
+            return { ok: false, message: 'Quick edit returned an invalid response.' };
+          }).then(function (json) {
+            if (!response.ok || !json || json.ok !== true) {
+              var error = new Error(json && json.message ? json.message : 'Quick edit could not be saved.');
+              error.status = response.status;
+              throw error;
+            }
+            return json;
+          });
+        }).then(function (json) {
+          currentBody = typeof json.body === 'string' ? json.body : textarea.value;
+          textarea.value = currentBody;
+          content.innerHTML = typeof json.body_html === 'string' ? json.body_html : '';
+          if (hashInput && json.content_hash) {
+            hashInput.value = json.content_hash;
+          }
+          card.classList.toggle('has-no-text', content.innerHTML.trim() === '');
+          closeEditor(false);
+          returnFocus();
+        }).catch(function (error) {
+          setStatus(error && error.message ? error.message : 'Quick edit could not be saved. Please try again.', true);
+        }).finally(function () {
+          form.dataset.saving = '0';
+          if (saveButton) {
+            saveButton.disabled = false;
+            saveButton.textContent = 'Save';
+          }
+          if (cancelButton) {
+            cancelButton.disabled = false;
+          }
+        });
+      });
+    });
+  }
+
+
+  function setupStreamTrash(root) {
+    var scope = root || document;
+    var forms = scope.querySelectorAll('[data-stream-trash-form]');
+    forms.forEach(function (form) {
+      if (form.dataset.streamTrashInitialized === '1') {
+        return;
+      }
+      form.dataset.streamTrashInitialized = '1';
+
+      var submitButton = form.querySelector('[data-stream-trash-submit]');
+      var idInput = form.querySelector('input[name="post_id"]');
+      var postId = idInput ? idInput.value : '';
+
+      form.addEventListener('submit', function (event) {
+        if (!window.confirm('Move this post to Trash? You can restore it from Admin.')) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+
+        if (typeof fetch !== 'function' || form.dataset.trashing === '1') {
+          return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        form.dataset.trashing = '1';
+        var originalLabel = submitButton ? submitButton.textContent : 'Move to trash';
+        if (submitButton) {
+          submitButton.disabled = true;
+          submitButton.textContent = 'Moving…';
+        }
+        var menu = form.closest('details');
+        if (menu) {
+          menu.open = false;
+        }
+
+        fetch(form.action, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: new FormData(form)
+        }).then(function (response) {
+          return response.json().catch(function () {
+            return { ok: false, message: 'Move to Trash returned an invalid response.' };
+          }).then(function (json) {
+            if (!response.ok || !json || json.ok !== true) {
+              var error = new Error(json && json.message ? json.message : 'Post could not be moved to Trash.');
+              error.status = response.status;
+              throw error;
+            }
+            return json;
+          });
+        }).then(function (json) {
+          if (form.dataset.streamTrashSingle === '1') {
+            window.location.href = json.redirect_url || form.querySelector('input[name="return_to"]').value || '/';
+            return;
+          }
+
+          document.querySelectorAll('[data-stream-trash-form]').forEach(function (matchingForm) {
+            var matchingId = matchingForm.querySelector('input[name="post_id"]');
+            if (!matchingId || matchingId.value !== postId) {
+              return;
+            }
+            var matchingCard = matchingForm.closest('[data-stream-card]');
+            if (matchingCard) {
+              matchingCard.remove();
+            }
+          });
+
+          var announcement = document.querySelector('[data-stream-trash-announcement]');
+          if (!announcement) {
+            announcement = document.createElement('p');
+            announcement.className = 'screen-reader-text';
+            announcement.setAttribute('role', 'status');
+            announcement.setAttribute('aria-live', 'polite');
+            announcement.setAttribute('data-stream-trash-announcement', '');
+            document.body.appendChild(announcement);
+          }
+          announcement.textContent = 'Post moved to Trash.';
+        }).catch(function (error) {
+          window.alert(error && error.message ? error.message : 'Post could not be moved to Trash. Please try again.');
+          form.dataset.trashing = '0';
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalLabel;
+          }
+        });
+      });
+    });
+  }
+
+  window.BonumarkStreamOwner = {
+    setupComposer: setupComposer,
+    setupPostActions: function (root) {
+      setupQuickEdits(root);
+      setupStreamTrash(root);
+    }
+  };
+}());
