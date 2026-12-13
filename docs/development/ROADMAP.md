@@ -26,9 +26,9 @@ As of 2026-12-13:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65G) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65H) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. Next: 65H, file splits, the last of the 65+ block.
+- **Active Work:** none. Next: 65I, file splits, the last of the 65+ block.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -68,12 +68,13 @@ As of 2026-12-13:
 | 65E | [#106](https://github.com/jimlunsford/bonumarkstream/pull/106) | Revisions: Pages keep revisions (migration 0041), listed, compared and restored on the Stream Post screens, and Link Recovery and Editor Recovery read them; the Full export carries every revision and the files earlier versions kept in `content/revisions/`, and Import restores them; restoring a revision saved by v0.8.7 makes its short title, search title and description again; Editor Recovery gives the same result with PHP's JIT on, a check runs its tests on PHP 8.4 and 8.5 with the JIT in function mode, and the PHP 8.4 and 8.5 setups run with the JIT on; image sizes write a space in a file's name as `%20` |
 | 65F | [#107](https://github.com/jimlunsford/bonumarkstream/pull/107) | Admin addresses content by its id: the editors, Quick edit, Preview, Revisions, and every action and bulk action on a Stream Post or a Page name it by its id; an older address by section and file still works, a page opened by it redirects to the new address, and a form sent from it is still accepted; public URLs, feeds, the API, exports and imports are unchanged; restoring a revision whose text is only in its file under `content/revisions/` restores that text |
 | 65G | [#108](https://github.com/jimlunsford/bonumarkstream/pull/108) | Duplicated logic and the script split: one implementation each for profile images, Stream and Page sync, publishing and unpublishing, slugs, byte sizes, JSON response headers and timestamps, with every page and stored value as before; signed-out visitors download no composer or editor code, 45.6 KB of script on Home, a Stream Post or a Page instead of 106.6 KB on Home, and the composer loads the Local Places picker when it opens; unused code and CSS removed; the installer and the sitemap's styled view name the site's icon; a heading whose id joined words across a tag or held a link's address gets a clean id and keeps the old one as a second anchor; Revisions and Compare read a revision's file as Restore does; publishing an unknown post says it was not found; restoring a Page from Trash gives back its old id when no row holds it; the Stream's Quick edit and Move to trash check the edit permission before looking up the post |
+| 65H | [#109](https://github.com/jimlunsford/bonumarkstream/pull/109) | Share images: a Share image in Site identity, chosen from the Media Library, for every public page without an image of its own; every public page names its Twitter card, and a Stream Post's featured image is also its `twitter:image`; a featured image with a full address, as WordPress imports keep, is named once; Profile pictures, covers and photos are shown, exported and deleted only from inside their own folders, and replacing a picture or cover deletes the old file only after the new one is saved |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. The last of the 65+ block: 65H file splits, next
+1. The last of the 65+ block: 65I file splits, next
 2. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme)
 3. The closing audit
 
@@ -88,14 +89,14 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **65H: file splits.** Decided, and next. Oversized files split as pure moves, last, so nothing else conflicts with them.
+1. **65I: file splits.** Decided, and next. Oversized files split as pure moves, last, so nothing else conflicts with them.
 2. **Theme compatibility pass.** Decided. Its own repository and PR.
    - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
    - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
    - nested-list styling.
 3. **The closing audit.** Decided.
 
-The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
+The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log). In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 
 ## Decision Log
 
@@ -150,6 +151,10 @@ Each entry spans more than one Work or sets direction. A superseded entry stays,
   - Every supported release's upgrader would have accepted 1.0.0-rc1.
   - It would have meant release-tool changes, and a stability promise for the Remote Posting API, the theme contract, the export format and the upgrade path.
   - 1.0.0 stays open for a later build.
+
+### 2026-12-13: Share Images Join The 65+ Block
+- **Decision:** share images and the Profile image fixes join the 65+ block as 65H, before the file splits, which become 65I.
+- **Reason:** the file splits stay last: they are pure moves, so nothing else conflicts with them.
 
 ### Earlier Audit Approvals (Exact Dates Not Recoverable)
 - The test suite leaves the release ZIP once CI tests the extracted package from the repository.
