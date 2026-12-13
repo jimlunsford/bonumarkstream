@@ -10,11 +10,13 @@
 //   install  open the home page, wait for the worker to install and activate,
 //            record the addresses in its cache (precached), open the page
 //            again under its control, and fetch the manifest's icons through
-//            it; with BMS_SW_INSTALL_WAIT set, first wait for the request
-//            Chrome makes for an address that contains it, answered by the
-//            worker, then until the worker's cache holds that address, read
-//            each time Chrome reports a change to the site's caches; at most
-//            15 seconds in all
+//            it; with BMS_SW_INSTALL_HOLD set, each request the page makes
+//            for an address that contains it waits in Chrome until the worker
+//            controls the page, at most 15 seconds; with BMS_SW_INSTALL_WAIT
+//            set, first wait for the request Chrome makes for an address that
+//            contains it, answered by the worker, then until the worker's
+//            cache holds that address, read each time Chrome reports a change
+//            to the site's caches; at most 15 seconds in all
 //   edited   open the home page and fetch the icons again
 //   private  as the owner, whose session cookies BMS_SW_COOKIES holds: from
 //            the home page, fetch the addresses BMS_SW_VISITS names under
@@ -40,7 +42,9 @@
 // --bms-sw-probe it applies, each manifest icon with the SHA-256 of the bytes
 // the page received, and the addresses in the worker's cache; the install
 // phase also writes the addresses in the worker's cache as soon as it is
-// active (precached), and whether the address it waited for came (awaited); the
+// active (precached), the addresses it held (held) and whether the worker
+// controlled the page when they went on (controlled), and whether the address
+// it waited for came (awaited); the
 // private phase writes each fetch and page with its status and whether the
 // worker controlled it, and the addresses in the worker's cache (visits); the
 // clear phase writes the link it followed and the probes before and after
@@ -86,6 +90,44 @@ async function cachedAddresses() {
     for (const request of await cache.keys()) cached.push(request.url);
   }
   return cached;
+}
+
+// Runs in the page: whether a worker controls it, waiting at most 15 seconds.
+async function controlled() {
+  if (!('serviceWorker' in navigator)) return false;
+  if (navigator.serviceWorker.controller) return true;
+  return new Promise((resolve) => {
+    navigator.serviceWorker.addEventListener('controllerchange', () => resolve(true), {once: true});
+    setTimeout(() => resolve(Boolean(navigator.serviceWorker.controller)), 15000);
+  });
+}
+
+// The install phase with BMS_SW_INSTALL_HOLD, set up before the first page
+// opens: each request the page makes for an address that contains text waits
+// in Chrome, before it reaches the server, until release(), which lets every
+// one held go on and stops holding. held lists the addresses held.
+async function holdRequests(context, page, text) {
+  const cdp = await context.newCDPSession(page);
+  const held = [];
+  const waiting = [];
+  let holding = true;
+  cdp.on('Fetch.requestPaused', (event) => {
+    if (holding) {
+      held.push(event.request.url);
+      waiting.push(event.requestId);
+    } else {
+      cdp.send('Fetch.continueRequest', {requestId: event.requestId}).catch(() => {});
+    }
+  });
+  await cdp.send('Fetch.enable', {patterns: [{urlPattern: '*' + text.replace(/[*?\\]/g, '\\$&') + '*', requestStage: 'Request'}]});
+  return {
+    held,
+    async release() {
+      holding = false;
+      for (const requestId of waiting.splice(0)) await cdp.send('Fetch.continueRequest', {requestId});
+      await cdp.send('Fetch.disable');
+    },
+  };
 }
 
 // Resolves with what promise gives, or with false after ms.
@@ -404,10 +446,19 @@ async function streamCard(page, out) {
       return;
     }
     const cachedWatch = phase === 'install' && process.env.BMS_SW_INSTALL_WAIT ? await watchCached(context, page, process.env.BMS_SW_INSTALL_WAIT) : null;
+    const hold = phase === 'install' && process.env.BMS_SW_INSTALL_HOLD ? await holdRequests(context, page, process.env.BMS_SW_INSTALL_HOLD) : null;
     await page.goto(base + '/', {waitUntil: 'load'});
     result.steps.push('home');
     result.worker = await page.evaluate(workerState);
     result.steps.push('worker ' + result.worker.state);
+    if (hold) {
+      // The worker takes control of the page as it activates: what Chrome
+      // asked for meanwhile goes on now, and reaches it after that.
+      result.controlled = await page.evaluate(controlled);
+      await hold.release();
+      result.held = hold.held;
+      result.steps.push('released');
+    }
     if (phase === 'install') {
       // What the worker's cache holds as soon as it is active: what its
       // install stored, and anything a page or Chrome itself fetched through

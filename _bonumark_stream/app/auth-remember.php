@@ -1,0 +1,304 @@
+<?php
+
+/**
+ * Remembered sign-ins: the setting, the cookie and its tokens, and signing
+ * a remembered device back in. auth.php loads this file.
+ */
+
+require_once __DIR__ . '/auth.php';
+
+function bms_remember_login_enabled(): bool
+{
+    return (string)bms_setting_or_config('remember_login_enabled') === '1';
+}
+
+function bms_remember_login_days(): int
+{
+    $days = (int)bms_setting_or_config('remember_login_days');
+    if ($days < 1) {
+        return 1;
+    }
+    if ($days > 90) {
+        return 90;
+    }
+    return $days;
+}
+
+function bms_remember_cookie_name(): string
+{
+    return 'bms_remember';
+}
+
+function bms_remember_cookie_path(): string
+{
+    $base = bms_base_path();
+    return $base !== '' ? rtrim($base, '/') . '/' : '/';
+}
+
+/**
+ * What a remembered device is bound to: the browser family and the platform
+ * its User-Agent names, never a version, so a browser update keeps the
+ * device remembered and another browser or platform does not. A client of
+ * no known family is bound to its User-Agent without version numbers.
+ *
+ * @return array{family:string,platform:string}
+ */
+function bms_remember_user_agent_binding(string $agent): array
+{
+    // Most specific first: Edge, Opera, and Samsung Internet also name
+    // Chrome, and every Chromium browser also names Safari.
+    $families = [
+        'edge' => '#\b(?:Edg|EdgA|EdgiOS|Edge)/#',
+        'opera' => '#\b(?:OPR|OPT|OPiOS)/|\bOpera\b#',
+        'samsung-internet' => '#\bSamsungBrowser/#',
+        'yandex' => '#\bYaBrowser/#',
+        'uc-browser' => '#\bUCBrowser/#',
+        'vivaldi' => '#\bVivaldi/#',
+        'firefox' => '#\b(?:Firefox|FxiOS)/#',
+        'chrome' => '#\b(?:Chrome|CriOS|Chromium)/#',
+        'safari' => '#\bSafari/#',
+        'internet-explorer' => '#\bMSIE\b|\bTrident/#',
+    ];
+    $family = '';
+    foreach ($families as $name => $pattern) {
+        if (preg_match($pattern, $agent) === 1) {
+            $family = $name;
+            break;
+        }
+    }
+    if ($family === '') {
+        $unversioned = (string)preg_replace('/[0-9]+(?:[._][0-9]+)*/', '', $agent);
+        $family = 'other:' . strtolower(trim((string)preg_replace('/\s+/', ' ', $unversioned)));
+    }
+
+    // iOS before macOS, which iPhone and iPad User-Agents also name, and
+    // Android and Chrome OS before Linux.
+    $platforms = [
+        'ios' => '#\b(?:iPhone|iPad|iPod)\b#',
+        'android' => '#\bAndroid\b#',
+        'windows' => '#\bWindows\b#',
+        'chrome-os' => '#\bCrOS\b#',
+        'macos' => '#\bMac(?:intosh|\s?OS\s?X)\b#',
+        'linux' => '#\bLinux\b|\bX11\b#',
+    ];
+    $platform = 'other';
+    foreach ($platforms as $name => $pattern) {
+        if (preg_match($pattern, $agent) === 1) {
+            $platform = $name;
+            break;
+        }
+    }
+    return ['family' => $family, 'platform' => $platform];
+}
+
+/** The hash a remembered device is stored with, of this request's browser family and platform. */
+function bms_remember_user_agent_hash(): string
+{
+    $binding = bms_remember_user_agent_binding((string)($_SERVER['HTTP_USER_AGENT'] ?? ''));
+    return bms_salted_hash('remembered-device', $binding['family'] . "\0" . $binding['platform']);
+}
+
+/**
+ * The hash of the whole User-Agent, which remembered devices were stored
+ * with before they were bound to the browser family and platform.
+ */
+function bms_remember_legacy_user_agent_hash(): string
+{
+    return bms_salted_hash('browser', (string)($_SERVER['HTTP_USER_AGENT'] ?? 'unknown'));
+}
+
+function bms_set_remember_cookie(string $selector, string $validator, int $expires): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    setcookie(bms_remember_cookie_name(), $selector . ':' . $validator, [
+        'expires' => $expires,
+        'path' => bms_remember_cookie_path(),
+        'secure' => bms_is_https(),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    $_COOKIE[bms_remember_cookie_name()] = $selector . ':' . $validator;
+}
+
+function bms_clear_remember_cookie(): void
+{
+    if (!headers_sent()) {
+        setcookie(bms_remember_cookie_name(), '', [
+            'expires' => time() - 3600,
+            'path' => bms_remember_cookie_path(),
+            'secure' => bms_is_https(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+    unset($_COOKIE[bms_remember_cookie_name()]);
+}
+
+function bms_delete_expired_remember_tokens(): void
+{
+    try {
+        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE expires_at < NOW()');
+        $stmt->execute();
+    } catch (Throwable $e) {
+        // Persistent-login cleanup should not block normal requests.
+    }
+}
+
+function bms_revoke_current_remember_token(): void
+{
+    $cookie = (string)($_COOKIE[bms_remember_cookie_name()] ?? '');
+    if ($cookie !== '') {
+        $parts = explode(':', $cookie, 2);
+        $selector = $parts[0] ?? '';
+        if (preg_match('/^[a-f0-9]{24}$/', $selector)) {
+            try {
+                $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector');
+                $stmt->execute(['selector' => $selector]);
+            } catch (Throwable $e) {
+                // Token cleanup should not block logout.
+            }
+        }
+    }
+    bms_clear_remember_cookie();
+}
+
+function bms_revoke_user_remember_tokens(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    try {
+        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id');
+        $stmt->execute(['user_id' => $userId]);
+    } catch (Throwable $e) {
+        // Token cleanup should not block the account action that requested it.
+    }
+    if ((int)($_SESSION['bms_user_id'] ?? 0) === $userId) {
+        bms_clear_remember_cookie();
+    }
+}
+
+/**
+ * Forget every remembered device of an account except this browser's, when
+ * this browser is signed in to that account. A password changed here keeps
+ * this browser remembered, as "Sign out all other devices" does. Any other
+ * request forgets every remembered device of the account.
+ */
+function bms_revoke_other_remember_tokens(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    // The session's own account, read without the credential-generation
+    // check: the caller has just moved the account to a new generation.
+    $selector = (int)($_SESSION['bms_user_id'] ?? 0) === $userId ? bms_current_remember_selector() : '';
+    if ($selector === '') {
+        bms_revoke_user_remember_tokens($userId);
+        return;
+    }
+    try {
+        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id AND selector <> :selector');
+        $stmt->execute(['user_id' => $userId, 'selector' => $selector]);
+    } catch (Throwable $e) {
+        // Token cleanup should not block the account action that requested it.
+    }
+}
+
+function bms_remember_expires_at_utc(int $unixTimestamp): string
+{
+    return gmdate('Y-m-d H:i:s', $unixTimestamp);
+}
+
+function bms_create_remember_token(int $userId): void
+{
+    if ($userId < 1 || !bms_remember_login_enabled()) {
+        bms_clear_remember_cookie();
+        return;
+    }
+
+    bms_delete_expired_remember_tokens();
+
+    $selector = bin2hex(random_bytes(12));
+    $validator = bin2hex(random_bytes(32));
+    $expires = time() + (bms_remember_login_days() * 86400);
+
+    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('remember_tokens') . ' (user_id, selector, token_hash, user_agent_hash, expires_at, created_at) VALUES (:user_id, :selector, :token_hash, :user_agent_hash, :expires_at, NOW())');
+    $stmt->execute([
+        'user_id' => $userId,
+        'selector' => $selector,
+        'token_hash' => hash('sha256', $validator),
+        'user_agent_hash' => bms_remember_user_agent_hash(),
+        'expires_at' => bms_remember_expires_at_utc($expires),
+    ]);
+
+    bms_set_remember_cookie($selector, $validator, $expires);
+}
+
+function bms_restore_remembered_login(): bool
+{
+    if (!empty($_SESSION['bms_logged_in']) && !empty($_SESSION['bms_user_id'])) {
+        return true;
+    }
+    if (!bms_remember_login_enabled()) {
+        bms_clear_remember_cookie();
+        return false;
+    }
+
+    $cookie = (string)($_COOKIE[bms_remember_cookie_name()] ?? '');
+    if ($cookie === '') {
+        return false;
+    }
+
+    $parts = explode(':', $cookie, 2);
+    $selector = $parts[0] ?? '';
+    $validator = $parts[1] ?? '';
+    if (!preg_match('/^[a-f0-9]{24}$/', $selector) || !preg_match('/^[a-f0-9]{64}$/', $validator)) {
+        bms_clear_remember_cookie();
+        return false;
+    }
+
+    try {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector AND expires_at >= NOW() LIMIT 1');
+        $stmt->execute(['selector' => $selector]);
+        $row = $stmt->fetch();
+        if (!is_array($row) || !hash_equals((string)($row['token_hash'] ?? ''), hash('sha256', $validator))) {
+            bms_revoke_current_remember_token();
+            return false;
+        }
+        // A device remembered before devices were bound to the browser family
+        // holds the hash of its whole User-Agent. It still signs in from that
+        // same browser, and is bound to the family and platform below.
+        $binding = (string)($row['user_agent_hash'] ?? '');
+        if (!hash_equals($binding, bms_remember_user_agent_hash()) && !hash_equals($binding, bms_remember_legacy_user_agent_hash())) {
+            bms_revoke_current_remember_token();
+            return false;
+        }
+
+        $user = bms_find_user_by_id((int)($row['user_id'] ?? 0));
+        if (!$user) {
+            bms_revoke_current_remember_token();
+            return false;
+        }
+
+        session_regenerate_id(true);
+        // The device signs back in with the sign-in it was remembered with.
+        bms_bind_login_session($user, bms_remembered_signed_in_at($row));
+
+        $newValidator = bin2hex(random_bytes(32));
+        $expires = time() + (bms_remember_login_days() * 86400);
+        $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, user_agent_hash = :user_agent_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector');
+        $update->execute([
+            'token_hash' => hash('sha256', $newValidator),
+            'user_agent_hash' => bms_remember_user_agent_hash(),
+            'expires_at' => bms_remember_expires_at_utc($expires),
+            'selector' => $selector,
+        ]);
+        bms_set_remember_cookie($selector, $newValidator, $expires);
+        return true;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_restore_remembered_login', $e);
+        return false;
+    }
+}

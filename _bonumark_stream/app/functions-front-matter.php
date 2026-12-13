@@ -1,0 +1,383 @@
+<?php
+
+/**
+ * Markdown documents: reading a file or a string, its front matter and its
+ * first heading, and writing a document. functions.php loads this file.
+ */
+
+require_once __DIR__ . '/functions.php';
+
+function bms_parse_markdown_file(string $file): array
+{
+    $raw = file_get_contents($file);
+    if ($raw === false) {
+        throw new RuntimeException('Could not read Markdown file.');
+    }
+    return bms_parse_markdown_string($raw);
+}
+
+/** Windows-1252 text as UTF-8. Every byte has a character, so nothing is lost. */
+function bms_windows_1252_to_utf8(string $bytes): string
+{
+    static $map = null;
+    if ($map === null) {
+        // Windows-1252 differs from Latin-1 (ISO-8859-1) only in 0x80-0x9F,
+        // where it has typographic characters. Its five undefined bytes keep
+        // their Latin-1 meaning, as browsers read them.
+        $special = [0x80 => 0x20AC, 0x82 => 0x201A, 0x83 => 0x0192, 0x84 => 0x201E, 0x85 => 0x2026, 0x86 => 0x2020, 0x87 => 0x2021, 0x88 => 0x02C6, 0x89 => 0x2030, 0x8A => 0x0160, 0x8B => 0x2039, 0x8C => 0x0152, 0x8E => 0x017D,
+            0x91 => 0x2018, 0x92 => 0x2019, 0x93 => 0x201C, 0x94 => 0x201D, 0x95 => 0x2022, 0x96 => 0x2013, 0x97 => 0x2014, 0x98 => 0x02DC, 0x99 => 0x2122, 0x9A => 0x0161, 0x9B => 0x203A, 0x9C => 0x0153, 0x9E => 0x017E, 0x9F => 0x0178];
+        $map = [];
+        for ($byte = 0x80; $byte <= 0xFF; $byte++) {
+            $code = $special[$byte] ?? $byte;
+            $map[chr($byte)] = $code < 0x800
+                ? chr(0xC0 | ($code >> 6)) . chr(0x80 | ($code & 0x3F))
+                : chr(0xE0 | ($code >> 12)) . chr(0x80 | (($code >> 6) & 0x3F)) . chr(0x80 | ($code & 0x3F));
+        }
+    }
+    return strtr($bytes, $map);
+}
+
+/**
+ * Markdown bytes as UTF-8 text. A UTF-8 byte order mark is removed. Text
+ * that is not UTF-8 is read as Windows-1252, which includes Latin-1, and
+ * converted; 'converted' then names that encoding, so the owner can be told.
+ * Text Bonumark cannot read, such as UTF-16, is refused: 'problem' says why.
+ *
+ * @return array{text:string,converted:string,problem:string}
+ */
+function bms_markdown_text(string $bytes): array
+{
+    foreach (["\x00\x00\xFE\xFF" => 'UTF-32', "\xFF\xFE\x00\x00" => 'UTF-32', "\xFE\xFF" => 'UTF-16', "\xFF\xFE" => 'UTF-16'] as $mark => $encoding) {
+        if (str_starts_with($bytes, $mark)) {
+            return ['text' => $bytes, 'converted' => '', 'problem' => 'It is saved as ' . $encoding . '. Save it as UTF-8 and import it again.'];
+        }
+    }
+    $marked = str_starts_with($bytes, "\xEF\xBB\xBF");
+    $text = $marked ? substr($bytes, 3) : $bytes;
+    if (str_contains($text, "\x00")) {
+        return ['text' => $text, 'converted' => '', 'problem' => 'It contains NUL bytes, so it is not plain text. Save it as UTF-8 text and import it again.'];
+    }
+    if (preg_match('//u', $text) === 1) {
+        return ['text' => $text, 'converted' => '', 'problem' => ''];
+    }
+    if ($marked) {
+        return ['text' => $text, 'converted' => '', 'problem' => 'It starts with a UTF-8 byte order mark but is not valid UTF-8. Save it as UTF-8 and import it again.'];
+    }
+    return ['text' => bms_windows_1252_to_utf8($text), 'converted' => 'Windows-1252', 'problem' => ''];
+}
+
+/** What an import tells the owner about a Markdown file it converted from $encoding. */
+function bms_markdown_converted_notice(string $name, string $encoding): string
+{
+    return $name . ' is not UTF-8. It was read as ' . $encoding . ' (Latin-1) and converted to UTF-8; check its accented letters and punctuation.';
+}
+
+/**
+ * Parse a Markdown document with its front matter. A UTF-8 byte order mark
+ * and text in another encoding are handled by bms_markdown_text(); the
+ * result's 'encoding_converted' and 'encoding_problem' report what it did.
+ */
+function bms_parse_markdown_string(string $raw): array
+{
+    $decoded = bms_markdown_text($raw);
+    $raw = $decoded['text'];
+    $frontMatter = [];
+    $body = $raw;
+
+    if (preg_match('/\A---\R(.*?)\R---\R?(.*)\z/s', $raw, $matches)) {
+        $frontMatterRaw = trim($matches[1]);
+        $body = $matches[2];
+        $frontMatter = bms_parse_front_matter($frontMatterRaw);
+    }
+
+    $title = $frontMatter['title'] ?? bms_first_heading($body) ?? 'Untitled';
+    $slug = $frontMatter['slug'] ?? bms_slugify($title);
+    $description = $frontMatter['description'] ?? '';
+    $date = $frontMatter['date'] ?? date('Y-m-d');
+    $category = $frontMatter['category'] ?? 'Stream';
+    $status = $frontMatter['status'] ?? 'draft';
+    $contentType = bms_normalize_content_type((string)($frontMatter['content_type'] ?? $frontMatter['post_type'] ?? 'stream'));
+    $tags = bms_normalize_terms($frontMatter['tags'] ?? []);
+    $featuredMedia = trim((string)($frontMatter['featured_media'] ?? ''));
+    $mediaGallery = bms_normalize_media_gallery($frontMatter['media_gallery'] ?? [], $featuredMedia);
+    if ($featuredMedia === '' && $mediaGallery) {
+        $featuredMedia = (string)$mediaGallery[0];
+    }
+    $streamCreatedAt = trim((string)($frontMatter['stream_created_at'] ?? $frontMatter['created_at'] ?? ''));
+    $seoTitle = trim((string)($frontMatter['seo_title'] ?? ''));
+    $robots = trim((string)($frontMatter['robots'] ?? ''));
+    $linkPreviewUrl = trim((string)($frontMatter['link_preview_url'] ?? ''));
+    $linkPreviewTitle = trim((string)($frontMatter['link_preview_title'] ?? ''));
+    $linkPreviewDescription = trim((string)($frontMatter['link_preview_description'] ?? ''));
+    $linkPreviewImage = trim((string)($frontMatter['link_preview_image'] ?? ''));
+    $linkPreviewSiteName = trim((string)($frontMatter['link_preview_site_name'] ?? ''));
+    $locationPlaceId = trim((string)($frontMatter['location_place_id'] ?? ''));
+    $locationName = trim((string)($frontMatter['location_name'] ?? ''));
+    $locationCategory = trim((string)($frontMatter['location_category'] ?? ''));
+    $locationArea = trim((string)($frontMatter['location_area'] ?? ''));
+    $locationLocality = trim((string)($frontMatter['location_locality'] ?? ''));
+    $locationRegion = trim((string)($frontMatter['location_region'] ?? ''));
+    $locationCountry = trim((string)($frontMatter['location_country'] ?? ''));
+    $locationDisplayMode = trim((string)($frontMatter['location_display_mode'] ?? ''));
+
+    $category = trim((string)(is_array($category) ? reset($category) : $category));
+    if ($category === '') {
+        $category = 'Stream';
+    }
+
+    return [
+        'front_matter' => $frontMatter,
+        'body' => $body,
+        'title' => trim((string)$title),
+        'slug' => bms_slugify((string)$slug),
+        'description' => trim((string)$description),
+        'date' => trim((string)$date),
+        'category' => $category,
+        'category_slug' => bms_slugify($category),
+        'tags' => $tags,
+        'tag_slugs' => array_map('bms_slugify', $tags),
+        'status' => trim((string)$status),
+        'content_type' => $contentType,
+        'post_type' => $contentType,
+        'featured_media' => $featuredMedia,
+        'media_gallery' => $mediaGallery,
+        'stream_created_at' => $streamCreatedAt,
+        'seo_title' => $seoTitle,
+        'robots' => $robots,
+        'link_preview_url' => $linkPreviewUrl,
+        'link_preview_title' => $linkPreviewTitle,
+        'link_preview_description' => $linkPreviewDescription,
+        'link_preview_image' => $linkPreviewImage,
+        'link_preview_site_name' => $linkPreviewSiteName,
+        'location_place_id' => $locationPlaceId,
+        'location_name' => $locationName,
+        'location_category' => $locationCategory,
+        'location_area' => $locationArea,
+        'location_locality' => $locationLocality,
+        'location_region' => $locationRegion,
+        'location_country' => $locationCountry,
+        'location_display_mode' => $locationDisplayMode,
+        'raw' => $raw,
+        'encoding_converted' => $decoded['converted'],
+        'encoding_problem' => $decoded['problem'],
+    ];
+}
+
+/**
+ * Read one front matter value. A value written by bms_front_matter_quote()
+ * is a double-quoted string with backslash and quote escaped; it is decoded
+ * exactly, so build and parse round-trip without changing the text. Any
+ * other value keeps the earlier lenient handling of surrounding quotes.
+ */
+function bms_parse_front_matter_value(string $value): string
+{
+    $value = trim($value);
+    $length = strlen($value);
+    if ($length >= 2 && $value[0] === '"' && $value[$length - 1] === '"') {
+        $escapes = 0;
+        for ($index = $length - 2; $index >= 1 && $value[$index] === '\\'; $index--) {
+            $escapes++;
+        }
+        if ($escapes % 2 === 0) {
+            $inner = substr($value, 1, -1);
+            $decoded = preg_replace_callback('/\\\\(["\\\\])/', static fn(array $match): string => $match[1], $inner);
+            return is_string($decoded) ? $decoded : $inner;
+        }
+    }
+    return trim($value, '"\'');
+}
+
+function bms_parse_front_matter(string $raw): array
+{
+    $data = [];
+    $lines = preg_split('/\R/u', $raw) ?: [];
+    $currentKey = null;
+
+    foreach ($lines as $line) {
+        if (preg_match('/^([A-Za-z0-9_-]+):\s*(.*)$/', $line, $m)) {
+            $currentKey = $m[1];
+            $data[$currentKey] = bms_parse_front_matter_value($m[2]);
+            continue;
+        }
+
+        if ($currentKey && preg_match('/^\s*-\s*(.+)$/', $line, $m)) {
+            if (!is_array($data[$currentKey])) {
+                $data[$currentKey] = $data[$currentKey] === '' ? [] : [$data[$currentKey]];
+            }
+            $data[$currentKey][] = bms_parse_front_matter_value($m[1]);
+        }
+    }
+
+    return $data;
+}
+
+function bms_normalize_terms(mixed $value): array
+{
+    if (is_string($value)) {
+        $value = trim($value);
+        if ($value === '') {
+            return [];
+        }
+        $terms = preg_split('/\s*,\s*/', $value) ?: [];
+    } elseif (is_array($value)) {
+        $terms = $value;
+    } else {
+        $terms = [];
+    }
+
+    $clean = [];
+    foreach ($terms as $term) {
+        if (is_array($term)) {
+            continue;
+        }
+        $term = trim((string)$term);
+        $term = trim($term, '"\'');
+        if ($term === '') {
+            continue;
+        }
+        $key = strtolower($term);
+        if (!isset($clean[$key])) {
+            $clean[$key] = $term;
+        }
+    }
+
+    return array_values($clean);
+}
+
+function bms_normalize_media_gallery(mixed $value, string $featuredMedia = ''): array
+{
+    if (is_string($value)) {
+        $value = trim($value);
+        if ($value === '') {
+            $items = [];
+        } elseif (str_starts_with($value, '[')) {
+            $decoded = json_decode($value, true);
+            $items = is_array($decoded) ? $decoded : [$value];
+        } else {
+            $items = [$value];
+        }
+    } elseif (is_array($value)) {
+        $items = $value;
+    } else {
+        $items = [];
+    }
+
+    $featuredMedia = trim(str_replace('\\', '/', $featuredMedia));
+    if ($featuredMedia !== '') {
+        array_unshift($items, $featuredMedia);
+    }
+
+    $clean = [];
+    foreach ($items as $item) {
+        if (is_array($item) || is_object($item)) {
+            continue;
+        }
+        $item = trim(str_replace('\\', '/', (string)$item));
+        $item = trim($item, "\r\n\t ");
+        if ($item === '' || str_contains($item, "\0") || preg_match('/[\r\n]/', $item) === 1) {
+            continue;
+        }
+        $key = strtolower($item);
+        if (!isset($clean[$key])) {
+            $clean[$key] = $item;
+        }
+        if (count($clean) >= 4) {
+            break;
+        }
+    }
+
+    return array_values($clean);
+}
+
+function bms_front_matter_quote(string $value): string
+{
+    $value = str_replace(["\r\n", "\r", "\n"], ' ', trim($value));
+    $value = str_replace(['\\', '"'], ['\\\\', '\\"'], $value);
+    return '"' . $value . '"';
+}
+
+function bms_build_markdown_document(array $fields, string $body): string
+{
+    $title = trim((string)($fields['title'] ?? 'Untitled'));
+    if ($title === '') {
+        $title = 'Untitled';
+    }
+
+    $slug = bms_slugify((string)($fields['slug'] ?? $title));
+    $status = trim((string)($fields['status'] ?? 'draft'));
+    if (!in_array($status, ['draft', 'published', 'scheduled'], true)) {
+        $status = 'draft';
+    }
+
+    $date = trim((string)($fields['date'] ?? date('Y-m-d')));
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        $date = date('Y-m-d');
+    }
+
+    $description = trim((string)($fields['description'] ?? ''));
+    $contentType = bms_normalize_content_type((string)($fields['content_type'] ?? $fields['post_type'] ?? 'stream'));
+    $category = $contentType === 'page' ? 'Page' : 'Stream';
+
+    $tags = bms_normalize_terms($fields['tags'] ?? []);
+    $featuredMedia = trim((string)($fields['featured_media'] ?? ''));
+    $mediaGallery = bms_normalize_media_gallery($fields['media_gallery'] ?? [], $featuredMedia);
+    if ($mediaGallery) {
+        $featuredMedia = (string)$mediaGallery[0];
+        $fields['featured_media'] = $featuredMedia;
+    }
+
+    $lines = [
+        '---',
+        'title: ' . bms_front_matter_quote($title),
+        'slug: ' . bms_front_matter_quote($slug),
+        'status: ' . bms_front_matter_quote($status),
+        'content_type: ' . bms_front_matter_quote($contentType),
+        'date: ' . $date,
+        'description: ' . bms_front_matter_quote($description),
+        'category: ' . bms_front_matter_quote($category),
+    ];
+
+    if ($tags) {
+        $lines[] = 'tags:';
+        foreach ($tags as $tag) {
+            $lines[] = '  - ' . bms_front_matter_quote($tag);
+        }
+    } else {
+        $lines[] = 'tags: ""';
+    }
+
+    foreach (['featured_media', 'stream_created_at', 'scheduled_at', 'seo_title', 'robots', 'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name', 'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'] as $streamKey) {
+        $streamValue = trim((string)($fields[$streamKey] ?? ''));
+        if ($streamValue !== '') {
+            $lines[] = $streamKey . ': ' . bms_front_matter_quote($streamValue);
+        }
+    }
+
+    if (count($mediaGallery) > 1) {
+        $lines[] = 'media_gallery:';
+        foreach ($mediaGallery as $galleryItem) {
+            $lines[] = '  - ' . bms_front_matter_quote((string)$galleryItem);
+        }
+    }
+
+    $lines[] = '---';
+
+    $body = str_replace(["\r\n", "\r"], "\n", trim($body));
+    if ($body === '') {
+        $hasStreamMedia = $contentType === 'stream' && trim((string)($fields['featured_media'] ?? '')) !== '';
+        $hasStreamLocation = $contentType === 'stream' && (int)($fields['location_place_id'] ?? 0) > 0;
+        if (!$hasStreamMedia && !$hasStreamLocation) {
+            $body = '# ' . $title . "\n\nStart writing here.";
+        }
+    }
+
+    return implode("\n", $lines) . "\n\n" . $body . ($body !== '' ? "\n" : '');
+}
+
+function bms_first_heading(string $body): ?string
+{
+    if (preg_match('/^#\s+(.+)$/m', $body, $m)) {
+        return trim($m[1]);
+    }
+    return null;
+}

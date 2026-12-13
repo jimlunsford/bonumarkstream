@@ -1125,7 +1125,7 @@ bms_sec_section('#49', static function (): void {
 });
 
 bms_sec_section('L13', static function (): void {
-    $auth = bms_sec_file('_bonumark_stream/app/auth.php');
+    $auth = bms_sec_file('_bonumark_stream/app/auth-user-admin.php');
     bms_sec_check('L13', 'Resetting your own password in Admin verifies the current password', str_contains($auth, 'function bms_admin_reset_user_password(int $id, string $password, string $confirmPassword, string $currentPassword = \'\'): void') && str_contains($auth, 'Enter your current password to reset your own password.'));
     bms_sec_check('L13', 'Admin → Accounts asks for it on your own account', str_contains(bms_sec_file('admin/user-edit.php'), 'name="reset_current_password"'));
 });
@@ -1218,7 +1218,7 @@ bms_sec_section('#66', static function () use ($root): void {
     }
     bms_sec_check('#66', 'A script outside the application folder falls back to its own folder', bms_base_path_for_script('/other/tool.php', '/nonexistent/tool.php', $root) === '/other');
     bms_sec_check('#66', 'Command-line runs report no folder', bms_request_base_path() === '');
-    $functions = bms_sec_file('_bonumark_stream/app/functions.php');
+    $functions = bms_sec_file('_bonumark_stream/app/functions-urls.php');
     bms_sec_check('#66', 'Before installation the base path comes from the request', preg_match('/function bms_base_path\(\): string\s*\{[^}]*bms_is_installed\(\) \? \'\' : bms_request_base_path\(\)/s', $functions) === 1);
 });
 

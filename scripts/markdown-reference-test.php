@@ -314,8 +314,8 @@ $claims = [
         ref_public("\n \n  # Title\nBody", '<p># Title Body</p>'),
         ref_public("  #\nHarbor notes\n\nThe tide was out.", "<p># Harbor notes</p>\n<p>The tide was out.</p>"),
         ref_is("  # Title\n\nBody", "<p># Title</p>\n<p>Body</p>"),
-        ref_see('_bonumark_stream/app/functions.php', "if (preg_match('/^#\\s+(.+)\$/m', \$body, \$m)) {"),
-        ref_see('_bonumark_stream/app/functions.php', "\$title = bms_first_heading(\$body) ?: 'Untitled Page';"),
+        ref_see('_bonumark_stream/app/functions-front-matter.php', "if (preg_match('/^#\\s+(.+)\$/m', \$body, \$m)) {"),
+        ref_see('_bonumark_stream/app/functions-content.php', "\$title = bms_first_heading(\$body) ?: 'Untitled Page';"),
     ],
     'A first line of `#` with no text after it takes its text from the next line with text, even after blank lines: `#` on one line and `Harbor notes` on the next are left out together, as `# Harbor notes` is.' => [
         ref_public("#\nHarbor notes\n\nThe tide was out.", '<p>The tide was out.</p>'),
@@ -331,7 +331,7 @@ $claims = [
         ref_is("# Title\n\nBody", "<h1 id=\"title\">Title</h1>\n<p>Body</p>"),
         ref_is("#\nHarbor notes", '<p># Harbor notes</p>'),
         ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = bms_markdown_to_html($body, false);'),
-        ref_see('_bonumark_stream/app/profiles.php', '$aboutHtml = $aboutMarkdown !== \'\' ? bms_markdown_to_html($aboutMarkdown, false) : \'\';'),
+        ref_see('_bonumark_stream/app/profiles-page.php', '$aboutHtml = $aboutMarkdown !== \'\' ? bms_markdown_to_html($aboutMarkdown, false) : \'\';'),
     ],
     'Emphasis works in paragraphs, headings, list items, table cells, and link labels.' => [
         ref_is('*p*', '<p><em>p</em></p>'),

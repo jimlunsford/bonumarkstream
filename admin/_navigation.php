@@ -14,7 +14,7 @@ function bms_admin_settings_groups(): array
             ['label' => 'General', 'path' => 'settings.php', 'capability' => 'manage_settings', 'description' => 'Name, email and timezone'],
             ['label' => 'Writing', 'path' => 'settings-writing.php', 'capability' => 'manage_settings', 'description' => 'Publishing defaults'],
             ['label' => 'Reading', 'path' => 'settings-reading.php', 'capability' => 'manage_settings', 'description' => 'Stream, feeds and session options'],
-            ['label' => 'Site identity', 'path' => 'site-identity.php', 'capability' => 'manage_appearance', 'description' => 'Public title and favicon'],
+            ['label' => 'Site identity', 'path' => 'site-identity.php', 'capability' => 'manage_appearance', 'description' => 'Public title, favicon and share image'],
             ['label' => 'Themes', 'path' => 'theme.php', 'capability' => 'manage_appearance', 'description' => 'Choose and manage public themes', 'files' => ['appearance.php', 'theme.php', 'theme-details.php', 'theme-install.php', 'theme-delete.php']],
             ['label' => 'Theme settings', 'path' => 'theme-settings.php', 'capability' => 'manage_appearance', 'description' => 'Customize the active public theme'],
             ['label' => 'Navigation', 'path' => 'navigation.php', 'capability' => 'manage_appearance', 'description' => 'Public menus and links'],

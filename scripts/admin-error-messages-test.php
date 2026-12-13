@@ -302,13 +302,13 @@ $expect(array_column(bms_error_messages_test_text_reads($libxmlSample), 'stateme
 // checked again.
 $textReads = [
     ['install.php', '$error = $e->getMessage();', 2, "The person installing typed those credentials and needs the driver's reason."],
-    ['_bonumark_stream/app/functions.php', 'return $ownMessage ? trim($e->getMessage())', 1, 'The rule itself: only a message Bonumark wrote is returned.'],
-    ['_bonumark_stream/app/functions.php', 'trim($current->getMessage())', 1, 'The error log writer, which redacts secrets.'],
-    ['_bonumark_stream/app/functions.php', '$text = $e->getMessage();', 1, 'System Check reads only the SQLSTATE code and the error number from it.'],
+    ['_bonumark_stream/app/functions-errors.php', 'return $ownMessage ? trim($e->getMessage())', 1, 'The rule itself: only a message Bonumark wrote is returned.'],
+    ['_bonumark_stream/app/functions-errors.php', 'trim($current->getMessage())', 1, 'The error log writer, which redacts secrets.'],
+    ['_bonumark_stream/app/functions-errors.php', '$text = $e->getMessage();', 1, 'System Check reads only the SQLSTATE code and the error number from it.'],
     ['_bonumark_stream/app/api.php', '$e instanceof BMS_Api_Exception ? $e->getMessage() :', 1, "The API's own exception: a fixed message, or a reason that meets the rule (bms_api_refused())."],
     ['_bonumark_stream/app/importers.php', '$message = $e->getMessage();', 1, 'Import compares a database error with known causes to name a plain reason.'],
     ['_bonumark_stream/app/database.php', '$message = strtolower($e->getMessage());', 1, 'A migration compares the text with errors that mean the change is already in place.'],
-    ['_bonumark_stream/app/auth.php', "str_contains((string)\$e->getMessage(), 'email_normalized')", 1, 'An account change compares the text to tell a duplicate address from other errors.'],
+    ['_bonumark_stream/app/auth-users.php', "str_contains((string)\$e->getMessage(), 'email_normalized')", 1, 'An account change compares the text to tell a duplicate address from other errors.'],
     ['admin/export.php', "str_contains(\$failure->getMessage(), 'already running')", 1, 'Export compares the text to tell an export in progress from a failure.'],
     ['_bonumark_stream/app/pages.php', "'Page creation cleanup failed: ' . \$cleanup->getMessage()", 1, 'The cause in the exception chain, for the error log; the owner sees the outer message only.'],
     ['_bonumark_stream/app/registration.php', '$mailError = $e->getMessage();', 1, 'The registration route writes it only to the error log.'],
@@ -388,16 +388,16 @@ $stored = [
     ['_bonumark_stream/app/activitypub-inbox.php', "'last_error' => bms_text_substr(bms_failure_message(\$e, 'The follower response could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-follower-response'), 0, 1000),", 'A follower response delivery error record'],
     ['_bonumark_stream/app/activitypub-owner.php', "bms_failure_message(\$e, 'The activity could not be delivered because of an error on this site. The server error log has the detail.', 'activitypub-owner-delivery')", 'An owner activity delivery error record'],
     ['_bonumark_stream/app/import-media.php', "'Could not import media ' . \$url . ': ' . bms_failure_message(\$e, ", 'An import media warning'],
-    ['_bonumark_stream/app/importers.php', "'Could not restore media ' . basename(\$original) . ': ' . bms_failure_message(\$e, ", 'A media restore warning'],
+    ['_bonumark_stream/app/importers-restore.php', "'Could not restore media ' . basename(\$original) . ': ' . bms_failure_message(\$e, ", 'A media restore warning'],
     ['_bonumark_stream/app/media.php', "\$results['messages'][] = bms_failure_message(\$e, ", 'A bulk media action result'],
-    ['_bonumark_stream/app/media.php', "'message' => bms_failure_message(\$e, 'Its image sizes could not be made", 'An image size result'],
+    ['_bonumark_stream/app/media-variants.php', "'message' => bms_failure_message(\$e, 'Its image sizes could not be made", 'An image size result'],
     ['_bonumark_stream/app/importers/BlueskyArchiveImporter.php', "'Bluesky archive import failed during preview: ' . bms_failure_message(\$e, ", 'A Bluesky archive preview error'],
     ['_bonumark_stream/app/importers/TwitterArchiveImporter.php', "'Twitter/X archive import failed during preview: ' . bms_failure_message(\$e, ", 'A Twitter/X archive preview error'],
 ];
 foreach ($stored as [$file, $fragment, $label]) {
     $expect(substr_count((string)file_get_contents($root . '/' . $file), $fragment) === 1, $label . ' keeps only a message that meets the rule (' . $file . ')');
 }
-$functionsSource = (string)file_get_contents($root . '/_bonumark_stream/app/functions.php');
+$functionsSource = (string)file_get_contents($root . '/_bonumark_stream/app/functions-system-check.php');
 $statusStart = strpos($functionsSource, 'function bms_security_status(): array');
 $statusEnd = $statusStart === false ? false : strpos($functionsSource, "\nfunction ", $statusStart + 1);
 $statusSource = $statusStart === false ? '' : substr($functionsSource, $statusStart, $statusEnd === false ? null : $statusEnd - $statusStart);

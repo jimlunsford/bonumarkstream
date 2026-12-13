@@ -150,9 +150,9 @@ bts_section('Only bms_is_https() reads X-Forwarded-Proto', static function () us
             }
         }
     }
-    $expected = ['_bonumark_stream/app/functions.php' => 1];
+    $expected = ['_bonumark_stream/app/functions-requests.php' => 1];
     bts_check($readers === $expected, 'X-Forwarded-Proto is read in one place' . ($readers === $expected ? '' : ' (read in: ' . implode(', ', array_map(static fn(string $path, int $count): string => $path . ' x' . $count, array_keys($readers), $readers)) . ')'));
-    $functions = (string)@file_get_contents($source . '/_bonumark_stream/app/functions.php');
+    $functions = (string)@file_get_contents($source . '/_bonumark_stream/app/functions-requests.php');
     bts_check(preg_match('/function bms_is_https\(\): bool\s*\{\s*return bms_is_https_from\([^;]*HTTP_X_FORWARDED_PROTO[^;]*bms_trusted_proxy_ranges\(/', $functions) === 1, 'The read is in bms_is_https(), with the trusted proxies');
 });
 

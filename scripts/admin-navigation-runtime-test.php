@@ -140,6 +140,14 @@ bts_expect(array_map(static fn(array $link): string => basename((string)parse_ur
 foreach (['Site', 'Access', 'Connections'] as $heading) {
     bts_expect((bool)preg_match('/<h2\b[^>]*>\s*' . $heading . '\s*<\/h2>/', $index), 'Settings index has the ' . $heading . ' heading');
 }
+// Each destination's description names what it holds: Site identity holds
+// the share image too (Work 65H).
+$descriptions = [];
+preg_match_all('#<a class="settings-index-link" href="[^"]*/([a-z-]+\.php)">.*?<span class="settings-index-description">(.*?)</span>#s', $index, $described, PREG_SET_ORDER);
+foreach ($described as $match) {
+    $descriptions[$match[1]] = html_entity_decode($match[2], ENT_QUOTES, 'UTF-8');
+}
+bts_check_same($descriptions['site-identity.php'] ?? null, 'Public title, favicon and share image', 'Settings index\'s description of Site identity');
 foreach ($settings as $route) {
     $back = bts_links($pages[$route], 'admin-back-link');
     bts_expect(count($back) === 1 && str_ends_with($back[0]['href'], '/admin/settings-index.php') && str_contains($back[0]['label'], 'Back to Settings'), $route . ' provides a native Back to Settings path');

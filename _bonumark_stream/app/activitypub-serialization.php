@@ -187,11 +187,21 @@ function bms_activitypub_media_type(string $url): string
     };
 }
 
+/**
+ * The HTML of a post or a Profile's text with each local address made
+ * absolute, for remote readers: an address within the site is joined to the
+ * site URL. The site URL of a site in a folder ends with the folder, such as
+ * https://example.com/blog, and the renderer writes a library image's address
+ * with the folder, as a link within the site may be written
+ * (/blog/pages/about/): such an address has the folder once.
+ */
 function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null): string
 {
+    // The site's folder, the path of its URL: /blog, or '' at the domain's root.
+    $folder = rtrim((string)(parse_url(rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), '/'), PHP_URL_PATH) ?? ''), '/');
     return preg_replace_callback(
         '~\b(href|src|poster)=(["\'])([^"\']+)\2~i',
-        static function (array $match) use ($baseUrl): string {
+        static function (array $match) use ($baseUrl, $folder): string {
             $value = html_entity_decode((string)$match[3], ENT_QUOTES | ENT_HTML5, 'UTF-8');
             if ($value === ''
                 || str_starts_with($value, '#')
@@ -199,7 +209,11 @@ function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null):
                 || str_starts_with($value, '//')) {
                 return (string)$match[0];
             }
-            $absolute = bms_activitypub_absolute_url('/' . ltrim($value, '/'), $baseUrl);
+            $path = '/' . ltrim($value, '/');
+            if ($folder !== '' && preg_match('#^' . preg_quote($folder, '#') . '(?=[/?\#]|$)#', $path) === 1) {
+                $path = substr($path, strlen($folder));
+            }
+            $absolute = bms_activitypub_absolute_url($path, $baseUrl);
             return (string)$match[1] . '=' . (string)$match[2] . htmlspecialchars($absolute, ENT_QUOTES, 'UTF-8') . (string)$match[2];
         },
         $html
