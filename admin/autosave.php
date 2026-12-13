@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 bms_require_login();
-header('Content-Type: application/json; charset=utf-8');
+bms_json_headers('');
 
 function bms_autosave_require_existing_file_access(string $section, string $filename): void
 {

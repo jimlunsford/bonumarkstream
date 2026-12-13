@@ -4,8 +4,7 @@ require_once __DIR__ . '/../_bonumark_stream/app/places.php';
 bms_require_login();
 bms_require_capability('edit_content');
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
+bms_json_headers();
 
 function bms_places_save_json(array $payload, int $status = 200): void
 {

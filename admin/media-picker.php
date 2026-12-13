@@ -4,7 +4,7 @@ require_once __DIR__ . '/../_bonumark_stream/app/editor.php';
 bms_require_login();
 bms_require_capability('manage_media');
 
-header('Content-Type: application/json; charset=utf-8');
+bms_json_headers('');
 
 function bms_media_picker_json(array $data, int $status = 200): void
 {

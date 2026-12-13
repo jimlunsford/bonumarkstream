@@ -203,6 +203,29 @@ function bms_handle_page_route(): void
 }
 
 
+/**
+ * Publish a draft Page ($status 'published'), or move a published Page back
+ * to drafts ($status 'draft'), as Admin -> Pages does. The form names the
+ * Page by its id (Work 65F); a form from a page opened before names it by
+ * its file. Moving a Page to drafts keeps it as a revision, as unpublishing
+ * a Stream Post keeps one. Returns the Page as it was and as it now is.
+ *
+ * @return array{0:array,1:array}
+ */
+function bms_page_move_to_status(int $postId, string $file, string $status): array
+{
+    $publish = $status === 'published';
+    $section = $publish ? 'pages/drafts' : 'pages/published';
+    $page = bms_admin_request_content($postId, [$section], $section, $file);
+    if (!$page) {
+        throw new RuntimeException($publish ? 'Draft page not found.' : 'Published page not found.');
+    }
+    bms_require_content_file_access($section, (string)$page['filename'], 'publish_content', $page);
+    $moved = bms_move_post_to_status($page, $publish ? 'published' : 'draft', 'page', $publish ? 'A published page already uses this slug.' : 'A draft page already uses this slug.',
+        static fn(array $moved, string $filename) => bms_update_existing_page($page, $moved, $publish ? 'pages/published' : 'pages/drafts', $filename, !$publish));
+    return [$page, $moved];
+}
+
 function bms_page_trash_original_status(string $status): string
 {
     return $status === 'published' ? 'page_published' : 'page_draft';

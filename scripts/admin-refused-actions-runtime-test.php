@@ -130,6 +130,30 @@ $html = $get('/admin/content.php?status=draft')['body'];
 bts_expect($response['status'] === 302 && str_contains($html, 'Nothing changed. 1 selected item could not be changed. Draft or scheduled post not found.'), 'Bulk publish: the owner sees which item failed and why');
 bts_expect($count('posts') === $posts && !str_contains($html, 'Select stream posts first'), 'Bulk publish: nothing changed and the notice does not blame the selection');
 
+// Content: unpublishing a published Page whose slug a draft Page uses, and
+// publishing and unpublishing a Stream Post whose slug a post of the other
+// status uses. A refused Stream unpublish still keeps the published post as
+// a revision, as it always has; a refused Page unpublish keeps none.
+$pdo->exec("UPDATE `{$prefix}posts` SET slug = 'refused-live', markdown_path = 'content/pages/published/refused-live.md' WHERE slug = 'refused-draft' AND post_type = 'page' AND status = 'published'");
+$pdo->exec("UPDATE `{$prefix}posts` SET slug = 'refused-live', markdown_path = 'content/pages/drafts/refused-live.md' WHERE slug = 'refused-draft' AND post_type = 'page' AND status = 'draft'");
+$before = $pageRows();
+$revisions = $count('revisions');
+$response = $post('/admin/page-unpublish.php', ['file' => 'refused-live.md']);
+bts_expect($response['status'] === 302 && str_ends_with($response['location'], '/admin/pages.php'), 'Unpublish Page: the refused unpublish returns to Pages');
+$refused($get('/admin/pages.php')['body'], 'A draft page already uses this slug.', 'Moved page', 'Unpublish Page');
+bts_expect($pageRows() === $before && $count('revisions') === $revisions, 'Unpublish Page: neither Page changed and no revision was kept');
+foreach (['published', 'drafts'] as $section) {
+    bms_upsert_database_content(['slug' => 'refused-post', 'title' => 'Refused ' . $section, 'description' => '', 'body' => 'A ' . $section . ' post.', 'date' => '2026-01-01', 'stream_created_at' => '2026-01-01 08:00:00'], $section, 'refused-post.md', (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn());
+}
+$settle();
+$before = $pageRows();
+$response = $post('/admin/publish.php', ['file' => 'refused-post.md']);
+$refused($get('/admin/content.php?status=draft')['body'], 'A published stream post already uses this slug.', 'The stream post is live.', 'Publish');
+bts_expect($response['status'] === 302 && $pageRows() === $before && $count('revisions') === $revisions, 'Publish: neither post changed');
+$response = $post('/admin/unpublish.php', ['file' => 'refused-post.md']);
+$refused($get('/admin/content.php?status=published')['body'], 'A draft with this slug already exists. Delete or rename the draft first.', 'The public stream post was removed.', 'Unpublish');
+bts_expect($response['status'] === 302 && $pageRows() === $before && $count('revisions') === $revisions + 1, 'Unpublish: neither post changed, and the published post was kept as a revision');
+
 // Uploads: a file type Bonumark does not accept, through Upload Media
 // and through the editor's Media picker.
 $mediaFiles = bms_refused_test_files($root . '/media');

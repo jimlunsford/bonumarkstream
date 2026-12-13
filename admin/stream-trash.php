@@ -13,9 +13,7 @@ function bms_stream_trash_finish(array $payload, int $status, string $returnTo):
 {
     if (bms_stream_trash_wants_json()) {
         http_response_code($status);
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-        header('Pragma: no-cache');
+        bms_json_headers('no-store, no-cache, must-revalidate, max-age=0', true);
         echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         exit;
     }

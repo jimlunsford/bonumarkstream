@@ -2,9 +2,7 @@
 require_once __DIR__ . '/../_bonumark_stream/app/auth.php';
 require_once __DIR__ . '/../_bonumark_stream/app/renderer.php';
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-header('Pragma: no-cache');
+bms_json_headers('no-store, no-cache, must-revalidate, max-age=0', true);
 
 function bms_stream_quick_edit_json(array $payload, int $status = 200): void
 {

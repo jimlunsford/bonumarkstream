@@ -19,9 +19,7 @@ $activeTokens = count(array_filter($tokens, static function (array $token): bool
     if ((string)($token['status'] ?? '') !== 'active') {
         return false;
     }
-    $expiresAt = trim((string)($token['expires_at'] ?? ''));
-    $expiresTimestamp = $expiresAt !== '' ? strtotime($expiresAt) : false;
-    return $expiresTimestamp === false || $expiresTimestamp >= time();
+    return !bms_api_token_expired($token);
 }));
 $rememberLoginEnabled = bms_remember_login_enabled();
 $mailRecoveryReady = bms_password_recovery_mail_ready();

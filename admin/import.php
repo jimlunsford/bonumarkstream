@@ -183,7 +183,7 @@ function bms_import_upload_error_message(int $error): string
     $folder = 'put it in the import folder, ' . bms_import_folder_relative_path() . ', with FTP or SFTP, and choose it under From the import folder';
     if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE) {
         $limit = bms_import_browser_upload_limit()['bytes'];
-        return 'The file is larger than this server accepts in a browser upload' . ($limit > 0 ? ' (' . bms_format_bytes_compact($limit) . ')' : '') . '. To import it, ' . $folder . '.';
+        return 'The file is larger than this server accepts in a browser upload' . ($limit > 0 ? ' (' . bms_format_bytes($limit) . ')' : '') . '. To import it, ' . $folder . '.';
     }
     if ($error === UPLOAD_ERR_PARTIAL) {
         return 'The upload did not finish. Try again, or ' . $folder . '.';
@@ -295,7 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // are read in one piece, and WordPress, JSON, and Twitter/X files a
         // piece at a time.
         if (!$importer instanceof BMS_BonumarkExportImporter && (int)($file['size'] ?? 0) > bms_import_max_upload_bytes()) {
-            bms_flash('This file is larger than Import reads for its format (' . bms_format_bytes_compact(bms_import_max_upload_bytes()) . '). Split it into smaller files and import each one.', 'error');
+            bms_flash('This file is larger than Import reads for its format (' . bms_format_bytes(bms_import_max_upload_bytes()) . '). Split it into smaller files and import each one.', 'error');
             bms_redirect(bms_admin_url('import.php'));
         }
 
@@ -530,9 +530,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 $preview = bms_import_get_preview();
-$formatLimitLabel = bms_format_bytes_compact(bms_import_max_upload_bytes());
+$formatLimitLabel = bms_format_bytes(bms_import_max_upload_bytes());
 $uploadLimit = bms_import_browser_upload_limit();
-$uploadLimitLabel = $uploadLimit['bytes'] > 0 ? bms_format_bytes_compact($uploadLimit['bytes']) : '';
+$uploadLimitLabel = $uploadLimit['bytes'] > 0 ? bms_format_bytes($uploadLimit['bytes']) : '';
 $uploadLimitSource = 'PHP upload_max_filesize ' . ($uploadLimit['upload_max'] !== '' ? $uploadLimit['upload_max'] : 'not set') . ', post_max_size ' . ($uploadLimit['post_max'] !== '' ? $uploadLimit['post_max'] : 'not set');
 $importFolder = bms_import_folder_listing();
 $importFolderLabel = bms_import_folder_relative_path();
@@ -584,7 +584,7 @@ bms_admin_header('Import', [
         <span>File in the import folder</span>
         <select name="import_folder_file" required>
           <?php foreach ($importFolder['files'] as $folderFile): ?>
-            <option value="<?= htmlspecialchars($folderFile['name'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($folderFile['name'] . ' (' . bms_format_bytes_compact($folderFile['size']) . ', ' . bms_format_scheduled_datetime(gmdate('Y-m-d H:i:s', $folderFile['modified'])) . ')' . ($folderFile['readable'] ? '' : ' — not readable'), ENT_QUOTES, 'UTF-8') ?></option>
+            <option value="<?= htmlspecialchars($folderFile['name'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($folderFile['name'] . ' (' . bms_format_bytes($folderFile['size']) . ', ' . bms_format_scheduled_datetime(gmdate('Y-m-d H:i:s', $folderFile['modified'])) . ')' . ($folderFile['readable'] ? '' : ' — not readable'), ENT_QUOTES, 'UTF-8') ?></option>
           <?php endforeach; ?>
         </select>
       </label>

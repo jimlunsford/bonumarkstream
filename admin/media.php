@@ -112,7 +112,7 @@ bms_admin_header('Media');
             $width = (int)($media['width'] ?? 0);
             $height = (int)($media['height'] ?? 0);
             $dimensionLabel = $width > 0 && $height > 0 ? ($width . '×' . $height) : '';
-            $sizeLabel = bms_media_human_size((int)($media['file_size'] ?? 0));
+            $sizeLabel = bms_format_bytes((int)($media['file_size'] ?? 0), 'tenths');
             $metaParts = array_values(array_filter([$kind, $dimensionLabel, $sizeLabel], static fn ($value): bool => trim((string)$value) !== ''));
             $metaLabel = implode(' · ', $metaParts);
             $editUrl = bms_admin_url('media-edit.php?id=' . urlencode((string)$media['id']));

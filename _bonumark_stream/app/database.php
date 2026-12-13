@@ -1470,7 +1470,7 @@ function bms_database_content_record_from_page(array $page, string $section, str
         'content_source' => 'database',
         'storage_mode' => 'database',
         'category' => $postType === 'page' ? 'Page' : (string)($page['category'] ?? 'Stream'),
-        'category_slug' => $postType === 'page' ? 'page' : (string)($page['category_slug'] ?? bms_term_slug((string)($page['category'] ?? 'Stream'))),
+        'category_slug' => $postType === 'page' ? 'page' : (string)($page['category_slug'] ?? bms_slugify((string)($page['category'] ?? 'Stream'))),
         'markdown_path' => $markdownPath,
         'html_path' => $htmlPath,
         'date_published' => (string)($page['date'] ?? date('Y-m-d')),
@@ -2012,6 +2012,20 @@ function bms_find_post_by_slug_status(string $slug, string $status, string $post
 
 function bms_sync_stream_metadata(array $page, string $section, string $filename, ?int $authorId = null): void
 {
+    bms_sync_post_metadata($page, $section, $filename, $authorId, 'stream');
+}
+
+/**
+ * Write a Stream Post's or a Page's ($postType) posts row and terms from its
+ * parsed document. Every install since migration 0001 has the content
+ * columns, and bms_upsert_database_content() writes the whole post. Without
+ * them only the row's metadata is written: a Stream Post found by its slug
+ * and status keeps its slug, and is a draft unless it is in published; a
+ * Page found by its file and status takes the document's slug, and is filed
+ * under Page with no tags.
+ */
+function bms_sync_post_metadata(array $page, string $section, string $filename, ?int $authorId, string $postType): void
+{
     if (!bms_is_installed()) {
         return;
     }
@@ -2021,13 +2035,30 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
         return;
     }
 
-    $status = $section === 'published' ? 'published' : 'draft';
+    $isPage = $postType === 'page';
+    if ($isPage) {
+        $status = str_contains($section, 'published') ? 'published' : 'draft';
+        $section = $status === 'published' ? 'pages/published' : 'pages/drafts';
+    } else {
+        $status = $section === 'published' ? 'published' : 'draft';
+    }
     $markdownPath = 'content/' . $section . '/' . basename($filename);
-    $htmlPath = $status === 'published' ? trim(bms_stream_relative_directory_for_post($page), '/') . '/index.html' : null;
+    $htmlPath = $status === 'published'
+        ? trim($isPage ? bms_page_relative_directory_for_page($page) : bms_stream_relative_directory_for_post($page), '/') . '/index.html'
+        : null;
     $contentHash = hash('sha256', (string)($page['raw'] ?? ''));
+    $category = $isPage ? 'Page' : (string)($page['category'] ?? 'Uncategorized');
+    $categorySlug = $isPage ? 'page' : (string)($page['category_slug'] ?? bms_slugify($category));
 
     $pdo = bms_db();
-    $existing = bms_find_post_by_slug_status((string)$page['slug'], $status);
+    if ($isPage) {
+        $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE markdown_path = :markdown_path AND status = :status AND post_type = :post_type LIMIT 1');
+        $stmt->execute(['markdown_path' => $markdownPath, 'status' => $status, 'post_type' => 'page']);
+        $existing = $stmt->fetch();
+        $existing = is_array($existing) ? $existing : null;
+    } else {
+        $existing = bms_find_post_by_slug_status((string)$page['slug'], $status);
+    }
 
     if ($authorId === null && $existing) {
         $existingAuthorId = (int)($existing['author_id'] ?? 0);
@@ -2043,47 +2074,35 @@ function bms_sync_stream_metadata(array $page, string $section, string $filename
         $authorId = bms_current_user_id();
     }
 
+    $values = [
+        'author_id' => $authorId,
+        'title' => (string)$page['title'],
+        'slug' => (string)$page['slug'],
+        'post_type' => $isPage ? 'page' : 'stream',
+        'description' => (string)($page['description'] ?? ''),
+        'category' => $category,
+        'category_slug' => $categorySlug,
+        'markdown_path' => $markdownPath,
+        'html_path' => $htmlPath,
+        'date_published' => (string)($page['date'] ?? date('Y-m-d')),
+        'content_hash' => $contentHash,
+    ];
     if ($existing) {
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('posts') . ' SET author_id = COALESCE(:author_id, author_id), title = :title, post_type = :post_type, description = :description, category = :category, category_slug = :category_slug, markdown_path = :markdown_path, html_path = :html_path, date_published = :date_published, content_hash = :content_hash, updated_at = NOW(), published_at = CASE WHEN :published_status = \'published\' THEN COALESCE(published_at, NOW()) ELSE published_at END WHERE id = :id');
-        $stmt->execute([
-            'author_id' => $authorId,
-            'title' => (string)$page['title'],
-            'post_type' => 'stream',
-            'description' => (string)($page['description'] ?? ''),
-            'category' => (string)($page['category'] ?? 'Uncategorized'),
-            'category_slug' => (string)($page['category_slug'] ?? bms_term_slug((string)($page['category'] ?? 'Uncategorized'))),
-            'markdown_path' => $markdownPath,
-            'html_path' => $htmlPath,
-            'date_published' => (string)($page['date'] ?? date('Y-m-d')),
-            'content_hash' => $contentHash,
-            'published_status' => $status,
-            'id' => (int)$existing['id'],
-        ]);
+        if (!$isPage) {
+            unset($values['slug']);
+        }
+        $stmt = $pdo->prepare('UPDATE ' . bms_table('posts') . ' SET author_id = COALESCE(:author_id, author_id), title = :title, ' . ($isPage ? 'slug = :slug, ' : '') . 'post_type = :post_type, description = :description, category = :category, category_slug = :category_slug, markdown_path = :markdown_path, html_path = :html_path, date_published = :date_published, content_hash = :content_hash, updated_at = NOW(), published_at = CASE WHEN :published_status = \'published\' THEN COALESCE(published_at, NOW()) ELSE published_at END WHERE id = :id');
+        $stmt->execute($values + ['published_status' => $status, 'id' => (int)$existing['id']]);
         $postId = (int)$existing['id'];
     } else {
         $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, category, category_slug, markdown_path, html_path, date_published, content_hash, created_at, updated_at, published_at) VALUES (:author_id, :title, :slug, :status, :post_type, :description, :category, :category_slug, :markdown_path, :html_path, :date_published, :content_hash, NOW(), NOW(), :published_at)');
-        $stmt->execute([
-            'author_id' => $authorId,
-            'title' => (string)$page['title'],
-            'slug' => (string)$page['slug'],
-            'status' => $status,
-            'post_type' => 'stream',
-            'description' => (string)($page['description'] ?? ''),
-            'category' => (string)($page['category'] ?? 'Uncategorized'),
-            'category_slug' => (string)($page['category_slug'] ?? bms_term_slug((string)($page['category'] ?? 'Uncategorized'))),
-            'markdown_path' => $markdownPath,
-            'html_path' => $htmlPath,
-            'date_published' => (string)($page['date'] ?? date('Y-m-d')),
-            'content_hash' => $contentHash,
-            'published_at' => $status === 'published' ? gmdate('Y-m-d H:i:s') : null,
-        ]);
+        $stmt->execute($values + ['status' => $status, 'published_at' => $status === 'published' ? gmdate('Y-m-d H:i:s') : null]);
         $postId = (int)$pdo->lastInsertId();
     }
     bms_stream_sort_key_refresh($postId);
 
-    bms_sync_post_terms($postId, $page);
+    bms_sync_post_terms($postId, $isPage ? array_replace($page, ['category' => 'Page', 'tags' => []]) : $page);
 }
-
 
 /**
  * The columns of a posts row its content is read from
@@ -2196,81 +2215,7 @@ function bms_update_post_body(array $page, string $body, array $options = []): a
 
 function bms_sync_page_metadata(array $page, string $section, string $filename, ?int $authorId = null): void
 {
-    if (!bms_is_installed()) {
-        return;
-    }
-
-    if (bms_database_content_columns_ready()) {
-        bms_upsert_database_content($page, $section, $filename, $authorId);
-        return;
-    }
-
-    $status = str_contains($section, 'published') ? 'published' : 'draft';
-    $sectionPath = $status === 'published' ? 'pages/published' : 'pages/drafts';
-    $markdownPath = 'content/' . $sectionPath . '/' . basename($filename);
-    $htmlPath = $status === 'published' ? trim(bms_page_relative_directory_for_page($page), '/') . '/index.html' : null;
-    $contentHash = hash('sha256', (string)($page['raw'] ?? ''));
-
-    $pdo = bms_db();
-    $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE markdown_path = :markdown_path AND status = :status AND post_type = :post_type LIMIT 1');
-    $stmt->execute(['markdown_path' => $markdownPath, 'status' => $status, 'post_type' => 'page']);
-    $existing = $stmt->fetch();
-    $existing = is_array($existing) ? $existing : null;
-
-    if ($authorId === null && $existing) {
-        $existingAuthorId = (int)($existing['author_id'] ?? 0);
-        $authorId = $existingAuthorId > 0 ? $existingAuthorId : null;
-    }
-
-    if ($authorId === null) {
-        $pathAuthorId = bms_content_author_id_for_file($sectionPath, $filename);
-        $authorId = $pathAuthorId !== null ? $pathAuthorId : null;
-    }
-
-    if ($authorId === null && !$existing) {
-        $authorId = bms_current_user_id();
-    }
-
-    if ($existing) {
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('posts') . ' SET author_id = COALESCE(:author_id, author_id), title = :title, slug = :slug, post_type = :post_type, description = :description, category = :category, category_slug = :category_slug, markdown_path = :markdown_path, html_path = :html_path, date_published = :date_published, content_hash = :content_hash, updated_at = NOW(), published_at = CASE WHEN :published_status = \'published\' THEN COALESCE(published_at, NOW()) ELSE published_at END WHERE id = :id');
-        $stmt->execute([
-            'author_id' => $authorId,
-            'title' => (string)$page['title'],
-            'slug' => (string)$page['slug'],
-            'post_type' => 'page',
-            'description' => (string)($page['description'] ?? ''),
-            'category' => 'Page',
-            'category_slug' => 'page',
-            'markdown_path' => $markdownPath,
-            'html_path' => $htmlPath,
-            'date_published' => (string)($page['date'] ?? date('Y-m-d')),
-            'content_hash' => $contentHash,
-            'published_status' => $status,
-            'id' => (int)$existing['id'],
-        ]);
-        $postId = (int)$existing['id'];
-    } else {
-        $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, category, category_slug, markdown_path, html_path, date_published, content_hash, created_at, updated_at, published_at) VALUES (:author_id, :title, :slug, :status, :post_type, :description, :category, :category_slug, :markdown_path, :html_path, :date_published, :content_hash, NOW(), NOW(), :published_at)');
-        $stmt->execute([
-            'author_id' => $authorId,
-            'title' => (string)$page['title'],
-            'slug' => (string)$page['slug'],
-            'status' => $status,
-            'post_type' => 'page',
-            'description' => (string)($page['description'] ?? ''),
-            'category' => 'Page',
-            'category_slug' => 'page',
-            'markdown_path' => $markdownPath,
-            'html_path' => $htmlPath,
-            'date_published' => (string)($page['date'] ?? date('Y-m-d')),
-            'content_hash' => $contentHash,
-            'published_at' => $status === 'published' ? gmdate('Y-m-d H:i:s') : null,
-        ]);
-        $postId = (int)$pdo->lastInsertId();
-    }
-    bms_stream_sort_key_refresh($postId);
-
-    bms_sync_post_terms($postId, array_replace($page, ['category' => 'Page', 'tags' => []]));
+    bms_sync_post_metadata($page, $section, $filename, $authorId, 'page');
 }
 
 function bms_sync_post_terms(int $postId, array $page): void
@@ -2304,7 +2249,7 @@ function bms_sync_post_terms(int $postId, array $page): void
 function bms_get_or_create_term(string $type, string $name): int
 {
     $pdo = bms_db();
-    $slug = bms_term_slug($name);
+    $slug = bms_slugify($name);
     $stmt = $pdo->prepare('SELECT id FROM ' . bms_table('terms') . ' WHERE term_type = :term_type AND slug = :slug LIMIT 1');
     if ($stmt === false || !$stmt->execute(['term_type' => $type, 'slug' => $slug])) {
         throw new RuntimeException('The term could not be looked up.');

@@ -17,9 +17,7 @@ function bms_stream_like_json(array $payload, int $status = 200, array $headers 
     }
 
     http_response_code($status);
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-    header('Pragma: no-cache');
+    bms_json_headers('no-store, no-cache, must-revalidate, max-age=0', true);
     header('X-Bonumark-Stream-Endpoint: likes');
     foreach ($headers as $name => $value) {
         header($name . ': ' . $value);

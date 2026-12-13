@@ -50,7 +50,7 @@ function bms_editor_media_payload(array $media): array
         'mime' => $mime,
         'kind' => $kind,
         'markdown' => $markdown,
-        'size' => bms_media_human_size((int)($media['file_size'] ?? 0)),
+        'size' => bms_format_bytes((int)($media['file_size'] ?? 0), 'tenths'),
         'width' => (int)($media['width'] ?? 0),
         'height' => (int)($media['height'] ?? 0),
         'search' => strtolower(trim($label . ' ' . $alt . ' ' . (string)($media['caption'] ?? '') . ' ' . (string)($media['filename'] ?? '') . ' ' . $kind . ' ' . $mime)),

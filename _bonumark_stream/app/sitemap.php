@@ -44,16 +44,8 @@ function bms_sitemap_absolute_url(string $pathOrUrl): string
 
 function bms_sitemap_timestamp(string $raw, ?DateTimeZone $timezone = null): ?int
 {
-    $raw = trim($raw);
-    if ($raw === '') {
-        return null;
-    }
-    try {
-        // An offset in the value takes precedence over the field's default zone.
-        return (new DateTimeImmutable($raw, $timezone ?? bms_site_timezone()))->getTimestamp();
-    } catch (Throwable $e) {
-        return null;
-    }
+    // An offset in the value takes precedence over the field's default zone.
+    return bms_parse_timestamp(trim($raw), $timezone ?? bms_site_timezone());
 }
 
 function bms_sitemap_datetime(string $raw, ?DateTimeZone $timezone = null): string

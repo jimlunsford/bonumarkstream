@@ -636,7 +636,7 @@ function bms_import_revision_post(array $revision, array &$state): array|false|n
             $state['posts'] = [];
         }
         $state['statements']['post'] ??= bms_db()->prepare('SELECT i.status, i.post_id, p.slug, JSON_UNQUOTE(JSON_EXTRACT(i.item_json, \'$.source\')) AS source FROM ' . bms_table('import_preview_items') . ' i LEFT JOIN ' . bms_table('posts') . ' p ON p.id = i.post_id WHERE i.preview_id = ? AND i.content_type = ? AND i.slug = ?');
-        $slugKey = bms_import_slug_key($revision['post_slug'] !== '' ? $revision['post_slug'] : basename($key, '.md'));
+        $slugKey = bms_slug_text($revision['post_slug'] !== '' ? $revision['post_slug'] : basename($key, '.md'));
         $state['statements']['post']->execute([$state['preview_id'], str_starts_with($key, 'markdown/pages/') ? 'page' : 'stream', substr($slugKey, 0, 190)]);
         $found = null;
         foreach ($state['statements']['post']->fetchAll(PDO::FETCH_ASSOC) as $row) {
@@ -837,7 +837,7 @@ function bms_import_make_item(array $data): BMS_ImportItem
     if ($slugGenerated) {
         if ($contentType === 'page') {
             $pageTitle = $title !== '' ? $title : (bms_first_heading($body) ?: 'Untitled Page');
-            if (bms_page_clean_slug_candidate($pageTitle) === '') {
+            if (bms_slug_text($pageTitle) === '') {
                 $slug = bms_page_unique_slug('page-' . $date);
             }
         } elseif (bms_stream_slug_text_candidate($body, bms_stream_media_context_from_path($featuredMedia), $title) === '') {
@@ -915,21 +915,10 @@ function bms_import_make_item(array $data): BMS_ImportItem
 function bms_import_unique_generated_slug(string $slug, string $contentType, array|Closure $taken): string
 {
     $isTaken = $taken instanceof Closure ? $taken : static fn(string $candidate): bool => isset($taken[$candidate]);
-    if (!$isTaken($slug)) {
-        return $slug;
-    }
-    for ($counter = 2; ; $counter++) {
-        $candidate = $slug . '-' . $counter;
-        if ($isTaken($candidate)) {
-            continue;
-        }
-        $used = $contentType === 'page'
-            ? bms_database_slug_exists($candidate, '', 'page') || bms_database_slug_exists($candidate, '', 'stream')
-            : bms_database_slug_exists($candidate, '', 'stream');
-        if (!$used) {
-            return $candidate;
-        }
-    }
+    // $slug itself is checked against the import only.
+    return bms_first_free_slug($slug, static fn(string $candidate): bool => $isTaken($candidate)
+        || ($candidate !== $slug && (bms_database_slug_exists($candidate, '', 'stream')
+            || ($contentType === 'page' && bms_database_slug_exists($candidate, '', 'page')))));
 }
 
 
@@ -1200,7 +1189,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             ? $item->createdAt
             : bms_import_normalize_datetime($item->createdAt);
     }
-    $slug = $contentType === 'page' ? bms_page_clean_slug_candidate($item->slug) : bms_slugify($item->slug);
+    $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
     if ($slug === '') {
         $slug = $contentType === 'page'
             ? bms_page_unique_slug($item->title !== '' ? $item->title : 'Imported Page')
@@ -1430,7 +1419,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         $summary['drafted']++;
     }
     $summary['imported']++;
-    $sourceSlug = bms_import_slug_key($item->slug);
+    $sourceSlug = bms_slug_text($item->slug);
     $renamed = $sourceSlug !== '' && $slug !== $sourceSlug;
     return ['status' => 'imported', 'post_id' => $postId, 'message' => $renamed ? 'Imported with the slug ' . $slug . '.' : ''];
 }

@@ -4,9 +4,7 @@ require_once __DIR__ . '/../_bonumark_stream/app/link-preview.php';
 bms_require_login();
 bms_require_capability('edit_content');
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-header('Pragma: no-cache');
+bms_json_headers('no-store, no-cache, must-revalidate, max-age=0', true);
 
 function bms_link_preview_json(array $payload, int $status = 200): void
 {

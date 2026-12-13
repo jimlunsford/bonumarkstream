@@ -5,10 +5,8 @@ require_once __DIR__ . '/theme-layouts.php';
 
 function bms_theme_slug(string $slug): string
 {
-    $slug = strtolower(trim($slug));
-    $slug = preg_replace('/[^a-z0-9_-]+/', '-', $slug) ?? '';
-    $slug = trim($slug, '-_');
-    return $slug !== '' ? substr($slug, 0, 64) : 'default';
+    $slug = bms_theme_slug_or_empty($slug);
+    return $slug !== '' ? $slug : 'default';
 }
 
 function bms_theme_slug_or_empty(string $slug): string

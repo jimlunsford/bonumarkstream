@@ -254,8 +254,7 @@ function bms_api_json_response(array $payload, int $status = 200, array $headers
     if (!headers_sent()) {
         bms_send_security_headers();
         http_response_code($status);
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store');
+        bms_json_headers();
         foreach ($headers as $name => $value) {
             header($name . ': ' . $value);
         }
@@ -385,12 +384,19 @@ function bms_api_find_token_by_plain_token(string $plainToken): ?array
     if (!is_array($token)) {
         return null;
     }
-    $expires = trim((string)($token['expires_at'] ?? ''));
-    if ($expires !== '' && strtotime($expires) !== false && strtotime($expires) < time()) {
+    if (bms_api_token_expired($token)) {
         return null;
     }
     $token['scopes'] = bms_api_normalize_scopes($token['scopes_json'] ?? '');
     return $token;
+}
+
+/** Whether $token's expiry has passed. A token without one, or with one that is no date, has not expired. */
+function bms_api_token_expired(array $token): bool
+{
+    $expires = trim((string)($token['expires_at'] ?? ''));
+    $expiresAt = $expires !== '' ? strtotime($expires) : false;
+    return $expiresAt !== false && $expiresAt < time();
 }
 
 function bms_api_touch_token(array $token): void
@@ -830,14 +836,14 @@ function bms_api_uploaded_file_from_json_payload(array $payload): array
     $base64 = preg_replace('/\s+/', '', $base64) ?? '';
     $limitBytes = bms_current_media_upload_limit_bytes();
     if (strlen($base64) > (int)ceil($limitBytes * 1.5) + 1024) {
-        throw new BMS_Api_Exception('Media file is too large. Keep uploads under ' . bms_media_human_size($limitBytes) . '.', 413, 'media_too_large');
+        throw new BMS_Api_Exception('Media file is too large. Keep uploads under ' . bms_format_bytes($limitBytes, 'tenths') . '.', 413, 'media_too_large');
     }
     $binary = base64_decode($base64, true);
     if ($binary === false || $binary === '') {
         throw new BMS_Api_Exception('Base64 image content could not be decoded.', 400, 'invalid_media_base64');
     }
     if (strlen($binary) > $limitBytes) {
-        throw new BMS_Api_Exception('Media file is too large. Keep uploads under ' . bms_media_human_size($limitBytes) . '.', 413, 'media_too_large');
+        throw new BMS_Api_Exception('Media file is too large. Keep uploads under ' . bms_format_bytes($limitBytes, 'tenths') . '.', 413, 'media_too_large');
     }
     $tmp = bms_api_temp_file();
     if ($tmp === '' || file_put_contents($tmp, $binary) === false) {
