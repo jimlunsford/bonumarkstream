@@ -49,10 +49,7 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
     $pinnedPosts = (!$isArchive && $pageNumber === 1) ? bms_filter_main_stream_posts(bms_list_pinned_stream_posts()) : [];
     $pinnedSlugs = [];
     foreach ($pinnedPosts as $pinnedPost) {
-        $slug = bms_slugify((string)($pinnedPost['slug'] ?? ''));
-        if ($slug !== '') {
-            $pinnedSlugs[$slug] = true;
-        }
+        $pinnedSlugs[bms_slugify((string)($pinnedPost['slug'] ?? ''))] = true;
     }
     if ($pinnedSlugs) {
         $streamPosts = array_values(array_filter($streamPosts, static function (array $page) use ($pinnedSlugs): bool {
@@ -906,8 +903,7 @@ function bms_render_stream_single(array $page): string
     $titleRaw = bms_stream_seo_title($page);
     $titlePlain = bms_stream_seo_title_is_plain($page);
     $descriptionRaw = bms_stream_seo_description($page);
-    $streamSlug = bms_slugify((string)($page['slug'] ?? ''));
-    $canonical = bms_site_url($streamSlug !== '' ? 'stream/' . $streamSlug . '/' : '');
+    $canonical = bms_site_url('stream/' . bms_slugify((string)($page['slug'] ?? '')) . '/');
     $publishedRaw = bms_stream_public_datetime_value($page);
     $publishedIso = bms_stream_public_datetime_iso($page);
     $publishedMeta = '';

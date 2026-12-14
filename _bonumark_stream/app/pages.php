@@ -168,9 +168,6 @@ function bms_render_page(array $page): string
 function bms_find_published_page_by_slug(string $slug): ?array
 {
     $slug = bms_slugify($slug);
-    if ($slug === '') {
-        return null;
-    }
     $databasePage = bms_find_database_content_by_slug_status($slug, 'published', 'page');
     if ($databasePage && bms_is_page($databasePage)) {
         return $databasePage;

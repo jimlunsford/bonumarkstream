@@ -120,9 +120,6 @@ function bms_author_for_stream_page(array $page): array
 
     try {
         $slug = bms_slugify((string)($page['slug'] ?? ''));
-        if ($slug === '') {
-            return $fallback;
-        }
         $stmt = bms_db()->prepare('SELECT u.id, u.username, u.display_name, u.role, u.status, u.bio, u.website, u.social_links, u.profile_visibility, u.avatar_path, u.created_at, u.updated_at FROM ' . bms_table('posts') . ' p INNER JOIN ' . bms_table('users') . ' u ON u.id = p.author_id WHERE p.slug = :slug AND p.status = :status AND p.post_type = :post_type AND u.status = :user_status LIMIT 1');
         $stmt->execute(['slug' => $slug, 'status' => 'published', 'post_type' => 'stream', 'user_status' => 'active']);
         $user = $stmt->fetch();

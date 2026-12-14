@@ -140,7 +140,7 @@ function bms_activitypub_record_permalink_alias(PDO $pdo, int $postId, string $p
 {
     $previousSlug = bms_slugify($previousSlug);
     $currentSlug = bms_slugify($currentSlug);
-    if ($postId < 1 || $previousSlug === '' || $currentSlug === '' || $previousSlug === $currentSlug
+    if ($postId < 1 || $previousSlug === $currentSlug
         || !bms_database_table_exists($pdo, bms_table('activitypub_permalink_aliases'))) {
         return;
     }

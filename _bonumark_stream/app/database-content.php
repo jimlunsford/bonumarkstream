@@ -176,7 +176,7 @@ function bms_database_row_to_content_page(array $row): array
     $slug = bms_slugify((string)($row['slug'] ?? ''));
     $filename = basename((string)($row['markdown_path'] ?? ''));
     if ($filename === '' || $filename === '.') {
-        $filename = ($slug !== '' ? $slug : 'content-' . (int)($row['id'] ?? 0)) . '.md';
+        $filename = $slug . '.md';
     }
     $body = (string)($row['content_body'] ?? '');
     $path = trim((string)($row['markdown_path'] ?? ''));
@@ -250,7 +250,7 @@ function bms_database_slug_exists(string $slug, string $currentSlug = '', string
     }
     $slug = bms_slugify($slug);
     $currentSlug = bms_slugify($currentSlug);
-    if ($slug === '' || ($currentSlug !== '' && $slug === $currentSlug)) {
+    if ($slug === $currentSlug) {
         return false;
     }
     try {
@@ -270,12 +270,9 @@ function bms_database_slug_exists(string $slug, string $currentSlug = '', string
             return false;
         }
 
-        $currentPostId = 0;
-        if ($currentSlug !== '') {
-            $current = $pdo->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE slug = :slug AND post_type = :post_type LIMIT 1');
-            $current->execute(['slug' => $currentSlug, 'post_type' => 'stream']);
-            $currentPostId = max(0, (int)($current->fetchColumn() ?: 0));
-        }
+        $current = $pdo->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE slug = :slug AND post_type = :post_type LIMIT 1');
+        $current->execute(['slug' => $currentSlug, 'post_type' => 'stream']);
+        $currentPostId = max(0, (int)($current->fetchColumn() ?: 0));
         $aliasSql = 'SELECT COUNT(*) FROM ' . bms_table('activitypub_permalink_aliases') . ' WHERE slug = :slug';
         $aliasParams = ['slug' => $slug];
         if ($currentPostId > 0) {

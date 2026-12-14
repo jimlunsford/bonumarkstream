@@ -296,8 +296,7 @@ function bms_portability_post_entry(string $postType, string $status, string $sl
         'page/draft' => 'pages/drafts',
         default => '',
     };
-    $slug = bms_slugify($slug);
-    return $folder !== '' && $slug !== '' ? 'markdown/' . $folder . '/' . $slug . '.md' : '';
+    return $folder !== '' ? 'markdown/' . $folder . '/' . bms_slugify($slug) . '.md' : '';
 }
 
 /** The entry of the revision with $id in a Full export. */
@@ -378,7 +377,7 @@ function bms_portability_read_revision_document(string $json): ?array
     $slug = bms_slugify($text('slug'));
     $createdAt = bms_portability_utc_from_value($text('created_at'));
     $status = $text('status');
-    if ($slug === '' || strlen($slug) > 190 || $createdAt === '' || preg_match('/^[a-z_]{1,30}$/D', $status) !== 1
+    if (strlen($slug) > 190 || $createdAt === '' || preg_match('/^[a-z_]{1,30}$/D', $status) !== 1
         || !array_key_exists('body', $document) || ($document['body'] !== null && !is_string($document['body']))) {
         return null;
     }

@@ -195,7 +195,7 @@ function bms_upsert_database_content(array $page, string $section, string $filen
         $postId = (int)$existing['id'];
         $previousSlug = bms_slugify((string)($existing['slug'] ?? ''));
         $currentSlug = bms_slugify((string)$record['slug']);
-        if ($record['post_type'] === 'stream' && $previousSlug !== '' && $currentSlug !== '' && $previousSlug !== $currentSlug) {
+        if ($record['post_type'] === 'stream' && $previousSlug !== $currentSlug) {
             $commentSlug = $pdo->prepare('UPDATE ' . bms_table('comments') . ' SET post_slug = :current_slug, updated_at = updated_at WHERE post_id = :post_id');
             $commentSlug->execute(['current_slug' => $currentSlug, 'post_id' => $postId]);
             $likeSlug = $pdo->prepare('UPDATE ' . bms_table('stream_likes') . ' SET post_slug = :current_slug WHERE post_id = :post_id');
@@ -309,11 +309,7 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
 
 function bms_database_content_filename_for_page(array $page): string
 {
-    $slug = bms_slugify((string)($page['slug'] ?? ''));
-    if ($slug === '') {
-        $slug = bms_slugify((string)($page['title'] ?? 'content')) ?: 'content-' . date('Ymd-His');
-    }
-    return $slug . '.md';
+    return bms_slugify((string)($page['slug'] ?? '')) . '.md';
 }
 
 /**

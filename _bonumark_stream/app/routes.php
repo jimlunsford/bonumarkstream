@@ -484,11 +484,6 @@ function bms_handle_comments_route(): void
     bms_run_public_scheduled_posts_check('comments');
     $slug = bms_slugify((string)($_POST['slug'] ?? $_GET['slug'] ?? ''));
     $notice = '';
-    if ($slug === '') {
-        http_response_code(400);
-        echo 'Missing Stream Post.';
-        return;
-    }
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         try {
             bms_verify_csrf();

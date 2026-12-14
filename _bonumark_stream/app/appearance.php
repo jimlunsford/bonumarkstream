@@ -708,9 +708,6 @@ function bms_render_public_navigation_list(string $class = 'site-nav', string $i
 function bms_navigation_prepare_page_item(array $page, string $label = ''): ?array
 {
     $slug = bms_slugify((string)($page['slug'] ?? ''));
-    if ($slug === '') {
-        return null;
-    }
 
     $pageLabel = trim($label) !== '' ? trim($label) : trim((string)($page['title'] ?? 'Page'));
     if ($pageLabel === '') {

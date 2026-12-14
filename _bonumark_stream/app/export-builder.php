@@ -734,9 +734,6 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
                 unset($row['bms_list_order']);
                 $page = bms_database_row_to_content_page($row);
                 $slug = bms_slugify((string)($page['slug'] ?? ''));
-                if ($slug === '') {
-                    $slug = 'content-' . ((int)$cursor['count'] + 1);
-                }
                 $zipPath = 'markdown/' . $sections[$section] . '/' . $slug . '.md';
                 // The stored document plus the publication fields kept in
                 // database columns: the publication instant and the pin state.

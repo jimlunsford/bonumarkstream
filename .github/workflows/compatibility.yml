@@ -152,6 +152,7 @@ jobs:
           run_test scripts/include-closure-test.php
           run_test scripts/unreferenced-functions-test.php
           run_test scripts/function-exists-guards-test.php
+          run_test scripts/code-structure-test.php
           run_test scripts/default-settings-test.php
           run_test scripts/release/release-tools-test.php
           # The terminal check must run here, not be skipped.

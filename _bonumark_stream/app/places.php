@@ -340,9 +340,6 @@ function bms_place_from_page(array $page): ?array
 function bms_place_existing_front_matter_for_slug(string $slug): array
 {
     $slug = bms_slugify($slug);
-    if ($slug === '') {
-        return [];
-    }
     foreach (['published', 'scheduled', 'draft'] as $status) {
         try {
             $page = bms_find_database_content_by_slug_status($slug, $status, 'stream');

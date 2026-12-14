@@ -65,20 +65,6 @@ try {
 
     $slug = bms_slugify((string)($_POST['slug'] ?? ''));
 
-    if ($slug === '') {
-        $rawInput = trim((string)file_get_contents('php://input'));
-        if ($rawInput !== '') {
-            $json = json_decode($rawInput, true);
-            if (is_array($json)) {
-                $slug = bms_slugify((string)($json['slug'] ?? ''));
-            }
-        }
-    }
-
-    if ($slug === '') {
-        bms_stream_like_json(['ok' => false, 'message' => 'Missing stream post.'], 400);
-    }
-
     $result = bms_stream_register_like($slug);
     bms_stream_like_json(['ok' => true, 'data' => $result]);
 } catch (BmsLikeRateLimitException $e) {

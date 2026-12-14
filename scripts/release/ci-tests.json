@@ -90,6 +90,7 @@
         "php scripts/include-closure-test.php",
         "php scripts/unreferenced-functions-test.php",
         "php scripts/function-exists-guards-test.php",
+        "php scripts/code-structure-test.php",
         "php scripts/default-settings-test.php",
         "php scripts/release/release-tools-test.php"
       ]
