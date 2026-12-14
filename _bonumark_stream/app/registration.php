@@ -433,14 +433,29 @@ function bms_registration_validate_invite_code(string $code): array
     return $invite;
 }
 
-function bms_registration_mark_invite_used(array $invite): void
+/**
+ * Count one use of $invite for the account the current transaction creates,
+ * only while the invite is active and has a use left. The update locks the
+ * invite's row until the transaction ends, so registrations sent at the same
+ * moment take its uses one at a time: one that finds no use left is refused
+ * with the reason, and the transaction creates no account.
+ */
+function bms_registration_claim_invite(array $invite): void
 {
     $id = (int)($invite['id'] ?? 0);
-    if ($id < 1) {
+    $stmt = bms_db()->prepare('UPDATE ' . bms_table('registration_invites') . " SET used_count = used_count + 1, last_used_at = NOW(), updated_at = NOW() WHERE id = :id AND status = 'active' AND (max_uses = 0 OR used_count < max_uses)");
+    $stmt->execute(['id' => $id]);
+    if ($stmt->rowCount() === 1) {
         return;
     }
-    $stmt = bms_db()->prepare('UPDATE ' . bms_table('registration_invites') . ' SET used_count = used_count + 1, last_used_at = NOW(), updated_at = NOW() WHERE id = :id');
-    $stmt->execute(['id' => $id]);
+    // The invite changed since it was checked: say why, as the check does.
+    $current = bms_db()->prepare('SELECT * FROM ' . bms_table('registration_invites') . ' WHERE id = :id LIMIT 1');
+    $current->execute(['id' => $id]);
+    $row = $current->fetch();
+    if (is_array($row) && (string)($row['status'] ?? 'active') !== 'active') {
+        throw new RuntimeException('Invite code is no longer active.');
+    }
+    throw new RuntimeException(is_array($row) ? 'Invite code has already been used.' : 'Invite code is invalid.');
 }
 
 function bms_registration_create_public_account(string $username, string $displayName, string $email, string $password, string $confirmPassword, string $honeypot = '', string $inviteCode = ''): array
@@ -497,7 +512,22 @@ function bms_registration_create_public_account(string $username, string $displa
                 throw new RuntimeException('The site has sent as many verification emails as it can in a day. Try again later.');
             }
         }
-        $user = bms_create_user($username, $displayName, $email, $role, $password, $status, $markEmailVerified);
+        // The invite's use is claimed in the transaction that creates the
+        // account, so the two happen together or not at all.
+        $pdo = bms_db();
+        $pdo->beginTransaction();
+        try {
+            if ($invite) {
+                bms_registration_claim_invite($invite);
+            }
+            $user = bms_create_user($username, $displayName, $email, $role, $password, $status, $markEmailVerified);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     } catch (Throwable $e) {
         bms_throttle_release_quietly($signup);
         bms_throttle_release_quietly($mailPlace);
@@ -505,10 +535,6 @@ function bms_registration_create_public_account(string $username, string $displa
     }
     $token = '';
     $mailError = '';
-
-    if ($invite) {
-        bms_registration_mark_invite_used($invite);
-    }
 
     if ($requiresVerification) {
         $token = bms_registration_verification_token();

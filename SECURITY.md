@@ -36,6 +36,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Changing your password or email address, and resetting your own password in Admin, need your current password. One account may type 5 wrong current passwords in 15 minutes, and one network 10; past either, the check is refused until the oldest wrong one is 15 minutes old.
 - Verification links work only for accounts that are still waiting for email verification.
 - Registration is disabled by default unless enabled in settings.
+- An invite code's use is counted in the same step that creates the account, so registrations sent at the same moment never use a code more times than it allows.
 - SVG uploads are blocked.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.
