@@ -56,7 +56,7 @@ bts_expect(bts_site_answers($site), 'Isolated loopback server starts');
 $png = (string)base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=');
 $files = [
     // key => [stored name, upload name]
-    'passport' => ['bms-0a0a0a0a0a0a0a0a0a0a0a0a.png', 'passport-scan.png'],
+    'notes' => ['bms-0a0a0a0a0a0a0a0a0a0a0a0a.png', 'field-notes.png'],
     'holiday' => ['bms-0b0b0b0b0b0b0b0b0b0b0b0b.png', 'holiday.png'],
     'cliff' => ['bms-0c0c0c0c0c0c0c0c0c0c0c0c.png', 'cliff.png'],
     'harbor-older' => ['bms-0d0d0d0d0d0d0d0d0d0d0d0d.png', 'harbor.png'],
@@ -92,8 +92,8 @@ $sources = static function (string $html): array {
 
 bts_section('The owner\'s own content', static function () use ($site, $paths, $sources): void {
     $cases = [
-        'upload name, on another host' => ['![P](https://example.com/photos/passport-scan.png)', '/' . $paths['passport']],
-        'upload name, as written in another case and with a space' => ['![P](Passport Scan.png)', '/' . $paths['passport']],
+        'upload name, on another host' => ['![P](https://example.com/photos/field-notes.png)', '/' . $paths['notes']],
+        'upload name, as written in another case and with a space' => ['![P](Field Notes.png)', '/' . $paths['notes']],
         'stored name' => ['![H](' . basename($paths['holiday']) . ')', '/' . $paths['holiday']],
         '/media/ address' => ['![C](/' . $paths['cliff'] . ')', '/' . $paths['cliff']],
         'upload name of two files' => ['![R](harbor.png)', '/' . $paths['harbor-newer']],
@@ -145,16 +145,16 @@ $profile = static function (string $username, string $about) use ($site): array 
 };
 
 bts_section('Profiles', static function () use ($profile, $paths, $sources): void {
-    $about = "![P](https://cdn.example.org/passport-scan.png)\n\n![B](https://cdn.example.org/b.png)\n\n![H](" . basename($paths['holiday']) . ")\n\n![C](/" . $paths['cliff'] . ")";
+    $about = "![P](https://cdn.example.org/field-notes.png)\n\n![B](https://cdn.example.org/b.png)\n\n![H](" . basename($paths['holiday']) . ")\n\n![C](/" . $paths['cliff'] . ")";
     $commenter = $profile('commenter', $about);
     $shown = $sources($commenter['body']);
     bts_expect($commenter['status'] === 200, 'The Commenter\'s profile answers (HTTP ' . $commenter['status'] . ')');
-    bts_check(!str_contains($commenter['body'], basename($paths['passport'])), 'The Commenter\'s About text names a file by its upload name, and the profile does not show that file');
-    bts_check(in_array('https://cdn.example.org/passport-scan.png', $shown, true) && in_array('https://cdn.example.org/b.png', $shown, true), 'The Commenter\'s images named by an upload name, and by a name that only starts like stored names, show their written addresses (' . bts_show($shown) . ')');
+    bts_check(!str_contains($commenter['body'], basename($paths['notes'])), 'The Commenter\'s About text names a file by its upload name, and the profile does not show that file');
+    bts_check(in_array('https://cdn.example.org/field-notes.png', $shown, true) && in_array('https://cdn.example.org/b.png', $shown, true), 'The Commenter\'s images named by an upload name, and by a name that only starts like stored names, show their written addresses (' . bts_show($shown) . ')');
     bts_check(in_array('/' . $paths['holiday'], $shown, true) && in_array('/' . $paths['cliff'], $shown, true), 'The Commenter\'s images named by a stored name and by a /media/ address show those files (' . bts_show($shown) . ')');
 
-    $owner = $profile('owner', "![P](https://cdn.example.org/passport-scan.png)");
-    bts_check($owner['status'] === 200 && in_array('/' . $paths['passport'], $sources($owner['body']), true), 'The owner\'s About text names a file by its upload name, and the owner\'s profile shows that file (' . bts_show($sources($owner['body'])) . ')');
+    $owner = $profile('owner', "![P](https://cdn.example.org/field-notes.png)");
+    bts_check($owner['status'] === 200 && in_array('/' . $paths['notes'], $sources($owner['body']), true), 'The owner\'s About text names a file by its upload name, and the owner\'s profile shows that file (' . bts_show($sources($owner['body'])) . ')');
 });
 
 bts_section('The Remote API', static function () use ($site, $prefix, $paths, $sources): void {
@@ -177,9 +177,9 @@ bts_section('The Remote API', static function () use ($site, $prefix, $paths, $s
 
     $before = $posts();
     foreach ([
-        'a published post' => ['content' => "Scan\n\n![P](https://cdn.example.org/passport-scan.png)", 'status' => 'published', 'confirm_publish' => true],
-        'a draft' => ['content' => "Scan\n\n![P](passport-scan.png)", 'status' => 'draft'],
-        'a raw <img> tag' => ['content' => '<img src="https://cdn.example.org/passport-scan.png" alt="P">', 'status' => 'published', 'confirm_publish' => true],
+        'a published post' => ['content' => "Notes\n\n![P](https://cdn.example.org/field-notes.png)", 'status' => 'published', 'confirm_publish' => true],
+        'a draft' => ['content' => "Notes\n\n![P](field-notes.png)", 'status' => 'draft'],
+        'a raw <img> tag' => ['content' => '<img src="https://cdn.example.org/field-notes.png" alt="P">', 'status' => 'published', 'confirm_publish' => true],
     ] as $label => $payload) {
         $refused = $create($payload);
         $error = is_array($refused['json']['error'] ?? null) ? $refused['json']['error'] : [];
