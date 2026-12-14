@@ -162,6 +162,39 @@ async function hydrateLongPage(total) {
   await done;
   return {batches, current: pageButtons.filter(b => b.dataset.likeCount === '7').length};
 }
+// A Like on a page of its own: the button is pressed, and the first endpoint
+// answers with the status given. Reports the endpoints the Like was posted
+// to and the button's error message.
+async function likeAnswered(status, value) {
+  const like = button('post');
+  const sent = [];
+  const pageDocument = {readyState: 'loading', hidden: false, activeElement: null,
+    addEventListener() {}, dispatchEvent() {}, querySelector() { return null; },
+    querySelectorAll(k) { return ({'[data-stream-like]': [like], 'script[src]': [streamScript]})[k] || []; }};
+  const pageWindow = {location: {href: 'https://example.test/'}, addEventListener() {}, setInterval() {}, setTimeout() {}};
+  const page = vm.createContext({document: pageDocument, window: pageWindow, URL, Promise, Date, console,
+    CustomEvent: context.CustomEvent, FormData: context.FormData,
+    fetch(url, options) { return new Promise((resolve, reject) => sent.push({url, options, resolve, reject})); }});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/shared.js'), 'utf8'), page);
+  vm.runInContext(source, page);
+  pageWindow.testHooks.setupLikes(pageDocument);
+  await tick();
+  respond(sent.shift(), {ok: true, data: {post: {count: 0, comments: 0, liked: false}}});
+  await tick();
+  like.fire('click');
+  const posted = [];
+  for (let round = 0; round < 5; round++) {
+    await tick();
+    const req = sent.shift();
+    if (!req) break;
+    posted.push(new URL(req.url, 'https://example.test/').pathname);
+    const answer = posted.length === 1 ? {status, value} : {status: 200, value: {ok: true, data: {count: 1, comments: 0, liked: true}}};
+    req.resolve({ok: answer.status >= 200 && answer.status < 300, status: answer.status, headers: {get: () => 'application/json'},
+      json: () => Promise.resolve(answer.value), text: () => Promise.resolve(JSON.stringify(answer.value))});
+  }
+  await tick();
+  return {posted, error: like.classList.contains('has-like-error'), liked: like.getAttribute('aria-pressed'), disabled: like.disabled};
+}
 function respond(req, value, ok = true) {
   req.resolve({ok, status: ok ? 200 : 422, headers: {get: () => 'application/json'},
     json: () => Promise.resolve(value), text: () => Promise.resolve(typeof value === 'string' ? value : JSON.stringify(value))});
@@ -293,6 +326,14 @@ function counts(likes, comments) {
   assert.deepEqual(await hydrateLongPage(205), {batches: [100, 100, 5], current: 205}, 'A page of 205 posts asks about 100, 100, then 5');
   assert.deepEqual(await hydrateLongPage(100), {batches: [100], current: 100}, 'A page of 100 posts asks once');
   console.log('PASS like status: a page of more than 100 posts asks about them 100 at a time, one request after another');
+  const refused = await likeAnswered(429, {ok: false, message: 'Too many likes from this network. Try again later.'});
+  assert.deepEqual(refused.posted, ['/stream-like.php'], 'A Like the site refuses is posted once, not again to the second endpoint (' + refused.posted.join(', ') + ')');
+  assert.equal(refused.error, true, 'A refused Like shows its message');
+  assert.equal(refused.disabled, false, 'A refused Like leaves the button ready');
+  const missing = await likeAnswered(404, {ok: false, message: 'Not found.'});
+  assert.deepEqual(missing.posted, ['/stream-like.php', '/admin/stream-like.php'], 'A Like whose first endpoint is missing is posted to the second (' + missing.posted.join(', ') + ')');
+  assert.equal(missing.liked, 'true', 'The second endpoint records the Like');
+  console.log('PASS like: a Like the site refuses (429) is posted once; one whose first endpoint is missing (404) goes to the second');
   console.log('PASS card selection, pointer drag, child control, modified click, blank-space and self-navigation guards; comment busy/focus contract');
   console.log('PASS composer: rejected input, interrupted response, retained attachments, corrected retry');
   console.log('PASS public interactions: initial/duplicate surfaces, ordering, local Like, async comment, draft retention, remote removal and visible-only polling');

@@ -164,7 +164,7 @@ $zipReady = class_exists('ZipArchive');
 $staticReady = $staticRendererReady;
 ?>
 <div class="system-workspace">
-<p class="system-intro">Exports are content-only portability, not a backup. Import can bring an export's posts, Pages, and media into another Bonumark Stream site.</p>
+<p class="system-intro">Import restores content only, so an export is not a backup: it brings an export's posts, Pages, revisions, and media into another Bonumark Stream site. The Database and Full exports hold a copy of the whole database, accounts and their password hashes included, so keep them private.</p>
 <?php if (!$zipReady): ?>
 <div class="system-warning"><h2>Exports unavailable</h2><p>PHP ZipArchive is unavailable. Your host must enable the Zip extension before any export can be created.</p></div>
 <?php endif; ?>
@@ -196,7 +196,7 @@ $staticReady = $staticRendererReady;
 <section class="system-section export-scope"><h2>What Import can restore</h2>
 <dl class="system-facts">
   <div><dt>Included</dt><dd>Stream Posts and Pages, including drafts and scheduled posts, with their dates and publication times, tags, SEO title and robots setting, link previews, locations, photo galleries, and pin state. Media library details: original file names, descriptions, and captions, including media no post uses. Full exports also carry the media files and the revisions of Stream Posts and Pages.</dd></div>
-  <div><dt>Not included</dt><dd>Comments, commenter accounts, settings, and analytics. Profiles, the Local Places directory, and ActivityPub state are not included either. The SQL file in Database and Full exports is a private reference copy; Import never runs it.</dd></div>
+  <div><dt>Not included</dt><dd>Comments, commenter accounts, settings, and analytics. Profiles, the Local Places directory, and ActivityPub state are not included either. The SQL file in Database and Full exports is a private copy of the whole database; Import never runs it.</dd></div>
   <div><dt>Full recovery</dt><dd>Keep server backups of the database and the site files, including <code>_bonumark_stream/config.php</code> and <code>media/</code>. Restoring those backups is the only way to recover everything.</dd></div>
 </dl>
 </section>
@@ -216,7 +216,7 @@ $staticReady = $staticRendererReady;
 <?php endforeach; ?>
 </div></section>
 <section class="system-section"><h2>Private database packages</h2>
-<div class="system-warning"><strong>Sensitive account and security data</strong><p>Database and Full exports can contain password hashes, email addresses, private configuration-related records, API-token hashes, invites, reset records and security logs. They never include the SMTP password. Store them securely. Do not distribute them publicly.</p></div>
+<div class="system-warning"><strong>Sensitive account and security data</strong><p>Database and Full exports hold a copy of the whole database: every account with its email address and password hash, comments, settings, analytics, API token hashes, invites, password reset records, and security logs. Only the SMTP password is left out. Keep them private: store them securely and never share them.</p></div>
 <div class="system-export-list">
 <?php foreach ([
   'database' => ['Database', 'Database table contents as SQL INSERT records, for reference. This export does not include CREATE TABLE schema and is not a backup.'],

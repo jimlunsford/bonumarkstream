@@ -11,6 +11,9 @@
  * the site's clock) must read on the same clock. Upgrade history's Ran must
  * name the time the upgrade's backup folder is named with.
  *
+ * Each Stream posts tab, Trash included, names the site's timezone as the
+ * clock of its dates (Work 66D).
+ *
  * In each timezone (Work 62C): an invite's expiry entered on Registration
  * is stored in UTC and shown back as entered; inside a web request the
  * application's database session is on UTC and PHP on the site's clock; a
@@ -128,6 +131,13 @@ foreach ($sites as $zone => [$expected, $folder]) {
         $shown = substr_count($body, htmlspecialchars($expected, ENT_QUOTES, 'UTF-8'));
         bts_expect($response['status'] === 200 && $shown >= $count, $zone . ': ' . $label . ' shows the time on the site\'s clock (' . $shown . ' of ' . $count . ')');
         bts_expect(!str_contains($body, '2026-07-15 06:45') && !str_contains($text, 'Jul 15, 2026 6:45 AM') && !str_contains($text, '6:45 AM UTC'), $zone . ': ' . $label . ' never shows the stored UTC time');
+    }
+
+    // Every Stream post tab names the clock its dates are on, Trash
+    // included (Work 66D: Trash said UTC while it showed the site's clock).
+    foreach (['all', 'draft', 'published', 'trash'] as $tab) {
+        $listing = bms_times_test_text(bts_request($site, '/admin/content.php?status=' . $tab, $owner)['body']);
+        bts_check(str_contains($listing, 'Dates: ' . $zone) && !str_contains($listing, 'Dates: UTC'), $zone . ': The Stream posts ' . $tab . ' tab says its dates are on the site\'s clock, ' . $zone);
     }
 
     // Remote Posting's Last used (stored in UTC) and Expires (stored on

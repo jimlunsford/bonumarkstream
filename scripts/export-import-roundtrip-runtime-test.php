@@ -215,7 +215,7 @@ try {
     $sourceOwner = bts_login($sites['source'], 'owner');
     $exportForm = bts_request($sites['source'], '/admin/export.php', $sourceOwner);
     $exportText = rt_flash_text($exportForm['body']);
-    rt_check(str_contains($exportText, 'content-only') && str_contains($exportText, 'Comments, commenter accounts, settings, and analytics') && str_contains($exportText, 'Full recovery'), 'Export screen says it is content-only, names what it leaves out, and points to server backups');
+    rt_check(str_contains($exportText, 'Import restores content only') && str_contains($exportText, 'Comments, commenter accounts, settings, and analytics') && str_contains($exportText, 'Full recovery'), 'Export screen says Import restores content only, names what it leaves out, and points to server backups');
     // The same screen as rendered: its opening sentence, then what Import
     // restores, what it does not and the way to full recovery, as one list.
     $exportPage = new DOMDocument();
@@ -229,7 +229,10 @@ try {
         $exportScope[$exportRead($exportXpath->query('./dt', $row)->item(0) ?? $row)] = $exportRead($exportXpath->query('./dd', $row)->item(0) ?? $row);
     }
     $exportIntro = $exportXpath->query('//p[@class="system-intro"]')->item(0);
-    rt_check(str_starts_with($exportIntro === null ? '' : $exportRead($exportIntro), 'Exports are content-only portability, not a backup.'), 'Export screen opens by saying exports are content-only portability, not a backup');
+    $exportIntroText = $exportIntro === null ? '' : $exportRead($exportIntro);
+    rt_check(str_starts_with($exportIntroText, 'Import restores content only, so an export is not a backup:')
+        && str_contains($exportIntroText, 'The Database and Full exports hold a copy of the whole database, accounts and their password hashes included, so keep them private.'),
+        'Export screen opens by saying an export is not a backup, and that the Database and Full exports hold the whole database and must be kept private');
     $exportScopeListed = array_keys($exportScope) === ['Included', 'Not included', 'Full recovery']
         && str_starts_with($exportScope['Not included'], 'Comments, commenter accounts, settings, and analytics.')
         && str_starts_with($exportScope['Full recovery'], 'Keep server backups of the database and the site files');

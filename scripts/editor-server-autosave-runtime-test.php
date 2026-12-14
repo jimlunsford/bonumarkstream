@@ -17,7 +17,9 @@
  * - the same for a published Page with the Page editor's Save, refused for
  *   a change of its live URL that was not confirmed;
  * - the same for a new Page saved from Admin → Pages → New;
- * - another post's server autosave is kept throughout.
+ * - another post's server autosave is kept throughout, and restoring it in a
+ *   browser whose time zone is Asia/Kathmandu (UTC+05:45) labels it with
+ *   the time the server kept it, in that zone (Work 66D).
  *
  * BMS_EDITOR_SERVER_AUTOSAVE_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires Chrome
@@ -81,7 +83,7 @@ bts_section('Editor server autosave', static function () use ($source, $report):
     $log = $report . '/browser.log';
     @unlink($log);
     $points = [];
-    $expected = ['post-autosaved', 'post-refused', 'post-saved', 'page-autosaved', 'page-refused', 'page-saved', 'new-page-autosaved', 'new-page-saved'];
+    $expected = ['post-autosaved', 'post-refused', 'post-saved', 'page-autosaved', 'page-refused', 'page-saved', 'new-page-autosaved', 'new-page-saved', 'other-restored'];
     $results = [];
     $browser = bts_start(['node', __DIR__ . '/editor-server-autosave-browser-test.cjs', $base, BTS_OWNER_PASSWORD, $report], $log);
     // The browser stops at each point until the database has been read. Each
@@ -138,6 +140,15 @@ bts_section('Editor server autosave', static function () use ($source, $report):
     bts_check(array_key_exists('record', $newSaved) && $newSaved['record'] === null && ($newSaved['banner'] ?? true) === false, 'Once a new Page is saved, it has no server autosave, and a new Page offers no restore (' . (($newSaved['record'] ?? null) === null ? 'no record' : 'record kept') . ', ' . (($newSaved['banner'] ?? true) ? 'restore offered' : 'no restore') . ')');
     $kept = array_filter($points, static fn(array $point): bool => ($point['other'] ?? null) !== null);
     bts_check(count($points) === count($expected) && count($kept) === count($expected), 'Another post\'s server autosave is kept at every step (' . count($kept) . ' of ' . count($expected) . ')');
+
+    // The server keeps an autosave's time in UTC. Chrome writes the label
+    // with en-US's toLocaleString(); its spaces may be narrow or no-break.
+    $restored = $points['other-restored'] ?? [];
+    $keptAt = (string)($restored['record']['updated_at'] ?? '');
+    $expectedLabel = $keptAt === '' ? '' : 'Restored server autosave from '
+        . (new DateTimeImmutable($keptAt, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Kathmandu'))->format('n/j/Y, g:i:s A');
+    $shownLabel = (string)preg_replace('/[\x{00A0}\x{202F}\x{2009}]/u', ' ', (string)($restored['label'] ?? ''));
+    bts_check(($restored['banner'] ?? false) === true && $expectedLabel !== '' && $shownLabel === $expectedLabel, 'Restoring a server autosave labels it with the time the server kept it, in the browser\'s time zone (kept at ' . $keptAt . ' UTC; shown "' . $shownLabel . '", expected "' . $expectedLabel . '")');
 
     foreach ([['server-post', 'stream', 'Stream Post'], ['server-page', 'page', 'Page']] as [$slug, $type, $label]) {
         $row = bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, $type]);

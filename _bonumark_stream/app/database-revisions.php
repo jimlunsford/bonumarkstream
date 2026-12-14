@@ -218,9 +218,6 @@ function bms_record_revision_from_page(array $page, string $status = 'published'
     }
     $status = in_array($status, ['draft', 'published'], true) ? $status : 'published';
     $slug = bms_slugify((string)($page['slug'] ?? ''));
-    if ($slug === '') {
-        return;
-    }
     $postType = (string)($page['post_type'] ?? $page['content_type'] ?? 'stream') === 'page' ? 'page' : 'stream';
     $typed = bms_revisions_post_type_ready();
     if ($postType === 'page' && !$typed) {
@@ -363,7 +360,7 @@ function bms_revision_list_post(int $postId): ?array
 function bms_revision_list_post_id(string $slug, string $postType): int
 {
     $slug = bms_slugify($slug);
-    if ($slug === '' || !bms_is_installed() || !bms_database_content_columns_ready()) {
+    if (!bms_is_installed() || !bms_database_content_columns_ready()) {
         return 0;
     }
     try {
@@ -417,8 +414,7 @@ function bms_restore_revision_as_draft(int $id): array
     bms_require_revision_content($revision);
     $page = bms_revision_page_for_restore($revision);
     $postType = bms_revision_post_type($revision);
-    $slug = bms_slugify((string)($page['slug'] ?? $revision['slug'] ?? 'restored-revision'));
-    $baseSlug = $slug !== '' ? $slug : 'restored-revision';
+    $baseSlug = bms_slugify((string)($page['slug'] ?? $revision['slug'] ?? 'restored-revision'));
     $slug = $baseSlug;
     $i = 1;
     while (bms_find_database_content_by_slug_status($slug, 'draft', $postType) || bms_find_database_content_by_slug_status($slug, 'published', $postType)) {
@@ -593,9 +589,8 @@ function bms_restore_revision_over_current(int $id): array
     $section = (string)$currentPage['section'];
     $filename = (string)$currentPage['filename'];
     $targetAuthorId = (int)($currentPage['author_id'] ?? 0) ?: null;
-    if (function_exists('bms_require_content_file_access')) {
-        bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
-    }
+    require_once __DIR__ . '/auth.php';
+    bms_require_content_file_access($section, $filename, 'edit_content', $currentPage);
     bms_record_revision_from_page($currentPage, $status === 'published' ? 'published' : 'draft', $filename, $targetAuthorId);
     $restored = bms_stored_content_page_with($revisionPage, [
         'slug' => (string)$currentPage['slug'],

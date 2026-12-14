@@ -100,7 +100,7 @@ A request for `published` also needs confirmation when confirmation is required:
 }
 ```
 
-A request for `scheduled` needs a future `scheduled_at` value in the site timezone. `publish_at` is also accepted. Existing clients that do not send `scheduled_at` keep the same draft/publish behavior.
+A request for `scheduled` needs a `scheduled_at` value in the site timezone, more than 60 seconds ahead. `publish_at` is also accepted. Existing clients that do not send `scheduled_at` keep the same draft/publish behavior.
 
 ```json
 {
@@ -254,8 +254,8 @@ Example response:
   "ok": true,
   "media": {
     "media_id": 42,
-    "url": "https://example.com/media/2026/06/example.png",
-    "markdown": "![Example uploaded image](https://example.com/media/2026/06/example.png)"
+    "url": "https://example.com/media/2026/06/bms-5f0c3a9e81d24b7c6e19a0f3.png",
+    "markdown": "![Example uploaded image](https://example.com/media/2026/06/bms-5f0c3a9e81d24b7c6e19a0f3.png)"
   }
 }
 ```

@@ -9,6 +9,12 @@
  *    theme declares is served from a file that exists. No file names the
  *    retired private copies.
  *
+ * 1a. Theme Health warns about a theme that declares no stylesheet, since
+ *    Install Theme copies only the files theme.json declares and a page
+ *    loads only the declared stylesheets; the theme can still be activated.
+ *    The example manifest in docs/THEMING.md declares a stylesheet and the
+ *    metadata Theme Health requires (Work 66D).
+ *
  * 2. The two declarative regression fixtures under
  *    scripts/fixtures/declarative-themes/ hold only the CSS their tests need:
  *    the presentation of their own Profile, Stream Card, Site Header and Home
@@ -18,7 +24,11 @@
  * 3. No rule of Midnight Ledger's stylesheet is statically unmatched while
  *    nothing uses the custom properties it defines. With Chrome's CSS
  *    coverage (scripts/theme-css-runtime-test.php), such a rule is provably
- *    dead.
+ *    dead. No selector in a rule names a class or other markup that core
+ *    never emits either (Work 66D), such as .stream-page-content.
+ *
+ * 3a. Midnight Ledger's current-page links take their colors from its
+ *    tokens, so they follow the accent (Work 66D).
  *
  * 4. No declaration of Midnight Ledger's stylesheet always loses to a later
  *    one: in the same rule, or in a later rule with the same selector under
@@ -142,6 +152,33 @@ foreach (btc_test_files($root) as $relative) {
 }
 $expect($naming === [], 'No code, configuration or test names the retired private copies' . ($naming === [] ? '' : ' (' . implode(', ', array_slice($naming, 0, 8)) . ')'));
 
+// 1a. A theme that declares no stylesheet gets a warning, and the docs' example declares one.
+$noStylesheet = static fn(array $health): array => array_values(array_filter((array)($health['warnings'] ?? []),
+    static fn($warning): bool => str_contains((string)$warning, 'declares no stylesheet')));
+foreach (['no css list' => null, 'an empty css list' => []] as $label => $css) {
+    $bare = is_array($manifest) ? $manifest : [];
+    unset($bare['assets']['css']);
+    if ($css !== null) {
+        $bare['assets']['css'] = $css;
+    }
+    $bareHealth = bms_public_theme_package_health($bare);
+    $expect(count($noStylesheet($bareHealth)) === 1 && !empty($bareHealth['valid']) && ($bareHealth['errors'] ?? ['x']) === [],
+        'Theme Health warns about a theme with ' . $label . ', and the theme can still be activated (' . implode('; ', (array)($bareHealth['warnings'] ?? [])) . ')');
+}
+$expect($noStylesheet($health) === [], 'Theme Health gives no stylesheet warning for Midnight Ledger, which declares one');
+$theming = (string)@file_get_contents($root . '/docs/THEMING.md');
+$example = preg_match('/^## Theme manifest\n.*?^```json\n(.*?)^```/ms', $theming, $match) === 1 ? json_decode($match[1], true) : null;
+$missing = [];
+foreach (['name', 'slug', 'version', 'author', 'description', 'screenshot'] as $field) {
+    if (!is_array($example) || trim((string)($example[$field] ?? '')) === '') {
+        $missing[] = $field;
+    }
+}
+$exampleCss = is_array($example) ? array_filter((array)($example['assets']['css'] ?? []), static fn($asset): bool => trim((string)$asset) !== '') : [];
+$expect(is_array($example) && $missing === [] && $exampleCss !== [],
+    'docs/THEMING.md\'s example manifest declares a stylesheet and the metadata Theme Health requires'
+    . (is_array($example) ? ($missing === [] ? '' : ' (missing: ' . implode(', ', $missing) . ')') . ($exampleCss !== [] ? '' : ' (no stylesheet)') : ' (no example JSON found)'));
+
 // 2. The declarative fixtures hold their own presentation only.
 foreach (['profile-editorial', 'profile-split'] as $fixture) {
     $relative = 'scripts/fixtures/declarative-themes/' . $fixture . '/assets/css/theme.css';
@@ -179,6 +216,39 @@ foreach ($themeStylesheets as $file) {
     $expect($candidates === [], 'No rule of ' . $file . ' is statically unmatched while nothing uses its custom properties (' . count($candidates) . ' rules, ' . $lines . ' lines'
         . ($candidates === [] ? '' : ', such as ' . implode('; ', array_map(static fn(array $rule): string => $rule['line'] . ' ' . substr(bac_squash($rule['selector_text']), 0, 60), array_slice($candidates, 0, 5)))) . ')');
 }
+
+// No selector of a rule names markup core never emits (Work 66D).
+foreach ($themeStylesheets as $file) {
+    $unmatched = [];
+    foreach (bac_parse((string)file_get_contents($root . '/' . $file)) as $rule) {
+        foreach ($rule['selectors'] as $selector) {
+            $missing = bac_selector_unmatched($markup, $selector);
+            if ($missing !== null) {
+                $unmatched[] = $rule['line'] . ' ' . $selector . ' (' . $missing . ')';
+            }
+        }
+    }
+    $expect($unmatched === [], 'No selector of ' . $file . ' names markup core never emits (' . count($unmatched) . ' selectors'
+        . ($unmatched === [] ? '' : ', such as ' . implode('; ', array_slice($unmatched, 0, 5))) . ')');
+}
+
+// 3a. Current-page links follow the accent (Work 66D).
+$current = [];
+$literal = [];
+foreach (bac_parse((string)file_get_contents($root . '/assets/themes/default/assets/css/theme.css')) as $rule) {
+    if (!preg_match('/\[aria-current="page"\]|\.is-active\b/', $rule['selector_text'])) {
+        continue;
+    }
+    $current[] = $rule['line'];
+    foreach ($rule['declarations'] as $declaration) {
+        if (preg_match('/^(?:color|background|background-color|border-color|outline-color|box-shadow)$/', $declaration['property']) === 1
+            && preg_match('/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/', (string)preg_replace('/var\([^()]*\)/', '', $declaration['value'])) === 1) {
+            $literal[] = $rule['line'] . ' ' . $declaration['property'] . ': ' . $declaration['value'];
+        }
+    }
+}
+$expect($current !== [] && $literal === [], 'Midnight Ledger\'s current-page links take their colors from its tokens (' . count($current) . ' rules'
+    . ($literal === [] ? '' : '; literal: ' . implode('; ', $literal)) . ')');
 
 // 4. No declaration always loses, and each token is declared once.
 $sample = "a { margin: 1px; margin: 2px; }\n.b { font-size: 2rem; }\n.b { font-size: clamp(1rem, 2vw, 3rem); }\n"

@@ -27,7 +27,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Mobile shares are limited to 30 in five minutes per network, and registration to 8 failed attempts an hour per network, username, or email address.
 - Search is rate limited per network. The signed-in owner is not limited.
 - With analytics on, the collector records a view only of Home, the Stream and its pages up to the last, and a Stream post or Page while it is published, under its own address. It records at most 60 page views in ten minutes from one network.
-- Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by.
+- Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by. The installer's setup key limit, which runs before the database is set up, keeps its wrong attempts in `_bonumark_stream/tmp/setup-key-attempts.json`, under a keyed hash of each network, and the file is removed once the site is installed.
 - Password reset requests and verification email resends are each limited per account, however a request names it, and per network: 5 an hour each. A refused password reset request gets the usual answer and sends no email.
 - A password reset request or a verification email resend whose text holds an `@` finds an account by its email address only; any other text finds one by its username only.
 - Registration creates at most 10 accounts a day from one network, and the site sends at most 50 verification emails a day. Email address changes are limited to 5 a day per account and 5 a day per network, counted whether or not the new address is in use.
@@ -35,7 +35,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Each signed-in session is bound to the account's credentials. Changing or resetting a password signs out every other session of that account, and Account offers Sign out all other devices. The session that makes the change stays signed in.
 - Each signed-in session is bound to the install that signed it in, by a fingerprint made from the security salt and the table prefix, so two installs that share PHP's session store do not accept each other's sessions. A session gets a new form token whenever it signs in or moves to new credentials.
 - A password reset link stops working once the account's password changes, Sign out all other devices is used, or its email address changes, including when a change is asked for.
-- Each email address belongs to one account. Changing your own address needs your current password, and a new address takes effect only after its confirmation link is opened.
+- Each email address belongs to one account. Changing your own address needs your current password. On Account and Admin → Account, a new address takes effect only after its confirmation link is opened. In Admin → Comments → Commenter accounts, the owner sets an account's address directly, and it takes effect at once, their own included.
 - Changing your password or email address, and resetting your own password in Admin, need your current password. One account may type 5 wrong current passwords in 15 minutes, and one network 10; past either, the check is refused until the oldest wrong one is 15 minutes old.
 - Verification links work only for accounts that are still waiting for email verification.
 - Registration is disabled by default unless enabled in settings.
@@ -64,7 +64,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - An upgrade interrupted after its database migrations begin resumes only with the exact release ZIP that started it, unless the owner explicitly accepts a different package.
 - Web requests turn PHP's `display_errors` off as they start, so a visitor never sees PHP's error messages; the error log keeps them. A public page that fails shows a general notice.
 
-Nginx deployments should start with `docs/server/NGINX.md` and the shipped configuration example. Other web servers must provide equivalent deny rules for private folders, `scripts/`, and config files. Shipped test scripts are CLI-only and must not be exposed through the web server.
+Nginx deployments should start with `docs/server/NGINX.md` and the shipped configuration example. Other web servers must provide equivalent deny rules for private folders, `scripts/`, and config files. Release packages hold no test scripts. The tools a package keeps in `scripts/` refuse to run outside the command line and must not be exposed through the web server.
 
 ## Account model
 

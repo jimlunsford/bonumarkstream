@@ -76,25 +76,6 @@ body.bonumark-admin .content-list-summary {
   justify-content: flex-end;
 }
 
-body.bonumark-admin .content-list-sort-link {
-  align-items: center;
-  border: 1px solid var(--admin-border);
-  border-radius: 9px;
-  color: var(--admin-text);
-  display: inline-flex;
-  font-weight: 750;
-  min-height: 38px;
-  padding: 7px 11px;
-  text-decoration: none;
-}
-
-body.bonumark-admin .content-list-sort-link:hover,
-body.bonumark-admin .content-list-sort-link:focus-visible {
-  background: var(--admin-surface-2);
-  border-color: var(--admin-accent-dark);
-  color: var(--admin-text);
-}
-
 body.bonumark-admin .content-record-list {
   background: var(--admin-bg);
 }

@@ -472,7 +472,6 @@ body.bonumark-public .stream-compose-tool.is-active {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
   color: var(--ledger-accent);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-tool-icon,
@@ -563,7 +562,6 @@ body.bonumark-public .stream-compose-more-item:focus-visible {
   border: 0;
   background: var(--ledger-accent-soft);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-advanced[hidden] {
@@ -605,7 +603,6 @@ body.bonumark-public .stream-compose-advanced-close:focus-visible {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-advanced-grid {
@@ -783,7 +780,6 @@ body.bonumark-public .stream-compose-schedule-cancel:hover,
 body.bonumark-public .stream-compose-schedule-cancel:focus-visible {
   border-color: var(--ledger-accent-line);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-preview:empty {
@@ -912,7 +908,6 @@ body.bonumark-public .stream-card-avatar {
 }
 
 body.bonumark-public .stream-card-avatar img,
-body.bonumark-public .stream-avatar,
 body.bonumark-public .avatar {
   width: 100%;
   height: 100%;
@@ -945,7 +940,6 @@ body.bonumark-public .stream-author-initials {
 }
 
 body.bonumark-public .stream-card-avatar .stream-author-initials,
-body.bonumark-public .profile-avatar .stream-author-initials,
 body.bonumark-public .account-avatar .stream-author-initials,
 body.bonumark-public .account-avatar-preview .stream-author-initials,
 body.bonumark-public .comment-avatar .stream-author-initials {
@@ -1106,7 +1100,7 @@ body.bonumark-public .stream-inline-edit textarea {
   line-height: 1.55;
 }
 body.bonumark-public .stream-inline-edit textarea:focus {
-  outline: 2px solid var(--ledger-accent-line);
+  outline: 2px solid var(--ledger-accent);
   outline-offset: 2px;
   border-color: var(--ledger-accent-line);
 }
@@ -1155,9 +1149,14 @@ body.bonumark-public .stream-inline-edit-cancel:focus-visible {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
 }
-body.bonumark-public .stream-inline-edit-save:hover,
-body.bonumark-public .stream-inline-edit-save:focus-visible {
+body.bonumark-public .stream-inline-edit-save:hover {
   filter: brightness(1.06);
+}
+
+/* A filter would change the outline's colour with the button's. */
+body.bonumark-public .stream-inline-edit-cancel:focus-visible,
+body.bonumark-public .stream-inline-edit-save:focus-visible {
+  filter: none;
 }
 body.bonumark-public .stream-inline-edit button:disabled {
   cursor: wait;
@@ -1265,7 +1264,6 @@ body.bonumark-public .stream-doc-chip {
 /* State, profile, account, search, comments */
 body.bonumark-public .stream-state-card,
 body.bonumark-public .profile-card,
-body.bonumark-public .profile-section,
 body.bonumark-public .stream-comments,
 body.bonumark-public .stream-comments-mount,
 body.bonumark-public .search-card,
@@ -1279,7 +1277,6 @@ body.bonumark-public .account-card {
 
 body.bonumark-public .stream-state-card h1,
 body.bonumark-public .stream-state-card h2,
-body.bonumark-public .profile-section h2,
 body.bonumark-public .comments-header h2 {
   margin: 0 0 0.45rem;
   font-family: var(--ledger-serif);
@@ -1293,13 +1290,11 @@ body.bonumark-public .profile-header {
   gap: 1rem;
 }
 
-body.bonumark-public .profile-avatar,
 body.bonumark-public .account-avatar {
   width: 64px;
   height: 64px;
 }
 
-body.bonumark-public .profile-list,
 body.bonumark-public .comment-list {
   list-style: none;
   margin: 0;
@@ -1308,7 +1303,6 @@ body.bonumark-public .comment-list {
   gap: 0.7rem;
 }
 
-body.bonumark-public .profile-list li,
 body.bonumark-public .comment-item {
   margin: 0;
   padding: 0.85rem;
@@ -1416,7 +1410,6 @@ body.bonumark-public .footer-separator {
 }
 
 /* Admin/account form leftovers used by public account route */
-body.bonumark-public .avatar-upload-row,
 body.bonumark-public .comment-form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1631,14 +1624,14 @@ body.bonumark-public .account-empty {
 body.bonumark-public .stream-site-nav .site-nav-list li.is-active a,
 body.bonumark-public .stream-site-nav .site-nav-list a.is-active,
 body.bonumark-public .stream-site-nav .site-nav-list a[aria-current="page"] {
-  color: #fff7ed;
-  border-color: rgba(249, 115, 22, 0.5);
-  background: rgba(249, 115, 22, 0.14);
+  color: var(--ledger-text);
+  border-color: var(--ledger-line-strong);
+  background: var(--ledger-accent-soft);
 }
 
 body.bonumark-public .site-footer a.is-active,
 body.bonumark-public .site-footer a[aria-current="page"] {
-  color: #fed7aa;
+  color: var(--ledger-text);
 }
 
 /* Profile identity */
@@ -1717,7 +1710,6 @@ body.bonumark-public .profile-hero h1 {
 }
 
 body.bonumark-public .profile-handle,
-body.bonumark-public .profile-muted,
 body.bonumark-public .profile-location {
   margin: 0;
   color: var(--ledger-dim);
@@ -1797,8 +1789,7 @@ body.bonumark-public .profile-link-list {
   gap: 0.65rem;
 }
 
-body.bonumark-public .profile-action-link,
-body.bonumark-public .profile-panel-link {
+body.bonumark-public .profile-action-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1810,8 +1801,7 @@ body.bonumark-public .profile-panel-link {
   font-weight: 700;
 }
 
-body.bonumark-public .profile-action-link:hover,
-body.bonumark-public .profile-panel-link:hover {
+body.bonumark-public .profile-action-link:hover {
   border-color: var(--ledger-accent-line);
   color: var(--ledger-text-strong);
   text-decoration: none;
@@ -2351,7 +2341,6 @@ body.bonumark-public .stream-compose-link-preview-dismiss:hover,
 body.bonumark-public .stream-compose-link-preview-dismiss:focus-visible {
   border-color: var(--ledger-accent);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-link-preview-inner.no-image .stream-compose-link-preview-body {
@@ -2360,14 +2349,12 @@ body.bonumark-public .stream-compose-link-preview-inner.no-image .stream-compose
 
 /* Imported body media compatibility */
 body.bonumark-public .stream-card-content figure,
-body.bonumark-public .ledger-page-content figure,
-body.bonumark-public .stream-page-content figure {
+body.bonumark-public .ledger-page-content figure {
   margin: 1rem 0;
 }
 
 body.bonumark-public .stream-card-content img,
-body.bonumark-public .ledger-page-content img,
-body.bonumark-public .stream-page-content img {
+body.bonumark-public .ledger-page-content img {
   display: block;
   width: auto;
   max-width: 100%;
@@ -2388,8 +2375,7 @@ body.bonumark-public .site-tagline a:focus {
 
 /* Public content rendering */
 body.bonumark-public .ledger-page-content a,
-body.bonumark-public .site-page-content a,
-body.bonumark-public .stream-page-content a {
+body.bonumark-public .site-page-content a {
   color: var(--ledger-accent);
   text-decoration: none;
 }
@@ -2397,16 +2383,13 @@ body.bonumark-public .stream-page-content a {
 body.bonumark-public .ledger-page-content a:hover,
 body.bonumark-public .ledger-page-content a:focus-visible,
 body.bonumark-public .site-page-content a:hover,
-body.bonumark-public .site-page-content a:focus-visible,
-body.bonumark-public .stream-page-content a:hover,
-body.bonumark-public .stream-page-content a:focus-visible {
+body.bonumark-public .site-page-content a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
 
 body.bonumark-public .ledger-page-content blockquote,
-body.bonumark-public .site-page-content blockquote,
-body.bonumark-public .stream-page-content blockquote {
+body.bonumark-public .site-page-content blockquote {
   margin: 1.25rem 0;
   padding: 0.35rem 0 0.35rem 1rem;
   border-left: 3px solid var(--ledger-accent);
@@ -2414,20 +2397,17 @@ body.bonumark-public .stream-page-content blockquote {
 }
 
 body.bonumark-public .ledger-page-content blockquote > *:first-child,
-body.bonumark-public .site-page-content blockquote > *:first-child,
-body.bonumark-public .stream-page-content blockquote > *:first-child {
+body.bonumark-public .site-page-content blockquote > *:first-child {
   margin-top: 0;
 }
 
 body.bonumark-public .ledger-page-content blockquote > *:last-child,
-body.bonumark-public .site-page-content blockquote > *:last-child,
-body.bonumark-public .stream-page-content blockquote > *:last-child {
+body.bonumark-public .site-page-content blockquote > *:last-child {
   margin-bottom: 0;
 }
 
 body.bonumark-public .ledger-page-content .markdown-table-wrap,
-body.bonumark-public .site-page-content .markdown-table-wrap,
-body.bonumark-public .stream-page-content .markdown-table-wrap {
+body.bonumark-public .site-page-content .markdown-table-wrap {
   max-width: 100%;
   margin: 1.35rem 0;
   overflow-x: auto;
@@ -2437,8 +2417,7 @@ body.bonumark-public .stream-page-content .markdown-table-wrap {
 }
 
 body.bonumark-public .ledger-page-content table,
-body.bonumark-public .site-page-content table,
-body.bonumark-public .stream-page-content table {
+body.bonumark-public .site-page-content table {
   width: 100%;
   min-width: 34rem;
   border-collapse: collapse;
@@ -2448,9 +2427,7 @@ body.bonumark-public .stream-page-content table {
 body.bonumark-public .ledger-page-content th,
 body.bonumark-public .ledger-page-content td,
 body.bonumark-public .site-page-content th,
-body.bonumark-public .site-page-content td,
-body.bonumark-public .stream-page-content th,
-body.bonumark-public .stream-page-content td {
+body.bonumark-public .site-page-content td {
   padding: 0.72rem 0.85rem;
   border-bottom: 1px solid var(--ledger-line);
   text-align: left;
@@ -2458,21 +2435,18 @@ body.bonumark-public .stream-page-content td {
 }
 
 body.bonumark-public .ledger-page-content th,
-body.bonumark-public .site-page-content th,
-body.bonumark-public .stream-page-content th {
+body.bonumark-public .site-page-content th {
   color: var(--ledger-text);
   font-weight: 850;
 }
 
 body.bonumark-public .ledger-page-content tr:last-child td,
-body.bonumark-public .site-page-content tr:last-child td,
-body.bonumark-public .stream-page-content tr:last-child td {
+body.bonumark-public .site-page-content tr:last-child td {
   border-bottom: 0;
 }
 
 body.bonumark-public .ledger-page-content code,
-body.bonumark-public .site-page-content code,
-body.bonumark-public .stream-page-content code {
+body.bonumark-public .site-page-content code {
   padding: 0.12rem 0.34rem;
   border: 1px solid var(--ledger-line);
   border-radius: 0.45rem;
@@ -2481,8 +2455,7 @@ body.bonumark-public .stream-page-content code {
 }
 
 body.bonumark-public .ledger-page-content pre,
-body.bonumark-public .site-page-content pre,
-body.bonumark-public .stream-page-content pre {
+body.bonumark-public .site-page-content pre {
   margin: 1.25rem 0;
   padding: 1rem;
   border: 1px solid var(--ledger-line);
@@ -2492,7 +2465,6 @@ body.bonumark-public .stream-page-content pre {
 
 body.bonumark-public .ledger-page-content pre code,
 body.bonumark-public .site-page-content pre code,
-body.bonumark-public .stream-page-content pre code,
 body.bonumark-public .stream-card-content pre code {
   padding: 0;
   border: 0;
@@ -2503,16 +2475,13 @@ body.bonumark-public .stream-card-content pre code {
 body.bonumark-public .ledger-page-content ul,
 body.bonumark-public .ledger-page-content ol,
 body.bonumark-public .site-page-content ul,
-body.bonumark-public .site-page-content ol,
-body.bonumark-public .stream-page-content ul,
-body.bonumark-public .stream-page-content ol {
+body.bonumark-public .site-page-content ol {
   margin: 1rem 0;
   padding-left: 1.4rem;
 }
 
 body.bonumark-public .ledger-page-content li + li,
-body.bonumark-public .site-page-content li + li,
-body.bonumark-public .stream-page-content li + li {
+body.bonumark-public .site-page-content li + li {
   margin-top: 0.22rem;
 }
 
@@ -2520,9 +2489,7 @@ body.bonumark-public .stream-page-content li + li {
 body.bonumark-public .ledger-page-content li > ul,
 body.bonumark-public .ledger-page-content li > ol,
 body.bonumark-public .site-page-content li > ul,
-body.bonumark-public .site-page-content li > ol,
-body.bonumark-public .stream-page-content li > ul,
-body.bonumark-public .stream-page-content li > ol {
+body.bonumark-public .site-page-content li > ol {
   margin: 0.22rem 0 0;
 }
 
@@ -2543,8 +2510,7 @@ body.bonumark-public .stream-compose-link-preview-body,
 body.bonumark-public .site-page-card,
 body.bonumark-public .site-page-content,
 body.bonumark-public .ledger-page-card,
-body.bonumark-public .ledger-page-content,
-body.bonumark-public .stream-page-content {
+body.bonumark-public .ledger-page-content {
   max-width: 100%;
   min-width: 0;
 }
@@ -2573,10 +2539,6 @@ body.bonumark-public .site-page-content,
 body.bonumark-public .site-page-content p,
 body.bonumark-public .site-page-content li,
 body.bonumark-public .site-page-content blockquote,
-body.bonumark-public .stream-page-content,
-body.bonumark-public .stream-page-content p,
-body.bonumark-public .stream-page-content li,
-body.bonumark-public .stream-page-content blockquote,
 body.bonumark-public .stream-link-preview-title,
 body.bonumark-public .stream-link-preview-description,
 body.bonumark-public .stream-link-preview-url,
@@ -2594,17 +2556,14 @@ body.bonumark-public .stream-card-content code,
 body.bonumark-public .ledger-page-content pre,
 body.bonumark-public .ledger-page-content code,
 body.bonumark-public .site-page-content pre,
-body.bonumark-public .site-page-content code,
-body.bonumark-public .stream-page-content pre,
-body.bonumark-public .stream-page-content code {
+body.bonumark-public .site-page-content code {
   white-space: pre-wrap;
   word-break: normal;
 }
 
 body.bonumark-public .stream-card-content pre,
 body.bonumark-public .ledger-page-content pre,
-body.bonumark-public .site-page-content pre,
-body.bonumark-public .stream-page-content pre {
+body.bonumark-public .site-page-content pre {
   max-width: 100%;
   overflow-x: auto;
 }
@@ -2619,9 +2578,7 @@ body.bonumark-public .stream-page-content pre {
   body.bonumark-public .ledger-page-content ul,
   body.bonumark-public .ledger-page-content ol,
   body.bonumark-public .site-page-content ul,
-  body.bonumark-public .site-page-content ol,
-  body.bonumark-public .stream-page-content ul,
-  body.bonumark-public .stream-page-content ol {
+  body.bonumark-public .site-page-content ol {
     padding-left: 1.25rem;
   }
 }
@@ -2670,8 +2627,7 @@ body.bonumark-public .site-page-card,
 body.bonumark-public .ledger-page-header,
 body.bonumark-public .site-page-header,
 body.bonumark-public .ledger-page-content,
-body.bonumark-public .site-page-content,
-body.bonumark-public .stream-page-content {
+body.bonumark-public .site-page-content {
   min-width: 0;
   max-width: 100%;
 }
@@ -2689,8 +2645,7 @@ body.bonumark-public .site-page-content h2,
 body.bonumark-public .site-page-content h3,
 body.bonumark-public .site-page-content h4,
 body.bonumark-public .ledger-page-content p,
-body.bonumark-public .site-page-content p,
-body.bonumark-public .stream-page-content p {
+body.bonumark-public .site-page-content p {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -2702,10 +2657,8 @@ body.bonumark-public .site-page-card {
 
 body.bonumark-public .ledger-page-content .markdown-table-wrap,
 body.bonumark-public .site-page-content .markdown-table-wrap,
-body.bonumark-public .stream-page-content .markdown-table-wrap,
 body.bonumark-public .ledger-page-content pre,
-body.bonumark-public .site-page-content pre,
-body.bonumark-public .stream-page-content pre {
+body.bonumark-public .site-page-content pre {
   width: 100%;
 }
 
@@ -2733,8 +2686,7 @@ body.bonumark-public .stream-page-content pre {
   }
 
   body.bonumark-public .ledger-page-content,
-  body.bonumark-public .site-page-content,
-  body.bonumark-public .stream-page-content {
+  body.bonumark-public .site-page-content {
     font-size: 1rem;
     line-height: 1.68;
   }
@@ -2751,8 +2703,7 @@ body.bonumark-public .stream-media-gallery {
 body.bonumark-public .stream-media-gallery-item {
   background: var(--ledger-bg-2);
 }
-body.bonumark-public .stream-media-gallery-item:hover .stream-media-gallery-image,
-body.bonumark-public .stream-media-gallery-item:focus-visible .stream-media-gallery-image {
+body.bonumark-public .stream-media-gallery-item:hover .stream-media-gallery-image {
   opacity: 0.92;
 }
 
@@ -2771,7 +2722,6 @@ body.bonumark-public .stream-compose-preview-actions button:hover,
 body.bonumark-public .stream-compose-preview-actions button:focus-visible {
   border-color: var(--ledger-accent-line);
   color: var(--ledger-text);
-  outline: none;
 }
 
 /* Profile featured work */
@@ -2933,7 +2883,11 @@ body.bonumark-public .profile-photo-link:focus-visible {
   border-color: var(--ledger-accent-line);
   opacity: 0.96;
   transform: translateY(-1px);
-  outline: none;
+}
+
+/* A focused photo is not faded, which would fade its outline. */
+body.bonumark-public .profile-photo-link:focus-visible {
+  opacity: 1;
 }
 body.bonumark-public .profile-photo-caption {
   color: var(--ledger-dim);
@@ -3002,7 +2956,6 @@ body.bonumark-public .account-form .profile-photo-move:hover,
 body.bonumark-public .account-form .profile-photo-move:focus-visible {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
-  outline: none;
 }
 body.bonumark-public .account-form .profile-photo-move:disabled {
   opacity: 0.38;
@@ -3373,8 +3326,7 @@ body.bonumark-public .profile-interest-list {
 }
 
 body.bonumark-public .profile-interest-list li,
-body.bonumark-public .profile-action-link,
-body.bonumark-public .profile-panel-link {
+body.bonumark-public .profile-action-link {
   min-height: 34px;
   padding: 0.48rem 0.72rem;
   font-size: 0.8rem;
@@ -4363,4 +4315,54 @@ body.bonumark-public.context-following-page .following-empty h2 {
   body.bonumark-public.context-following-page .following-media.is-gallery {
     grid-template-columns: 1fr;
   }
+}
+
+/* Midnight Ledger Focus 1.9.11
+   Every control focused from the keyboard draws a 2px outline in the
+   accent, 2px outside its edge. Against the page, card and panel colours
+   the accent reaches 3:1 or more under each accent setting. A text field
+   shows it whenever it has focus, the composer's included. */
+body.bonumark-public :focus-visible {
+  outline: 2px solid var(--ledger-accent);
+  outline-offset: 2px;
+}
+
+/* The composer's Attach button holds a file field that is hidden: the
+   button draws the outline while the field has focus. */
+body.bonumark-public .stream-compose-attach:has(.stream-compose-file:focus-visible) {
+  outline: 2px solid var(--ledger-accent);
+  outline-offset: 2px;
+}
+
+/* Load More's outline is drawn over Back to top, which sits close below. */
+body.bonumark-public .pagination-older a:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+/* A post's menu clips what reaches past its edge, so its items draw the
+   outline just inside their own edge. */
+body.bonumark-public .stream-post-action-item:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A post's media and a gallery clip what reaches past their edge, so a
+   photo there draws the outline just inside its own edge, with a ring of
+   the page colour inside it, so the accent never meets the photo. A
+   focused photo is not faded, which would draw it over the outline. */
+body.bonumark-public .stream-card-media a:focus-visible {
+  position: relative;
+  outline-offset: -2px;
+}
+
+body.bonumark-public .stream-media-gallery-item:focus-visible .stream-media-gallery-image {
+  opacity: 1;
+}
+
+body.bonumark-public .stream-card-media a:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  box-shadow: inset 0 0 0 2px var(--ledger-bg);
+  pointer-events: none;
 }

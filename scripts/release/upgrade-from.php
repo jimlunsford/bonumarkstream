@@ -38,11 +38,12 @@
  *
  * Each site is a disposable install (scripts/fixtures/disposable-site.php):
  * the source is served on a loopback port, installed through its own
- * installer, and given posts, a draft, a Page, a post in Trash and media,
- * and where the source offers them a Local Place, a commenter and a comment,
- * through its own Admin and public forms. Two posts have text whose title
- * the source made short, and the post in Trash too: migrations 0036 and
- * 0037 make those titles again. Then the upgrade runs, and:
+ * installer, and given posts, a draft, a Page, a post in Trash, media and a
+ * custom theme, made active, and where the source offers them a Local
+ * Place, a commenter and a comment, through its own Admin and public forms.
+ * Two posts have text whose title the source made short, and the post in
+ * Trash too: migrations 0036 and 0037 make those titles again. Then the
+ * upgrade runs, and:
  *
  * - it completes on the first attempt and shows the owner no error: the
  *   helper exits 0 and its closing deployment check passes; Admin >
@@ -61,6 +62,11 @@
  * - every post, Page and copy in Trash is still there with its text, every
  *   Stream Post stores its place in the Stream order, and a title that the
  *   source made short has been made again;
+ * - the media item, the commenter, the comment and the Local Place keep
+ *   every column they had, as it was; every setting keeps its value, but
+ *   for those the migrations change on purpose and those the site rewrites
+ *   as it runs; and every file in the media folders, config.php and the
+ *   custom theme's files keep their bytes (scripts/release/upgrade-records.php);
  * - the entry-points crawl requests every entry point with ActivityPub off
  *   and then on, and fails on any answer of 500 or more and on any PHP
  *   error, warning, notice or deprecation, including in the CLI tools.
@@ -88,6 +94,7 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/lib.php';
 require dirname(__DIR__) . '/fixtures/entry-points.php';
+require __DIR__ . '/upgrade-records.php';
 
 const BMU_USAGE = "Usage:\n"
     . "  php scripts/release/upgrade-from.php [--path=own|admin|both] [--to=NEW.zip | --build=REVISION] [--supported] [--last] [VERSION...]\n"
@@ -373,6 +380,7 @@ function bmu_add_records(array $site, array &$owner): void
     } else {
         fwrite(STDOUT, '  NOTE v' . trim((string)file_get_contents($root . '/VERSION')) . " has no Admin → New User; the commenter is added after the upgrade.\n");
     }
+    bmu_add_custom_theme($site, $owner);
     ep_set_setting($site, 'analytics_enabled', '1');
 }
 
@@ -388,7 +396,10 @@ function bmu_add_commenter(array $site, array &$owner): void
     bts_pdo()->prepare('UPDATE `' . bts_site($id)['prefix'] . "users` SET " . ($verified ? 'email_verified_at = UTC_TIMESTAMP(), ' : '') . "status = 'active' WHERE username = 'commenter'")->execute();
 }
 
-/** The site's posts, copies in Trash, and migration ledger, as the upgrade checks compare them. */
+/**
+ * The site's posts, copies in Trash, and migration ledger, and the other
+ * records it keeps (bmu_records()), as the upgrade checks compare them.
+ */
 function bmu_state(array $site): array
 {
     $prefix = bts_site($site['id'])['prefix'];
@@ -397,6 +408,7 @@ function bmu_state(array $site): array
         'posts' => $pdo->query('SELECT id, post_type, slug, status, title, content_body FROM `' . $prefix . 'posts` ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
         'trash' => $pdo->query('SELECT id, slug, title, content_body FROM `' . $prefix . 'trash` ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
         'ledger' => $pdo->query('SELECT migration FROM `' . $prefix . 'migrations` ORDER BY migration')->fetchAll(PDO::FETCH_COLUMN),
+        'records' => bmu_records($site),
     ];
 }
 
@@ -638,6 +650,11 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
         $kept = static fn(array $rows): array => array_map(static fn(array $row): array => [$row['id'], $row['slug'], $row['content_body']] + (isset($row['status']) ? [3 => $row['status']] : []), $rows);
         bts_check($kept($after['posts']) === $kept($before['posts']) && $kept($after['trash']) === $kept($before['trash']),
             'Every one of the ' . count($before['posts']) . ' posts and Pages and the ' . count($before['trash']) . ' copies in Trash keeps its slug, status and text');
+        $changes = bmu_records_changes($before['records'], $after['records']);
+        $onPurpose = bmu_settings_changed_on_purpose($before['records'], $after['records']);
+        bts_check($changes === [], 'The upgrade keeps ' . bmu_records_summary($before['records']) . ', each as it was'
+            . ($onPurpose === [] ? '' : ', apart from the settings its migrations change on purpose: ' . implode(', ', $onPurpose))
+            . ($changes === [] ? '' : ":\n    " . implode("\n    ", $changes)));
         try {
             $unkeyed = (int)bts_pdo()->query('SELECT COUNT(*) FROM `' . bts_site($site['id'])['prefix'] . "posts` WHERE post_type = 'stream' AND sort_time IS NULL")->fetchColumn();
         } catch (PDOException) {

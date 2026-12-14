@@ -228,7 +228,7 @@ function bms_import_make_item(array $data): BMS_ImportItem
         $prepared = bms_stream_prepare_metadata_fields($fields, $body, '');
     }
     $itemTitle = $exact && $title !== '' ? $title : (string)$prepared['title'];
-    $itemSlug = $exact && bms_slugify($slug) !== '' ? $slug : (string)$prepared['slug'];
+    $itemSlug = $exact ? $slug : (string)$prepared['slug'];
 
     $item = new BMS_ImportItem(
         $itemTitle,

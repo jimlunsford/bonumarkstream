@@ -18,6 +18,7 @@ Core requirements:
 - PHP 8.2 or newer recommended.
 - MySQL 8.0+ or MariaDB 10.6+.
 - PDO MySQL extension.
+- mbstring extension. The installer refuses to install without it.
 - For production, use a database release that is still receiving vendor security updates.
 - Writable runtime storage as reported by the installer/System Check.
 - Web-server routing for Bonumark clean URLs.
@@ -29,7 +30,6 @@ Optional feature capabilities:
 - ZipArchive: Admin ZIP upgrades, Admin theme ZIP installation, and ZIP-based export features.
 - GD or Imagick: stronger image privacy processing, responsive derivatives, and generated PWA icons.
 - Fileinfo: preferred MIME validation for uploads.
-- mbstring: improves Unicode-aware text operations when available; Bonumark includes core fallbacks when it is absent.
 
 Apache and LiteSpeed use the included `.htaccess` files. Nginx users should start with [`server/NGINX.md`](server/NGINX.md) and the shipped `server/bonumark-stream-nginx.conf` example. Other servers need equivalent routing and deny rules. The database step identifies the connected MySQL/MariaDB family and version and refuses fresh installation below the documented compatibility floor.
 See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matrix and CI coverage.
@@ -158,7 +158,7 @@ RemoteIPInternalProxy 10.0.0.0/8
 
 ### HTTPS behind a proxy
 
-When a proxy or load balancer ends HTTPS and passes requests to the web server over plain HTTP, Bonumark still needs to know that the visitor used HTTPS. Only then does it mark the session, remembered-device, and like cookies `Secure`, and accept Likes and mobile sharing from the site's `https://` pages. The installer also records the site's URL with the scheme it sees.
+When a proxy or load balancer ends HTTPS and passes requests to the web server over plain HTTP, Bonumark still needs to know that the visitor used HTTPS. Only then does it mark the session, remembered-device, and like cookies `Secure`. The installer also records the site's URL with the scheme it sees. Signing in, Likes, and mobile sharing work either way: they compare the host of the page a request came from with the site's, not its scheme.
 
 Bonumark treats a request as HTTPS when:
 

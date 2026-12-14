@@ -139,9 +139,6 @@ try {
     $raw = bms_build_markdown_document($fields, $body);
     $page = bms_parse_markdown_string($raw);
     $slug = bms_slugify((string)($page['slug'] ?? ''));
-    if ($slug === '') {
-        throw new RuntimeException('Bonumark Stream could not create a valid post URL. Add more post text or enter a slug under Advanced.');
-    }
 
     foreach (['draft', 'published', 'scheduled'] as $existingStatus) {
         if (bms_find_database_content_by_slug_status($slug, $existingStatus, 'stream')) {

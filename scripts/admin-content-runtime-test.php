@@ -37,7 +37,10 @@
  * with a theme that has no site-header layout, core's header reads Preview
  * and shows no post count or menu button, also when asked to. The editor's
  * photo gallery travels in order as hidden media_gallery[] fields, and a
- * save keeps the order or stores a new one.
+ * save keeps the order or stores a new one. With memory_limit=128M, Compare
+ * of two 3,000-line versions marks one changed line alone, and with every
+ * line changed shows the old lines as removed, then the new ones as added,
+ * and says so (Work 66D).
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -289,6 +292,8 @@ $site = bts_site_start([
     'timezone' => 'America/Indiana/Indianapolis',
     'config' => ['site_name' => 'Content Fixture', 'site_tagline' => 'Saved tagline', 'site_admin_email' => 'saved@example.test', 'stream_published_at_utc_cutover' => '2025-01-01 00:00:00'],
     'accounts' => ['commenter' => 'commenter'],
+    // An ordinary host's memory limit, under which Compare of long texts must open.
+    'php_ini' => ['memory_limit=128M'],
 ]);
 $prefix = bts_site($site)['prefix'];
 $root = bts_site($site)['root'];
@@ -1158,6 +1163,50 @@ bts_section('Editor photo gallery', static function () use ($site, &$owner, $pdo
     bts_check($response['status'] === 302 && $stored() === [$reordered, $paths[2]], 'Saving a reordered gallery stores the new order, its first photo featured (' . implode(', ', $stored()[0]) . '; featured ' . $stored()[1] . ')');
     $editor = $gallery(bts_request($site, $editorPath, $owner)['body']);
     bts_check($editor['fields'] === $reordered && ($editor['photos'][0] ?? '') === $paths[2] . ' Photo 1', 'The editor opens the saved gallery in its new order (' . implode(', ', $editor['fields']) . ')');
+});
+
+// Compare of long texts (Work 66D): Compare matches the lines between the
+// first and last lines two versions share one by one while that takes at
+// most a million pairs, about 1,000 lines a side, and past that shows them
+// as removed and then added, and says so.
+bts_section('Compare of long texts', static function () use ($site, &$owner): void {
+    $text = static fn(string $line, int $count): array => array_map(static fn(int $n): string => sprintf($line, $n), range(1, $count));
+    $long = $text('Long line %d of the post.', 3000);
+    $edited = $long;
+    $edited[1499] = 'Line 1500 was edited.';
+    $rewritten = $text('Rewritten line %d.', 3000);
+
+    $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+    $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+    bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key,
+        'stream_body' => 'A short start.', 'stream_title' => 'Long Fixture', 'stream_slug' => 'long-fixture', 'stream_submit_action' => 'publish']);
+    $posts = rr_posts($site, 'long-fixture');
+    bts_expect(count($posts) === 1 && $posts[0]['status'] === 'published', 'The composer publishes the post');
+    $file = basename((string)$posts[0]['markdown_path']);
+    /** Save $lines in the editor, then open Compare for the revision that save kept, of the text it replaced. */
+    $saveAndCompare = static function (array $lines) use ($site, &$owner, $file): array {
+        bts_expect(rr_editor_save($site, $owner, 'published', $file, implode("\n", $lines))['status'] === 302, 'The editor saves ' . count($lines) . ' lines');
+        $revisions = rr_revisions($site, 'long-fixture');
+        $started = microtime(true);
+        $compare = bts_request($site, '/admin/compare-revision.php?id=' . (int)end($revisions)['id'], $owner);
+        return [$compare, microtime(true) - $started, count($revisions), (string)end($revisions)['content_body']];
+    };
+    bts_expect($saveAndCompare($long)[2] === 1, 'The first save keeps the short text as a revision');
+
+    [$compare, $seconds, $kept, $replaced] = $saveAndCompare($edited);
+    bts_expect($kept === 2 && rr_text($replaced) === implode("\n", $long), 'The save keeps the 3,000 lines it replaced as a revision');
+    $expected = array_merge(array_map(static fn(string $line): array => ['same', $line], array_slice($long, 0, 1499)),
+        [['removed', $long[1499]], ['added', 'Line 1500 was edited.']],
+        array_map(static fn(string $line): array => ['same', $line], array_slice($long, 1500)));
+    bts_check($compare['status'] === 200 && rr_diff($compare['body']) === $expected && !str_contains($compare['body'], 'differ in too many lines'),
+        sprintf('Compare of 3,000 lines with one changed marks that line alone, line by line (HTTP %d, %.2f s)', $compare['status'], $seconds));
+
+    [$compare, $seconds, $kept, $replaced] = $saveAndCompare($rewritten);
+    bts_expect($kept === 3 && rr_text($replaced) === implode("\n", $edited), 'The save keeps the edited 3,000 lines as a revision');
+    $expected = array_merge(array_map(static fn(string $line): array => ['removed', $line], $edited), array_map(static fn(string $line): array => ['added', $line], $rewritten));
+    bts_check($compare['status'] === 200 && rr_diff($compare['body']) === $expected,
+        sprintf('Compare of 3,000 lines with every line changed shows the old lines as removed and then the new ones as added (HTTP %d, %.2f s)', $compare['status'], $seconds));
+    bts_check(str_contains(rr_flash($compare['body']), 'These versions differ in too many lines to match them one by one.'), 'Compare says it did not match those lines one by one');
 });
 
 bts_finish('Admin Content runtime regression');

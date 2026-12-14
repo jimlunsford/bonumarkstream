@@ -65,6 +65,60 @@ function bms_activitypub_generation_is_live(int $postId, int $generation): bool
         && trim((string)($localObject['deleted_at'] ?? '')) === '';
 }
 
+/**
+ * The object a live publication generation serves, at its object address
+ * and in each Create and Update stored for it: the post's current text. That
+ * is the object the generation stored last, with its Create or its latest
+ * Update, while it was made from the post's text as it is now. Once the
+ * post's text has changed with no Update stored, as when it was edited while
+ * ActivityPub was paused, it is the post as it renders now. So an edit
+ * withdraws the text it replaced. Null when the post is not published.
+ */
+function bms_activitypub_live_object(int $postId, array $localObject): ?array
+{
+    $post = bms_activitypub_find_published_stream_post($postId);
+    if (!is_array($post)) {
+        return null;
+    }
+    $stored = json_decode((string)($localObject['last_object_json'] ?? ''), true, bms_activitypub_json_max_depth());
+    $current = (string)(bms_publication_state($post)['content_hash'] ?? '');
+    if (is_array($stored) && !array_is_list($stored) && $current !== '' && hash_equals((string)($localObject['content_hash'] ?? ''), $current)) {
+        return $stored;
+    }
+    $objectUri = trim((string)($localObject['object_uri'] ?? ''));
+    $publishedAt = trim((string)($localObject['published_at'] ?? ''));
+    $object = bms_activitypub_post_object(array_replace($post, array_filter([
+        'activitypub_object_uri' => $objectUri,
+        'activitypub_publication_generation' => max(1, (int)($localObject['publication_generation'] ?? 1)),
+        'published_at' => $publishedAt,
+    ], static fn($value): bool => $value !== '')), null, false);
+    if ($objectUri !== '') {
+        $object['id'] = $objectUri;
+    }
+    return $object;
+}
+
+/**
+ * A stored activity as it is served while its generation is live: a Create
+ * or an Update carries the generation's current object
+ * (bms_activitypub_live_object()) in place of the one it was sent with, so
+ * an edit withdraws the text it replaced from every activity. Any other
+ * activity is served as stored.
+ */
+function bms_activitypub_served_activity(array $document, array $event): array
+{
+    if (!in_array((string)($document['type'] ?? ''), ['Create', 'Update'], true)) {
+        return $document;
+    }
+    $postId = (int)($event['post_id'] ?? 0);
+    $localObject = bms_activitypub_local_object_generation($postId, (int)($event['publication_generation'] ?? 0));
+    $object = is_array($localObject) ? bms_activitypub_live_object($postId, $localObject) : null;
+    if (is_array($object)) {
+        $document['object'] = array_diff_key($object, ['@context' => true]);
+    }
+    return $document;
+}
+
 function bms_activitypub_highest_publication_generation(PDO $pdo, int $postId): int
 {
     if ($postId < 1) {
@@ -86,7 +140,7 @@ function bms_activitypub_record_permalink_alias(PDO $pdo, int $postId, string $p
 {
     $previousSlug = bms_slugify($previousSlug);
     $currentSlug = bms_slugify($currentSlug);
-    if ($postId < 1 || $previousSlug === '' || $currentSlug === '' || $previousSlug === $currentSlug
+    if ($postId < 1 || $previousSlug === $currentSlug
         || !bms_database_table_exists($pdo, bms_table('activitypub_permalink_aliases'))) {
         return;
     }

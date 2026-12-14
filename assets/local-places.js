@@ -193,10 +193,16 @@
         }
       }
 
-      function requestPosition(callback, forCreate) {
+      // Calls callback with the device's position, or onFailure, if given,
+      // when there is none, after saying why.
+      function requestPosition(callback, forCreate, onFailure) {
         var notify = forCreate ? setCreateStatus : setStatus;
+        var failed = function (message) {
+          notify(message, true);
+          if (onFailure) onFailure();
+        };
         if (!navigator.geolocation) {
-          notify('This browser does not provide location access. You can still choose a saved place.', true);
+          failed('This browser does not provide location access. You can still choose a saved place.');
           return;
         }
         notify('Finding your current location…', false);
@@ -208,7 +214,7 @@
           if (newLongitude) newLongitude.value = longitude.toFixed(7);
           callback(latitude, longitude, accuracy);
         }, function () {
-          notify('Location permission was denied or the device could not provide a location.', true);
+          failed('Location permission was denied or the device could not provide a location.');
         }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
       }
 
@@ -247,6 +253,9 @@
           return;
         }
         if (nearbyButton) nearbyButton.disabled = true;
+        var nearbyReady = function () {
+          if (nearbyButton) nearbyButton.disabled = false;
+        };
         requestPosition(function (latitude, longitude, accuracy) {
           var body = new URLSearchParams();
           body.set('csrf_token', shared.csrfToken(form));
@@ -268,10 +277,8 @@
             });
           }).then(renderNearby).catch(function (error) {
             setStatus(error && error.message ? error.message : 'Nearby places could not be loaded.', true);
-          }).finally(function () {
-            if (nearbyButton) nearbyButton.disabled = false;
-          });
-        });
+          }).finally(nearbyReady);
+        }, false, nearbyReady);
       }
 
       function saveCurrentPlace() {

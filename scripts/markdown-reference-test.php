@@ -212,6 +212,14 @@ $claims = [
         ref_is("a\n- b", "<p>a</p>\n<ul><li>b</li></ul>"),
         ref_has("a\n| x | y |\n| --- | --- |", "<p>a</p>\n<div class=\"markdown-table-wrap\"><table>"),
     ],
+    'A line that starts with three backticks after any indentation ends it too, even when it is not a fence: `a` above a line of four backticks makes two paragraphs.' => [
+        ref_is("a\n````", "<p>a</p>\n<p>````</p>"),
+        ref_is("a\n   ````\nb", "<p>a</p>\n<p>```` b</p>"),
+        ref_is("a\n``` php", "<p>a</p>\n<p>``` php</p>"),
+        ref_is("a\n```c++", "<p>a</p>\n<p>```c++</p>"),
+        // A line of ~~~ does not start with backticks: it joins the paragraph.
+        ref_is("a\n~~~", '<p>a ~~~</p>'),
+    ],
     'A line of `---` directly under a paragraph line joins the paragraph as text.' => [
         ref_is("a\n---", '<p>a ---</p>'),
     ],
@@ -270,6 +278,15 @@ $claims = [
         ref_has('## <b>Bold</b>&<i>it</i>', '<h2 id="bold-it">'),
         ref_has('## Foo<!-- note -->Bar', '<h2 id="foo-bar">'),
         ref_has('## Foo <br> Bar', '<h2 id="foo-bar">'),
+    ],
+    'A `<` that is not followed by a space or a tab starts such a tag, even where none is meant, and the tag runs to its `>`, or to the end of the heading: `## Sizes 5<10` gets the id `sizes-5`, and `## Sizes 5 < 10` gets `sizes-5-10`.' => [
+        ref_is('## Sizes 5<10', '<h2 id="sizes-5">Sizes 5&lt;10</h2>'),
+        ref_is('## Sizes 5 < 10', '<h2 id="sizes-5-10">Sizes 5 &lt; 10</h2>'),
+        ref_has('## Sizes 5<10 > 3 up', '<h2 id="sizes-5-3-up">'),
+        ref_has("## a\t<\tb", '<h2 id="a-b">'),
+        ref_has('## <3 hearts', '<h2 id="section">'),
+        // Code counts in the id, so a < there starts a tag too.
+        ref_has('## `a<b` c', '<h2 id="a">'),
     ],
     'Two headings with the same text get the same id.' => [
         ref_is("## Same\n\n## Same", "<h2 id=\"same\">Same</h2>\n<h2 id=\"same\">Same</h2>"),
@@ -369,6 +386,11 @@ $claims = [
         ref_is('`bms_markdown_to_html()`', '<p><code>bms_markdown_to_html()</code></p>'),
         ref_is('`**a** <b> &amp; [l](/x)`', '<p><code>**a** &lt;b&gt; &amp;amp; [l](/x)</code></p>'),
     ],
+    'A non-breaking space, a reference such as `&nbsp;`, and HTML inside it stay as typed too, even the imported HTML that is tidied elsewhere (see [HTML and special characters](#html-and-special-characters)).' => [
+        ref_is("`a\u{00A0}b &nbsp; &#160; &#xA0;`", "<p><code>a\u{00A0}b &amp;nbsp; &amp;#160; &amp;#xA0;</code></p>"),
+        ref_is('`<noscript>n</noscript> <!-- wp:image --> <picture><img src="/p.png"></picture>`', '<p><code>&lt;noscript&gt;n&lt;/noscript&gt; &lt;!-- wp:image --&gt; &lt;picture&gt;&lt;img src=&quot;/p.png&quot;&gt;&lt;/picture&gt;</code></p>'),
+        ref_is("`<figure>\n<img src=\"/f.png\"></figure>`", '<p><code>&lt;figure&gt; &lt;img src=&quot;/f.png&quot;&gt;&lt;/figure&gt;</code></p>'),
+    ],
     'A code span cannot hold a backtick, because double backticks are not supported.' => [
         ref_is('``a``', '<p>`<code>a</code>`</p>'),
     ],
@@ -389,6 +411,10 @@ $claims = [
     ],
     'Every line inside is kept as typed, indentation included, and no Markdown applies.' => [
         ref_is("```\n  # x\n- *y*\n```", "<pre><code>  # x\n- *y*</code></pre>"),
+    ],
+    'Non-breaking spaces, references such as `&nbsp;`, and HTML stay as typed too, as in a code span.' => [
+        ref_is("```\na\u{00A0}b&nbsp;c\n<noscript>n</noscript>\n<figure><img src=\"/f.png\"></figure>\n```", "<pre><code>a\u{00A0}b&amp;nbsp;c\n&lt;noscript&gt;n&lt;/noscript&gt;\n&lt;figure&gt;&lt;img src=\"/f.png\"&gt;&lt;/figure&gt;</code></pre>"),
+        ref_is("> ```\n> a&nbsp;b\n> ```", '<blockquote><pre><code>a&amp;nbsp;b</code></pre></blockquote>'),
     ],
     'A block without a closing fence runs to the end of the text.' => [
         ref_is("```\na\n\nb", "<pre><code>a\n\nb</code></pre>"),
@@ -516,13 +542,16 @@ $claims = [
     'Leave a blank line above it.' => [
         ref_is("a\n\n---", "<p>a</p>\n<hr>"),
     ],
-    'A table starts with a header line that holds a `|`, directly followed by a separator line: three or more `-` for each column, with a `|` between columns.' => [
+    'A table starts with a header line that holds a `|`, directly followed by a separator line: groups of three or more `-`, with a `|` between groups.' => [
         ref_is("| a | b |\n| --- | --- |", ref_table('<thead><tr><th>a</th><th>b</th></tr></thead><tbody></tbody>')),
         ref_lacks("| a | b |\n| -- | -- |", '<table>'),
         ref_lacks("| a | b |\n\n| --- | --- |", '<table>'),
     ],
-    'A table needs at least two columns.' => [
+    'The separator line needs at least two groups, but the header line alone sets the columns: `| Notes |` above `| --- | --- |` makes a table of one column.' => [
         ref_lacks("| a |\n| --- |", '<table>'),
+        ref_is("| Notes |\n| --- | --- |\n| Crisp |", ref_table('<thead><tr><th>Notes</th></tr></thead><tbody><tr><td>Crisp</td></tr></tbody>')),
+        ref_is("a | b | c\n--- | ---\n1 | 2 | 3", ref_table('<thead><tr><th>a</th><th>b</th><th>c</th></tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody>')),
+        ref_is("a | b\n--- | --- | ---\n1 | 2 | 3", ref_table('<thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody>')),
     ],
     'The `|` at the start and end of each line is optional.' => [
         ref_is("a | b\n--- | ---\nc | d", ref_table('<thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>c</td><td>d</td></tr></tbody>')),
@@ -599,7 +628,7 @@ $claims = [
         ref_is("![i](</m/a\tb.png>)", '<p><img src="/m/a%09b.png" alt="i" loading="lazy" decoding="async"></p>'),
         ref_has("[a](<\thttps://example.com/x\t>)", 'href="https://example.com/x"'),
     ],
-    'A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string.' => [
+    'A link to a file on the site whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string.' => [
         ref_is('[s](/a.MP3?x=1 "t")', '<p><audio controls preload="metadata" src="/a.MP3?x=1"></audio></p>'),
         ref_has('[w](/w.wav)', '<audio'),
         ref_has('[g](/g.ogg)', '<audio'),
@@ -611,6 +640,22 @@ $claims = [
     'The player takes the place of the label and the title.' => [
         ref_is('[s](/a.mp3 "t")', '<p><audio controls preload="metadata" src="/a.mp3"></audio></p>'),
         ref_is('[v](/v.mp4)', '<p><video controls preload="metadata" src="/v.mp4"></video></p>'),
+    ],
+    'A file is on the site when its address is relative, such as `/media/talk.mp3`, or a full address on the site\'s own host and port, such as `https://example.com/media/talk.mp3` for a site at `https://example.com`.' => [
+        ref_is('[Talk](/media/talk.mp3)', '<p><audio controls preload="metadata" src="/media/talk.mp3"></audio></p>'),
+        ref_has('[Talk](media/talk.mp3)', '<audio controls preload="metadata" src="media/talk.mp3">'),
+        // The renderer on its own has no site address; with one, the
+        // public page and the editor's panes are checked here.
+        ref_see('_bonumark_stream/app/markdown.php', 'function bms_markdown_media_on_site(string $href): bool'),
+        ref_see('scripts/editor-markdown-corpus-runtime-test.php', "The server plays a video at the site\\'s own address"),
+    ],
+    'A site at an `http://` address plays its files at `https://` addresses too.' => [
+        ref_see('_bonumark_stream/app/markdown.php', "return \$samePort && (\$scheme === 'https' || \$siteScheme === 'http');"),
+    ],
+    'A link to an audio or video file anywhere else stays a link, with its label and title, because pages play audio and video only from their own site.' => [
+        ref_is('[Talk](https://example.com/talk.mp3 "t")', '<p><a href="https://example.com/talk.mp3" title="t">Talk</a></p>'),
+        ref_is('[A *clip*](http://example.com/clip.webm)', '<p><a href="http://example.com/clip.webm">A <em>clip</em></a></p>'),
+        ref_is('[Mail](mailto:me@example.com?subject=a.mp3)', '<p><a href="mailto:me@example.com?subject=a.mp3">Mail</a></p>'),
     ],
     'Text that starts with `http://` or `https://`, in any letter case, becomes a link to itself.' => [
         ref_is('see https://example.com/x', '<p>see <a href="https://example.com/x">https://example.com/x</a></p>'),
@@ -670,7 +715,13 @@ $claims = [
         ref_see('scripts/media-library-names-runtime-test.php', "'a name that only starts like stored names'"),
         ref_see('scripts/media-library-names-runtime-test.php', "'a name holding %'"),
     ],
-    'When several files match, the newest is shown.' => [
+    'When several files match, the image shows the file at its address\'s `/media/` path or in the year and month folders its address names, and otherwise the newest.' => [
+        // A file at the address's own /media/ path, or in the year and month
+        // folders it names, is looked for first, then the newest by name.
+        ref_see('_bonumark_stream/app/media-lookup.php', "\$candidates[] = trim(substr('/' . \$path, \$position + 1), '/');"),
+        ref_see('_bonumark_stream/app/media-lookup.php', "if (preg_match('#(?:^|/)(\\d{4})/(\\d{2})/#', \$path, \$match) === 1) {"),
+        ref_see('_bonumark_stream/app/media-lookup.php', "\$candidates[] = 'media/' . \$folder . \$basename;"),
+        ref_see('_bonumark_stream/app/media-lookup.php', 'ORDER BY id DESC'),
         ref_see('scripts/media-library-names-runtime-test.php', "'upload name of two files'"),
     ],
     'A `%20` in the address counts as a space there, and each space in the file\'s own address is written as `%20`: `![Old](/media/2019/03/old%20harbor.png)` shows the library file `old harbor.png` at `/media/2019/03/old%20harbor.png`.' => [
@@ -710,6 +761,21 @@ $claims = [
         ref_has('<img src="/q.png" alt="Say &quot;hi&quot; &amp; wave" title="Q&amp;A <draft">', 'alt="Say &quot;hi&quot; &amp; wave" loading="lazy" decoding="async" title="Q&amp;A &lt;draft"'),
         ref_is("<img src='javascript:alert(1)' alt='x'>", '<p></p>'),
         ref_is("<img alt='none'>", '<p></p>'),
+    ],
+    'A value without quotes counts as empty, so `<img src=/media/2026/01/harbor.jpg>` has no address and is removed.' => [
+        ref_is('<img src=/media/2026/01/harbor.jpg>', '<p></p>'),
+        ref_has('<img src=/a.png data-src="/b.png" alt="B">', 'src="/b.png"'),
+        ref_is('<img src="/a.png" alt=Harbor title=T>', '<p><img src="/a.png" alt="Imported image" loading="lazy" decoding="async"></p>'),
+    ],
+    'Each attribute is read where its name first appears as a word followed by `=`, even inside a longer name or another attribute\'s value: in `<img data-src="/a.jpg" src="/b.jpg">`, `src` is `/a.jpg`, and a `data-title` before `title` is read as the title.' => [
+        ref_has('<img data-src="/a.jpg" src="/b.jpg">', 'src="/a.jpg"'),
+        ref_has('<img data-lazy-src="/c.png" src="/a.png" alt="A">', 'src="/c.png"'),
+        ref_has('<img src="/a.png" data-title="DT" title="T">', 'title="DT"'),
+        ref_has('<img src="/a.png" title="T" data-title="DT">', 'title="T"'),
+        ref_has('<img src="/a.png" data-alt="DA" alt="A">', 'alt="DA"'),
+        ref_has("<img alt='a src=\"/b.png\" c' src=\"/a.png\">", 'src="/b.png"'),
+        // Only as a word: xtitle is not title.
+        ref_has('<img src="/a.png" xtitle="X" title="T">', 'title="T"'),
     ],
     'Its address comes from `src`, or else from `data-src`, `data-lazy-src`, `data-original`, `data-full-url`, `data-large-file`, or the first entry of `srcset`.' => [
         ref_has('<img data-src="/b.png" alt="B">', 'src="/b.png"'),
@@ -779,18 +845,27 @@ $claims = [
         ref_has("[a](<docs/my\tnotes.html>)", 'href="docs/my%09notes.html"'),
         ref_has("![a](docs/my\tnotes.png)", 'src="docs/my%09notes.png"'),
     ],
-    'Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out.' => [
+    'Every other address is refused: a link to a refused address keeps its label but points at `#`, and an image with one is left out, unless it names a file of the media library (see [Images](#images)).' => [
         ref_is('[a](javascript:alert(1))', '<p><a href="#">a</a></p>'),
         ref_is('![a](data:image/png,x)', '<p></p>'),
+        // The library is asked before a refused address leaves an image out.
+        ref_see('_bonumark_stream/app/markdown.php', '$resolved = bms_media_resolve_existing_public_relative_from_url($rawSrc);'),
+        ref_see('scripts/media-library-names-runtime-test.php', 'An image at //host/media/ whose file exists here shows that file'),
     ],
-    'Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses that start with `./` or have a `..` part, also when it is written as `%2e%2e`.' => [
+    'Refused addresses include other schemes, such as `javascript:`, `data:`, and `ftp:`; addresses that start with `//`; and addresses without a scheme whose path starts with `./` or has a `..` part, also when it is written as `%2e%2e`.' => [
         ref_has('[a](data:text/html,x)', 'href="#"'),
         ref_has('[a](ftp://x.example/)', 'href="#"'),
         ref_has('[a](//x.example/)', 'href="#"'),
         ref_has('[a](./x)', 'href="#"'),
         ref_has('[a](/a/../b)', 'href="#"'),
+        ref_has('[a](a/../b)', 'href="#"'),
         ref_has('[a](/a/%2e%2e/b)', 'href="#"'),
         ref_has('[a](<javascript:alert(1) x>)', 'href="#"'),
+        // An address with a scheme keeps its .. parts, and a query is not
+        // part of the path.
+        ref_has('[a](https://example.com/a/../b)', 'href="https://example.com/a/../b"'),
+        ref_has('[a](HTTP://example.com/a/%2e%2e/b)', 'href="HTTP://example.com/a/%2e%2e/b"'),
+        ref_has('[a](/a?x=../b)', 'href="/a?x=../b"'),
     ],
     'Text is shown as typed: `<`, `>`, and `&` are escaped, so an HTML tag appears as text.' => [
         ref_is('a <b>c</b> & d', '<p>a &lt;b&gt;c&lt;/b&gt; &amp; d</p>'),
@@ -803,13 +878,21 @@ $claims = [
         ref_has('<img src="/a.png" alt="A">', '<img src="/a.png" alt="A"'),
         ref_is('<picture><img src="/p.png" alt="P"></picture>', '<p><img src="/p.png" alt="P" loading="lazy" decoding="async"></p>'),
     ],
-    'Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed, in alt text and titles too: type the character itself.' => [
+    'Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed, in the alt text and titles of Markdown images and links too: type the character itself.' => [
         ref_is('&amp; &copy; &#8212;', '<p>&amp;amp; &amp;copy; &amp;#8212;</p>'),
         ref_has('![&copy;](/i.png "&amp;")', 'alt="&amp;copy;"'),
         ref_has('![&copy;](/i.png "&amp;")', 'title="&amp;amp;"'),
+        ref_has('[l](/x "&copy;")', 'title="&amp;copy;"'),
     ],
-    'The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.' => [
+    'The exception is the non-breaking space outside code: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.' => [
         ref_is("a\u{00A0}b&nbsp;c&#160;d&#xA0;e", '<p>a b c d e</p>'),
+        ref_is("a&nbsp;b `c&nbsp;d`", '<p>a b <code>c&amp;nbsp;d</code></p>'),
+    ],
+    'In an `<img>` tag, references in the attributes become their characters, as in HTML: `<img src="/a.png" alt="&copy; 2026">` has the alt text `© 2026`.' => [
+        ref_is('<img src="/a.png" alt="&copy; 2026">', '<p><img src="/a.png" alt="© 2026" loading="lazy" decoding="async"></p>'),
+        ref_has('<img src="/a.png" alt="A" title="Q&amp;A &#8212; x">', 'title="Q&amp;A — x"'),
+        // Read with its reference and written escaped once: the same address.
+        ref_has('<img src="/a.png?x=1&amp;y=2" alt="A">', 'src="/a.png?x=1&amp;y=2"'),
     ],
     'Quotation marks, apostrophes, and dashes are shown as typed.' => [
         ref_is("\"q\" 'a' -- ---x", "<p>\"q\" 'a' -- ---x</p>"),
@@ -820,13 +903,24 @@ $claims = [
     'An HTML comment is shown as text.' => [
         ref_is('<!-- c -->', '<p>&lt;!-- c --&gt;</p>'),
     ],
-    'Before the Markdown is read, imported HTML is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.' => [
+    'Before the Markdown is read, imported HTML outside code is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.' => [
+        ref_has("```\n<noscript>n</noscript>\n```", '&lt;noscript&gt;n&lt;/noscript&gt;'),
         ref_lacks('<noscript><img src="/n.png"></noscript>x', 'n.png'),
         ref_lacks("<!-- wp:image -->\n<img src=\"/w.png\" alt=\"w\">\n<!-- /wp:image -->", 'wp:image'),
         ref_has('<picture><source srcset="/s.webp"><img src="/p.png" alt="P"></picture>', 'src="/p.png"'),
         ref_lacks('<picture><source srcset="/s.webp"><img src="/p.png" alt="P"></picture>', 'picture'),
         ref_lacks('<figure><img src="/f.png" alt="F"><figcaption>Cap</figcaption></figure>', 'Cap'),
         ref_has('<figure><img src="/f.png" alt="F"><figcaption>Cap</figcaption></figure>', 'src="/f.png"'),
+    ],
+    'Code inside such an element goes with it.' => [
+        ref_is('<noscript>`n&nbsp;`</noscript>x', '<p>x</p>'),
+        ref_is('<figure>`c`<img src="/f.png" alt="F"></figure>', '<p><img src="/f.png" alt="F" loading="lazy" decoding="async"></p>'),
+    ],
+    'A `<picture>` element that holds no image is removed with everything in it, and a `<figure>` element that holds none loses only its own tags.' => [
+        ref_is('before <picture>Text *em* `c`</picture> after', '<p>before  after</p>'),
+        ref_is("<picture>\n\nPara one\n\n- item\n\n</picture>\nafter", '<p>after</p>'),
+        ref_is('a <figure>Text *em* `c`</figure> b', '<p>a Text <em>em</em> <code>c</code> b</p>'),
+        ref_is('<figure><blockquote>Quote</blockquote><figcaption>Cap</figcaption></figure>', '<p>&lt;blockquote&gt;Quote&lt;/blockquote&gt;&lt;figcaption&gt;Cap&lt;/figcaption&gt;</p>'),
     ],
     'Strikethrough (`~~text~~`), reference links (`[label][1]`), footnotes (`[^1]`), and task-list boxes (`- [ ]`): shown as typed.' => [
         ref_is('~~s~~ [l][1] [^1]', '<p>~~s~~ [l][1] [^1]</p>'),

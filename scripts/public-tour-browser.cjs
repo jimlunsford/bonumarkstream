@@ -13,6 +13,11 @@
 //                pseudo-class of the theme's rules forced on in turn
 //   screenshots  a full-page screenshot of every state at both sizes
 //   styles       a fingerprint of every element's computed style per state
+//   focus        every control Tab can reach, focused from the keyboard:
+//                whether it matches :focus-visible and its outline; and,
+//                once for each kind of control at each size, the pixels of
+//                the outline beside the pixels just outside and just inside
+//                it (see measureFocus)
 //
 // With screenshots, the text of every state is recorded too (texts).
 //
@@ -21,6 +26,7 @@
 const {chromium} = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const [configuration, base, out, rawArguments] = process.argv.slice(2);
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER_RESET !== '1') {
@@ -29,7 +35,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '') || process.env.BMS_DB_DANGER
 const args = rawArguments ? JSON.parse(rawArguments) : {};
 const modes = args.modes || {};
 fs.mkdirSync(out, {recursive: true});
-const result = {configuration, version: '', states: [], missing: [], coverage: {}, styles: {}, stylesheets: {}, texts: {}, errors: [], steps: []};
+const result = {configuration, version: '', states: [], missing: [], coverage: {}, styles: {}, stylesheets: {}, texts: {}, focus: {}, focusPixels: {}, errors: [], steps: []};
 const VIEWPORTS = [['desktop', {width: 1440, height: 900}], ['phone', {width: 390, height: 844}]];
 const THEME_SHEET = /\/assets\/themes\/[a-z0-9-]+\/assets\/css\/[A-Za-z0-9._-]+\.css$/;
 
@@ -97,6 +103,131 @@ function forcedTargets() {
     try { visit(sheet.cssRules); } catch (error) { /* Another origin. */ }
   }
   return Object.fromEntries(Object.entries(out).map(([name, set]) => [name, Array.from(set)]));
+}
+
+// Runs in the page: every control Tab can reach, in document order, kept
+// in window.bmsTourControls for focusControl. Returns how many there are.
+function focusControls() {
+  const selector = 'a[href], area[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [tabindex], [contenteditable]';
+  window.bmsTourControls = Array.from(document.querySelectorAll(selector)).filter((element) => element.tabIndex >= 0
+    && !element.disabled && !(element.matches('input') && element.type === 'hidden') && !element.closest('[inert]')
+    && element.getClientRects().length > 0 && element.checkVisibility({visibilityProperty: true}));
+  return window.bmsTourControls.length;
+}
+
+// Runs in the page: focuses control index in the middle of the viewport and
+// returns what its focus draws. key names its kind: its element, type and
+// classes, and those of its three nearest ancestors. A field that is hidden,
+// such as a file field inside the button that opens it, shows its focus on
+// its label: then shown is 'label', and the outline and the measurements
+// are the label's.
+function focusControl(index) {
+  const control = (window.bmsTourControls || [])[index];
+  if (!control || !control.isConnected || control.getClientRects().length === 0) return null;
+  control.scrollIntoView({block: 'center', inline: 'nearest'});
+  control.focus({preventScroll: true});
+  const controlBox = control.getBoundingClientRect();
+  const hidden = controlBox.width <= 2 || controlBox.height <= 2 || getComputedStyle(control).opacity === '0';
+  const element = hidden && control.closest('label') ? control.closest('label') : control;
+  window.bmsTourShown = element;
+  const name = (node) => node.tagName.toLowerCase() + (node.type && node.matches('input, button') ? '[' + node.type + ']' : '')
+    + Array.from(node.classList).sort().map((item) => '.' + item).join('');
+  const chain = [];
+  for (let node = control.parentElement; node && chain.length < 3; node = node.parentElement) chain.push(name(node));
+  const style = getComputedStyle(element);
+  const text = (control.getAttribute('aria-label') || control.textContent || control.getAttribute('placeholder') || control.getAttribute('name') || element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return {
+    key: name(control) + (element === control ? '' : ' (label)') + ' < ' + chain.join(' < '),
+    label: name(control) + (text ? ' "' + text + '"' : ''),
+    shown: element === control ? (hidden ? 'hidden' : 'itself') : 'label',
+    focused: document.activeElement === control,
+    visible: control.matches(':focus-visible'),
+    outline: {style: style.outlineStyle, width: style.outlineWidth, color: style.outlineColor, offset: style.outlineOffset},
+  };
+}
+
+// Runs in the page: where the focused control's outline is drawn, once its
+// transitions have run: its box in the viewport, the outline's width and
+// offset, and the corner radius its outline follows.
+async function focusGeometry() {
+  const element = window.bmsTourShown || document.activeElement;
+  await Promise.race([
+    Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => null))),
+    new Promise((resolve) => setTimeout(resolve, 600)),
+  ]);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const style = getComputedStyle(element);
+  const box = element.getBoundingClientRect();
+  const radius = Math.max(...['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'].map((property) => {
+    const value = style[property].split(' ')[0];
+    return value.endsWith('%') ? parseFloat(value) / 100 * Math.max(box.width, box.height) : parseFloat(value) || 0;
+  }));
+  return {
+    box: {left: box.left, top: box.top, right: box.right, bottom: box.bottom},
+    width: parseFloat(style.outlineWidth) || 0,
+    offset: parseFloat(style.outlineOffset) || 0,
+    radius: Math.min(radius, box.width / 2, box.height / 2),
+    viewport: {width: window.innerWidth, height: window.innerHeight},
+  };
+}
+
+// The pixels of an 8-bit RGB or RGBA PNG without interlacing, as Chrome
+// writes screenshots: {width, height, rgb(x, y)}.
+function decodePng(png) {
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let channels = 0;
+  const data = [];
+  while (offset < png.length) {
+    const length = png.readUInt32BE(offset);
+    const type = png.toString('latin1', offset + 4, offset + 8);
+    if (type === 'IHDR') {
+      width = png.readUInt32BE(offset + 8);
+      height = png.readUInt32BE(offset + 12);
+      if (png[offset + 16] !== 8 || png[offset + 20] !== 0 || ![2, 6].includes(png[offset + 17])) throw Error('Unexpected PNG format');
+      channels = png[offset + 17] === 6 ? 4 : 3;
+    } else if (type === 'IDAT') {
+      data.push(png.subarray(offset + 8, offset + 8 + length));
+    }
+    offset += 12 + length;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(data));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const value = raw[y * (stride + 1) + 1 + x];
+      const left = x >= channels ? pixels[y * stride + x - channels] : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+      const corner = x >= channels && y > 0 ? pixels[(y - 1) * stride + x - channels] : 0;
+      let predicted = 0;
+      if (filter === 1) predicted = left;
+      else if (filter === 2) predicted = up;
+      else if (filter === 3) predicted = (left + up) >> 1;
+      else if (filter === 4) {
+        const estimate = left + up - corner;
+        const [a, b, c] = [Math.abs(estimate - left), Math.abs(estimate - up), Math.abs(estimate - corner)];
+        predicted = a <= b && a <= c ? left : (b <= c ? up : corner);
+      }
+      pixels[y * stride + x] = (value + predicted) & 255;
+    }
+  }
+  return {width, height, rgb: (x, y) => (x < 0 || y < 0 || x >= width || y >= height ? null : Array.from(pixels.subarray(y * stride + x * channels, y * stride + x * channels + 3)))};
+}
+
+// WCAG 2 contrast of two sRGB colors.
+function contrast(first, second) {
+  const luminance = (rgb) => {
+    const [r, g, b] = rgb.map((part) => {
+      const channel = part / 255;
+      return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
 }
 
 (async () => {
@@ -177,6 +308,84 @@ function forcedTargets() {
     }
   };
 
+  // In focus mode: each control Tab can reach in the state, focused from the
+  // keyboard. A Tab first gives the page keyboard focus, so a control the
+  // test then focuses matches :focus-visible as one reached by Tab does.
+  // Once for each kind of control at each size, the outline is measured in
+  // a screenshot, at every third point along each straight side, or at the
+  // middle of a round side. At each point: the outline's pixel, of the three
+  // across its middle the one nearest its colour, as a curve's edges are
+  // blended; the pixel 1.5 pixels past its outer edge; and the pixel 1 past
+  // its inner edge, in the gap an outline offset by 2 pixels leaves. drawn
+  // counts the points whose outline pixel is within 8 of its colour in each
+  // channel; the others are hidden, under another element or past the edge
+  // of what clips it. At each drawn point the
+  // contrast is the lower of the outline against the pixel outside and
+  // against the pixel inside; contrast is its median over the drawn points,
+  // and lowest its lowest, which a letter next to a link can set.
+  const measured = new Set();
+  const measureFocus = async (name, size) => {
+    await page.keyboard.press('Tab');
+    const count = await page.evaluate(focusControls);
+    const controls = [];
+    for (let index = 0; index < count; index++) {
+      const control = await page.evaluate(focusControl, index);
+      if (!control) continue;
+      controls.push(control);
+      const width = parseFloat(control.outline.width) || 0;
+      if (!control.focused || control.outline.style === 'none' || width <= 0 || measured.has(size + ' ' + control.key)) continue;
+      measured.add(size + ' ' + control.key);
+      const geometry = await page.evaluate(focusGeometry);
+      const {box, offset, radius, viewport} = geometry;
+      const reach = Math.abs(offset) + geometry.width + 3;
+      const clip = {x: Math.max(0, Math.floor(box.left - reach)), y: Math.max(0, Math.floor(box.top - reach))};
+      clip.width = Math.min(viewport.width, Math.ceil(box.right + reach)) - clip.x;
+      clip.height = Math.min(viewport.height, Math.ceil(box.bottom + reach)) - clip.y;
+      if (clip.width < 1 || clip.height < 1) continue;
+      const image = decodePng(await page.screenshot({clip, animations: 'disabled', caret: 'hide'}));
+      const at = (x, y) => image.rgb(x - clip.x, y - clip.y);
+      const color = (/rgba?\(([^)]+)\)/.exec(control.outline.color) || [null, '0, 0, 0'])[1].split(',').slice(0, 3).map((part) => Math.round(parseFloat(part)));
+      const samples = [];
+      // Each side: [from, to] along it; the outline's outer and inner edges
+      // across it; and +1 where inward is the growing coordinate, -1 where
+      // it is the shrinking one.
+      const inset = radius + 2;
+      const sides = [
+        ['x', box.left + inset, box.right - inset, box.top - offset - geometry.width, box.top - offset, 1],
+        ['x', box.left + inset, box.right - inset, box.bottom + offset + geometry.width, box.bottom + offset, -1],
+        ['y', box.top + inset, box.bottom - inset, box.left - offset - geometry.width, box.left - offset, 1],
+        ['y', box.top + inset, box.bottom - inset, box.right + offset + geometry.width, box.right + offset, -1],
+      ];
+      const distance = (pixel) => Math.max(...pixel.map((part, channel) => Math.abs(part - color[channel])));
+      for (const [axis, from, to, outerEdge, innerEdge, inward] of sides) {
+        // A round side has no straight part: its middle point is measured.
+        const [first, last] = Math.ceil(from) <= Math.floor(to) ? [Math.ceil(from), Math.floor(to)] : Array(2).fill(Math.floor((from + to) / 2));
+        const middle = (outerEdge + innerEdge) / 2;
+        for (let along = first; along <= last; along += 3) {
+          const point = (across) => (axis === 'x' ? at(along, Math.floor(across)) : at(Math.floor(across), along));
+          const line = [point(middle - 1), point(middle), point(middle + 1)].filter(Boolean).sort((a, b) => distance(a) - distance(b))[0];
+          const [outside, inside] = [point(outerEdge - inward * 1.5), point(innerEdge + inward)];
+          if (line && outside && inside) samples.push({line, outside, inside});
+        }
+      }
+      const drawn = samples.filter((sample) => distance(sample.line) <= 8);
+      const ratios = drawn.map((sample) => Math.min(contrast(sample.line, sample.outside), contrast(sample.line, sample.inside))).sort((a, b) => a - b);
+      const common = (which) => {
+        const counts = {};
+        for (const sample of drawn) counts[sample[which].join(',')] = (counts[sample[which].join(',')] || 0) + 1;
+        return (Object.entries(counts).sort((a, b) => b[1] - a[1])[0] || [''])[0];
+      };
+      const round = (value) => Math.round(value * 100) / 100;
+      result.focusPixels[size + ' ' + control.key] = {
+        label: control.label, state: name, samples: samples.length, drawn: drawn.length,
+        contrast: ratios.length ? round(ratios[Math.floor((ratios.length - 1) / 2)]) : null, lowest: ratios.length ? round(ratios[0]) : null,
+        outside: common('outside'), inside: common('inside'),
+      };
+    }
+    await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); window.scrollTo(0, 0); });
+    return controls;
+  };
+
   // Record one state at both sizes (or the sizes given): prepare runs after
   // each resize, so a state that a resize closes is opened again.
   const record = async (name, options = {}) => {
@@ -226,6 +435,7 @@ function forcedTargets() {
           await page.waitForTimeout(250);
         }
       }
+      if (modes.focus) result.focus[name + '@' + size] = await measureFocus(name, size);
       if (modes.styles) result.styles[name + '@' + size] = await page.evaluate(styleFingerprints);
       // Coverage counts a rule once an element's style uses it: style every
       // element, the ones in hidden subtrees included.
@@ -411,10 +621,12 @@ function forcedTargets() {
       await attempt(prefix + 'owner-composer-' + panel, async () => {
         await go('/');
         await record(prefix + 'owner-composer-' + panel, {prepare: async () => {
-          if (panel === 'advanced') {
-            await page.locator('[data-stream-more-menu] > summary').click();
+          // Advanced options is in the More menu. Once open, the panel stays
+          // open at the next size, and the menu stays closed.
+          if (!wait || !(await page.locator(wait).count())) {
+            if (panel === 'advanced') await page.locator('[data-stream-more-menu] > summary').click();
+            await page.locator(toggle).first().click();
           }
-          if (!wait || !(await page.locator(wait).count())) await page.locator(toggle).first().click();
           if (wait) await page.locator(wait).first().waitFor();
           await page.mouse.move(-1, -1);
         }});

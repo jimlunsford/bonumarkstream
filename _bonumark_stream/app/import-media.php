@@ -350,15 +350,86 @@ function bms_import_local_url_to_media_path(string $url): string
     return '';
 }
 
-/** @param array<string,string> $cache @return array{body:string,imported:int,removed:int,failed:int,warnings:list<string>} */
-function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy, array &$cache): array
+/**
+ * The remote images of $body that bms_import_apply_media_policy_to_body()
+ * copies with Import media into Media: each image on another site whose
+ * address is not in $cache yet, by its address, with the address it is
+ * fetched from, where each space is written as %20.
+ *
+ * @param array<string,string> $cache
+ * @return array<string,string> address => address to fetch
+ */
+function bms_import_remote_image_fetches(string $body, array $cache): array
+{
+    $fetches = [];
+    bms_markdown_rewrite_references($body, static function (array $reference) use ($cache, &$fetches): ?string {
+        $url = trim($reference['url']);
+        if ($reference['image'] && bms_import_is_remote_http_url($url) && !isset($cache[$url]) && !isset($fetches[$url])) {
+            $fetches[$url] = trim($reference['href']);
+        }
+        return null;
+    }, '[^)\r\n]+?');
+    return $fetches;
+}
+
+/**
+ * Download remote images, from the addresses $fetches gives
+ * (bms_import_remote_image_fetches()): each as a temporary file, as
+ * bms_import_download_remote_image() gives it, or what stopped its
+ * download. An import item's are downloaded before its transaction starts
+ * (bms_import_commit_preview_item()), so no row stays locked while a
+ * download waits for another site.
+ *
+ * @param array<string,string> $fetches address => address to fetch
+ * @return array<string,array{path:string,mime:string,size:int,filename:string}|Throwable>
+ */
+function bms_import_download_remote_images(array $fetches): array
+{
+    $downloads = [];
+    foreach ($fetches as $url => $href) {
+        try {
+            $download = bms_import_download_remote_image($href);
+            $downloads[$url] = $download;
+        } catch (Throwable $e) {
+            $downloads[$url] = $e;
+        }
+    }
+    return $downloads;
+}
+
+/**
+ * Remove the temporary files of downloads that were not copied into Media.
+ *
+ * @param array<string,array{path:string,mime:string,size:int,filename:string}|Throwable> $downloads
+ */
+function bms_import_discard_remote_images(array $downloads): void
+{
+    foreach ($downloads as $download) {
+        if (is_array($download) && is_file((string)$download['path'])) {
+            @unlink((string)$download['path']);
+        }
+    }
+}
+
+/**
+ * Apply an import's media choice to the images and staged media of $body.
+ * A remote image is copied from $downloads when it was downloaded already
+ * (bms_import_download_remote_images()); one that was not is downloaded
+ * now. A download or copy that failed fails each later reference to the
+ * same address, without another download.
+ *
+ * @param array<string,string> $cache
+ * @param array<string,array{path:string,mime:string,size:int,filename:string}|Throwable> $downloads
+ * @return array{body:string,imported:int,removed:int,failed:int,warnings:list<string>}
+ */
+function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy, array &$cache, array &$downloads = []): array
 {
     $mediaPolicy = in_array($mediaPolicy, ['remote', 'import', 'skip'], true) ? $mediaPolicy : 'remote';
     $summary = ['body' => $body, 'imported' => 0, 'removed' => 0, 'failed' => 0, 'warnings' => []];
 
     // An image inside a link follows the media choice as any image does, and
     // the link keeps its address (bms_markdown_rewrite_references()).
-    $summary['body'] = bms_markdown_rewrite_references($body, function (array $reference) use ($mediaPolicy, &$cache, &$summary): ?string {
+    $summary['body'] = bms_markdown_rewrite_references($body, function (array $reference) use ($mediaPolicy, &$cache, &$summary, &$downloads): ?string {
         $isImageMarkup = $reference['image'];
         $alt = trim($reference['label']);
         $url = trim($reference['url']);
@@ -387,7 +458,11 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
                 if ($isStaged) {
                     $localUrl = bms_import_staged_file_to_media($url, $alt);
                 } else {
-                    $download = bms_import_download_remote_image($href);
+                    $download = $downloads[$url] ?? bms_import_download_remote_images([$url => $href])[$url];
+                    if ($download instanceof Throwable) {
+                        $downloads[$url] = $download;
+                        throw $download;
+                    }
                     try {
                         $media = bms_media_upload([
                             'name' => $download['filename'],
@@ -396,6 +471,9 @@ function bms_import_apply_media_policy_to_body(string $body, string $mediaPolicy
                             'error' => UPLOAD_ERR_OK,
                             'size' => $download['size'],
                         ], $alt !== '' ? $alt : 'Imported image', 'Imported from remote import', ['generate_derivatives' => false]);
+                    } catch (Throwable $e) {
+                        $downloads[$url] = $e;
+                        throw $e;
                     } finally {
                         if (is_file($download['path'])) {
                             @unlink($download['path']);

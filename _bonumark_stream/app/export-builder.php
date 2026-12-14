@@ -734,9 +734,6 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
                 unset($row['bms_list_order']);
                 $page = bms_database_row_to_content_page($row);
                 $slug = bms_slugify((string)($page['slug'] ?? ''));
-                if ($slug === '') {
-                    $slug = 'content-' . ((int)$cursor['count'] + 1);
-                }
                 $zipPath = 'markdown/' . $sections[$section] . '/' . $slug . '.md';
                 // The stored document plus the publication fields kept in
                 // database columns: the publication instant and the pin state.
@@ -885,7 +882,7 @@ function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, str
     }
     $zip->addFile(bms_portability_media_manifest_entry(), $mediaManifest, true);
     @unlink($mediaManifest);
-    $zip->addString('markdown/README.txt', "This Markdown export was generated from database-first Bonumark Stream content records. Markdown is export output and import material only.\n\nThis is a content-only export, not a backup. It carries Stream Posts, Pages, and media library details. It does not carry comments, commenter accounts, settings, analytics, Profiles, the Local Places directory, or ActivityPub state. Use server backups of the database and site files for full recovery.\n");
+    $zip->addString('markdown/README.txt', "This Markdown export was generated from database-first Bonumark Stream content records. Markdown is export output and import material only.\n\nThe Markdown is content only, not a backup. It carries Stream Posts, Pages, and media library details, not comments, commenter accounts, settings, analytics, Profiles, the Local Places directory, or ActivityPub state. A Full export also holds database/bonumark.sql, a private copy of the whole database, accounts and their password hashes included: keep a Full export private. Use server backups of the database and site files for full recovery.\n");
     return true;
 }
 

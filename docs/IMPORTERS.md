@@ -49,7 +49,7 @@ Markdown, JSON, and Bonumark export imports preserve an ordered `media_gallery` 
 
 ## Bonumark export and import are content-only
 
-**Admin → System → Export** and **Import** move content between Bonumark Stream sites. They are not a backup. For full recovery, keep server backups of the database and the site files, including `_bonumark_stream/config.php` and `media/`, and restore those.
+**Admin → System → Export** and **Import** move content between Bonumark Stream sites. They are not a backup. The **Database** and **Full** exports also hold a copy of the whole database, accounts with their email addresses and password hashes included, so keep them private. For full recovery, keep server backups of the database and the site files, including `_bonumark_stream/config.php` and `media/`, and restore those.
 
 When Import detects a Bonumark export, it preselects **Use detected status** and **Preserve imported dates when available**. Other formats keep **Import as drafts** preselected. You can change either option before confirming the import.
 
@@ -67,7 +67,7 @@ A **Markdown** export carries the same posts and Pages and the media library det
 
 Every export runs in steps of about ten seconds. A small site's export downloads at once. For a larger one, Export shows the part it is writing and how much of it is done, such as "Writing the static copy of each published Stream Post (part 6 of 15): 2,000 of 5,000 done"; with JavaScript on, the steps run one after another until the download starts, and **Pause** stops after the step that is running; without JavaScript, select **Continue Export** until the download starts. A step that stops part way, at PHP's time limit say, is continued from where the last step saved, and the export holds each file, row, and post once. **Cancel Export** stops the export. The static site of a Static Site or Full export reads the posts in the order the Stream shows them, 50 at a time, so its memory does not grow with the archive, and the export has the same files as before. An export that fails, is canceled, or is replaced by a new one leaves no files behind, and so does signing out. One nobody continues for an hour is removed when Export opens, and anything an export leaves for a day is removed with the other [temporary files](UPGRADING.md#changes-after-v087-not-yet-in-a-build).
 
-Import does not restore comments, commenter accounts, settings, analytics, Profiles, the Local Places directory, or ActivityPub state. Database and Full exports include a private SQL copy of database records for reference; Import never runs it, and it never includes the SMTP password.
+Import does not restore comments, commenter accounts, settings, analytics, Profiles, the Local Places directory, or ActivityPub state. Database and Full exports include a private SQL copy of every table of the site's database: accounts with their email addresses and password hashes, comments, settings, analytics, API token hashes, revisions, and the rest. Import never runs it. Only the SMTP password is left out. Keep these exports private: store them where only you can read them, and never share them.
 
 Details that matter when restoring:
 

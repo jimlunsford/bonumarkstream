@@ -14,8 +14,13 @@
  * generation the activity belongs to: after Move to Drafts, Trash, a
  * permanent delete, a new publication generation, or a status change that
  * sent no Delete, it answers 410 Gone. Where the object is expected, a
- * Tombstone answers, with 410. While the post stays published in the same
- * generation, an edit leaves its Create and Updates served as stored.
+ * Tombstone answers, with 410.
+ *
+ * An edit withdraws the text it replaced (Work 66D). While the post stays
+ * published, its object and every Create and Update stored for its
+ * generation serve the post's current text: the object of its latest
+ * Update, or, once it was edited while ActivityPub was paused, the post as
+ * it renders now. The stored activities themselves are kept as sent.
  *
  * BMS_ACTIVITYPUB_STORED_TEST_SOURCE optionally selects the application tree
  * to test, for example a checkout of an earlier commit. Requires
@@ -97,6 +102,9 @@ function aps_action(string $site, int $postId, string $action, array $arguments 
             case 'publish':
                 bms_publish_file('', $page);
                 break;
+            case 'pause':
+                bms_set_setting('activitypub_paused', (string)$arguments['paused']);
+                break;
             case 'status':
                 // A status change that sends no Delete, as one made while
                 // ActivityPub was off.
@@ -130,9 +138,44 @@ bts_section('A post\'s Create and Updates are served while it is published in th
     $update = aps_get($site, $events[1]['path'] ?? '/');
     bts_check($update['status'] === 200 && ($update['document']['type'] ?? '') === 'Update' && str_contains($update['body'], 'Second harbor text.'), 'The Update is served (' . aps_show($update, 'Second harbor text.') . ')');
     $create = aps_get($site, '/activitypub/activities/create/' . $postId);
-    bts_check($create['status'] === 200 && str_contains($create['body'], 'First harbor text.'), 'While the post is published in the same generation, its Create is still served as stored (' . aps_show($create, 'First harbor text.') . ')');
+    bts_check($create['status'] === 200 && str_contains($create['body'], 'Second harbor text.') && !str_contains($create['body'], 'First harbor text.'), 'While the post is published in the same generation, its Create serves the edited text, not the first (' . aps_show($create, 'First harbor text.') . ')');
     $object = aps_get($site, '/activitypub/objects/' . $postId);
     bts_check($object['status'] === 200 && str_contains($object['body'], 'Second harbor text.'), 'The object holds the edited text (' . aps_show($object, 'Second harbor text.') . ')');
+});
+
+bts_section('An edit withdraws the text it replaced', static function () use ($site, &$owner): void {
+    $postId = aps_publish($site, $owner, 'quay-log', 'First quay text.');
+    bts_expect($postId > 0, 'The composer publishes a post');
+    aps_action($site, $postId, 'edit', ['body' => 'Second quay text.']);
+    aps_action($site, $postId, 'edit', ['body' => 'Third quay text.']);
+    $events = aps_events($site, $postId);
+    bts_check(array_column($events, 'type') === ['Create', 'Update', 'Update'], 'Two edits store two Updates: ' . bts_show(array_column($events, 'type')));
+    $served = [
+        '/activitypub/activities/create/' . $postId => 'The Create',
+        ($events[1]['path'] ?? '/') => 'The first Update',
+        ($events[2]['path'] ?? '/') => 'The second Update',
+        '/activitypub/objects/' . $postId => 'The object',
+    ];
+    foreach ($served as $path => $what) {
+        $response = aps_get($site, $path);
+        $old = array_values(array_filter(['First quay text.', 'Second quay text.'], static fn(string $text): bool => str_contains($response['body'], $text)));
+        bts_check($response['status'] === 200 && str_contains($response['body'], 'Third quay text.') && $old === [], $what . ' serves the current text and none it replaced (' . aps_show($response, 'Third quay text.') . ($old === [] ? '' : ', still holds ' . bts_show($old)) . ')');
+    }
+    $create = aps_get($site, '/activitypub/activities/create/' . $postId);
+    bts_check(($create['document']['id'] ?? '') === 'https://stream.example/activitypub/activities/create/' . $postId && ($create['document']['type'] ?? '') === 'Create' && ($create['document']['object']['id'] ?? '') === 'https://stream.example/activitypub/objects/' . $postId,
+        'The Create keeps its id, its type and its object\'s id: ' . bts_show([$create['document']['id'] ?? null, $create['document']['type'] ?? null, $create['document']['object']['id'] ?? null]));
+    $first = (string)bts_pdo()->query('SELECT payload_json FROM `' . bts_site($site)['prefix'] . 'activitypub_publication_events` WHERE post_id = ' . $postId . ' ORDER BY id ASC LIMIT 1')->fetchColumn();
+    bts_check(str_contains($first, 'First quay text.'), 'The stored Create is kept as it was sent');
+
+    // An edit while ActivityPub is paused stores no Update.
+    aps_action($site, $postId, 'pause', ['paused' => '1']);
+    aps_action($site, $postId, 'edit', ['body' => 'Fourth quay text.']);
+    aps_action($site, $postId, 'pause', ['paused' => '0']);
+    bts_check(count(aps_events($site, $postId)) === 3, 'An edit while ActivityPub is paused stores no Update (' . count(aps_events($site, $postId)) . ' stored)');
+    foreach ($served as $path => $what) {
+        $response = aps_get($site, $path);
+        bts_check($response['status'] === 200 && str_contains($response['body'], 'Fourth quay text.') && !str_contains($response['body'], 'Third quay text.'), $what . ' serves the text edited while ActivityPub was paused (' . aps_show($response, 'Fourth quay text.') . ')');
+    }
 });
 
 bts_section('Move to Drafts: every stored activity of the post is gone', static function () use ($site): void {

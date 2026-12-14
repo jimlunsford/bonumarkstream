@@ -3,6 +3,8 @@
  * Page lifecycle HTTP regression test against a disposable install
  * (scripts/fixtures/disposable-site.php).
  * Includes the Work 32 blocked-publication probe cases as failing assertions.
+ * A Page moves to Trash in one transaction, and its Trash copy keeps its
+ * text (Work 66D).
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -399,6 +401,59 @@ $trashed = $query->fetch(PDO::FETCH_ASSOC);
 bts_expect($row($trashId) === null && $trashed && trim($trashed['content_body']) === 'Original Page body.', 'Page Trash retains its existing body-preservation behavior');
 $trashList = bts_request($site, '/admin/pages.php?status=trash', $owner);
 bts_expect($trashList['status'] === 200 && str_contains($trashList['body'], 'page-trash-fixture'), 'Page Trash remains discoverable');
+
+// Work 66D: a Page moves to Trash in one transaction. A guard table that
+// holds the Page's row makes its removal fail after its Trash copy is
+// written: nothing changes, so no Trash copy is left beside the Page and
+// the Page keeps its terms.
+$trashCopies = static function (string $slug) use ($pdo, $prefix): array {
+    $query = $pdo->prepare("SELECT * FROM `{$prefix}trash` WHERE slug=?");
+    $query->execute([$slug]);
+    return $query->fetchAll(PDO::FETCH_ASSOC);
+};
+$termCount = static function (int $id) use ($pdo, $prefix): int {
+    $query = $pdo->prepare("SELECT COUNT(*) FROM `{$prefix}post_terms` WHERE post_id=?");
+    $query->execute([$id]);
+    return (int)$query->fetchColumn();
+};
+$held = $create($fields('page-trash-held'));
+bms_sync_post_terms((int)$held['id'], ['category' => 'Page', 'tags' => ['Held tag']]);
+$heldTerms = $termCount((int)$held['id']);
+$guard = $prefix . 'page_trash_guard';
+$pdo->exec("CREATE TABLE `{$guard}` (post_id BIGINT UNSIGNED PRIMARY KEY, FOREIGN KEY (post_id) REFERENCES `{$prefix}posts` (id)) ENGINE=InnoDB");
+try {
+    $pdo->prepare("INSERT INTO `{$guard}` (post_id) VALUES (?)")->execute([(int)$held['id']]);
+    $notice($action('page-delete', $held), 'Move to trash failed');
+    bts_check($row((int)$held['id']) === $held && $heldTerms > 0 && $termCount((int)$held['id']) === $heldTerms && $trashCopies('page-trash-held') === [],
+        'When a Page cannot be removed, Move to Trash changes nothing: the Page keeps its row and its ' . $heldTerms . ' terms, and no Trash copy is left (' . count($trashCopies('page-trash-held')) . ' copies, ' . $termCount((int)$held['id']) . ' terms)');
+} finally {
+    $pdo->exec("DROP TABLE IF EXISTS `{$guard}`");
+}
+$notice($action('page-delete', $held), 'Moved page');
+bts_check($row((int)$held['id']) === null && count($trashCopies('page-trash-held')) === 1, 'Once nothing holds it, the Page moves to Trash');
+
+// The Trash copy keeps the Page's text. A key that refuses a Trash copy
+// naming the Page makes the copy with its text fail: the Page stays where
+// it was, and no copy without its text takes its place.
+$kept = $create($fields('page-trash-kept', 'Text kept through Trash.'));
+$refuse = $prefix . 'page_trash_refuse';
+$pdo->exec("CREATE TABLE `{$refuse}` (id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB");
+$pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+$pdo->exec("ALTER TABLE `{$prefix}trash` ADD CONSTRAINT `{$prefix}trash_refuse` FOREIGN KEY (post_id) REFERENCES `{$refuse}` (id)");
+$pdo->exec('SET FOREIGN_KEY_CHECKS=1');
+try {
+    $notice($action('page-delete', $kept), 'Move to trash failed');
+    $copies = $trashCopies('page-trash-kept');
+    bts_check($row((int)$kept['id']) === $kept && $copies === [],
+        'When its Trash copy cannot keep its text, a Page is not moved to Trash and no copy without its text is written (' . count($copies) . ' copies'
+        . ($copies === [] ? '' : ', text ' . bts_show($copies[0]['content_body'] ?? null)) . ')');
+} finally {
+    $pdo->exec("ALTER TABLE `{$prefix}trash` DROP FOREIGN KEY `{$prefix}trash_refuse`");
+    $pdo->exec("DROP TABLE IF EXISTS `{$refuse}`");
+}
+$notice($action('page-delete', $row((int)$kept['id']) ?? $kept), 'Moved page');
+$copies = $trashCopies('page-trash-kept');
+bts_check(count($copies) === 1 && trim((string)$copies[0]['content_body']) === 'Text kept through Trash.', 'Its Trash copy then keeps its text');
 
 // Restoring a Page from Trash gives it back its old id when no row holds that
 // id; when a row does, the Page gets a new id, as before.

@@ -2,12 +2,13 @@
 /**
  * Content portability: the Bonumark export format and how Import restores it.
  *
- * Export and Import are content-only. They carry Stream Posts, Pages, and the
- * media library, and a Full export carries their revisions too (see
- * bms_portability_revision_document()). They never carry comments,
+ * Import is content-only. It restores Stream Posts, Pages, and the media
+ * library, and from a Full export their revisions too (see
+ * bms_portability_revision_document()). It never restores comments,
  * accounts, settings, analytics, Profiles, the Local Places directory, or
- * ActivityPub state. Server backups of the database and files are the full
- * recovery path.
+ * ActivityPub state. The Database and Full exports also hold a private SQL
+ * copy of the whole database (export-builder.php), which Import never runs.
+ * Server backups of the database and files are the full recovery path.
  */
 require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/media.php';
@@ -296,8 +297,7 @@ function bms_portability_post_entry(string $postType, string $status, string $sl
         'page/draft' => 'pages/drafts',
         default => '',
     };
-    $slug = bms_slugify($slug);
-    return $folder !== '' && $slug !== '' ? 'markdown/' . $folder . '/' . $slug . '.md' : '';
+    return $folder !== '' ? 'markdown/' . $folder . '/' . bms_slugify($slug) . '.md' : '';
 }
 
 /** The entry of the revision with $id in a Full export. */
@@ -378,7 +378,7 @@ function bms_portability_read_revision_document(string $json): ?array
     $slug = bms_slugify($text('slug'));
     $createdAt = bms_portability_utc_from_value($text('created_at'));
     $status = $text('status');
-    if ($slug === '' || strlen($slug) > 190 || $createdAt === '' || preg_match('/^[a-z_]{1,30}$/D', $status) !== 1
+    if (strlen($slug) > 190 || $createdAt === '' || preg_match('/^[a-z_]{1,30}$/D', $status) !== 1
         || !array_key_exists('body', $document) || ($document['body'] !== null && !is_string($document['body']))) {
         return null;
     }

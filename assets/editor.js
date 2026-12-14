@@ -280,6 +280,10 @@
     return text.slice(start, end);
   }
 
+  function mdSame(line) {
+    return line;
+  }
+
   function mdRtrim(value) {
     const text = String(value);
     let end = text.length;
@@ -371,6 +375,122 @@
         const images = inner.match(/<img\b[^>]*>/gi);
         return images ? '\n\n' + images.join('\n\n') + '\n\n' : inner;
       });
+  }
+
+  // Code is left as typed (bms_markdown_code_ranges()): the passes over the
+  // whole text skip each line inside a code fence and the text of each code
+  // span. mdCodeRanges() gives them for lines, each without its "\r", as
+  // [line, start, end], with the blocks read from the lines with each
+  // non-breaking space a space, as the renderer reads them.
+  function mdCodeRanges(lines) {
+    if (!lines.some(function (line) { return line.indexOf('`') !== -1; })) { return []; }
+    const maps = [];
+    const read = lines.map(function (line) {
+      const map = [];
+      let at = 0;
+      const value = line.replace(/\u00A0|&nbsp;|&#160;|&#xA0;|&#xa0;/g, function (space, offset) {
+        for (; at <= offset; at += 1) { map.push(at); }
+        at = offset + space.length;
+        return ' ';
+      });
+      for (; at <= line.length; at += 1) { map.push(at); }
+      maps.push(map);
+      return value;
+    });
+    return mdCodeLineRanges(read).map(function (range) {
+      return [range[0], maps[range[0]][range[1]], maps[range[0]][range[2]]];
+    }).filter(function (range) { return range[2] > range[1]; });
+  }
+
+  // bms_markdown_code_line_ranges(), with the blocks of mdParseBlocks().
+  function mdCodeLineRanges(lines) {
+    const ranges = [];
+    function spans(pieces) {
+      mdSpanRanges(pieces).forEach(function (range) { ranges.push(range); });
+    }
+    mdParseBlocks(lines).forEach(function (block) {
+      if (block.kind === 'code') {
+        for (let i = block.start + 1; i < (block.closed ? block.end - 1 : block.end); i += 1) {
+          ranges.push([i, 0, lines[i].length]);
+        }
+      } else if (block.kind === 'paragraph') {
+        spans(lines.slice(block.start, block.end).map(function (line, index) { return [block.start + index, line]; }));
+      } else if (block.kind === 'heading' || block.kind === 'ul' || block.kind === 'ol') {
+        for (let i = block.start; i < block.end; i += 1) { spans([[i, lines[i]]]); }
+      } else if (block.kind === 'table') {
+        // Each cell is read apart, so a code span never runs past a |.
+        for (let i = block.start; i < block.end; i += 1) {
+          if (i === block.start + 1) { continue; }
+          let from = 0;
+          lines[i].split('|').forEach(function (cell) {
+            mdSpanRanges([[i, cell]]).forEach(function (range) { ranges.push([i, from + range[1], from + range[2]]); });
+            from += cell.length + 1;
+          });
+        }
+      } else if (block.kind === 'quote') {
+        const inner = [];
+        const offsets = [];
+        for (let i = block.start; i < block.end; i += 1) {
+          const quoted = lines[i].match(MD_QUOTE)[1];
+          inner.push(quoted);
+          offsets.push(lines[i].length - quoted.length);
+        }
+        mdCodeLineRanges(inner).forEach(function (range) {
+          ranges.push([block.start + range[0], offsets[range[0]] + range[1], offsets[range[0]] + range[2]]);
+        });
+      }
+    });
+    return ranges;
+  }
+
+  // bms_markdown_span_ranges(): the text of the code spans in one piece of
+  // inline text written over the lines pieces ([line, text], in order).
+  function mdSpanRanges(pieces) {
+    const text = pieces.map(function (piece) { return piece[1]; }).join('\n');
+    const ranges = [];
+    if (text.indexOf('`') === -1) { return ranges; }
+    const pattern = /`(\x1A*[^`\x1A][^`]*)`/g;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      const start = match.index + 1;
+      const end = start + match[1].length;
+      let at = 0;
+      pieces.forEach(function (piece) {
+        const lineEnd = at + piece[1].length;
+        if (start < lineEnd && end > at) {
+          ranges.push([piece[0], Math.max(start, at) - at, Math.min(end, lineEnd) - at]);
+        }
+        at = lineEnd + 1;
+      });
+    }
+    return ranges;
+  }
+
+  // bms_markdown_outside_code(): text, written over lines joined by "\n",
+  // with pass run on everything but the ranges of mdCodeRanges(), which stay
+  // as typed.
+  function mdOutsideCode(text, ranges, pass) {
+    if (!ranges.length) { return pass(text); }
+    const starts = [0];
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charAt(i) === '\n') { starts.push(i + 1); }
+    }
+    const nonce = Math.random().toString(36).slice(2);
+    const held = {};
+    let masked = '';
+    let at = 0;
+    ranges.map(function (range) {
+      return [starts[range[0]] + range[1], starts[range[0]] + range[2]];
+    }).sort(function (a, b) { return a[0] - b[0]; }).forEach(function (range, index) {
+      const key = '\x1Abmsph' + nonce + 'cn' + index + '\x1A';
+      held[key] = text.slice(range[0], range[1]);
+      masked += text.slice(at, range[0]) + key;
+      at = range[1];
+    });
+    masked += text.slice(at);
+    return pass(masked).replace(/\x1Abmsph[a-z0-9]+cn\d+\x1A/g, function (key) {
+      return Object.prototype.hasOwnProperty.call(held, key) ? held[key] : key;
+    });
   }
 
   // bms_is_table_start()
@@ -584,10 +704,23 @@
   // imported HTML image is protected, with every block one image spans.
   function mdBuildDocument(markdown) {
     const raw = String(markdown || '').split('\n');
-    const level = mdBuildLevel(raw, raw.map(function (line) {
-      return mdNormalizeSpacing(line.replace(/\r$/, ''));
-    }));
-    const text = raw.join('\n');
+    // Code keeps its non-breaking spaces as typed (mdCodeRanges()).
+    const lines = raw.map(function (line) { return line.replace(/\r$/, ''); });
+    const code = mdCodeRanges(lines);
+    const level = mdBuildLevel(raw, mdOutsideCode(lines.join('\n'), code, function (value) {
+      return mdNormalizeSpacing(value);
+    }).split('\n'));
+    // Imported HTML is looked for outside code, where the renderer tidies
+    // it: each character of code reads as a \x1A here.
+    const text = raw.map(function (line, index) {
+      let kept = line;
+      code.forEach(function (range) {
+        if (range[0] === index) {
+          kept = kept.slice(0, range[1]) + '\x1A'.repeat(range[2] - range[1]) + kept.slice(range[2]);
+        }
+      });
+      return kept;
+    }).join('\n');
     const starts = [];
     let offset = 0;
     raw.forEach(function (line) {
@@ -830,6 +963,29 @@
     return mdTrim(MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written).replace(/ /g, '%20').replace(/\t/g, '%09');
   }
 
+  // bms_markdown_media_on_site(), with the page the editor runs on, which is
+  // on the site, standing for the site's address. Without a page, as in a
+  // test, every address with a scheme counts as elsewhere.
+  function mdMediaOnSite(url) {
+    const value = String(url);
+    if (!/^[A-Za-z][A-Za-z0-9+.\-]*:/.test(value)) { return value.indexOf('//') !== 0; }
+    if (typeof location === 'undefined' || typeof URL === 'undefined') { return false; }
+    let address;
+    try {
+      address = new URL(value);
+    } catch (error) {
+      return false;
+    }
+    const ports = { 'http:': '80', 'https:': '443' };
+    const scheme = address.protocol;
+    const siteScheme = location.protocol;
+    if (!ports[scheme] || !ports[siteScheme] || address.hostname !== location.hostname.toLowerCase()) { return false; }
+    const port = address.port || ports[scheme];
+    const sitePort = location.port || ports[siteScheme];
+    const samePort = port === sitePort || (port === ports[scheme] && sitePort === ports[siteScheme]);
+    return samePort && (scheme === 'https:' || siteScheme === 'http:');
+  }
+
   // bms_media_type_from_url()
   function mdMediaType(url) {
     const path = String(url).split(/[?#]/)[0].toLowerCase();
@@ -998,7 +1154,8 @@
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
         const clean = mdCleanUrl(mdAngleUrl(href));
         const written = source(whole);
-        const type = mdMediaType(clean);
+        // A player plays only what the site holds (mdMediaOnSite()).
+        const type = mdMediaOnSite(clean) ? mdMediaType(clean) : 'file';
         if (type === 'audio' || type === 'video') {
           return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
         }
@@ -1092,11 +1249,17 @@
   // The HTML for the Preview pane and for pasted Markdown. The lines as
   // written, which a line break is read from, keep each non-breaking space
   // as a tab, which the tidying of imported images reads as a space, so
-  // both keep the same lines (bms_markdown_render()).
+  // both keep the same lines (bms_markdown_render()). Both passes leave
+  // code as typed.
   function mdRenderMarkdown(markdown) {
     const text = String(markdown || '').replace(/\r\n?/g, '\n');
-    const lines = mdNormalizeImportedImages(mdNormalizeSpacing(text)).split('\n');
-    return mdRenderLevel(mdBuildLevel(mdNormalizeImportedImages(mdNormalizeSpacing(text, '\t')).split('\n'), lines), false);
+    const code = mdCodeRanges(text.split('\n'));
+    const lines = mdOutsideCode(text, code, function (value) {
+      return mdNormalizeImportedImages(mdNormalizeSpacing(value));
+    }).split('\n');
+    return mdRenderLevel(mdBuildLevel(mdOutsideCode(text, code, function (value) {
+      return mdNormalizeImportedImages(mdNormalizeSpacing(value, '\t'));
+    }).split('\n'), lines), false);
   }
 
   function markdownToHtml(markdown) {
@@ -1741,12 +1904,15 @@
   // than it had, a new line that ends or starts with a whole line of it,
   // after or before a space, is split there again where neither part can
   // start another block. A paragraph reads the same split at any space.
+  //
+  // The pane reads each non-breaking space as a space, so a line compares
+  // the same way: code keeps them as typed (mdCodeRanges).
   function mdKeepLines(level, start, end, texts, read, paragraph) {
     const lines = [];
     let next = start;
     function find(test, from) {
       for (let k = next; k < end; k += 1) {
-        const line = read(level.content[k], k);
+        const line = read(level.content[k], k).replace(/ /g, ' ');
         if (k >= from && line !== '' && test(line)) { return k; }
       }
       return -1;
@@ -1790,10 +1956,6 @@
       lines.push(mdNewLine(lead + text));
     });
     return lines;
-  }
-
-  function mdSame(line) {
-    return line;
   }
 
   // An unclosed fence runs to the end of its level, and stays unclosed
@@ -3185,7 +3347,15 @@
       const uploadStatus = picker.querySelector('[data-media-upload-status]');
       const libraryStatus = picker.querySelector('[data-media-library-status]');
       const endpoint = picker.getAttribute('data-media-endpoint') || '';
-      let uploadShouldInsert = true;
+      // One upload at a time: while one is in progress both upload buttons
+      // are disabled and another press does nothing. Whether an upload
+      // inserts its file is the choice made when it started.
+      let uploadInProgress = false;
+      function setUploadInProgress(inProgress) {
+        uploadInProgress = inProgress;
+        [uploadInsert, uploadOnly].forEach(function (button) { if (button) { button.disabled = inProgress; } });
+        if (uploadForm) { uploadForm.setAttribute('aria-busy', inProgress ? 'true' : 'false'); }
+      }
       function setUploadStatus(message) { if (uploadStatus) { uploadStatus.textContent = message || ''; } }
       function mediaUploadPayload() {
         const payload = new FormData();
@@ -3210,8 +3380,8 @@
           field.value = '';
         });
       }
-      function handleUpload() {
-        if (!uploadForm || !endpoint || !window.fetch) { return; }
+      function handleUpload(insertAfterUpload) {
+        if (uploadInProgress || !uploadForm || !endpoint || !window.fetch) { return; }
         const fileInputForUpload = uploadForm.querySelector('input[type="file"][name="media_file"]');
         if (!fileInputForUpload || !fileInputForUpload.files || !fileInputForUpload.files.length) {
           setUploadStatus('Choose a media file before uploading.');
@@ -3224,6 +3394,7 @@
           payload.append('image_only', '1');
         }
         setUploadStatus('Uploading media...');
+        setUploadInProgress(true);
         fetch(endpoint, { method: 'POST', body: payload, credentials: 'same-origin' })
           .then(function (response) { return response.json().then(function (json) { json.status = response.status; return json; }); })
           .then(function (json) {
@@ -3235,7 +3406,7 @@
             if (libraryStatus) { libraryStatus.textContent = 'Library refreshed.'; }
             resetMediaUploadPanel();
             setUploadStatus(json.message || 'Media uploaded.');
-            if (uploadShouldInsert && json.media) {
+            if (insertAfterUpload && json.media) {
               const pickerMode = picker.getAttribute('data-media-picker-mode') || 'body';
               const completed = pickerMode === 'gallery'
                 ? addMediaToPhotoGallery(root, json.media)
@@ -3245,25 +3416,19 @@
               setMediaTab(picker, 'library');
             }
           })
-          .catch(function () { setUploadStatus('Upload failed. Check the file type and try again.'); });
+          .catch(function () { setUploadStatus('Upload failed. Check the file type and try again.'); })
+          .finally(function () { setUploadInProgress(false); });
       }
       if (uploadOnly) {
-        uploadOnly.addEventListener('click', function () {
-          uploadShouldInsert = false;
-          handleUpload();
-        });
+        uploadOnly.addEventListener('click', function () { handleUpload(false); });
       }
       if (uploadInsert) {
-        uploadInsert.addEventListener('click', function () {
-          uploadShouldInsert = true;
-          handleUpload();
-        });
+        uploadInsert.addEventListener('click', function () { handleUpload(true); });
       }
       if (uploadForm && uploadForm.tagName && uploadForm.tagName.toLowerCase() === 'form') {
         uploadForm.addEventListener('submit', function (event) {
           event.preventDefault();
-          uploadShouldInsert = true;
-          handleUpload();
+          handleUpload(true);
         });
       }
       const dropzone = picker.querySelector('[data-media-dropzone]');
@@ -3418,9 +3583,14 @@
         form.appendChild(keyField);
       }
       const autosaveUrl = root.getAttribute('data-autosave-url') || '';
+      // The server keeps an autosave's time in UTC and sends it without a
+      // zone ("2026-12-14 15:04:05"); a browser would read that as its own
+      // local time. A time without a zone is read as UTC.
       function parseAutosaveTimestamp(value) {
         if (!value) { return 0; }
-        const normalized = String(value).indexOf('T') === -1 ? String(value).replace(' ', 'T') : String(value);
+        let normalized = String(value).trim();
+        if (normalized.indexOf('T') === -1) { normalized = normalized.replace(' ', 'T'); }
+        if (/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(normalized)) { normalized += 'Z'; }
         const parsed = Date.parse(normalized);
         return Number.isNaN(parsed) ? 0 : parsed;
       }
@@ -3610,7 +3780,7 @@
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
             saved.source = 'browser';
-            showRestoreBanner(saved, 'Restored local browser backup from ' + new Date(saved.savedAt || Date.now()).toLocaleString(), 'browser');
+            showRestoreBanner(saved, 'Restored local browser backup from ' + new Date(parseAutosaveTimestamp(saved.savedAt) || Date.now()).toLocaleString(), 'browser');
             return true;
           }
         } catch (error) {}
@@ -3629,7 +3799,7 @@
                 markdown: data.autosave.markdown,
                 savedAt: data.autosave.updated_at,
                 source: 'server'
-              }, 'Restored server autosave from ' + new Date(data.autosave.updated_at || Date.now()).toLocaleString(), 'server');
+              }, 'Restored server autosave from ' + new Date(parseAutosaveTimestamp(data.autosave.updated_at) || Date.now()).toLocaleString(), 'server');
               return true;
             }
             return false;

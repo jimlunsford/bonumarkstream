@@ -18,6 +18,9 @@
  *   writes, so the image shows; the media item keeps its alt text.
  * - A token without media:read can embed only media it uploaded itself: any
  *   other item is refused as one that does not exist.
+ * - With direct publishing off, a post with no status is saved as a draft,
+ *   and a request to publish or schedule one is refused with
+ *   remote_publish_disabled, as Admin's help says (Work 66D).
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -387,6 +390,23 @@ bts_section('A token without media:read embeds only media it uploaded itself', s
     bts_check($read['status'] === 201 && count((array)($read['json']['post']['embedded_media'] ?? [])) === 2, 'A token with media:read embeds an Admin upload and another token\'s (HTTP ' . $read['status'] . ')');
     $scopes = bms_api_token_scope_definitions();
     bts_check(isset($scopes['media:read']) && !empty($scopes['media:read']['available']), 'media:read is a scope Admin offers');
+});
+
+bts_section('With direct publishing off, a request to publish or schedule is refused', static function () use ($pdo, $prefix, $json, $expect, $setting, $full): void {
+    $posts = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts`")->fetchColumn();
+    $setting('remote_posting_direct_publish_enabled', '0');
+    try {
+        $before = $posts();
+        $expect('A post asking to be published is refused', $json('/api/v1/stream/posts', ['content' => 'Publish while off', 'status' => 'published', 'confirm_publish' => true], $full), 403, 'remote_publish_disabled');
+        $expect('A post asking to be scheduled is refused', $json('/api/v1/stream/posts', ['content' => 'Schedule while off', 'status' => 'scheduled', 'scheduled_at' => '2099-01-01T09:00'], $full), 403, 'remote_publish_disabled');
+        $expect('A post with only a publish time is refused', $json('/api/v1/stream/posts', ['content' => 'Publish time while off', 'scheduled_at' => '2099-01-01T09:00'], $full), 403, 'remote_publish_disabled');
+        bts_check($posts() === $before, 'No refused post is saved');
+        $draft = $json('/api/v1/stream/posts', ['content' => 'No status while off'], $full);
+        bts_check($draft['status'] === 201 && ($draft['json']['post']['status'] ?? '') === 'draft' && $posts() === $before + 1,
+            'A post with no status is saved as a draft (HTTP ' . $draft['status'] . ', ' . bts_show($draft['json']['post']['status'] ?? null) . ')');
+    } finally {
+        $setting('remote_posting_direct_publish_enabled', '1');
+    }
 });
 
 bts_finish('API request handling test');

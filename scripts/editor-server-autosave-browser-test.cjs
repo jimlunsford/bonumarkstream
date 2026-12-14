@@ -1,6 +1,6 @@
 // Drives the editors of a disposable install in Chrome until autosave stores
 // each post on the server, then saves it, refused and accepted, and reopens
-// it. Started by scripts/editor-server-autosave-runtime-test.php, which seeds
+// it; then restores another post's server autosave. Started by scripts/editor-server-autosave-runtime-test.php, which seeds
 // the records, reads the database at each point, and checks the results.
 // Every wait has a time limit, and a wait that runs out says what it was
 // waiting for.
@@ -35,7 +35,9 @@ const within = async (what, promise) => {
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
   try {
-    const context = await browser.newContext({viewport: {width: 1440, height: 900}});
+    // The browser's clock is in Asia/Kathmandu, UTC+05:45, so a time read
+    // in the wrong zone shows.
+    const context = await browser.newContext({viewport: {width: 1440, height: 900}, timezoneId: 'Asia/Kathmandu', locale: 'en-US'});
     context.setDefaultTimeout(LIMIT);
     context.setDefaultNavigationTimeout(LIMIT);
     const origin = new URL(base).origin;
@@ -124,6 +126,16 @@ const within = async (what, promise) => {
     await point('new-page-autosaved', {kind: 'new-page'});
     await save();
     await point('new-page-saved', {kind: 'new-page', banner: await open('/admin/page-new.php')});
+
+    // Another post's server autosave, restored: the label gives the time the
+    // server kept it, in the browser's time zone.
+    const offered = await open('/admin/edit.php?type=published&file=server-other-post.md');
+    let label = '';
+    if (offered) {
+      await page.locator('[data-autosave-restore]').click();
+      label = await page.locator('[data-editor-save-state]').innerText();
+    }
+    await point('other-restored', {kind: 'other', banner: offered, label});
 
     await context.close();
   } finally {

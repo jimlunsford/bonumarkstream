@@ -111,9 +111,6 @@ function bms_stream_post_record_by_slug(string $slug): ?array
     }
 
     $slug = bms_slugify($slug);
-    if ($slug === '') {
-        return null;
-    }
 
     try {
         $stmt = bms_db()->prepare('SELECT id, slug, status, post_type FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
@@ -159,10 +156,7 @@ function bms_stream_like_status_for_slugs(array $slugs): array
 {
     $cleanSlugs = [];
     foreach ($slugs as $slug) {
-        $slug = bms_slugify((string)$slug);
-        if ($slug !== '') {
-            $cleanSlugs[$slug] = true;
-        }
+        $cleanSlugs[bms_slugify((string)$slug)] = true;
     }
     $cleanSlugs = array_keys($cleanSlugs);
 

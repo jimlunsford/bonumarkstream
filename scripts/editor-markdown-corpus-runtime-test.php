@@ -181,6 +181,16 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
         bts_out(['seeded' => count($arguments['records'])]);
         PHP, ['records' => $records]);
 
+    // Work 66D, item 7: a media link to the site's own address keeps its
+    // player, and one to another site is a plain link with its text and
+    // title, on the public page and in both panes, which run on the site.
+    $origin = bts_site($site)['origin'];
+    $runs[] = ['id' => 'media-addresses', 'markdown' => CORPUS_ALPHA . "\n\n[Clip here](" . $origin . bts_site($site)['path'] . "/media/clip-here.mp4) and [Clip elsewhere](https://cdn.example.net/clip.mp4 \"Elsewhere\"). End of media.\n\n" . CORPUS_OMEGA, 'edits' => [
+        ['selector' => 'p', 'text' => CORPUS_ALPHA, 'typed' => ' Edited.', 'find' => CORPUS_ALPHA, 'replace' => 'Alpha paragraph. Edited.'],
+        ['selector' => 'p', 'text' => 'End of media.', 'typed' => ' Edited.', 'find' => 'End of media.', 'replace' => 'End of media. Edited.'],
+        ['selector' => 'p', 'text' => CORPUS_OMEGA, 'typed' => ' Edited.', 'find' => CORPUS_OMEGA, 'replace' => 'Omega paragraph. Edited.'],
+    ]];
+
     // What the server renders for each case, without the first H1 stripped,
     // as the Visual pane shows it.
     $rendered = bts_run($site, <<<'PHP'
@@ -198,6 +208,9 @@ bts_section('Editor Markdown corpus', static function () use ($source, $report):
         $runs[$index]['html'] = (string)($rendered[$run['id']] ?? '');
         $runs[$index]['lists'] = $nested[$run['id']] ?? null;
     }
+    $media = (string)($rendered['media-addresses'] ?? '');
+    bts_check(str_contains($media, '<video controls preload="metadata" src="' . $origin . bts_site($site)['path'] . '/media/clip-here.mp4"></video>') && str_contains($media, '<a href="https://cdn.example.net/clip.mp4" title="Elsewhere">Clip elsewhere</a>') && substr_count($media, '<video') === 1,
+        'The server plays a video at the site\'s own address and links one on another site with its text and title (' . json_encode($media, JSON_UNESCAPED_SLASHES) . ')');
 
     $visitor = [];
     $publicPath = static fn(string $slug, string $type): string => $type === 'page' ? '/pages/' . $slug . '/' : '/stream/' . $slug . '/';

@@ -40,10 +40,15 @@
 //   gallery      the Stream Post editor's gallery count line after adding a
 //                photo, then after adding it again (text and is-error); the
 //                upload status and gallery after uploading a text file, then
-//                a photo, from the gallery's picker
+//                a photo, from the gallery's picker; under held-only.png and
+//                held-insert.png, an upload the server holds: the upload
+//                buttons while it is held and after, the uploads sent while
+//                it was held and in all, the images it inserted, whether the
+//                picker closed, and the picker's selected tab
 //   places       Local Places' Find nearby (feedback, results), its layout
 //                at 1440 and 390 pixels, and Find nearby where the device
-//                refuses location; the place editor (its preview empty,
+//                refuses location, there and in the Stream Post editor's
+//                picker (refusedPicker); the place editor (its preview empty,
 //                with a typed name and cleared, the nearby check's status and
 //                results, and its layout); the Stream Post editor's picker
 //                (status, a nearby result's style, the place it selected);
@@ -72,7 +77,8 @@
 //   menu         where a click inside an open post actions menu, then on a
 //                blank part of the card, leaves the page
 //   profile      the Profile editor's links, Featured work and photos
-//                editors, and Robin's blank starter rows
+//                editors (with where focus is after a photo moves to the
+//                top, back, and to the bottom), and Robin's blank starter rows
 //   viewer       the Profile's photos in their grid, and the photo viewer
 //                on them and on a post's gallery: what it shows, keys and
 //                buttons, focus, its boxes, the open class and overflow of
@@ -424,6 +430,74 @@ const editorState = (element, selectors) => {
       const closed = await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 10000}).then(() => true, () => false);
       result.gallery.photo = {closed, line: await galleryLine(), paths: await galleryPaths()};
     });
+    // An upload in progress (Work 66D): the server holds each upload until
+    // the step lets it through. While one is held, both upload buttons are
+    // disabled, and the other button, pressed during it, sends nothing. The
+    // upload inserts its file only if it started with Upload and Insert:
+    // Upload Only, then Upload and Insert during it, stores the file once and
+    // inserts nothing; Upload and Insert, then Upload Only during it, stores
+    // and inserts it once.
+    for (const [name, first, second] of [['held-only.png', 'data-media-upload-only', 'data-media-upload-insert'], ['held-insert.png', 'data-media-upload-insert', 'data-media-upload-only']]) {
+      await step('edit.php upload in progress (' + name + ')', async () => {
+        await page.goto(base + '/admin/edit.php?id=' + args.postId);
+        await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+        const posts = [];
+        let release;
+        const held = new Promise((resolve) => { release = resolve; });
+        await page.route('**/admin/media-picker.php*', async (route) => {
+          if (route.request().method() === 'POST') {
+            posts.push(route.request().url());
+            await held;
+          }
+          await route.continue();
+        });
+        // Images in the editor: in the visual editor and in the Markdown.
+        const images = () => page.evaluate(() => {
+          const visual = document.querySelector('#visual-editor');
+          const textarea = document.querySelector('#body_markdown');
+          return (visual ? visual.querySelectorAll('img').length : 0) + (textarea ? (textarea.value.match(/!\[/g) || []).length : 0);
+        });
+        const buttons = () => page.evaluate(() => {
+          const picker = document.querySelector('[data-media-picker]');
+          return {insert: picker.querySelector('[data-media-upload-insert]').disabled, only: picker.querySelector('[data-media-upload-only]').disabled};
+        });
+        const opener = page.locator('[data-open-media-picker]').first();
+        await reveal(opener);
+        const before = await images();
+        await opener.click();
+        await page.locator('.media-picker:not([hidden]) [data-media-tab="upload"]').click();
+        await page.locator('.media-picker:not([hidden]) input[name="media_file"]').setInputFiles(path.join(args.files, name));
+        await page.locator('.media-picker:not([hidden]) [' + first + ']').click();
+        for (let waited = 0; posts.length === 0 && waited < 10000; waited += 50) {
+          await page.waitForTimeout(50);
+        }
+        const during = await buttons();
+        // The other button, pressed as a person would, without waiting for it.
+        await page.locator('.media-picker:not([hidden]) [' + second + ']').evaluate((button) => button.click());
+        await page.waitForTimeout(500);
+        const sentWhileHeld = posts.length;
+        release();
+        // Every upload sent has its answer.
+        await page.waitForFunction(() => {
+          const status = document.querySelector('[data-media-upload-status]');
+          return status && !/^Uploading/.test(status.textContent.trim());
+        }, null, {timeout: 10000});
+        await page.waitForTimeout(1500);
+        result.gallery[name] = {
+          during,
+          sentWhileHeld,
+          sent: posts.length,
+          inserted: (await images()) - before,
+          closed: await page.locator('[data-media-picker][hidden]').count() === 1,
+          after: await buttons(),
+          tab: await page.evaluate(() => ((document.querySelector('[data-media-picker] [role="tab"][aria-selected="true"]') || {}).textContent || '').trim()),
+        };
+        await page.unroute('**/admin/media-picker.php*');
+        if (!result.gallery[name].closed) {
+          await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
+        }
+      });
+    }
 
     // Confirmations on the revision screens.
     for (const [screen, url] of [['revisions.php', '/admin/revisions.php?post_id=' + args.postId + '&view=' + args.revision], ['compare-revision.php', '/admin/compare-revision.php?id=' + args.revision]]) {
@@ -503,6 +577,19 @@ const editorState = (element, selectors) => {
           ready: !document.querySelector('[data-places-nearby-find]').disabled,
         };
       });
+      // The Stream Post editor's picker (assets/local-places.js): its Find
+      // nearby can be pressed again after the refusal (Work 66D).
+      await other.goto(base + '/admin/edit.php?id=' + args.postId);
+      await other.locator('.editor-location-card [data-side-card-toggle]').waitFor({state: 'attached'});
+      if (await other.locator('.editor-location-card.is-collapsed').count()) {
+        await other.locator('.editor-location-card [data-side-card-toggle]').click();
+      }
+      await other.locator('.editor-location-card [data-place-nearby]').click();
+      await settled('.editor-location-card [data-place-status]', 'Finding', other);
+      result.places.refusedPicker = await other.evaluate(() => ({
+        text: document.querySelector('.editor-location-card [data-place-status]').textContent.trim(),
+        ready: !document.querySelector('.editor-location-card [data-place-nearby]').disabled,
+      }));
       await refused.close();
     });
     await step('place-edit.php', async () => {
@@ -1005,6 +1092,30 @@ const editorState = (element, selectors) => {
           };
         }));
         result.profile.photos = {initial: await state()};
+        // Focus after a move (Work 66D): the button pressed keeps it, unless
+        // the move disabled it at the top or the bottom; then the row's other
+        // move button takes it. Each move is undone, so the order below is
+        // the order the page opened with.
+        const focused = () => editor.evaluate((element) => {
+          const active = document.activeElement;
+          const list = Array.from(element.querySelectorAll('[data-profile-photo-row]')).filter((row) => !row.hidden);
+          const row = active && active.closest ? active.closest('[data-profile-photo-row]') : null;
+          return {
+            control: active && active.tagName === 'BUTTON' ? active.textContent.trim() : (active ? active.tagName.toLowerCase() : ''),
+            row: list.indexOf(row),
+            photo: row ? (row.querySelector('[data-profile-photo-alt]').value || '(new)') : '',
+            disabled: Boolean(active && active.disabled),
+          };
+        });
+        result.profile.photos.focus = {};
+        await rows.nth(1).getByRole('button', {name: 'Move up', exact: true}).click();
+        result.profile.photos.focus.top = await focused();
+        await rows.nth(0).getByRole('button', {name: 'Move down', exact: true}).click();
+        result.profile.photos.focus.back = await focused();
+        await rows.nth(1).getByRole('button', {name: 'Move down', exact: true}).click();
+        result.profile.photos.focus.bottom = await focused();
+        await rows.nth(2).getByRole('button', {name: 'Move up', exact: true}).click();
+        result.profile.photos.focus.order = (await state()).photos;
         await rows.nth(0).getByRole('button', {name: 'Move down', exact: true}).click();
         result.profile.photos.down = await state();
         await rows.nth(2).getByRole('button', {name: 'Move up', exact: true}).click();

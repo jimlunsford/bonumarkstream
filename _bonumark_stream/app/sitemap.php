@@ -180,10 +180,6 @@ function bms_sitemap_url_entries(?array $streamPosts = null, ?array $pages = nul
             if (!bms_sitemap_content_is_indexable($post, 'stream')) {
                 continue;
             }
-            $slug = bms_slugify((string)($post['slug'] ?? ''));
-            if ($slug === '') {
-                continue;
-            }
             bms_sitemap_add_url($urls, bms_site_url(bms_stream_relative_directory_for_post($post) . '/'), bms_sitemap_lastmod_from_content($post), 'weekly', '0.8');
         }
     }
@@ -191,10 +187,6 @@ function bms_sitemap_url_entries(?array $streamPosts = null, ?array $pages = nul
     if (bms_sitemap_include_pages()) {
         foreach ($pages as $page) {
             if (!bms_sitemap_content_is_indexable($page, 'page')) {
-                continue;
-            }
-            $slug = bms_slugify((string)($page['slug'] ?? ''));
-            if ($slug === '') {
                 continue;
             }
             bms_sitemap_add_url($urls, bms_site_url(bms_page_relative_directory_for_page($page) . '/'), bms_sitemap_lastmod_from_content($page), 'monthly', '0.7');
@@ -430,7 +422,7 @@ function bms_sitemap_tail_urls(): array
     };
     if (bms_sitemap_include_pages()) {
         bms_sitemap_each_page(static function (array $page) use ($add): bool {
-            if (bms_sitemap_content_is_indexable($page, 'page') && bms_slugify((string)($page['slug'] ?? '')) !== '') {
+            if (bms_sitemap_content_is_indexable($page, 'page')) {
                 $add(bms_site_url(bms_page_relative_directory_for_page($page) . '/'), bms_sitemap_lastmod_from_content($page), 'monthly', '0.7');
             }
             return true;

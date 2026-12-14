@@ -127,16 +127,11 @@ function bms_stream_composer_url(): string
 
 function bms_stream_relative_directory(string $slug, string $category = ''): string
 {
-    $slug = bms_slugify($slug);
-    return $slug !== '' ? 'stream/' . $slug : 'stream';
+    return 'stream/' . bms_slugify($slug);
 }
 
 function bms_stream_url(string $slug, string $category = ''): string
 {
-    $slug = bms_slugify($slug);
-    if ($slug === '') {
-        return bms_stream_home_url();
-    }
     return bms_url_path(bms_stream_relative_directory($slug, $category) . '/');
 }
 

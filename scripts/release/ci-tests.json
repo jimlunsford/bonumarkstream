@@ -62,7 +62,6 @@
         "while IFS= read -r -d '' file; do",
         "  jq empty \"$file\"",
         "done < <(find . -type f -name '*.json' -print0)",
-        "node scripts/markdown-link-test.js",
         "node scripts/public-interactions-test.js",
         "node scripts/composer-mount-test.js",
         "node scripts/stream-endpoint-test.js",
@@ -82,6 +81,7 @@
         "php scripts/admin-flash-exception-test.php",
         "php scripts/admin-error-messages-test.php",
         "php scripts/stream-order-test.php",
+        "php scripts/shared-helpers-test.php",
         "php scripts/editor-recovery-alignment-test.php",
         "php scripts/palette-consistency-test.php",
         "php scripts/admin-css-test.php",
@@ -90,6 +90,7 @@
         "php scripts/include-closure-test.php",
         "php scripts/unreferenced-functions-test.php",
         "php scripts/function-exists-guards-test.php",
+        "php scripts/code-structure-test.php",
         "php scripts/default-settings-test.php",
         "php scripts/release/release-tools-test.php"
       ]
@@ -684,6 +685,16 @@
       ]
     },
     {
+      "name": "Run theme focus browser regression (PHP 8.3 / MySQL current LTS job only)",
+      "seconds": {"php83-mysql": 150},
+      "setups": ["php83-mysql"],
+      "needs": ["chrome"],
+      "note": "Midnight Ledger's focus outline is the same in every setup, so its browser regression runs in one.",
+      "run": [
+        "php scripts/theme-focus-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run service worker browser regression",
       "seconds": {"php81-mysql": 37, "php81-mariadb": 30, "php83-mysql": 33, "php83-mariadb": 30, "php84-mariadb": 32, "php85-mysql": 35},
       "needs": ["chrome"],
@@ -1036,6 +1047,15 @@
         "# site, its own Admin > Upgrade. The test package is bumped and built",
         "# in a disposable clone, never pushed or delivered, and removed.",
         "php scripts/release/upgrade-from.php --path=both 0.8.3 0.8.7"
+      ]
+    },
+    {
+      "name": "Run upgrade records test",
+      "seconds": {"php81-mysql": 15, "php81-mariadb": 12, "php83-mysql": 15, "php83-mariadb": 12, "php84-mariadb": 13, "php85-mysql": 15},
+      "run": [
+        "# The records scripts/release/upgrade-from.php compares before and",
+        "# after each upgrade: each kind of change to them is named.",
+        "php scripts/upgrade-records-runtime-test.php"
       ]
     },
     {

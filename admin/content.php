@@ -110,14 +110,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Content record not found.');
                 }
                 bms_delete_content_file($item['type'], $file, $page);
-                if ($item['type'] === 'published') {
-                }
                 $done++;
             } elseif ($bulkAction === 'restore' && $item['type'] === 'trash') {
                 bms_require_trash_item_access((int)$item['id']);
-                $restored = bms_restore_trash_item((int)$item['id']);
-                if (($restored['restored_status'] ?? '') === 'published') {
-                }
+                bms_restore_trash_item((int)$item['id']);
                 $done++;
             } elseif ($bulkAction === 'delete_permanent' && $item['type'] === 'trash') {
                 bms_require_trash_item_access((int)$item['id']);
@@ -202,7 +198,7 @@ $canEmptyTrash = true;
 bms_admin_header('Content');
 ?>
 <div class="content-view-context">
-  <p class="content-timezone">Dates: <?= htmlspecialchars($status === 'trash' ? 'UTC' : bms_site_timezone_name(), ENT_QUOTES, 'UTF-8') ?></p>
+  <p class="content-timezone">Dates: <?= htmlspecialchars(bms_site_timezone_name(), ENT_QUOTES, 'UTF-8') ?></p>
 </div>
 <nav class="content-filter" aria-label="Stream post status filters">
   <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= $counts['draft'] + $counts['scheduled'] + $counts['published'] ?></span></a>

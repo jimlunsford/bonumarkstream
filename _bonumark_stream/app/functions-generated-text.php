@@ -102,7 +102,7 @@ function bms_stream_slug_candidate_from_text(string $text, int $maxWords = 10, i
     }
 
     $candidate = bms_slugify(implode(' ', $selected));
-    if ($candidate === '' || str_starts_with($candidate, 'untitled-')) {
+    if (str_starts_with($candidate, 'untitled-')) {
         return '';
     }
 
@@ -260,9 +260,6 @@ function bms_stream_slug_text_candidate(string $body, array $media = [], string 
 function bms_stream_unique_slug(string $baseSlug, string $currentSlug = ''): string
 {
     $baseSlug = bms_slugify($baseSlug);
-    if ($baseSlug === '') {
-        $baseSlug = 'stream-post-' . date('Ymd');
-    }
 
     return bms_first_free_slug($baseSlug, bms_slug_held_by(['stream'], bms_slugify($currentSlug)));
 }

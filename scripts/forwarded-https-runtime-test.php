@@ -9,9 +9,10 @@
  *
  * Checked three ways: the rules themselves; over HTTP, where the session and
  * remembered-device cookies are Secure only when a listed proxy says HTTPS,
- * a Like posted from the HTTPS page matches the site's origin only then, and
- * signing in from the HTTPS page works either way; and the source, where
- * only bms_is_https() reads X-Forwarded-Proto.
+ * while signing in, a Like and a mobile share from the HTTPS page work either
+ * way, since they compare the page's host and not its scheme (Work 66D), and
+ * a Like or a share from another host is refused; and the source, where only
+ * bms_is_https() reads X-Forwarded-Proto.
  *
  * BMS_FORWARDED_HTTPS_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -110,10 +111,12 @@ bts_section('Over HTTP, X-Forwarded-Proto marks cookies Secure only from a liste
         'a site whose listed proxy is another address' => [['10.9.8.7'], false],
     ];
     foreach ($sites as $label => [$proxies, $honored]) {
-        $site = bts_site_start(['source' => $source, 'config' => $proxies === [] ? [] : ['trusted_proxies' => $proxies]]);
+        $config = ['pwa_enabled' => '1', 'pwa_share_target_enabled' => '1'] + ($proxies === [] ? [] : ['trusted_proxies' => $proxies]);
+        $site = bts_site_start(['source' => $source, 'config' => $config]);
         // A browser on the https:// page sends that page's origin. Signing
         // in works whether or not the proxy's word for HTTPS is taken.
-        $origin = 'Origin: https://' . bts_site($site)['address'];
+        $address = bts_site($site)['address'];
+        $origin = 'Origin: https://' . $address;
         $signIn = bts_sign_in($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true, 'request' => ['headers' => array_merge($https, [$origin])]])['response'];
         $session = fh_cookie($signIn, 'bms_session_root');
         $remember = fh_cookie($signIn, 'bms_remember');
@@ -124,15 +127,33 @@ bts_section('Over HTTP, X-Forwarded-Proto marks cookies Secure only from a liste
         $plain = bts_sign_in($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true])['response'];
         bts_check(!fh_secure(fh_cookie($plain, 'bms_session_root')), "On {$label}, signing in without X-Forwarded-Proto gives a cookie that is not Secure");
 
-        // A Like posted from the page at https:// matches the site's origin
-        // only when the proxy's word for HTTPS is taken.
+        // Likes and mobile shares compare the page's host as signing in
+        // does, so one from the https:// page is taken whether or not the
+        // proxy's word for HTTPS is, and one from another host is refused.
         bts_run($site, <<<'PHP'
             $pdo->prepare('INSERT INTO `' . $prefix . "posts` (title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, date_published, content_hash, created_at, updated_at, published_at) VALUES ('Forwarded', ?, 'published', 'stream', '', 'A post to like.', '{}', 'Stream', 'stream', ?, '2026-03-01', 'x', '2026-03-01 09:00:00', '2026-03-01 09:00:00', '2026-03-01 09:00:00')")
                 ->execute([$arguments['slug'], 'content/published/' . $arguments['slug'] . '.md']);
             PHP, ['slug' => FH_POST]);
-        $visitor = [];
-        $like = bts_request($site, '/stream-like.php', $visitor, ['slug' => FH_POST], ['headers' => array_merge($https, [$origin])]);
-        bts_check($like['status'] === ($honored ? 200 : 403), "On {$label}, a Like from the https:// page " . ($honored ? 'is accepted' : 'is refused as from another origin') . " (HTTP {$like['status']})");
+        $likes = [
+            'from the https:// page' => [array_merge($https, [$origin]), 200],
+            'from the http:// page' => [['Origin: http://' . $address], 200],
+            'from another host' => [array_merge($https, ['Origin: https://elsewhere.example']), 403],
+            'from the same host on another port' => [array_merge($https, ['Origin: https://' . preg_replace('/:\d+$/', '', $address) . ':4']), 403],
+            'from an Origin of null' => [['Origin: null'], 403],
+            'marked cross-site without an Origin' => [['Sec-Fetch-Site: cross-site'], 403],
+        ];
+        foreach ($likes as $from => [$headers, $status]) {
+            $visitor = [];
+            $like = bts_request($site, '/stream-like.php', $visitor, ['slug' => FH_POST], ['headers' => $headers]);
+            bts_check($like['status'] === $status, "On {$label}, a Like {$from} " . ($status === 200 ? 'is accepted' : 'is refused as from another site') . " (HTTP {$like['status']})");
+        }
+        $owner = bts_login($site);
+        $shared = ['title' => 'Harbor', 'text' => 'A shared harbor note.', 'url' => 'https://example.com/harbor'];
+        $share = bts_request($site, '/admin/share-target.php', $owner, $shared, ['headers' => array_merge($https, [$origin])]);
+        bts_check($share['status'] === 302 && str_ends_with((string)$share['location'], '/?bms-shared=1'), "On {$label}, a mobile share from the https:// page is taken (HTTP {$share['status']})");
+        bts_request($site, '/?bms-shared=1', $owner);
+        $foreign = bts_request($site, '/admin/share-target.php', $owner, $shared, ['headers' => array_merge($https, ['Origin: https://elsewhere.example'])]);
+        bts_check($foreign['status'] === 403, "On {$label}, a mobile share from another host is refused (HTTP {$foreign['status']})");
     }
 });
 

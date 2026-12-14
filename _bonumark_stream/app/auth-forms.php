@@ -1,9 +1,10 @@
 <?php
 
 /**
- * Forms: the session's anti-forgery token, the signed tokens of forms shown
- * without a session, and whether a request came from another site.
- * auth.php loads this file.
+ * Forms: the session's anti-forgery token and the signed tokens of forms
+ * shown without a session. Whether a request came from another site is
+ * bms_request_is_cross_site(), in functions-requests.php. auth.php loads
+ * this file.
  */
 
 require_once __DIR__ . '/auth.php';
@@ -103,26 +104,4 @@ function bms_form_token_is_valid(string $form, string $token): bool
         return false;
     }
     return hash_equals(bms_form_token_signature($form, $issued, $key), $match[2]);
-}
-
-/**
- * True when the browser says this request came from another site: its
- * Origin names another host, or, without an Origin, Sec-Fetch-Site is
- * cross-site. Only the host is compared, not the scheme, so the answer is
- * the same whether or not bms_is_https() can see the visitor's HTTPS.
- */
-function bms_request_is_cross_site(): bool
-{
-    $origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
-    if ($origin === '') {
-        return strtolower(trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ''))) === 'cross-site';
-    }
-    $host = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
-    $parts = parse_url($origin);
-    if ($host === '' || !is_array($parts) || !in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)
-        || (string)($parts['host'] ?? '') === '' || isset($parts['path']) || isset($parts['query']) || isset($parts['user'])) {
-        return true;
-    }
-    $originHost = strtolower((string)$parts['host']) . (isset($parts['port']) ? ':' . (int)$parts['port'] : '');
-    return !hash_equals($host, $originHost);
 }

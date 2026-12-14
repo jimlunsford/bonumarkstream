@@ -122,7 +122,7 @@ function bms_stream_sitemap_lists(array $page): bool
 {
     require_once __DIR__ . '/sitemap.php';
     $type = bms_is_stream_post($page) ? 'stream' : 'page';
-    return bms_sitemap_content_is_indexable($page, $type) && bms_slugify((string)($page['slug'] ?? '')) !== '';
+    return bms_sitemap_content_is_indexable($page, $type);
 }
 
 /** Store the key of each row of $rows, read with bms_stream_sort_key_select(), in $table. */

@@ -156,9 +156,6 @@ function bms_comment_normalize_status(string $status): string
 function bms_find_published_post_for_comment(string $slug): ?array
 {
     $slug = bms_slugify($slug);
-    if ($slug === '') {
-        return null;
-    }
     try {
         $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
         $stmt->execute(['slug' => $slug, 'status' => 'published', 'post_type' => 'stream']);
@@ -491,9 +488,6 @@ function bms_comments_mount_view_data(array $page): ?array
         return null;
     }
     $slug = bms_slugify((string)($page['slug'] ?? ''));
-    if ($slug === '') {
-        return null;
-    }
 
     return [
         'page' => $page,

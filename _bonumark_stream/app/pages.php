@@ -168,9 +168,6 @@ function bms_render_page(array $page): string
 function bms_find_published_page_by_slug(string $slug): ?array
 {
     $slug = bms_slugify($slug);
-    if ($slug === '') {
-        return null;
-    }
     $databasePage = bms_find_database_content_by_slug_status($slug, 'published', 'page');
     if ($databasePage && bms_is_page($databasePage)) {
         return $databasePage;
@@ -242,6 +239,38 @@ function bms_page_trash_label(string $originalStatus): string
     return bms_page_status_from_trash_status($originalStatus) === 'published' ? 'Published Page' : 'Draft Page';
 }
 
+/**
+ * Move a Page to Trash (Work 66D): its Trash copy, with its text, is written
+ * and its row and terms removed in one transaction, so either the Page is in
+ * Trash or nothing changed. $originalStatus is published or draft, the
+ * status the Page was shown in; a Page that changed since is not moved.
+ */
+function bms_move_page_to_trash(array $page, string $originalStatus, string $originalFilename, string $trashFilename): void
+{
+    $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+    if ($postId < 1) {
+        throw new RuntimeException('Page not found.');
+    }
+    $pdo = bms_db();
+    $pdo->beginTransaction();
+    try {
+        $current = $pdo->prepare('SELECT status FROM ' . bms_table('posts') . " WHERE id = :id AND post_type = 'page' FOR UPDATE");
+        $current->execute(['id' => $postId]);
+        $status = $current->fetchColumn();
+        if ($status === false || (string)$status !== ($originalStatus === 'published' ? 'published' : 'draft')) {
+            throw new RuntimeException('The Page changed before it could be moved to Trash.');
+        }
+        bms_record_trashed_page($page, $originalStatus, $originalFilename, $trashFilename, '');
+        bms_delete_post_metadata_by_id($postId);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
 function bms_record_trashed_page(array $page, string $originalStatus, string $originalFilename, string $trashFilename, string $trashPath = ''): void
 {
     if (!bms_is_installed()) {
@@ -262,38 +291,25 @@ function bms_record_trashed_page(array $page, string $originalStatus, string $or
         : 'content/pages/trash/' . basename($trashFilename ?: (date('Ymd-His') . '-page-' . $normalizedStatus . '-' . bms_database_content_filename_for_page($page)));
     // The trash record keeps the Page's id, so restoring it can give it back.
     $postId = (int)($page['post_id'] ?? $page['id'] ?? 0);
-    try {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (post_id, title, slug, original_status, original_filename, trash_filename, markdown_path, post_type, content_body, content_front_matter, content_source, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:post_id, :title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :post_type, :content_body, :content_front_matter, :content_source, :content_hash, :original_author_id, :deleted_by, NOW())');
-        $stmt->execute([
-            'post_id' => $postId > 0 ? $postId : null,
-            'title' => (string)($page['title'] ?? 'Untitled Page'),
-            'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'page'))),
-            'original_status' => bms_page_trash_original_status($normalizedStatus),
-            'original_filename' => basename($originalFilename),
-            'trash_filename' => basename($trashFilename),
-            'markdown_path' => $virtualPath,
-            'post_type' => 'page',
-            'content_body' => $body,
-            'content_front_matter' => $frontMatterJson ?: '{}',
-            'content_source' => 'database',
-            'content_hash' => $hash,
-            'original_author_id' => $originalAuthorId,
-            'deleted_by' => bms_current_user_id(),
-        ]);
-    } catch (Throwable $e) {
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (title, slug, original_status, original_filename, trash_filename, markdown_path, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :content_hash, :original_author_id, :deleted_by, NOW())');
-        $stmt->execute([
-            'title' => (string)($page['title'] ?? 'Untitled Page'),
-            'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'page'))),
-            'original_status' => bms_page_trash_original_status($normalizedStatus),
-            'original_filename' => basename($originalFilename),
-            'trash_filename' => basename($trashFilename),
-            'markdown_path' => $virtualPath,
-            'content_hash' => $hash,
-            'original_author_id' => $originalAuthorId,
-            'deleted_by' => bms_current_user_id(),
-        ]);
-    }
+    // The copy keeps the Page's text: without it, the Page could not be
+    // restored, so a copy that cannot hold it is an error (Work 66D).
+    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('trash') . ' (post_id, title, slug, original_status, original_filename, trash_filename, markdown_path, post_type, content_body, content_front_matter, content_source, content_hash, original_author_id, deleted_by, deleted_at) VALUES (:post_id, :title, :slug, :original_status, :original_filename, :trash_filename, :markdown_path, :post_type, :content_body, :content_front_matter, :content_source, :content_hash, :original_author_id, :deleted_by, NOW())');
+    $stmt->execute([
+        'post_id' => $postId > 0 ? $postId : null,
+        'title' => (string)($page['title'] ?? 'Untitled Page'),
+        'slug' => (string)($page['slug'] ?? bms_slugify((string)($page['title'] ?? 'page'))),
+        'original_status' => bms_page_trash_original_status($normalizedStatus),
+        'original_filename' => basename($originalFilename),
+        'trash_filename' => basename($trashFilename),
+        'markdown_path' => $virtualPath,
+        'post_type' => 'page',
+        'content_body' => $body,
+        'content_front_matter' => $frontMatterJson ?: '{}',
+        'content_source' => 'database',
+        'content_hash' => $hash,
+        'original_author_id' => $originalAuthorId,
+        'deleted_by' => bms_current_user_id(),
+    ]);
 }
 
 function bms_list_page_trash_items(): array

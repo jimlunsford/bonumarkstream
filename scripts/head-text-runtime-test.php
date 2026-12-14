@@ -16,7 +16,9 @@
  *   description, author, and the structured data, which must still parse;
  * - the site name, as the installed app's name.
  *
- * Each head has one <title> and one </head>.
+ * Each head has one <title> and one </head>. Search results, with a match
+ * or none, carry one noindex,follow robots tag; the search page without a
+ * query has none (Work 66D).
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
@@ -76,6 +78,18 @@ bts_section('A search shows its words as typed', static function () use ($site, 
         $found = $meta($inside, $attribute, $name);
         bts_check(count($found) === 1 && str_contains($found[0], $text), $name . ' holds the search as typed (' . json_encode($found) . ')');
     }
+});
+
+// Work 66D: search results are not for search engines to index. The search
+// page without a query has no robots tag, as before.
+bts_section('Search results are not indexed', static function () use ($site, $oneHead, $meta): void {
+    $cookies = [];
+    foreach (['/search.php?q=Save' => 'A search with a result', '/search.php?q=' . rawurlencode('no such words here') => 'A search with none', '/search.php?q=Save&page=2' => 'A later page of a search'] as $path => $label) {
+        $robots = $meta($oneHead($label, bts_request($site, $path, $cookies)), 'name', 'robots');
+        bts_check($robots === ['noindex,follow'], $label . ' carries one noindex,follow robots tag (' . json_encode($robots) . ')');
+    }
+    $robots = $meta($oneHead('The search page', bts_request($site, '/search.php', $cookies)), 'name', 'robots');
+    bts_check($robots === [], 'The search page without a query has no robots tag (' . json_encode($robots) . ')');
 });
 
 bts_section('A post title keeps its $ and \\ characters', static function () use ($site, $oneHead, $values, $meta): void {

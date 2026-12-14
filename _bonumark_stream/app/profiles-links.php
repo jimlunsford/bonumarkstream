@@ -126,9 +126,6 @@ function bms_profile_featured_internal_content(string $type, string $target): ?a
 {
     $type = bms_profile_featured_type($type);
     $slug = bms_slugify($target);
-    if ($slug === '') {
-        return null;
-    }
     if (in_array($type, ['stream', 'page'], true)) {
         return bms_find_database_content_by_slug_status($slug, 'published', $type);
     }
@@ -219,9 +216,6 @@ function bms_profile_featured_content_options(int $limit = 250): array
             }
             $type = (string)($row['post_type'] ?? '') === 'page' ? 'page' : 'stream';
             $slug = bms_slugify((string)($row['slug'] ?? ''));
-            if ($slug === '') {
-                continue;
-            }
             $title = trim((string)($row['title'] ?? ''));
             $options[$type][] = ['slug' => $slug, 'title' => $title !== '' ? $title : ($type === 'page' ? 'Untitled Page' : 'Stream Post')];
         }

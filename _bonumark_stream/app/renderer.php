@@ -49,10 +49,7 @@ function bms_render_stream_index_view(array $streamPosts, int $totalPosts, bool 
     $pinnedPosts = (!$isArchive && $pageNumber === 1) ? bms_filter_main_stream_posts(bms_list_pinned_stream_posts()) : [];
     $pinnedSlugs = [];
     foreach ($pinnedPosts as $pinnedPost) {
-        $slug = bms_slugify((string)($pinnedPost['slug'] ?? ''));
-        if ($slug !== '') {
-            $pinnedSlugs[$slug] = true;
-        }
+        $pinnedSlugs[bms_slugify((string)($pinnedPost['slug'] ?? ''))] = true;
     }
     if ($pinnedSlugs) {
         $streamPosts = array_values(array_filter($streamPosts, static function (array $page) use ($pinnedSlugs): bool {
@@ -906,8 +903,7 @@ function bms_render_stream_single(array $page): string
     $titleRaw = bms_stream_seo_title($page);
     $titlePlain = bms_stream_seo_title_is_plain($page);
     $descriptionRaw = bms_stream_seo_description($page);
-    $streamSlug = bms_slugify((string)($page['slug'] ?? ''));
-    $canonical = bms_site_url($streamSlug !== '' ? 'stream/' . $streamSlug . '/' : '');
+    $canonical = bms_site_url('stream/' . bms_slugify((string)($page['slug'] ?? '')) . '/');
     $publishedRaw = bms_stream_public_datetime_value($page);
     $publishedIso = bms_stream_public_datetime_iso($page);
     $publishedMeta = '';
@@ -1050,6 +1046,12 @@ function bms_render_stream_search(string $query = '', int $pageNumber = 1, bool 
         'pagination_html' => $pagination,
         'search_url' => bms_url_path('search.php'),
     ];
+    if ($query !== '') {
+        // Search results are not for search engines to index; their links
+        // may still be followed. The search page without a query is left
+        // as it was.
+        $view['robots_meta'] = '<meta name="robots" content="noindex,follow">';
+    }
     if ($limited) {
         // The page's title names the search page, not results it has none of.
         $view['seo_title_primary'] = 'Search';
@@ -1085,6 +1087,20 @@ function bms_search_request_page_number(): int
 function bms_xml_escape(string $value): string
 {
     return htmlspecialchars($value, ENT_XML1 | ENT_COMPAT, 'UTF-8');
+}
+
+/**
+ * $xml without the characters XML 1.0 does not allow: the control
+ * characters other than tab, line feed and carriage return, and U+FFFE and
+ * U+FFFF. A feed reader refuses a whole feed that holds one, even inside
+ * CDATA. A byte that is not UTF-8 is replaced first.
+ */
+function bms_xml_allowed_text(string $xml): string
+{
+    if (!mb_check_encoding($xml, 'UTF-8')) {
+        $xml = mb_scrub($xml, 'UTF-8');
+    }
+    return (string)preg_replace('/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]+/u', '', $xml);
 }
 
 function bms_rss_date(string|int $raw): string
@@ -1150,7 +1166,9 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
             . '    </item>' . "\n";
     }
 
-    return '<?xml version="1.0" encoding="UTF-8"?>' . "\n"
+    // Characters XML 1.0 does not allow, such as a pasted control
+    // character, are left out (bms_xml_allowed_text()).
+    return bms_xml_allowed_text('<?xml version="1.0" encoding="UTF-8"?>' . "\n"
         . '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom">' . "\n"
         . '  <channel>' . "\n"
         . '    <title>' . bms_xml_escape($feedTitle) . '</title>' . "\n"
@@ -1162,7 +1180,7 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
         . '    <atom:link href="' . bms_xml_escape($selfLink) . '" rel="self" type="application/rss+xml" />' . "\n"
         . $xmlItems
         . '  </channel>' . "\n"
-        . '</rss>' . "\n";
+        . '</rss>' . "\n");
 }
 
 

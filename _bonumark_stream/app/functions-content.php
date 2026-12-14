@@ -90,9 +90,6 @@ function bms_list_page_records(string $status = 'published'): array
 function bms_stream_slug_needs_generation(string $slug): bool
 {
     $slug = bms_slugify($slug);
-    if ($slug === '') {
-        return true;
-    }
 
     if (in_array($slug, ['untitled', 'generated-on-save'], true)) {
         return true;
@@ -175,7 +172,7 @@ function bms_stream_prepare_metadata_fields(array $fields, string $body, string 
 function bms_existing_stream_front_matter_for_slug(string $slug): array
 {
     $slug = bms_slugify($slug);
-    if ($slug === '' || !function_exists('bms_find_database_content_by_slug_status')) {
+    if (!function_exists('bms_find_database_content_by_slug_status')) {
         return [];
     }
     foreach (['published', 'scheduled', 'draft'] as $status) {

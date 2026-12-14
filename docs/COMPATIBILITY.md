@@ -10,10 +10,11 @@ Core compatibility targets:
 - MySQL 8.0+
 - MariaDB 10.6+
 - PDO MySQL
+- mbstring
 
-For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System Check**. mbstring is optional: Bonumark uses it when available and falls back to core string operations when it is absent.
+For production, use PHP and database releases that still receive vendor security updates. Optional capabilities such as cURL, ZipArchive, GD/Imagick, and Fileinfo are reported separately by **Admin → System Check**. mbstring is required: the installer refuses to install without it, and **Admin → System Check** reports it.
 
-On PHP 8.4 and 8.5, opcache's JIT can compute some loops wrongly; this is a PHP bug. It showed in Editor Recovery's alignment, in function mode (`opcache.jit=function`, or a numeric setting such as `1235`) and in tracing mode (`opcache.jit=tracing`), on every release tested: 8.4.11, 8.4.28, 8.5.4, 8.5.9 and 8.5.13. With the JIT off, PHP's default from 8.4, it does not occur, and PHP 8.3 gave the right result in every mode. The alignment is now written so that it gives the same result in every mode, and CI checks it on PHP 8.4 and 8.5; see [Continuous compatibility matrix](#continuous-compatibility-matrix). The safe setting is the JIT off: `opcache.jit=disable`, or `opcache.jit_buffer_size=0`.
+On PHP 8.4 and 8.5, opcache's JIT can compute some loops wrongly; this is a PHP bug. It showed in Editor Recovery's alignment, in function mode (`opcache.jit=function`, or a numeric setting such as `1235`) and in tracing mode (`opcache.jit=tracing`), on every release tested: 8.4.11, 8.4.28, 8.5.4, 8.5.9 and 8.5.13. With the JIT off, PHP's default from 8.4, it does not occur, and PHP 8.3 gave the right result in every mode. The alignment is now written so that it gives the same result in every mode, and CI checks it on PHP 8.4 and 8.5; see [Continuous compatibility matrix](#continuous-compatibility-matrix). It showed again in Compare, with `opcache.jit=function` on 8.4.28 and 8.5.13: a loop that counted down over the lines both versions end with matched the wrong lines. That loop now counts up, as the alignment's loops do, and the PHP 8.5 setup runs Compare's test with `opcache.jit=function`. The safe setting is the JIT off: `opcache.jit=disable`, or `opcache.jit_buffer_size=0`.
 
 ## Browsers
 
@@ -31,20 +32,20 @@ The stylesheets are Midnight Ledger's `assets/themes/default/assets/css/theme.cs
 | Feature | Used in | Chrome | Edge | Firefox | Safari |
 | --- | --- | --- | --- | --- | --- |
 | `color-mix()` | public pages: 17 declarations | **111** | **111** | 113 | **16.2** |
-| `:has()` | public pages and Admin: 11 rules | 105 | 105 | **121** | 15.4 |
+| `:has()` | public pages and Admin: 12 rules | 105 | 105 | **121** | 15.4 |
 | `@container` size queries | Admin content lists: 25 rules | 105 | 105 | 110 | 16 |
 | `dvh` unit | Admin media details dialog | 108 | 108 | 101 | 15.4 |
-| `:focus-visible` | public pages and Admin: 65 rules | 86 | 86 | 85 | 15.4 |
+| `:focus-visible` | public pages and Admin: 71 rules | 86 | 86 | 85 | 15.4 |
 | `overflow-wrap: anywhere` | public pages and Admin | 80 | 80 | 65 | 15.4 |
 | `aspect-ratio` | public pages and Admin | 88 | 88 | 89 | 15 |
-| `:is()` | Admin: 107 rules | 88 | 88 | 78 | 14 |
+| `:is()` | Admin: 108 rules | 88 | 88 | 78 | 14 |
 | `inset` and other logical properties | public pages and Admin | 87 | 87 | 66 | 14.1 |
 | `gap` in flex layouts | public pages and Admin | 84 | 84 | 63 | 14.1 |
 | `clamp()`, `min()`, `max()` | public pages and Admin | 79 | 79 | 75 | 13.1 |
 
 Public pages alone need Chrome and Edge 111, Firefox 121 and Safari 16.2. The Admin alone needs Chrome and Edge 108, Firefox 121 and Safari 16.
 
-The only fallbacks left are the `@supports (height: 100dvh)` blocks of `assets/admin-shell.css`, for the Admin sidebar's height. Midnight Ledger keeps none: `scripts/theme-css-test.php` checks that no declaration of its stylesheet is kept only for browsers without a newer feature.
+The fallbacks left are all in the Admin: the `@supports (height: 100dvh)` blocks of `assets/admin-shell.css`, for the sidebar's height; `-webkit-overflow-scrolling: touch` on wide tables in `assets/admin-shell.css`; and the `:-webkit-autofill` rules with `-webkit-box-shadow` in `assets/admin-shell.css` and `assets/admin.css`, which keep fields a browser fills in dark, the older ones in `admin.css` overridden by those in `admin-shell.css`. Midnight Ledger keeps none: `scripts/theme-css-test.php` checks that no declaration of its stylesheet is kept only for browsers without a newer feature.
 
 A few newer features are enhancements. A browser at the versions above that lacks one skips it and keeps the content and layout, so they do not set the versions: `text-wrap: balance` on headlines, `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color`, `overscroll-behavior`, `accent-color`, `backdrop-filter`, `::marker` and `:autofill` styling, and outlines that follow rounded corners.
 
@@ -77,7 +78,6 @@ Each database setup runs, across its parts:
 
 - the checks of the ledger and of the newest delivered build's migrations, described below
 - PHP syntax checks, JavaScript syntax checks, and JSON validation
-- Markdown relative-link validation
 - the Node tests of public interactions, the composer mount, and the Stream endpoint
 - the tests that need no database, which the PHP 8.4 and 8.5 lint jobs run too (listed below), apart from the password hash tool test
 - the package smoke test, in the test tree and in the repository checkout; on the strict path, the strict smoke test and the release manifest check instead
@@ -93,9 +93,9 @@ Each database setup runs, across its parts:
 
 The first job, the path filter, runs `scripts/release/path-filter.php`, which compares the change with its base and prints each path it touches and the decision. When every path is a repository-only document, a Markdown file that `.gitattributes` export-ignores such as the roadmap, the database parts and the setups' checks are skipped, and the path filter and the PHP 8.4 and 8.5 lint jobs run alone; GitHub counts a skipped job as passed. Any other change runs every job: application code, tests, release tools, `BUILDS.json`, `.gitattributes`, and the workflow itself. A `release/**` branch, a manual run, and a change the script cannot compare with its base run every job too.
 
-Two more jobs run on PHP 8.4 and PHP 8.5 without a database and answer in about a minute. Every PHP file must lint without a deprecation notice, and the tests that need no database must pass without printing one: ActivityPub Admin UI, public semantics, timestamp (RSS/sitemap), Unicode metadata including the no-mbstring fallback, security hardening including the table-driven outbound address guard test, the Markdown renderer corpus, the Markdown reference test, which checks each sentence of `docs/MARKDOWN.md` against the renderer, account security, the salted hashes, content portability, Admin flash exceptions, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments helper test, the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives, the Editor Recovery alignment test, which checks that the alignment gives the same result with opcache's JIT in each mode as with the JIT off, palette consistency, Admin CSS, theme CSS, JavaScript cleanup, include closure, unreferenced functions, `function_exists` guards, default settings, the release tools test, and the password hash tool test, whose terminal check must run there rather than be skipped. The database setups on PHP 8.4 and 8.5 run the full suite as well.
+Two more jobs run on PHP 8.4 and PHP 8.5 without a database and answer in about a minute. They check the links in every Markdown file: each relative link must name a file or folder of the repository. They run for every change, so a change to documents alone is checked too. Every PHP file must lint without a deprecation notice, and the tests that need no database must pass without printing one: ActivityPub Admin UI, public semantics, timestamp (RSS/sitemap), Unicode metadata including the no-mbstring fallback, security hardening including the table-driven outbound address guard test, the Markdown renderer corpus, the Markdown reference test, which checks each sentence of `docs/MARKDOWN.md` against the renderer, account security, the salted hashes, secrets made from the security salt, outbound requests, content portability, Admin flash exceptions, Admin error messages, the clean-package smoke test, every ActivityPub suite that needs no database, the Admin comments helper test, the Stream order test, which checks that ordering posts by their stored keys gives the order `bms_sort_stream_posts()` gives, the shared helpers test, which checks byte sizes, slugs, and timestamps against what each caller got before they were shared, the Editor Recovery alignment test, which checks that the alignment gives the same result with opcache's JIT in each mode as with the JIT off, palette consistency, Admin CSS, theme CSS, JavaScript cleanup, include closure, unreferenced functions, `function_exists` guards, code structure, default settings, the release tools test, and the password hash tool test, whose terminal check must run there rather than be skipped. The database setups on PHP 8.4 and 8.5 run the full suite as well.
 
-Tests that need an earlier version's source get it from a commit that each database part with such a test fetches: the upgrade tests of migrations 0036 and 0037, the export between sites test, which imports a Full export made before exported creation times carried their UTC offset, the Editor Recovery tests, which run the editors of earlier builds, the likes table test, which runs the installers of earlier builds, and the mail relay upgrade test, which upgrades sites v0.8.7 installed. None of them skips a section for want of its source. A setup that does not run System's Chrome acceptance names the setups that do. A part whose tests use Chrome installs `playwright-core`, with npm's cache kept between runs for each version of it.
+Tests that need an earlier version's source get it from a commit that each database part with such a test fetches: the upgrade tests of migrations 0036 and 0037, the export between sites test, which imports a Full export made before exported creation times carried their UTC offset, the Editor Recovery differential browser test, which runs the editors of earlier builds, the entry points test, which installs a site with v0.8.7 and upgrades it, the likes table test, which runs the installers of earlier builds, and the mail relay upgrade test, which upgrades sites v0.8.7 installed. None of them skips a section for want of its source. A setup that does not run System's Chrome acceptance names the setups that do. A part whose tests use Chrome installs `playwright-core`, with npm's cache kept between runs for each version of it.
 
 The PHP 8.4 setup's database server keeps its clock in UTC+05:45, a time zone no test site uses, and its parts set `BMS_TEST_DATABASE_OFF_UTC=1`. There, `scripts/installer-setup-key-runtime-test.php` checks that every time the installer takes from the database's clock is written in UTC, so an installer that left its database session in the server's time zone fails, and the test fails if that server is on UTC after all. On a server on UTC the check cannot tell the two apart, and the test prints a note that says so.
 
