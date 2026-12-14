@@ -79,7 +79,7 @@ Public Like totals combine eligible local Likes with eligible active current-gen
 
 Owner replies are normal Bonumark posts with retained permalinks and conversation context. Published owner federated replies are excluded from the ordinary main Stream, including its pinned and archive presentation. Owner Like and Announce actions retain exact Undo history.
 
-Remote Actor Delete permanently marks that remote identity deleted locally, retires active follower and Following relationships, hides or tombstones its cached content, and preserves receipts and identity history. A remote actor URI returning `410` receives the same permanent treatment. A `404` is recorded as unavailable and can recover if a later validated fetch succeeds. Repeated permanent inbox failures retire active relationships without deleting their history.
+Remote Actor Delete permanently marks that remote identity deleted locally, retires active follower and Following relationships, hides or tombstones its cached content, and preserves its identity history. Its inbox receipts are kept for 30 days, like any other (see Security model). A remote actor URI returning `410` receives the same permanent treatment. A `404` is recorded as unavailable and can recover if a later validated fetch succeeds. Repeated permanent inbox failures retire active relationships without deleting their history.
 
 ## Operational states
 
@@ -152,6 +152,12 @@ Inbox checks that need neither the network nor the signer's key run first: Host,
 - A lookup whose request authenticates stops counting, so ordinary federation from new actors is not limited.
 
 A request refused by these limits receives HTTP 429, which federation servers retry later. The lookup records hold only salted hashes of the network, host, and actor, in `throttle_hits`, the table every rate limit shares. Each is removed once its 10 minutes have passed, as new hits are recorded.
+
+Every authenticated activity, whatever its type, counts toward one inbound limit: 120 in 10 minutes from one actor, and 300 in 10 minutes from one network, whatever the actors. `Create`, `Update`, and `Delete` are also limited to 30 of each type, and `Like`, `Announce`, and `Undo` to 120 of each, from one actor in 10 minutes. An activity past a limit receives HTTP 429, which federation servers retry later. An activity that stores no new receipt, such as a duplicate, gives its places back.
+
+The inbox keeps a receipt of each activity it takes. An activity of a type the inbox acts on (`Follow`, `Undo`, `Accept`, `Reject`, `Create`, `Update`, `Delete`, `Like`, and `Announce`) keeps its JSON. Any other type, such as `Flag`, keeps only its id, its type, the hash of its body, and who sent it. The scheduled task ActivityPub inbox receipts removes receipts older than 30 days, except a follower's `Follow`, which its `Accept` or `Reject` quotes, and the `Create` or `Update` a remote reply is shown from.
+
+Each follower has at most one `Accept` or `Reject` waiting to be sent: the newest. An earlier response still waiting is marked superseded and is never sent, and returning to an earlier decision queues its response again.
 
 ## Hosting requirements
 

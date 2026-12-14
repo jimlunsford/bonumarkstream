@@ -368,6 +368,13 @@
       ]
     },
     {
+      "name": "Run ActivityPub inbox growth test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "run": [
+        "php scripts/activitypub-inbox-growth-test.php"
+      ]
+    },
+    {
       "name": "Run migration/schema smoke test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
