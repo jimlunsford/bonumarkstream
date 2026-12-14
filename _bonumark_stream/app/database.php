@@ -230,6 +230,32 @@ function bms_db_supports_mysql(): bool
     return extension_loaded('pdo') && in_array('mysql', PDO::getAvailableDrivers(), true);
 }
 
+/**
+ * Whether PHP has mbstring, which Bonumark Stream requires: the installer
+ * refuses to install without it, and System Check reports it.
+ */
+function bms_php_supports_mbstring(): bool
+{
+    return extension_loaded('mbstring');
+}
+
+/**
+ * Why this PHP cannot run Bonumark Stream, for the installer to refuse
+ * with, or '' when it can: each extension it requires and lacks, PDO MySQL
+ * and mbstring.
+ */
+function bms_missing_extensions_error(): string
+{
+    $missing = [];
+    if (!bms_db_supports_mysql()) {
+        $missing[] = 'The PDO MySQL extension is not enabled on this server. Ask your host to enable pdo_mysql.';
+    }
+    if (!bms_php_supports_mbstring()) {
+        $missing[] = 'The PHP mbstring extension is not enabled on this server. Bonumark Stream requires it. Ask your host to enable mbstring.';
+    }
+    return implode(' ', $missing);
+}
+
 /** The settings read in this request, by key, shared by bms_setting() and bms_set_setting(). */
 function &bms_setting_cache(): array
 {

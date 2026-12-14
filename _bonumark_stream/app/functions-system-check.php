@@ -178,6 +178,12 @@ function bms_security_status(): array
         'status' => function_exists('bms_db_supports_mysql') && bms_db_supports_mysql() ? 'pass' : 'fail',
         'message' => function_exists('bms_db_supports_mysql') && bms_db_supports_mysql() ? 'PDO MySQL is available.' : 'PDO MySQL is not available.',
     ];
+    $mbstring = function_exists('bms_php_supports_mbstring') ? bms_php_supports_mbstring() : extension_loaded('mbstring');
+    $items[] = [
+        'label' => 'PHP mbstring',
+        'status' => $mbstring ? 'pass' : 'fail',
+        'message' => $mbstring ? 'mbstring is available.' : 'mbstring is not available. Bonumark Stream requires it: ask your host to enable it.',
+    ];
 
     $dbStatus = 'warn';
     $dbMessage = 'Database configuration has not been verified.';

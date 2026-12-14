@@ -351,8 +351,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             if ($inputError !== '') {
                 throw new RuntimeException($inputError);
             }
-            if (!bms_db_supports_mysql()) {
-                throw new RuntimeException('The PDO MySQL extension is not enabled on this server. Ask your host to enable pdo_mysql.');
+            $extensionError = bms_missing_extensions_error();
+            if ($extensionError !== '') {
+                throw new RuntimeException($extensionError);
             }
             try {
                 $dbInfo = bms_db_test_connection($db);
@@ -477,6 +478,7 @@ if ($step === 'welcome') {
       <ul class="check-list">
         <li>PHP version: <?= htmlspecialchars(PHP_VERSION, ENT_QUOTES, 'UTF-8') ?> <?= version_compare(PHP_VERSION, '8.1.0', '>=') ? (version_compare(PHP_VERSION, '8.2.0', '>=') ? 'OK' : 'OK, PHP 8.2+ recommended') : 'needs PHP 8.1+' ?></li>
         <li>PDO MySQL: <?= bms_db_supports_mysql() ? 'available' : 'not available' ?></li>
+        <li>PHP mbstring: <?= bms_php_supports_mbstring() ? 'available' : 'not available, and required' ?></li>
         <li>Database compatibility: MySQL 8.0+ or MariaDB 10.6+ (use a vendor-supported release in production)</li>
         <?php $webServer = bms_web_server_capability(); ?>
         <li>Web server: <?= htmlspecialchars((string)($webServer['label'] ?? 'Unknown'), ENT_QUOTES, 'UTF-8') ?><?= !empty($webServer['software']) ? ' (' . htmlspecialchars((string)$webServer['software'], ENT_QUOTES, 'UTF-8') . ')' : '' ?></li>

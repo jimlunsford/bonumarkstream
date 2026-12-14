@@ -191,6 +191,7 @@ Core requirements:
 - PHP 8.1 or newer
 - MySQL 8.0+ or MariaDB 10.6+
 - PDO MySQL extension
+- mbstring extension
 - Writable runtime storage for normal operation
 - Web-server routing for Bonumark clean URLs
 - Web-server protection that blocks `_bonumark_stream/` and `scripts/` from public HTTP access
@@ -207,7 +208,6 @@ Feature capabilities:
 - PHP cURL enables safe link previews, remote media import, and the preferred read-only HTTP diagnostic transport.
 - ZipArchive enables Admin ZIP upgrades, Admin theme ZIP installation, and ZIP-based export features. Core publishing does not require ZipArchive.
 - Fileinfo improves MIME validation; Bonumark retains image-validation fallbacks when it is unavailable.
-- mbstring improves Unicode-aware text operations when available; Bonumark includes core fallbacks and does not require mbstring for normal operation.
 - Admin theme ZIP installation additionally requires PHP write access to `_bonumark_stream/themes/` and `assets/themes/`. A locked-down installation can manage optional themes externally instead.
 - Admin ZIP upgrades require the web/PHP process to replace package-managed application files. Locked-down code trees remain valid; with shell access, run `php scripts/deploy-update.php /path/to/release.zip` as the application owner. Use the documented manual/hosting-layer workflow when shell access is unavailable.
 

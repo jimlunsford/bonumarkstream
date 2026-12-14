@@ -1053,6 +1053,29 @@ echo json_encode(["installer_base_url" => bms_install_base_url_from_request(), "
         bms_sec_check('System Check', 'Admin and the installer probe the same private URL in ' . $install, ($setup['installer_base_url'] ?? '') === 'http://' . $probed . $folder && ($setup['request_site_url'] ?? '') === 'http://' . $probed . $folder && ($setup['requests'] ?? []) === [$folder . '/_bonumark_stream/VERSION'] && ($setup['probe']['status'] ?? '') === 'exposed');
     }
 
+    // Work 66D: Bonumark Stream requires mbstring. System Check reports it,
+    // and the installer refuses to install without it. A PHP started without
+    // its ini files lacks mbstring where mbstring is a shared extension.
+    $row = $request('', 'protected', '/admin/system-check.php')['rows']['PHP mbstring'] ?? [];
+    bms_sec_check('System Check', 'System Check passes its PHP mbstring row on a PHP with mbstring: ' . json_encode($row), ($row['status'] ?? '') === 'pass' && ($row['message'] ?? '') === 'mbstring is available.');
+    bms_sec_check('System Check', 'The installer finds no required extension missing on a PHP with them', bms_missing_extensions_error() === '');
+    bms_sec_check('System Check', 'The installer\'s database step refuses with bms_missing_extensions_error(), and its server check lists mbstring', str_contains((string)file_get_contents($root . '/install.php'), '$extensionError = bms_missing_extensions_error();') && str_contains((string)file_get_contents($root . '/install.php'), '<li>PHP mbstring: '));
+    $bare = bts_capture([PHP_BINARY, '-n', '-r', '
+        require $argv[1] . "/_bonumark_stream/app/functions.php";
+        require_once $argv[1] . "/_bonumark_stream/app/database.php";
+        $row = [];
+        foreach (bms_security_status() as $item) {
+            if ($item["label"] === "PHP mbstring") { $row = $item; }
+        }
+        echo json_encode(["mbstring" => extension_loaded("mbstring"), "row" => $row, "installer" => bms_missing_extensions_error()]);', $root]);
+    $bare = json_decode((string)$bare['stdout'], true);
+    if (is_array($bare) && ($bare['mbstring'] ?? true) === false) {
+        bms_sec_check('System Check', 'Without mbstring, System Check fails its PHP mbstring row: ' . json_encode($bare['row'] ?? null), ($bare['row']['status'] ?? '') === 'fail' && str_contains((string)($bare['row']['message'] ?? ''), 'Bonumark Stream requires it'));
+        bms_sec_check('System Check', 'Without mbstring, the installer refuses: ' . json_encode($bare['installer'] ?? null), str_contains((string)($bare['installer'] ?? ''), 'The PHP mbstring extension is not enabled on this server.'));
+    } else {
+        bts_skip('[System Check] Without mbstring, System Check and the installer refuse', is_array($bare) ? 'mbstring is built into this PHP' : 'PHP without its ini files did not answer');
+    }
+
     // media/.htaccess and assets/themes/.htaccess compared with the release copy.
     $themeRules = (string)file_get_contents($root . '/assets/themes/.htaccess');
     $earlier = [
