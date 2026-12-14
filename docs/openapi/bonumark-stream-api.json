@@ -161,7 +161,7 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "409": {
-            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content, or for the same content sent to another spelling of this path, such as /api/v1/stream/posts/) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response). A key whose request ended without answering stays processing for 24 hours after it was recorded, and is then taken as new. An answered key keeps its answer for at least 24 hours.",
+            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content, or for the same content sent to another spelling of this path, such as /api/v1/stream/posts/) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response). A key whose request ended without answering stays processing for 24 hours after it was recorded, and is then taken as new. An answered key, including one whose request failed once saving its post had begun, keeps its answer for at least 24 hours.",
             "content": {
               "application/json": {
                 "schema": {
@@ -190,7 +190,7 @@
             "$ref": "#/components/responses/RateLimited"
           },
           "500": {
-            "description": "Server error with code server_error, idempotency_failed, idempotency_response_invalid, or media_temp_failed.",
+            "description": "Server error with code server_error, idempotency_failed, idempotency_response_invalid, or media_temp_failed. A request that fails once saving its post has begun keeps its idempotency key with this answer: the post may have been saved, so the same request sent again with the key gets this answer again and creates no second post. A request that fails before then keeps no key.",
             "content": {
               "application/json": {
                 "schema": {

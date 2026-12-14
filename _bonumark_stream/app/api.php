@@ -287,31 +287,49 @@ function bms_api_json_response(array $payload, int $status = 200, array $headers
 }
 
 /**
- * The answer to a failed API request. A BMS_Api_Exception carries a message
- * Bonumark wrote for the client. Anything else, such as a database error,
- * gets the general 500. The error log keeps the detail of every general 500
- * and the cause of every other 5xx. Every 429 carries Retry-After: whole
- * seconds until a request is taken again, at least 1.
+ * The answer to a failed API request: its status, body and further headers.
+ * A BMS_Api_Exception carries a message Bonumark wrote for the client.
+ * Anything else, such as a database error, gets the general 500. Every 429
+ * carries Retry-After: whole seconds until a request is taken again, at
+ * least 1.
+ *
+ * @return array{status: int, payload: array<string, mixed>, headers: array<string, string>}
  */
-function bms_api_error_response(Throwable $e): never
+function bms_api_error_answer(Throwable $e): array
 {
     $status = $e instanceof BMS_Api_Exception ? $e->statusCode : 500;
     $code = $e instanceof BMS_Api_Exception ? $e->apiCode : 'server_error';
     $message = $e instanceof BMS_Api_Exception ? $e->getMessage() : 'The API request could not be completed.';
-    if (!$e instanceof BMS_Api_Exception || $status >= 500) {
-        bms_log_sanitized_exception('api', $e);
-    }
     $headers = [];
     if ($status === 429) {
         $headers['Retry-After'] = (string)max(1, $e instanceof BMS_Api_Exception && $e->retryAfter > 0 ? $e->retryAfter : 60);
     }
-    bms_api_json_response([
-        'ok' => false,
-        'error' => [
-            'code' => $code,
-            'message' => $message,
+    return [
+        'status' => $status,
+        'payload' => [
+            'ok' => false,
+            'error' => [
+                'code' => $code,
+                'message' => $message,
+            ],
         ],
-    ], $status, $headers);
+        'headers' => $headers,
+    ];
+}
+
+/**
+ * Send the answer to a failed API request (bms_api_error_answer()). The
+ * error log keeps the detail of every general 500 and the cause of every
+ * other 5xx.
+ */
+function bms_api_error_response(Throwable $e): never
+{
+    $answer = bms_api_error_answer($e);
+    $status = $answer['status'];
+    if (!$e instanceof BMS_Api_Exception || $status >= 500) {
+        bms_log_sanitized_exception('api', $e);
+    }
+    bms_api_json_response($answer['payload'], $status, $answer['headers']);
 }
 
 /**
@@ -1839,8 +1857,15 @@ function bms_api_handle_stream_posts_read_endpoint(): never
     }
 }
 
-function bms_api_create_remote_stream_post(array $payload, array $token, string $targetStatus): array
+/**
+ * Create the post a remote request asks for and return the API's answer for
+ * it. $postMayExist is true once the post may have been saved: from then on
+ * an error can come after the post was saved
+ * (bms_api_save_remote_stream_post()).
+ */
+function bms_api_create_remote_stream_post(array $payload, array $token, string $targetStatus, bool &$postMayExist = false): array
 {
+    $postMayExist = false;
     $targetStatus = in_array($targetStatus, ['published', 'scheduled'], true) ? $targetStatus : 'draft';
     if (in_array($targetStatus, ['published', 'scheduled'], true)) {
         if (!bms_api_direct_publish_enabled()) {
@@ -1881,7 +1906,6 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     }
 
     $embeddedMedia = bms_api_store_embedded_media($plan, $token);
-    $postMayExist = false;
     $saved = false;
     try {
         $post = bms_api_save_remote_stream_post($payload, $token, $targetStatus, $content, $embeddedMedia, $scheduledAtUtc, $postMayExist);
@@ -2156,8 +2180,10 @@ function bms_api_handle_stream_posts_endpoint(): never
     $idempotencyKey = '';
     $requestHash = '';
     $targetStatus = 'draft';
-    // Whether this request may release its idempotency record when it fails.
-    $releaseIdempotency = false;
+    // Whether the key's record is this request's own, still waiting for its answer, and whether
+    // the request's post may have been saved: together they say what a failure does with it.
+    $ownsIdempotencyRecord = false;
+    $postMayExist = false;
 
     try {
         if (!bms_is_installed()) {
@@ -2196,13 +2222,10 @@ function bms_api_handle_stream_posts_endpoint(): never
             bms_api_record_audit($tokenId, 'idempotency_replay', true, (int)$stored['status'], 'Idempotency replay returned stored response.', $requestId);
             bms_api_json_response($stored['payload'], (int)$stored['status']);
         }
-        // The key's record is this request's own from here. If the request fails before its post
-        // exists, it releases the record, so that a retry can create the post.
-        $releaseIdempotency = $idempotencyKey !== '';
+        // The key's record is this request's own from here, until it holds this request's answer.
+        $ownsIdempotencyRecord = $idempotencyKey !== '';
 
-        $post = bms_api_create_remote_stream_post($payload, $token, $targetStatus);
-        // The post exists: a retry must get this request's answer, never a second post.
-        $releaseIdempotency = false;
+        $post = bms_api_create_remote_stream_post($payload, $token, $targetStatus, $postMayExist);
         $statusCode = 201;
         $event = $targetStatus === 'published' ? 'remote_post_published' : ($targetStatus === 'scheduled' ? 'remote_post_scheduled' : 'remote_draft_created');
         $message = $targetStatus === 'published'
@@ -2215,15 +2238,26 @@ function bms_api_handle_stream_posts_endpoint(): never
             'post' => $post,
         ];
 
+        // The post exists: a retry gets this answer, never a second post.
         bms_api_idempotency_store($tokenId, $idempotencyKey, $requestHash, $response, $statusCode);
+        $ownsIdempotencyRecord = false;
         bms_api_record_audit($tokenId, $event, true, $statusCode, $message, $requestId);
 
         bms_api_json_response($response, $statusCode);
     } catch (Throwable $e) {
         $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
         // Only a record this request made: a 409 or a failed look leaves another request's alone.
-        if ($releaseIdempotency && $tokenId > 0) {
-            bms_api_idempotency_release($tokenId, $idempotencyKey, $requestHash);
+        // A request that fails before its post may have been saved releases the record, so that a
+        // retry can create the post. Once the post may have been saved, the record keeps this
+        // request's answer instead: a retry with the key gets this answer again and never
+        // creates a second post.
+        if ($ownsIdempotencyRecord && $tokenId > 0) {
+            if ($postMayExist) {
+                $answer = bms_api_error_answer($e);
+                bms_api_idempotency_store($tokenId, $idempotencyKey, $requestHash, $answer['payload'], $answer['status']);
+            } else {
+                bms_api_idempotency_release($tokenId, $idempotencyKey, $requestHash);
+            }
         }
         if ($e instanceof BMS_Api_Exception) {
             $event = $targetStatus === 'published' ? 'remote_publish_error' : ($targetStatus === 'scheduled' ? 'remote_schedule_error' : 'remote_draft_error');

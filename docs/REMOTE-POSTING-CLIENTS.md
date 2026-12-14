@@ -547,6 +547,7 @@ When a tool cannot send custom headers, it should not be used with the Bonumark 
 | `invalid_json` | Request body is not valid JSON. | Validate the JSON body and content type. |
 | `idempotency_key_conflict` | Same key was reused for different content. | Use a new unique key for changed content. |
 | `idempotency_key_processing` | A request with the same key is still creating its post. | Send the same request again after a few seconds to get its stored response. |
+| `server_error` | An error on the site stopped the request. If it came once the post was being saved, the post may exist, and the same request sent again with the same key gets this answer again. | Look for the post in Admin before sending the request again with a new key. The site's PHP error log has the detail. |
 | `rate_limited` | A loop or repeated test hit the rate limit. | Stop the client, wait, then retry with a fixed workflow. |
 
 ## Safety rules for all clients
