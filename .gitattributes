@@ -1,3 +1,8 @@
+# Every file is archived as it is committed: no line-ending conversion, no
+# filter, no $Id$ expansion, whatever the builder's git settings say, so a
+# release ZIP's bytes depend only on the commit (scripts/release/build.sh).
+* -text -filter -ident
+
 # Repository-only paths. They stay in the repository and are left out of
 # release ZIPs built with git archive: the CI workflow, the ledger of
 # delivered builds, the notes for contributors, the release tools, and the

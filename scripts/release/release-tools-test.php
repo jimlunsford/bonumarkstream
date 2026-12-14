@@ -249,6 +249,52 @@ rtt_check($code === 1 && str_contains($output, 'No such commit'), 'build.sh refu
 [$code, $output] = rtt_build([]);
 rtt_check($code === 2 && str_contains($output, 'Usage:'), 'build.sh with no commit prints its usage', $output);
 
+// Work 66D: the builder's git settings cannot change the ZIP's bytes.
+$rules = array_values(array_filter(array_map('trim', explode("\n", (string)file_get_contents(bmr_root() . '/.gitattributes'))),
+    static fn(string $line): bool => $line !== '' && !str_starts_with($line, '#')));
+rtt_check(($rules[0] ?? '') === '* -text -filter -ident', '.gitattributes archives every file as committed: its first rule is * -text -filter -ident', 'First rule: ' . ($rules[0] ?? ''));
+// A commit whose .gitattributes has no such rule, as a delivered build's
+// has not, built plainly and then with settings that change what git
+// archive makes: a global configuration that converts line endings and
+// names an attributes file, the same as the system configuration, and a
+// personal attributes file in the home folder.
+$repository = rtt_fixture('build-settings');
+$attributesPath = $repository . '/.gitattributes';
+file_put_contents($attributesPath, (string)preg_replace('/\A(?:#[^\n]*\n)*\* -text -filter -ident\n\n/', '', (string)file_get_contents($attributesPath)));
+rtt_git($repository, ['commit', '-q', '--allow-empty', '-am', 'A .gitattributes without the rule']);
+$commit = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
+$settings = bmr_temp_dir('test-build-settings');
+file_put_contents($settings . '/attributes', "*.php text eol=crlf\n*.md export-ignore\n");
+file_put_contents($settings . '/gitconfig', "[core]\n\tautocrlf = true\n\tattributesFile = " . $settings . "/attributes\n");
+mkdir($settings . '/home/.config/git', 0700, true);
+file_put_contents($settings . '/home/.config/git/attributes', "*.js text eol=crlf\n");
+$global = ['-u', 'XDG_CONFIG_HOME', 'HOME=' . $settings . '/home', 'GIT_CONFIG_GLOBAL=' . $settings . '/gitconfig', 'GIT_CONFIG_SYSTEM=' . $settings . '/gitconfig'];
+$personal = ['-u', 'XDG_CONFIG_HOME', '-u', 'GIT_CONFIG_GLOBAL', '-u', 'GIT_CONFIG_SYSTEM', 'HOME=' . $settings . '/home'];
+$archive = static function (array $environment) use ($repository, $commit): string {
+    [, $bytes] = bmr_run(array_merge(['env'], $environment, ['git', '-C', $repository, 'archive', '--format=zip', $commit]));
+    return hash('sha256', $bytes);
+};
+$plainArchive = $archive(['-u', 'XDG_CONFIG_HOME', '-u', 'GIT_CONFIG_GLOBAL', 'HOME=' . $settings . '/none', 'GIT_CONFIG_NOSYSTEM=1']);
+rtt_check($archive($global) !== $plainArchive && $archive($personal) !== $plainArchive, 'Those settings change what git archive makes of the commit on its own');
+$built = static function (array $environment, string $label) use ($repository, $commit, $zipName): string {
+    $out = bmr_temp_dir('test-build-' . $label);
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['env'], $environment, ['bash', bmr_root() . '/scripts/release/build.sh', '-C', $repository, $commit, $out]));
+    return $code === 0 && is_file($out . '/' . $zipName) ? (string)hash_file('sha256', $out . '/' . $zipName) : 'exit ' . $code . ': ' . $stdout . $stderr;
+};
+$plainBuild = $built(['-u', 'XDG_CONFIG_HOME', 'HOME=' . $settings . '/none'], 'plain');
+rtt_check(preg_match('/^[0-9a-f]{64}$/', $plainBuild) === 1 && $built($global, 'global') === $plainBuild,
+    'build.sh makes the same ZIP whatever the global and system git configuration say', $plainBuild);
+rtt_check(preg_match('/^[0-9a-f]{64}$/', $plainBuild) === 1 && $built($personal, 'personal') === $plainBuild,
+    'build.sh makes the same ZIP whatever a personal attributes file says', $plainBuild);
+$infoAttributes = $repository . '/.git/info/attributes';
+@mkdir(dirname($infoAttributes), 0700, true);
+file_put_contents($infoAttributes, "*.php text eol=crlf\n");
+$refusedOut = bmr_temp_dir('test-build-info-attributes');
+[$code, $output] = rtt_build(['-C', $repository, $commit, $refusedOut]);
+rtt_check($code === 1 && str_contains($output, 'info/attributes exists') && !is_file($refusedOut . '/' . $zipName),
+    'build.sh refuses to build while the repository has info/attributes, and makes no ZIP', $output);
+unlink($infoAttributes);
+
 // ---------------------------------------------------------------------------
 // Item 4: scripts/release/ledger.php, and the release order it implies:
 // the bump commit, the build, then the ledger entry. Each check below runs
