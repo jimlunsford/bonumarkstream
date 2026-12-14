@@ -70,8 +70,10 @@ final class BmsLikeRateLimitException extends RuntimeException
 }
 
 /**
- * Likes are limited per browser and per client address: at most 30 like
- * requests in a minute that share either. A refused request is not counted,
+ * Likes are limited per browser and per network, as
+ * bms_client_network_key() names it (every IPv6 address of one /64 is one
+ * network): at most 30 like requests in a minute that share either. A
+ * refused request is not counted,
  * and the like endpoint answers it with HTTP 429 and Retry-After. The
  * requests are kept in the shared rate limit store; see throttle.php.
  * Before migration 0039 has created its table, likes are not limited. Any
@@ -81,7 +83,7 @@ final class BmsLikeRateLimitException extends RuntimeException
 function bms_stream_like_enforce_rate_limit(string $visitorHash): void
 {
     try {
-        $take = bms_throttle_take('like', [bms_client_address(), $visitorHash], 30, 60, ['inclusive' => true]);
+        $take = bms_throttle_take('like', [bms_client_network_key(bms_client_address()), $visitorHash], 30, 60, ['inclusive' => true]);
     } catch (BmsThrottleUnavailableException $e) {
         if ($e->tableMissing()) {
             return;

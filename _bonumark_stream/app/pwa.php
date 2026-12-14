@@ -793,9 +793,10 @@ function bms_share_target_refuse(string $message, string $type, int $status, boo
 }
 
 /**
- * Shares to the mobile share target are limited per client address: at
- * most 30 in five minutes. Every share is counted, including one that is
- * refused. The shares are kept in the shared rate limit store; see
+ * Shares to the mobile share target are limited per network, as
+ * bms_client_network_key() names it (every IPv6 address of one /64 is one
+ * network): at most 30 in five minutes. Every share is counted, including
+ * one that is refused. The shares are kept in the shared rate limit store; see
  * throttle.php. When the store cannot be used, including before migration
  * 0039 has created it, shares are refused, as when their state file could
  * not be written.
@@ -805,7 +806,7 @@ function bms_share_target_rate_limited(): bool
     // Loaded here: every page that shows the site's theme loads this file.
     require_once __DIR__ . '/throttle.php';
     try {
-        return !bms_throttle_take('share_target', [bms_client_address() ?: 'unknown'], 30, 300, ['keep_refused' => true])['allowed'];
+        return !bms_throttle_take('share_target', [bms_client_network_key(bms_client_address())], 30, 300, ['keep_refused' => true])['allowed'];
     } catch (BmsThrottleUnavailableException $e) {
         error_log('Bonumark Stream share target rate limit storage is unavailable.');
         return true;

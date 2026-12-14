@@ -248,6 +248,13 @@
       ]
     },
     {
+      "name": "Run network limits for likes, shares and registration HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 7},
+      "run": [
+        "php scripts/network-limits-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run password reset links HTTP regression test",
       "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
       "run": [
