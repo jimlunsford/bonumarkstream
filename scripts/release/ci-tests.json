@@ -1205,6 +1205,13 @@
       ]
     },
     {
+      "name": "Run profile image privacy HTTP regression test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 8},
+      "run": [
+        "php scripts/profile-image-privacy-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run upgrades from every public release to the release package",
       "seconds": {"php81-mysql": 213, "php81-mariadb": 182, "php83-mysql": 318, "php83-mariadb": 319, "php84-mariadb": 200, "php85-mysql": 258},
       "strict": true,

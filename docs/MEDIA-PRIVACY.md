@@ -17,6 +17,14 @@ Best-effort mode is the default. It keeps Bonumark Stream usable on common share
 
 Strict privacy mode is optional and can be enabled from **Admin → Settings → Writing**. In strict mode, image uploads are rejected when Bonumark Stream cannot confirm metadata removal on the current server.
 
+## Profile pictures, covers and photos
+
+A profile picture, a cover and a Profile photo are stored as other image uploads are: re-encoded without their metadata, or, in strict mode, refused when that cannot be confirmed. A GIF profile picture is refused in strict mode, as a GIF post photo is.
+
+Pages never show the stored file of a profile picture, cover or photo. They show only copies in `/media/_generated/` made without metadata: its smaller sizes, and a copy at its own size where the stored file used to appear, such as the largest size a page offers, the link that opens a photo, the image other sites show for a Profile, and the ActivityPub profile. A copy is made the first time a page needs it. A GIF profile picture is shown as a still copy of its first frame.
+
+A picture, cover or photo uploaded before this change keeps its file at its address, with whatever metadata it was uploaded with. Pages no longer name that address, but anyone who saved it can still open it. To delete the file, upload a new picture, cover or photo in its place, or remove it.
+
 ## What this does not do
 
 - It does not require or call command-line tools such as `exiftool`, `jpegoptim`, or ImageMagick CLI.

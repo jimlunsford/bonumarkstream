@@ -519,12 +519,16 @@ function profile_candidate(string $path, int $width, string $type = ''): string
     return '/media/_generated/' . dirname($relative) . '/' . pathinfo($relative, PATHINFO_FILENAME) . '-' . $width . 'w.' . ($type !== '' ? $type : pathinfo($relative, PATHINFO_EXTENSION));
 }
 
-/** A srcset of the candidates $widths wide of a stored image, in $type, and its original $original wide when given. */
+/**
+ * A srcset of the candidates $widths wide of a stored image, in $type, and
+ * its copy at its own size, $original wide, when given: pages never name
+ * the stored file (Work 66C).
+ */
 function profile_candidates(string $path, array $widths, string $type = '', int $original = 0): string
 {
     $entries = array_map(static fn(int $width): string => profile_candidate($path, $width, $type) . ' ' . $width . 'w', $widths);
     if ($original > 0) {
-        $entries[] = '/' . $path . ' ' . $original . 'w';
+        $entries[] = profile_candidate($path, $original) . ' ' . $original . 'w';
     }
     return implode(', ', $entries);
 }
@@ -748,7 +752,7 @@ bts_section('Saving the Profile editor', static function () use ($site, $root, &
     $state['avatar'] = (string)($user['avatar_path'] ?? '');
     $coverSize = is_file($root . '/' . $state['cover']) ? getimagesize($root . '/' . $state['cover']) : false;
     bts_check(str_starts_with($state['cover'], 'media/profile-covers/' . $ownerId . '/') && is_array($coverSize) && $coverSize[0] === 1700 && $coverSize[1] === 640, 'The cover is stored under media/profile-covers/<user id>/');
-    bts_check_same(profile_generated($root, $state['cover']), ['png' => [480, 640, 960, 1280, 1600]] + (function_exists('imagewebp') ? ['webp' => [480, 640, 960, 1280, 1600]] : []), 'The cover candidates generated when it is saved');
+    bts_check_same(profile_generated($root, $state['cover']), ['png' => [480, 640, 960, 1280, 1600, 1700]] + (function_exists('imagewebp') ? ['webp' => [480, 640, 960, 1280, 1600]] : []), 'The cover candidates generated when it is saved, with its copy at its own size');
     bts_check(str_starts_with($state['avatar'], 'media/avatars/' . $ownerId . '/') && is_file($root . '/' . $state['avatar']), 'The profile picture is stored under media/avatars/<user id>/');
 
     // What the editor refuses, with the reason, changing nothing.
@@ -825,7 +829,7 @@ bts_section('Profile photos saved over HTTP', static function () use ($site, $ro
             $kept = is_file($root . '/' . $path) ? (string)file_get_contents($root . '/' . $path) : '';
             $size = $kept !== '' ? getimagesizefromstring($kept) : false;
             bts_check(str_contains($bytes, $marker) && str_starts_with($path, 'media/profile-photos/' . $ownerId . '/') && is_array($size) && $size['mime'] === 'image/png' && $size[0] === 1300 && $size[1] === 975 && !str_contains($kept, $marker), 'An uploaded photo is stored under media/profile-photos/<user id>/ as a new image, without the text it carried');
-            bts_check_same(profile_generated($root, $path), ['png' => [240, 360, 480, 800, 1200]] + (function_exists('imagewebp') ? ['webp' => [240, 360, 480, 800, 1200]] : []), 'The photo candidates generated when it is saved');
+            bts_check_same(profile_generated($root, $path), ['png' => [240, 360, 480, 800, 1200, 1300]] + (function_exists('imagewebp') ? ['webp' => [240, 360, 480, 800, 1200]] : []), 'The photo candidates generated when it is saved, with its copy at its own size');
         }
     }
     $stored = (array)(profile_row($site, $ownerId)['profile_photos_json'] ?? []);
@@ -897,7 +901,7 @@ bts_section('The public Profile', static function () use ($site, $base, &$owner,
     $coverSizes = '(max-width: 760px) calc(100vw - 1rem), (max-width: 1120px) calc(100vw - 2rem), 1040px';
     $fallback = $cover instanceof DOMElement ? $cover->getAttribute('srcset') : '';
     bts_check($cover instanceof DOMElement && $cover->getAttribute('loading') === 'eager' && $cover->getAttribute('fetchpriority') === 'high' && $cover->getAttribute('decoding') === 'async' && $cover->getAttribute('sizes') === $coverSizes && $cover->getAttribute('width') === '1700' && $cover->getAttribute('height') === '640', 'The cover image loads eagerly at high priority, with its size and its sizes');
-    bts_check(profile_widths($fallback) === [480, 640, 960, 1280, 1600, 1700] && profile_candidates_serve($site, $fallback, 'image/png') && $cover instanceof DOMElement && $cover->getAttribute('src') === (profile_srcset($fallback)[3][0] ?? '?'), 'The cover falls back to PNG candidates 480 to 1600 wide and the original, from the 1280 one');
+    bts_check(profile_srcset($fallback) === array_map(static fn(int $width): array => [profile_candidate($state['cover'], $width), $width], [480, 640, 960, 1280, 1600, 1700]) && profile_candidates_serve($site, $fallback, 'image/png') && $cover instanceof DOMElement && $cover->getAttribute('src') === (profile_srcset($fallback)[3][0] ?? '?'), 'The cover falls back to PNG candidates 480 to 1600 wide and its copy at its own size, from the 1280 one');
     $preloads = $xpath->query('//head/link[@rel="preload"][@as="image"]');
     $preload = $preloads !== false && $preloads->length === 1 ? $preloads->item(0) : null;
     if ($webp) {
@@ -921,7 +925,8 @@ bts_section('The public Profile', static function () use ($site, $base, &$owner,
     }
     bts_check($lazy, 'Each photo loads lazily at low priority, with its sizes, in a link that opens it');
     foreach (['violet' => [1300, [240, 360, 480, 800, 1200, 1300], [240, 360, 480, 800, 1200]], 'golden' => [600, [240, 360, 480, 600], [240, 360, 480, 600]]] as $key => [$width, $fallbackWidths, $modernWidths]) {
-        $image = $xpath->query('//figure//a[@href="/' . $state['photos'][$key] . '"]//img')->item(0);
+        // The link opens the photo's copy at its own size, never the stored file.
+        $image = $xpath->query('//figure//a[@href="' . profile_candidate($state['photos'][$key], $width) . '"]//img')->item(0);
         $srcset = $image instanceof DOMElement ? $image->getAttribute('srcset') : '';
         bts_check($image instanceof DOMElement && profile_widths($srcset) === $fallbackWidths && profile_candidates_serve($site, $srcset, 'image/png') && $image->getAttribute('src') === (profile_srcset($srcset)[2][0] ?? '?') && $image->getAttribute('width') === (string)$width, 'A photo ' . $width . ' wide falls back to PNG candidates ' . implode(', ', $fallbackWidths) . ', from the 480 one');
         if ($webp) {
@@ -945,8 +950,8 @@ bts_section('The public Profile', static function () use ($site, $base, &$owner,
         'twitter:card' => profile_meta($xpath, 'name', 'twitter:card'), 'profile:username' => profile_meta($xpath, 'property', 'profile:username'), 'author' => profile_meta($xpath, 'name', 'author'),
         'og:image' => profile_meta($xpath, 'property', 'og:image'), 'og:image:alt' => profile_meta($xpath, 'property', 'og:image:alt'), 'twitter:image:alt' => profile_meta($xpath, 'name', 'twitter:image:alt'),
     ];
-    // Absolute URLs read relative to the site, the cover's as 'the cover'.
-    $tags['og:image'] = $tags['og:image'] === $base . '/' . $state['cover'] ? 'the cover' : $tags['og:image'];
+    // Absolute URLs read relative to the site, the cover's copy at its own size as 'the cover'.
+    $tags['og:image'] = $tags['og:image'] === $base . profile_candidate($state['cover'], 1700) ? 'the cover' : $tags['og:image'];
     $tags = array_map(static fn(?string $value): ?string => $value === null ? null : str_replace($base, '{site}', $value), $tags);
     bts_check_same($tags, [
         'canonical' => '{site}/profile/owner', 'og:type' => 'profile', 'og:url' => '{site}/profile/owner',
@@ -1196,16 +1201,21 @@ bts_section('A profile picture and a cover at their size limits, as stored', sta
     profile_upload_expect($imageSite, $imageOwner, 'avatar', ['Portrait.PNG', 'image/png', $avatarBytes], 'A profile picture of exactly 4 MB is stored');
     $images['avatar'] = (string)(bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId])['avatar_path'] ?? '');
     bts_check(preg_match('#^media/avatars/' . $imageOwnerId . '/avatar-\d{14}-[0-9a-f]{8}\.png$#D', $images['avatar']) === 1, 'The picture is stored as media/avatars/<user id>/avatar-<date and time>-<8 hex digits>.png, its type in lower case (' . $images['avatar'] . ')');
-    bts_check(is_file($imageRoot . '/' . $images['avatar']) && sha1_file($imageRoot . '/' . $images['avatar']) === sha1($avatarBytes), 'The picture is stored as it was uploaded, byte for byte');
-    bts_check_same(profile_generated($imageRoot, $images['avatar']), ['png' => [96, 192]], 'The picture candidates generated when it is saved');
+    // Work 66C: stored as a post photo is, a new image without the text it carried.
+    $kept = is_file($imageRoot . '/' . $images['avatar']) ? (string)file_get_contents($imageRoot . '/' . $images['avatar']) : '';
+    $size = $kept !== '' ? @getimagesizefromstring($kept) : false;
+    bts_check(is_array($size) && $size[0] === 320 && $size[1] === 320 && ($size['mime'] ?? '') === 'image/png' && strlen($kept) < strlen($avatarBytes) && !str_contains($kept, 'tEXtComment'), 'The picture is stored as a new PNG 320 wide, without the text it carried');
+    bts_check_same(profile_generated($imageRoot, $images['avatar']), ['png' => [96, 192, 320]], 'The picture candidates generated when it is saved, with its copy at its own size');
 
     $coverBytes = profile_png_of_size(6 * 1024 * 1024, 1700, 640);
     profile_upload_expect($imageSite, $imageOwner, 'cover_image', ['Wide-Cover.PNG', 'image/png', $coverBytes], 'A cover of exactly 6 MB is stored');
     $after = profile_row($imageSite, $imageOwnerId);
     $images['cover'] = (string)($after['cover_image_path'] ?? '');
     bts_check(preg_match('#^media/profile-covers/' . $imageOwnerId . '/cover-\d{14}-[0-9a-f]{8}\.png$#D', $images['cover']) === 1, 'The cover is stored as media/profile-covers/<user id>/cover-<date and time>-<8 hex digits>.png (' . $images['cover'] . ')');
-    bts_check(is_file($imageRoot . '/' . $images['cover']) && sha1_file($imageRoot . '/' . $images['cover']) === sha1($coverBytes), 'The cover is stored as it was uploaded, byte for byte');
-    bts_check_same(profile_generated($imageRoot, $images['cover']), ['png' => [480, 640, 960, 1280, 1600]] + ($webpTypes ? ['webp' => [480, 640, 960, 1280, 1600]] : []), 'The cover candidates generated when it is saved');
+    $kept = is_file($imageRoot . '/' . $images['cover']) ? (string)file_get_contents($imageRoot . '/' . $images['cover']) : '';
+    $size = $kept !== '' ? @getimagesizefromstring($kept) : false;
+    bts_check(is_array($size) && $size[0] === 1700 && $size[1] === 640 && ($size['mime'] ?? '') === 'image/png' && strlen($kept) < strlen($coverBytes) && !str_contains($kept, 'tEXtComment'), 'The cover is stored as a new PNG 1700 wide, without the text it carried');
+    bts_check_same(profile_generated($imageRoot, $images['cover']), ['png' => [480, 640, 960, 1280, 1600, 1700]] + ($webpTypes ? ['webp' => [480, 640, 960, 1280, 1600]] : []), 'The cover candidates generated when it is saved, with its copy at its own size');
     bts_check_same(profile_row_without($after, ['cover_image_path']), profile_row_without($before, ['cover_image_path']), 'The rest of the user_profiles row after the cover\'s save');
 });
 
@@ -1216,14 +1226,14 @@ bts_section('Replacing the profile picture and the cover', static function () us
     $avatarBytes = profile_image('jpeg', 150, 150);
     profile_upload_expect($imageSite, $imageOwner, 'avatar', ['small.jpeg', 'image/jpeg', $avatarBytes], 'A JPEG profile picture 150 wide replaces the picture');
     $images['avatar'] = (string)(bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId])['avatar_path'] ?? '');
-    bts_check(preg_match('#^media/avatars/' . $imageOwnerId . '/avatar-\d{14}-[0-9a-f]{8}\.jpeg$#D', $images['avatar']) === 1 && sha1_file($imageRoot . '/' . $images['avatar']) === sha1($avatarBytes), 'The new picture is stored as uploaded, as .jpeg (' . $images['avatar'] . ')');
-    bts_check_same(profile_generated($imageRoot, $images['avatar']), ['jpeg' => [96]], 'The candidates of a picture 150 wide');
+    bts_check(preg_match('#^media/avatars/' . $imageOwnerId . '/avatar-\d{14}-[0-9a-f]{8}\.jpeg$#D', $images['avatar']) === 1 && (@getimagesize($imageRoot . '/' . $images['avatar'])['mime'] ?? '') === 'image/jpeg', 'The new picture is stored as a JPEG, as .jpeg (' . $images['avatar'] . ')');
+    bts_check_same(profile_generated($imageRoot, $images['avatar']), ['jpeg' => [96, 150]], 'The candidates of a picture 150 wide, with its copy at its own size');
 
     $coverBytes = profile_image('jpeg', 1000, 400);
     profile_upload_expect($imageSite, $imageOwner, 'cover_image', ['Desert.JPG', 'image/jpeg', $coverBytes], 'A JPEG cover 1000 wide replaces the cover');
     $images['cover'] = (string)(profile_row($imageSite, $imageOwnerId)['cover_image_path'] ?? '');
-    bts_check(preg_match('#^media/profile-covers/' . $imageOwnerId . '/cover-\d{14}-[0-9a-f]{8}\.jpg$#D', $images['cover']) === 1 && sha1_file($imageRoot . '/' . $images['cover']) === sha1($coverBytes), 'The new cover is stored as uploaded, as .jpg (' . $images['cover'] . ')');
-    bts_check_same(profile_generated($imageRoot, $images['cover']), ['jpg' => [480, 640, 960]] + ($webpTypes ? ['webp' => [480, 640, 960, 1000]] : []), 'The candidates of a cover 1000 wide');
+    bts_check(preg_match('#^media/profile-covers/' . $imageOwnerId . '/cover-\d{14}-[0-9a-f]{8}\.jpg$#D', $images['cover']) === 1 && (@getimagesize($imageRoot . '/' . $images['cover'])['mime'] ?? '') === 'image/jpeg', 'The new cover is stored as a JPEG, as .jpg (' . $images['cover'] . ')');
+    bts_check_same(profile_generated($imageRoot, $images['cover']), ['jpg' => [480, 640, 960, 1000]] + ($webpTypes ? ['webp' => [480, 640, 960, 1000]] : []), 'The candidates of a cover 1000 wide, with its copy at its own size');
 
     clearstatcache(true);
     bts_check($oldCandidates[0] !== [] && $oldCandidates[1] !== [], 'The replaced picture and cover had candidates');
@@ -1241,7 +1251,7 @@ bts_section('A Profile photo as stored, and what a photo or identity save leaves
     $images['photo'] = (string)($after['profile_photos_json'][0]['path'] ?? '');
     bts_expect($saved && $images['photo'] !== '', 'Save Profile stores a JPEG photo');
     bts_check(preg_match('#^media/profile-photos/' . $imageOwnerId . '/photo-\d{14}-[0-9a-f]{10}\.jpeg$#D', $images['photo']) === 1, 'The photo is stored as media/profile-photos/<user id>/photo-<date and time>-<10 hex digits>.jpeg (' . $images['photo'] . ')');
-    bts_check_same(profile_generated($imageRoot, $images['photo']), ['jpeg' => [240, 360, 480]] + ($webpTypes ? ['webp' => [240, 360, 480, 700]] : []), 'The candidates of a photo 700 wide');
+    bts_check_same(profile_generated($imageRoot, $images['photo']), ['jpeg' => [240, 360, 480, 700]] + ($webpTypes ? ['webp' => [240, 360, 480, 700]] : []), 'The candidates of a photo 700 wide, with its copy at its own size');
     bts_check_same($after['profile_photos_json'] ?? null, [['path' => $images['photo'], 'alt' => 'A canal at noon', 'caption' => '']], 'The stored photo list');
     bts_check_same(profile_row_without($after, ['profile_photos_json']), profile_row_without($before, ['profile_photos_json']), 'The rest of the user_profiles row after the photo\'s save');
 
@@ -1262,14 +1272,15 @@ bts_section('The markup of the profile picture, the cover and a photo', static f
 
     $cover = $images['cover'];
     $fallback = profile_candidates($cover, [480, 640, 960], '', 1000);
-    $coverImage = '<img src="/' . $cover . '" alt="" width="1000" height="400" loading="eager" decoding="async" fetchpriority="high" class="profile-cover-image ledger-profile-cover-image" srcset="' . $fallback . '" sizes="' . $coverSizes . '">';
+    // A cover no wider than 1280 falls back to its copy at its own size.
+    $coverImage = '<img src="' . profile_candidate($cover, 1000) . '" alt="" width="1000" height="400" loading="eager" decoding="async" fetchpriority="high" class="profile-cover-image ledger-profile-cover-image" srcset="' . $fallback . '" sizes="' . $coverSizes . '">';
     if ($webpTypes) {
         $modern = profile_candidates($cover, [480, 640, 960, 1000], 'webp');
         $coverMarkup = '<picture class="profile-cover-picture"><source type="image/webp" srcset="' . $modern . '" sizes="' . $coverSizes . '">' . $coverImage . '</picture>';
         $preload = '<link rel="preload" as="image" type="image/webp" href="' . profile_candidate($cover, 1000, 'webp') . '" imagesrcset="' . $modern . '" imagesizes="' . $coverSizes . '" fetchpriority="high">';
     } else {
         $coverMarkup = $coverImage;
-        $preload = '<link rel="preload" as="image" href="/' . $cover . '" imagesrcset="' . $fallback . '" imagesizes="' . $coverSizes . '" fetchpriority="high">';
+        $preload = '<link rel="preload" as="image" href="' . profile_candidate($cover, 1000) . '" imagesrcset="' . $fallback . '" imagesizes="' . $coverSizes . '" fetchpriority="high">';
     }
     bts_check(str_contains($body, $coverMarkup), 'The Profile shows the cover as ' . $coverMarkup);
     bts_check(str_contains($body, $preload), 'The Profile preloads the cover with ' . $preload);
@@ -1288,12 +1299,12 @@ bts_section('A WebP cover and a GIF profile picture', static function () use ($i
     } else {
         profile_upload_expect($imageSite, $imageOwner, 'cover_image', ['Night.webp', 'image/webp', profile_image('webp', 900, 300)], 'A WebP cover 900 wide replaces the cover');
         $images['cover'] = (string)(profile_row($imageSite, $imageOwnerId)['cover_image_path'] ?? '');
-        bts_check_same(profile_generated($imageRoot, $images['cover']), ['webp' => [480, 640]], 'The candidates of a WebP cover 900 wide');
+        bts_check_same(profile_generated($imageRoot, $images['cover']), ['webp' => [480, 640, 900]], 'The candidates of a WebP cover 900 wide, with its copy at its own size');
         $guest = [];
         $body = bts_request($imageSite, '/profile/owner', $guest)['body'];
         $srcset = profile_candidates($images['cover'], [480, 640], '', 900);
-        $coverImage = '<img src="/' . $images['cover'] . '" alt="" width="900" height="300" loading="eager" decoding="async" fetchpriority="high" class="profile-cover-image ledger-profile-cover-image" srcset="' . $srcset . '" sizes="' . $coverSizes . '">';
-        $preload = '<link rel="preload" as="image" type="image/webp" href="/' . $images['cover'] . '" imagesrcset="' . $srcset . '" imagesizes="' . $coverSizes . '" fetchpriority="high">';
+        $coverImage = '<img src="' . profile_candidate($images['cover'], 900) . '" alt="" width="900" height="300" loading="eager" decoding="async" fetchpriority="high" class="profile-cover-image ledger-profile-cover-image" srcset="' . $srcset . '" sizes="' . $coverSizes . '">';
+        $preload = '<link rel="preload" as="image" type="image/webp" href="' . profile_candidate($images['cover'], 900) . '" imagesrcset="' . $srcset . '" imagesizes="' . $coverSizes . '" fetchpriority="high">';
         bts_check(str_contains($body, '<section class="profile-cover-panel') && str_contains($body, $coverImage) && !str_contains($body, '<picture class="profile-cover-picture">'), 'A WebP cover is shown without a picture element, as ' . $coverImage);
         bts_check(str_contains($body, $preload), 'The Profile preloads the WebP cover with ' . $preload);
     }
@@ -1303,13 +1314,14 @@ bts_section('A WebP cover and a GIF profile picture', static function () use ($i
     profile_upload_expect($imageSite, $imageOwner, 'avatar', ['Wave.gif', 'image/gif', $gif], 'A GIF profile picture replaces the picture');
     $images['avatar'] = (string)(bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId])['avatar_path'] ?? '');
     clearstatcache(true);
-    bts_check(preg_match('#^media/avatars/' . $imageOwnerId . '/avatar-\d{14}-[0-9a-f]{8}\.gif$#D', $images['avatar']) === 1 && sha1_file($imageRoot . '/' . $images['avatar']) === sha1($gif) && !is_file($imageRoot . '/' . $old) && profile_generated($imageRoot, $old) === [], 'The GIF is stored as uploaded, as .gif, and the JPEG picture and its candidate are gone');
+    // A GIF cannot be cleaned on upload: in Best effort it is kept as uploaded.
+    bts_check(preg_match('#^media/avatars/' . $imageOwnerId . '/avatar-\d{14}-[0-9a-f]{8}\.gif$#D', $images['avatar']) === 1 && sha1_file($imageRoot . '/' . $images['avatar']) === sha1($gif) && !is_file($imageRoot . '/' . $old) && profile_generated($imageRoot, $old) === [], 'The GIF is stored as uploaded, as .gif, and the JPEG picture and its candidates are gone');
     if (class_exists('Imagick')) {
-        bts_skip('A GIF picture without candidates', 'Imagick, loaded here, can make GIF candidates.');
+        bts_skip('A GIF picture with only its copy', 'Imagick, loaded here, can make GIF candidates.');
     } else {
         $guest = [];
         $body = bts_request($imageSite, '/profile/owner', $guest)['body'];
-        bts_check(profile_generated($imageRoot, $images['avatar']) === [] && str_contains($body, '<img src="/' . $images['avatar'] . '" alt="Owner" loading="lazy" decoding="async" width="192" height="192" class="stream-author-avatar stream-author-image">'), 'A GIF picture gets no candidates, and the Profile shows the GIF itself');
+        bts_check(profile_generated($imageRoot, $images['avatar']) === ['gif' => [200]] && str_contains($body, '<img src="' . profile_candidate($images['avatar'], 200) . '" alt="Owner" loading="lazy" decoding="async" width="192" height="192" class="stream-author-avatar stream-author-image">'), 'A GIF picture gets no smaller candidates, and the Profile shows its copy at its own size, never the GIF itself');
     }
 });
 
@@ -1322,7 +1334,7 @@ bts_section('Removing images, and paths outside their folders', static function 
     $editor = profile_editor($imageSite, $imageOwner);
     bts_expect(profile_saved(profile_save($imageSite, $imageOwner, $editor, $editor['fields'] + ['remove_avatar' => '1', 'remove_cover_image' => '1'])), 'Save Profile removes the picture and the cover');
     clearstatcache(true);
-    bts_check($candidates[0] === ['png' => [96, 192]] && $candidates[1] !== [], 'The picture and the cover had candidates');
+    bts_check($candidates[0] === ['png' => [96, 192, 300]] && $candidates[1] !== [], 'The picture and the cover had candidates');
     bts_check_same([(string)(bts_row($imageSite, 'users', 'id = ?', [$imageOwnerId])['avatar_path'] ?? '?'), (string)(profile_row($imageSite, $imageOwnerId)['cover_image_path'] ?? '?'), is_file($imageRoot . '/' . $avatar), profile_generated($imageRoot, $avatar), is_file($imageRoot . '/' . $cover), profile_generated($imageRoot, $cover)], ['', '', false, [], false, []], 'The stored paths, and whether the files and candidates are left, after the removals');
 
     // Stored paths outside the picture and cover folders: removing clears them and deletes no file.

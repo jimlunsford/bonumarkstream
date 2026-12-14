@@ -152,10 +152,86 @@ function bms_profile_image_path(string $path, string $kind, int $userId = 0): st
 }
 
 /**
+ * The copy of a stored Profile image that pages show at its own size, in
+ * media/_generated/ as <name>-<its width>w.<type>, or '' when there is none
+ * and none can be made. Pages never show the stored file itself: an image
+ * stored before uploads were cleaned keeps the location and camera data it
+ * was uploaded with. A missing copy is made once, with that data removed,
+ * as an upload is cleaned (bms_media_privacy_clean_with_gd() or
+ * bms_media_privacy_clean_with_imagick(); for a GIF, its first frame by
+ * bms_profile_image_clean_gif()); with $clean false the stored file is
+ * copied as it is, for an upload that was just cleaned.
+ */
+function bms_profile_image_full_copy(string $relative, bool $ensureMissing = true, bool $clean = true): string
+{
+    $relative = trim(str_replace('\\', '/', $relative), '/');
+    if ($relative === '' || !str_starts_with($relative, 'media/') || str_starts_with($relative, 'media/_generated/')) {
+        return '';
+    }
+
+    $dimensions = bms_media_image_dimensions_for_public_path($relative);
+    $width = (int)($dimensions['width'] ?? 0);
+    $source = (string)($dimensions['file'] ?? '');
+    if ($width < 1 || $source === '' || !is_file($source)) {
+        return '';
+    }
+
+    $copy = bms_media_generated_relative_path($relative, $width);
+    $file = $copy !== '' ? bms_public_path($copy) : '';
+    if ($file === '' || is_file($file)) {
+        return $file === '' ? '' : $copy;
+    }
+    if (!$ensureMissing) {
+        return '';
+    }
+
+    $dir = dirname($file);
+    if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+        return '';
+    }
+    $mime = strtolower((string)($dimensions['mime'] ?? ''));
+    if (!$clean) {
+        $made = @copy($source, $file);
+    } elseif ($mime === 'image/gif') {
+        $made = bms_profile_image_clean_gif($source, $file);
+    } else {
+        $made = bms_media_privacy_clean_with_gd($source, $file, $mime);
+        if (!$made) {
+            @unlink($file);
+            $made = bms_media_privacy_clean_with_imagick($source, $file, $mime);
+        }
+    }
+    if (!$made || !is_file($file)) {
+        @unlink($file);
+        return '';
+    }
+    @chmod($file, 0644);
+    return $copy;
+}
+
+/**
+ * A GIF profile picture's copy: its first frame, written by GD without the
+ * comments and extensions the GIF carried. False when GD cannot read it.
+ */
+function bms_profile_image_clean_gif(string $source, string $destination): bool
+{
+    if (!function_exists('imagecreatefromgif') || !function_exists('imagegif')) {
+        return false;
+    }
+    $image = @imagecreatefromgif($source);
+    if (!$image instanceof GdImage) {
+        return false;
+    }
+    $saved = (bool)@imagegif($image, $destination);
+    unset($image);
+    return $saved && is_file($destination) && filesize($destination) > 0;
+}
+
+/**
  * Make the candidates of a stored Profile image: a copy in its own type at
- * each of the kind's widths below its own, and for a cover or photo a WebP
- * copy at each width up to its own, and at its own when that is below the
- * largest.
+ * each of the kind's widths below its own and at its own
+ * (bms_profile_image_full_copy()), and for a cover or photo a WebP copy at
+ * each width up to its own, and at its own when that is below the largest.
  */
 function bms_profile_image_generate_variants(string $path, string $kind): void
 {
@@ -163,6 +239,7 @@ function bms_profile_image_generate_variants(string $path, string $kind): void
     if ($relative === '' || !is_file(bms_public_path($relative))) {
         return;
     }
+    bms_profile_image_full_copy($relative);
 
     $dimensions = bms_media_image_dimensions_for_public_path($relative);
     $sourceWidth = (int)($dimensions['width'] ?? 0);
@@ -204,14 +281,26 @@ function bms_profile_image_delete_file(string $path, string $kind, int $userId =
     bms_media_delete_generated_variants($relative);
 }
 
-/** The address of a stored cover or photo, or '' when it is not one or its file is gone. */
+/**
+ * The address pages show a stored cover or photo at, at its own size: its
+ * copy (bms_profile_image_full_copy()), never the stored file. '' when it
+ * is not one, its file is gone, or no copy can be made.
+ */
 function bms_profile_image_url(string $path, string $kind, int $userId = 0): string
 {
     $relative = bms_profile_image_path($path, $kind, $userId);
     if ($relative === '' || !is_file(bms_public_path($relative))) {
         return '';
     }
-    return bms_url_path($relative);
+    $copy = bms_profile_image_full_copy($relative);
+    return $copy !== '' ? bms_url_path($copy) : '';
+}
+
+/** Whether the stored file of a profile picture, cover or photo is there, whether or not pages can show it. */
+function bms_profile_image_stored(string $path, string $kind, int $userId = 0): bool
+{
+    $relative = bms_profile_image_path($path, $kind, $userId);
+    return $relative !== '' && is_file(bms_public_path($relative));
 }
 
 /**
@@ -281,8 +370,9 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
 
 /**
  * Put a checked profile picture or cover upload in the account's folder, as
- * <avatar|cover>-<date and time>-<8 hex digits>.<type>, make its candidates,
- * and return its stored path.
+ * <avatar|cover>-<date and time>-<8 hex digits>.<type>, cleaned by
+ * bms_media_privacy_store_upload(), make its candidates, and return its
+ * stored path.
  */
 function bms_profile_image_store_upload(array $valid, string $kind, int $userId): string
 {
@@ -294,15 +384,27 @@ function bms_profile_image_store_upload(array $valid, string $kind, int $userId)
         throw new RuntimeException($settings['messages']['folder']);
     }
 
-    $moved = is_uploaded_file((string)$valid['tmp'])
-        ? move_uploaded_file((string)$valid['tmp'], $destination)
-        : copy((string)$valid['tmp'], $destination);
-    if (!$moved) {
-        throw new RuntimeException($settings['messages']['store']);
-    }
-    @chmod($destination, 0644);
+    // Stored as a post photo is: a new image without its location and
+    // camera data, or refused in Strict privacy mode when it cannot be
+    // cleaned here.
     $path = 'media/' . $relative;
-    bms_profile_image_generate_variants($path, $kind);
+    try {
+        $privacy = bms_media_privacy_store_upload($valid, $destination);
+        if (!is_file($destination)) {
+            throw new RuntimeException($settings['messages']['store']);
+        }
+        @chmod($destination, 0644);
+        if (($privacy['status'] ?? '') === 'cleaned') {
+            bms_profile_image_full_copy($path, true, false);
+        }
+        bms_profile_image_generate_variants($path, $kind);
+    } catch (Throwable $e) {
+        if (is_file($destination)) {
+            @unlink($destination);
+        }
+        bms_media_delete_generated_variants($path);
+        throw $e;
+    }
     return $path;
 }
 
@@ -477,7 +579,9 @@ function bms_user_avatar_variant_url(string $avatarPath, int $targetWidth = 192,
 /**
  * The address of an account's profile picture: a full address as stored,
  * or a picture inside media/avatars/ (bms_profile_image_path()), at the
- * candidate nearest $targetWidth. '' when it has none.
+ * candidate nearest $targetWidth or its copy at its own size
+ * (bms_profile_image_full_copy()), never the stored file. '' when it has
+ * none.
  */
 function bms_user_avatar_url(array $user, int $targetWidth = 192, bool $allowLargerFallback = true): string
 {
@@ -487,11 +591,16 @@ function bms_user_avatar_url(array $user, int $targetWidth = 192, bool $allowLar
     }
 
     $relative = bms_profile_image_path($path, 'avatar');
-    if ($relative === '') {
+    if ($relative === '' || !is_file(bms_public_path($relative))) {
         return '';
     }
     $variant = bms_user_avatar_variant_url($relative, $targetWidth, $allowLargerFallback);
-    return $variant !== '' ? $variant : bms_url_path($relative);
+    if ($variant !== '') {
+        return $variant;
+    }
+    // Never the stored file: its copy at its own size.
+    $copy = bms_profile_image_full_copy($relative);
+    return $copy !== '' ? bms_url_path($copy) : '';
 }
 
 function bms_user_avatar_markup(array $user, string $class = '', int $targetWidth = 96, ?int $displaySize = null, bool $allowLargerFallback = true): string

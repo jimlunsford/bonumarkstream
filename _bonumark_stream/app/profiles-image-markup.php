@@ -39,10 +39,11 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
     }
 
     // A WebP source already has the desired modern encoding. Reuse the normal
-    // responsive path for downscaled candidates and the original at full size.
+    // responsive path for downscaled candidates and its cleaned copy at full
+    // size, never the stored file.
     if ($mime === 'image/webp') {
         if ($targetWidth === $sourceWidth) {
-            return $relative;
+            return bms_profile_image_full_copy($relative);
         }
         return bms_media_generate_responsive_variant($relative, $targetWidth, $dimensions);
     }
@@ -179,7 +180,7 @@ function bms_profile_modern_variant_srcset(string $relative, array $widths, bool
     foreach ($requested as $width) {
         $generated = bms_profile_modern_variant_relative_path($relative, $width);
         if (strtolower((string)($dimensions['mime'] ?? '')) === 'image/webp' && $width === $sourceWidth) {
-            $generated = $relative;
+            $generated = bms_profile_image_full_copy($relative, $ensureMissing);
         } elseif ($ensureMissing && ($generated === '' || !is_file(bms_public_path($generated)))) {
             $generated = bms_profile_generate_modern_variant(
                 $relative,
@@ -197,6 +198,11 @@ function bms_profile_modern_variant_srcset(string $relative, array $widths, bool
     return array_values($srcset);
 }
 
+/**
+ * The address an <img> falls back to: the candidate $preferredWidth wide,
+ * or the cleaned copy at the image's own size when it is no wider or that
+ * candidate cannot be made; never the stored file. '' when there is none.
+ */
 function bms_profile_bounded_fallback_url(string $relative, int $preferredWidth, bool $ensureMissing = false): string
 {
     $relative = trim(str_replace('\\', '/', $relative), '/');
@@ -205,18 +211,18 @@ function bms_profile_bounded_fallback_url(string $relative, int $preferredWidth,
     if ($relative === '' || $sourceWidth < 1) {
         return '';
     }
-    if ($sourceWidth <= $preferredWidth) {
-        return bms_url_path($relative);
-    }
 
-    $generated = bms_media_generated_relative_path($relative, $preferredWidth);
-    if ($ensureMissing && $generated !== '' && !is_file(bms_public_path($generated))) {
-        $generated = bms_media_generate_responsive_variant($relative, $preferredWidth, $dimensions);
+    if ($sourceWidth > $preferredWidth) {
+        $generated = bms_media_generated_relative_path($relative, $preferredWidth);
+        if ($ensureMissing && $generated !== '' && !is_file(bms_public_path($generated))) {
+            $generated = bms_media_generate_responsive_variant($relative, $preferredWidth, $dimensions);
+        }
+        if ($generated !== '' && is_file(bms_public_path($generated))) {
+            return bms_url_path($generated);
+        }
     }
-    if ($generated !== '' && is_file(bms_public_path($generated))) {
-        return bms_url_path($generated);
-    }
-    return bms_url_path($relative);
+    $copy = bms_profile_image_full_copy($relative, $ensureMissing);
+    return $copy !== '' ? bms_url_path($copy) : '';
 }
 
 function bms_profile_image_variant_srcset(string $relative, array $widths, bool $ensureMissing = false): array
@@ -248,7 +254,11 @@ function bms_profile_image_variant_srcset(string $relative, array $widths, bool 
         }
     }
 
-    $srcset[$sourceWidth] = bms_media_srcset_entry($relative, $sourceWidth);
+    // At its own size, the cleaned copy stands in for the stored file.
+    $copy = bms_profile_image_full_copy($relative, $ensureMissing);
+    if ($copy !== '') {
+        $srcset[$sourceWidth] = bms_media_srcset_entry($copy, $sourceWidth);
+    }
     ksort($srcset, SORT_NUMERIC);
     return array_values(array_unique($srcset));
 }
@@ -276,10 +286,14 @@ function bms_profile_image_attributes(string $path, string $kind, string $alt = 
 
     // Covers and photos are not in the Media Library table, so their
     // generated files are read directly rather than through recorded variants.
+    // Only those are shown: an image with none shows nothing.
     $srcset = bms_profile_image_variant_srcset($relative, $settings['widths'], true);
     $fallbackUrl = bms_profile_bounded_fallback_url($relative, $settings['fallback_width'], true);
+    if ($fallbackUrl === '') {
+        return '';
+    }
     $attributes = [
-        'src' => $fallbackUrl !== '' ? $fallbackUrl : bms_url_path($relative),
+        'src' => $fallbackUrl,
         'alt' => $alt,
     ];
     $attributes = $settings['size_first'] ? $attributes + $size + $settings['image'] : $attributes + $settings['image'] + $size;
@@ -332,18 +346,18 @@ function bms_profile_cover_preload_markup(string $coverPath): string
     $modernSrcset = bms_profile_modern_variant_srcset($relative, $settings['widths'], true);
     if ($modernSrcset) {
         $last = (string)end($modernSrcset);
-        $href = preg_replace('/\s+\d+w$/', '', $last) ?: bms_url_path($relative);
+        $href = (string)preg_replace('/\s+\d+w$/', '', $last);
         return '<link rel="preload" as="image" type="image/webp" href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8')
             . '" imagesrcset="' . htmlspecialchars(implode(', ', $modernSrcset), ENT_QUOTES, 'UTF-8')
             . '" imagesizes="' . htmlspecialchars($sizes, ENT_QUOTES, 'UTF-8') . '" fetchpriority="high">';
     }
 
     $fallbackSrcset = bms_profile_image_variant_srcset($relative, $settings['widths'], true);
-    if (!$fallbackSrcset) {
+    $href = bms_profile_bounded_fallback_url($relative, $settings['fallback_width'], true);
+    if (!$fallbackSrcset || $href === '') {
         return '';
     }
-    $href = bms_profile_bounded_fallback_url($relative, $settings['fallback_width'], true);
-    return '<link rel="preload" as="image" href="' . htmlspecialchars($href !== '' ? $href : bms_url_path($relative), ENT_QUOTES, 'UTF-8')
+    return '<link rel="preload" as="image" href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8')
         . '" imagesrcset="' . htmlspecialchars(implode(', ', $fallbackSrcset), ENT_QUOTES, 'UTF-8')
         . '" imagesizes="' . htmlspecialchars($sizes, ENT_QUOTES, 'UTF-8') . '" fetchpriority="high">';
 }

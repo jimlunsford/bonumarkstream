@@ -130,9 +130,13 @@ function bms_profile_photo_store_upload(array $file, int $userId): string
     }
 
     try {
-        bms_media_privacy_store_upload($valid, $destination);
+        $privacy = bms_media_privacy_store_upload($valid, $destination);
         @chmod($destination, 0644);
         $publicPath = 'media/' . $relativeWithinMedia;
+        if (($privacy['status'] ?? '') === 'cleaned') {
+            // Already cleaned: its copy at its own size is the file itself.
+            bms_profile_image_full_copy($publicPath, true, false);
+        }
         bms_profile_image_generate_variants($publicPath, 'photo');
         return $publicPath;
     } catch (Throwable $e) {

@@ -121,6 +121,11 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
             } elseif ($mime === 'image/png') {
                 $image->setImageFormat('png');
             }
+            // A smaller size carries no location or camera data, as one GD
+            // makes does not.
+            if (method_exists($image, 'stripImage')) {
+                $image->stripImage();
+            }
             $saved = (bool)$image->writeImage($generatedFile);
             $image->clear();
             $image->destroy();
