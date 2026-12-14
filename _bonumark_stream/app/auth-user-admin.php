@@ -186,10 +186,7 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     if ($emailChanged && $id === $currentId) {
         // Changing your own recovery address needs your password, wherever
         // the change is made.
-        $hash = (string)($existing['password_hash'] ?? '');
-        if ($hash === '' || !password_verify($currentPassword, $hash)) {
-            throw new RuntimeException('Enter your current password to change your own email address.');
-        }
+        bms_check_current_password($existing, $currentPassword, 'Enter your current password to change your own email address.');
     }
     if ($emailChanged && bms_email_in_use($email, $id)) {
         throw new RuntimeException(bms_email_in_use_message());
@@ -216,6 +213,10 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     try {
         $stmt->execute($params);
         bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
+        if ($emailChanged) {
+            // A reset link sent to the earlier address stops working.
+            bms_retire_password_reset_links($id);
+        }
         if ($startedTransaction) {
             $pdo->commit();
         }
@@ -256,35 +257,50 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     // it from Account does. Resetting another account's password does not.
     $resettingOwnPassword = $id === (int)(bms_current_user()['id'] ?? 0);
     if ($resettingOwnPassword) {
-        $hash = (string)($user['password_hash'] ?? '');
-        if ($hash === '' || !password_verify($currentPassword, $hash)) {
-            throw new RuntimeException('Enter your current password to reset your own password.');
-        }
+        bms_check_current_password($user, $currentPassword, 'Enter your current password to reset your own password.');
     }
     if ($password !== $confirmPassword) {
         throw new RuntimeException('Password and confirmation do not match.');
     }
     bms_validate_password_policy($password, (string)($user['username'] ?? ''), (string)($user['email'] ?? ''));
 
+    // Every remembered device and unused reset link of the account is
+    // forgotten. Your own reset keeps this browser remembered, under a new
+    // cookie, as the screen says.
     $pdo = bms_db();
-    $version = bms_store_user_password($id, $password);
-    // Your own reset keeps this browser remembered, as the screen says.
-    // Another account's reset forgets every device it remembered.
-    if ($resettingOwnPassword) {
-        bms_revoke_other_remember_tokens($id);
-    } else {
-        bms_revoke_user_remember_tokens($id);
-    }
-
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
-        $stmt->execute(['user_id' => $id]);
+        $version = bms_store_user_password($id, $password);
+        $cookie = bms_remember_renew_devices($id);
+        bms_retire_password_reset_links($id);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
     } catch (Throwable $e) {
-        // Password reset token cleanup should not block an admin password reset.
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
     }
+    bms_remember_finish_renewal($id, $cookie);
 
     // Resetting your own password from Admin keeps this session signed in.
     bms_rebind_current_session($id, $version);
+}
+
+/**
+ * Mark every password reset link of an account that has not been used as
+ * used, so none of them sets a password any more. Each credential change
+ * calls it: a new password, Sign out all other devices, and a change of the
+ * account's email address.
+ */
+function bms_retire_password_reset_links(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    bms_db()->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL')
+        ->execute(['user_id' => $userId]);
 }
 
 /**
@@ -428,6 +444,10 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
         } catch (Throwable $e) {
             // Profile identity table is optional on pre-migration installs.
         }
+
+        // The account's remembered devices go with it.
+        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :id');
+        $stmt->execute(['id' => $id]);
 
         $stmt = $pdo->prepare('DELETE FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
         $stmt->execute(['id' => $id]);

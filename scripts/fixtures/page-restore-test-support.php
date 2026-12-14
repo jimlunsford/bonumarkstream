@@ -79,6 +79,7 @@ if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--worker') {
     require $root . '/_bonumark_stream/app/pages.php';
     $_SESSION['bms_logged_in'] = true;
     $_SESSION['bms_user_id'] = 1;
+    $_SESSION['bms_install'] = bms_session_install_fingerprint();
     bms_db()->exec('SET innodb_lock_wait_timeout = 5');
     bms_db()->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . (($argv[5] ?? '') === 'READ COMMITTED' ? 'READ COMMITTED' : 'REPEATABLE READ'));
     try {

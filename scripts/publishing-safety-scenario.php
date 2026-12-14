@@ -8,6 +8,7 @@ function bms_api_smoke_publishing_safety(): void
     $root = (string)$GLOBALS['bms_api_smoke_temp_root'];
     $_SESSION['bms_logged_in'] = true;
     $_SESSION['bms_user_id'] = 1;
+    $_SESSION['bms_install'] = bms_session_install_fingerprint();
     $bodies = [
         'Morning 🌅 notes from the workbench with café 日本語 and a longer sentence that exercises generated metadata.',
         str_repeat('é', 68) . '🌅' . str_repeat('日本語 👨‍👩‍👧‍👦 ', 25),
@@ -96,6 +97,7 @@ function bms_api_smoke_publishing_safety(): void
     bms_start_secure_session();
     $_SESSION['bms_logged_in'] = true;
     $_SESSION['bms_user_id'] = 1;
+    $_SESSION['bms_install'] = bms_session_install_fingerprint();
     $csrf = bms_csrf_token();
     $key = bms_composer_request_key();
     $cookie = session_name() . '=' . session_id();

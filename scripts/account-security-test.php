@@ -136,14 +136,28 @@ bms_account_section('Session credential generation', static function (): void {
     bms_account_check('A session signed in before sessions carried a version is accepted on the first generation', bms_session_version_matches(['id' => 7, 'session_version' => 1]) && ($_SESSION['bms_session_version'] ?? null) === 1);
     $_SESSION = ['bms_logged_in' => true, 'bms_user_id' => 7];
     bms_account_check('A session without a version is rejected once credentials have changed', !bms_session_version_matches(['id' => 7, 'session_version' => 2]));
-    $_SESSION = [];
+    $_SESSION = ['csrf_token' => str_repeat('a', 64)];
     $before = time();
     bms_bind_login_session(['id' => 9, 'session_version' => 5]);
     $signedInAt = $_SESSION['bms_signed_in_at'] ?? null;
-    bms_account_check('Signing in records the account, its generation and when it signed in', array_diff_key($_SESSION, ['bms_signed_in_at' => true]) === ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5]
+    $token = $_SESSION['csrf_token'] ?? null;
+    bms_account_check('Signing in records the account, its generation, this install and when it signed in', array_diff_key($_SESSION, ['bms_signed_in_at' => true, 'csrf_token' => true]) === ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5, 'bms_install' => bms_session_install_fingerprint()]
         && is_int($signedInAt) && $signedInAt >= $before && $signedInAt <= time() && bms_session_signed_in_at() === $signedInAt);
+    bms_account_check('Signing in gives the session a new form token', is_string($token) && preg_match('/^[a-f0-9]{64}$/', $token) === 1 && $token !== str_repeat('a', 64));
     bms_clear_login_session();
-    bms_account_check('Signing out forgets the account and when it signed in', $_SESSION === [] && bms_session_signed_in_at() === 0);
+    bms_account_check('Signing out forgets the account, this install and when it signed in', array_keys($_SESSION) === ['csrf_token'] && bms_session_signed_in_at() === 0);
+    $signedIn = ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5, 'bms_signed_in_at' => 1767323045, 'csrf_token' => str_repeat('b', 64)];
+    $_SESSION = $signedIn + ['bms_install' => bms_session_install_fingerprint()];
+    bms_end_sign_in_of_another_install();
+    bms_account_check('A session signed in on this install stays signed in', !empty($_SESSION['bms_logged_in']) && ($_SESSION['bms_user_id'] ?? null) === 9);
+    foreach (['carries no install fingerprint' => [], 'carries another install\'s fingerprint' => ['bms_install' => hash_hmac('sha256', 'other_', 'another key')], 'carries a fingerprint that is not text' => ['bms_install' => ['x']]] as $case => $install) {
+        $_SESSION = $signedIn + $install;
+        bms_end_sign_in_of_another_install();
+        bms_account_check('A session that ' . $case . ' is signed out and keeps the rest of the session', !isset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id']) && !isset($_SESSION['bms_install']) && ($_SESSION['csrf_token'] ?? null) === str_repeat('b', 64));
+    }
+    $_SESSION = ['csrf_token' => str_repeat('c', 64)];
+    bms_end_sign_in_of_another_install();
+    bms_account_check('A signed-out session is left as it is', $_SESSION === ['csrf_token' => str_repeat('c', 64)]);
     bms_bind_login_session(['id' => 9, 'session_version' => 5], 1767323045);
     bms_account_check('A remembered device signs back in with the time it was remembered', bms_session_signed_in_at() === 1767323045);
     $_SESSION = ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5];

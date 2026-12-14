@@ -8,9 +8,9 @@
  * addresses, signed-in sessions, remembered devices, comments, and the old
  * Sendmail setting), interrupts 0029 part way, then resumes it through the
  * owner-run migration helper. It verifies that no existing value changed,
- * that the new state is exactly as designed, and that sessions and
- * remembered devices from before the upgrade keep working until a credential
- * change.
+ * that the new state is exactly as designed, that sessions signed in before
+ * the upgrade sign in once more, and that remembered devices from before the
+ * upgrade keep working until a credential change.
  *
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
  * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
@@ -249,23 +249,30 @@ bts_server_launch($site);
 $ownerA = ['bms_session_root' => $sessions['owner-a']];
 $ownerB = ['bms_session_root' => $sessions['owner-b']];
 $reader = ['bms_session_root' => $sessions['reader']];
-bts_check(bts_request($site, '/admin/index.php', $ownerA)['status'] === 200 && bts_request($site, '/admin/index.php', $ownerB)['status'] === 200, 'Owner sessions signed in before the upgrade stay signed in');
+// Sessions signed in before the upgrade carry no install fingerprint, so
+// each signs in once more.
+bts_check(bts_request($site, '/admin/index.php', $ownerA)['status'] === 302 && bts_request($site, '/admin/index.php', $ownerB)['status'] === 302, 'Owner sessions signed in before the upgrade sign in once more');
 $readerPage = bts_request($site, '/account.php', $reader);
-bts_check(str_contains($readerPage['body'], 'Your account'), 'A commenter session signed in before the upgrade stays signed in');
+bts_check($readerPage['status'] === 200 && !str_contains($readerPage['body'], 'Your account'), 'A commenter session signed in before the upgrade signs in once more');
 foreach ($devices as $username => $device) {
     $jar = ['bms_remember' => $device['cookie']];
     $page = $username === 'owner' ? bts_request($site, '/admin/index.php', $jar, null, ['user_agent' => $device['agent']]) : bts_request($site, '/account.php', $jar, null, ['user_agent' => $device['agent']]);
     bts_check($username === 'owner' ? $page['status'] === 200 : str_contains($page['body'], 'Your account'), 'A device remembered before the upgrade still signs in: ' . $username);
 }
 
+// The owner signs in again, in two browsers.
+$ownerA = bts_login($site, 'owner', BMS_UP_PASSWORD);
+$ownerB = bts_login($site, 'owner', BMS_UP_PASSWORD);
+bts_check(bts_request($site, '/admin/index.php', $ownerA)['status'] === 200 && bts_request($site, '/admin/index.php', $ownerB)['status'] === 200, 'The owner signs in again after the upgrade, in two browsers');
+
 $check = bts_request($site, '/admin/system-check.php', $ownerA);
 bts_check(str_contains($check['body'], 'Account email addresses') && str_contains($check['body'], 'twin-old, twin-new'), 'System Check lists the two accounts that share an address for the owner to resolve');
 
-// The first credential change after the upgrade signs the other
-// pre-upgrade session out, and the owner can resolve the shared pair.
+// The first credential change after the upgrade signs the other session
+// out, and the owner can resolve the shared pair.
 $page = bts_request($site, '/admin/user.php', $ownerA);
 bts_request($site, '/admin/user.php', $ownerA, ['csrf_token' => bts_token($page['body']), 'action' => 'password', 'current_password' => BMS_UP_PASSWORD, 'new_password' => 'Upgraded-Owner-Pass-30', 'confirm_password' => 'Upgraded-Owner-Pass-30']);
-bts_check(bts_request($site, '/admin/index.php', $ownerB)['status'] === 302, 'After a password change, the other pre-upgrade session is signed out');
+bts_check(bts_request($site, '/admin/index.php', $ownerB)['status'] === 302, 'After a password change, the other session is signed out');
 bts_check(bts_request($site, '/admin/index.php', $ownerA)['status'] === 200, 'The session that changed it stays signed in');
 $ownerDevice = ['bms_remember' => $devices['owner']['cookie']];
 bts_check(bts_request($site, '/admin/index.php', $ownerDevice, null, ['user_agent' => $devices['owner']['agent']])['status'] === 302, 'The remembered owner device is signed out by the password change');

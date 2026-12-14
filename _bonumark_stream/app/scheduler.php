@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/database.php';
 require_once __DIR__ . '/activitypub-inbox.php';
+require_once __DIR__ . '/throttle.php';
 
 function bms_scheduled_posts_lock_path(): string
 {
@@ -219,19 +220,73 @@ function bms_scheduled_tasks_extract_web_cron_key(): string
     return trim((string)($_GET['key'] ?? $_POST['key'] ?? ''));
 }
 
+/**
+ * How the web cron key is stored: a keyed HMAC of it (bms_salted_hash()),
+ * after "hmac-sha256:". A check is one HMAC and a constant-time comparison.
+ */
+function bms_scheduled_tasks_web_cron_key_digest(string $key): string
+{
+    return 'hmac-sha256:' . bms_salted_hash('web-cron-key', $key);
+}
+
+/**
+ * Whether $key is the web cron key. A key generated before keys were stored
+ * as an HMAC has a bcrypt hash: it is checked with it once, and a key that
+ * matches is stored as an HMAC from then on.
+ */
 function bms_scheduled_tasks_web_cron_key_is_valid(string $key): bool
 {
     $key = trim($key);
-    $hash = trim((string)bms_setting('scheduled_tasks_web_cron_key_hash', ''));
-    return $key !== '' && $hash !== '' && password_verify($key, $hash);
+    $stored = trim((string)bms_setting('scheduled_tasks_web_cron_key_hash', ''));
+    if ($key === '' || $stored === '') {
+        return false;
+    }
+    if (str_starts_with($stored, 'hmac-sha256:')) {
+        return hash_equals($stored, bms_scheduled_tasks_web_cron_key_digest($key));
+    }
+    if (!password_verify($key, $stored)) {
+        return false;
+    }
+    try {
+        bms_set_setting('scheduled_tasks_web_cron_key_hash', bms_scheduled_tasks_web_cron_key_digest($key));
+    } catch (Throwable $e) {
+        // The key still works, and is stored again on its next use.
+        bms_log_sanitized_exception('web-cron-key', $e);
+    }
+    return true;
 }
 
 function bms_scheduled_tasks_generate_web_cron_key(): string
 {
     $key = bin2hex(random_bytes(32));
-    bms_set_setting('scheduled_tasks_web_cron_key_hash', password_hash($key, PASSWORD_DEFAULT));
+    bms_set_setting('scheduled_tasks_web_cron_key_hash', bms_scheduled_tasks_web_cron_key_digest($key));
     bms_set_setting('scheduled_tasks_web_cron_enabled', '1');
     return $key;
+}
+
+/** Failed web cron key tries a network may make in BMS_WEB_CRON_TRY_WINDOW seconds. */
+const BMS_WEB_CRON_FAILED_TRIES = 10;
+const BMS_WEB_CRON_TRY_WINDOW = 600;
+
+/**
+ * Take a try at the web cron key for the network this request comes from,
+ * as bms_client_network_key() names it: 10 tries that fail in 10 minutes,
+ * and further tries are refused until the oldest leaves the window. Returns
+ * the try's hit, which counts as a failure until it is settled as a
+ * success; 0 when the limit cannot be read, which lets the try through; and
+ * null when the network has used its tries.
+ */
+function bms_scheduled_tasks_web_cron_take_try(): ?int
+{
+    try {
+        $take = bms_throttle_take('web_cron_key', [bms_client_network_key(bms_client_address())], BMS_WEB_CRON_FAILED_TRIES, BMS_WEB_CRON_TRY_WINDOW, ['failures_only' => true]);
+    } catch (BmsThrottleUnavailableException $e) {
+        if (!$e->tableMissing()) {
+            bms_log_sanitized_exception('web-cron-throttle', $e);
+        }
+        return 0;
+    }
+    return $take['allowed'] ? $take['id'] : null;
 }
 
 function bms_scheduled_tasks_disable_web_cron(): void
@@ -631,10 +686,20 @@ function bms_handle_web_cron_request(): never
         echo json_encode(['ok' => false, 'error' => 'Not found.']);
         exit;
     }
-    if (!bms_scheduled_tasks_web_cron_key_is_valid(bms_scheduled_tasks_extract_web_cron_key())) {
+    // A try past the network's limit gets the answer a wrong key gets, and
+    // its key is not checked.
+    $try = bms_scheduled_tasks_web_cron_take_try();
+    if ($try === null || !bms_scheduled_tasks_web_cron_key_is_valid(bms_scheduled_tasks_extract_web_cron_key())) {
         http_response_code(404);
         echo json_encode(['ok' => false, 'error' => 'Not found.']);
         exit;
+    }
+    if ($try > 0) {
+        try {
+            bms_throttle_settle($try, true);
+        } catch (Throwable $e) {
+            // The try stays counted as a failure until its window passes.
+        }
     }
     $result = bms_run_due_tasks('web_cron', true, 50);
     http_response_code(!empty($result['ok']) ? 200 : 500);

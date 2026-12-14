@@ -374,6 +374,10 @@ body.bonumark-admin .settings-attention-panel.is-danger {
   border-left-color: var(--admin-danger);
 }
 
+body.bonumark-admin .settings-attention-panel.is-warning {
+  border-left-color: var(--admin-warning);
+}
+
 body.bonumark-admin .settings-endpoint-list {
   display: grid;
   gap: 10px;

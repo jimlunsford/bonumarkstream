@@ -446,11 +446,14 @@ function bmu_admin_upgrade(array $site, array &$owner, string $zip): array
         }
         $result['trail'][] = $next;
         if (str_contains($next, '/admin/login.php') && !$result['signed_in_again']) {
-            // The upgraded code reads another session cookie: sign in again,
-            // as the owner does, and go on to the page the upgrade opened.
+            // The upgraded code did not keep the session the upgrade ran in
+            // signed in: it reads another session cookie, or the session
+            // carries no install fingerprint. Sign in again in the same
+            // browser, as the owner does, and follow the sign-in page back
+            // to the page the upgrade opened.
             $result['signed_in_again'] = true;
-            $owner = bts_login($site['id'], 'owner', EP_PASSWORD);
-            $response = ['status' => 302, 'location' => $result['trail'][count($result['trail']) - 2] ?? '/admin/'];
+            $form = ep_request($site, $next, $owner);
+            $response = ep_request($site, $next, $owner, array_merge(bts_form_fields($form['body'], 'name="username"'), ['username' => 'owner', 'password' => EP_PASSWORD]));
             continue;
         }
         $response = ep_request($site, $next, $owner, null, ['timeout' => 600]);
@@ -551,7 +554,8 @@ function bmu_upgrade(array $previous, array $new, string $upgrader): void
             bts_check($upgrade['ran'], 'v' . $previous['version'] . "'s Admin > Upgrade upgrades the site to v" . $new['version'] . ' on the first attempt and redirects to the upgraded code ('
                 . number_format(microtime(true) - $started, 1) . ' s)' . ($upgrade['refused'] !== '' ? ': ' . $upgrade['refused'] : ''));
             if ($upgrade['signed_in_again']) {
-                fwrite(STDOUT, '  NOTE The upgraded code reads another session cookie than v' . $previous['version'] . ", so the owner signs in again after the upgrade, and the page does not say it completed.\n");
+                fwrite(STDOUT, '  NOTE The upgraded code did not keep v' . $previous['version'] . "'s session signed in, so the owner signs in again after the upgrade"
+                    . (str_contains((string)($page['body'] ?? ''), 'Upgrade complete.') ? ".\n" : ", and the page does not say it completed.\n"));
             }
             $errors = preg_grep('/^(?:error|warning): /', $notices);
             bts_check($upgrade['ran'] && ($page['status'] ?? 0) === 200 && $errors === [] && ($upgrade['signed_in_again'] || str_contains((string)$page['body'], 'Upgrade complete.')),

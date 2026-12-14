@@ -20,25 +20,34 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 ## Security model
 
 - Until installation finishes, the installer asks for a one-time setup key from `_bonumark_stream/setup-key.php` before it accepts any settings, connects to a database, or runs server checks. Wrong keys are limited per network, database connection failures show one message whatever the cause, and the key file is deleted when installation finishes.
-- Admin routes require login and capability checks.
+- Admin routes require login and capability checks. Each Admin screen and action is listed with what it needs, and Admin refuses a file it does not list.
 - Mutating admin actions use CSRF protection.
 - Public comments use CSRF protection and are rate limited per account and per network. The owner can hold a new commenter's first comment for review.
 - Public likes are unauthenticated but rate-limited.
 - Search is rate limited per network. The signed-in owner is not limited.
-- Rate limits keep their hits in one database table, as salted hashes of the addresses, usernames, and email addresses they count by.
+- Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by.
+- Password reset requests and verification email resends are each limited per account, however a request names it, and per network: 5 an hour each. A refused password reset request gets the usual answer and sends no email.
+- Registration creates at most 10 accounts a day from one network, and the site sends at most 50 verification emails a day. Email address changes are limited to 5 a day per account and 5 a day per network, counted whether or not the new address is in use.
 - Sign-in attempts are throttled per username and network, and per network across usernames, with a delay that doubles after each further failure. A username is never locked by itself, so failures from one network do not block the account elsewhere. Remembered devices are not throttled.
 - Each signed-in session is bound to the account's credentials. Changing or resetting a password signs out every other session of that account, and Account offers Sign out all other devices. The session that makes the change stays signed in.
+- Each signed-in session is bound to the install that signed it in, by a fingerprint made from the security salt and the table prefix, so two installs that share PHP's session store do not accept each other's sessions. A session gets a new form token whenever it signs in or moves to new credentials.
+- A password reset link stops working once the account's password changes, Sign out all other devices is used, or its email address changes, including when a change is asked for.
 - Each email address belongs to one account. Changing your own address needs your current password, and a new address takes effect only after its confirmation link is opened.
+- Changing your password or email address, and resetting your own password in Admin, need your current password. One account may type 5 wrong current passwords in 15 minutes, and one network 10; past either, the check is refused until the oldest wrong one is 15 minutes old.
 - Verification links work only for accounts that are still waiting for email verification.
 - Registration is disabled by default unless enabled in settings.
+- An invite code's use is counted in the same step that creates the account, so registrations sent at the same moment never use a code more times than it allows.
 - SVG uploads are blocked.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.
 - Remote Posting API tokens are scoped and stored as hashes.
-- The SMTP password is stored encrypted with a key derived from the installation security salt in `config.php`, and no export includes it.
+- Web cron is disabled by default. Its key is stored as a keyed hash made with the security salt, and each network may try 10 wrong keys in 10 minutes.
+- The SMTP password is stored encrypted with a key derived from the installation security salt in `config.php`, and no export includes it. Admin → Mail warns when an SMTP transport would send the SMTP username and password without encryption.
 - System Check warns when the security salt in `config.php` is empty, shorter than the installer writes, or the `config.sample.php` placeholder. Bonumark never changes the salt.
-- Public sign-in shows the same message for an unknown, pending, or inactive account and a wrong password, and every attempt counts toward the throttle. Resetting your own password in Admin needs your current password.
+- Public sign-in shows the same message for an unknown, pending, or inactive account and a wrong password, and every attempt counts toward the throttle. Sign-in checks a username no active account has against a fixed hash at the cost PHP gives new passwords, so it does the same work as a wrong password, and a password holding a NUL byte signs in to no account. When PHP's default would hash a password differently than its stored hash, signing in stores a new hash of it. Resetting your own password in Admin needs your current password.
+- A new password is at least 12 characters and at most 72 bytes, the part of a password bcrypt reads. A longer password set before this limit still signs in.
 - An upgrade interrupted after its database migrations begin resumes only with the exact release ZIP that started it, unless the owner explicitly accepts a different package.
+- Web requests turn PHP's `display_errors` off as they start, so a visitor never sees PHP's error messages; the error log keeps them. A public page that fails shows a general notice.
 
 Nginx deployments should start with `docs/server/NGINX.md` and the shipped configuration example. Other web servers must provide equivalent deny rules for private folders, `scripts/`, and config files. Shipped test scripts are CLI-only and must not be exposed through the web server.
 
@@ -48,7 +57,7 @@ Bonumark Stream uses two account types: Admin, the sole publisher and site manag
 
 ## Remembered devices
 
-The Remember this device option uses persistent device tokens instead of extending the normal PHP session. Token validators are stored hashed in the database, cookies are HttpOnly and SameSite=Lax, Secure is used on HTTPS, and tokens rotate when reused. Each remembered device is bound to its browser family and platform, without version numbers, so a browser update keeps it and its cookie does not sign in from another browser or platform. Signing out forgets this browser's device. Changing your own password, resetting your own password in the account editor, and Sign out all other devices forget the account's other devices and keep this browser's. A password reset by email, a reset of another account's password, and a change of an account's status forget all of that account's devices.
+The Remember this device option uses persistent device tokens instead of extending the normal PHP session. Token validators are stored hashed in the database, cookies are HttpOnly and SameSite=Lax, Secure is used on HTTPS, and tokens rotate when reused. Each remembered device is bound to its browser family and platform, without version numbers, so a browser update keeps it and its cookie does not sign in from another browser or platform. Signing out forgets this browser's device. Changing your own password, resetting your own password in the account editor, and Sign out all other devices forget every device of the account and remember this browser again under a new cookie, so a copy of its earlier cookie no longer signs in. A password reset by email, a reset of another account's password, a change of an account's status, and deleting an account forget all of that account's devices.
 
 ## Locked-down deployment boundary
 

@@ -59,7 +59,47 @@ function bms_resume_session(): void
 
 function bms_clear_login_session(): void
 {
-    unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version'], $_SESSION['bms_signed_in_at']);
+    unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version'], $_SESSION['bms_signed_in_at'], $_SESSION['bms_install']);
+}
+
+/**
+ * This install's fingerprint, which a session signed in here carries: an
+ * HMAC-SHA256 of the table prefix, keyed with a key derived from the
+ * security salt (secrets.php). Two installs that share PHP's session store,
+ * such as two sites on one hosting account, differ in their salt or their
+ * prefix, so a session signed in on one is not signed in on the other.
+ * Without a usable salt it depends on the prefix alone.
+ */
+function bms_session_install_fingerprint(): string
+{
+    return hash_hmac('sha256', bms_table_prefix(), bms_secret_key('session-install'));
+}
+
+/**
+ * End this session's sign-in when it was not made on this install: it
+ * carries no install fingerprint, as a session signed in before sessions
+ * carried one, or another install's. Only the sign-in ends; the rest of the
+ * session stays, and a remembered device can sign this browser back in.
+ */
+function bms_end_sign_in_of_another_install(): void
+{
+    if (empty($_SESSION['bms_logged_in']) && empty($_SESSION['bms_user_id'])) {
+        return;
+    }
+    $fingerprint = $_SESSION['bms_install'] ?? null;
+    if (!is_string($fingerprint) || !hash_equals(bms_session_install_fingerprint(), $fingerprint)) {
+        bms_clear_login_session();
+    }
+}
+
+/**
+ * Give this session a new form token. Signing in and moving a session to an
+ * account's new credentials do, so a token the session held before, or one
+ * set in it from elsewhere, is not accepted afterwards.
+ */
+function bms_renew_csrf_token(): void
+{
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
 /**
@@ -83,6 +123,8 @@ function bms_bind_login_session(array $user, ?int $signedInAt = null): void
     $_SESSION['bms_user_id'] = (int)$user['id'];
     $_SESSION['bms_session_version'] = bms_user_session_version($user);
     $_SESSION['bms_signed_in_at'] = $signedInAt ?? time();
+    $_SESSION['bms_install'] = bms_session_install_fingerprint();
+    bms_renew_csrf_token();
 }
 
 /**
@@ -133,12 +175,16 @@ function bms_session_version_matches(array $user): bool
 }
 
 /**
- * The signed-in account for this session, or null. A session whose account
- * is no longer active, or whose credentials changed after it signed in, is
- * signed out here and its remembered-device token is revoked.
+ * The signed-in account for this session, or null. A session signed in on
+ * another install, or before sessions carried this install's fingerprint,
+ * is signed out first, and a remembered device can sign it back in. A
+ * session whose account is no longer active, or whose credentials changed
+ * after it signed in, is signed out here and its remembered-device token is
+ * revoked.
  */
 function bms_session_user(): ?array
 {
+    bms_end_sign_in_of_another_install();
     bms_restore_remembered_login();
     $sessionId = $_SESSION['bms_user_id'] ?? null;
     if (empty($_SESSION['bms_logged_in']) || !is_numeric($sessionId) || (int)$sessionId < 1) {
@@ -179,8 +225,9 @@ function bms_bump_user_session_version(int $userId): ?int
 
 /**
  * Keep the session that made a credential change signed in under the new
- * generation. Its session ID is replaced, so an older copy of this session's
- * cookie is signed out as well.
+ * generation. Its session ID and its form token are replaced, so an older
+ * copy of this session's cookie is signed out as well, and a form shown
+ * before the change is refused.
  */
 function bms_rebind_current_session(int $userId, ?int $version): void
 {
@@ -191,19 +238,14 @@ function bms_rebind_current_session(int $userId, ?int $version): void
         session_regenerate_id(true);
     }
     $_SESSION['bms_session_version'] = $version;
-}
-
-/** The selector of this browser's remembered-device cookie, or ''. */
-function bms_current_remember_selector(): string
-{
-    $parts = explode(':', (string)($_COOKIE[bms_remember_cookie_name()] ?? ''), 2);
-    $selector = $parts[0] ?? '';
-    return preg_match('/^[a-f0-9]{24}$/', $selector) ? $selector : '';
+    bms_renew_csrf_token();
 }
 
 /**
- * Sign out every other session and remembered device of the current account.
- * This browser stays signed in and keeps its own remembered-device token.
+ * Sign out every other session and remembered device of the current account,
+ * and stop its unused password reset links from working. This browser stays
+ * signed in. When it was remembered, it stays remembered under a new
+ * cookie, so a copy of its earlier cookie no longer signs in.
  */
 function bms_sign_out_other_devices(): void
 {
@@ -219,14 +261,8 @@ function bms_sign_out_other_devices(): void
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $sql = 'DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id';
-        $params = ['user_id' => $userId];
-        $selector = bms_current_remember_selector();
-        if ($selector !== '') {
-            $sql .= ' AND selector <> :selector';
-            $params['selector'] = $selector;
-        }
-        $pdo->prepare($sql)->execute($params);
+        $cookie = bms_remember_renew_devices($userId);
+        bms_retire_password_reset_links($userId);
         $version = bms_bump_user_session_version($userId);
         if ($startedTransaction) {
             $pdo->commit();
@@ -237,6 +273,7 @@ function bms_sign_out_other_devices(): void
         }
         throw $e;
     }
+    bms_remember_finish_renewal($userId, $cookie);
     bms_rebind_current_session($userId, $version);
 }
 
@@ -334,13 +371,24 @@ function bms_current_user_can(string $capability, ?array $subject = null): bool
     return false;
 }
 
+/**
+ * What each Admin screen and action needs, by its file name in admin/: a
+ * capability (bms_current_user_can()); 'signed_in' for any signed-in
+ * account; or 'visitor' for a file anyone may open, which checks access
+ * itself and never calls bms_require_login(). bms_require_login() refuses
+ * a file this map does not list, so a new Admin file must be listed here.
+ * Files whose names start with _ are parts of other screens, never opened
+ * themselves, and are not listed.
+ */
 function bms_admin_route_capability(string $script): ?string
 {
     return match ($script) {
+        'login.php', 'stream-like.php', 'stream-composer.php' => 'visitor',
+        'logout.php' => 'signed_in',
         'index.php', 'welcome.php', 'help.php', 'user.php' => 'view_admin',
         'content.php', 'new.php', 'edit.php', 'preview.php', 'preview-current.php', 'quick-edit.php', 'stream-quick-edit.php', 'stream-trash.php', 'delete.php', 'restore.php', 'delete-permanent.php' => 'edit_content',
         'share-target.php' => 'publish_content',
-        'publish.php', 'unpublish.php', 'pin.php' => 'publish_content',
+        'publish.php', 'unpublish.php', 'pin.php', 'send-to-followers.php' => 'publish_content',
         'pages.php', 'page-new.php', 'page-edit.php', 'page-delete.php', 'page-publish.php', 'page-unpublish.php', 'page-restore.php', 'page-delete-permanent.php' => 'manage_pages',
         'quick-post.php' => 'edit_content',
         'places.php', 'place-edit.php', 'place-delete.php', 'places-nearby.php', 'places-save.php' => 'edit_content',
@@ -358,11 +406,18 @@ function bms_admin_route_capability(string $script): ?string
     };
 }
 
+/**
+ * Refuse this Admin request unless bms_admin_route_capability() lets the
+ * signed-in account open its file. A file the map does not list is refused.
+ */
 function bms_enforce_admin_route_capability(): void
 {
     $script = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
     $capability = bms_admin_route_capability($script);
-    if ($capability !== null) {
+    if ($capability === null) {
+        bms_abort_request('You do not have permission to access this area.', 403);
+    }
+    if ($capability !== 'signed_in' && $capability !== 'visitor') {
         bms_require_capability($capability);
     }
 }
@@ -495,9 +550,15 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
     }
 
     $user = bms_find_user_by_username($username);
-    $hash = (string)($user['password_hash'] ?? '');
+    $hash = $user ? (string)($user['password_hash'] ?? '') : '';
+    // Checked before anything looks at whether an account matched: a username
+    // no active account has is checked against the dummy hash, so an unknown,
+    // pending or inactive username takes the same path, and the same time, as
+    // an active one with a wrong password.
+    $matches = bms_password_matches($password, $hash);
 
-    if ($user && $hash !== '' && password_verify($password, $hash)) {
+    if ($user && $matches) {
+        bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
         // Signing in is what starts a session for a visitor without one.
         bms_start_secure_session();
         session_regenerate_id(true);
@@ -511,14 +572,29 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         return true;
     }
 
-    if (!$user || $hash === '') {
-        // No active account matched. Do the same password-hashing work a wrong
-        // password costs, so the response time does not tell an unknown,
-        // pending, or inactive username from an active one.
-        password_hash($password, PASSWORD_DEFAULT);
-    }
     bms_login_throttle_finish($throttle['id'], false);
     return false;
+}
+
+/**
+ * After a password signs in, store a new hash of it when PHP's default would
+ * make a different one, such as after PHP 8.4 raised bcrypt's cost from 10
+ * to 12. Only the hash that just matched is replaced. The password is the
+ * same, so sessions, remembered devices and reset links are left as they
+ * are, and a hash that cannot be stored is logged without stopping the
+ * sign-in.
+ */
+function bms_rehash_password_at_sign_in(int $userId, string $password, string $hash): void
+{
+    if ($userId < 1 || $hash === '' || !password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+        return;
+    }
+    try {
+        bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :new_hash WHERE id = :id AND password_hash = :old_hash')
+            ->execute(['new_hash' => password_hash($password, PASSWORD_DEFAULT), 'id' => $userId, 'old_hash' => $hash]);
+    } catch (Throwable $e) {
+        error_log('Bonumark Stream could not store a new hash of a password at sign-in: ' . $e->getMessage());
+    }
 }
 
 function bms_logout(): void

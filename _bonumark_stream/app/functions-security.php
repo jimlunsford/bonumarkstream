@@ -8,6 +8,20 @@
 
 require_once __DIR__ . '/functions.php';
 
+/**
+ * The longest password, in bytes, that can be set. bcrypt, the hash PHP gives
+ * a new password, reads only its first 72 bytes, so a longer one is refused
+ * rather than stored with its end ignored. A password set before this limit
+ * still signs in.
+ */
+const BMS_PASSWORD_MAX_BYTES = 72;
+
+/**
+ * The salt and digest of bms_password_dummy_hash(): made once, from a phrase
+ * at a lower cost, so no password matches them at the cost they are used at.
+ */
+const BMS_PASSWORD_DUMMY_HASH_TAIL = 'Na65.zT/CCG6HnZ5Pp3er.HrmqyINDoz6infGfuJnqukcMwSkbeU6';
+
 function bms_password_policy_error(string $password, string $username = '', string $email = ''): ?string
 {
     $passwordLength = strlen($password);
@@ -15,8 +29,12 @@ function bms_password_policy_error(string $password, string $username = '', stri
         return 'Password must be at least 12 characters.';
     }
 
-    if ($passwordLength > 128) {
-        return 'Password must be 128 characters or fewer.';
+    if ($passwordLength > BMS_PASSWORD_MAX_BYTES) {
+        return 'Password must be 72 bytes or fewer. Plain letters, numbers and symbols count as one byte each; accented letters, other alphabets and emoji count as two to four.';
+    }
+
+    if (str_contains($password, "\0")) {
+        return 'Password cannot contain a null character.';
     }
 
     $lowerPassword = strtolower($password);
@@ -64,6 +82,33 @@ function bms_validate_password_policy(string $password, string $username = '', s
 }
 
 /**
+ * A bcrypt hash no password matches, at the cost PHP gives a new password.
+ * Its salt and digest are fixed; its cost follows PHP's default, which PHP
+ * 8.4 raised from 10 to 12, so checking a password against it takes as long
+ * as checking one against an account's hash made on the same PHP.
+ */
+function bms_password_dummy_hash(): string
+{
+    $cost = defined('PASSWORD_BCRYPT_DEFAULT_COST') ? (int)PASSWORD_BCRYPT_DEFAULT_COST : 10;
+    return '$2y$' . sprintf('%02d', $cost) . '$' . BMS_PASSWORD_DUMMY_HASH_TAIL;
+}
+
+/**
+ * Whether $password is the password $hash was made from. Every call does the
+ * same work: an empty $hash, as for a username no active account has, is
+ * checked against bms_password_dummy_hash() and never matches. A password
+ * holding a NUL byte never matches, after the same check: bcrypt reads a
+ * password only up to a NUL, so the text after one would otherwise be
+ * ignored.
+ */
+function bms_password_matches(string $password, string $hash): bool
+{
+    $known = $hash !== '';
+    $matches = password_verify($password, $known ? $hash : bms_password_dummy_hash());
+    return $known && $matches && !str_contains($password, "\0");
+}
+
+/**
  * The security salt from _bonumark_stream/config.php, or '' when none is
  * set. The installer writes a random one of 64 characters. Every salted hash
  * comes from it, through bms_salted_hash(), and so do the keys that protect
@@ -78,8 +123,8 @@ function bms_security_salt(): string
 
 /**
  * The salted hash of $value for $purpose: of a client address or network, a
- * browser's User-Agent, a like key, an API token, or a rate-limit key. This
- * is the only place they are made.
+ * browser's User-Agent, a like key, an API token, the web cron key, or a
+ * rate-limit key. This is the only place they are made.
  *
  * Each purpose keeps the construction it has always had, so a hash stored by
  * an earlier version still matches the hash made now, and without a salt
@@ -108,6 +153,8 @@ function bms_salted_hash(string $purpose, string $value): string
         // The keys of rate limits, kept in throttle_hits for their window;
         // see throttle.php.
         'throttle' => hash_hmac('sha256', "throttle\0" . $value, $salt),
+        // Stored: the scheduled_tasks_web_cron_key_hash setting (scheduler.php).
+        'web-cron-key' => hash_hmac('sha256', "web-cron-key\0" . $value, $salt),
         default => throw new InvalidArgumentException('Unknown salted hash purpose: ' . $purpose),
     };
 }
@@ -145,6 +192,6 @@ function bms_security_salt_check_item(): array
     return [
         'label' => 'Security salt',
         'status' => 'warn',
-        'message' => $problem . ' To set one, put a random value of at least ' . $length . ' characters in security_salt, for example the output of php -r \'echo bin2hex(random_bytes(32));\'. Bonumark Stream never changes the salt itself. Changing it resets what was stored with the old one: remembered devices must sign in again, API tokens must be created again, browsers can like a post they already liked, stored comment and API log hashes stop matching new ones, the SMTP password must be entered again, and an ActivityPub signing key must be rotated.',
+        'message' => $problem . ' To set one, put a random value of at least ' . $length . ' characters in security_salt, for example the output of php -r \'echo bin2hex(random_bytes(32));\'. Bonumark Stream never changes the salt itself. Changing it resets what was stored with the old one: remembered devices and everyone signed in must sign in again, API tokens and the web cron key must be created again, browsers can like a post they already liked, stored comment and API log hashes stop matching new ones, the SMTP password must be entered again, and an ActivityPub signing key must be rotated.',
     ];
 }

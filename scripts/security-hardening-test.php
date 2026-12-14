@@ -7,8 +7,9 @@
  * hardening, the media PHP denial, the minimal API status payload, the
  * dot-directory and WebFinger rules, and the related public fixes. Also the
  * SMTP password encryption, upgrade recovery bound to its package, the
- * current-password check for your own Admin reset, and the uniform public
- * sign-in failure. Also the repository-only boundary in a repository tree and
+ * current-password check for your own Admin reset, the uniform public
+ * sign-in failure, and the password check that costs the same work with or
+ * without an account. Also the repository-only boundary in a repository tree and
  * in a release package, the upgrade finish step that installs media/.htaccess
  * and removes repository files, and the addresses System Check probes.
  *
@@ -1227,7 +1228,30 @@ bms_sec_section('L14', static function (): void {
     $login = substr($routes, (int)strpos($routes, "if (\$action === 'login') {"), 900);
     bms_sec_check('L14', 'Public sign-in checks no account state before the password', !str_contains($login, 'bms_find_user_by_username_any') && !str_contains($login, 'That account') && str_contains($login, 'bms_public_sign_in_failure_message()'));
     bms_sec_check('L14', 'Public sign-in shows one message that depends only on site settings', function_exists('bms_public_sign_in_failure_message') || str_contains(bms_sec_file('_bonumark_stream/app/registration.php'), 'function bms_public_sign_in_failure_message(): string'));
-    bms_sec_check('L14', 'An unmatched username costs the same hashing work as a wrong password', str_contains(bms_sec_file('_bonumark_stream/app/auth.php'), "if (!\$user || \$hash === '') {\n        // No active account matched."));
+    // Sign-in checks the password of a username no active account has against
+    // the dummy hash; scripts/sign-in-runtime-test.php times the sign-ins.
+    $dummy = bms_password_dummy_hash();
+    bms_sec_check('L14', 'The dummy hash is a bcrypt hash at the cost PHP gives a new password', (password_get_info($dummy)['algoName'] ?? '') === 'bcrypt' && !password_needs_rehash($dummy, PASSWORD_DEFAULT));
+    bms_sec_check('L14', 'No password matches when there is no account', !bms_password_matches('', '') && !bms_password_matches('Wrong-Passphrase-66b', '') && !bms_password_matches('bonumark-stream: no account has this username', ''));
+    $known = password_hash('Known-Passphrase-66b', PASSWORD_DEFAULT);
+    bms_sec_check('L14', 'A password matches its own hash', bms_password_matches('Known-Passphrase-66b', $known) && !bms_password_matches('Wrong-Passphrase-66b', $known));
+    bms_sec_check('L14', 'A password with a NUL byte matches no hash, even with the right password before it', !bms_password_matches("Known-Passphrase-66b\0more", $known) && !bms_password_matches("\0", $known));
+    $cpu = static function (): int {
+        $usage = getrusage();
+        return ((int)$usage['ru_utime.tv_sec'] + (int)$usage['ru_stime.tv_sec']) * 1000000 + (int)$usage['ru_utime.tv_usec'] + (int)$usage['ru_stime.tv_usec'];
+    };
+    $times = ['unknown' => [], 'wrong' => []];
+    for ($round = 0; $round < 5; $round++) {
+        foreach (['unknown' => '', 'wrong' => $known] as $kind => $hash) {
+            $start = $cpu();
+            bms_password_matches('Wrong-Passphrase-66b', $hash);
+            $times[$kind][] = $cpu() - $start;
+        }
+    }
+    sort($times['unknown']);
+    sort($times['wrong']);
+    [$unknown, $wrong] = [$times['unknown'][2] / 1000, $times['wrong'][2] / 1000];
+    bms_sec_check('L14', sprintf('Checking a password when there is no account uses about the processor time of a wrong password (median %.1f ms and %.1f ms)', $unknown, $wrong), $wrong > 0 && $unknown >= $wrong / 2 && $unknown <= $wrong * 2);
 });
 
 bms_sec_section('L2', static function (): void {

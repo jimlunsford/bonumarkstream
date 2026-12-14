@@ -26,9 +26,9 @@ As of 2026-12-14:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–66A) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–66B) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** the closing audit's fixes, in Works 66A to 66D; 66A is done, 66B is next. Then the build. The 65+ block is done, the compatibility pass for the custom theme is done ([`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) 2.2.0), and the closing audit ran.
+- **Active Work:** the closing audit's fixes, in Works 66A to 66D; 66A and 66B are done, 66C is next. Then the build. The 65+ block is done, the compatibility pass for the custom theme is done ([`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) 2.2.0), and the closing audit ran.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -71,12 +71,13 @@ As of 2026-12-14:
 | 65H | [#109](https://github.com/jimlunsford/bonumarkstream/pull/109) | Share images: a Share image in Site identity, chosen from the Media Library, for every public page without an image of its own; every public page names its Twitter card, and a Stream Post's featured image is also its `twitter:image`; a featured image with a full address, as WordPress imports keep, is named once; Profile pictures, covers and photos are shown, exported and deleted only from inside their own folders, and replacing a picture or cover deletes the old file only after the new one is saved |
 | 65I | [#110](https://github.com/jimlunsford/bonumarkstream/pull/110) | File splits: `functions.php`, `database.php`, `media.php`, `profiles.php`, `auth.php` and `importers.php` split into files by topic, as pure moves, each still loading its parts so no other file's `require` changes; with ActivityPub on, a site in a folder gives addresses with the folder once; the Settings index names Site identity's share image; the service worker test holds the manifest until the worker controls the page, so its app icon check no longer depends on timing |
 | 66A | [#111](https://github.com/jimlunsford/bonumarkstream/pull/111) | Content fixes from the closing audit: a Remote API request always creates a new post, and stores a line separator in a value as a space; a value holding `Å---` stays whole; Publish, Move to Drafts, restoring and Quick Edit keep what they do not change, such as a post's Local Place, tags and link preview; comments go to the Stream Post when a Page has the same slug; revisions follow their post after its slug changes, and Restore Over Current restores over that post; Restore needs a revision with text; Install Theme and Import refuse file names that hold a script extension anywhere, Theme Health reports them, and upgrades bring the media and theme folders' server rules up to date, keeping a copy edited on the site and reporting it in System Check; the Nginx example refuses such names in those folders; an export continued after a stopped step holds each row and post once; a strict release rehearsal is compared with the commit it started from, and its check fails unless every part decided strict |
+| 66B | [#112](https://github.com/jimlunsford/bonumarkstream/pull/112) | Accounts, sign-in and mail fixes from the closing audit: a password change, Sign out all other devices and resetting your own password forget every remembered device of the account and remember this browser under a new cookie, and deleting an account forgets its remembered devices; password reset and verification email requests are limited per account, however a request names it, and per network; registration creates at most 10 accounts a day per network, the site sends at most 50 verification emails a day, and email changes are limited per account and per network; a password change, Sign out all other devices and an email change stop unused password reset links; sign-in checks every username the same way, refuses a password holding a NUL byte, and stores a new hash when PHP's default changes, and a new password is at most 72 bytes; a session gets a new form token whenever it signs in, and is tied to the install that signed it in; web cron checks its key with a keyed hash, with a limit on wrong keys per network; an upgrade backup's copy of `config.php` has mode 0640; visitors never see PHP's error messages, and a profile page that fails shows the general notice; wrong current passwords are limited per account and per network; a single-use invite code creates one account, however many registrations send it at once; Admin opens only the files it lists; Admin → Mail warns when the SMTP login is sent unencrypted |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. The closing audit's fixes: Works 66B to 66D, 66B next
+1. The closing audit's fixes: Works 66C and 66D, 66C next
 
 ### Gates
 
@@ -89,7 +90,7 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **The closing audit's fixes.** Decided, in Works 66A to 66D (see the Decision Log). 66A is done; 66B is next.
+1. **The closing audit's fixes.** Decided, in Works 66A to 66D (see the Decision Log). 66A and 66B are done; 66C is next.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

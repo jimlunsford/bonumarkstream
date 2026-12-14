@@ -221,7 +221,7 @@
     },
     {
       "name": "Run remembered devices HTTP regression test",
-      "seconds": {"php81-mysql": 16, "php81-mariadb": 9, "php83-mysql": 14, "php83-mariadb": 10, "php84-mariadb": 15, "php85-mysql": 19},
+      "seconds": {"php81-mysql": 19, "php81-mariadb": 11, "php83-mysql": 17, "php83-mariadb": 12, "php84-mariadb": 18, "php85-mysql": 23},
       "run": [
         "php scripts/remember-me-runtime-test.php"
       ]
@@ -238,6 +238,55 @@
       "seconds": {"php81-mysql": 71, "php81-mariadb": 67, "php83-mysql": 69, "php83-mariadb": 67, "php84-mariadb": 73, "php85-mysql": 73},
       "run": [
         "php scripts/throttle-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run account mail limits HTTP regression test",
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 12, "php85-mysql": 13},
+      "run": [
+        "php scripts/account-mail-limits-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run password reset links HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
+      "run": [
+        "php scripts/reset-links-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run signed-in session binding HTTP regression test",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 10, "php85-mysql": 11},
+      "run": [
+        "php scripts/session-binding-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run sign-in and new password HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 14, "php85-mysql": 15},
+      "run": [
+        "php scripts/sign-in-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run current password limit HTTP regression test",
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 22, "php85-mysql": 23},
+      "run": [
+        "php scripts/current-password-limit-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run registration invite HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 5, "php85-mysql": 6},
+      "run": [
+        "php scripts/registration-invite-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run Admin route map HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "run": [
+        "php scripts/admin-route-map-runtime-test.php"
       ]
     },
     {
@@ -337,6 +386,13 @@
       "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 4},
       "run": [
         "php scripts/admin-settings-detail-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run Mail login warning HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "run": [
+        "php scripts/mail-login-warning-runtime-test.php"
       ]
     },
     {
@@ -698,6 +754,13 @@
       "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/scheduled-federation-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run web cron key HTTP regression test",
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
+      "run": [
+        "php scripts/web-cron-key-runtime-test.php"
       ]
     },
     {
@@ -1069,6 +1132,13 @@
       "seconds": {"php81-mysql": 4, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 6, "php85-mysql": 6},
       "run": [
         "php scripts/public-sessions-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run visitor errors HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 5},
+      "run": [
+        "php scripts/visitor-errors-runtime-test.php"
       ]
     },
     {

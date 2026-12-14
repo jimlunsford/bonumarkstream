@@ -181,28 +181,93 @@ function bms_revoke_user_remember_tokens(int $userId): void
 }
 
 /**
- * Forget every remembered device of an account except this browser's, when
- * this browser is signed in to that account. A password changed here keeps
- * this browser remembered, as "Sign out all other devices" does. Any other
- * request forgets every remembered device of the account.
+ * This browser's remembered device of an account: the remember_tokens row
+ * its cookie names, when this session is signed in to $userId and the
+ * cookie's selector and validator match an unexpired device of that account
+ * remembered for this browser. Null otherwise.
  */
-function bms_revoke_other_remember_tokens(int $userId): void
+function bms_remembered_device_of_this_browser(int $userId): ?array
+{
+    // The session's own account, read without the credential-generation
+    // check: the caller may have just moved the account to a new generation.
+    if ($userId < 1 || (int)($_SESSION['bms_user_id'] ?? 0) !== $userId) {
+        return null;
+    }
+    $parts = explode(':', (string)($_COOKIE[bms_remember_cookie_name()] ?? ''), 2);
+    $selector = $parts[0] ?? '';
+    $validator = $parts[1] ?? '';
+    if (!preg_match('/^[a-f0-9]{24}$/', $selector) || !preg_match('/^[a-f0-9]{64}$/', $validator)) {
+        return null;
+    }
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector AND user_id = :user_id AND expires_at >= NOW() LIMIT 1');
+    $stmt->execute(['selector' => $selector, 'user_id' => $userId]);
+    $row = $stmt->fetch();
+    if (!is_array($row) || !hash_equals((string)($row['token_hash'] ?? ''), hash('sha256', $validator))) {
+        return null;
+    }
+    $binding = (string)($row['user_agent_hash'] ?? '');
+    if (!hash_equals($binding, bms_remember_user_agent_hash()) && !hash_equals($binding, bms_remember_legacy_user_agent_hash())) {
+        return null;
+    }
+    return $row;
+}
+
+/**
+ * Forget every remembered device of an account, this browser's included.
+ * When this browser was a remembered device of that account and remembered
+ * devices are on, it is remembered again under a new selector and validator,
+ * keeping the time it was remembered and its expiry, so a copy of its
+ * earlier cookie no longer signs in. Run it in the transaction that changes
+ * the account's credentials, and pass what it returns to
+ * bms_remember_finish_renewal() once that transaction is committed.
+ *
+ * @return array{selector:string,validator:string,expires:int}|null
+ *   This browser's new cookie, or null when it is not remembered.
+ */
+function bms_remember_renew_devices(int $userId): ?array
 {
     if ($userId < 1) {
+        return null;
+    }
+    $row = bms_remember_login_enabled() ? bms_remembered_device_of_this_browser($userId) : null;
+    $pdo = bms_db();
+    $pdo->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id')->execute(['user_id' => $userId]);
+    if ($row === null) {
+        return null;
+    }
+
+    $expiresAt = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', (string)($row['expires_at'] ?? ''), new DateTimeZone('UTC'));
+    $expires = $expiresAt === false ? time() + (bms_remember_login_days() * 86400) : $expiresAt->getTimestamp();
+    $selector = bin2hex(random_bytes(12));
+    $validator = bin2hex(random_bytes(32));
+    $stmt = $pdo->prepare('INSERT INTO ' . bms_table('remember_tokens') . ' (user_id, selector, token_hash, user_agent_hash, expires_at, last_used_at, created_at) VALUES (:user_id, :selector, :token_hash, :user_agent_hash, :expires_at, :last_used_at, :created_at)');
+    $stmt->execute([
+        'user_id' => $userId,
+        'selector' => $selector,
+        'token_hash' => hash('sha256', $validator),
+        'user_agent_hash' => bms_remember_user_agent_hash(),
+        'expires_at' => bms_remember_expires_at_utc($expires),
+        'last_used_at' => $row['last_used_at'] ?? null,
+        'created_at' => (string)($row['created_at'] ?? gmdate('Y-m-d H:i:s')),
+    ]);
+    return ['selector' => $selector, 'validator' => $validator, 'expires' => $expires];
+}
+
+/**
+ * Give this browser the cookie bms_remember_renew_devices() returned, or,
+ * when it returned none and this browser is signed in to the account,
+ * remove the cookie of the device that was forgotten.
+ *
+ * @param array{selector:string,validator:string,expires:int}|null $cookie
+ */
+function bms_remember_finish_renewal(int $userId, ?array $cookie): void
+{
+    if ($cookie !== null) {
+        bms_set_remember_cookie($cookie['selector'], $cookie['validator'], $cookie['expires']);
         return;
     }
-    // The session's own account, read without the credential-generation
-    // check: the caller has just moved the account to a new generation.
-    $selector = (int)($_SESSION['bms_user_id'] ?? 0) === $userId ? bms_current_remember_selector() : '';
-    if ($selector === '') {
-        bms_revoke_user_remember_tokens($userId);
-        return;
-    }
-    try {
-        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id AND selector <> :selector');
-        $stmt->execute(['user_id' => $userId, 'selector' => $selector]);
-    } catch (Throwable $e) {
-        // Token cleanup should not block the account action that requested it.
+    if ($userId > 0 && (int)($_SESSION['bms_user_id'] ?? 0) === $userId) {
+        bms_clear_remember_cookie();
     }
 }
 

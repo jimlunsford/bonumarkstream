@@ -6,9 +6,10 @@
  * _bonumark_stream/app/throttle.php. On disposable installs this test checks:
  *
  * - Each limit trips where it always has, with the answer it has always
- *   given: sign-in on the account page, registration, verification email
- *   resends, password reset requests, comments, likes, and the Remote API
- *   per token and per client address. These checks use only HTTP and the
+ *   given: sign-in on the account page, registration, comments, likes, and
+ *   the Remote API per token and per client address. Verification email
+ *   resends and password reset requests, whose limits Work 66B changed,
+ *   trip in account-mail-limits-runtime-test.php. These checks use only HTTP and the
  *   tables earlier versions have, so BMS_THROTTLE_TEST_SOURCE can point at
  *   a checkout of an earlier commit to see the same answers there. Where
  *   Work 64A changed an answer, a tree with the shared store is checked for
@@ -23,9 +24,8 @@
  *   places count as each limit needs; keys are stored as salted hashes; no
  *   hit is counted inside a database transaction.
  * - Requests made at once, by separate processes, never get past a limit.
- * - A password reset request or a registration its limit refuses counts
- *   against its client address only, not against the username or email
- *   address it names.
+ * - A registration its limit refuses counts against its client address
+ *   only, not against the username or email address it names.
  * - Search, a limit the shared store brought: 30 searches a minute per
  *   address, then HTTP 429 with Retry-After and a page asking the visitor to
  *   wait; the signed-in owner is not limited.
@@ -217,7 +217,6 @@ function th_flash(string $html): string
 }
 
 const TH_REGISTRATION_REFUSED = 'Too many registration attempts. Try again later.';
-const TH_RESEND_REFUSED = 'Too many verification email requests. Try again later.';
 const TH_RESEND_ANSWER = 'If that account is pending email verification, a fresh verification link has been sent.';
 const TH_RESET_ANSWER = 'If an account matches that information, a password reset email has been sent.';
 const TH_COMMENTS_REFUSED = 'You have posted several comments in a short time. Try again in about';
@@ -270,39 +269,6 @@ bts_section('Registration trips where it always has', static function () use ($s
     bts_check(str_contains($refused['body'], TH_REGISTRATION_REFUSED) && bts_row($site, 'users', 'username = ?', ['contested']) === [], 'After eight failures for one username from eight addresses, that username is refused from a ninth');
     th_register($site, '127.0.0.33', 'newcomer');
     bts_check(bts_row($site, 'users', 'username = ?', ['newcomer']) !== [], 'Another address registers another username');
-});
-
-bts_section('Verification email resends trip where they always have', static function () use ($site): void {
-    $answers = [];
-    for ($attempt = 1; $attempt <= 6; $attempt++) {
-        $jar = [];
-        $answers[] = th_account($site, $jar, '127.0.0.34', 'resend_verification', ['username_or_email' => 'nobody-' . $attempt])['body'];
-    }
-    bts_check(count(array_filter($answers, static fn(string $body): bool => str_contains($body, TH_RESEND_ANSWER))) === 6, 'Six resends from one address each get the usual answer');
-    $jar = [];
-    $refused = th_account($site, $jar, '127.0.0.34', 'resend_verification', ['username_or_email' => 'nobody-7']);
-    bts_check(str_contains($refused['body'], TH_RESEND_REFUSED), 'The seventh is refused: ' . TH_RESEND_REFUSED);
-    $jar = [];
-    $other = th_account($site, $jar, '127.0.0.35', 'resend_verification', ['username_or_email' => 'nobody-8']);
-    bts_check(str_contains($other['body'], TH_RESEND_ANSWER), 'Another address gets the usual answer');
-});
-
-bts_section('Password reset requests trip where they always have', static function () use ($site): void {
-    $before = th_mail_count();
-    for ($attempt = 1; $attempt <= 5; $attempt++) {
-        $jar = [];
-        th_account($site, $jar, '127.0.0.36', 'forgot_password', ['username_or_email' => 'reader'], '?action=forgot');
-    }
-    bts_check(th_mail_count() === $before + 5, 'Five requests for one account each send an email (' . (th_mail_count() - $before) . ' sent)');
-    $jar = [];
-    $refused = th_account($site, $jar, '127.0.0.36', 'forgot_password', ['username_or_email' => 'reader'], '?action=forgot');
-    bts_check(th_mail_count() === $before + 5 && str_contains($refused['body'], TH_RESET_ANSWER), 'The sixth sends nothing and gets the same answer');
-    $jar = [];
-    th_account($site, $jar, '127.0.0.37', 'forgot_password', ['username_or_email' => 'reader'], '?action=forgot');
-    bts_check(th_mail_count() === $before + 5, 'That account gets no email from another address either');
-    $jar = [];
-    th_account($site, $jar, '127.0.0.37', 'forgot_password', ['username_or_email' => 'writer'], '?action=forgot');
-    bts_check(th_mail_count() === $before + 6, 'Another account from another address gets its email');
 });
 
 bts_section('Comments trip where they always have', static function () use ($site): void {
@@ -488,7 +454,7 @@ if (!$hasStore) {
     $cases = [
         'a limit that removes refused hits' => ['code' => $take . "bts_out(bms_throttle_take('parallel_removed', ['same'], 10, 60)['allowed']);", 'workers' => 30, 'limit' => 10, 'bucket' => 'parallel_removed', 'kept' => false],
         'a limit that keeps refused hits' => ['code' => $take . "bts_out(bms_throttle_take('parallel_kept', ['same'], 10, 60, ['keep_refused' => true])['allowed']);", 'workers' => 30, 'limit' => 10, 'bucket' => 'parallel_kept', 'kept' => true],
-        'password reset requests' => ['code' => $take . "require_once bms_root_path('app/password-recovery.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.7';\nbts_out(bms_password_recovery_allowed('same-account'));", 'workers' => 20, 'limit' => 5, 'bucket' => 'password_reset', 'kept' => true],
+        'password reset requests' => ['code' => $take . "require_once bms_root_path('app/password-recovery.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.7';\nbts_out(bms_password_recovery_network_allowed());", 'workers' => 20, 'limit' => 5, 'bucket' => 'password_reset', 'kept' => true],
         'registration' => ['code' => $take . "require_once bms_root_path('app/registration.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.8';\ntry { bms_registration_throttle_reserve('racer' . \$arguments['worker'], 'racer' . \$arguments['worker'] . '@example.test'); bts_out(true); } catch (RuntimeException \$e) { bts_out(false); }", 'workers' => 20, 'limit' => 8, 'bucket' => 'registration', 'kept' => true],
         'sign-in' => ['code' => $take . "require_once bms_root_path('app/auth.php');\n\$_SERVER['REMOTE_ADDR'] = '198.51.100.9';\n\$state = bms_login_throttle_reserve('racer');\nbms_login_throttle_finish(\$state['id'], false);\nbts_out(!\$state['limited']);", 'workers' => 20, 'limit' => 5, 'bucket' => 'sign_in', 'kept' => false],
     ];
@@ -537,7 +503,7 @@ bts_section('Hits no limit reads are removed as hits are recorded', static funct
         bts_check(($result['second'] ?? -1) === 0 && ($result['current'] ?? 0) === 1, 'The next removes the rest and keeps the hits a limit still reads');
     });
 
-    bts_section('A refused password reset request or registration counts against its address only', static function () use ($site): void {
+    bts_section('A refused registration counts against its address only', static function () use ($site): void {
         // The id of the newest hit so far.
         $newest = static fn(): int => (int)bts_run($site, 'bts_out((int)$pdo->query(\'SELECT COALESCE(MAX(id), 0) FROM `\' . $prefix . \'throttle_hits`\')->fetchColumn());');
         // Moves the hits of $bucket up to $id an hour and more into the past,
@@ -547,38 +513,7 @@ bts_section('Hits no limit reads are removed as hits are recorded', static funct
         };
         // The hits $bucket counts in the hour for these keys.
         $counted = static fn(string $bucket, array $values, array $options = []): int => (int)bts_run($site, "require_once bms_root_path('app/throttle.php');\nbts_out(bms_throttle_count(\$arguments['bucket'], \$arguments['values'], 3600, \$arguments['options'])['hits']);", ['bucket' => $bucket, 'values' => $values, 'options' => $options]);
-        bts_run($site, '$pdo->exec(\'DELETE FROM `\' . $prefix . "throttle_hits` WHERE bucket IN (\'password_reset\', \'registration\')"); bts_out(true);');
-
-        $reset = static function (string $address, string $identifier) use ($site): void {
-            $jar = [];
-            th_account($site, $jar, $address, 'forgot_password', ['username_or_email' => $identifier], '?action=forgot');
-        };
-        $before = th_mail_count();
-        for ($request = 1; $request <= 5; $request++) {
-            $reset('127.0.2.1', 'owner');
-        }
-        $taken = $newest();
-        for ($address = 1; $address <= 10; $address++) {
-            $reset('127.0.3.' . $address, 'owner');
-        }
-        bts_check(th_mail_count() === $before + 5, 'Five password reset requests for the owner send five emails, and ten more for the owner from ten other addresses send none (' . (th_mail_count() - $before) . ' sent)');
-        bts_check($counted('password_reset', [null, 'owner']) === 5 && $counted('password_reset', ['127.0.3.1']) === 1, 'The ten refused requests count against their addresses, not against the username they name');
-        $age('password_reset', $taken);
-        $reset('127.0.3.50', 'owner');
-        bts_check(th_mail_count() === $before + 6, 'Once the first five are an hour old, a request for the owner from another address sends its email');
-        for ($request = 1; $request <= 5; $request++) {
-            $reset('127.0.4.1', 'nobody-' . $request);
-        }
-        $taken = $newest();
-        for ($request = 1; $request <= 6; $request++) {
-            $reset('127.0.4.1', 'writer');
-        }
-        $age('password_reset', $taken);
-        $mails = th_mail_count();
-        $reset('127.0.4.1', 'writer');
-        bts_check(th_mail_count() === $mails, 'An address that keeps requesting stays refused once its first five requests are an hour old: the six it made since count against it');
-        $reset('127.0.4.2', 'writer');
-        bts_check(th_mail_count() === $mails + 1, 'The account it named gets its email when another address asks');
+        bts_run($site, '$pdo->exec(\'DELETE FROM `\' . $prefix . "throttle_hits` WHERE bucket = \'registration\'"); bts_out(true);');
 
         for ($attempt = 1; $attempt <= 8; $attempt++) {
             th_register($site, '127.0.5.' . $attempt, 'contested2', false);

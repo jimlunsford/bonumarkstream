@@ -6,6 +6,68 @@
  */
 
 require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/throttle.php';
+
+/** Failed current-password checks one account may make in BMS_CURRENT_PASSWORD_WINDOW seconds. */
+const BMS_CURRENT_PASSWORD_ACCOUNT_FAILURES = 5;
+/** Failed current-password checks one network may make in BMS_CURRENT_PASSWORD_WINDOW seconds. */
+const BMS_CURRENT_PASSWORD_NETWORK_FAILURES = 10;
+const BMS_CURRENT_PASSWORD_WINDOW = 900;
+
+/**
+ * Check $password, typed as the current password of $user, before a change
+ * that asks for it: changing your email address or your password, or the
+ * owner resetting their own password in Admin. Throws RuntimeException
+ * with $wrong when it does not match.
+ *
+ * Failed checks are limited: 5 in 15 minutes for one account, and 10 in 15
+ * minutes from one network, as bms_client_network_key() names it. Past
+ * either, a check is refused, without the password being checked, with a
+ * message that says how long to wait. A check that matches does not count.
+ * The checks are kept in the shared rate limit store, the network in the
+ * first place and the account's id in the second; see throttle.php. When
+ * the store cannot be used, as before migration 0039 has created it, the
+ * password is checked without a limit, as sign-in does.
+ */
+function bms_check_current_password(array $user, string $password, string $wrong): void
+{
+    $limits = [
+        [[null, (string)(int)($user['id'] ?? 0)], BMS_CURRENT_PASSWORD_ACCOUNT_FAILURES],
+        [[bms_client_network_key(bms_client_address()), null], BMS_CURRENT_PASSWORD_NETWORK_FAILURES],
+    ];
+    $hits = [];
+    try {
+        foreach ($limits as [$values, $limit]) {
+            $take = bms_throttle_take('current_password', $values, $limit, BMS_CURRENT_PASSWORD_WINDOW, ['failures_only' => true]);
+            if (!$take['allowed']) {
+                foreach ($hits as $hit) {
+                    bms_throttle_release_quietly($hit);
+                }
+                $minutes = max(1, (int)ceil($take['retry_after'] / 60));
+                throw new RuntimeException('Too many wrong current passwords. Try again in about ' . $minutes . ' minute' . ($minutes === 1 ? '' : 's') . '.');
+            }
+            $hits[] = $take['id'];
+        }
+    } catch (BmsThrottleUnavailableException $e) {
+        foreach ($hits as $hit) {
+            bms_throttle_release_quietly($hit);
+        }
+        $hits = [];
+        if (!$e->tableMissing()) {
+            bms_log_sanitized_exception('current-password-limit', $e);
+        }
+    }
+    if (!bms_password_matches($password, (string)($user['password_hash'] ?? ''))) {
+        throw new RuntimeException($wrong);
+    }
+    foreach ($hits as $hit) {
+        try {
+            bms_throttle_settle($hit, true);
+        } catch (Throwable $e) {
+            // The check counts as a failure until its window passes.
+        }
+    }
+}
 
 function bms_profile_social_links_decode(mixed $raw): array
 {
@@ -95,19 +157,20 @@ function bms_update_current_user_account(string $username, string $email = '', s
     }
 
     $emailChange = 'none';
+    $emailPlaces = [];
     if ($email !== bms_normalize_email((string)($current['email'] ?? ''))) {
-        $hash = (string)($current['password_hash'] ?? '');
-        if ($hash === '' || !password_verify($currentPassword, $hash)) {
-            throw new RuntimeException('Enter your current password to change your email address.');
-        }
-        if ($email !== '' && bms_email_in_use($email, $currentId)) {
-            throw new RuntimeException(bms_email_in_use_message());
-        }
+        bms_check_current_password($current, $currentPassword, 'Enter your current password to change your email address.');
         if ($email !== '') {
             if (!bms_account_email_change_ready()) {
                 throw new RuntimeException(bms_current_user_can('manage_users')
                     ? 'This site cannot send email yet, so a new address cannot be confirmed. Configure Mail in Settings, or change the address in Admin under Accounts.'
                     : 'This site cannot send email yet, so a new address cannot be confirmed. Ask the site admin to change your address.');
+            }
+            // Counted before the address is looked up, so the answer that an
+            // address is in use is limited as the confirmations are.
+            $emailPlaces = bms_account_email_change_take($currentId);
+            if (bms_email_in_use($email, $currentId)) {
+                throw new RuntimeException(bms_email_in_use_message());
             }
             $emailChange = 'pending';
         } else {
@@ -117,7 +180,12 @@ function bms_update_current_user_account(string $username, string $email = '', s
 
     // Request the confirmation first: if it cannot be sent, nothing changes.
     if ($emailChange === 'pending') {
-        bms_account_request_email_change($currentId, $email);
+        try {
+            bms_account_request_email_change($currentId, $email);
+        } catch (Throwable $e) {
+            bms_account_email_change_release($emailPlaces);
+            throw $e;
+        }
     }
 
     $sql = 'UPDATE ' . bms_table('users') . ' SET username = :username';
@@ -127,8 +195,24 @@ function bms_update_current_user_account(string $username, string $email = '', s
             . (bms_users_has_column('email_normalized') ? ', email_normalized = NULL' : '')
             . bms_users_pending_email_clear_sql();
     }
-    $stmt = bms_db()->prepare($sql . ', updated_at = NOW() WHERE id = :id');
-    $stmt->execute($params);
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $pdo->prepare($sql . ', updated_at = NOW() WHERE id = :id')->execute($params);
+        if ($emailChange !== 'none') {
+            // A reset link sent to the current address stops working once a
+            // change of address is asked for or the address is removed.
+            bms_retire_password_reset_links($currentId);
+        }
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
 
     if ($emailChange === 'removed') {
         bms_users_claim_unique_emails();
@@ -145,11 +229,8 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
 {
     $current = bms_current_user();
     $currentId = (int)($current['id'] ?? 0);
-    $hash = (string)($current['password_hash'] ?? '');
 
-    if ($hash === '' || !password_verify($currentPassword, $hash)) {
-        throw new RuntimeException('Current password did not match.');
-    }
+    bms_check_current_password($current, $currentPassword, 'Current password did not match.');
 
     bms_validate_password_policy($newPassword, (string)($current['username'] ?? ''), (string)($current['email'] ?? ''));
 
@@ -157,9 +238,25 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
         throw new RuntimeException('New password and confirmation do not match.');
     }
 
-    $version = bms_store_user_password($currentId, $newPassword);
-    // This session made the change, so it stays signed in, and this browser
-    // stays remembered when it was.
-    bms_revoke_other_remember_tokens($currentId);
+    // Every remembered device and unused reset link of the account is
+    // forgotten with the old password. This session made the change, so it
+    // stays signed in, and this browser stays remembered, under a new
+    // cookie, when it was.
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $version = bms_store_user_password($currentId, $newPassword);
+        $cookie = bms_remember_renew_devices($currentId);
+        bms_retire_password_reset_links($currentId);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+    bms_remember_finish_renewal($currentId, $cookie);
     bms_rebind_current_session($currentId, $version);
 }

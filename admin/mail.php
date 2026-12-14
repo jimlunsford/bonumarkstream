@@ -122,6 +122,10 @@ $defaultTestRecipient = (string)(bms_current_user()['email'] ?? '');
 $fromEmail = trim((string)($settings['mail_from_email'] ?? ''));
 $mailReady = $transport !== 'disabled' && $fromEmail !== '';
 $mailStateLabel = $mailReady ? 'Ready' : ($transport === 'disabled' ? 'Disabled' : 'Needs a From address');
+// The SMTP transports sign in with the username and password when a
+// username is set. With encryption None, Native SMTP sends them without
+// encryption, and PHPMailer does unless the server offers STARTTLS.
+$smtpLoginUnencrypted = in_array($transport, ['smtp', 'smtp_phpmailer'], true) && $encryption === 'none' && trim((string)($settings['mail_smtp_username'] ?? '')) !== '';
 
 bms_admin_header('Mail Settings', [
     ['label' => 'Send Test', 'href' => '#mail-test', 'style' => 'secondary'],
@@ -139,6 +143,9 @@ bms_admin_header('Mail Settings', [
 <section class="panel settings-attention-panel"><p class="eyebrow">Needs attention</p><h2>Enter the SMTP password again.</h2><p class="meta">The saved SMTP password cannot be decrypted with the security salt in <code>_bonumark_stream/config.php</code>, so SMTP sign-in will fail. Enter the password below and save to replace it.</p></section>
 <?php elseif ($passwordState === 'plaintext'): ?>
 <section class="panel settings-attention-panel"><p class="eyebrow">Needs attention</p><h2>The saved SMTP password is not encrypted.</h2><p class="meta">Bonumark Stream encrypts the SMTP password with the security salt in <code>_bonumark_stream/config.php</code>. Add a <code>security_salt</code> of at least 32 characters and make sure PHP OpenSSL is available, then reload this page.</p></section>
+<?php endif; ?>
+<?php if ($smtpLoginUnencrypted): ?>
+<section class="panel settings-attention-panel is-warning"><p class="eyebrow">Needs attention</p><?php if ($transport === 'smtp'): ?><h2>The SMTP login is sent unencrypted.</h2><p class="meta">SMTP encryption is None, so Native SMTP sends the SMTP username and password to the mail server without encryption, and anyone on the network between can read them. Choose TLS or SSL, as your mail provider's settings say, and save.</p><?php else: ?><h2>The SMTP login can be sent unencrypted.</h2><p class="meta">SMTP encryption is None, so PHPMailer encrypts the connection only when the mail server offers it, and otherwise sends the SMTP username and password without encryption. Choose TLS or SSL, as your mail provider's settings say, and save.</p><?php endif; ?></section>
 <?php endif; ?>
 
 <div class="settings-workflow-grid">
