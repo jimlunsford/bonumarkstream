@@ -85,7 +85,7 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
 
     $capability = bms_media_resize_capability($mime);
     if ($capability && function_exists($capability['load']) && function_exists($capability['save']) && function_exists('imagecreatetruecolor')
-        && bms_media_gd_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
+        && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
         $source = @$capability['load']($sourceFile);
         if ($source) {
             $target = imagecreatetruecolor($targetWidth, $targetHeight);
@@ -106,7 +106,7 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
         }
     }
 
-    if (!$saved && class_exists('Imagick')) {
+    if (!$saved && class_exists('Imagick') && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
         try {
             $image = new Imagick($sourceFile);
             if ($image->getNumberImages() > 1) {

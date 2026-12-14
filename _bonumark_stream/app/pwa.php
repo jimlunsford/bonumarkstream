@@ -272,7 +272,7 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
     $sourceWidth = (int)($source['width'] ?? 0);
     $sourceHeight = (int)($source['height'] ?? 0);
     if ($loader === '' || !function_exists($loader) || !function_exists('imagecreatetruecolor') || !function_exists('imagecopyresampled') || !function_exists('imagepng') || !is_file($file) || $sourceWidth < 1 || $sourceHeight < 1
-        || !bms_media_gd_can_decode($file, $sourceWidth, $sourceHeight)) {
+        || !bms_media_can_decode($file, $sourceWidth, $sourceHeight)) {
         return false;
     }
 
@@ -314,7 +314,8 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
 
 function bms_pwa_render_site_icon_with_imagick(array $source, int $size): bool
 {
-    if (!class_exists('Imagick') || !is_file((string)($source['file'] ?? ''))) {
+    $file = (string)($source['file'] ?? '');
+    if (!class_exists('Imagick') || !is_file($file) || !bms_media_can_decode($file, (int)($source['width'] ?? 0), (int)($source['height'] ?? 0))) {
         return false;
     }
 

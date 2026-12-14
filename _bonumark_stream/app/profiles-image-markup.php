@@ -93,7 +93,7 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
         && function_exists((string)($capability['load'] ?? ''))
         && function_exists('imagewebp')
         && function_exists('imagecreatetruecolor')
-        && bms_media_gd_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
+        && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
         $load = (string)$capability['load'];
         $source = @$load($sourceFile);
         if ($source) {
@@ -115,7 +115,7 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
         }
     }
 
-    if (!$saved && class_exists('Imagick')) {
+    if (!$saved && class_exists('Imagick') && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
         try {
             $formats = method_exists('Imagick', 'queryFormats') ? Imagick::queryFormats('WEBP') : [];
             if ($formats) {

@@ -215,7 +215,7 @@ function bms_profile_image_full_copy(string $relative, bool $ensureMissing = tru
  */
 function bms_profile_image_clean_gif(string $source, string $destination): bool
 {
-    if (!function_exists('imagecreatefromgif') || !function_exists('imagegif') || !bms_media_gd_can_decode($source)) {
+    if (!function_exists('imagecreatefromgif') || !function_exists('imagegif') || !bms_media_can_decode($source)) {
         return false;
     }
     $image = @imagecreatefromgif($source);

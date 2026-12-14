@@ -218,11 +218,11 @@ function bms_media_image_fits_memory(int $width, int $height): bool
 }
 
 /**
- * Whether GD may decode the image at $file: whether its size, read by
- * getimagesize() unless given, fits the memory PHP has left. An image
- * whose size cannot be read is left to the decoder.
+ * Whether the image at $file may be decoded, by GD or by Imagick: whether
+ * its size, read by getimagesize() unless given, fits the memory PHP has
+ * left. An image whose size cannot be read is left to the decoder.
  */
-function bms_media_gd_can_decode(string $file, int $width = 0, int $height = 0): bool
+function bms_media_can_decode(string $file, int $width = 0, int $height = 0): bool
 {
     if ($width < 1 || $height < 1) {
         $info = is_file($file) ? @getimagesize($file) : false;
