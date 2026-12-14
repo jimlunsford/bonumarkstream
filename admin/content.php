@@ -202,7 +202,7 @@ $canEmptyTrash = true;
 bms_admin_header('Content');
 ?>
 <div class="content-view-context">
-  <p class="content-timezone">Dates: <?= htmlspecialchars($status === 'trash' ? 'UTC' : bms_site_timezone_name(), ENT_QUOTES, 'UTF-8') ?></p>
+  <p class="content-timezone">Dates: <?= htmlspecialchars(bms_site_timezone_name(), ENT_QUOTES, 'UTF-8') ?></p>
 </div>
 <nav class="content-filter" aria-label="Stream post status filters">
   <a class="<?= $status === 'all' ? 'active' : '' ?>"<?= $status === 'all' ? ' aria-current="page"' : '' ?> href="<?= htmlspecialchars(bms_admin_url('content.php'), ENT_QUOTES, 'UTF-8') ?>">All <span><?= $counts['draft'] + $counts['scheduled'] + $counts['published'] ?></span></a>

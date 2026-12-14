@@ -20,8 +20,7 @@ try {
     bms_require_content_file_access($section, $file, 'edit_content', $page);
     $originalStatus = $section === 'pages/published' ? 'published' : 'draft';
     $trashFile = date('Ymd-His') . '-page-' . $originalStatus . '-' . $file;
-    bms_record_trashed_page($page, $originalStatus, $file, $trashFile, '');
-    bms_delete_post_metadata_by_id((int)$page['post_id']);
+    bms_move_page_to_trash($page, $originalStatus, $file, $trashFile);
     if ($section === 'pages/published') {
     }
     bms_flash('Moved page “' . ($page['title'] ?? 'Untitled Page') . '” to trash.', 'success');
