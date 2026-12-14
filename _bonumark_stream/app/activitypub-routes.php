@@ -332,11 +332,11 @@ function bms_dispatch_activitypub_route(string $route): bool
                 bms_activitypub_emit_error(404, 'The requested activity was not found.');
             }
             // A stored activity is served only while its post is published,
-            // in the generation it belongs to.
+            // in the generation it belongs to, with the post's current text.
             if (!bms_activitypub_generation_is_live((int)($event['post_id'] ?? 0), (int)($event['publication_generation'] ?? 0))) {
                 bms_activitypub_emit_error(410, 'The requested activity is no longer available.');
             }
-            bms_activitypub_emit_json($document, 200, $contentType);
+            bms_activitypub_emit_json(bms_activitypub_served_activity($document, $event), 200, $contentType);
         }
 
         if ($route === 'activitypub_owner_activity') {
@@ -366,7 +366,7 @@ function bms_dispatch_activitypub_route(string $route): bool
                     if (!bms_activitypub_generation_is_live((int)($durableEvent['post_id'] ?? 0), (int)($durableEvent['publication_generation'] ?? 0))) {
                         bms_activitypub_emit_error(410, 'The requested activity is no longer available.');
                     }
-                    bms_activitypub_emit_json($durableDocument, 200, $contentType);
+                    bms_activitypub_emit_json(bms_activitypub_served_activity($durableDocument, $durableEvent), 200, $contentType);
                 }
             }
             $generation = 1;
@@ -385,8 +385,9 @@ function bms_dispatch_activitypub_route(string $route): bool
                     if (trim((string)($localObject['deleted_at'] ?? '')) !== '' || !bms_activitypub_generation_is_live($postId, $generation)) {
                         bms_activitypub_emit_json(bms_activitypub_local_tombstone_document($localObject), 410, $contentType);
                     }
-                    $durableObject = json_decode((string)($localObject['last_object_json'] ?? ''), true, bms_activitypub_json_max_depth());
-                    if (is_array($durableObject) && !array_is_list($durableObject)) {
+                    // The post's current text (bms_activitypub_live_object()).
+                    $durableObject = bms_activitypub_live_object($postId, $localObject);
+                    if (is_array($durableObject)) {
                         bms_activitypub_emit_json(['@context' => bms_activitypub_context()] + $durableObject, 200, $contentType);
                     }
                 }
