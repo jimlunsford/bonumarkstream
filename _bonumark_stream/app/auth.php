@@ -59,7 +59,47 @@ function bms_resume_session(): void
 
 function bms_clear_login_session(): void
 {
-    unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version'], $_SESSION['bms_signed_in_at']);
+    unset($_SESSION['bms_logged_in'], $_SESSION['bms_user_id'], $_SESSION['bms_session_version'], $_SESSION['bms_signed_in_at'], $_SESSION['bms_install']);
+}
+
+/**
+ * This install's fingerprint, which a session signed in here carries: an
+ * HMAC-SHA256 of the table prefix, keyed with a key derived from the
+ * security salt (secrets.php). Two installs that share PHP's session store,
+ * such as two sites on one hosting account, differ in their salt or their
+ * prefix, so a session signed in on one is not signed in on the other.
+ * Without a usable salt it depends on the prefix alone.
+ */
+function bms_session_install_fingerprint(): string
+{
+    return hash_hmac('sha256', bms_table_prefix(), bms_secret_key('session-install'));
+}
+
+/**
+ * End this session's sign-in when it was not made on this install: it
+ * carries no install fingerprint, as a session signed in before sessions
+ * carried one, or another install's. Only the sign-in ends; the rest of the
+ * session stays, and a remembered device can sign this browser back in.
+ */
+function bms_end_sign_in_of_another_install(): void
+{
+    if (empty($_SESSION['bms_logged_in']) && empty($_SESSION['bms_user_id'])) {
+        return;
+    }
+    $fingerprint = $_SESSION['bms_install'] ?? null;
+    if (!is_string($fingerprint) || !hash_equals(bms_session_install_fingerprint(), $fingerprint)) {
+        bms_clear_login_session();
+    }
+}
+
+/**
+ * Give this session a new form token. Signing in and moving a session to an
+ * account's new credentials do, so a token the session held before, or one
+ * set in it from elsewhere, is not accepted afterwards.
+ */
+function bms_renew_csrf_token(): void
+{
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
 /**
@@ -83,6 +123,8 @@ function bms_bind_login_session(array $user, ?int $signedInAt = null): void
     $_SESSION['bms_user_id'] = (int)$user['id'];
     $_SESSION['bms_session_version'] = bms_user_session_version($user);
     $_SESSION['bms_signed_in_at'] = $signedInAt ?? time();
+    $_SESSION['bms_install'] = bms_session_install_fingerprint();
+    bms_renew_csrf_token();
 }
 
 /**
@@ -133,12 +175,16 @@ function bms_session_version_matches(array $user): bool
 }
 
 /**
- * The signed-in account for this session, or null. A session whose account
- * is no longer active, or whose credentials changed after it signed in, is
- * signed out here and its remembered-device token is revoked.
+ * The signed-in account for this session, or null. A session signed in on
+ * another install, or before sessions carried this install's fingerprint,
+ * is signed out first, and a remembered device can sign it back in. A
+ * session whose account is no longer active, or whose credentials changed
+ * after it signed in, is signed out here and its remembered-device token is
+ * revoked.
  */
 function bms_session_user(): ?array
 {
+    bms_end_sign_in_of_another_install();
     bms_restore_remembered_login();
     $sessionId = $_SESSION['bms_user_id'] ?? null;
     if (empty($_SESSION['bms_logged_in']) || !is_numeric($sessionId) || (int)$sessionId < 1) {
@@ -179,8 +225,9 @@ function bms_bump_user_session_version(int $userId): ?int
 
 /**
  * Keep the session that made a credential change signed in under the new
- * generation. Its session ID is replaced, so an older copy of this session's
- * cookie is signed out as well.
+ * generation. Its session ID and its form token are replaced, so an older
+ * copy of this session's cookie is signed out as well, and a form shown
+ * before the change is refused.
  */
 function bms_rebind_current_session(int $userId, ?int $version): void
 {
@@ -191,6 +238,7 @@ function bms_rebind_current_session(int $userId, ?int $version): void
         session_regenerate_id(true);
     }
     $_SESSION['bms_session_version'] = $version;
+    bms_renew_csrf_token();
 }
 
 /**

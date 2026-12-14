@@ -1329,6 +1329,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
         try {
             $_SESSION['bms_logged_in'] = true;
             $_SESSION['bms_user_id'] = 1;
+            $_SESSION['bms_install'] = bms_session_install_fingerprint();
             if (bms_activitypub_post_reactions_view_data($page) !== $expected) {
                 throw new RuntimeException('Real prepared-page owner reactions do not match the incoming lifecycle.');
             }
@@ -1666,6 +1667,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
     try {
         $_SESSION['bms_logged_in'] = true;
         $_SESSION['bms_user_id'] = 1;
+        $_SESSION['bms_install'] = bms_session_install_fingerprint();
         if (bms_activitypub_post_reactions_view_data($reactionPage) === []) {
             throw new RuntimeException('The owner cannot see current incoming reactions.');
         }
@@ -1688,6 +1690,7 @@ function bms_api_smoke_verify_activitypub_stage5(): void
         $pdo->exec("UPDATE " . bms_table('users') . " SET role = 'commenter' WHERE id = 1");
         $_SESSION['bms_logged_in'] = true;
         $_SESSION['bms_user_id'] = 1;
+        $_SESSION['bms_install'] = bms_session_install_fingerprint();
         if (bms_activitypub_post_reactions_view_data($reactionPage) !== []
             || str_contains(bms_render_stream_single($reactionPage), 'remote-reactions-title')) {
             throw new RuntimeException('A Commenter can see owner reactions.');

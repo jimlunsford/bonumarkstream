@@ -421,17 +421,22 @@ foreach (['database', 'full'] as $kind) {
 // Mail and System Check say so; nothing is sent with a wrong password.
 $configPath = $root . '/_bonumark_stream/config.php';
 file_put_contents($configPath, "<?php\nreturn " . var_export(['security_salt' => bin2hex(random_bytes(24))] + $config, true) . ";\n");
+// A session carries a fingerprint made with the salt, so the owner signs in
+// again after each change of the salt.
+$owner = bts_login($site);
 $mailPage = bts_request($site, '/admin/mail.php', $owner);
 $checkPage = bts_request($site, '/admin/system-check.php', $owner);
 bts_check(str_contains($mailPage['body'], 'Enter the SMTP password again.') && str_contains($checkPage['body'], 'SMTP password storage') && str_contains($checkPage['body'], 'cannot be decrypted'), 'A password encrypted with another security salt is reported in Admin Mail and System Check');
 // Without a usable salt the password is not stored at all.
 file_put_contents($configPath, "<?php\nreturn " . var_export(['security_salt' => 'too-short-salt'] + $config, true) . ";\n");
+$owner = bts_login($site);
 $mailPage = bts_request($site, '/admin/mail.php', $owner);
 $before = (string)$setting('mail_smtp_password');
 bts_request($site, '/admin/mail.php', $owner, ['csrf_token' => bts_token($mailPage['body'])] + $mailForm + ['mail_smtp_password' => 'weak-salt-secret']);
 $after = bts_request($site, '/admin/mail.php', $owner);
 bts_check((string)$setting('mail_smtp_password') === $before && str_contains($after['body'], 'The SMTP password was not saved.'), 'Without a security salt of 32+ characters a new SMTP password is refused, not stored in plain text');
 file_put_contents($configPath, "<?php\nreturn " . var_export($config, true) . ";\n");
+$owner = bts_login($site);
 $checkPage = bts_request($site, '/admin/system-check.php', $owner);
 bts_check(str_contains($checkPage['body'], 'The saved SMTP password is stored encrypted.'), 'System Check reports the encrypted password once the original salt is back');
 

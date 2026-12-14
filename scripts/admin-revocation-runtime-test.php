@@ -38,6 +38,7 @@ require $root . '/_bonumark_stream/app/api.php';
 require $root . '/_bonumark_stream/app/registration.php';
 $_SESSION['bms_logged_in'] = true;
 $_SESSION['bms_user_id'] = 1;
+$_SESSION['bms_install'] = bms_session_install_fingerprint();
 $insertSetting->execute(['remote_posting_enabled', '1']);
 $insertSetting->execute(['remote_posting_rate_limit_per_minute', '600']);
 $fixtures = [];

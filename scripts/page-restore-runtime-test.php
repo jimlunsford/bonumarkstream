@@ -56,6 +56,7 @@ foreach (['owner', 'commenter'] as $username) {
 require_once $root . '/_bonumark_stream/app/pages.php';
 $_SESSION['bms_logged_in'] = true;
 $_SESSION['bms_user_id'] = 1;
+$_SESSION['bms_install'] = bms_session_install_fingerprint();
 $owner = $sessions['owner'];
 $csrf = bts_token(bts_request($site, '/admin/pages.php', $owner)['body']);
 $snapshot = static function () use ($pdo, $prefix): array {
