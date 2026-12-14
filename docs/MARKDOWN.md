@@ -51,7 +51,7 @@ A Stream post or a Page that starts with a level-1 heading (`# Title`) is publis
 
 ### Code
 
-Text between single backticks, such as `` `bms_markdown_to_html()` ``, is shown in a code font exactly as typed: no Markdown applies inside it. A code span cannot hold a backtick, because double backticks are not supported.
+Text between single backticks, such as `` `bms_markdown_to_html()` ``, is shown in a code font exactly as typed: no Markdown applies inside it. A non-breaking space, a reference such as `&nbsp;`, and HTML inside it stay as typed too, even the imported HTML that is tidied elsewhere (see [HTML and special characters](#html-and-special-characters)). A code span cannot hold a backtick, because double backticks are not supported.
 
 A code block:
 
@@ -63,7 +63,7 @@ echo 'Hello';
 
 - A code block starts with a line of three backticks and ends at the next line of three backticks. The fence lines may be indented.
 - A language name may follow the opening backticks directly, written with letters, digits, `-`, and `_`. It is added to the block as `class="language-php"`.
-- Every line inside is kept as typed, indentation included, and no Markdown applies.
+- Every line inside is kept as typed, indentation included, and no Markdown applies. Non-breaking spaces, references such as `&nbsp;`, and HTML stay as typed too, as in a code span.
 - A block without a closing fence runs to the end of the text.
 - These lines are not fences: `~~~`, four backticks, a space before the language name (```` ``` php ````), and a language name with other characters (```` ```c++ ````). Such a line is shown as text, and the line of three backticks meant to close the block opens a new block instead.
 - Indenting lines does not make a code block: indented lines are ordinary text.
@@ -173,10 +173,10 @@ A backslash in an address counts as `/`, and in an address in angle brackets or 
 ## HTML and special characters
 
 - Text is shown as typed: `<`, `>`, and `&` are escaped, so an HTML tag appears as text. This holds for alt text and titles too: `![Q&A](/media/qa.png "Q&A <draft>")` shows `Q&A` and `Q&A <draft>`. The exceptions are `<img>` tags (see [Images](#images)) and the imported HTML tidied below.
-- Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed, in alt text and titles too: type the character itself. The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.
+- Character references such as `&amp;`, `&copy;`, and `&#8212;` are shown as typed, in alt text and titles too: type the character itself. The exception is the non-breaking space outside code: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.
 - Quotation marks, apostrophes, and dashes are shown as typed. Nothing becomes a curly quote or a dash.
 - An HTML comment is shown as text.
-- Before the Markdown is read, imported HTML is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.
+- Before the Markdown is read, imported HTML outside code is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption. Code inside such an element goes with it.
 
 ## Not supported
 

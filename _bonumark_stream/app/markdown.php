@@ -4,6 +4,238 @@ function bms_markdown_normalize_public_spacing(string $text, string $space = ' '
     return str_replace(["\xC2\xA0", '&nbsp;', '&#160;', '&#xA0;', '&#xa0;'], $space, $text);
 }
 
+/**
+ * $text with $pass run on everything but the byte ranges $code, which stay
+ * as typed. $code holds [start, end) pairs in order, none holding a line
+ * break; bms_markdown_code_ranges() gives them. Each range is held out of
+ * the pass as a placeholder, which the pass leaves alone or removes with
+ * what is around it.
+ *
+ * @param list<array{0: int, 1: int}> $code
+ * @param callable(string): string $pass
+ */
+function bms_markdown_outside_code(string $text, array $code, callable $pass): string
+{
+    if ($code === []) {
+        return $pass($text);
+    }
+    $nonce = bms_markdown_placeholder_nonce();
+    $held = [];
+    $masked = '';
+    $at = 0;
+    foreach ($code as [$start, $end]) {
+        $key = bms_markdown_placeholder_key($nonce . 'c', count($held));
+        $held[$key] = substr($text, $start, $end - $start);
+        $masked .= substr($text, $at, $start - $at) . $key;
+        $at = $end;
+    }
+    $masked .= substr($text, $at);
+    // One pass: code is never searched for further keys.
+    return strtr($pass($masked), $held);
+}
+
+/**
+ * Where the code of $markdown is, as bms_markdown_render() reads its blocks
+ * (Work 66D): the byte ranges [start, end) of each line inside a code fence
+ * and of the text between the backticks of each code span, split at line
+ * breaks, in order. The blocks are read from the lines with each
+ * non-breaking space a space, as the renderer reads them, and without the
+ * level-1 heading $stripFirstH1 leaves out.
+ *
+ * @return list<array{0: int, 1: int}>
+ */
+function bms_markdown_code_ranges(string $markdown, bool $stripFirstH1 = false): array
+{
+    if (!str_contains($markdown, '`')) {
+        return [];
+    }
+    $lines = explode("\n", $markdown);
+    $read = [];
+    $maps = [];
+    $starts = [];
+    $at = 0;
+    foreach ($lines as $index => $line) {
+        [$read[$index], $maps[$index]] = bms_markdown_spacing_map($line);
+        $starts[$index] = $at;
+        $at += strlen($line) + 1;
+    }
+    $first = 0;
+    if ($stripFirstH1 && preg_match('/\A(?:\s*\n)?#\s+.+\n?/', implode("\n", $read), $m) === 1) {
+        $first = substr_count($m[0], "\n");
+    }
+    $ranges = [];
+    foreach (bms_markdown_code_line_ranges(array_slice($read, $first)) as [$line, $from, $to]) {
+        $line += $first;
+        $start = $starts[$line] + ($maps[$line] === null ? $from : $maps[$line][$from]);
+        $end = $starts[$line] + ($maps[$line] === null ? $to : $maps[$line][$to]);
+        if ($end > $start) {
+            $ranges[] = [$start, $end];
+        }
+    }
+    usort($ranges, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+    return $ranges;
+}
+
+/**
+ * $line with each non-breaking space a space, as
+ * bms_markdown_normalize_public_spacing() writes it, and for each offset
+ * in that, its end included, the offset in $line it came from; null when
+ * they are the same line.
+ *
+ * @return array{0: string, 1: ?list<int>}
+ */
+function bms_markdown_spacing_map(string $line): array
+{
+    if (preg_match_all('/\xC2\xA0|&nbsp;|&#160;|&#xA0;|&#xa0;/', $line, $matches, PREG_OFFSET_CAPTURE) < 1) {
+        return [$line, null];
+    }
+    $read = '';
+    $map = [];
+    $at = 0;
+    foreach ($matches[0] as [$space, $offset]) {
+        $read .= substr($line, $at, $offset - $at) . ' ';
+        array_push($map, ...range($at, $offset));
+        $at = $offset + strlen($space);
+    }
+    $read .= substr($line, $at);
+    array_push($map, ...range($at, strlen($line)));
+    return [$read, $map];
+}
+
+/**
+ * The code of $lines, read as bms_markdown_render() reads blocks, step for
+ * step: [line, start, end] for each line inside a code fence and for each
+ * line's part of the text of a code span. A heading, a list item, and a
+ * table cell are one piece of inline text each, and a paragraph is one
+ * over its lines; a quote is read again without its > markers.
+ *
+ * @param list<string> $lines
+ * @return list<array{0: int, 1: int, 2: int}>
+ */
+function bms_markdown_code_line_ranges(array $lines): array
+{
+    $ranges = [];
+    $count = count($lines);
+    $i = 0;
+    while ($i < $count) {
+        $line = rtrim($lines[$i]);
+        if (trim($line) === '') {
+            $i++;
+            continue;
+        }
+        if (preg_match('/^```([A-Za-z0-9_-]+)?\s*$/', trim($line)) === 1) {
+            $i++;
+            while ($i < $count && preg_match('/^```\s*$/', trim($lines[$i])) !== 1) {
+                $ranges[] = [$i, 0, strlen($lines[$i])];
+                $i++;
+            }
+            $i++;
+            continue;
+        }
+        if (preg_match('/^(#{1,6})\s+(.+)$/', $line) === 1) {
+            array_push($ranges, ...bms_markdown_span_ranges([$i => $lines[$i]]));
+            $i++;
+            continue;
+        }
+        if (preg_match('/^\s*[-*_]{3,}\s*$/', $line) === 1) {
+            $i++;
+            continue;
+        }
+        if (bms_is_table_start($lines, $i)) {
+            $rows = [$i];
+            $i += 2;
+            while ($i < $count && trim($lines[$i]) !== '' && str_contains($lines[$i], '|')) {
+                $rows[] = $i;
+                $i++;
+            }
+            // Each cell is read apart, so a code span never runs past a |.
+            foreach ($rows as $row) {
+                $from = 0;
+                foreach (explode('|', $lines[$row]) as $cell) {
+                    foreach (bms_markdown_span_ranges([$row => $cell]) as [, $start, $end]) {
+                        $ranges[] = [$row, $from + $start, $from + $end];
+                    }
+                    $from += strlen($cell) + 1;
+                }
+            }
+            continue;
+        }
+        if (preg_match('/^>\s?(.*)$/', $line) === 1) {
+            $first = $i;
+            $inner = [];
+            $offsets = [];
+            while ($i < $count && preg_match('/^>\s?(.*)$/', $lines[$i], $m, PREG_OFFSET_CAPTURE) === 1) {
+                $inner[] = $m[1][0];
+                $offsets[] = $m[1][1];
+                $i++;
+            }
+            foreach (bms_markdown_code_line_ranges($inner) as [$index, $start, $end]) {
+                $ranges[] = [$first + $index, $offsets[$index] + $start, $offsets[$index] + $end];
+            }
+            continue;
+        }
+        if (bms_markdown_list_item($line) !== null) {
+            // Each item is one line, and a line that is not an item ends
+            // the list (bms_markdown_parse_list()).
+            while ($i < $count && bms_markdown_list_item(rtrim($lines[$i])) !== null) {
+                array_push($ranges, ...bms_markdown_span_ranges([$i => $lines[$i]]));
+                $i++;
+            }
+            continue;
+        }
+        $paragraph = [$i => $lines[$i]];
+        $i++;
+        while ($i < $count) {
+            $next = rtrim($lines[$i]);
+            if (trim($next) === '') {
+                $i++;
+                break;
+            }
+            if (preg_match('/^(#{1,6})\s+/', $next) || preg_match('/^```/', trim($next)) || preg_match('/^>\s?/', $next) || preg_match('/^\s*[-*+]\s+/', $next) || preg_match('/^\s*\d+\.\s+/', $next) || bms_is_table_start($lines, $i)) {
+                break;
+            }
+            $paragraph[$i] = $lines[$i];
+            $i++;
+        }
+        array_push($ranges, ...bms_markdown_span_ranges($paragraph));
+    }
+    return $ranges;
+}
+
+/**
+ * The text of the code spans in one piece of inline text, written over the
+ * lines $lines (line => text, in order), as [line, start, end] for each
+ * line's part of it. bms_inline_markdown() takes a code span as a backtick,
+ * text without one, and a backtick, after it removes the placeholder
+ * marker; the text here holds at least one other character for that. The
+ * way it joins and trims the lines of a paragraph moves no backtick.
+ *
+ * @param array<int, string> $lines
+ * @return list<array{0: int, 1: int, 2: int}>
+ */
+function bms_markdown_span_ranges(array $lines): array
+{
+    $text = implode("\n", $lines);
+    if (!str_contains($text, '`')) {
+        return [];
+    }
+    $marker = bms_markdown_placeholder_marker();
+    preg_match_all('/`(' . $marker . '*+[^`' . $marker . '][^`]*+)`/', $text, $matches, PREG_OFFSET_CAPTURE);
+    $ranges = [];
+    foreach ($matches[1] as [$span, $start]) {
+        $end = $start + strlen($span);
+        $at = 0;
+        foreach ($lines as $line => $value) {
+            $lineEnd = $at + strlen($value);
+            if ($start < $lineEnd && $end > $at) {
+                $ranges[] = [$line, max($start, $at) - $at, min($end, $lineEnd) - $at];
+            }
+            $at = $lineEnd + 1;
+        }
+    }
+    return $ranges;
+}
+
 function bms_markdown_to_html(string $markdown, bool $stripFirstH1 = true): string
 {
     return bms_markdown_render($markdown, $stripFirstH1, false);
@@ -33,10 +265,12 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
     // which takes regular spaces, as in CommonMark. $written keeps the
     // lines with each non-breaking space as a tab, for that: the tidying of
     // imported images reads a tab as it reads a space, so the two keep the
-    // same lines.
-    $written = explode("\n", bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($written ?? $markdown, "\t")));
-    $markdown = bms_markdown_normalize_public_spacing($markdown);
-    $markdown = bms_markdown_normalize_imported_html_images($markdown);
+    // same lines. Code is left as typed (Work 66D): both passes skip the
+    // lines of fenced code and the text of code spans, which are at the
+    // same places in both.
+    $code = bms_markdown_code_ranges($markdown, $stripFirstH1);
+    $written = explode("\n", bms_markdown_outside_code($written ?? $markdown, $code, static fn(string $text): string => bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($text, "\t"))));
+    $markdown = bms_markdown_outside_code($markdown, $code, static fn(string $text): string => bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($text)));
 
     if ($stripFirstH1) {
         // A first line of just "#" takes its text from the next line with
@@ -147,7 +381,10 @@ function bms_markdown_render(string $markdown, bool $stripFirstH1, bool $quoted,
  */
 function bms_markdown_heading(int $level, string $text, array &$headings): string
 {
-    [$id, $old] = bms_heading_ids($text);
+    // The ids are made from the text as the passes over the whole text
+    // leave it outside code, inside code too, so a heading keeps the ids it
+    // had before code was left as typed (Work 66D).
+    [$id, $old] = bms_heading_ids(bms_markdown_normalize_imported_html_images(bms_markdown_normalize_public_spacing($text)));
     $headings['ids'][$old ?? $id] = true;
     $inner = bms_inline_markdown($text);
     if ($old === null) {

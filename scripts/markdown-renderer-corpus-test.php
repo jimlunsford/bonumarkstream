@@ -342,6 +342,12 @@ $work65g = [
     ],
 ];
 
+// Work 66D: the corpus cases this Work changes, as Work 65A's above.
+$work66d = [
+    // Item 6: code keeps a non-breaking space as typed.
+    'code-nbsp' => ['<code>keep this line' => "<code>keep\u{00A0}this line"],
+];
+
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
 $before = is_array($snapshot['cases'] ?? null) ? $snapshot['cases'] : [];
 $runs = corpus_runs();
@@ -361,12 +367,12 @@ foreach ($runs as $run) {
         renderer_check(($before[$id]['public'] ?? null) !== null && $before[$id]['public'] !== $now['public'], 'Corpus case ' . $id . ' rendered its lists flat or from 1 at 7afeee0 and renders differently now');
         continue;
     }
-    if (isset($work65a[$id]) || isset($work65d[$id]) || isset($work65g[$id])) {
+    if (isset($work65a[$id]) || isset($work65d[$id]) || isset($work65g[$id]) || isset($work66d[$id])) {
         foreach (['public', 'plain'] as $mode) {
             $expected = (string)($before[$id][$mode] ?? '');
             $found = true;
             $works = [];
-            foreach (['65A' => $work65a, '65D' => $work65d, '65G' => $work65g] as $work => $map) {
+            foreach (['65A' => $work65a, '65D' => $work65d, '65G' => $work65g, '66D' => $work66d] as $work => $map) {
                 if (!isset($map[$id])) {
                     continue;
                 }
@@ -519,7 +525,7 @@ $breaks = [
     'In a quote with a non-breaking space after each >, two spaces do' => [">\u{00A0}a  \n>&nbsp;b", "<blockquote><p>a<br>\nb</p></blockquote>"],
     'In a quote inside a quote, as written' => ["> > a\u{00A0} \n> > b  \n> > c", "<blockquote><blockquote><p>a b<br>\nc</p></blockquote></blockquote>"],
     'A non-breaking space still reads as a space elsewhere' => ["#\u{00A0}Head\n\n-&nbsp;item\n\n>&#160;quote", '<h1 id="head">Head</h1>' . "\n<ul><li>item</li></ul>\n<blockquote><p>quote</p></blockquote>"],
-    'A code line keeps a non-breaking space as a space' => ["```\ncode\u{00A0}&nbsp;\n```", '<pre><code>code  </code></pre>'],
+    'A code line keeps a non-breaking space as typed (Work 66D)' => ["```\ncode\u{00A0}&nbsp;\n```", "<pre><code>code\u{00A0}&amp;nbsp;</code></pre>"],
     'Lines stay in step where an imported picture becomes its image' => ["<picture><img src=\"/i.png\"></picture>\na\u{00A0}\u{00A0}\nb  \nc", '<p><img src="/i.png" alt="Imported image" loading="lazy" decoding="async"></p>' . "\n<p>a b<br>\nc</p>"],
     'Lines stay in step where an image comment holds a non-breaking space' => ["<!--&nbsp;wp:image -->\na&nbsp;&nbsp;\nb  \nc", "<p>a b<br>\nc</p>"],
 ];
@@ -1686,6 +1692,54 @@ foreach ($tabInputs as $value => [$tag, $address]) {
     $editor = renderer_elements((string)($tabRenders['html'][$index++] ?? ''));
     renderer_check(count($server) === 1 && ($server[0][0] ?? null) === $tag && ($server[0][1] ?? null) === $address && $editor === $server, 'The public page and mdRenderMarkdown() show ' . json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' at ' . $address . ' (' . json_encode([$server, $editor], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
 }
+
+// Work 66D, item 6: the passes over the whole text, which read each
+// non-breaking space as a space and tidy imported HTML, leave code as
+// typed: each line of a code block, and the text of each code span, in a
+// paragraph, a heading, a list item, a table cell, and a quote. Text
+// outside code reads as before, imported HTML outside code is tidied as
+// before, a heading keeps its id, and the first level-1 heading is left
+// out as before. The editor's Preview pane, mdRenderMarkdown(), shows the
+// same text, in code and out of it.
+$codeInputs = [
+    'A code span keeps &nbsp; and a non-breaking space' => ["A `&nbsp;` and `x\u{00A0}y`, a\u{00A0}b&nbsp;c", "<p>A <code>&amp;nbsp;</code> and <code>x\u{00A0}y</code>, a b c</p>"],
+    'A code span keeps a noscript element and an image comment' => ['Use `<noscript>hidden</noscript>` and `<!-- wp:image -->` here.', '<p>Use <code>&lt;noscript&gt;hidden&lt;/noscript&gt;</code> and <code>&lt;!-- wp:image --&gt;</code> here.</p>'],
+    'A code block keeps a figure, a picture, and &#160;' => ["```html\n<figure><img src=\"/a.png\"></figure>\n&#160;<picture><img src=\"/b.png\"></picture>\n```\nAfter&nbsp;it.", "<pre><code class=\"language-html\">&lt;figure&gt;&lt;img src=\"/a.png\"&gt;&lt;/figure&gt;\n&amp;#160;&lt;picture&gt;&lt;img src=\"/b.png\"&gt;&lt;/picture&gt;</code></pre>\n<p>After it.</p>"],
+    'A figure outside code becomes its image' => ["<figure><img src=\"/a.png\" alt=\"A\"><figcaption>Cap</figcaption></figure>\n\nThen `<figure>x</figure>`.", "<p><img src=\"/a.png\" alt=\"A\" loading=\"lazy\" decoding=\"async\"></p>\n<p>Then <code>&lt;figure&gt;x&lt;/figure&gt;</code>.</p>"],
+    'Code in a quote' => ["> ```\n> a&nbsp;b\n> ```\n> Then&nbsp;`c&nbsp;d`", "<blockquote><pre><code>a&amp;nbsp;b</code></pre>\n<p>Then <code>c&amp;nbsp;d</code></p></blockquote>"],
+    'Code in a table cell' => ["| a | b |\n| --- | --- |\n| `x&nbsp;y` | z&nbsp;w |", '<div class="markdown-table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><code>x&amp;nbsp;y</code></td><td>z w</td></tr></tbody></table></div>'],
+    'Code in list items' => ["- One `&#160;` and&#160;more\n- `<!-- wp:image -->`", '<ul><li>One <code>&amp;#160;</code> and more</li><li><code>&lt;!-- wp:image --&gt;</code></li></ul>'],
+    'Code in a heading, which keeps its id' => ['## Use `&nbsp;` here', '<h2 id="use-here">Use <code>&amp;nbsp;</code> here</h2>'],
+    'A code span over two lines' => ["Start `one\ntwo&nbsp;three` end&nbsp;x", '<p>Start <code>one two&amp;nbsp;three</code> end x</p>'],
+    'A noscript tag that opens in code removes nothing' => ["```\n<noscript>\n```\n\n</noscript> stays", "<pre><code>&lt;noscript&gt;</code></pre>\n<p>&lt;/noscript&gt; stays</p>"],
+    'A noscript element outside code is removed with what it holds' => ['<noscript>`a&nbsp;`</noscript>Text', '<p>Text</p>'],
+    'Line breaks are read as before' => ["a&nbsp;&nbsp;\nb `c&nbsp;&nbsp;\nd` e  \nf", "<p>a b <code>c&amp;nbsp;&amp;nbsp; d</code> e<br>\nf</p>"],
+];
+foreach ($codeInputs as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Code as typed: ' . $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+}
+$html = bms_markdown_to_html("# Title `&nbsp;`\n\nBody `&nbsp;`");
+renderer_check($html === '<p>Body <code>&amp;nbsp;</code></p>', 'Code as typed: the first level-1 heading is left out, and the code after it kept (' . json_encode($html, JSON_UNESCAPED_SLASHES) . ')');
+
+/**
+ * The text of $html, each code element's apart, as a reader sees it: out of
+ * code, a run of new lines and spaces shows as one space.
+ */
+function renderer_code_text(string $html): array
+{
+    preg_match_all('#<code[^>]*>(.*?)</code>#s', $html, $code);
+    $decode = static fn(string $value): string => html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    return ['code' => array_map($decode, $code[1]), 'text' => (string)preg_replace('/[ \t\r\n]+/', ' ', $decode((string)preg_replace('#<code[^>]*>.*?</code>#s', '', $html)))];
+}
+$codeRenders = renderer_editor_html($source . '/assets/editor.js', array_column(array_values($codeInputs), 0));
+$differences = [];
+foreach (array_values($codeInputs) as $index => [$markdown]) {
+    if (renderer_code_text(bms_markdown_to_html($markdown, false)) !== renderer_code_text((string)($codeRenders['html'][$index] ?? ''))) {
+        $differences[] = $markdown;
+    }
+}
+renderer_check(isset($codeRenders['html']) && $differences === [], 'Code as typed: mdRenderMarkdown() shows the code and the text the public page shows in ' . (count($codeInputs) - count($differences)) . ' of ' . count($codeInputs) . ' inputs' . (isset($codeRenders['error']) ? ' (' . $codeRenders['error'] . ')' : '') . ($differences === [] ? '' : ': ' . json_encode($differences, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)));
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);

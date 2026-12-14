@@ -280,6 +280,10 @@
     return text.slice(start, end);
   }
 
+  function mdSame(line) {
+    return line;
+  }
+
   function mdRtrim(value) {
     const text = String(value);
     let end = text.length;
@@ -371,6 +375,122 @@
         const images = inner.match(/<img\b[^>]*>/gi);
         return images ? '\n\n' + images.join('\n\n') + '\n\n' : inner;
       });
+  }
+
+  // Code is left as typed (bms_markdown_code_ranges()): the passes over the
+  // whole text skip each line inside a code fence and the text of each code
+  // span. mdCodeRanges() gives them for lines, each without its "\r", as
+  // [line, start, end], with the blocks read from the lines with each
+  // non-breaking space a space, as the renderer reads them.
+  function mdCodeRanges(lines) {
+    if (!lines.some(function (line) { return line.indexOf('`') !== -1; })) { return []; }
+    const maps = [];
+    const read = lines.map(function (line) {
+      const map = [];
+      let at = 0;
+      const value = line.replace(/\u00A0|&nbsp;|&#160;|&#xA0;|&#xa0;/g, function (space, offset) {
+        for (; at <= offset; at += 1) { map.push(at); }
+        at = offset + space.length;
+        return ' ';
+      });
+      for (; at <= line.length; at += 1) { map.push(at); }
+      maps.push(map);
+      return value;
+    });
+    return mdCodeLineRanges(read).map(function (range) {
+      return [range[0], maps[range[0]][range[1]], maps[range[0]][range[2]]];
+    }).filter(function (range) { return range[2] > range[1]; });
+  }
+
+  // bms_markdown_code_line_ranges(), with the blocks of mdParseBlocks().
+  function mdCodeLineRanges(lines) {
+    const ranges = [];
+    function spans(pieces) {
+      mdSpanRanges(pieces).forEach(function (range) { ranges.push(range); });
+    }
+    mdParseBlocks(lines).forEach(function (block) {
+      if (block.kind === 'code') {
+        for (let i = block.start + 1; i < (block.closed ? block.end - 1 : block.end); i += 1) {
+          ranges.push([i, 0, lines[i].length]);
+        }
+      } else if (block.kind === 'paragraph') {
+        spans(lines.slice(block.start, block.end).map(function (line, index) { return [block.start + index, line]; }));
+      } else if (block.kind === 'heading' || block.kind === 'ul' || block.kind === 'ol') {
+        for (let i = block.start; i < block.end; i += 1) { spans([[i, lines[i]]]); }
+      } else if (block.kind === 'table') {
+        // Each cell is read apart, so a code span never runs past a |.
+        for (let i = block.start; i < block.end; i += 1) {
+          if (i === block.start + 1) { continue; }
+          let from = 0;
+          lines[i].split('|').forEach(function (cell) {
+            mdSpanRanges([[i, cell]]).forEach(function (range) { ranges.push([i, from + range[1], from + range[2]]); });
+            from += cell.length + 1;
+          });
+        }
+      } else if (block.kind === 'quote') {
+        const inner = [];
+        const offsets = [];
+        for (let i = block.start; i < block.end; i += 1) {
+          const quoted = lines[i].match(MD_QUOTE)[1];
+          inner.push(quoted);
+          offsets.push(lines[i].length - quoted.length);
+        }
+        mdCodeLineRanges(inner).forEach(function (range) {
+          ranges.push([block.start + range[0], offsets[range[0]] + range[1], offsets[range[0]] + range[2]]);
+        });
+      }
+    });
+    return ranges;
+  }
+
+  // bms_markdown_span_ranges(): the text of the code spans in one piece of
+  // inline text written over the lines pieces ([line, text], in order).
+  function mdSpanRanges(pieces) {
+    const text = pieces.map(function (piece) { return piece[1]; }).join('\n');
+    const ranges = [];
+    if (text.indexOf('`') === -1) { return ranges; }
+    const pattern = /`(\x1A*[^`\x1A][^`]*)`/g;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      const start = match.index + 1;
+      const end = start + match[1].length;
+      let at = 0;
+      pieces.forEach(function (piece) {
+        const lineEnd = at + piece[1].length;
+        if (start < lineEnd && end > at) {
+          ranges.push([piece[0], Math.max(start, at) - at, Math.min(end, lineEnd) - at]);
+        }
+        at = lineEnd + 1;
+      });
+    }
+    return ranges;
+  }
+
+  // bms_markdown_outside_code(): text, written over lines joined by "\n",
+  // with pass run on everything but the ranges of mdCodeRanges(), which stay
+  // as typed.
+  function mdOutsideCode(text, ranges, pass) {
+    if (!ranges.length) { return pass(text); }
+    const starts = [0];
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charAt(i) === '\n') { starts.push(i + 1); }
+    }
+    const nonce = Math.random().toString(36).slice(2);
+    const held = {};
+    let masked = '';
+    let at = 0;
+    ranges.map(function (range) {
+      return [starts[range[0]] + range[1], starts[range[0]] + range[2]];
+    }).sort(function (a, b) { return a[0] - b[0]; }).forEach(function (range, index) {
+      const key = '\x1Abmsph' + nonce + 'cn' + index + '\x1A';
+      held[key] = text.slice(range[0], range[1]);
+      masked += text.slice(at, range[0]) + key;
+      at = range[1];
+    });
+    masked += text.slice(at);
+    return pass(masked).replace(/\x1Abmsph[a-z0-9]+cn\d+\x1A/g, function (key) {
+      return Object.prototype.hasOwnProperty.call(held, key) ? held[key] : key;
+    });
   }
 
   // bms_is_table_start()
@@ -584,10 +704,23 @@
   // imported HTML image is protected, with every block one image spans.
   function mdBuildDocument(markdown) {
     const raw = String(markdown || '').split('\n');
-    const level = mdBuildLevel(raw, raw.map(function (line) {
-      return mdNormalizeSpacing(line.replace(/\r$/, ''));
-    }));
-    const text = raw.join('\n');
+    // Code keeps its non-breaking spaces as typed (mdCodeRanges()).
+    const lines = raw.map(function (line) { return line.replace(/\r$/, ''); });
+    const code = mdCodeRanges(lines);
+    const level = mdBuildLevel(raw, mdOutsideCode(lines.join('\n'), code, function (value) {
+      return mdNormalizeSpacing(value);
+    }).split('\n'));
+    // Imported HTML is looked for outside code, where the renderer tidies
+    // it: each character of code reads as a \x1A here.
+    const text = raw.map(function (line, index) {
+      let kept = line;
+      code.forEach(function (range) {
+        if (range[0] === index) {
+          kept = kept.slice(0, range[1]) + '\x1A'.repeat(range[2] - range[1]) + kept.slice(range[2]);
+        }
+      });
+      return kept;
+    }).join('\n');
     const starts = [];
     let offset = 0;
     raw.forEach(function (line) {
@@ -1092,11 +1225,17 @@
   // The HTML for the Preview pane and for pasted Markdown. The lines as
   // written, which a line break is read from, keep each non-breaking space
   // as a tab, which the tidying of imported images reads as a space, so
-  // both keep the same lines (bms_markdown_render()).
+  // both keep the same lines (bms_markdown_render()). Both passes leave
+  // code as typed.
   function mdRenderMarkdown(markdown) {
     const text = String(markdown || '').replace(/\r\n?/g, '\n');
-    const lines = mdNormalizeImportedImages(mdNormalizeSpacing(text)).split('\n');
-    return mdRenderLevel(mdBuildLevel(mdNormalizeImportedImages(mdNormalizeSpacing(text, '\t')).split('\n'), lines), false);
+    const code = mdCodeRanges(text.split('\n'));
+    const lines = mdOutsideCode(text, code, function (value) {
+      return mdNormalizeImportedImages(mdNormalizeSpacing(value));
+    }).split('\n');
+    return mdRenderLevel(mdBuildLevel(mdOutsideCode(text, code, function (value) {
+      return mdNormalizeImportedImages(mdNormalizeSpacing(value, '\t'));
+    }).split('\n'), lines), false);
   }
 
   function markdownToHtml(markdown) {
@@ -1741,12 +1880,15 @@
   // than it had, a new line that ends or starts with a whole line of it,
   // after or before a space, is split there again where neither part can
   // start another block. A paragraph reads the same split at any space.
+  //
+  // The pane reads each non-breaking space as a space, so a line compares
+  // the same way: code keeps them as typed (mdCodeRanges).
   function mdKeepLines(level, start, end, texts, read, paragraph) {
     const lines = [];
     let next = start;
     function find(test, from) {
       for (let k = next; k < end; k += 1) {
-        const line = read(level.content[k], k);
+        const line = read(level.content[k], k).replace(/ /g, ' ');
         if (k >= from && line !== '' && test(line)) { return k; }
       }
       return -1;
@@ -1790,10 +1932,6 @@
       lines.push(mdNewLine(lead + text));
     });
     return lines;
-  }
-
-  function mdSame(line) {
-    return line;
   }
 
   // An unclosed fence runs to the end of its level, and stays unclosed

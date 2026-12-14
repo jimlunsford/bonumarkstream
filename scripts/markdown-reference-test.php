@@ -369,6 +369,11 @@ $claims = [
         ref_is('`bms_markdown_to_html()`', '<p><code>bms_markdown_to_html()</code></p>'),
         ref_is('`**a** <b> &amp; [l](/x)`', '<p><code>**a** &lt;b&gt; &amp;amp; [l](/x)</code></p>'),
     ],
+    'A non-breaking space, a reference such as `&nbsp;`, and HTML inside it stay as typed too, even the imported HTML that is tidied elsewhere (see [HTML and special characters](#html-and-special-characters)).' => [
+        ref_is("`a\u{00A0}b &nbsp; &#160; &#xA0;`", "<p><code>a\u{00A0}b &amp;nbsp; &amp;#160; &amp;#xA0;</code></p>"),
+        ref_is('`<noscript>n</noscript> <!-- wp:image --> <picture><img src="/p.png"></picture>`', '<p><code>&lt;noscript&gt;n&lt;/noscript&gt; &lt;!-- wp:image --&gt; &lt;picture&gt;&lt;img src=&quot;/p.png&quot;&gt;&lt;/picture&gt;</code></p>'),
+        ref_is("`<figure>\n<img src=\"/f.png\"></figure>`", '<p><code>&lt;figure&gt; &lt;img src=&quot;/f.png&quot;&gt;&lt;/figure&gt;</code></p>'),
+    ],
     'A code span cannot hold a backtick, because double backticks are not supported.' => [
         ref_is('``a``', '<p>`<code>a</code>`</p>'),
     ],
@@ -389,6 +394,10 @@ $claims = [
     ],
     'Every line inside is kept as typed, indentation included, and no Markdown applies.' => [
         ref_is("```\n  # x\n- *y*\n```", "<pre><code>  # x\n- *y*</code></pre>"),
+    ],
+    'Non-breaking spaces, references such as `&nbsp;`, and HTML stay as typed too, as in a code span.' => [
+        ref_is("```\na\u{00A0}b&nbsp;c\n<noscript>n</noscript>\n<figure><img src=\"/f.png\"></figure>\n```", "<pre><code>a\u{00A0}b&amp;nbsp;c\n&lt;noscript&gt;n&lt;/noscript&gt;\n&lt;figure&gt;&lt;img src=\"/f.png\"&gt;&lt;/figure&gt;</code></pre>"),
+        ref_is("> ```\n> a&nbsp;b\n> ```", '<blockquote><pre><code>a&amp;nbsp;b</code></pre></blockquote>'),
     ],
     'A block without a closing fence runs to the end of the text.' => [
         ref_is("```\na\n\nb", "<pre><code>a\n\nb</code></pre>"),
@@ -808,8 +817,9 @@ $claims = [
         ref_has('![&copy;](/i.png "&amp;")', 'alt="&amp;copy;"'),
         ref_has('![&copy;](/i.png "&amp;")', 'title="&amp;amp;"'),
     ],
-    'The exception is the non-breaking space: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.' => [
+    'The exception is the non-breaking space outside code: the character itself, `&nbsp;`, `&#160;`, and `&#xA0;` all become ordinary spaces.' => [
         ref_is("a\u{00A0}b&nbsp;c&#160;d&#xA0;e", '<p>a b c d e</p>'),
+        ref_is("a&nbsp;b `c&nbsp;d`", '<p>a b <code>c&amp;nbsp;d</code></p>'),
     ],
     'Quotation marks, apostrophes, and dashes are shown as typed.' => [
         ref_is("\"q\" 'a' -- ---x", "<p>\"q\" 'a' -- ---x</p>"),
@@ -820,13 +830,18 @@ $claims = [
     'An HTML comment is shown as text.' => [
         ref_is('<!-- c -->', '<p>&lt;!-- c --&gt;</p>'),
     ],
-    'Before the Markdown is read, imported HTML is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.' => [
+    'Before the Markdown is read, imported HTML outside code is tidied: `<noscript>` elements and WordPress image comments (`<!-- wp:image -->`) are removed, a `<picture>` element becomes its image, and a `<figure>` element that holds images becomes just those images, without its caption.' => [
+        ref_has("```\n<noscript>n</noscript>\n```", '&lt;noscript&gt;n&lt;/noscript&gt;'),
         ref_lacks('<noscript><img src="/n.png"></noscript>x', 'n.png'),
         ref_lacks("<!-- wp:image -->\n<img src=\"/w.png\" alt=\"w\">\n<!-- /wp:image -->", 'wp:image'),
         ref_has('<picture><source srcset="/s.webp"><img src="/p.png" alt="P"></picture>', 'src="/p.png"'),
         ref_lacks('<picture><source srcset="/s.webp"><img src="/p.png" alt="P"></picture>', 'picture'),
         ref_lacks('<figure><img src="/f.png" alt="F"><figcaption>Cap</figcaption></figure>', 'Cap'),
         ref_has('<figure><img src="/f.png" alt="F"><figcaption>Cap</figcaption></figure>', 'src="/f.png"'),
+    ],
+    'Code inside such an element goes with it.' => [
+        ref_is('<noscript>`n&nbsp;`</noscript>x', '<p>x</p>'),
+        ref_is('<figure>`c`<img src="/f.png" alt="F"></figure>', '<p><img src="/f.png" alt="F" loading="lazy" decoding="async"></p>'),
     ],
     'Strikethrough (`~~text~~`), reference links (`[label][1]`), footnotes (`[^1]`), and task-list boxes (`- [ ]`): shown as typed.' => [
         ref_is('~~s~~ [l][1] [^1]', '<p>~~s~~ [l][1] [^1]</p>'),
