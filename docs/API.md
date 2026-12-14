@@ -45,6 +45,10 @@ Remote posting has these Admin settings:
 | API rate limit per token per minute | 60 | Limits accidental loops and abuse. |
 | Allow remote image uploads | Off | Allows tokens with `media:upload` to upload image files through the API. |
 
+## Rate limits
+
+The rate limit set in Remote Posting counts each endpoint on its own: `/api/v1/status`, `/api/v1/stream/posts`, `/api/v1/media` and `/api/v1/media/import`. An endpoint counts once however its address is spelled, such as `/api/v1/status`, `/api/v1/status/` or `/api/v1/status.php`, and a `GET` and a `POST` to `/api/v1/stream/posts` count together. Requests with a valid token count against the token. Requests without a valid token count against the client address. A request over the limit gets `429 rate_limited`; see [Error responses](#error-responses).
+
 ## Audit log
 
 Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. Creating and revoking a token in Admin are recorded too. Entries are kept for 90 days, then removed.

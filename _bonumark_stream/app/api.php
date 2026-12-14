@@ -201,6 +201,21 @@ function bms_api_request_route(): string
     return is_string($path) && $path !== '' ? $path : '/api/v1/status';
 }
 
+/**
+ * The API route answering this request, as its endpoint names it: status,
+ * stream/posts, media or media/import, however the request spelled its
+ * address. Each endpoint sets it as it starts; until one has, it is the
+ * request's path in lowercase. With $name, sets it; returns the route.
+ */
+function bms_api_route_name(?string $name = null): string
+{
+    static $current = '';
+    if ($name !== null) {
+        $current = $name;
+    }
+    return $current !== '' ? $current : strtolower(substr(bms_api_request_route(), 0, 120));
+}
+
 function bms_api_request_method(): string
 {
     return strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
@@ -306,18 +321,20 @@ function bms_api_error_response(Throwable $e): never
  *   refuses.
  *
  * The requests are kept in the shared rate limit store; see throttle.php.
- * The route counts as the database compared it, ignoring letter case. A
- * refused request gets 429 with Retry-After: the seconds until enough of
- * the requests counted have left the minute for a request to be taken. When
- * the store cannot be used, including before migration 0039 has created it,
- * every request with a token is refused with 429, as when the attempt table
- * could not be read, and Retry-After is the minute itself.
+ * A route is the endpoint answering the request (bms_api_route_name()),
+ * however its address is spelled, so a GET and a POST to stream/posts
+ * count together. A refused request gets 429 with Retry-After: the seconds
+ * until enough of the requests counted have left the minute for a request
+ * to be taken. When the store cannot be used, including before migration
+ * 0039 has created it, every request with a token is refused with 429, as
+ * when the attempt table could not be read, and Retry-After is the minute
+ * itself.
  *
  * @return list<string> The keys of $identifier on this request's route.
  */
 function bms_api_rate_keys(string $identifier): array
 {
-    return [$identifier . "\0" . strtolower(substr(bms_api_request_route(), 0, 120))];
+    return [$identifier . "\0" . bms_api_route_name()];
 }
 
 /** Record a request that failed authentication against its client address. */
@@ -1746,6 +1763,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
 
 function bms_api_handle_media_endpoint(): never
 {
+    bms_api_route_name('media');
     $token = null;
     $payload = [];
     $requestId = '';
@@ -1807,6 +1825,7 @@ function bms_api_handle_media_endpoint(): never
 
 function bms_api_handle_media_import_endpoint(): never
 {
+    bms_api_route_name('media/import');
     $token = null;
     $payload = [];
     $requestId = '';
@@ -1846,6 +1865,7 @@ function bms_api_handle_media_import_endpoint(): never
 
 function bms_api_handle_status_endpoint(): never
 {
+    bms_api_route_name('status');
     try {
         if (!bms_is_installed()) {
             throw new BMS_Api_Exception('Bonumark Stream is not installed.', 503, 'not_installed');
@@ -1873,6 +1893,7 @@ function bms_api_handle_status_endpoint(): never
 
 function bms_api_handle_stream_posts_endpoint(): never
 {
+    bms_api_route_name('stream/posts');
     if (in_array(bms_api_request_method(), ['GET', 'HEAD'], true)) {
         bms_api_handle_stream_posts_read_endpoint();
     }

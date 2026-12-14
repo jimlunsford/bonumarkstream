@@ -8,6 +8,8 @@
  *   body asks for are checked once it has been.
  * - The audit log records only requests with a token that matches an active
  *   token, none while the API is off, and removes rows after 90 days.
+ * - The rate limit counts each endpoint once, however its address is
+ *   spelled.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -69,6 +71,36 @@ $answer = static fn(array $response): string => 'HTTP ' . $response['status'] . 
 $expect = static function (string $label, array $response, int $status, string $expectedCode) use ($code, $answer): bool {
     return bts_check($response['status'] === $status && $code($response) === $expectedCode, $label . ' (' . $answer($response) . ', expected HTTP ' . $status . ' ' . $expectedCode . ')');
 };
+
+// First, while no request has counted against the client address on any endpoint.
+bts_section('The rate limit counts each endpoint once, however its address is spelled', static function () use ($request, $setting, $newToken): void {
+    $limited = $newToken('Limit probe', ['status:read', 'stream:read']);
+    // The spellings of the status endpoint this server answers: without a token, the
+    // endpoint answers each without counting it.
+    $spellings = [];
+    foreach (['/api/v1/status', '/api/v1/status/', '/api/v1/status.php', '/api/v1/%73tatus', '/api/v1/Status', '/index.php?__bonumark_route=api_status', '/?__bonumark_route=api_status'] as $spelling) {
+        $probe = $request($spelling, '', '', 'GET', '');
+        if ($probe['status'] === 200 && ($probe['json']['api'] ?? '') === 'bonumark-stream') {
+            $spellings[] = $spelling;
+        }
+    }
+    bts_expect(count($spellings) >= 3, 'The status endpoint answers several spellings of its address (' . implode(', ', $spellings) . ')');
+
+    $setting('remote_posting_rate_limit_per_minute', '5');
+    $accepted = 0;
+    $refused = 0;
+    foreach ($spellings as $spelling) {
+        for ($i = 0; $i < 3; $i++) {
+            $answer = $request($spelling, '', $limited, 'GET', '');
+            $accepted += $answer['status'] === 200 ? 1 : 0;
+            $refused += $answer['status'] === 429 ? 1 : 0;
+        }
+    }
+    bts_check($accepted === 5 && $refused === 3 * count($spellings) - 5, 'With a limit of 5 a minute, ' . (3 * count($spellings)) . ' status checks through ' . count($spellings) . ' spellings take 5 (' . $accepted . ' taken, ' . $refused . ' refused)');
+    $read = $request('/api/v1/stream/posts', '', $limited, 'GET', '');
+    bts_check($read['status'] === 200, 'Another endpoint keeps its own limit (HTTP ' . $read['status'] . ')');
+    $setting('remote_posting_rate_limit_per_minute', '600');
+});
 
 bts_section('The token is checked before the body is read', static function () use ($request, $json, $expect, $setting, $full, $draftOnly, $statusOnly): void {
     $unknown = 'bms_' . str_repeat('0', 40);

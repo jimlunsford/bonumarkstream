@@ -540,7 +540,7 @@
         }
       },
       "RateLimited": {
-        "description": "The token or the client address has made as many requests in the last minute as the API rate limit allows: code rate_limited. While a site's upgrade waits for its database migration, every request with a token gets this answer. The Retry-After header gives the seconds to wait.",
+        "description": "The token or the client address has made as many requests in the last minute on this endpoint as the API rate limit allows: code rate_limited. Each endpoint counts on its own, however its address is spelled; a GET and a POST to /api/v1/stream/posts count together. While a site's upgrade waits for its database migration, every request with a token gets this answer. The Retry-After header gives the seconds to wait.",
         "headers": {
           "Retry-After": {
             "description": "Whole seconds, at least 1, until a request is taken again. While the upgrade waits for its migration, 60.",
