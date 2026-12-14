@@ -14,7 +14,10 @@
  * once every entry is written. The state names how many bytes of each file
  * are complete, so a request stopped part way, at PHP's time limit say,
  * leaves at most a partial entry that the next step cuts off and writes
- * again.
+ * again. The same holds for the files the job writes beside the ZIP, the
+ * private SQL and the list of Markdown documents: what a stopped request
+ * wrote past the state is cut off, and a part that has used such a file
+ * removes it only once the saved state has moved past that part.
  *
  * Posts are read a batch at a time: Markdown in the order the export has
  * always listed them, and the static site through the stored Stream order
@@ -325,11 +328,13 @@ function bms_export_step_seconds(): float
 
 /**
  * The version of an export job's state. It changes when the parts of an
- * export change, as when the Full export began to carry revisions.
+ * export change, as when the Full export began to carry revisions, or what
+ * their state holds, as when it began to name how many bytes of each file
+ * beside the ZIP are complete.
  */
 function bms_export_job_version(): int
 {
-    return 2;
+    return 3;
 }
 
 /** Seconds without a step after which an export the owner started is abandoned. */
@@ -501,6 +506,14 @@ function bms_export_job_step(array $job, float $deadline): array
             $zip->flush();
             $job['zip'] = $zip->state();
             bms_export_job_save($job);
+            if ($finished) {
+                // Only now that the saved state has moved past the part: a
+                // step stopped before the save does the part again, and
+                // reads these files again.
+                foreach (bms_export_phase_spent_files($phase) as $file) {
+                    @unlink($directory . '/' . $file);
+                }
+            }
             if (!$job['done'] && microtime(true) >= $deadline) {
                 break;
             }
@@ -511,6 +524,64 @@ function bms_export_job_step(array $job, float $deadline): array
         flock($lock, LOCK_UN);
         fclose($lock);
     }
+}
+
+/**
+ * The files in a job's folder that phase $phase reads and nothing after it
+ * does. bms_export_job_step() removes them once the phase is finished and
+ * saved.
+ *
+ * @return list<string>
+ */
+function bms_export_phase_spent_files(string $phase): array
+{
+    return match ($phase) {
+        'markdown_files' => ['manifest-items.json'],
+        'versions', 'revision_files', 'static_assets', 'static_media', 'media' => [bms_export_directory_list_name($phase)],
+        'database_file' => ['database.sql'],
+        default => [],
+    };
+}
+
+/**
+ * Open the file $path in a job's folder to write after its first $bytes,
+ * the bytes the job's state names as complete. Bytes past them, written by
+ * a step that stopped before it saved where it was, are cut off, as
+ * BMS_ZipWriter::open() cuts off the archive's. A file shorter than that has
+ * lost what the state names, so the export cannot go on.
+ *
+ * @return resource
+ */
+function bms_export_job_file_open(string $path, int $bytes, string $failure)
+{
+    $file = fopen($path, 'c+b');
+    if ($file === false) {
+        throw new RuntimeException($failure);
+    }
+    $stat = fstat($file);
+    if ($stat === false || (int)$stat['size'] < $bytes || !ftruncate($file, $bytes) || fseek($file, $bytes) !== 0) {
+        fclose($file);
+        throw new RuntimeException($failure);
+    }
+    return $file;
+}
+
+/**
+ * Write $bytes to a file bms_export_job_file_open() opened, and return how
+ * many bytes the file holds now.
+ *
+ * @param resource $file
+ */
+function bms_export_job_file_write($file, string $bytes, string $failure): int
+{
+    if (fwrite($file, $bytes) !== strlen($bytes)) {
+        throw new RuntimeException($failure . ' Check the available storage.');
+    }
+    $position = ftell($file);
+    if ($position === false) {
+        throw new RuntimeException($failure);
+    }
+    return $position;
 }
 
 /**
@@ -537,30 +608,29 @@ function bms_export_run_phase(string $phase, array &$job, BMS_ZipWriter $zip, fl
         case 'versions':
             // Files an earlier version left in content/versions/, kept as
             // owner data. Nothing writes there now.
-            return bms_export_directory_phase($cursor, $zip, $directory, 'versions', bms_content_path('versions'), 'content/versions', false, $timeUp);
+            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_content_path('versions'), 'content/versions', false, $timeUp);
         case 'revisions':
             return bms_export_revisions_phase($cursor, $zip, $timeUp);
         case 'revision_files':
             // Revision texts earlier versions kept as files, under
             // content/revisions/. Each revision that names one also carries
             // its text; the files are kept as they are, as owner data.
-            return bms_export_directory_phase($cursor, $zip, $directory, 'revision-files', bms_content_path('revisions'), 'content/revisions', false, $timeUp);
+            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_content_path('revisions'), 'content/revisions', false, $timeUp);
         case 'static_posts':
         case 'static_archive':
         case 'static_index':
         case 'static_pages':
             return bms_export_static_phase($phase, $cursor, $zip, $directory, $timeUp);
         case 'static_assets':
-            return bms_export_directory_phase($cursor, $zip, $directory, 'assets', bms_public_path('assets'), 'static/assets', false, $timeUp);
+            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_public_path('assets'), 'static/assets', false, $timeUp);
         case 'static_media':
-            return bms_export_directory_phase($cursor, $zip, $directory, 'static-media', bms_public_path('media'), 'static/media', true, $timeUp);
+            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_public_path('media'), 'static/media', true, $timeUp);
         case 'media':
-            return bms_export_directory_phase($cursor, $zip, $directory, 'media', bms_public_path('media'), 'media', true, $timeUp);
+            return bms_export_directory_phase($cursor, $zip, $directory, $phase, bms_public_path('media'), 'media', true, $timeUp);
         case 'database':
             return bms_export_database_phase($cursor, $directory, $timeUp);
         case 'database_file':
             $zip->addFile('database/bonumark.sql', $directory . '/database.sql', true);
-            @unlink($directory . '/database.sql');
             return true;
         case 'export_txt':
             $kind = (string)$job['kind'];
@@ -624,7 +694,8 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
     ];
     $keys = array_keys($sections);
     if (!isset($cursor['section'])) {
-        $cursor = ['section' => 0, 'after' => null, 'count' => 0, 'done' => 0, 'total' => 0];
+        // bytes: how much of manifest-items.json the items written so far fill.
+        $cursor = ['section' => 0, 'after' => null, 'count' => 0, 'done' => 0, 'total' => 0, 'bytes' => 0];
         if (bms_database_content_enabled() && bms_database_content_columns_ready()) {
             $cursor['total'] = (int)bms_db()->query('SELECT COUNT(*) FROM ' . bms_table('posts') . " WHERE (post_type = 'stream' AND status IN ('published', 'draft', 'scheduled')) OR (post_type = 'page' AND status IN ('published', 'draft'))")->fetchColumn();
         }
@@ -633,10 +704,7 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {
         return true;
     }
-    $items = fopen($directory . '/manifest-items.json', 'ab');
-    if ($items === false) {
-        throw new RuntimeException('Could not write the export manifest.');
-    }
+    $items = bms_export_job_file_open($directory . '/manifest-items.json', (int)($cursor['bytes'] ?? 0), 'Could not write the export manifest.');
     $order = "CASE WHEN status = 'scheduled' THEN COALESCE(scheduled_at, created_at) ELSE COALESCE(published_at, created_at) END";
     try {
         while ((int)$cursor['section'] < count($keys)) {
@@ -681,10 +749,11 @@ function bms_export_markdown_phase(array &$cursor, BMS_ZipWriter $zip, string $d
                     'content_type' => (string)($page['content_type'] ?? $page['post_type'] ?? 'stream'),
                     'date' => (string)($page['date'] ?? ''),
                 ];
-                fwrite($items, (string)json_encode($item, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+                $bytes = bms_export_job_file_write($items, (string)json_encode($item, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", 'Could not write the export manifest.');
                 $cursor['count'] = (int)$cursor['count'] + 1;
                 $cursor['done'] = (int)$cursor['done'] + 1;
                 $cursor['after'] = [$listOrder, (int)$row['id']];
+                $cursor['bytes'] = $bytes;
             }
         }
         return true;
@@ -797,7 +866,6 @@ function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, str
     }
     $zip->addFile('markdown/manifest.json', $manifest, true);
     @unlink($manifest);
-    @unlink($directory . '/manifest-items.json');
 
     // Media library details, including files no post uses. A Full export also
     // carries the files; Import restores both.
@@ -828,9 +896,9 @@ function bms_export_markdown_files_phase(array &$cursor, BMS_ZipWriter $zip, str
  * such as photos, audio, and video, are stored as they are instead of
  * compressed again.
  */
-function bms_export_directory_phase(array &$cursor, BMS_ZipWriter $zip, string $directory, string $name, string $source, string $prefix, bool $storeCompressed, callable $timeUp): bool
+function bms_export_directory_phase(array &$cursor, BMS_ZipWriter $zip, string $directory, string $phase, string $source, string $prefix, bool $storeCompressed, callable $timeUp): bool
 {
-    $list = $directory . '/list-' . $name . '.txt';
+    $list = $directory . '/' . bms_export_directory_list_name($phase);
     if (!isset($cursor['position'])) {
         $output = fopen($list, 'wb');
         if ($output === false) {
@@ -882,8 +950,13 @@ function bms_export_directory_phase(array &$cursor, BMS_ZipWriter $zip, string $
     } finally {
         fclose($input);
     }
-    @unlink($list);
     return true;
+}
+
+/** The file in a job's folder that lists the files phase $phase adds. */
+function bms_export_directory_list_name(string $phase): string
+{
+    return 'list-' . $phase . '.txt';
 }
 
 /**
@@ -1082,19 +1155,21 @@ function bms_export_primary_key(string $table): array
 function bms_export_database_phase(array &$cursor, string $directory, callable $timeUp): bool
 {
     $path = $directory . '/database.sql';
-    if (!isset($cursor['tables'])) {
+    $failure = 'Could not write the private database copy.';
+    $fresh = !isset($cursor['tables']);
+    if ($fresh) {
         $tables = array_values(array_filter(bms_export_database_tables(), static fn(string $table): bool => ($safe = preg_replace('/[^A-Za-z0-9_]/', '', $table) ?: '') !== '' && str_starts_with($safe, bms_table_prefix())));
-        $cursor = ['tables' => $tables, 'table' => 0, 'rows' => 0, 'after' => null, 'started' => false, 'done' => 0, 'total' => count($tables)];
-        file_put_contents($path, "-- Bonumark Stream database export\n-- Generated: " . date('c') . "\n-- This is a reference copy of table contents, not a backup: it has no CREATE TABLE schema, and Import never runs it.\n-- For full recovery, keep server backups of the database and the site files.\n-- Keep this file private: it may contain password hashes, email addresses, API token hashes, security logs, and account data.\n-- The SMTP password is never included.\n\n");
+        // bytes: how much of database.sql the rows written so far fill.
+        $cursor = ['tables' => $tables, 'table' => 0, 'rows' => 0, 'after' => null, 'started' => false, 'done' => 0, 'total' => count($tables), 'bytes' => 0];
     }
-    $output = fopen($path, 'ab');
-    if ($output === false) {
-        throw new RuntimeException('Could not write the private database copy.');
-    }
+    $output = bms_export_job_file_open($path, (int)($cursor['bytes'] ?? 0), $failure);
     $pdo = bms_db();
     $settingsTable = bms_table('settings');
     $secretSettings = bms_export_secret_setting_keys();
     try {
+        if ($fresh) {
+            $cursor['bytes'] = bms_export_job_file_write($output, "-- Bonumark Stream database export\n-- Generated: " . date('c') . "\n-- This is a reference copy of table contents, not a backup: it has no CREATE TABLE schema, and Import never runs it.\n-- For full recovery, keep server backups of the database and the site files.\n-- Keep this file private: it may contain password hashes, email addresses, API token hashes, security logs, and account data.\n-- The SMTP password is never included.\n\n", $failure);
+        }
         while ((int)$cursor['table'] < count($cursor['tables'])) {
             $table = preg_replace('/[^A-Za-z0-9_]/', '', (string)$cursor['tables'][(int)$cursor['table']]) ?: '';
             $key = bms_export_primary_key($table);
@@ -1120,8 +1195,9 @@ function bms_export_database_phase(array &$cursor, string $directory, callable $
                 $cursor['done'] = (int)$cursor['table'];
                 continue;
             }
+            $bytes = (int)$cursor['bytes'];
             if (!$cursor['started']) {
-                fwrite($output, "-- Table: {$table}\n");
+                $bytes = bms_export_job_file_write($output, "-- Table: {$table}\n", $failure);
                 $cursor['started'] = true;
             }
             foreach ($rows as $row) {
@@ -1130,20 +1206,21 @@ function bms_export_database_phase(array &$cursor, string $directory, callable $
                 }
                 $columns = array_map(static fn($column): string => '`' . str_replace('`', '``', (string)$column) . '`', array_keys($row));
                 $values = array_map(static fn($value): string => $value === null ? 'NULL' : $pdo->quote((string)$value), array_values($row));
-                fwrite($output, 'INSERT INTO `' . $table . '` (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $values) . ");\n");
+                $bytes = bms_export_job_file_write($output, 'INSERT INTO `' . $table . '` (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $values) . ");\n", $failure);
             }
             $cursor['rows'] = (int)$cursor['rows'] + count($rows);
             if (count($key) === 1 && $rows !== []) {
                 $cursor['after'] = (string)$rows[count($rows) - 1][$key[0]];
             }
             if (count($rows) < 500) {
-                fwrite($output, "\n");
+                $bytes = bms_export_job_file_write($output, "\n", $failure);
                 $cursor['table'] = (int)$cursor['table'] + 1;
                 $cursor['rows'] = 0;
                 $cursor['after'] = null;
                 $cursor['started'] = false;
                 $cursor['done'] = (int)$cursor['table'];
             }
+            $cursor['bytes'] = $bytes;
             if ($timeUp()) {
                 return (int)$cursor['table'] >= count($cursor['tables']);
             }

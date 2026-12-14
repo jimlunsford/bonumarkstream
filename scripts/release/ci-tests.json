@@ -955,6 +955,13 @@
       ]
     },
     {
+      "name": "Run exports continued after a stopped step regression test",
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 10, "php83-mysql": 10, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 10},
+      "run": [
+        "php scripts/export-resume-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run export and import between sites HTTP regression test",
       "seconds": {"php81-mysql": 15, "php81-mariadb": 8, "php83-mysql": 13, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 13},
       "needs": ["earlier sources"],
