@@ -45,6 +45,10 @@
  * that hold what a save stored before, from such an address ("Use <div>
  * with x) here"), show it as they did, and showing them rewrites neither.
  *
+ * Work 66D: a Stream Post holding control characters and U+FFFE, which
+ * XML 1.0 does not allow: both feeds leave them out, read as XML, and keep
+ * the rest of its text.
+ *
  * BMS_SEO_TEXT_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_* with
  * BMS_DB_DANGER_RESET=1.
@@ -181,6 +185,34 @@ bts_section('The public posts, the feeds, and Admin → Content', static functio
             bts_check_same($record['title'] ?? null, $expected, 'Its title in Admin → Content, from ' . $what);
             bts_check_same($record['preview'] ?? null, $expected, 'Its preview text in Admin → Content, from ' . $what);
         }
+    }
+});
+
+// Work 66D: a feed leaves out the characters XML 1.0 does not allow, such as
+// a pasted control character, so feed readers still read the whole feed.
+bts_section('A Stream Post with characters XML does not allow', static function () use ($site): void {
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $body = "Bell \x07 and form feed \x0C and \u{FFFE} kept text";
+        $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, 'seo-control', 'published', 'stream', ?, ?, '{}', 'Stream', 'stream', 'content/published/seo-control.md', NULL, '2026-01-06', NULL, ?, '2026-01-06 09:00:00', '2026-01-06 09:00:00', '2026-01-06 09:00:00')")
+            ->execute([$owner, "Control \x01 title", "Escape \x1B description", $body, hash('sha256', $body)]);
+        bts_out(true);
+        PHP);
+    $visitor = [];
+    foreach (['/stream/feed.xml', '/feed.xml'] as $path) {
+        $xml = (string)bts_request($site, $path, $visitor)['body'];
+        $forbidden = preg_match_all('/[\x00-\x08\x0B\x0C\x0E-\x1F]|\x{FFFE}/u', $xml);
+        $feed = @simplexml_load_string($xml);
+        $encoded = '';
+        if ($feed instanceof SimpleXMLElement) {
+            foreach ($feed->channel->item as $item) {
+                if (str_ends_with((string)$item->link, '/stream/seo-control/')) {
+                    $encoded = (string)$item->children('http://purl.org/rss/1.0/modules/content/')->encoded;
+                }
+            }
+        }
+        bts_check($forbidden === 0 && $feed instanceof SimpleXMLElement, $path . ' holds no character XML 1.0 does not allow, and reads as XML (' . (int)$forbidden . ' found)');
+        bts_check(str_contains($encoded, 'Bell  and form feed  and  kept text'), 'The post\'s item in ' . $path . ' keeps the rest of its text (' . bts_show($encoded) . ')');
     }
 });
 
