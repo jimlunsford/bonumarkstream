@@ -39,6 +39,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Registration is disabled by default unless enabled in settings.
 - An invite code's use is counted in the same step that creates the account, so registrations sent at the same moment never use a code more times than it allows.
 - Link previews, the images an import or the Remote API downloads, and ActivityPub's requests go only to public addresses. A URL's host may hold no `%` and no character outside ASCII, every address it resolves to must be public, and the connection goes to the address that was checked, on the checked port, through no proxy. Each redirect is checked the same way before it is followed.
+- With ActivityPub on, a remote actor or note is accepted only from the address that is its id, and an activity only when its id is on its actor's host.
 - With ActivityPub on, the inbox takes at most 120 activities in 10 minutes from one actor and 300 from one network, of every type. It keeps only the id, the type and the body hash of an activity of a type it does not act on, and removes receipts after 30 days, except those a follower or a remote reply still uses.
 - SVG uploads are blocked.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.

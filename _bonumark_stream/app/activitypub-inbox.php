@@ -225,6 +225,9 @@ function bms_activitypub_discover_remote_actor(string $actorUri, bool $force = f
         throw new BmsActivityPubSecurityException('The remote actor fetch returned an invalid document.', 502);
     }
     $actor = bms_activitypub_validate_remote_actor_document($document, $actorUri, $resolver);
+    if (!hash_equals($actor['actor_uri'], bms_activitypub_fetched_url($fetched, $actorUri))) {
+        throw new BmsActivityPubSecurityException('The remote actor document was not served at its own address.', 502);
+    }
     if (!$persist) {
         return $actor;
     }
@@ -420,10 +423,11 @@ function bms_activitypub_insert_replay_fingerprint(array $verification): bool
     }
 }
 
-function bms_activitypub_existing_receipt(string $activityUri): ?array
+/** The receipt of the activity $activityUri from $actorUri: receipts are kept per actor and id (migration 0042). */
+function bms_activitypub_existing_receipt(string $actorUri, string $activityUri): ?array
 {
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE activity_uri = :activity_uri LIMIT 1');
-    $stmt->execute(['activity_uri' => $activityUri]);
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE activity_uri = :activity_uri AND actor_uri = :actor_uri LIMIT 1');
+    $stmt->execute(['activity_uri' => $activityUri, 'actor_uri' => $actorUri]);
     $row = $stmt->fetch();
     return is_array($row) ? $row : null;
 }
@@ -442,7 +446,8 @@ function bms_activitypub_inbox_supported_types(): array
 function bms_activitypub_insert_receipt(array $activity, array $verification, string $body): array
 {
     $activityUri = bms_activitypub_identifier_uri((string)($activity['id'] ?? ''), true);
-    $existing = bms_activitypub_existing_receipt($activityUri);
+    $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
+    $existing = bms_activitypub_existing_receipt($actorUri, $activityUri);
     if (is_array($existing)) {
         return ['receipt' => $existing, 'duplicate' => true];
     }
@@ -457,7 +462,7 @@ function bms_activitypub_insert_receipt(array $activity, array $verification, st
         $stmt->execute([
             'activity_uri' => $activityUri,
             'activity_type' => bms_text_substr(trim((string)($activity['type'] ?? '')), 0, 40),
-            'actor_uri' => bms_activitypub_actor_reference($activity['actor'] ?? null),
+            'actor_uri' => $actorUri,
             'key_id' => (string)$verification['key_id'],
             'body_hash' => hash('sha256', $body),
             'signature_date' => (string)$verification['signature_date'],
@@ -469,13 +474,13 @@ function bms_activitypub_insert_receipt(array $activity, array $verification, st
         if ((string)$e->getCode() !== '23000') {
             throw $e;
         }
-        $existing = bms_activitypub_existing_receipt($activityUri);
+        $existing = bms_activitypub_existing_receipt($actorUri, $activityUri);
         if (!is_array($existing)) {
             throw $e;
         }
         return ['receipt' => $existing, 'duplicate' => true];
     }
-    $receipt = bms_activitypub_existing_receipt($activityUri);
+    $receipt = bms_activitypub_existing_receipt($actorUri, $activityUri);
     return ['receipt' => is_array($receipt) ? $receipt : ['id' => (int)bms_db()->lastInsertId()], 'duplicate' => false];
 }
 
@@ -766,6 +771,11 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         throw new BmsActivityPubSecurityException('The activity type is invalid.', 400);
     }
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
+    // An activity's id is on its actor's own host, so no actor can take the
+    // id of another site's activity.
+    if (!hash_equals(bms_activitypub_actor_domain($actorUri), bms_activitypub_actor_domain((string)$activity['id']))) {
+        throw new BmsActivityPubSecurityException('The activity id is not on the actor\'s host.', 400);
+    }
     $hostHeader = strtolower(rtrim(trim((string)($headers['host'] ?? '')), '.'));
     if (!hash_equals(bms_activitypub_account_host(), $hostHeader)) {
         throw new BmsActivityPubSecurityException('The signed Host does not match this site.', 401);

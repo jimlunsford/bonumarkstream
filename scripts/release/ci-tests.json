@@ -375,6 +375,13 @@
       ]
     },
     {
+      "name": "Run ActivityPub addresses and ids test",
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "run": [
+        "php scripts/activitypub-origins-test.php"
+      ]
+    },
+    {
       "name": "Run migration/schema smoke test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
