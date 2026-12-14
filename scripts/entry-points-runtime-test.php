@@ -87,6 +87,8 @@ bts_section('A site installed by v0.8.7 and upgraded to this source', static fun
     $site['earlier'] = '';
     $root = bts_site($site['id'])['root'];
     bts_copy_tree($source, $root);
+    // As a package of this source records its files.
+    ep_write_source_manifest($source, $root);
     [$code, $stdout, $stderr] = ep_cli($site, ['scripts/run-migrations.php', '--run', '--confirm-backup', '--from-version=0.8.7']);
     $diagnostics = ep_php_diagnostics($stdout . "\n" . $stderr);
     bts_check($code === 0 && $diagnostics === [], 'upgraded: scripts/run-migrations.php --run upgrades the site without a PHP diagnostic (exit ' . $code . ')'
