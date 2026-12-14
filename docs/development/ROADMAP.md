@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-13.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-14.
 
 ## How To Use This File
 
@@ -22,13 +22,13 @@ Other records:
 
 ## Current State
 
-As of 2026-12-13:
+As of 2026-12-14:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–65I) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–66A) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. The 65+ block is done. Next: the compatibility pass for the custom theme, then the closing audit.
+- **Active Work:** the closing audit's fixes, in Works 66A to 66D; 66A is done, 66B is next. Then the build. The 65+ block is done, the compatibility pass for the custom theme is done ([`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) 2.2.0), and the closing audit ran.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -70,17 +70,17 @@ As of 2026-12-13:
 | 65G | [#108](https://github.com/jimlunsford/bonumarkstream/pull/108) | Duplicated logic and the script split: one implementation each for profile images, Stream and Page sync, publishing and unpublishing, slugs, byte sizes, JSON response headers and timestamps, with every page and stored value as before; signed-out visitors download no composer or editor code, 45.6 KB of script on Home, a Stream Post or a Page instead of 106.6 KB on Home, and the composer loads the Local Places picker when it opens; unused code and CSS removed; the installer and the sitemap's styled view name the site's icon; a heading whose id joined words across a tag or held a link's address gets a clean id and keeps the old one as a second anchor; Revisions and Compare read a revision's file as Restore does; publishing an unknown post says it was not found; restoring a Page from Trash gives back its old id when no row holds it; the Stream's Quick edit and Move to trash check the edit permission before looking up the post |
 | 65H | [#109](https://github.com/jimlunsford/bonumarkstream/pull/109) | Share images: a Share image in Site identity, chosen from the Media Library, for every public page without an image of its own; every public page names its Twitter card, and a Stream Post's featured image is also its `twitter:image`; a featured image with a full address, as WordPress imports keep, is named once; Profile pictures, covers and photos are shown, exported and deleted only from inside their own folders, and replacing a picture or cover deletes the old file only after the new one is saved |
 | 65I | [#110](https://github.com/jimlunsford/bonumarkstream/pull/110) | File splits: `functions.php`, `database.php`, `media.php`, `profiles.php`, `auth.php` and `importers.php` split into files by topic, as pure moves, each still loading its parts so no other file's `require` changes; with ActivityPub on, a site in a folder gives addresses with the folder once; the Settings index names Site identity's share image; the service worker test holds the manifest until the worker controls the page, so its app icon check no longer depends on timing |
+| 66A | [#111](https://github.com/jimlunsford/bonumarkstream/pull/111) | Content fixes from the closing audit: a Remote API request always creates a new post, and stores a line separator in a value as a space; a value holding `Å---` stays whole; Publish, Move to Drafts, restoring and Quick Edit keep what they do not change, such as a post's Local Place, tags and link preview; comments go to the Stream Post when a Page has the same slug; revisions follow their post after its slug changes, and Restore Over Current restores over that post; Restore needs a revision with text; Install Theme and Import refuse file names that hold a script extension anywhere, Theme Health reports them, and upgrades bring the media and theme folders' server rules up to date, keeping a copy edited on the site and reporting it in System Check; the Nginx example refuses such names in those folders; an export continued after a stopped step holds each row and post once; a strict release rehearsal is compared with the commit it started from, and its check fails unless every part decided strict |
 
 ### Left Before The Build
 
 In order. Details are in the Backlog.
 
-1. A compatibility pass for the custom theme in [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme), next
-2. The closing audit
+1. The closing audit's fixes: Works 66B to 66D, 66B next
 
 ### Gates
 
-- **The closing audit:** the audit is rerun on the final `main`, and every item is fixed or explicitly decided.
+- **The closing audit:** it ran; every finding is fixed, in Works 66A to 66D, or explicitly decided.
 - **The strict release path passes on the packaging branch.** That includes upgrades from every supported public release, run with each release's own upgrader.
 - **All eleven CI checks pass:** the path filter, the PHP 8.4 and 8.5 lint jobs, the six database setups, each of which passes only when all its parts pass, and the two JIT checks, which run the Editor Recovery tests on PHP 8.4 and 8.5 with opcache's JIT in function mode.
 - **The owner gives a separate go for each of these:** the build, each delivery, and any public release, tag or "Latest" marker.
@@ -89,11 +89,7 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **Theme compatibility pass.** Decided, and next. Its own repository and PR.
-   - [`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) checked against the final `main`;
-   - the dead and always-overridden CSS cleanup the bundled theme got in Work 58;
-   - nested-list styling.
-2. **The closing audit.** Decided.
+1. **The closing audit's fixes.** Decided, in Works 66A to 66D (see the Decision Log). 66A is done; 66B is next.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 
@@ -154,6 +150,9 @@ Each entry spans more than one Work or sets direction. A superseded entry stays,
 ### 2026-12-13: Share Images Join The 65+ Block
 - **Decision:** share images and the Profile image fixes join the 65+ block as 65H, before the file splits, which become 65I.
 - **Reason:** the file splits stay last: they are pure moves, so nothing else conflicts with them.
+
+### 2026-12-13: The Closing Audit's Findings Before The Build
+- **Decision:** the closing audit's findings are worked before build 0.8.8, in Works 66A to 66D.
 
 ### Earlier Audit Approvals (Exact Dates Not Recoverable)
 - The test suite leaves the release ZIP once CI tests the extracted package from the repository.
