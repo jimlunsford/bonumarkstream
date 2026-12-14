@@ -346,6 +346,8 @@ $work65g = [
 $work66d = [
     // Item 6: code keeps a non-breaking space as typed.
     'code-nbsp' => ['<code>keep this line' => "<code>keep\u{00A0}this line"],
+    // Item 7: a video on another site is a plain link with its text.
+    'inline-remote-media' => ['<video controls preload="metadata" src="https://example.com/media/remote-clip.mp4"></video>' => '<a href="https://example.com/media/remote-clip.mp4">A remote clip</a>'],
 ];
 
 $snapshot = json_decode((string)file_get_contents(__DIR__ . '/fixtures/markdown-corpus-html.json'), true);
@@ -1740,6 +1742,36 @@ foreach (array_values($codeInputs) as $index => [$markdown]) {
     }
 }
 renderer_check(isset($codeRenders['html']) && $differences === [], 'Code as typed: mdRenderMarkdown() shows the code and the text the public page shows in ' . (count($codeInputs) - count($differences)) . ' of ' . count($codeInputs) . ' inputs' . (isset($codeRenders['error']) ? ' (' . $codeRenders['error'] . ')' : '') . ($differences === [] ? '' : ': ' . json_encode($differences, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)));
+
+// Work 66D, item 7: the Content Security Policy plays audio and video only
+// from the site itself, so a link to an audio or video file elsewhere is a
+// plain link with its text and title, as any other link. A file on the
+// site keeps its player. On its own, without the site's address, the
+// renderer counts every address with a scheme as elsewhere, and so does
+// the editor's Preview pane without a page (the runtime check with a site
+// is in editor-markdown-corpus-runtime-test.php).
+$mediaInputs = [
+    'Audio elsewhere' => ['[Episode two](https://cdn.example.net/ep2.mp3)', '<p><a href="https://cdn.example.net/ep2.mp3">Episode two</a></p>'],
+    'Video elsewhere, with emphasis and a title' => ['[A *clip*](https://cdn.example.net/clip.mp4 "The clip")', '<p><a href="https://cdn.example.net/clip.mp4" title="The clip">A <em>clip</em></a></p>'],
+    'Audio elsewhere in angle brackets' => ['[My show](<https://cdn.example.net/my show.ogg>)', '<p><a href="https://cdn.example.net/my%20show.ogg">My show</a></p>'],
+    'An http address' => ['[Old](http://cdn.example.net/old.wav)', '<p><a href="http://cdn.example.net/old.wav">Old</a></p>'],
+    'Audio and video on the site' => ['See [one](/media/one.m4a), [two](media/two.webm) and [three](https://cdn.example.net/three.mov).', '<p>See <audio controls preload="metadata" src="/media/one.m4a"></audio>, <video controls preload="metadata" src="media/two.webm"></video> and <a href="https://cdn.example.net/three.mov">three</a>.</p>'],
+    'A mail address that ends in .mp3' => ['[Mail](mailto:me@example.com?subject=a.mp3)', '<p><a href="mailto:me@example.com?subject=a.mp3">Mail</a></p>'],
+];
+foreach ($mediaInputs as $label => [$markdown, $expected]) {
+    $html = bms_markdown_to_html($markdown, false);
+    renderer_check($html === $expected, 'Media elsewhere: ' . $label . ' (' . json_encode($html, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ')');
+}
+$mediaRenders = renderer_editor_html($source . '/assets/editor.js', array_column(array_values($mediaInputs), 0));
+$differences = [];
+foreach (array_values($mediaInputs) as $index => [$markdown]) {
+    $editorHtml = (string)($mediaRenders['html'][$index] ?? '');
+    $server = bms_markdown_to_html($markdown, false);
+    if (renderer_elements($server) !== renderer_elements($editorHtml) || renderer_code_text($server)['text'] !== renderer_code_text($editorHtml)['text']) {
+        $differences[] = $markdown;
+    }
+}
+renderer_check(isset($mediaRenders['html']) && $differences === [], 'Media elsewhere: mdRenderMarkdown() shows the links, players and text the public page shows in ' . (count($mediaInputs) - count($differences)) . ' of ' . count($mediaInputs) . ' inputs' . (isset($mediaRenders['error']) ? ' (' . $mediaRenders['error'] . ')' : '') . ($differences === [] ? '' : ': ' . json_encode($differences, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)));
 
 echo 'Markdown renderer corpus test: ' . $passed . ' passed, ' . $failed . ' failed.' . "\n";
 exit($failed === 0 ? 0 : 1);

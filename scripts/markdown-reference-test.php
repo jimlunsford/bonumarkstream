@@ -608,7 +608,7 @@ $claims = [
         ref_is("![i](</m/a\tb.png>)", '<p><img src="/m/a%09b.png" alt="i" loading="lazy" decoding="async"></p>'),
         ref_has("[a](<\thttps://example.com/x\t>)", 'href="https://example.com/x"'),
     ],
-    'A link whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string.' => [
+    'A link to a file on the site whose address ends in `.mp3`, `.m4a`, `.wav`, or `.ogg` becomes an audio player, and one that ends in `.mp4`, `.webm`, or `.mov` becomes a video player, in any letter case and with or without a query string.' => [
         ref_is('[s](/a.MP3?x=1 "t")', '<p><audio controls preload="metadata" src="/a.MP3?x=1"></audio></p>'),
         ref_has('[w](/w.wav)', '<audio'),
         ref_has('[g](/g.ogg)', '<audio'),
@@ -620,6 +620,22 @@ $claims = [
     'The player takes the place of the label and the title.' => [
         ref_is('[s](/a.mp3 "t")', '<p><audio controls preload="metadata" src="/a.mp3"></audio></p>'),
         ref_is('[v](/v.mp4)', '<p><video controls preload="metadata" src="/v.mp4"></video></p>'),
+    ],
+    'A file is on the site when its address is relative, such as `/media/talk.mp3`, or a full address on the site\'s own host and port, such as `https://example.com/media/talk.mp3` for a site at `https://example.com`.' => [
+        ref_is('[Talk](/media/talk.mp3)', '<p><audio controls preload="metadata" src="/media/talk.mp3"></audio></p>'),
+        ref_has('[Talk](media/talk.mp3)', '<audio controls preload="metadata" src="media/talk.mp3">'),
+        // The renderer on its own has no site address; with one, the
+        // public page and the editor's panes are checked here.
+        ref_see('_bonumark_stream/app/markdown.php', 'function bms_markdown_media_on_site(string $href): bool'),
+        ref_see('scripts/editor-markdown-corpus-runtime-test.php', "The server plays a video at the site\\'s own address"),
+    ],
+    'A site at an `http://` address plays its files at `https://` addresses too.' => [
+        ref_see('_bonumark_stream/app/markdown.php', "return \$samePort && (\$scheme === 'https' || \$siteScheme === 'http');"),
+    ],
+    'A link to an audio or video file anywhere else stays a link, with its label and title, because pages play audio and video only from their own site.' => [
+        ref_is('[Talk](https://example.com/talk.mp3 "t")', '<p><a href="https://example.com/talk.mp3" title="t">Talk</a></p>'),
+        ref_is('[A *clip*](http://example.com/clip.webm)', '<p><a href="http://example.com/clip.webm">A <em>clip</em></a></p>'),
+        ref_is('[Mail](mailto:me@example.com?subject=a.mp3)', '<p><a href="mailto:me@example.com?subject=a.mp3">Mail</a></p>'),
     ],
     'Text that starts with `http://` or `https://`, in any letter case, becomes a link to itself.' => [
         ref_is('see https://example.com/x', '<p>see <a href="https://example.com/x">https://example.com/x</a></p>'),

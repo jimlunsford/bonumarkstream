@@ -963,6 +963,29 @@
     return mdTrim(MD_ANGLE_WHOLE.test(written) ? written.slice(1, -1) : written).replace(/ /g, '%20').replace(/\t/g, '%09');
   }
 
+  // bms_markdown_media_on_site(), with the page the editor runs on, which is
+  // on the site, standing for the site's address. Without a page, as in a
+  // test, every address with a scheme counts as elsewhere.
+  function mdMediaOnSite(url) {
+    const value = String(url);
+    if (!/^[A-Za-z][A-Za-z0-9+.\-]*:/.test(value)) { return value.indexOf('//') !== 0; }
+    if (typeof location === 'undefined' || typeof URL === 'undefined') { return false; }
+    let address;
+    try {
+      address = new URL(value);
+    } catch (error) {
+      return false;
+    }
+    const ports = { 'http:': '80', 'https:': '443' };
+    const scheme = address.protocol;
+    const siteScheme = location.protocol;
+    if (!ports[scheme] || !ports[siteScheme] || address.hostname !== location.hostname.toLowerCase()) { return false; }
+    const port = address.port || ports[scheme];
+    const sitePort = location.port || ports[siteScheme];
+    const samePort = port === sitePort || (port === ports[scheme] && sitePort === ports[siteScheme]);
+    return samePort && (scheme === 'https:' || siteScheme === 'http:');
+  }
+
   // bms_media_type_from_url()
   function mdMediaType(url) {
     const path = String(url).split(/[?#]/)[0].toLowerCase();
@@ -1131,7 +1154,8 @@
         if (MD_TOKEN.test(href) || (title !== undefined && MD_TOKEN.test(title))) { return whole; }
         const clean = mdCleanUrl(mdAngleUrl(href));
         const written = source(whole);
-        const type = mdMediaType(clean);
+        // A player plays only what the site holds (mdMediaOnSite()).
+        const type = mdMediaOnSite(clean) ? mdMediaType(clean) : 'file';
         if (type === 'audio' || type === 'video') {
           return token(written, element(type, written, '', ' controls preload="metadata"' + mdAttr('src', clean) + mdAttr('data-media-label', source(label))));
         }
