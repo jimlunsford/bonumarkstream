@@ -17,40 +17,57 @@ const BMS_COMPARE_MAX_PAIRS = 1000000;
  * them are matched one by one while their table stays within
  * BMS_COMPARE_MAX_PAIRS pairs, and past that are shown as removed and then
  * added, with $matched set to false.
+ *
+ * Every loop counts up, an index that runs from the end is worked out from
+ * the count, and each number read back from the table is cast to int: PHP
+ * 8.4 and 8.5 with opcache's JIT in function mode found the wrong lines at
+ * the end while that loop counted down (a PHP bug; see
+ * docs/COMPATIBILITY.md).
  */
 function bms_diff_lines(string $old, string $new, ?bool &$matched = null): array
 {
     $a = preg_split('/\R/', $old) ?: [];
     $b = preg_split('/\R/', $new) ?: [];
+    $countA = count($a);
+    $countB = count($b);
+    $shorter = min($countA, $countB);
     $start = 0;
-    $endA = count($a);
-    $endB = count($b);
-    while ($start < $endA && $start < $endB && $a[$start] === $b[$start]) {
+    while ($start < $shorter && $a[$start] === $b[$start]) {
         $start++;
     }
-    while ($endA > $start && $endB > $start && $a[$endA - 1] === $b[$endB - 1]) {
-        $endA--;
-        $endB--;
+    // The lines both texts end with, counted from the end.
+    $suffix = 0;
+    while ($suffix < $shorter - $start && $a[$countA - 1 - $suffix] === $b[$countB - 1 - $suffix]) {
+        $suffix++;
     }
+    $endA = $countA - $suffix;
+    $endB = $countB - $suffix;
     $out = [];
     for ($k = 0; $k < $start; $k++) {
         $out[] = ['same', $a[$k]];
     }
     $a2 = array_slice($a, $start, $endA - $start);
     $b2 = array_slice($b, $start, $endB - $start);
-    $m = count($a2); $n = count($b2);
+    $m = count($a2);
+    $n = count($b2);
     $matched = ($m + 1) * ($n + 1) <= BMS_COMPARE_MAX_PAIRS;
     if ($matched) {
+        // $dp[$i][$j]: the most lines $a2 from $i and $b2 from $j share, in order.
         $dp = array_fill(0, $m + 1, array_fill(0, $n + 1, 0));
-        for ($i = $m - 1; $i >= 0; $i--) {
-            for ($j = $n - 1; $j >= 0; $j--) {
-                $dp[$i][$j] = ($a2[$i] === $b2[$j]) ? $dp[$i + 1][$j + 1] + 1 : max($dp[$i + 1][$j], $dp[$i][$j + 1]);
+        for ($fromEnd = 1; $fromEnd <= $m; $fromEnd++) {
+            $i = $m - $fromEnd;
+            for ($fromRight = 1; $fromRight <= $n; $fromRight++) {
+                $j = $n - $fromRight;
+                $dp[$i][$j] = $a2[$i] === $b2[$j]
+                    ? (int)$dp[$i + 1][$j + 1] + 1
+                    : max((int)$dp[$i + 1][$j], (int)$dp[$i][$j + 1]);
             }
         }
-        $i = 0; $j = 0;
+        $i = 0;
+        $j = 0;
         while ($i < $m && $j < $n) {
             if ($a2[$i] === $b2[$j]) { $out[] = ['same', $a2[$i]]; $i++; $j++; }
-            elseif ($dp[$i + 1][$j] >= $dp[$i][$j + 1]) { $out[] = ['removed', $a2[$i]]; $i++; }
+            elseif ((int)$dp[$i + 1][$j] >= (int)$dp[$i][$j + 1]) { $out[] = ['removed', $a2[$i]]; $i++; }
             else { $out[] = ['added', $b2[$j]]; $j++; }
         }
         while ($i < $m) { $out[] = ['removed', $a2[$i++]]; }
@@ -59,7 +76,7 @@ function bms_diff_lines(string $old, string $new, ?bool &$matched = null): array
         foreach ($a2 as $line) { $out[] = ['removed', $line]; }
         foreach ($b2 as $line) { $out[] = ['added', $line]; }
     }
-    for ($k = $endA; $k < count($a); $k++) {
+    for ($k = $endA; $k < $countA; $k++) {
         $out[] = ['same', $a[$k]];
     }
     return $out;
