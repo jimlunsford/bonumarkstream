@@ -18,10 +18,10 @@ function bms_admin_preview_document(array $page, string $label = 'Preview', stri
     $bar = '<div class="bonumark-preview-bar"><div><strong>Bonumark Preview</strong> <span>' . $labelSafe . '</span></div>' . ($editSafe !== '' ? '<a href="' . $editSafe . '" target="_top">Back to Editor</a>' : '') . '</div>';
 
     if (stripos($html, '</head>') !== false) {
-        $html = preg_replace('/<\/head>/i', $stylesheet . '</head>', $html, 1) ?? $html;
+        $html = bms_html_replace_text('/<\/head>/i', $stylesheet . '</head>', $html);
     }
     if (preg_match('/<body\b[^>]*>/i', $html)) {
-        $html = preg_replace('/(<body\b[^>]*>)/i', '$1' . $bar, $html, 1) ?? $html;
+        $html = preg_replace_callback('/<body\b[^>]*>/i', static fn(array $body): string => $body[0] . $bar, $html, 1) ?? $html;
     } else {
         $html = $bar . $html;
     }

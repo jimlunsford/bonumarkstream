@@ -446,7 +446,7 @@ function bms_inject_public_analytics_script(string $html): string
     if ($markup === '' || $html === '' || stripos($html, '</body>') === false) {
         return $html;
     }
-    return preg_replace('/<\/body>/i', $markup . "\n</body>", $html, 1) ?? $html;
+    return bms_html_replace_text('/<\/body>/i', $markup . "\n</body>", $html);
 }
 
 function bms_handle_analytics_collector_request(): void

@@ -417,7 +417,7 @@ function bms_inject_public_pwa_tags(string $html): string
     if (trim($tags) === '') {
         return $html;
     }
-    return preg_replace('/<\/head>/i', rtrim($tags) . "\n</head>", $html, 1) ?? $html;
+    return bms_html_replace_text('/<\/head>/i', rtrim($tags) . "\n</head>", $html);
 }
 
 function bms_pwa_manifest_data(): array

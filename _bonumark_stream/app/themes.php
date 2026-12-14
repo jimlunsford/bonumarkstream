@@ -1100,18 +1100,22 @@ function bms_inject_public_favicon_tags(string $html): string
         return $html;
     }
 
-    return preg_replace('/<\/head>/i', rtrim($faviconTags) . "
-</head>", $html, 1) ?? $html;
+    return bms_html_replace_text('/<\/head>/i', rtrim($faviconTags) . "\n</head>", $html);
 }
 
 
+/**
+ * $html with the first tag $pattern matches replaced by $replacement, or with
+ * $replacement added before </head> when none does. $replacement is taken as
+ * it is, page text and all (bms_html_replace_text()).
+ */
 function bms_public_head_replace_or_add_tag(string $html, string $pattern, string $replacement): string
 {
     if (preg_match($pattern, $html) === 1) {
-        return preg_replace($pattern, $replacement, $html, 1) ?? $html;
+        return bms_html_replace_text($pattern, $replacement, $html);
     }
 
-    return preg_replace('/<\/head>/i', $replacement . "\n</head>", $html, 1) ?? $html;
+    return bms_html_replace_text('/<\/head>/i', $replacement . "\n</head>", $html);
 }
 
 function bms_inject_public_seo_head(string $html, array $data): string
@@ -1132,9 +1136,9 @@ function bms_inject_public_seo_head(string $html, array $data): string
     if ($documentTitle !== '') {
         $safeTitle = htmlspecialchars($documentTitle, ENT_QUOTES, 'UTF-8');
         if (preg_match('/<title\b[^>]*>.*?<\/title>/is', $html) === 1) {
-            $html = preg_replace('/<title\b[^>]*>.*?<\/title>/is', '<title>' . $safeTitle . '</title>', $html, 1) ?? $html;
+            $html = bms_html_replace_text('/<title\b[^>]*>.*?<\/title>/is', '<title>' . $safeTitle . '</title>', $html);
         } else {
-            $html = preg_replace('/<head\b([^>]*)>/i', '<head$1>' . "\n  <title>" . $safeTitle . '</title>', $html, 1) ?? $html;
+            $html = preg_replace_callback('/<head\b([^>]*)>/i', static fn(array $head): string => '<head' . $head[1] . '>' . "\n  <title>" . $safeTitle . '</title>', $html, 1) ?? $html;
         }
     }
 
@@ -1245,7 +1249,7 @@ function bms_inject_profile_identity_metadata_head(string $html, array $data): s
         $json = json_encode($structured, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
         if (is_string($json) && $json !== '') {
             $script = '<script type="application/ld+json" data-bonumark-profile-metadata>' . $json . '</script>';
-            $html = preg_replace('/<\/head>/i', '  ' . $script . "\n</head>", $html, 1) ?? $html;
+            $html = bms_html_replace_text('/<\/head>/i', '  ' . $script . "\n</head>", $html);
         }
     }
 
