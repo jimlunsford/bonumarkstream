@@ -15,6 +15,16 @@
  *   refused resend gets the usual answer when the account's limit refuses
  *   it, and "try again later" when the network's does. A password reset
  *   request its limit refuses counts against its network, not the account.
+ * - Registration creates at most 10 accounts a day from one network; a
+ *   registration that fails takes none of them.
+ * - The site sends at most 50 verification emails a day, at registration
+ *   and on request together: past them, registration is refused before an
+ *   account is created, and a resend sends nothing.
+ * - Email address changes are limited to 5 a day for one account and 5 a
+ *   day from one network, counted once the password is checked: a change
+ *   to an address another account has counts, so an account cannot test
+ *   addresses without limit. Registration still says when an address is in
+ *   use.
  *
  * BMS_ACCOUNT_MAIL_LIMITS_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -36,6 +46,9 @@ $source = rtrim((string)getenv('BMS_ACCOUNT_MAIL_LIMITS_TEST_SOURCE') ?: dirname
 const AML_RESET_ANSWER = 'If an account matches that information, a password reset email has been sent.';
 const AML_RESEND_ANSWER = 'If that account is pending email verification, a fresh verification link has been sent.';
 const AML_RESEND_REFUSED = 'Too many verification email requests. Try again later.';
+const AML_REGISTERED = 'Account created. Check your email to verify the account before signing in.';
+const AML_IN_USE = 'That email address is already in use by another account.';
+const AML_PASSWORD = 'Limits-Passphrase-66';
 
 // A fake Sendmail program captures every message as a file.
 $mail = bts_temp_dir('mail');
@@ -117,6 +130,45 @@ function aml_age(string $site, string $bucket, int $upTo): void
 function aml_clear(string $site): void
 {
     bts_run($site, '$pdo->exec(\'DELETE FROM `\' . $prefix . \'throttle_hits`\'); bts_out(true);');
+}
+
+/** Register $username as a visitor at $client; $match false sends a confirmation that differs. */
+function aml_register(string $site, string $client, string $username, bool $match = true, string $email = ''): array
+{
+    return aml_account($site, $client, 'register', ['company_url' => '', 'username' => $username, 'display_name' => ucfirst($username), 'email' => $email !== '' ? $email : $username . '@example.test',
+        'password' => AML_PASSWORD, 'confirm_password' => $match ? AML_PASSWORD : 'Other-Passphrase-66']);
+}
+
+/** The text of a page's notices, in one line. */
+function aml_text(string $html): string
+{
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8')) ?? '');
+}
+
+/** Add an active commenter with the test's password; returns its id. */
+function aml_commenter(string $site, string $username): int
+{
+    return (int)bts_run($site, <<<'PHP'
+        $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (?, ?, ?, UTC_TIMESTAMP(), ?, 'commenter', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$arguments['username'], ucfirst((string)$arguments['username']), $arguments['username'] . '@example.test', password_hash((string)$arguments['password'], PASSWORD_DEFAULT)]);
+        bts_out((int)$pdo->lastInsertId());
+        PHP, ['username' => $username, 'password' => AML_PASSWORD]);
+}
+
+/**
+ * Sign $username in on the account page as a visitor at $client and ask to
+ * change its email address to $email. Returns the page that answers.
+ */
+function aml_change_email(string $site, string $client, string $username, string $password, string $email): string
+{
+    $options = ['headers' => ['X-Forwarded-For: ' . $client]];
+    $jar = bts_login($site, $username, $password, ['path' => '/account.php', 'request' => $options]);
+    $page = bts_request($site, '/account.php', $jar, null, $options);
+    $response = bts_request($site, '/account.php', $jar, ['csrf_token' => bts_token($page['body'], 'account_details'), 'action' => 'account_details', 'username' => $username, 'email' => $email, 'current_password' => $password], $options);
+    if ($response['status'] === 302) {
+        $response = bts_request($site, '/account.php', $jar, null, $options);
+    }
+    return aml_text($response['body']);
 }
 
 $site = bts_site_start(['source' => $source, 'config' => [
@@ -209,6 +261,75 @@ bts_section('Verification email resends are limited per network, an IPv6 /64 cou
     bts_check(str_contains($refused['body'], AML_RESEND_REFUSED) && aml_mail_since($before) === [], 'A sixth from that /64 is refused: ' . AML_RESEND_REFUSED);
     $other = aml_resend($site, '2001:db8:66b:4::1', 'waiting');
     bts_check(str_contains($other['body'], AML_RESEND_ANSWER) && aml_mail_since($before) === ['waiting@example.test'], 'A resend from another /64 sends its email');
+});
+
+bts_section('Registration creates at most 10 accounts a day from one network', static function () use ($site): void {
+    aml_clear($site);
+    $failed = aml_register($site, '2001:db8:66b:5::1', 'mistyped', false);
+    bts_check(!str_contains($failed['body'], AML_REGISTERED) && bts_row($site, 'users', 'username = ?', ['mistyped']) === [], 'A registration that fails creates no account');
+    $created = 0;
+    for ($account = 1; $account <= 10; $account++) {
+        $created += str_contains(aml_register($site, '2001:db8:66b:5::' . ($account + 1), 'joiner' . $account)['body'], AML_REGISTERED) ? 1 : 0;
+    }
+    bts_check($created === 10, 'Ten registrations from addresses of one /64 each create an account, the failed one taking none of the ten (' . $created . ' created)');
+    $refused = aml_register($site, '2001:db8:66b:5::99', 'joiner11');
+    bts_check(str_contains(aml_text($refused['body']), 'Too many accounts were created from this network in the last day. Try again later.') && bts_row($site, 'users', 'username = ?', ['joiner11']) === [],
+        'The eleventh from that /64 is refused and creates no account');
+    $other = aml_register($site, '2001:db8:66b:6::1', 'joiner11');
+    bts_check(str_contains($other['body'], AML_REGISTERED), 'A registration from another network creates its account');
+    $inUse = aml_register($site, '2001:db8:66b:7::1', 'copycat', true, 'reader@example.test');
+    bts_check(str_contains(aml_text($inUse['body']), AML_IN_USE), 'Registration still says when an email address is in use');
+});
+
+bts_section('The site sends at most 50 verification emails a day', static function () use ($site): void {
+    aml_clear($site);
+    // 48 verification emails were sent today.
+    bts_run($site, "require_once bms_root_path('app/throttle.php');\nfor (\$i = 0; \$i < 48; \$i++) {\n    bms_throttle_record('verification_mail', ['site'], 86400);\n}\nbts_out(true);");
+    $before = count(aml_mail());
+    $first = aml_register($site, '198.51.100.101', 'fortyninth');
+    $second = aml_register($site, '198.51.100.102', 'fiftieth');
+    bts_check(str_contains($first['body'], AML_REGISTERED) && str_contains($second['body'], AML_REGISTERED) && aml_mail_since($before) === ['fortyninth@example.test', 'fiftieth@example.test'],
+        'The 49th and 50th verification emails of the day are sent at registration');
+    $refused = aml_register($site, '198.51.100.103', 'fiftyfirst');
+    bts_check(str_contains(aml_text($refused['body']), 'The site has sent as many verification emails as it can in a day. Try again later.') && bts_row($site, 'users', 'username = ?', ['fiftyfirst']) === [] && count(aml_mail_since($before)) === 2,
+        'The next registration is refused before it creates an account');
+    $resend = aml_resend($site, '198.51.100.104', 'fiftieth');
+    bts_check(str_contains($resend['body'], AML_RESEND_ANSWER) && count(aml_mail_since($before)) === 2, 'A resend gets the usual answer and sends nothing');
+});
+
+bts_section('Email address changes are limited per account and per network, 5 a day each', static function () use ($site): void {
+    aml_clear($site);
+    aml_commenter($site, 'mover');
+    $before = count(aml_mail());
+    $answers = [];
+    for ($change = 1; $change <= 5; $change++) {
+        $answers[] = aml_change_email($site, '198.51.100.' . (110 + $change), 'mover', AML_PASSWORD, 'mover' . $change . '@example.test');
+    }
+    $confirmations = count(array_filter($answers, static fn(string $text): bool => str_contains($text, 'to confirm your new email address')));
+    bts_check($confirmations === 5 && count(aml_mail_since($before)) === 5, 'Five email changes for one account, from five networks, each send a confirmation (' . $confirmations . ')');
+    $refused = aml_change_email($site, '198.51.100.120', 'mover', AML_PASSWORD, 'mover6@example.test');
+    bts_check(str_contains($refused, 'Too many email address changes in the last day. Try again later.') && count(aml_mail_since($before)) === 5, 'The sixth for that account is refused and sends nothing');
+
+    // An account testing which addresses have accounts.
+    aml_commenter($site, 'prober');
+    $probes = [];
+    foreach (['owner@example.test', 'reader@example.test', 'writer@example.test', 'mover@example.test', 'newcomer@example.test'] as $index => $address) {
+        $probes[] = aml_change_email($site, '198.51.100.' . (130 + $index), 'prober', AML_PASSWORD, $address);
+    }
+    bts_check(count(array_filter($probes, static fn(string $text): bool => str_contains($text, AML_IN_USE))) === 5, 'Five changes to addresses other accounts have each say the address is in use');
+    $sixth = aml_change_email($site, '198.51.100.140', 'prober', AML_PASSWORD, 'joiner1@example.test');
+    bts_check(str_contains($sixth, 'Too many email address changes in the last day. Try again later.') && !str_contains($sixth, AML_IN_USE), 'The sixth is refused without saying whether the address is in use');
+
+    // Five accounts behind one network.
+    $before = count(aml_mail());
+    for ($account = 1; $account <= 6; $account++) {
+        aml_commenter($site, 'neighbor' . $account);
+    }
+    $answers = [];
+    for ($account = 1; $account <= 6; $account++) {
+        $answers[] = aml_change_email($site, '2001:db8:66b:8::' . $account, 'neighbor' . $account, AML_PASSWORD, 'neighbor' . $account . '-new@example.test');
+    }
+    bts_check(count(aml_mail_since($before)) === 5 && str_contains($answers[5], 'Too many email address changes in the last day. Try again later.'), 'Of six accounts changing their address from one /64, five send a confirmation and the sixth is refused (' . count(aml_mail_since($before)) . ' sent)');
 });
 
 bts_finish('Account mail limits runtime test');

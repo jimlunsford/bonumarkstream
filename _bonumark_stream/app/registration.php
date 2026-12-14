@@ -119,6 +119,43 @@ function bms_registration_throttle_finish(int $id): void
     }
 }
 
+/**
+ * Accounts created by registration are limited per network: at most 10 in
+ * a day from one network, as bms_client_network_key() names it. A
+ * registration takes its place just before the account is created and
+ * gives it back when no account is created, so only accounts count. The
+ * places are kept in the shared rate limit store; see throttle.php. When
+ * the store cannot be used, registration is refused.
+ *
+ * Returns the id of the place taken.
+ */
+function bms_registration_signup_reserve(): int
+{
+    try {
+        $take = bms_throttle_take('registration_signup', [bms_client_network_key(bms_client_address())], 10, 86400);
+    } catch (BmsThrottleUnavailableException $e) {
+        throw new RuntimeException('Too many registration attempts. Try again later.');
+    }
+    if (!$take['allowed']) {
+        throw new RuntimeException('Too many accounts were created from this network in the last day. Try again later.');
+    }
+    return $take['id'];
+}
+
+/**
+ * Verification emails are limited for the whole site: at most 50 in a day,
+ * sent at registration and on request together. Takes the place of one
+ * email and returns its id, or 0 when the day's 50 are taken. A
+ * registration takes it before it creates the account and is refused
+ * without one; a resend sends nothing without one. Throws
+ * BmsThrottleUnavailableException when the rate limit store cannot be used.
+ */
+function bms_registration_verification_mail_take(): int
+{
+    $take = bms_throttle_take('verification_mail', ['site'], 50, 86400);
+    return $take['allowed'] ? $take['id'] : 0;
+}
+
 function bms_registration_validate_honeypot(string $value): void
 {
     if (bms_registration_honeypot_enabled() && trim($value) !== '') {
@@ -444,7 +481,28 @@ function bms_registration_create_public_account(string $username, string $displa
 
     $status = ($requiresVerification || $requiresApproval) ? 'pending' : 'active';
     $markEmailVerified = !$requiresVerification;
-    $user = bms_create_user($username, $displayName, $email, $role, $password, $status, $markEmailVerified);
+
+    // The day's limits: an account from this network, and its verification
+    // email. Both places are given back when no account is created.
+    $signup = bms_registration_signup_reserve();
+    $mailPlace = 0;
+    try {
+        if ($requiresVerification) {
+            try {
+                $mailPlace = bms_registration_verification_mail_take();
+            } catch (BmsThrottleUnavailableException $e) {
+                $mailPlace = 0;
+            }
+            if ($mailPlace < 1) {
+                throw new RuntimeException('The site has sent as many verification emails as it can in a day. Try again later.');
+            }
+        }
+        $user = bms_create_user($username, $displayName, $email, $role, $password, $status, $markEmailVerified);
+    } catch (Throwable $e) {
+        bms_throttle_release_quietly($signup);
+        bms_throttle_release_quietly($mailPlace);
+        throw $e;
+    }
     $token = '';
     $mailError = '';
 
@@ -503,10 +561,17 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
     $user = $stmt->fetch();
 
     if (is_array($user) && trim((string)($user['email_verified_at'] ?? '')) === '' && bms_registration_resend_account_allowed((int)$user['id'])) {
-        $token = bms_registration_verification_token();
-        bms_registration_store_verification_token((int)$user['id'], $token);
-        $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
-        bms_registration_send_verification_email($user, $token);
+        try {
+            $mailAllowed = bms_registration_verification_mail_take() > 0;
+        } catch (BmsThrottleUnavailableException $e) {
+            $mailAllowed = true;
+        }
+        if ($mailAllowed) {
+            $token = bms_registration_verification_token();
+            bms_registration_store_verification_token((int)$user['id'], $token);
+            $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;
+            bms_registration_send_verification_email($user, $token);
+        }
     }
 
     return bms_registration_resend_generic_message();
@@ -537,6 +602,44 @@ function bms_account_pending_email(array $user): string
         return (new DateTimeImmutable($expires, bms_utc_timezone()))->getTimestamp() >= time() ? $pending : '';
     } catch (Throwable $e) {
         return '';
+    }
+}
+
+/**
+ * Email address changes are limited per account and per network: at most 5
+ * in a day for one account, and 5 in a day from one network, as
+ * bms_client_network_key() names it. A change counts once its password is
+ * checked, whether its new address turns out to be in use or its
+ * confirmation link is sent, so an account cannot test which addresses
+ * have accounts without limit. A change whose confirmation could not be
+ * sent gives its places back (bms_account_email_change_release()). The
+ * changes are kept in the shared rate limit store, the network in the first
+ * place and the account's id in the second; see throttle.php. When the
+ * store cannot be used, including before migration 0039 has created it,
+ * email changes are refused.
+ *
+ * @return list<int> The ids of the places taken.
+ */
+function bms_account_email_change_take(int $userId): array
+{
+    try {
+        $network = bms_throttle_take('email_change', [bms_client_network_key(bms_client_address()), null], 5, 86400);
+        $account = $network['allowed'] ? bms_throttle_take('email_change', [null, (string)$userId], 5, 86400) : ['allowed' => false, 'id' => 0];
+    } catch (BmsThrottleUnavailableException $e) {
+        throw new RuntimeException($e->tableMissing() ? 'Email changes are available after the pending database upgrade completes.' : 'Your email address cannot be changed right now. Try again later.');
+    }
+    if (!$account['allowed']) {
+        bms_throttle_release_quietly((int)$network['id']);
+        throw new RuntimeException('Too many email address changes in the last day. Try again later.');
+    }
+    return [(int)$network['id'], (int)$account['id']];
+}
+
+/** Give back the places bms_account_email_change_take() took, for a change that sent nothing. */
+function bms_account_email_change_release(array $places): void
+{
+    foreach ($places as $id) {
+        bms_throttle_release_quietly((int)$id);
     }
 }
 

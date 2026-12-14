@@ -95,19 +95,23 @@ function bms_update_current_user_account(string $username, string $email = '', s
     }
 
     $emailChange = 'none';
+    $emailPlaces = [];
     if ($email !== bms_normalize_email((string)($current['email'] ?? ''))) {
         $hash = (string)($current['password_hash'] ?? '');
         if ($hash === '' || !password_verify($currentPassword, $hash)) {
             throw new RuntimeException('Enter your current password to change your email address.');
-        }
-        if ($email !== '' && bms_email_in_use($email, $currentId)) {
-            throw new RuntimeException(bms_email_in_use_message());
         }
         if ($email !== '') {
             if (!bms_account_email_change_ready()) {
                 throw new RuntimeException(bms_current_user_can('manage_users')
                     ? 'This site cannot send email yet, so a new address cannot be confirmed. Configure Mail in Settings, or change the address in Admin under Accounts.'
                     : 'This site cannot send email yet, so a new address cannot be confirmed. Ask the site admin to change your address.');
+            }
+            // Counted before the address is looked up, so the answer that an
+            // address is in use is limited as the confirmations are.
+            $emailPlaces = bms_account_email_change_take($currentId);
+            if (bms_email_in_use($email, $currentId)) {
+                throw new RuntimeException(bms_email_in_use_message());
             }
             $emailChange = 'pending';
         } else {
@@ -117,7 +121,12 @@ function bms_update_current_user_account(string $username, string $email = '', s
 
     // Request the confirmation first: if it cannot be sent, nothing changes.
     if ($emailChange === 'pending') {
-        bms_account_request_email_change($currentId, $email);
+        try {
+            bms_account_request_email_change($currentId, $email);
+        } catch (Throwable $e) {
+            bms_account_email_change_release($emailPlaces);
+            throw $e;
+        }
     }
 
     $sql = 'UPDATE ' . bms_table('users') . ' SET username = :username';
