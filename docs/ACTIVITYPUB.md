@@ -65,6 +65,8 @@ A Bonumark Post ID and an ActivityPub object identity are different concepts. Th
 
 Once a generation is deleted, its object URI is permanently retired. Direct dereference returns `410 Gone` with a Tombstone. A stale retry, Create, or Update cannot revive it. Replies, Likes, Announces, and Undo history remain attached to the generation they originally targeted.
 
+Each `Create`, `Update`, and `Delete` the site sends is stored and served at its id: a post's first `Create` at `/activitypub/activities/create/<post>`, every other activity at `/activitypub/activities/events/<n>`. A stored activity is served only while its post is published, in the generation the activity belongs to. Once the post is moved to Drafts, trashed, deleted, or published again as a new generation, or stops being published any other way, its stored activities answer `410 Gone`, and its object answers `410 Gone` with a Tombstone. While the post stays published in the same generation, its `Create` and `Update` activities are served as they were sent.
+
 ## Followers, Following, and interactions
 
 Inbound Follow requests are authenticated and follow the configured manual or automatic approval policy. Accept, Reject, and Undo Follow state is durable. Actor and domain blocks are enforced across follower, reply, interaction, Following, cache, and outbound-owner-action paths.

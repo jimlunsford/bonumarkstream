@@ -47,6 +47,24 @@ function bms_activitypub_local_object_generation(int $postId, int $generation): 
     return is_array($row) ? $row : null;
 }
 
+/**
+ * Whether what was stored for publication generation $generation of post
+ * $postId may still be served: the post is a published Stream Post, and
+ * $generation is its newest generation, which no Delete has ended. An
+ * activity or an object stored for any other generation, or for a post that
+ * is no longer published, is gone.
+ */
+function bms_activitypub_generation_is_live(int $postId, int $generation): bool
+{
+    if ($postId < 1 || $generation < 1 || !is_array(bms_activitypub_find_published_stream_post($postId))) {
+        return false;
+    }
+    $localObject = bms_activitypub_local_object($postId);
+    return is_array($localObject)
+        && (int)($localObject['publication_generation'] ?? 0) === $generation
+        && trim((string)($localObject['deleted_at'] ?? '')) === '';
+}
+
 function bms_activitypub_highest_publication_generation(PDO $pdo, int $postId): int
 {
     if ($postId < 1) {

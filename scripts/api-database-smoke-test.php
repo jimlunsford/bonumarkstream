@@ -2501,6 +2501,8 @@ function bms_api_smoke_activitypub_route_responses(string $root): void
     }
     $tombstoneInsert = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_local_objects') . ' (post_id, object_uri, object_type, content_hash, last_object_json, last_human_url, publication_generation, transition_sequence, published_at, updated_at, deleted_at, created_at) VALUES (998, :object_uri, \'Note\', \'\', NULL, NULL, 1, 1, UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())');
     $tombstoneInsert->execute(['object_uri' => bms_activitypub_generation_object_url(998, 1)]);
+    // An object is served while its post is published, in its generation.
+    bms_db()->prepare('INSERT INTO ' . bms_table('posts') . ' (id, title, slug, status, post_type, content_body, created_at, updated_at, published_at) VALUES (997, \'Active generation fixture\', \'active-generation-fixture\', \'published\', \'stream\', \'Active generation fixture.\', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())')->execute();
     $activeGenerationUri = bms_activitypub_generation_object_url(997, 2);
     $activeGenerationObject = json_encode(['id' => $activeGenerationUri, 'type' => 'Note', 'content' => '<p>Active generation fixture.</p>'], JSON_UNESCAPED_SLASHES);
     $activeInsert = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_local_objects') . ' (post_id, object_uri, object_type, content_hash, last_object_json, last_human_url, publication_generation, transition_sequence, published_at, updated_at, deleted_at, created_at) VALUES (997, :object_uri, \'Note\', :content_hash, :object_json, NULL, 2, 2, UTC_TIMESTAMP(), UTC_TIMESTAMP(), NULL, UTC_TIMESTAMP())');

@@ -331,6 +331,11 @@ function bms_dispatch_activitypub_route(string $route): bool
             if (!is_array($document) || array_is_list($document)) {
                 bms_activitypub_emit_error(404, 'The requested activity was not found.');
             }
+            // A stored activity is served only while its post is published,
+            // in the generation it belongs to.
+            if (!bms_activitypub_generation_is_live((int)($event['post_id'] ?? 0), (int)($event['publication_generation'] ?? 0))) {
+                bms_activitypub_emit_error(410, 'The requested activity is no longer available.');
+            }
             bms_activitypub_emit_json($document, 200, $contentType);
         }
 
@@ -358,6 +363,9 @@ function bms_dispatch_activitypub_route(string $route): bool
                 $durableEvent = bms_activitypub_publication_event_by_activity_uri(bms_activitypub_create_activity_url($postId, $baseUrl));
                 $durableDocument = is_array($durableEvent) ? json_decode((string)$durableEvent['payload_json'], true, bms_activitypub_json_max_depth()) : null;
                 if (is_array($durableDocument) && !array_is_list($durableDocument)) {
+                    if (!bms_activitypub_generation_is_live((int)($durableEvent['post_id'] ?? 0), (int)($durableEvent['publication_generation'] ?? 0))) {
+                        bms_activitypub_emit_error(410, 'The requested activity is no longer available.');
+                    }
                     bms_activitypub_emit_json($durableDocument, 200, $contentType);
                 }
             }
@@ -372,7 +380,9 @@ function bms_dispatch_activitypub_route(string $route): bool
             if ($route === 'activitypub_object') {
                 $localObject = bms_activitypub_local_object_generation($postId, $generation);
                 if (is_array($localObject)) {
-                    if (trim((string)($localObject['deleted_at'] ?? '')) !== '') {
+                    // A Tombstone once the generation is deleted, or its post
+                    // is no longer published.
+                    if (trim((string)($localObject['deleted_at'] ?? '')) !== '' || !bms_activitypub_generation_is_live($postId, $generation)) {
                         bms_activitypub_emit_json(bms_activitypub_local_tombstone_document($localObject), 410, $contentType);
                     }
                     $durableObject = json_decode((string)($localObject['last_object_json'] ?? ''), true, bms_activitypub_json_max_depth());
