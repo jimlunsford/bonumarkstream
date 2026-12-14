@@ -14,6 +14,8 @@
  * - A post is checked whole before its embedded media is stored, so a
  *   refused post stores none, and embeds at most four items inline, as in
  *   a gallery.
+ * - Brackets in alt text are written as parentheses in the Markdown the API
+ *   writes, so the image shows; the media item keeps its alt text.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -284,6 +286,44 @@ bts_section('A post is checked whole before its embedded media is stored', stati
     $stored = (string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = " . $postId)->fetchColumn();
     $uploadedUrl = (string)($four['json']['post']['embedded_media'][3]['url'] ?? '');
     bts_check($uploadedUrl !== '' && str_contains($stored, '](' . $uploadedUrl . ')') && substr_count($stored, '![') === 4, 'The saved post shows the four items, the upload at its stored address');
+});
+
+bts_section('Brackets in alt text do not stop the image from showing', static function () use ($pdo, $prefix, $json, $full): void {
+    $image = imagecreatetruecolor(8, 8);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 90, 160, 60));
+    ob_start();
+    imagepng($image);
+    $png = (string)ob_get_clean();
+    $libraryId = (int)$pdo->query("SELECT id FROM `{$prefix}media` WHERE mime_type = 'image/png' ORDER BY id LIMIT 1")->fetchColumn();
+    $made = $json('/api/v1/stream/posts', [
+        'content' => 'Brackets probe',
+        'media_uploads' => [['filename' => 'chart.png', 'content_base64' => base64_encode($png), 'alt_text' => 'Chart [2024] edition']],
+        'media_items' => [['media_id' => $libraryId, 'alt_text' => 'Map [north] ]side[']],
+    ], $full);
+    $post = (array)($made['json']['post'] ?? []);
+    $embedded = (array)($post['embedded_media'] ?? []);
+    $upload = [];
+    $library = [];
+    foreach ($embedded as $item) {
+        if (($item['source'] ?? '') === 'uploaded') {
+            $upload = (array)$item;
+        } else {
+            $library = (array)$item;
+        }
+    }
+    bts_expect($made['status'] === 201 && $upload !== [] && $library !== [], 'The post with an upload and a library item is created (HTTP ' . $made['status'] . ')');
+    bts_check(($upload['markdown'] ?? '') === '![Chart (2024) edition](' . ($upload['url'] ?? '') . ')' && ($library['markdown'] ?? '') === '![Map (north) )side(](' . ($library['url'] ?? '') . ')',
+        'The Markdown the API writes has the brackets as parentheses (' . ($upload['markdown'] ?? '') . ' and ' . ($library['markdown'] ?? '') . ')');
+    $body = (string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = " . (int)($post['post_id'] ?? 0))->fetchColumn();
+    $html = bms_markdown_to_html($body, false);
+    $alts = [];
+    if (preg_match_all('/<img\b[^>]*\balt="([^"]*)"/', $html, $matches) > 0) {
+        $alts = array_map(static fn(string $alt): string => html_entity_decode($alt, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches[1]);
+    }
+    sort($alts);
+    bts_check($alts === ['Chart (2024) edition', 'Map (north) )side('] && !str_contains($html, '!['), 'The saved post shows both images, with that alt text (' . json_encode($alts) . ')');
+    $stored = (string)$pdo->query("SELECT alt_text FROM `{$prefix}media` WHERE id = " . (int)($upload['media_id'] ?? 0))->fetchColumn();
+    bts_check($stored === 'Chart [2024] edition' && ($upload['alt_text'] ?? '') === 'Chart [2024] edition', 'The uploaded media item keeps its alt text as sent (' . $stored . ')');
 });
 
 bts_finish('API request handling test');

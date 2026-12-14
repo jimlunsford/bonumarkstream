@@ -836,11 +836,17 @@ function bms_api_alt_text(array $payload, array $keys): string
     }
 }
 
+/**
+ * $text as the alt text of an image in the Markdown the API writes, on one
+ * line. Markdown has no escape for a bracket in alt text, so [ and ] are
+ * written as ( and ): the image shows, with that alt text. The media item
+ * keeps its alt text as it is.
+ */
 function bms_api_markdown_alt_text(string $text): string
 {
     $text = trim(str_replace(["\r", "\n"], ' ', $text));
     $text = preg_replace('/\s+/', ' ', $text) ?? '';
-    $text = str_replace([']', '['], ['\\]', '\\['], $text);
+    $text = str_replace(['[', ']'], ['(', ')'], $text);
     return $text !== '' ? $text : 'Uploaded image';
 }
 

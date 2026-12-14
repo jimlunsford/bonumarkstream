@@ -1141,7 +1141,8 @@
             "type": "string"
           },
           "markdown": {
-            "type": "string"
+            "type": "string",
+            "description": "Markdown that shows the item: ![alt text](url), with the alt text on one line and a [ or ] in it written as ( or ), so the image shows. alt_text keeps the alt text as stored."
           },
           "edit_url": {
             "type": "string",
