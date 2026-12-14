@@ -10,6 +10,7 @@
  *   token, none while the API is off, and removes rows after 90 days.
  * - The rate limit counts each endpoint once, however its address is
  *   spelled.
+ * - An idempotency key still processing past its expiry is free again.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -177,6 +178,41 @@ bts_section('The audit log records only requests with a matching token, for 90 d
     $request('/api/v1/status', '', $full, 'GET', '');
     $aged = $pdo->query("SELECT event FROM `{$prefix}api_audit_log` WHERE event LIKE 'aged%' ORDER BY event")->fetchAll(PDO::FETCH_COLUMN) ?: [];
     bts_check($aged === ['aged_89'], 'Recording a request removes the rows older than 90 days and keeps the younger (left: ' . implode(', ', $aged) . ')');
+});
+
+bts_section('An idempotency key still processing past its expiry is free again', static function () use ($site, $pdo, $prefix, $request, $full): void {
+    $tokenId = (int)$pdo->query("SELECT id FROM `{$prefix}api_tokens` WHERE token_name = 'Full probe'")->fetchColumn();
+    $route = bts_site($site)['path'] . '/api/v1/stream/posts';
+    /** A record of $key as a request with $payload left it: processing, expiring $minutes from now. */
+    $processing = static function (string $key, array $payload, int $minutes) use ($pdo, $prefix, $tokenId, $route): void {
+        $pdo->prepare("INSERT INTO `{$prefix}api_idempotency_keys` (token_id, idempotency_key, request_hash, response_status, response_json, created_at, last_used_at, expires_at) VALUES (?, ?, ?, 0, '', DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL ? MINUTE))")
+            ->execute([$tokenId, $key, bms_api_request_hash($payload, 'POST', $route), $minutes]);
+    };
+    $send = static function (string $key, array $payload) use ($request, $full): array {
+        return $request('/api/v1/stream/posts', (string)json_encode($payload + ['idempotency_key' => $key], JSON_UNESCAPED_SLASHES), $full);
+    };
+    $records = static function (string $key) use ($pdo, $prefix, $tokenId): array {
+        $stmt = $pdo->prepare("SELECT response_status, response_json <> '' AS answered, expires_at > NOW() AS current FROM `{$prefix}api_idempotency_keys` WHERE token_id = ? AND idempotency_key = ?");
+        $stmt->execute([$tokenId, $key]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    };
+
+    $payload = ['content' => 'Stale key probe'];
+    $processing('stale-key', $payload + ['idempotency_key' => 'stale-key'], -1);
+    $first = $send('stale-key', $payload);
+    bts_check($first['status'] === 201 && !empty($first['json']['post']['post_id']), 'A request whose key is still processing past its expiry creates its post (HTTP ' . $first['status'] . ' ' . (string)($first['json']['error']['code'] ?? '') . ')');
+    $rows = $records('stale-key');
+    bts_check(count($rows) === 1 && (int)$rows[0]['response_status'] === 201 && (int)$rows[0]['answered'] === 1 && (int)$rows[0]['current'] === 1, 'The key has one record, the new request\'s, with its answer (' . json_encode($rows) . ')');
+    $again = $send('stale-key', $payload);
+    bts_check($again['status'] === 201 && ($again['json']['post']['post_id'] ?? 0) === ($first['json']['post']['post_id'] ?? -1), 'Sending it again gets the stored answer');
+
+    $processing('other-content-key', ['content' => 'Other content', 'idempotency_key' => 'other-content-key'], -1);
+    $other = $send('other-content-key', ['content' => 'Stale key, new content']);
+    bts_check($other['status'] === 201, 'An expired record for other content frees its key too (HTTP ' . $other['status'] . ')');
+
+    $processing('current-key', $payload + ['idempotency_key' => 'current-key'], 30);
+    $held = $send('current-key', $payload);
+    bts_check($held['status'] === 409 && ($held['json']['error']['code'] ?? '') === 'idempotency_key_processing', 'A key still processing before its expiry is refused as before (HTTP ' . $held['status'] . ')');
 });
 
 bts_finish('API request handling test');

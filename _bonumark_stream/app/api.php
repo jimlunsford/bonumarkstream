@@ -656,7 +656,10 @@ function bms_api_request_hash(array $payload, string $method = '', string $route
  * creates anything, to release (bms_api_idempotency_release()). A key
  * another request holds, still processing or for other content, is
  * refused with 409 and its record is left as it is, also when that request
- * records the key between this one's look and its own record.
+ * records the key between this one's look and its own record. A record
+ * still processing past its expires_at, left by a request that ended
+ * without answering, has expired: it is removed, and this request records
+ * the key as its own.
  */
 function bms_api_idempotency_begin(int $tokenId, string $key, string $requestHash): ?array
 {
@@ -665,13 +668,21 @@ function bms_api_idempotency_begin(int $tokenId, string $key, string $requestHas
     }
     try {
         for ($attempt = 1; $attempt <= 3; $attempt++) {
-            $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
+            $stmt = bms_db()->prepare('SELECT *, (expires_at IS NOT NULL AND expires_at < NOW()) AS bms_expired FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
             $stmt->execute([
                 'token_id' => $tokenId,
                 'idempotency_key' => $key,
             ]);
             $existing = $stmt->fetch();
             $stmt->closeCursor();
+            if (is_array($existing) && (string)($existing['response_json'] ?? '') === '' && !empty($existing['bms_expired'])) {
+                // Still processing past its expiry: the request that recorded it never answered.
+                // Only that record goes, and only while it is still unanswered and expired;
+                // then this request looks again, as when no record was there.
+                $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('api_idempotency_keys') . ' WHERE id = :id AND (response_json = \'\' OR response_json IS NULL) AND expires_at < NOW()');
+                $stmt->execute(['id' => (int)$existing['id']]);
+                continue;
+            }
             if (is_array($existing)) {
                 if (!hash_equals((string)($existing['request_hash'] ?? ''), $requestHash)) {
                     throw new BMS_Api_Exception('Idempotency key was already used for a different request.', 409, 'idempotency_key_conflict');

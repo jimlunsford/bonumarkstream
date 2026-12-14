@@ -161,7 +161,7 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "409": {
-            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response).",
+            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response). A key's record expires 24 hours after it is recorded: a key whose request ended without answering stays processing until then, and is then taken as new.",
             "content": {
               "application/json": {
                 "schema": {
