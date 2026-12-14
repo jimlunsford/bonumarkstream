@@ -712,8 +712,29 @@ function bms_upgrade_backup_existing(array $items, string $backupRoot, string $p
 
     $config = $publicRoot . '/_bonumark_stream/config.php';
     if (is_file($config)) {
-        bms_upgrade_copy_recursive($config, $backupRoot . '/_bonumark_stream/config.php');
+        bms_upgrade_backup_config($config, $backupRoot . '/_bonumark_stream/config.php');
     }
+}
+
+/**
+ * Copy config.php into an upgrade backup with mode 0640, the mode the
+ * installer gives config.php, so only its owner and group can read the copy.
+ * The copy is written into a file that already has that mode, so it never
+ * has the wider mode a new file gets from the umask. A file system that
+ * keeps no modes leaves the copy as it makes it.
+ */
+function bms_upgrade_backup_config(string $source, string $destination): void
+{
+    $dir = dirname($destination);
+    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+        throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '.');
+    }
+    if (@file_put_contents($destination, '') === false) {
+        throw new RuntimeException('Could not copy a file to ' . bms_site_path_label($destination) . '.');
+    }
+    @chmod($destination, 0640);
+    bms_upgrade_copy_recursive($source, $destination);
+    @chmod($destination, 0640);
 }
 
 function bms_upgrade_existing_manifest_file_set(string $publicRoot, array $manifestFiles): array

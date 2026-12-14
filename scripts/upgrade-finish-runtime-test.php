@@ -32,7 +32,8 @@
  * profile-export.php, pwa-icon.php, sw.js), removes the leftovers of the
  * retired profile-editorial and profile-split themes but keeps an owner's
  * theme that reuses a retired name, and leaves uploads/ alone and out of its
- * backup. The request after it creates a missing runtime folder and names
+ * backup. Its backup's copy of config.php has mode 0640, as the installer
+ * writes config.php. The request after it creates a missing runtime folder and names
  * one it cannot create. The deployment check prints each section it passes;
  * given a changed, a missing and an obsolete package file, a missing runtime
  * folder and a pending migration, it names each and changes nothing; and it
@@ -487,6 +488,10 @@ try {
     // uploads/ is owner data, like media/.
     bts_check(hash_file('sha256', $root . '/uploads/2026/old-upload.jpg') . ' ' . filemtime($root . '/uploads/2026/old-upload.jpg') === $upload, 'An upload in uploads/ is byte-identical and keeps its time');
     bts_check(is_file($backupRoot . '/admin/upgrade.php') && !file_exists($backupRoot . '/media') && !file_exists($backupRoot . '/uploads'), 'The upgrade backup holds the software it replaced, and neither media/ nor uploads/');
+    $backupConfig = $backupRoot . '/_bonumark_stream/config.php';
+    $backupConfigMode = is_file($backupConfig) ? fileperms($backupConfig) & 0777 : -1;
+    bts_check($backupConfigMode === 0640 && (string)file_get_contents($backupConfig) === (string)file_get_contents($root . '/_bonumark_stream/config.php'),
+        'The upgrade backup holds a copy of config.php with mode 0640, as the installer writes config.php, so only its owner and group can read it (' . ($backupConfigMode < 0 ? 'missing' : sprintf('%04o', $backupConfigMode)) . ')');
 
     $systemCheck = bts_request($site, '/admin/system-check.php', $owner);
     bts_check(str_contains($systemCheck['body'], 'Media folder rules') && str_contains($systemCheck['body'], 'media/.htaccess matches this release.'), 'System Check reports media/.htaccess as current');
