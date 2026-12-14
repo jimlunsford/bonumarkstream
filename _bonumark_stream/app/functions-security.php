@@ -8,6 +8,20 @@
 
 require_once __DIR__ . '/functions.php';
 
+/**
+ * The longest password, in bytes, that can be set. bcrypt, the hash PHP gives
+ * a new password, reads only its first 72 bytes, so a longer one is refused
+ * rather than stored with its end ignored. A password set before this limit
+ * still signs in.
+ */
+const BMS_PASSWORD_MAX_BYTES = 72;
+
+/**
+ * The salt and digest of bms_password_dummy_hash(): made once, from a phrase
+ * at a lower cost, so no password matches them at the cost they are used at.
+ */
+const BMS_PASSWORD_DUMMY_HASH_TAIL = 'Na65.zT/CCG6HnZ5Pp3er.HrmqyINDoz6infGfuJnqukcMwSkbeU6';
+
 function bms_password_policy_error(string $password, string $username = '', string $email = ''): ?string
 {
     $passwordLength = strlen($password);
@@ -15,8 +29,12 @@ function bms_password_policy_error(string $password, string $username = '', stri
         return 'Password must be at least 12 characters.';
     }
 
-    if ($passwordLength > 128) {
-        return 'Password must be 128 characters or fewer.';
+    if ($passwordLength > BMS_PASSWORD_MAX_BYTES) {
+        return 'Password must be 72 bytes or fewer. Plain letters, numbers and symbols count as one byte each; accented letters, other alphabets and emoji count as two to four.';
+    }
+
+    if (str_contains($password, "\0")) {
+        return 'Password cannot contain a null character.';
     }
 
     $lowerPassword = strtolower($password);
@@ -61,6 +79,33 @@ function bms_validate_password_policy(string $password, string $username = '', s
     if ($error !== null) {
         throw new RuntimeException($error);
     }
+}
+
+/**
+ * A bcrypt hash no password matches, at the cost PHP gives a new password.
+ * Its salt and digest are fixed; its cost follows PHP's default, which PHP
+ * 8.4 raised from 10 to 12, so checking a password against it takes as long
+ * as checking one against an account's hash made on the same PHP.
+ */
+function bms_password_dummy_hash(): string
+{
+    $cost = defined('PASSWORD_BCRYPT_DEFAULT_COST') ? (int)PASSWORD_BCRYPT_DEFAULT_COST : 10;
+    return '$2y$' . sprintf('%02d', $cost) . '$' . BMS_PASSWORD_DUMMY_HASH_TAIL;
+}
+
+/**
+ * Whether $password is the password $hash was made from. Every call does the
+ * same work: an empty $hash, as for a username no active account has, is
+ * checked against bms_password_dummy_hash() and never matches. A password
+ * holding a NUL byte never matches, after the same check: bcrypt reads a
+ * password only up to a NUL, so the text after one would otherwise be
+ * ignored.
+ */
+function bms_password_matches(string $password, string $hash): bool
+{
+    $known = $hash !== '';
+    $matches = password_verify($password, $known ? $hash : bms_password_dummy_hash());
+    return $known && $matches && !str_contains($password, "\0");
 }
 
 /**

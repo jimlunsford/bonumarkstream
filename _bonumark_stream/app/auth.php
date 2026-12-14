@@ -484,9 +484,15 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
     }
 
     $user = bms_find_user_by_username($username);
-    $hash = (string)($user['password_hash'] ?? '');
+    $hash = $user ? (string)($user['password_hash'] ?? '') : '';
+    // Checked before anything looks at whether an account matched: a username
+    // no active account has is checked against the dummy hash, so an unknown,
+    // pending or inactive username takes the same path, and the same time, as
+    // an active one with a wrong password.
+    $matches = bms_password_matches($password, $hash);
 
-    if ($user && $hash !== '' && password_verify($password, $hash)) {
+    if ($user && $matches) {
+        bms_rehash_password_at_sign_in((int)$user['id'], $password, $hash);
         // Signing in is what starts a session for a visitor without one.
         bms_start_secure_session();
         session_regenerate_id(true);
@@ -500,14 +506,29 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         return true;
     }
 
-    if (!$user || $hash === '') {
-        // No active account matched. Do the same password-hashing work a wrong
-        // password costs, so the response time does not tell an unknown,
-        // pending, or inactive username from an active one.
-        password_hash($password, PASSWORD_DEFAULT);
-    }
     bms_login_throttle_finish($throttle['id'], false);
     return false;
+}
+
+/**
+ * After a password signs in, store a new hash of it when PHP's default would
+ * make a different one, such as after PHP 8.4 raised bcrypt's cost from 10
+ * to 12. Only the hash that just matched is replaced. The password is the
+ * same, so sessions, remembered devices and reset links are left as they
+ * are, and a hash that cannot be stored is logged without stopping the
+ * sign-in.
+ */
+function bms_rehash_password_at_sign_in(int $userId, string $password, string $hash): void
+{
+    if ($userId < 1 || $hash === '' || !password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+        return;
+    }
+    try {
+        bms_db()->prepare('UPDATE ' . bms_table('users') . ' SET password_hash = :new_hash WHERE id = :id AND password_hash = :old_hash')
+            ->execute(['new_hash' => password_hash($password, PASSWORD_DEFAULT), 'id' => $userId, 'old_hash' => $hash]);
+    } catch (Throwable $e) {
+        error_log('Bonumark Stream could not store a new hash of a password at sign-in: ' . $e->getMessage());
+    }
 }
 
 function bms_logout(): void

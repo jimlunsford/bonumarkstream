@@ -255,6 +255,13 @@
       ]
     },
     {
+      "name": "Run sign-in and new password HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 14, "php85-mysql": 15},
+      "run": [
+        "php scripts/sign-in-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run sign-in return HTTP regression test",
       "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [
