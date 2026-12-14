@@ -429,6 +429,8 @@ See [ActivityPub in Bonumark Stream](ACTIVITYPUB.md) and the [v0.8.1 release not
 
 Admin → Upgrade and the owner-run helper support upgrades from v0.5.0 and newer only. A site on v0.4.x uses the manual deployment in [`server/MANUAL-DEPLOYMENT.md`](server/MANUAL-DEPLOYMENT.md), which installs every file and then runs the migrations with the new release's own helper.
 
+Before each release, its package is tested by upgrading to it from every public release from v0.5.0 on, which today are v0.5.0, v0.5.30, v0.5.42, v0.5.77, v0.6.0, v0.7.2, v0.8.1, v0.8.2, and v0.8.3, and from the last build delivered before it. Each version is installed in a disposable site and upgraded with its own Admin → Upgrade and, from v0.7.2 on, with its own owner-run helper as well. An upgrade from any other version in the range, such as a development build that was never a public release, is supported, but the tests do not upgrade from it.
+
 Pre-v0.4 development builds are not supported by the current upgrader. Install the current public release fresh instead of trying to upgrade an older development build.
 
 ## From v0.5.0 through v0.7.2
