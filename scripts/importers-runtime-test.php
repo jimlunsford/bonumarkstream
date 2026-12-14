@@ -136,6 +136,13 @@
  * with sizes made for it, writes the space as %20 in each srcset entry, as
  * in src.
  *
+ * Downloads before the transaction (Work 66D). With Import media into
+ * Media, an item's remote images, in its text and its gallery, are all
+ * downloaded before the item's database transaction starts, each address
+ * once. An item skipped as a duplicate downloads none. A download that
+ * fails leaves its image at its address, with a warning, as before, and an
+ * item that fails after its downloads leaves none of their temporary files.
+ *
  * BMS_IMPORTERS_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -1104,6 +1111,73 @@ bts_section('Addresses with spaces without angle brackets (Work 65D)', static fu
     $visitor = [];
     $page = (string)bts_request($site, '/stream/spaces-remote/', $visitor)['body'];
     bts_check(str_contains($page, '<img src="https://remote.example/old%20harbor.png" alt="Old harbor"') && str_contains($page, '<a href="https://example.com/maps"><img src="https://remote.example/map%20of%20the%20world.png" alt="Map"'), 'The public page shows each image whose address has spaces at its address written with %20');
+    bts_site_stop($site);
+});
+
+bts_section('Downloads before the transaction (Work 66D)', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source, 'timezone' => 'UTC']);
+    $root = bts_site($site)['root'];
+    // The one download double, in the temporary application only. It notes
+    // each download: its address, whether the database was in a
+    // transaction, and the temporary file it gave. An address with
+    // "unreachable" in it fails.
+    $image = imagecreatetruecolor(640, 480);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    imagepng($image, $root . '/_bonumark_stream/import-download-double.png');
+    $path = $root . '/_bonumark_stream/app/import-media.php';
+    $code = (string)file_get_contents($path);
+    $download = '$download = bms_import_download_remote_image($href);';
+    if (substr_count($code, $download) !== 1) {
+        throw new RuntimeException('Cannot instrument the remote image download.');
+    }
+    file_put_contents($path, str_replace($download, '$download = (static function (string $url): array { $copy = (string)tempnam(sys_get_temp_dir(), \'bms-import-double-\'); file_put_contents(dirname(__DIR__) . \'/import-download-log.json\', json_encode([\'url\' => $url, \'transaction\' => bms_db()->inTransaction(), \'copy\' => $copy]) . "\n", FILE_APPEND); if (str_contains($url, \'unreachable\')) { @unlink($copy); throw new RuntimeException(\'The image could not be downloaded.\'); } copy(dirname(__DIR__) . \'/import-download-double.png\', $copy); return [\'path\' => $copy, \'mime\' => \'image/png\', \'size\' => (int)filesize($copy), \'filename\' => basename((string)parse_url($url, PHP_URL_PATH))]; })($href);', $code));
+    $log = static function () use ($root): array {
+        $lines = is_file($root . '/_bonumark_stream/import-download-log.json') ? (array)file($root . '/_bonumark_stream/import-download-log.json', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [];
+        return array_map(static fn(string $line): array => (array)json_decode($line, true), $lines);
+    };
+    $owner = bts_login($site);
+
+    // A post already holds the slug harbor-taken, and another one a slug
+    // of 190 characters, as long as a slug can be.
+    $long = str_repeat('l', 190);
+    importers_import($site, $owner, 'taken.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'Taken', 'slug' => 'harbor-taken', 'markdown' => 'Already here.', 'date' => '2024-08-01T10:00:00Z', 'status' => 'published'],
+        ['title' => 'Long', 'slug' => $long, 'markdown' => 'Already here too.', 'date' => '2024-08-01T11:00:00Z', 'status' => 'published'],
+    ]]));
+
+    // One item with two images, one of them twice, an image that cannot be
+    // downloaded, and a gallery image; one skipped as a duplicate.
+    $records = [
+        ['title' => 'Harbor copied', 'slug' => 'harbor-copied', 'markdown' => "![Harbor](https://remote.example/harbor.png) and ![Harbor again](https://remote.example/harbor.png) and ![Gone](https://remote.example/unreachable.png) and ![Pier](https://remote.example/pier.png) end.", 'media_gallery' => ['https://remote.example/gallery-boat.png'], 'date' => '2024-08-02T10:00:00Z', 'status' => 'published'],
+        ['title' => 'Harbor taken', 'slug' => 'harbor-taken', 'markdown' => '![Skipped](https://remote.example/skipped.png) end.', 'date' => '2024-08-03T10:00:00Z', 'status' => 'published'],
+    ];
+    $result = importers_import($site, $owner, 'downloads.json', 'application/json', (string)json_encode(['posts' => $records]), ['media_policy' => 'import', 'duplicate_policy' => 'skip']);
+    $downloads = $log();
+    $addresses = array_column($downloads, 'url');
+    sort($addresses);
+    $expected = ['https://remote.example/gallery-boat.png', 'https://remote.example/harbor.png', 'https://remote.example/pier.png', 'https://remote.example/unreachable.png'];
+    bts_check($addresses === $expected, 'Each remote image of the item, in its text and its gallery, is downloaded once, and none of the item skipped as a duplicate: ' . bts_show($addresses));
+    $inside = array_values(array_filter($downloads, static fn(array $entry): bool => ($entry['transaction'] ?? true) !== false));
+    bts_check($downloads !== [] && $inside === [], 'Every download happens before the item\'s database transaction starts' . ($inside === [] ? '' : ' (in a transaction: ' . bts_show(array_column($inside, 'url')) . ')'));
+    $body = (string)(importers_bodies($site, ['harbor-copied'])['harbor-copied'] ?? '');
+    bts_check(preg_match('#^!\[Harbor\]\((/media/[^)\s]+\.png)\) and !\[Harbor again\]\(\1\) and !\[Gone\]\(https://remote\.example/unreachable\.png\) and !\[Pier\]\(/media/[^)\s]+\.png\) end\.$#', $body) === 1, 'The images are copied into Media, the image named twice once, and the one that could not be downloaded keeps its address: ' . bts_show($body));
+    $stmt = bts_pdo()->prepare('SELECT content_front_matter FROM `' . bts_site($site)['prefix'] . 'posts` WHERE slug = ?');
+    $stmt->execute(['harbor-copied']);
+    $gallery = (array)((json_decode((string)$stmt->fetchColumn(), true) ?: [])['media_gallery'] ?? []);
+    bts_check(count($gallery) === 1 && preg_match('#^media/[^\s]+\.png$#', (string)$gallery[0]) === 1, 'The gallery image is copied into Media: ' . bts_show($gallery));
+    $library = (int)bts_run($site, "bts_out((int)\$pdo->query('SELECT COUNT(*) FROM `' . \$prefix . 'media`')->fetchColumn());");
+    bts_check($library === 3, 'Media holds the three images that were downloaded (' . $library . ')');
+    $page = bts_request($site, (string)$result['location'], $owner);
+    bts_check(str_contains(html_entity_decode((string)$page['body'], ENT_QUOTES, 'UTF-8'), 'Could not import media https://remote.example/unreachable.png'), 'The import says which image could not be copied');
+
+    // An item that fails after its downloads, here because renaming its
+    // duplicate slug would make it too long, leaves no temporary file.
+    importers_import($site, $owner, 'too-long.json', 'application/json', (string)json_encode(['posts' => [
+        ['title' => 'Too long', 'slug' => $long, 'markdown' => '![Lost](https://remote.example/lost.png) end.', 'date' => '2024-08-04T10:00:00Z', 'status' => 'published'],
+    ]]), ['media_policy' => 'import', 'duplicate_policy' => 'rename']);
+    $left = array_values(array_filter(array_column($log(), 'copy'), static fn(string $copy): bool => is_file($copy)));
+    bts_check($left === [], 'No temporary file of a download is left, from an image copied, one that failed, or an item that failed' . ($left === [] ? '' : ' (left: ' . bts_show($left) . ')'));
+    array_map(static fn(string $copy): bool => @unlink($copy), $left);
     bts_site_stop($site);
 });
 

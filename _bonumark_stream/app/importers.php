@@ -184,6 +184,88 @@ function bms_import_merge_summary(array $summary, array $item): array
 }
 
 /**
+ * Whether a post of $contentType already holds $slug, published, a draft,
+ * or scheduled, or a file waiting in a Markdown Folders folder does: its
+ * import replaces a post with the same slug and status. An import item
+ * with that slug is a duplicate.
+ */
+function bms_import_slug_is_taken(string $slug, string $contentType): bool
+{
+    foreach (['published', 'draft', 'scheduled'] as $status) {
+        if (bms_find_database_content_by_slug_status($slug, $status, $contentType)) {
+            return true;
+        }
+    }
+    $folder = $contentType === 'page' ? 'pages/' : '';
+    return is_file(bms_content_path($folder . 'published/' . $slug . '.md')) || is_file(bms_content_path($folder . 'drafts/' . $slug . '.md'));
+}
+
+/**
+ * An item's text, featured media, and gallery as its import reads them for
+ * media. A Bonumark export restores its own media library: its posts keep
+ * their bodies, and only references to restored or removed library files
+ * change. Remote images stay remote unless media is skipped.
+ *
+ * @return array{body:string,featured:string,gallery:list<string>}
+ */
+function bms_import_item_media_sources(BMS_ImportItem $item, array $context): array
+{
+    $body = $item->body;
+    $featuredMedia = $item->featuredMedia;
+    $mediaGallery = bms_normalize_media_gallery($item->mediaGallery, $featuredMedia);
+    if ($mediaGallery) {
+        $featuredMedia = (string)$mediaGallery[0];
+    }
+    if ($item->metaValue('exact') === '1') {
+        $changes = bms_import_item_media_changes($context, $body, $mediaGallery);
+        if ($changes['removed'] !== []) {
+            $body = bms_import_remove_media_references($body, $changes['removed']);
+            $removedLookup = array_fill_keys($changes['removed'], true);
+            $mediaGallery = array_values(array_filter($mediaGallery, static fn($media): bool => !isset($removedLookup[bms_portability_media_path_from_url((string)$media)])));
+        }
+        $body = bms_portability_rewrite_media_references($body, $changes['map']);
+        $mediaGallery = array_map(static fn($media): string => bms_portability_rewrite_media_value((string)$media, $changes['map']), $mediaGallery);
+    }
+    return ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery];
+}
+
+/**
+ * The remote images an item's import copies into Media, as
+ * bms_import_commit_item() copies them, by address, with the address each
+ * is fetched from: with Import media into Media, each image of its text,
+ * gallery, or featured media that is on another site and not copied yet.
+ * None when the item is skipped as a duplicate, and none from a Bonumark
+ * export, whose remote images stay remote, unless its text holds staged
+ * media, as bms_import_commit_item() reads it.
+ *
+ * @return array<string,string> address => address to fetch
+ */
+function bms_import_item_remote_image_fetches(BMS_ImportItem $item, array $context): array
+{
+    $exact = $item->metaValue('exact') === '1';
+    if ((string)$context['media_policy'] !== 'import' || ($exact && bms_import_extract_staged_media_urls($item->body) === [])) {
+        return [];
+    }
+    $contentType = bms_import_normalize_content_type($item->contentType);
+    $slug = $contentType === 'page' ? bms_slug_text($item->slug) : bms_slugify($item->slug);
+    if ($slug !== '' && (string)$context['duplicate_policy'] === 'skip' && bms_import_slug_is_taken($slug, $contentType)) {
+        return [];
+    }
+    $sources = bms_import_item_media_sources($item, $context);
+    $fetches = bms_import_remote_image_fetches($sources['body'], $context['media_cache']);
+    if (!$exact) {
+        $candidates = $sources['gallery'] ?: ($sources['featured'] !== '' ? [$sources['featured']] : []);
+        foreach ($candidates as $index => $media) {
+            $media = trim((string)$media);
+            if ($media !== '' && bms_import_is_remote_http_url($media)) {
+                $fetches += bms_import_remote_image_fetches('![Gallery photo ' . ($index + 1) . '](' . $media . ')', $context['media_cache']);
+            }
+        }
+    }
+    return $fetches;
+}
+
+/**
  * Where the media library restore put the files an item uses: restored
  * files by their exported path, and the paths left out, as chosen.
  *
@@ -289,20 +371,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             : bms_stream_unique_slug(bms_stream_slug_base($item->body, $createdAt, bms_stream_media_context_from_path($item->featuredMedia)));
     }
 
-    $duplicateExists = bms_find_database_content_by_slug_status($slug, 'published', $contentType) || bms_find_database_content_by_slug_status($slug, 'draft', $contentType) || bms_find_database_content_by_slug_status($slug, 'scheduled', $contentType);
-    if (!$duplicateExists) {
-        // A file waiting in a Markdown Folders folder holds the slug too:
-        // its import replaces a post with the same slug and status.
-        if ($contentType === 'page') {
-            $publishedPath = bms_content_path('pages/published/' . $slug . '.md');
-            $draftPath = bms_content_path('pages/drafts/' . $slug . '.md');
-        } else {
-            $publishedPath = bms_content_path('published/' . $slug . '.md');
-            $draftPath = bms_content_path('drafts/' . $slug . '.md');
-        }
-        $duplicateExists = is_file($publishedPath) || is_file($draftPath);
-    }
-    if ($duplicateExists) {
+    if (bms_import_slug_is_taken($slug, $contentType)) {
         if ($duplicatePolicy === 'skip') {
             $summary['skipped']++;
             $summary['details'][] = 'Skipped duplicate slug: ' . $slug;
@@ -314,30 +383,14 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
         }
     }
 
-    $body = $item->body;
-    $featuredMedia = $item->featuredMedia;
-    $mediaGallery = bms_normalize_media_gallery($item->mediaGallery, $featuredMedia);
-    if ($mediaGallery) {
-        $featuredMedia = (string)$mediaGallery[0];
-    }
+    ['body' => $body, 'featured' => $featuredMedia, 'gallery' => $mediaGallery] = bms_import_item_media_sources($item, $context);
 
-    if ($exact) {
-        // A Bonumark export restores its own media library. Its posts keep
-        // their bodies; only references to restored or removed library
-        // files change. Remote images stay remote unless media is skipped.
-        $changes = bms_import_item_media_changes($context, $body, $mediaGallery);
-        if ($changes['removed'] !== []) {
-            $body = bms_import_remove_media_references($body, $changes['removed']);
-            $removedLookup = array_fill_keys($changes['removed'], true);
-            $mediaGallery = array_values(array_filter($mediaGallery, static fn($media): bool => !isset($removedLookup[bms_portability_media_path_from_url((string)$media)])));
-        }
-        $body = bms_portability_rewrite_media_references($body, $changes['map']);
-        $mediaGallery = array_map(static fn($media): string => bms_portability_rewrite_media_value((string)$media, $changes['map']), $mediaGallery);
-    }
-
+    // The remote images to copy were downloaded before the item's
+    // transaction started (bms_import_commit_preview_item()).
+    $context['media_downloads'] ??= [];
     $hasStagedMedia = count(bms_import_extract_staged_media_urls($body)) > 0;
     if (($mediaPolicy !== 'remote' && (!$exact || $mediaPolicy === 'skip')) || $hasStagedMedia) {
-        $mediaResult = bms_import_apply_media_policy_to_body($body, $mediaPolicy, $context['media_cache']);
+        $mediaResult = bms_import_apply_media_policy_to_body($body, $mediaPolicy, $context['media_cache'], $context['media_downloads']);
         $body = $mediaResult['body'];
         $summary['media_imported'] += (int)$mediaResult['imported'];
         $summary['media_removed'] += (int)$mediaResult['removed'];
@@ -361,7 +414,7 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
             || ($mediaPolicy === 'skip' && ($isStaged || $isRemote));
         if ($mediaNeedsProcessing) {
             $mediaProbe = '![Gallery photo ' . ($galleryIndex + 1) . '](' . $galleryMedia . ')';
-            $mediaResult = bms_import_apply_media_policy_to_body($mediaProbe, $mediaPolicy, $context['media_cache']);
+            $mediaResult = bms_import_apply_media_policy_to_body($mediaProbe, $mediaPolicy, $context['media_cache'], $context['media_downloads']);
             $summary['media_imported'] += (int)$mediaResult['imported'];
             $summary['media_removed'] += (int)$mediaResult['removed'];
             $summary['media_failed'] += (int)$mediaResult['failed'];
@@ -618,6 +671,10 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
     $itemSummary = bms_import_empty_summary();
     $cacheBefore = array_keys($context['media_cache']);
     try {
+        // The remote images the item copies are downloaded before its
+        // transaction starts, so no row stays locked while a download waits
+        // for another site.
+        $context['media_downloads'] = bms_import_download_remote_images(bms_import_item_remote_image_fetches($item, $context));
         // The media files the item copies are held until it is saved, so a
         // request stopped before then leaves none in media/.
         $written = bms_media_hold(static function () use ($pdo, $items, $previewId, $position, $item, $record, $advance, &$context, &$itemSummary): bool {
@@ -646,6 +703,9 @@ function bms_import_commit_preview_item(int $previewId, array $row, array &$cont
         bms_import_forget_item_media($context, $cacheBefore);
         bms_log_admin_exception('import-item', $e);
         $fail(bms_import_failure_reason($e));
+    } finally {
+        bms_import_discard_remote_images($context['media_downloads'] ?? []);
+        unset($context['media_downloads']);
     }
 }
 
