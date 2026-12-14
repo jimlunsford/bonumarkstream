@@ -25,7 +25,8 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Public comments use CSRF protection and are rate limited per account and per network. The owner can hold a new commenter's first comment for review.
 - Public likes are unauthenticated but rate-limited.
 - Search is rate limited per network. The signed-in owner is not limited.
-- Rate limits keep their hits in one database table, as salted hashes of the addresses, usernames, and email addresses they count by.
+- Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by.
+- Password reset requests and verification email resends are each limited per account, however a request names it, and per network: 5 an hour each. A refused password reset request gets the usual answer and sends no email.
 - Sign-in attempts are throttled per username and network, and per network across usernames, with a delay that doubles after each further failure. A username is never locked by itself, so failures from one network do not block the account elsewhere. Remembered devices are not throttled.
 - Each signed-in session is bound to the account's credentials. Changing or resetting a password signs out every other session of that account, and Account offers Sign out all other devices. The session that makes the change stays signed in.
 - Each email address belongs to one account. Changing your own address needs your current password, and a new address takes effect only after its confirmation link is opened.

@@ -1,0 +1,214 @@
+<?php
+/**
+ * Account mail limits: HTTP regression test (Work 66B).
+ *
+ * On a disposable install with mail captured by a fake Sendmail program,
+ * every request comes through a listed proxy that names the visitor's
+ * address, so each request can come from its own network.
+ *
+ * - Password reset requests and verification email resends are limited per
+ *   account and per network: at most 5 an hour for one account, however a
+ *   request names it (its username in another case, with a character
+ *   around it, or its email address), and at most 5 an hour from one
+ *   network, where every IPv6 address of one /64 is the same network. A
+ *   refused password reset gets the usual answer and sends nothing; a
+ *   refused resend gets the usual answer when the account's limit refuses
+ *   it, and "try again later" when the network's does. A password reset
+ *   request its limit refuses counts against its network, not the account.
+ *
+ * BMS_ACCOUNT_MAIL_LIMITS_TEST_SOURCE optionally selects the application
+ * tree to test, for example a checkout of an earlier commit. Requires
+ * BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and
+ * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = rtrim((string)getenv('BMS_ACCOUNT_MAIL_LIMITS_TEST_SOURCE') ?: dirname(__DIR__), '/');
+
+const AML_RESET_ANSWER = 'If an account matches that information, a password reset email has been sent.';
+const AML_RESEND_ANSWER = 'If that account is pending email verification, a fresh verification link has been sent.';
+const AML_RESEND_REFUSED = 'Too many verification email requests. Try again later.';
+
+// A fake Sendmail program captures every message as a file.
+$mail = bts_temp_dir('mail');
+$sendmail = $mail . '/capture-sendmail';
+file_put_contents($sendmail, "#!/bin/sh\nn=\$(date +%s%N)\ncat > " . escapeshellarg($mail) . "/message-\$n.eml\nexit 0\n");
+chmod($sendmail, 0700);
+
+/** The recipient of each message captured so far, oldest first. */
+function aml_mail(): array
+{
+    global $mail;
+    clearstatcache();
+    $files = glob($mail . '/*.eml') ?: [];
+    sort($files);
+    $recipients = [];
+    foreach ($files as $file) {
+        $recipients[] = preg_match('/^To:\s*(.+)$/mi', (string)file_get_contents($file), $match) === 1 ? trim($match[1]) : '';
+    }
+    return $recipients;
+}
+
+/** The recipients of the messages captured after the first $before. */
+function aml_mail_since(int $before): array
+{
+    return array_slice(aml_mail(), $before);
+}
+
+/**
+ * Post one account page form as a visitor at $client, through the listed
+ * proxy that the test's requests come from. Returns the response.
+ */
+function aml_account(string $site, string $client, string $action, array $fields, string $view = ''): array
+{
+    $jar = [];
+    $options = ['headers' => ['X-Forwarded-For: ' . $client]];
+    $page = bts_request($site, '/account.php' . $view, $jar, null, $options);
+    $token = in_array($action, ['register', 'resend_verification'], true) ? bts_token($page['body'], $action) : bts_token($page['body']);
+    return bts_request($site, '/account.php', $jar, ['csrf_token' => $token, 'action' => $action] + $fields, $options);
+}
+
+/** Ask for a password reset as a visitor at $client. */
+function aml_reset(string $site, string $client, string $identifier): array
+{
+    return aml_account($site, $client, 'forgot_password', ['username_or_email' => $identifier], '?action=forgot');
+}
+
+/** Ask for a new verification email as a visitor at $client. */
+function aml_resend(string $site, string $client, string $identifier): array
+{
+    return aml_account($site, $client, 'resend_verification', ['username_or_email' => $identifier]);
+}
+
+/** Add an account that waits for email verification. */
+function aml_pending(string $site, string $username): int
+{
+    return (int)bts_run($site, <<<'PHP'
+        $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, 'commenter', 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$arguments['username'], ucfirst((string)$arguments['username']), $arguments['username'] . '@example.test', password_hash('Pending-Passphrase-66', PASSWORD_DEFAULT)]);
+        bts_out((int)$pdo->lastInsertId());
+        PHP, ['username' => $username]);
+}
+
+/** The id of the newest hit so far. */
+function aml_newest(string $site): int
+{
+    return (int)bts_run($site, 'bts_out((int)$pdo->query(\'SELECT COALESCE(MAX(id), 0) FROM `\' . $prefix . \'throttle_hits`\')->fetchColumn());');
+}
+
+/**
+ * Moves the hits of $bucket up to id $upTo an hour and more into the past,
+ * as if that hour had passed for them alone.
+ */
+function aml_age(string $site, string $bucket, int $upTo): void
+{
+    bts_run($site, '$pdo->prepare(\'UPDATE `\' . $prefix . \'throttle_hits` SET hit_at = hit_at - INTERVAL 3700 SECOND WHERE bucket = ? AND id <= ?\')->execute([$arguments[\'bucket\'], $arguments[\'id\']]); bts_out(true);', ['bucket' => $bucket, 'id' => $upTo]);
+}
+
+/** Removes every hit, so a section starts with no limit reached. */
+function aml_clear(string $site): void
+{
+    bts_run($site, '$pdo->exec(\'DELETE FROM `\' . $prefix . \'throttle_hits`\'); bts_out(true);');
+}
+
+$site = bts_site_start(['source' => $source, 'config' => [
+    'mail_transport' => 'sendmail', 'mail_sendmail_path' => $sendmail, 'mail_from_email' => 'sender@example.test', 'mail_from_name' => 'Limits Fixture',
+    'registration_mode' => 'open', 'registration_require_email_verification' => '1', 'registration_require_admin_approval' => '0',
+    'trusted_proxies' => ['127.0.0.1'],
+], 'accounts' => ['reader' => 'commenter', 'writer' => 'commenter']]);
+
+bts_section('Password reset requests are limited per account, however a request names it', static function () use ($site): void {
+    aml_clear($site);
+    $before = count(aml_mail());
+    $names = ['owner', 'Owner', 'owner!', 'OWNER.', ' owner ', 'owner@example.test'];
+    $answers = [];
+    foreach ($names as $index => $name) {
+        $answers[] = aml_reset($site, '198.51.100.' . ($index + 1), $name)['body'];
+        if ($index === 4) {
+            $taken = aml_newest($site);
+        }
+    }
+    $sent = aml_mail_since($before);
+    bts_check($sent === array_fill(0, 5, 'owner@example.test'), 'Five requests for the owner, each spelled its own way and from its own network, send five emails (' . count($sent) . ' sent)');
+    bts_check(count(array_filter($answers, static fn(string $body): bool => str_contains($body, AML_RESET_ANSWER))) === 6, 'The sixth, as "owner@example.test", sends nothing and gets the same answer as the others');
+    aml_reset($site, '198.51.100.6', 'reader');
+    bts_check(aml_mail_since($before + 5) === ['reader@example.test'], 'Another account asked for from the sixth network gets its email');
+
+    // A refused request counts against its network, not the account.
+    for ($network = 10; $network < 20; $network++) {
+        aml_reset($site, '198.51.100.' . $network, 'owner');
+    }
+    bts_check(count(aml_mail_since($before)) === 6, 'Ten more requests for the owner, from ten other networks, send nothing');
+    aml_age($site, 'password_reset', $taken);
+    aml_reset($site, '198.51.100.50', 'owner');
+    bts_check(aml_mail_since($before + 6) === ['owner@example.test'], 'Once the first five are an hour old, a request for the owner sends its email: the ten it refused did not count against the account');
+});
+
+bts_section('Password reset requests are limited per network, an IPv6 /64 counting as one', static function () use ($site): void {
+    aml_clear($site);
+    $before = count(aml_mail());
+    for ($address = 1; $address <= 5; $address++) {
+        aml_reset($site, '2001:db8:66b:1::' . $address, 'nobody-' . $address);
+    }
+    $refused = aml_reset($site, '2001:db8:66b:1::6', 'writer');
+    bts_check(aml_mail_since($before) === [] && str_contains($refused['body'], AML_RESET_ANSWER), 'After five requests from five addresses of one /64, a sixth from that /64 sends nothing and gets the same answer');
+    aml_reset($site, '2001:db8:66b:2::1', 'writer');
+    bts_check(aml_mail_since($before) === ['writer@example.test'], 'A request from another /64 sends its email');
+
+    aml_clear($site);
+    $before = count(aml_mail());
+    for ($request = 1; $request <= 5; $request++) {
+        aml_reset($site, '203.0.113.9', 'nobody-' . $request);
+    }
+    $taken = aml_newest($site);
+    for ($request = 1; $request <= 6; $request++) {
+        aml_reset($site, '203.0.113.9', 'writer');
+    }
+    aml_age($site, 'password_reset', $taken);
+    aml_reset($site, '203.0.113.9', 'writer');
+    bts_check(aml_mail_since($before) === [], 'A network that keeps asking stays refused once its first five requests are an hour old: the six it made since count against it');
+    aml_reset($site, '203.0.113.10', 'writer');
+    bts_check(aml_mail_since($before) === ['writer@example.test'], 'The account it named gets its email when another network asks');
+});
+
+bts_section('Verification email resends are limited per account, however a request names it', static function () use ($site): void {
+    aml_clear($site);
+    aml_pending($site, 'newcomer');
+    $before = count(aml_mail());
+    $names = ['newcomer', 'NewComer', 'newcomer!', '.newcomer', 'NEWCOMER@example.test', 'newcomer@example.test'];
+    $answers = [];
+    foreach ($names as $index => $name) {
+        $answers[] = aml_resend($site, '192.0.2.' . ($index + 1), $name)['body'];
+    }
+    $sent = aml_mail_since($before);
+    bts_check($sent === array_fill(0, 5, 'newcomer@example.test'), 'Five resends for a pending account, each spelled its own way and from its own network, send five emails (' . count($sent) . ' sent)');
+    bts_check(count(array_filter($answers, static fn(string $body): bool => str_contains($body, AML_RESEND_ANSWER))) === 6, 'The sixth sends nothing and gets the usual answer');
+    aml_pending($site, 'latecomer');
+    aml_resend($site, '192.0.2.6', 'latecomer');
+    bts_check(aml_mail_since($before + 5) === ['latecomer@example.test'], 'Another pending account asked for from the sixth network gets its email');
+});
+
+bts_section('Verification email resends are limited per network, an IPv6 /64 counting as one', static function () use ($site): void {
+    aml_clear($site);
+    aml_pending($site, 'waiting');
+    $before = count(aml_mail());
+    $answers = [];
+    for ($address = 1; $address <= 5; $address++) {
+        $answers[] = aml_resend($site, '2001:db8:66b:3::' . $address, 'nobody-' . $address)['body'];
+    }
+    bts_check(count(array_filter($answers, static fn(string $body): bool => str_contains($body, AML_RESEND_ANSWER))) === 5, 'Five resends from five addresses of one /64 each get the usual answer');
+    $refused = aml_resend($site, '2001:db8:66b:3::6', 'waiting');
+    bts_check(str_contains($refused['body'], AML_RESEND_REFUSED) && aml_mail_since($before) === [], 'A sixth from that /64 is refused: ' . AML_RESEND_REFUSED);
+    $other = aml_resend($site, '2001:db8:66b:4::1', 'waiting');
+    bts_check(str_contains($other['body'], AML_RESEND_ANSWER) && aml_mail_since($before) === ['waiting@example.test'], 'A resend from another /64 sends its email');
+});
+
+bts_finish('Account mail limits runtime test');

@@ -143,16 +143,30 @@ function bms_registration_verification_url(string $token): string
 }
 
 /**
- * Verification email requests are limited per client address and per
- * username or email address entered: at most 6 in 30 minutes that share
- * either. A refused request is not counted. The requests are kept in the
- * shared rate limit store; see throttle.php. When the store cannot be used,
- * including before migration 0039 has created it, requests are not limited.
+ * Verification email requests are limited per network and per account: at
+ * most 5 in an hour from one network, as bms_client_network_key() names it,
+ * and at most 5 in an hour for one pending account, however the request
+ * names it. A refused request is not counted. One the network limit
+ * refuses is told to try again later; one the account limit refuses gets
+ * the usual answer, without an email. The requests are kept in the shared
+ * rate limit store, the network in the first place and the account's id in
+ * the second; see throttle.php. When the store cannot be used, including
+ * before migration 0039 has created it, requests are not limited.
  */
-function bms_registration_resend_allowed(string $identifier): bool
+function bms_registration_resend_network_allowed(): bool
 {
     try {
-        return bms_throttle_take('verification_resend', [bms_client_address() ?: 'unknown', strtolower(trim($identifier))], 6, 1800)['allowed'];
+        return bms_throttle_take('verification_resend', [bms_client_network_key(bms_client_address()), null], 5, 3600)['allowed'];
+    } catch (BmsThrottleUnavailableException $e) {
+        return true;
+    }
+}
+
+/** The account limit of bms_registration_resend_network_allowed(), for the pending account a request found. */
+function bms_registration_resend_account_allowed(int $userId): bool
+{
+    try {
+        return $userId > 0 && bms_throttle_take('verification_resend', [null, (string)$userId], 5, 3600)['allowed'];
     } catch (BmsThrottleUnavailableException $e) {
         return true;
     }
@@ -474,7 +488,7 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
         throw new RuntimeException('Enter the username or email address for the pending account.');
     }
 
-    if (!bms_registration_resend_allowed($needle)) {
+    if (!bms_registration_resend_network_allowed()) {
         throw new RuntimeException('Too many verification email requests. Try again later.');
     }
 
@@ -488,7 +502,7 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
     ]);
     $user = $stmt->fetch();
 
-    if (is_array($user) && trim((string)($user['email_verified_at'] ?? '')) === '') {
+    if (is_array($user) && trim((string)($user['email_verified_at'] ?? '')) === '' && bms_registration_resend_account_allowed((int)$user['id'])) {
         $token = bms_registration_verification_token();
         bms_registration_store_verification_token((int)$user['id'], $token);
         $user = bms_find_user_by_id_any((int)$user['id']) ?? $user;

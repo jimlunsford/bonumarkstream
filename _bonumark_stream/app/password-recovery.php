@@ -29,18 +29,31 @@ function bms_password_recovery_cleanup(): void
 }
 
 /**
- * Password reset requests are limited per client address and per username
- * or email address entered: at most 5 in an hour that share either. Every
- * request is counted: one the limit takes against both, one it refuses
- * against the client address only. A refused request gets the same answer
- * as any other, without an email. The requests are kept in the shared rate
- * limit store; see throttle.php. When the store cannot be used, including
- * before migration 0039 has created it, every request is refused that way.
+ * Password reset requests are limited per network and per account: at most
+ * 5 in an hour from one network, as bms_client_network_key() names it, and
+ * at most 5 in an hour for one account, however the request names it. Every
+ * request counts against its network, a refused one too. A request counts
+ * against the account it finds only when the network limit lets it through
+ * and the account limit takes it. A refused request gets the same answer as
+ * any other, without an email. The requests are kept in the shared rate
+ * limit store, the network in the first place and the account's id in the
+ * second; see throttle.php. When the store cannot be used, including before
+ * migration 0039 has created it, every request is refused that way.
  */
-function bms_password_recovery_allowed(string $identifier): bool
+function bms_password_recovery_network_allowed(): bool
 {
     try {
-        return bms_throttle_take('password_reset', [bms_client_address() ?: 'unknown', strtolower(trim($identifier))], 5, 3600, ['keep_refused' => true, 'refused_places' => [1]])['allowed'];
+        return bms_throttle_take('password_reset', [bms_client_network_key(bms_client_address()), null], 5, 3600, ['keep_refused' => true])['allowed'];
+    } catch (BmsThrottleUnavailableException $e) {
+        return false;
+    }
+}
+
+/** The account limit of bms_password_recovery_network_allowed(), for the account a request found. */
+function bms_password_recovery_account_allowed(int $userId): bool
+{
+    try {
+        return $userId > 0 && bms_throttle_take('password_reset', [null, (string)$userId], 5, 3600)['allowed'];
     } catch (BmsThrottleUnavailableException $e) {
         return false;
     }
@@ -132,14 +145,14 @@ function bms_password_recovery_request_reset(string $identifier): string
 
     bms_password_recovery_cleanup();
 
-    if (!bms_password_recovery_allowed($identifier)) {
+    if (!bms_password_recovery_network_allowed()) {
         return bms_password_recovery_public_message();
     }
 
     try {
         $user = bms_password_recovery_find_user($identifier);
         $email = is_array($user) ? trim((string)($user['email'] ?? '')) : '';
-        if ($user && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        if ($user && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && bms_password_recovery_account_allowed((int)$user['id'])) {
             $token = bms_password_recovery_token();
             bms_password_recovery_store_token((int)$user['id'], $token);
             bms_password_recovery_send_email($user, $token);
