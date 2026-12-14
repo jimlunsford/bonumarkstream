@@ -1168,6 +1168,13 @@
       ]
     },
     {
+      "name": "Run analytics collector HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "run": [
+        "php scripts/analytics-collector-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run likes table test",
       "seconds": {"php81-mysql": 8, "php81-mariadb": 3, "php83-mysql": 6, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 6},
       "needs": ["earlier sources"],

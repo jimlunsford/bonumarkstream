@@ -25,12 +25,19 @@ Privacy-First Analytics does not use or store:
 - Visitor IDs, persistent identifiers, or browser fingerprints
 - Unique-visitor or returning-visitor estimates
 - Sessions, individual behavior trails, click tracking, scroll tracking, or time-on-page tracking
-- Raw IP addresses, hashed IP addresses, raw user-agent strings, or user-agent hashes
+- Raw IP addresses, raw user-agent strings, or user-agent hashes
+- Hashed IP addresses in the analytics data. The per-network limit below keeps one, for ten minutes, in the rate-limit table.
 - Full referrer URLs, referrer paths, query strings, fragments, usernames, or ports
 - Arbitrary request parameters or search queries
 - Private content, drafts, scheduled content, admin activity, account activity, login activity, APIs, feeds, sitemaps, cron, installer, or upgrader activity
 
 Only eligible public reading routes load the collector. The collector is same-origin, accepts no read requests, and writes aggregate counters only.
+
+## What it counts
+
+The collector records a view only of something the site shows: Home, the Stream and its archive pages up to the last one, and a Stream post or Page while it is published. A post or Page is recorded under its own address, `/stream/<slug>/` or `/pages/<slug>/`, however the visitor's address spelled it. A view of a draft, a missing post or Page, or an archive page past the last is not recorded.
+
+The collector records at most 60 page views in ten minutes from one network; more are not counted. A network is an IPv4 address or an IPv6 /64. To count the views, each recorded view keeps a hit in `throttle_hits`, the table every rate limit shares. The hit holds a salted hash of the network, never the address itself, and is removed once its ten minutes have passed, as new hits are recorded. The analytics counters hold no address or hash.
 
 ## Data design
 

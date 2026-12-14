@@ -26,6 +26,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Public likes are unauthenticated but rate-limited: 30 a minute per browser and per network. Asking which posts a browser liked names at most 100 posts a request.
 - Mobile shares are limited to 30 in five minutes per network, and registration to 8 failed attempts an hour per network, username, or email address.
 - Search is rate limited per network. The signed-in owner is not limited.
+- With analytics on, the collector records a view only of Home, the Stream and its pages up to the last, and a Stream post or Page while it is published, under its own address. It records at most 60 page views in ten minutes from one network.
 - Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by.
 - Password reset requests and verification email resends are each limited per account, however a request names it, and per network: 5 an hour each. A refused password reset request gets the usual answer and sends no email.
 - Registration creates at most 10 accounts a day from one network, and the site sends at most 50 verification emails a day. Email address changes are limited to 5 a day per account and 5 a day per network, counted whether or not the new address is in use.
