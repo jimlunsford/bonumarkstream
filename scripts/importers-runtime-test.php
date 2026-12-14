@@ -1017,6 +1017,15 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
         @mkdir(bms_public_path('media/2019/03'), 0775, true);
         copy($file, bms_public_path('media/2019/03/harbor-at-dusk.png'));
         copy($file, bms_public_path('media/2019/03/old harbor.png'));
+        // Work 66C: a name finds only a file the library records, so both
+        // files are recorded in it, with their sizes (Work 65E).
+        $record = static function (string $path, string $alt) use ($pdo, $prefix, $owner): int {
+            $pdo->prepare('INSERT INTO `' . $prefix . 'media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1600, 900, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())')
+                ->execute([basename($path), basename($path), $path, 'image/png', (int)filesize(bms_public_path($path)), $alt, '', $owner, bms_media_file_hash(bms_public_path($path)), 'unconfirmed', '']);
+            return (int)$pdo->lastInsertId();
+        };
+        $record('media/2019/03/harbor-at-dusk.png', 'Dusk');
+        $oldHarbor = $record('media/2019/03/old harbor.png', 'Old');
         $html = static fn(string $markdown): string => bms_markdown_to_html($markdown, false);
         bts_out([
             'stored' => (string)$media['public_path'],
@@ -1024,12 +1033,9 @@ bts_section('Addresses in angle brackets (Work 65A)', static function () use ($s
             'named' => [$html('![Dusk](<https://elsewhere.example/Harbor at Dusk.png>)'), $html('![Dusk](https://elsewhere.example/Harbor%20at%20Dusk.png)')],
             'kept' => [$html('![Old](</media/2019/03/old harbor.png>)'), $html('![Old](<https://elsewhere.example/old harbor.png>)')],
             'plain' => [$html('![Old](/media/2019/03/old harbor.png)'), $html('![Old](/media/2019/03/old%20harbor.png)')],
-            'sized' => (static function () use ($pdo, $prefix, $owner, $html): array {
+            'sized' => (static function () use ($oldHarbor, $html): array {
                 // Work 65E: the file in the media library, with its sizes.
-                $path = 'media/2019/03/old harbor.png';
-                $pdo->prepare('INSERT INTO `' . $prefix . 'media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1600, 900, ?, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())')
-                    ->execute(['old harbor.png', 'old harbor.png', $path, 'image/png', (int)filesize(bms_public_path($path)), 'Old', '', $owner, bms_media_file_hash(bms_public_path($path)), 'unconfirmed', '']);
-                $report = bms_media_regenerate_image_variants((int)$pdo->lastInsertId());
+                $report = bms_media_regenerate_image_variants($oldHarbor);
                 return ['generated' => (int)($report['generated_now'] ?? 0), 'html' => [$html('![Old](/media/2019/03/old harbor.png)'), $html('![Old](</media/2019/03/old harbor.png>)')]];
             })(),
         ]);

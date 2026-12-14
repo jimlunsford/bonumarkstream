@@ -517,9 +517,11 @@ function bms_markdown_image_html(string $src, string $alt = '', string $title = 
         }
     }
 
-    if ($cleanSrc === '#' && function_exists('bms_media_public_relative_from_url')) {
+    // An address the page refuses, such as //host/media/..., shows this
+    // site's file at its /media/ path only when that file exists.
+    if ($cleanSrc === '#' && function_exists('bms_media_public_relative_from_url') && function_exists('bms_media_file_exists')) {
         $relative = bms_media_public_relative_from_url($rawSrc);
-        if ($relative !== '' && function_exists('bms_url_path')) {
+        if ($relative !== '' && bms_media_file_exists($relative) && function_exists('bms_url_path')) {
             $cleanSrc = bms_url_path($relative);
         }
     }

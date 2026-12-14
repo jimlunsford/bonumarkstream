@@ -24,7 +24,26 @@ function bms_profile_metadata_plain_text(string $text, int $limit = 160): string
     return bms_stream_limit_text($text, $limit, '…');
 }
 
+/**
+ * What $render returns for text the account $user wrote on its profile. Text
+ * of an account other than the owner's, a Commenter's, finds a Media Library
+ * file only by the file's stored name or its /media/ address
+ * (bms_media_name_rule()).
+ */
+function bms_profile_render_text(?array $user, callable $render): mixed
+{
+    if ($user === null || bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin' || !function_exists('bms_media_with_stored_names')) {
+        return $render();
+    }
+    return bms_media_with_stored_names($render);
+}
+
 function bms_profile_metadata_description(array $user, array $identity): string
+{
+    return (string)bms_profile_render_text($user, static fn(): string => bms_profile_metadata_text_description($user, $identity));
+}
+
+function bms_profile_metadata_text_description(array $user, array $identity): string
 {
     $bio = bms_profile_metadata_plain_text((string)($user['bio'] ?? ''), 160);
     if ($bio !== '') {
@@ -166,7 +185,7 @@ function bms_profile_page_html(?array $user): string
 
     $identity = $user ? bms_profile_identity_for_user((int)$user['id'], $user) : bms_profile_identity_defaults();
     $aboutMarkdown = trim((string)($identity['about_markdown'] ?? ''));
-    $aboutHtml = $aboutMarkdown !== '' ? bms_markdown_to_html($aboutMarkdown, false) : '';
+    $aboutHtml = $aboutMarkdown !== '' ? (string)bms_profile_render_text($user, static fn(): string => bms_markdown_to_html($aboutMarkdown, false)) : '';
     $links = $user ? bms_profile_safe_links(is_array($identity['links'] ?? null) ? $identity['links'] : []) : [];
     $featuredItems = $user ? bms_profile_resolved_featured_items(is_array($identity['featured_items'] ?? null) ? $identity['featured_items'] : []) : [];
     $profilePhotos = $user ? bms_profile_public_photos($identity, (int)$user['id']) : [];

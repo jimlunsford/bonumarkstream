@@ -706,7 +706,7 @@
         "properties": {
           "content": {
             "type": "string",
-            "description": "Markdown or plain text content for the stream post.",
+            "description": "Markdown or plain text content for the stream post. An image names a media library file by its /media/ address or by the file name the library keeps it under; content whose image names one by the name it was uploaded with is refused with media_name_not_allowed (422), and nothing is saved.",
             "maxLength": 5000
           },
           "body": {

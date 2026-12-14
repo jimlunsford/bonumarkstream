@@ -1244,6 +1244,25 @@ function bms_api_embedded_media(array $payload, array $token): array
     ];
 }
 
+/**
+ * Content sent through the Remote API names a Media Library file only by
+ * the file's stored name or its /media/ address (bms_media_name_rule()). A
+ * saved post is shown as the owner's own content is, which also takes the
+ * name a file was uploaded with, so content whose images would show a
+ * library file by another name is refused before anything is saved.
+ */
+function bms_api_check_media_names(string $body): void
+{
+    if ($body === '' || (stripos($body, '![') === false && stripos($body, '<img') === false && stripos($body, '&lt;img') === false)) {
+        return;
+    }
+    $shown = bms_markdown_to_html($body, false);
+    $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, false));
+    if (!hash_equals($stored, $shown)) {
+        throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
+    }
+}
+
 function bms_api_body_with_embedded_media(string $body, string $mediaMarkdown, string $position = 'after'): string
 {
     $body = trim($body);
@@ -1568,6 +1587,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     $body = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
     $body = str_replace(["\r\n", "\r"], "\n", $body);
     $body = trim($body);
+    bms_api_check_media_names($body);
 
     $embeddedMedia = bms_api_embedded_media($payload, $token);
     $mediaGallery = bms_normalize_media_gallery($embeddedMedia['gallery'] ?? []);
