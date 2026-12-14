@@ -44,6 +44,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - An image finds a Media Library file only by a whole name. In a Commenter's About text and in content sent through the Remote API, it finds a file only by the file's `/media/` address or the name the library keeps it under, not by the name it was uploaded with; the Remote API refuses content that names a file that way.
 - Profile pictures and covers are re-encoded without their metadata, as post photos are, and Strict privacy mode refuses one it cannot clean. Pages show a profile picture, cover or Profile photo only through copies made without metadata, never the stored file.
 - An image is refused before anything decodes it when processing it would take more memory than PHP has left: 8 bytes for each pixel.
+- With Strict privacy on, restoring an export cleans every image again, whatever privacy status the export gives it.
 - SVG uploads are blocked.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
 - Upgrade and theme packages are held to their size limits by the bytes written as they are unpacked, not only by the sizes the ZIP lists.
