@@ -52,6 +52,13 @@ bms_upsert_database_content(['slug' => 'tricky-photo', 'title' => 'Tricky photo'
 bms_upsert_database_content(['slug' => 'later-photo', 'title' => 'Later photo', 'description' => '', 'body' => "Another photo.\n\n![later](/media/2026/01/three.png)", 'date' => '2026-03-03', 'stream_created_at' => '2026-03-03 09:00:00'], 'published', 'later-photo.md', $owner);
 bms_upsert_database_content(['slug' => 'attached-photo', 'title' => 'Attached photo', 'description' => '', 'body' => 'A post with its photo attached.', 'featured_media' => 'media/2026/01/four.png', 'date' => '2026-03-02', 'stream_created_at' => '2026-03-02 09:00:00'], 'published', 'attached-photo.md', $owner);
 bms_upsert_database_content(['slug' => 'photo-gallery', 'title' => 'Photo gallery', 'description' => '', 'body' => 'Three photos.', 'featured_media' => 'media/2026/01/two.png', 'media_gallery' => ['media/2026/01/two.png', 'media/2026/01/three.png', 'media/2026/01/four.png'], 'date' => '2026-03-01', 'stream_created_at' => '2026-03-01 09:00:00'], 'published', 'photo-gallery.md', $owner);
+// Each post is published at a fixed time, so the order does not depend on
+// the clock's second when each was saved. The places are computed again
+// from these values, as the direct UPDATE does not refresh them.
+foreach (['tricky-photo' => '2026-03-04 09:00:00', 'later-photo' => '2026-03-03 09:00:00', 'attached-photo' => '2026-03-02 09:00:00', 'photo-gallery' => '2026-03-01 09:00:00'] as $slug => $time) {
+    $pdo->prepare('UPDATE `' . $prefix . 'posts` SET created_at = ?, published_at = ? WHERE slug = ?')->execute([$time, $time, $slug]);
+}
+bms_stream_sort_keys_refresh_all();
 bts_out(['owner' => $owner]);
 PHP);
 
