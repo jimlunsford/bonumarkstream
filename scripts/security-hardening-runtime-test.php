@@ -611,7 +611,8 @@ bts_section('A theme without layouts', static function () use ($site, $root, $ba
     bts_check_same(array_map(static fn(?string $value): ?string => $value === null ? null : str_replace($base, '{site}', $value), $tags), [
         'og:type' => 'profile', 'profile:username' => 'owner',
         'twitter:card' => 'summary_large_image', 'og:url' => '{site}/profile/owner',
-        'og:image' => '{site}/' . $cover, 'og:image:alt' => $name . ' profile cover', 'twitter:image:alt' => $name . ' profile cover',
+        // The cover is shown through its copy made without metadata (Work 66C).
+        'og:image' => '{site}/media/_generated/profile-covers/' . $ownerId . '/cover-fixture-900w.png', 'og:image:alt' => $name . ' profile cover', 'twitter:image:alt' => $name . ' profile cover',
     ], 'The Profile head under a theme without layouts');
     bts_check((string)$description !== '' && bms_security_runtime_meta($xpath, 'property', 'og:description') === $description && bms_security_runtime_meta($xpath, 'name', 'twitter:description') === $description, 'Under a theme without layouts the Profile\'s description, Open Graph description and Twitter description agree');
     $scripts = $xpath->query('//head/script[@type="application/ld+json"][@data-bonumark-profile-metadata]');

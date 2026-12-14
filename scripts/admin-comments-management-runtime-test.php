@@ -686,9 +686,12 @@ bts_section('Commenter accounts', static function () use ($site, &$owner, $pdo, 
             $pictures[] = bms_comments_test_text($xpath->query('//*[@id="' . $item->getAttribute('aria-labelledby') . '"]')->item(0)) . ': ' . $image->getAttribute('src') . ' "' . $image->getAttribute('alt') . '"';
         }
     }
+    // The picture is shown through its copy made without metadata (Work 66C).
+    $shown = '/media/_generated/avatars/' . $made['avatarfixture'] . '/avatar-1w.png';
     $jar = [];
-    $served = bts_request($site, '/' . $picture, $jar);
-    bts_check($pictures === ['Avatar Fixture: /' . $picture . ' "Avatar Fixture"'] && $served['status'] === 200 && $served['body'] === $pictureBytes,
+    $served = bts_request($site, $shown, $jar);
+    $size = $served['status'] === 200 ? @getimagesizefromstring($served['body']) : false;
+    bts_check($pictures === ['Avatar Fixture: ' . $shown . ' "Avatar Fixture"'] && is_array($size) && $size[0] === 1 && $size[1] === 1 && $size['mime'] === 'image/png',
         'An account with a profile picture shows it in its record, and the others show none (' . implode('; ', $pictures) . ')');
     $listed = bts_run($site, <<<'PHP'
         require_once __DIR__ . '/_bonumark_stream/app/auth.php';
