@@ -326,17 +326,18 @@ bts_check(bms_system_test_nodes($tasksScreen,'.//table')===[],'Scheduled Tasks s
 $lock=$root.'/_bonumark_stream/tmp/scheduled-tasks.lock';if(is_file($lock)){unlink($lock);}mkdir($lock);
 $post('scheduled-tasks',['scheduled_tasks_action'=>'run_now']);$html=$get('scheduled-tasks')['body'];rmdir($lock);
 bts_expect(str_contains($html,'Could not create the scheduled-task lock file.'),'Manual runner failure is reported honestly');
+require_once $root . '/_bonumark_stream/app/scheduler.php';
 $keys=[];
 $webCron=static function(string $html):array{$screen=bms_system_test_screen($html);$section=bms_system_test_section($screen,'Protected web cron');return $section===null?[]:[bms_system_test_texts($screen,'./div/span',$section),bms_system_test_texts($screen,'.//button',$section)];};
 $webCronStates=['before'=>$webCron($get('scheduled-tasks')['body'])];
 for($i=0;$i<2;$i++) {
     $post('scheduled-tasks',['scheduled_tasks_action'=>'generate_web_cron_key']);$html=$get('scheduled-tasks')['body'];$webCronStates[]=$webCron($html);
     preg_match('/id="web-cron-key"[^>]*value="([^"]+)"/',$html,$m);$key=$m[1]??'';
-    bts_expect(strlen($key)===64 && password_verify($key,$setting('scheduled_tasks_web_cron_key_hash')),'Synthetic cron key generated and stored only as a hash');
+    bts_expect(strlen($key)===64 && hash_equals(bms_scheduled_tasks_web_cron_key_digest($key),$setting('scheduled_tasks_web_cron_key_hash')) && !str_contains($setting('scheduled_tasks_web_cron_key_hash'),$key),'Synthetic cron key generated and stored only as a keyed hash');
     bts_expect(str_contains($html,'X-Bonumark-Cron-Key:') && str_contains($html,'interrupts'),'One-time reveal retains header command and rotation warning');
     bts_expect(!str_contains($get('scheduled-tasks')['body'],$key),'Cron key is not redisplayed');$keys[]=$key;
 }
-bts_expect($keys[0]!==$keys[1] && !password_verify($keys[0],$setting('scheduled_tasks_web_cron_key_hash')),'Rotation invalidates previous synthetic key');
+bts_expect($keys[0]!==$keys[1] && !hash_equals(bms_scheduled_tasks_web_cron_key_digest($keys[0]),$setting('scheduled_tasks_web_cron_key_hash')),'Rotation invalidates previous synthetic key');
 $post('scheduled-tasks',['scheduled_tasks_action'=>'disable_web_cron']);
 bts_expect($setting('scheduled_tasks_web_cron_enabled')==='0' && $setting('scheduled_tasks_web_cron_key_hash')==='','Disable removes cron key and enablement');unset($keys,$key,$html);
 $webCronStates['after']=$webCron($get('scheduled-tasks')['body']);

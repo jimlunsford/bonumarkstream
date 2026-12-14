@@ -123,8 +123,8 @@ function bms_security_salt(): string
 
 /**
  * The salted hash of $value for $purpose: of a client address or network, a
- * browser's User-Agent, a like key, an API token, or a rate-limit key. This
- * is the only place they are made.
+ * browser's User-Agent, a like key, an API token, the web cron key, or a
+ * rate-limit key. This is the only place they are made.
  *
  * Each purpose keeps the construction it has always had, so a hash stored by
  * an earlier version still matches the hash made now, and without a salt
@@ -153,6 +153,8 @@ function bms_salted_hash(string $purpose, string $value): string
         // The keys of rate limits, kept in throttle_hits for their window;
         // see throttle.php.
         'throttle' => hash_hmac('sha256', "throttle\0" . $value, $salt),
+        // Stored: the scheduled_tasks_web_cron_key_hash setting (scheduler.php).
+        'web-cron-key' => hash_hmac('sha256', "web-cron-key\0" . $value, $salt),
         default => throw new InvalidArgumentException('Unknown salted hash purpose: ' . $purpose),
     };
 }
@@ -190,6 +192,6 @@ function bms_security_salt_check_item(): array
     return [
         'label' => 'Security salt',
         'status' => 'warn',
-        'message' => $problem . ' To set one, put a random value of at least ' . $length . ' characters in security_salt, for example the output of php -r \'echo bin2hex(random_bytes(32));\'. Bonumark Stream never changes the salt itself. Changing it resets what was stored with the old one: remembered devices and everyone signed in must sign in again, API tokens must be created again, browsers can like a post they already liked, stored comment and API log hashes stop matching new ones, the SMTP password must be entered again, and an ActivityPub signing key must be rotated.',
+        'message' => $problem . ' To set one, put a random value of at least ' . $length . ' characters in security_salt, for example the output of php -r \'echo bin2hex(random_bytes(32));\'. Bonumark Stream never changes the salt itself. Changing it resets what was stored with the old one: remembered devices and everyone signed in must sign in again, API tokens and the web cron key must be created again, browsers can like a post they already liked, stored comment and API log hashes stop matching new ones, the SMTP password must be entered again, and an ActivityPub signing key must be rotated.',
     ];
 }

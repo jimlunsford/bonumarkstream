@@ -729,6 +729,13 @@
       ]
     },
     {
+      "name": "Run web cron key HTTP regression test",
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
+      "run": [
+        "php scripts/web-cron-key-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run migration 0030 upgrade test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 1},
       "run": [

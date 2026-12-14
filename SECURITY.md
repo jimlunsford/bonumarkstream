@@ -39,6 +39,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.
 - Remote Posting API tokens are scoped and stored as hashes.
+- Web cron is disabled by default. Its key is stored as a keyed hash made with the security salt, and each network may try 10 wrong keys in 10 minutes.
 - The SMTP password is stored encrypted with a key derived from the installation security salt in `config.php`, and no export includes it.
 - System Check warns when the security salt in `config.php` is empty, shorter than the installer writes, or the `config.sample.php` placeholder. Bonumark never changes the salt.
 - Public sign-in shows the same message for an unknown, pending, or inactive account and a wrong password, and every attempt counts toward the throttle. Sign-in checks a username no active account has against a fixed hash at the cost PHP gives new passwords, so it does the same work as a wrong password, and a password holding a NUL byte signs in to no account. When PHP's default would hash a password differently than its stored hash, signing in stores a new hash of it. Resetting your own password in Admin needs your current password.
