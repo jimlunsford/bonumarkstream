@@ -194,9 +194,10 @@ function bms_rebind_current_session(int $userId, ?int $version): void
 }
 
 /**
- * Sign out every other session and remembered device of the current account.
- * This browser stays signed in. When it was remembered, it stays remembered
- * under a new cookie, so a copy of its earlier cookie no longer signs in.
+ * Sign out every other session and remembered device of the current account,
+ * and stop its unused password reset links from working. This browser stays
+ * signed in. When it was remembered, it stays remembered under a new
+ * cookie, so a copy of its earlier cookie no longer signs in.
  */
 function bms_sign_out_other_devices(): void
 {
@@ -213,6 +214,7 @@ function bms_sign_out_other_devices(): void
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $cookie = bms_remember_renew_devices($userId);
+        bms_retire_password_reset_links($userId);
         $version = bms_bump_user_session_version($userId);
         if ($startedTransaction) {
             $pdo->commit();

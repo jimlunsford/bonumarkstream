@@ -136,8 +136,24 @@ function bms_update_current_user_account(string $username, string $email = '', s
             . (bms_users_has_column('email_normalized') ? ', email_normalized = NULL' : '')
             . bms_users_pending_email_clear_sql();
     }
-    $stmt = bms_db()->prepare($sql . ', updated_at = NOW() WHERE id = :id');
-    $stmt->execute($params);
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $pdo->prepare($sql . ', updated_at = NOW() WHERE id = :id')->execute($params);
+        if ($emailChange !== 'none') {
+            // A reset link sent to the current address stops working once a
+            // change of address is asked for or the address is removed.
+            bms_retire_password_reset_links($currentId);
+        }
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
 
     if ($emailChange === 'removed') {
         bms_users_claim_unique_emails();
@@ -166,14 +182,16 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
         throw new RuntimeException('New password and confirmation do not match.');
     }
 
-    // Every remembered device of the account is forgotten with the old
-    // password. This session made the change, so it stays signed in, and
-    // this browser stays remembered, under a new cookie, when it was.
+    // Every remembered device and unused reset link of the account is
+    // forgotten with the old password. This session made the change, so it
+    // stays signed in, and this browser stays remembered, under a new
+    // cookie, when it was.
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $version = bms_store_user_password($currentId, $newPassword);
         $cookie = bms_remember_renew_devices($currentId);
+        bms_retire_password_reset_links($currentId);
         if ($startedTransaction) {
             $pdo->commit();
         }

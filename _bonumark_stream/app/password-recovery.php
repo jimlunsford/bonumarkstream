@@ -99,8 +99,7 @@ function bms_password_recovery_url(string $token): string
 function bms_password_recovery_store_token(int $userId, string $token): void
 {
     $pdo = bms_db();
-    $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
-    $stmt->execute(['user_id' => $userId]);
+    bms_retire_password_reset_links($userId);
 
     $stmt = $pdo->prepare('INSERT INTO ' . bms_table('password_reset_tokens') . ' (user_id, token_hash, requested_ip_hash, expires_at, used_at, created_at) VALUES (:user_id, :token_hash, :requested_ip_hash, DATE_ADD(NOW(), INTERVAL 1 HOUR), NULL, NOW())');
     $stmt->execute([
@@ -218,8 +217,7 @@ function bms_password_recovery_reset_password(string $token, string $newPassword
             'status' => 'active',
         ]);
 
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
-        $stmt->execute(['user_id' => (int)$row['user_id']]);
+        bms_retire_password_reset_links((int)$row['user_id']);
         // Every session signed in with the old password is signed out.
         $version = bms_bump_user_session_version((int)$row['user_id']);
         bms_revoke_user_remember_tokens((int)$row['user_id']);

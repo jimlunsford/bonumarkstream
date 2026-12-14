@@ -749,6 +749,8 @@ function bms_account_confirm_email_change(string $token): array
     if ($update->rowCount() < 1) {
         throw new RuntimeException('Email confirmation link is invalid or expired.');
     }
+    // A reset link sent to the earlier address stops working.
+    bms_retire_password_reset_links($userId);
 
     // The old address may now be held by exactly one other account.
     bms_users_claim_unique_emails();

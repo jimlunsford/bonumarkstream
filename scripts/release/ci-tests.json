@@ -221,7 +221,7 @@
     },
     {
       "name": "Run remembered devices HTTP regression test",
-      "seconds": {"php81-mysql": 16, "php81-mariadb": 9, "php83-mysql": 14, "php83-mariadb": 10, "php84-mariadb": 15, "php85-mysql": 19},
+      "seconds": {"php81-mysql": 19, "php81-mariadb": 11, "php83-mysql": 17, "php83-mariadb": 12, "php84-mariadb": 18, "php85-mysql": 23},
       "run": [
         "php scripts/remember-me-runtime-test.php"
       ]
@@ -242,9 +242,16 @@
     },
     {
       "name": "Run account mail limits HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
+      "seconds": {"php81-mysql": 11, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 12, "php85-mysql": 13},
       "run": [
         "php scripts/account-mail-limits-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run password reset links HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
+      "run": [
+        "php scripts/reset-links-runtime-test.php"
       ]
     },
     {

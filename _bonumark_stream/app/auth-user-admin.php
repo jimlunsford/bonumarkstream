@@ -216,6 +216,10 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     try {
         $stmt->execute($params);
         bms_end_user_sessions_on_status_change($id, (string)($existing['status'] ?? ''), $status);
+        if ($emailChanged) {
+            // A reset link sent to the earlier address stops working.
+            bms_retire_password_reset_links($id);
+        }
         if ($startedTransaction) {
             $pdo->commit();
         }
@@ -266,13 +270,15 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     }
     bms_validate_password_policy($password, (string)($user['username'] ?? ''), (string)($user['email'] ?? ''));
 
-    // Every remembered device of the account is forgotten. Your own reset
-    // keeps this browser remembered, under a new cookie, as the screen says.
+    // Every remembered device and unused reset link of the account is
+    // forgotten. Your own reset keeps this browser remembered, under a new
+    // cookie, as the screen says.
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
         $version = bms_store_user_password($id, $password);
         $cookie = bms_remember_renew_devices($id);
+        bms_retire_password_reset_links($id);
         if ($startedTransaction) {
             $pdo->commit();
         }
@@ -284,15 +290,23 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     }
     bms_remember_finish_renewal($id, $cookie);
 
-    try {
-        $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
-        $stmt->execute(['user_id' => $id]);
-    } catch (Throwable $e) {
-        // Password reset token cleanup should not block an admin password reset.
-    }
-
     // Resetting your own password from Admin keeps this session signed in.
     bms_rebind_current_session($id, $version);
+}
+
+/**
+ * Mark every password reset link of an account that has not been used as
+ * used, so none of them sets a password any more. Each credential change
+ * calls it: a new password, Sign out all other devices, and a change of the
+ * account's email address.
+ */
+function bms_retire_password_reset_links(int $userId): void
+{
+    if ($userId < 1) {
+        return;
+    }
+    bms_db()->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL')
+        ->execute(['user_id' => $userId]);
 }
 
 /**
