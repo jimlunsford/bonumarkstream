@@ -23,7 +23,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Admin routes require login and capability checks. Each Admin screen and action is listed with what it needs, and Admin refuses a file it does not list.
 - Mutating admin actions use CSRF protection.
 - Public comments use CSRF protection and are rate limited per account and per network. The owner can hold a new commenter's first comment for review.
-- Public likes are unauthenticated but rate-limited: 30 a minute per browser and per network.
+- Public likes are unauthenticated but rate-limited: 30 a minute per browser and per network. Asking which posts a browser liked names at most 100 posts a request.
 - Mobile shares are limited to 30 in five minutes per network, and registration to 8 failed attempts an hour per network, username, or email address.
 - Search is rate limited per network. The signed-in owner is not limited.
 - Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by.

@@ -42,10 +42,13 @@ try {
     if ($method === 'GET') {
         $raw = (string)($_GET['slugs'] ?? $_GET['slug'] ?? '');
         $slugs = preg_split('/[\s,]+/', $raw) ?: [];
-        $slugs = array_values(array_filter(array_map('bms_slugify', $slugs)));
+        $slugs = array_values(array_unique(array_filter(array_map('bms_slugify', $slugs))));
 
         if (!$slugs) {
             bms_stream_like_json(['ok' => false, 'message' => 'Missing stream posts.'], 400);
+        }
+        if (count($slugs) > BMS_STREAM_LIKE_STATUS_MAX_POSTS) {
+            bms_stream_like_json(['ok' => false, 'message' => 'Ask about at most ' . BMS_STREAM_LIKE_STATUS_MAX_POSTS . ' stream posts at a time.'], 400);
         }
 
         $data = bms_stream_like_status_for_slugs($slugs);

@@ -354,6 +354,8 @@
   var publicInteractionEpoch = 0;
   var publicInteractionRequest = 0;
   var publicInteractionRefreshPending = false;
+  // The like-status endpoint answers at most 100 posts a request, so a longer page asks in turns.
+  var likeStatusBatchSize = 100;
 
   function syncPublicCommentCount(slug, count) {
     if (typeof count !== 'number' || count < 0) { return; }
@@ -400,19 +402,27 @@
 
     var epoch = publicInteractionEpoch;
     var request = ++publicInteractionRequest;
-    var candidates = likeEndpointCandidates(buttons[0]);
-    return tryLikeEndpoints(candidates, function (endpoint) {
-      return endpointUrl(endpoint, {
-        slugs: unique.join(','),
-        _: Date.now()
+    function current() {
+      return epoch === publicInteractionEpoch && request === publicInteractionRequest;
+    }
+    function ask(start) {
+      if (start >= unique.length || !current()) { return; }
+      var batch = unique.slice(start, start + likeStatusBatchSize);
+      return tryLikeEndpoints(likeEndpointCandidates(buttons[0]), function (endpoint) {
+        return endpointUrl(endpoint, {
+          slugs: batch.join(','),
+          _: Date.now()
+        });
+      }, function () {
+        return { method: 'GET' };
+      }).then(function (json) {
+        if (!current()) { return; }
+        var data = json.data || {};
+        Object.keys(data).forEach(function (slug) { syncPublicInteractions(slug, data[slug]); });
+        return ask(start + likeStatusBatchSize);
       });
-    }, function () {
-      return { method: 'GET' };
-    }).then(function (json) {
-      if (epoch !== publicInteractionEpoch || request !== publicInteractionRequest) { return; }
-      var data = json.data || {};
-      Object.keys(data).forEach(function (slug) { syncPublicInteractions(slug, data[slug]); });
-    }).catch(function () {
+    }
+    return Promise.resolve(ask(0)).catch(function () {
       // Like status hydration is progressive enhancement. If every endpoint check fails,
       // keep the baked-in count visible and avoid changing the public card layout.
     });

@@ -51,6 +51,9 @@ function bms_stream_like_visitor_hash(bool $create = false): string
     return bms_salted_hash('like-key', $key);
 }
 
+/** The most stream posts one like-status request can ask about. A page shows at most 100 posts. */
+const BMS_STREAM_LIKE_STATUS_MAX_POSTS = 100;
+
 /** Thrown when a browser or client address has made too many like requests. */
 final class BmsLikeRateLimitException extends RuntimeException
 {
