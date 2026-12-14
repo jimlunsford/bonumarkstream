@@ -15,8 +15,9 @@
  *
  * Reading changes nothing. bms_editor_recovery_restore() puts an earlier
  * block back only when the owner asks, through the body save that Quick edit
- * and Link Recovery use (bms_update_post_body()), after the version before it
- * is kept as a revision.
+ * and Link Recovery use (bms_update_post_body()). Once the restore is
+ * written, the version before it is kept as a revision; a restore that is
+ * refused writes nothing and keeps no revision.
  *
  * How a block is found. The revisions of a post are read newest first, and
  * each is compared with the text saved after it (for the newest, the current

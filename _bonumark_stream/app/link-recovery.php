@@ -11,8 +11,9 @@
  *
  * Reading changes nothing. bms_link_recovery_restore() puts original
  * addresses back only when the owner asks, through the body save that Quick
- * edit uses (bms_update_post_body()), after the version before it is kept as
- * a revision.
+ * edit uses (bms_update_post_body()). Once the restore is written, the
+ * version before it is kept as a revision; a restore that is refused writes
+ * nothing and keeps no revision.
  *
  * Links are read the way the public renderer reads them
  * (bms_inline_markdown()): code blocks and code spans hold no links, images

@@ -6,7 +6,7 @@ This file lists the public releases from v0.5.77 on and the development builds f
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes everything in the unreleased v0.8.4, v0.8.5, and v0.8.6 builds.
 
-Packages sign-in throttling, sessions that end when a password changes, unique account email addresses, comment rate limits, an encrypted SMTP password, content-only export and import, a one-time setup key for fresh installs, stricter theme package rules, server rules for media and theme assets, and other hardening. Adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [v0.8.7 development build notes](docs/releases/v0.8.7.md) before upgrading.
+Packages sign-in throttling, sessions that end when a password changes, unique account email addresses, comment rate limits, an encrypted SMTP password, Import restoring content only (an export is not a backup, and the Database and Full exports hold a private copy of the whole database), a one-time setup key for fresh installs, stricter theme package rules, server rules for media and theme assets, and other hardening. Adds database migration `0029_accounts_sessions_and_limits`. Read the owner actions in the [v0.8.7 development build notes](docs/releases/v0.8.7.md) before upgrading.
 
 ## 0.8.6 - Security Hardening and Content Portability Development Build
 

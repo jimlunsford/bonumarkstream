@@ -13,8 +13,11 @@
  * --finish finishes an upgrade whose SQL migrations have run: it runs the
  * PHP steps of this release's migrations that are pending
  * (bms_finish_migration_steps()), then finishes the site files as --run
- * does. It runs no SQL migration, and does nothing while one is pending or
- * an upgrade recovery is recorded. The deployment check runs it at the end
+ * does. It runs no SQL migration. It does nothing while an upgrade recovery
+ * is recorded, or while an SQL migration is pending and so is a PHP step.
+ * When every pending migration is SQL only, it has no PHP step to run: it
+ * lists the pending migrations, finishes the site files, and exits 0, and
+ * --run applies them. The deployment check runs it at the end
  * of an upgrade by scripts/deploy-update.php, whose process runs the code of
  * the version it replaced, with --upgrade-backup naming that upgrade's
  * backup folder: a folder rules file the owner had edited, which the upgrade

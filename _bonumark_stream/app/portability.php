@@ -2,12 +2,13 @@
 /**
  * Content portability: the Bonumark export format and how Import restores it.
  *
- * Export and Import are content-only. They carry Stream Posts, Pages, and the
- * media library, and a Full export carries their revisions too (see
- * bms_portability_revision_document()). They never carry comments,
+ * Import is content-only. It restores Stream Posts, Pages, and the media
+ * library, and from a Full export their revisions too (see
+ * bms_portability_revision_document()). It never restores comments,
  * accounts, settings, analytics, Profiles, the Local Places directory, or
- * ActivityPub state. Server backups of the database and files are the full
- * recovery path.
+ * ActivityPub state. The Database and Full exports also hold a private SQL
+ * copy of the whole database (export-builder.php), which Import never runs.
+ * Server backups of the database and files are the full recovery path.
  */
 require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/media.php';

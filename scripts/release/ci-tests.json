@@ -81,6 +81,7 @@
         "php scripts/admin-flash-exception-test.php",
         "php scripts/admin-error-messages-test.php",
         "php scripts/stream-order-test.php",
+        "php scripts/shared-helpers-test.php",
         "php scripts/editor-recovery-alignment-test.php",
         "php scripts/palette-consistency-test.php",
         "php scripts/admin-css-test.php",

@@ -17,7 +17,7 @@ Release history is maintained in [CHANGELOG.md](CHANGELOG.md).
 
 Bonumark Stream is a lightweight PHP/MySQL publishing system for short posts, notes, links, photos, pages, comments, profiles, likes, feeds, imports, exports, and owner-controlled site presentation.
 
-The normal runtime is database-first and dynamically rendered. Markdown remains part of the system for import, export, and portability, but it is not the runtime source of truth. Export and Import are content-only: they move posts, Pages, and media between sites, not comments, accounts, settings, or analytics. Server backups of the database and files are the full recovery path.
+The normal runtime is database-first and dynamically rendered. Markdown remains part of the system for import, export, and portability, but it is not the runtime source of truth. Import is content-only: it brings an export's posts, Pages, revisions, and media into a site, not its comments, accounts, settings, or analytics. The Database and Full exports hold a copy of the whole database, accounts and their password hashes included, so keep them private. Server backups of the database and files are the full recovery path.
 
 Bonumark Stream is intentionally not a social network and not a multi-author publishing platform. The Admin account owns publishing. Optional Commenter accounts can participate through comments and profile/account features when enabled.
 
@@ -127,7 +127,7 @@ ActivityPub requires a root-level HTTPS site, domain-root WebFinger routing, Ope
 
 - Database-first runtime
 - Markdown import/export
-- Bonumark import/export tooling for content-only portability (posts, Pages, and media; not a backup)
+- Bonumark export and import, to move posts, Pages, revisions, and media between sites (not a backup; the Database and Full exports also hold a private copy of the whole database)
 - Optional static export
 - Owner-controlled Profile export
 - Upgrade backups and recovery boundaries
@@ -217,7 +217,7 @@ Apache and LiteSpeed use the included `.htaccess` rules. Nginx deployments can u
 
 1. Download the latest release ZIP.
 2. Upload the package contents to the target web root or subdirectory.
-3. Visit `install.php`, then open `_bonumark_stream/setup-key.php` with your file manager or FTP and enter the one-time setup key it contains.
+3. Visit `install.php`. From v0.8.7 on, the installer first asks for a one-time setup key: open `_bonumark_stream/setup-key.php` with your file manager or FTP and enter the key it contains. Earlier releases, such as v0.8.3, ask for none.
 4. Confirm the server checks and enter the database connection details.
 5. Create the first Admin account.
 6. Complete installation and sign in at `/admin/`.
@@ -248,7 +248,7 @@ Bonumark Stream includes:
 - Rate-limited public likes, comments, and search
 - Sign-in throttling per username and network, with no lockout of a username by itself
 - Sessions that end when the account's password changes or the owner signs out other devices
-- One account per email address, with password-confirmed, verified email changes
+- One account per email address; changing your own address needs your current password, and on Account and Admin → Account the new address must be confirmed by email
 - Validated media uploads with SVG uploads blocked
 - Hashed Remote Posting API tokens
 - Code-free theme package validation
