@@ -307,16 +307,16 @@ function bms_render_pinned_stream_posts(array $pages): string
 
 function bms_render_stream_cards(array $pages, bool $pinned = false): string
 {
-    $items = '';
     $counts = bms_public_preview_mode() ? [] : bms_public_interaction_counts_for_slugs(array_column($pages, 'slug'));
-    foreach ($pages as $index => $page) {
-        $page['_public_interaction_counts'] = $counts[(string)($page['slug'] ?? '')] ?? ['likes' => 0, 'comments' => 0];
-        $items .= bms_render_stream_card($page, false, (int)$index, $pinned);
-    }
-
-    if ($items !== '') {
-        $items = bms_markdown_prioritize_first_image($items);
-    }
+    // The first image of the list loads at once, with high priority.
+    $items = bms_with_first_image_priority(static function () use ($pages, $counts, $pinned): string {
+        $items = '';
+        foreach ($pages as $index => $page) {
+            $page['_public_interaction_counts'] = $counts[(string)($page['slug'] ?? '')] ?? ['likes' => 0, 'comments' => 0];
+            $items .= bms_render_stream_card($page, false, (int)$index, $pinned);
+        }
+        return $items;
+    });
 
     return $items;
 }
@@ -616,6 +616,10 @@ function bms_stream_link_preview_view_data(array $page): ?array
         $payload['title'] = (string)(parse_url((string)$payload['url'], PHP_URL_HOST) ?: $payload['url']);
     }
     $payload['page'] = $page;
+    // The first image of a list or post loads at once, with high priority.
+    $priority = trim((string)($payload['image'] ?? '')) !== '' && bms_image_priority_take();
+    $payload['image_loading'] = $priority ? 'eager' : 'lazy';
+    $payload['image_fetchpriority'] = $priority ? 'high' : '';
     return $payload;
 }
 
@@ -656,13 +660,15 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
         $body = $indent[1] . $body;
     }
     $bodyHtml = $body !== '' ? bms_markdown_to_html($body) : '';
+    // The parts are made in the order the card shows them, so the first
+    // image made is the first shown (bms_with_first_image_priority()).
+    $locationHtml = bms_render_stream_location($page);
+    $linkPreviewHtml = bms_render_stream_link_preview($page);
     $mediaOptions = [
         'loading' => 'lazy',
         'fetchpriority' => '',
     ];
     $mediaHtml = bms_render_stream_media_attachment($page, $mediaOptions);
-    $linkPreviewHtml = bms_render_stream_link_preview($page);
-    $locationHtml = bms_render_stream_location($page);
     $slug = (string)($page['slug'] ?? '');
     $publicCounts = $previewMode ? ['likes' => 0, 'comments' => 0] : ($page['_public_interaction_counts'] ?? bms_public_interaction_counts_for_slug($slug));
     $likeCount = $publicCounts['likes'];
@@ -788,11 +794,9 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
 
 function bms_render_stream_card(array $page, bool $single = false, int $index = 0, bool $pinned = false): string
 {
-    $html = bms_render_public_theme_template('card', bms_stream_card_view_data($page, $single, $index, $pinned));
-    if ($single && $html !== '') {
-        $html = bms_markdown_prioritize_first_image($html);
-    }
-    return $html;
+    $render = static fn(): string => (string)bms_render_public_theme_template('card', bms_stream_card_view_data($page, $single, $index, $pinned));
+    // A single post's first image loads at once, with high priority.
+    return $single ? bms_with_first_image_priority($render) : $render();
 }
 
 function bms_stream_seo_title(array $page): string

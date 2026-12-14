@@ -881,6 +881,13 @@
       ]
     },
     {
+      "name": "Run first image priority HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/first-image-priority-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run share tags HTTP regression test",
       "seconds": {"php81-mysql": 10, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 8, "php85-mysql": 9},
       "run": [

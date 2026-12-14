@@ -5,12 +5,15 @@ $title = (string)($data['title'] ?? $url);
 $description = (string)($data['description'] ?? '');
 $image = (string)($data['image'] ?? '');
 $siteName = (string)($data['site_name'] ?? '');
+// The first image of a list or post loads at once, with high priority.
+$imageLoading = (string)($data['image_loading'] ?? '') === 'eager' ? 'eager' : 'lazy';
+$imagePriority = (string)($data['image_fetchpriority'] ?? '') === 'high' ? ' fetchpriority="high"' : '';
 $previewClasses = 'stream-link-preview ledger-link-preview' . ($image === '' ? ' no-image' : ' has-image');
 ?>
 <?php if ($url !== ''): ?>
   <a class="<?= htmlspecialchars($previewClasses, ENT_QUOTES, 'UTF-8') ?>" href="<?= htmlspecialchars($url, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener nofollow">
     <?php if ($image !== ''): ?>
-      <span class="stream-link-preview-image ledger-link-preview-image"><img src="<?= htmlspecialchars($image, ENT_QUOTES, 'UTF-8') ?>" alt="" loading="lazy"></span>
+      <span class="stream-link-preview-image ledger-link-preview-image"><img src="<?= htmlspecialchars($image, ENT_QUOTES, 'UTF-8') ?>" alt="" loading="<?= $imageLoading ?>"<?= $imagePriority ?>></span>
     <?php endif; ?>
     <span class="stream-link-preview-body ledger-link-preview-body">
       <?php if ($siteName !== ''): ?><span class="stream-link-preview-site ledger-link-preview-site"><?= htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
