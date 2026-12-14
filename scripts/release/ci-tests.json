@@ -389,6 +389,13 @@
       ]
     },
     {
+      "name": "Run Mail login warning HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
+      "run": [
+        "php scripts/mail-login-warning-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Theme Settings test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
