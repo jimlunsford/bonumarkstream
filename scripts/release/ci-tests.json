@@ -1212,6 +1212,13 @@
       ]
     },
     {
+      "name": "Run image memory limit HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/image-memory-limit-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run upgrades from every public release to the release package",
       "seconds": {"php81-mysql": 213, "php81-mariadb": 182, "php83-mysql": 318, "php83-mariadb": 319, "php84-mariadb": 200, "php85-mysql": 258},
       "strict": true,

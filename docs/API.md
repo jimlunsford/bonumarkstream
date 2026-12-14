@@ -401,6 +401,7 @@ Remote media uploads only work when all of these are true:
 - The token has the `media:upload` scope.
 - The uploaded file passes the existing Bonumark media validation rules.
 - The uploaded file is an image. Non-image media remains admin-only in this pass.
+- The image fits the memory the server has to process it: its width × height × 8 bytes is no more than the memory PHP has left. A larger one is refused with `media_upload_invalid` and a message that names the size to resize it to. See `docs/MEDIA-PRIVACY.md`.
 
 Multipart form request fields:
 

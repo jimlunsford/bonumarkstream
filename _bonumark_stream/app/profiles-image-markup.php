@@ -92,7 +92,8 @@ function bms_profile_generate_modern_variant(string $relative, int $targetWidth,
     if ($capability
         && function_exists((string)($capability['load'] ?? ''))
         && function_exists('imagewebp')
-        && function_exists('imagecreatetruecolor')) {
+        && function_exists('imagecreatetruecolor')
+        && bms_media_gd_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
         $load = (string)$capability['load'];
         $source = @$load($sourceFile);
         if ($source) {

@@ -133,7 +133,7 @@ function bms_media_apply_gd_orientation(GdImage $image, int $orientation): GdIma
 function bms_media_privacy_clean_with_gd(string $source, string $destination, string $mime): bool
 {
     $capability = bms_media_resize_capability($mime);
-    if (!$capability || !function_exists((string)$capability['load']) || !function_exists((string)$capability['save']) || !function_exists('imagecreatetruecolor')) {
+    if (!$capability || !function_exists((string)$capability['load']) || !function_exists((string)$capability['save']) || !function_exists('imagecreatetruecolor') || !bms_media_gd_can_decode($source)) {
         return false;
     }
 

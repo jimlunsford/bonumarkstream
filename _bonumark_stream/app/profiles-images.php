@@ -215,7 +215,7 @@ function bms_profile_image_full_copy(string $relative, bool $ensureMissing = tru
  */
 function bms_profile_image_clean_gif(string $source, string $destination): bool
 {
-    if (!function_exists('imagecreatefromgif') || !function_exists('imagegif')) {
+    if (!function_exists('imagecreatefromgif') || !function_exists('imagegif') || !bms_media_gd_can_decode($source)) {
         return false;
     }
     $image = @imagecreatefromgif($source);
@@ -343,6 +343,9 @@ function bms_profile_image_validate_upload(array $file, string $kind): array
     $imageInfo = @getimagesize($tmp);
     if (!is_array($imageInfo) || empty($imageInfo[0]) || empty($imageInfo[1])) {
         throw new RuntimeException($messages['invalid']);
+    }
+    if (!bms_media_image_fits_memory((int)$imageInfo[0], (int)$imageInfo[1])) {
+        throw new RuntimeException(bms_media_image_too_large_message((int)$imageInfo[0], (int)$imageInfo[1]));
     }
 
     $mime = (string)($imageInfo['mime'] ?? '');

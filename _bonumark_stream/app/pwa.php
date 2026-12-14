@@ -271,7 +271,8 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
     $file = (string)($source['file'] ?? '');
     $sourceWidth = (int)($source['width'] ?? 0);
     $sourceHeight = (int)($source['height'] ?? 0);
-    if ($loader === '' || !function_exists($loader) || !function_exists('imagecreatetruecolor') || !function_exists('imagecopyresampled') || !function_exists('imagepng') || !is_file($file) || $sourceWidth < 1 || $sourceHeight < 1) {
+    if ($loader === '' || !function_exists($loader) || !function_exists('imagecreatetruecolor') || !function_exists('imagecopyresampled') || !function_exists('imagepng') || !is_file($file) || $sourceWidth < 1 || $sourceHeight < 1
+        || !bms_media_gd_can_decode($file, $sourceWidth, $sourceHeight)) {
         return false;
     }
 

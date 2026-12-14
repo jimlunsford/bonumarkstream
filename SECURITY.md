@@ -43,6 +43,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - With ActivityPub on, the inbox takes at most 120 activities in 10 minutes from one actor and 300 from one network, of every type. It keeps only the id, the type and the body hash of an activity of a type it does not act on, and removes receipts after 30 days, except those a follower or a remote reply still uses.
 - An image finds a Media Library file only by a whole name. In a Commenter's About text and in content sent through the Remote API, it finds a file only by the file's `/media/` address or the name the library keeps it under, not by the name it was uploaded with; the Remote API refuses content that names a file that way.
 - Profile pictures and covers are re-encoded without their metadata, as post photos are, and Strict privacy mode refuses one it cannot clean. Pages show a profile picture, cover or Profile photo only through copies made without metadata, never the stored file.
+- An image is refused before anything decodes it when processing it would take more memory than PHP has left: 8 bytes for each pixel.
 - SVG uploads are blocked.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.
