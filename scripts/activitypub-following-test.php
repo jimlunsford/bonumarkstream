@@ -129,6 +129,57 @@ foreach ([1, 2, 4] as $imageCount) {
     bms_ap_following_assert(bms_activitypub_following_presentation_row($mediaOnlyRow)['media'] === [], 'A blocked media-only Note exposed its images.');
 }
 
+// Work 66E: pages play audio and video only from the site itself, so a
+// remote post's video or audio attachment elsewhere is a plain link with the
+// attachment's text, as a post's media link is. Images are unchanged.
+$mediaNote = $note;
+$mediaNote['id'] = 'https://remote.example/notes/media-links';
+$mediaNote['sensitive'] = false;
+unset($mediaNote['summary']);
+$mediaNote['attachment'] = [
+    ['type' => 'Video', 'mediaType' => 'video/mp4', 'url' => 'https://media.remote.example/lake.mp4', 'name' => '<b>Wind over the lake</b>'],
+    ['type' => 'Audio', 'mediaType' => 'audio/mpeg', 'url' => 'https://media.remote.example/lake.mp3'],
+    ['type' => 'Document', 'mediaType' => 'video/webm', 'url' => 'https://media.remote.example/clip.webm?size=small&v=2', 'name' => 'Waves & <i>gulls</i>'],
+    ['type' => 'Document', 'mediaType' => 'audio/ogg', 'url' => 'https://media.remote.example/birds.ogg', 'name' => '   '],
+    ['type' => 'Image', 'mediaType' => 'image/jpeg', 'url' => 'https://media.remote.example/shore.jpg', 'name' => 'The shore', 'width' => 1200, 'height' => 800],
+];
+$mediaRow = array_merge($row, bms_activitypub_remote_note_data($mediaNote, 'https://remote.example/users/owner'));
+$mediaPresented = bms_activitypub_following_presentation_row($mediaRow);
+bms_ap_following_assert(array_column($mediaPresented['media'], 'kind') === ['video', 'audio', 'video', 'audio', 'image'], 'Remote video and audio attachments did not reach the presentation model in order.');
+bms_ap_following_assert(array_column($mediaPresented['media'], 'player') === [false, false, false, false, false], 'An attachment on another site was given a player the page cannot play.');
+foreach ([false, true] as $conversationView) {
+    $mediaHtml = bms_ap_following_render_page(['items' => [$mediaPresented], 'conversation' => $conversationView, 'conversation_found' => true, 'conversation_object_uri' => $mediaPresented['object_uri']]);
+    bms_ap_following_assert(preg_match('/<div class="following-media stream-card-media is-gallery">(.*?)<\/div>/s', $mediaHtml, $mediaBlock) === 1, 'The remote post\'s media block is missing.');
+    bms_ap_following_assert(!preg_match('/<(?:video|audio|source)\b/i', $mediaHtml), 'A remote video or audio attachment still renders a player the page cannot play.');
+    $links = [];
+    preg_match_all('/<a class="following-media-link stream-doc-chip" href="([^"]*)" rel="nofollow noopener noreferrer">([^<]*)<\/a>/', (string)$mediaBlock[1], $found, PREG_SET_ORDER);
+    foreach ($found as $match) {
+        $links[] = [html_entity_decode($match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'), html_entity_decode($match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8')];
+    }
+    bms_ap_following_assert($links === [
+        ['https://media.remote.example/lake.mp4', 'Wind over the lake'],
+        ['https://media.remote.example/lake.mp3', 'Audio'],
+        ['https://media.remote.example/clip.webm?size=small&v=2', 'Waves & gulls'],
+        ['https://media.remote.example/birds.ogg', 'Audio'],
+    ], 'Remote video and audio are not plain links with the attachment\'s text, or "Video" or "Audio" without one: ' . json_encode($links, JSON_UNESCAPED_SLASHES));
+    bms_ap_following_assert(str_contains((string)$mediaBlock[1], 'href="https://media.remote.example/clip.webm?size=small&amp;v=2"') && str_contains((string)$mediaBlock[1], '>Waves &amp; gulls</a>'), 'A media link\'s address or text is not escaped.');
+    bms_ap_following_assert(!str_contains((string)$mediaBlock[1], 'following-media-alt'), 'A media link\'s text is repeated below it.');
+    bms_ap_following_assert(preg_match('/<a href="https:\/\/media\.remote\.example\/shore\.jpg" rel="nofollow noopener noreferrer">\s*<img src="https:\/\/media\.remote\.example\/shore\.jpg" alt="The shore" loading="lazy" decoding="async" referrerpolicy="no-referrer" width="1200" height="800">\s*<\/a>/', (string)$mediaBlock[1]) === 1, 'A remote image no longer renders as before.');
+}
+$noTextVideo = array_merge($mediaPresented, ['media' => [['kind' => 'video', 'media_type' => 'video/mp4', 'url' => 'https://media.remote.example/untitled.mp4', 'alt_text' => '', 'width' => 0, 'height' => 0, 'player' => false]]]);
+bms_ap_following_assert(preg_match('/<div class="following-media stream-card-media">\s*<a class="following-media-link stream-doc-chip" href="https:\/\/media\.remote\.example\/untitled\.mp4" rel="nofollow noopener noreferrer">Video<\/a>\s*<\/div>/', bms_ap_following_render_page(['items' => [$noTextVideo]])) === 1, 'A lone remote video without text is not a link named "Video".');
+// Media the site holds still plays: the presentation model marks it, as
+// bms_markdown_media_on_site() decides for the site's own address.
+$onSite = array_merge($mediaPresented, ['media' => [
+    ['kind' => 'video', 'media_type' => 'video/mp4', 'url' => 'https://site.example/media/talk.mp4', 'alt_text' => 'The talk', 'width' => 0, 'height' => 0, 'player' => true],
+    ['kind' => 'audio', 'media_type' => 'audio/mpeg', 'url' => 'https://site.example/media/talk.mp3', 'alt_text' => '', 'width' => 0, 'height' => 0, 'player' => true],
+]]);
+$onSiteHtml = bms_ap_following_render_page(['items' => [$onSite]]);
+bms_ap_following_assert(str_contains($onSiteHtml, '<video controls preload="metadata" playsinline referrerpolicy="no-referrer"><source src="https://site.example/media/talk.mp4" type="video/mp4"></video>')
+    && str_contains($onSiteHtml, '<p class="following-media-alt">The talk</p>')
+    && str_contains($onSiteHtml, '<audio controls preload="metadata"><source src="https://site.example/media/talk.mp3" type="audio/mpeg"></audio>')
+    && !str_contains($onSiteHtml, 'following-media-link'), 'Video and audio the site holds no longer play on Following.');
+
 $row['lifecycle_state'] = 'deleted';
 $deleted = bms_activitypub_following_presentation_row($row);
 bms_ap_following_assert((string)$deleted['content_html'] === '' && $deleted['media'] === [] && (string)$deleted['lifecycle_state'] === 'deleted', 'A tombstoned remote object remained visibly active.');
