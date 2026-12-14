@@ -157,9 +157,23 @@ function bms_update_current_user_password(string $currentPassword, string $newPa
         throw new RuntimeException('New password and confirmation do not match.');
     }
 
-    $version = bms_store_user_password($currentId, $newPassword);
-    // This session made the change, so it stays signed in, and this browser
-    // stays remembered when it was.
-    bms_revoke_other_remember_tokens($currentId);
+    // Every remembered device of the account is forgotten with the old
+    // password. This session made the change, so it stays signed in, and
+    // this browser stays remembered, under a new cookie, when it was.
+    $pdo = bms_db();
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $version = bms_store_user_password($currentId, $newPassword);
+        $cookie = bms_remember_renew_devices($currentId);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+    bms_remember_finish_renewal($currentId, $cookie);
     bms_rebind_current_session($currentId, $version);
 }

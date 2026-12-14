@@ -193,17 +193,10 @@ function bms_rebind_current_session(int $userId, ?int $version): void
     $_SESSION['bms_session_version'] = $version;
 }
 
-/** The selector of this browser's remembered-device cookie, or ''. */
-function bms_current_remember_selector(): string
-{
-    $parts = explode(':', (string)($_COOKIE[bms_remember_cookie_name()] ?? ''), 2);
-    $selector = $parts[0] ?? '';
-    return preg_match('/^[a-f0-9]{24}$/', $selector) ? $selector : '';
-}
-
 /**
  * Sign out every other session and remembered device of the current account.
- * This browser stays signed in and keeps its own remembered-device token.
+ * This browser stays signed in. When it was remembered, it stays remembered
+ * under a new cookie, so a copy of its earlier cookie no longer signs in.
  */
 function bms_sign_out_other_devices(): void
 {
@@ -219,14 +212,7 @@ function bms_sign_out_other_devices(): void
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
-        $sql = 'DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id';
-        $params = ['user_id' => $userId];
-        $selector = bms_current_remember_selector();
-        if ($selector !== '') {
-            $sql .= ' AND selector <> :selector';
-            $params['selector'] = $selector;
-        }
-        $pdo->prepare($sql)->execute($params);
+        $cookie = bms_remember_renew_devices($userId);
         $version = bms_bump_user_session_version($userId);
         if ($startedTransaction) {
             $pdo->commit();
@@ -237,6 +223,7 @@ function bms_sign_out_other_devices(): void
         }
         throw $e;
     }
+    bms_remember_finish_renewal($userId, $cookie);
     bms_rebind_current_session($userId, $version);
 }
 

@@ -196,7 +196,7 @@ Image/file sharing through Web Share Target is not enabled in this release. Once
 
 ## Remember this device
 
-Bonumark Stream supports app-friendly login persistence through a Remember this device checkbox on login forms. The feature stores a rotating device token in the database, keeps the cookie HttpOnly, uses SameSite=Lax, and uses Secure on HTTPS. A remembered device is tied to its browser family and platform, so a browser update does not sign it out. Signing out forgets this browser's device. Changing your password, or choosing Sign out all other devices, forgets the account's other devices and keeps this browser's; a password reset by email forgets them all. The default remembered-device window is 30 days and can be adjusted in **Admin → Settings → Reading**.
+Bonumark Stream supports app-friendly login persistence through a Remember this device checkbox on login forms. The feature stores a rotating device token in the database, keeps the cookie HttpOnly, uses SameSite=Lax, and uses Secure on HTTPS. A remembered device is tied to its browser family and platform, so a browser update does not sign it out. Signing out forgets this browser's device. Changing your password, or choosing Sign out all other devices, forgets every device of the account and remembers this browser again under a new cookie; a password reset by email forgets them all. The default remembered-device window is 30 days and can be adjusted in **Admin → Settings → Reading**.
 
 ## Pinned posts
 

@@ -266,15 +266,23 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     }
     bms_validate_password_policy($password, (string)($user['username'] ?? ''), (string)($user['email'] ?? ''));
 
+    // Every remembered device of the account is forgotten. Your own reset
+    // keeps this browser remembered, under a new cookie, as the screen says.
     $pdo = bms_db();
-    $version = bms_store_user_password($id, $password);
-    // Your own reset keeps this browser remembered, as the screen says.
-    // Another account's reset forgets every device it remembered.
-    if ($resettingOwnPassword) {
-        bms_revoke_other_remember_tokens($id);
-    } else {
-        bms_revoke_user_remember_tokens($id);
+    $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
+    try {
+        $version = bms_store_user_password($id, $password);
+        $cookie = bms_remember_renew_devices($id);
+        if ($startedTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($startedTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
     }
+    bms_remember_finish_renewal($id, $cookie);
 
     try {
         $stmt = $pdo->prepare('UPDATE ' . bms_table('password_reset_tokens') . ' SET used_at = NOW() WHERE user_id = :user_id AND used_at IS NULL');
@@ -428,6 +436,10 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
         } catch (Throwable $e) {
             // Profile identity table is optional on pre-migration installs.
         }
+
+        // The account's remembered devices go with it.
+        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :id');
+        $stmt->execute(['id' => $id]);
 
         $stmt = $pdo->prepare('DELETE FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
         $stmt->execute(['id' => $id]);

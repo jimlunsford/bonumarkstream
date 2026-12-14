@@ -9,6 +9,12 @@
  * the other device. Resetting another account's password forgets every
  * device that account remembered.
  *
+ * Each of those changes, and Sign out all other devices on the account page
+ * and in Admin → Account, forgets every remembered device of the account and
+ * remembers this browser again under a new cookie: a copy of its earlier
+ * cookie, used from the same browser, no longer signs in. Deleting an
+ * account forgets its remembered devices.
+ *
  * A remembered device is bound to its browser family and platform: a
  * browser update keeps it signed in, and its cookie in another browser or on
  * another platform does not sign in. A device remembered before the upgrade,
@@ -166,7 +172,7 @@ bts_section('A password change keeps this browser remembered', static function (
     // The account page.
     $thisBrowser = bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $here]]);
     $otherDevice = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $other]]));
-    $thisDevice = rm_device($thisBrowser);
+    $copy = rm_device($thisBrowser);
     bts_check(count(rm_selectors($site, $readerId)) === 2, 'Account page: the Commenter has two remembered devices');
     $page = bts_request($site, '/account.php', $thisBrowser, null, ['user_agent' => $here]);
     $newPassword = 'Reader-Changed-Pass-55!';
@@ -174,12 +180,15 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_check(str_contains($changed['body'], 'Password updated.'), 'Account page: the password change succeeds');
     $thisDevice = ['bms_remember' => (string)($thisBrowser['bms_remember'] ?? '')];
     bts_check(rm_selectors($site, $readerId) === [rm_selector($thisDevice)], 'Account page: only this browser stays remembered (' . count(rm_selectors($site, $readerId)) . ' remembered)');
+    bts_check(rm_selector($thisDevice) !== rm_selector($copy), 'Account page: this browser is remembered under a new cookie');
+    bts_check(!rm_remembered_signs_in($site, $copy, $here), 'Account page: a copy of this browser\'s earlier cookie no longer signs in');
     bts_check(rm_remembered_signs_in($site, $thisDevice, $here), 'Account page: this browser is signed in again by its remembered device after the browser is closed');
     bts_check(!rm_remembered_signs_in($site, $otherDevice, $other), 'Account page: the other remembered device is signed out');
 
     // Admin → Account.
     $thisBrowser = bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true, 'request' => ['user_agent' => $here]]);
     $otherDevice = rm_device(bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true, 'request' => ['user_agent' => $other]]));
+    $copy = rm_device($thisBrowser);
     $page = bts_request($site, '/admin/user.php', $thisBrowser, null, ['user_agent' => $here]);
     $ownerPassword = 'Owner-Changed-Pass-55!';
     bts_request($site, '/admin/user.php', $thisBrowser, ['csrf_token' => bts_token($page['body']), 'action' => 'password', 'current_password' => BTS_OWNER_PASSWORD, 'new_password' => $ownerPassword, 'confirm_password' => $ownerPassword], ['user_agent' => $here]);
@@ -187,12 +196,15 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_check(str_contains(rm_flash($after['body']), 'Password updated.'), 'Admin → Account: the password change succeeds (' . rm_flash($after['body']) . ')');
     $thisDevice = rm_device($thisBrowser);
     bts_check(rm_selectors($site, $ownerId) === [rm_selector($thisDevice)], 'Admin → Account: only this browser stays remembered (' . count(rm_selectors($site, $ownerId)) . ' remembered)');
+    bts_check(rm_selector($thisDevice) !== rm_selector($copy), 'Admin → Account: this browser is remembered under a new cookie');
+    bts_check(!rm_remembered_signs_in($site, $copy, $here, true), 'Admin → Account: a copy of this browser\'s earlier cookie no longer signs in');
     bts_check(rm_remembered_signs_in($site, $thisDevice, $here, true), 'Admin → Account: this browser is signed in again by its remembered device');
     bts_check(!rm_remembered_signs_in($site, $otherDevice, $other, true), 'Admin → Account: the other remembered device is signed out');
 
     // Resetting your own password in the account editor.
     $thisBrowser = bts_login($site, 'owner', $ownerPassword, ['remember' => true, 'request' => ['user_agent' => $here]]);
     $otherDevice = rm_device(bts_login($site, 'owner', $ownerPassword, ['remember' => true, 'request' => ['user_agent' => $other]]));
+    $copy = rm_device($thisBrowser);
     $editor = '/admin/user-edit.php?id=' . $ownerId;
     $page = bts_request($site, $editor, $thisBrowser, null, ['user_agent' => $here]);
     $resetPassword = 'Owner-Reset-Pass-55!';
@@ -201,6 +213,8 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_check(str_contains(rm_flash($after['body']), 'Password reset.'), 'Account editor: resetting your own password succeeds (' . rm_flash($after['body']) . ')');
     $thisDevice = rm_device($thisBrowser);
     bts_check(rm_selectors($site, $ownerId) === [rm_selector($thisDevice)], 'Account editor: only this browser stays remembered after resetting your own password (' . count(rm_selectors($site, $ownerId)) . ' remembered)');
+    bts_check(rm_selector($thisDevice) !== rm_selector($copy), 'Account editor: this browser is remembered under a new cookie');
+    bts_check(!rm_remembered_signs_in($site, $copy, $here, true), 'Account editor: a copy of this browser\'s earlier cookie no longer signs in');
     bts_check(rm_remembered_signs_in($site, $thisDevice, $here, true), 'Account editor: this browser is signed in again by its remembered device');
     bts_check(!rm_remembered_signs_in($site, $otherDevice, $other, true), 'Account editor: the other remembered device is signed out');
 
@@ -212,6 +226,53 @@ bts_section('A password change keeps this browser remembered', static function (
     bts_request($site, $editor, $thisBrowser, ['csrf_token' => bts_token($page['body']), 'action' => 'reset_password', 'user_id' => (string)$readerId, 'new_password' => $temporary, 'confirm_password' => $temporary], ['user_agent' => $here]);
     bts_check(rm_selectors($site, $readerId) === [] && !rm_remembered_signs_in($site, $readerDevice, $here), 'Account editor: resetting another account\'s password forgets every device it remembered');
     bts_check(rm_selectors($site, $ownerId) === [rm_selector($thisDevice)], 'Account editor: resetting another account\'s password leaves the owner\'s remembered device alone');
+});
+
+bts_section('Sign out all other devices remembers this browser under a new cookie', static function () use ($source): void {
+    [$site, $ownerId, $readerId] = rm_site($source);
+    $here = RM_CHROME_WINDOWS;
+    $other = RM_FIREFOX_LINUX;
+    $screens = [
+        'Account page' => ['reader', RM_READER_PASSWORD, $readerId, '/account.php', false],
+        'Admin → Account' => ['owner', BTS_OWNER_PASSWORD, $ownerId, '/admin/user.php', true],
+    ];
+    foreach ($screens as $label => [$username, $password, $userId, $path, $admin]) {
+        $login = $admin ? [] : ['path' => '/account.php'];
+        $thisBrowser = bts_login($site, $username, $password, $login + ['remember' => true, 'request' => ['user_agent' => $here]]);
+        $otherDevice = rm_device(bts_login($site, $username, $password, $login + ['remember' => true, 'request' => ['user_agent' => $other]]));
+        $copy = rm_device($thisBrowser);
+        $page = bts_request($site, $path, $thisBrowser, null, ['user_agent' => $here]);
+        $response = bts_request($site, $path, $thisBrowser, ['csrf_token' => bts_token($page['body']), 'action' => 'sign_out_other_devices'], ['user_agent' => $here]);
+        bts_check(in_array($response['status'], [200, 302], true), "{$label}: Sign out all other devices succeeds (HTTP {$response['status']})");
+        $thisDevice = rm_device($thisBrowser);
+        bts_check(rm_selectors($site, $userId) === [rm_selector($thisDevice)] && rm_selector($thisDevice) !== rm_selector($copy),
+            "{$label}: every remembered device is forgotten and this browser is remembered under a new cookie (" . count(rm_selectors($site, $userId)) . ' remembered)');
+        bts_check(!rm_remembered_signs_in($site, $copy, $here, $admin), "{$label}: a copy of this browser's earlier cookie no longer signs in");
+        bts_check(rm_remembered_signs_in($site, $thisDevice, $here, $admin), "{$label}: this browser is signed in again by its remembered device");
+        bts_check(!rm_remembered_signs_in($site, $otherDevice, $other, $admin), "{$label}: the other remembered device is signed out");
+    }
+
+    // A browser that is signed in without being remembered stays that way.
+    $plain = bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'request' => ['user_agent' => $here]]);
+    rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => $other]]));
+    $page = bts_request($site, '/account.php', $plain, null, ['user_agent' => $here]);
+    bts_request($site, '/account.php', $plain, ['csrf_token' => bts_token($page['body']), 'action' => 'sign_out_other_devices'], ['user_agent' => $here]);
+    bts_check(rm_selectors($site, $readerId) === [] && !isset($plain['bms_remember']), 'A browser that was not remembered is not remembered afterwards, and no device is');
+});
+
+bts_section('Deleting an account forgets its remembered devices', static function () use ($source): void {
+    [$site, , $readerId] = rm_site($source);
+    $device = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => RM_CHROME_WINDOWS]]));
+    rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => RM_FIREFOX_LINUX]]));
+    bts_check(count(rm_selectors($site, $readerId)) === 2, 'The Commenter has two remembered devices');
+    $owner = bts_login($site);
+    $editor = '/admin/user-edit.php?id=' . $readerId;
+    $page = bts_request($site, $editor, $owner);
+    $fields = bts_form_fields($page['body'], 'value="delete_user"');
+    $deleted = bts_request($site, $editor, $owner, array_merge($fields, ['confirm_username' => 'reader']));
+    bts_check(bts_row($site, 'users', 'id = ?', [$readerId]) === [], 'The owner deletes the Commenter\'s account (HTTP ' . $deleted['status'] . ')');
+    bts_check(rm_selectors($site, $readerId) === [], 'Its remembered devices are forgotten with it (' . count(rm_selectors($site, $readerId)) . ' left)');
+    bts_check(!rm_remembered_signs_in($site, $device, RM_CHROME_WINDOWS), 'Its remembered device does not sign in');
 });
 
 bts_section('A browser update keeps a device remembered; another browser does not', static function () use ($source): void {
