@@ -66,7 +66,7 @@
       "post": {
         "operationId": "createStreamPost",
         "summary": "Create a stream post",
-        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media or upload/embed JSON image media with media:upload. A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post cannot be saved after its media was stored, that media is removed.",
+        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media or upload/embed JSON image media with media:upload. Embeds at most four media items. A refused post stores no media.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -692,7 +692,8 @@
                 "stream:read",
                 "stream:draft",
                 "stream:publish",
-                "media:upload"
+                "media:upload",
+                "media:read"
               ]
             }
           },
@@ -703,6 +704,7 @@
       },
       "CreateStreamPostRequest": {
         "type": "object",
+        "description": "A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post cannot be saved after its media was stored, that media is removed. Existing media is embedded by its ID or address: with media:read, any media library item; without it, only media the token uploaded itself.",
         "required": [],
         "properties": {
           "content": {
@@ -778,7 +780,7 @@
           "media_id": {
             "type": "integer",
             "minimum": 1,
-            "description": "Single existing media library item to embed."
+            "description": "Single existing media library item to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "media_ids": {
             "type": "array",
@@ -786,18 +788,18 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "Existing media library item IDs to embed."
+            "description": "Existing media library item IDs to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "media_url": {
             "type": "string",
-            "description": "URL or public path for a single existing Bonumark media library item to embed."
+            "description": "URL or public path for a single existing Bonumark media library item to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "media_urls": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "URLs or public paths for existing Bonumark media library items to embed."
+            "description": "URLs or public paths for existing Bonumark media library items to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "public_path": {
             "type": "string",
@@ -820,7 +822,7 @@
           },
           "media_items": {
             "type": "array",
-            "description": "Structured existing media references with optional alt text or caption overrides.",
+            "description": "Structured existing media references with optional alt text or caption overrides. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is.",
             "items": {
               "$ref": "#/components/schemas/EmbeddedMediaReference"
             }

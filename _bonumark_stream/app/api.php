@@ -119,6 +119,11 @@ function bms_api_token_scope_definitions(): array
             'description' => 'Allows a trusted client to upload image media through the API when remote media uploads are enabled.',
             'available' => true,
         ],
+        'media:read' => [
+            'label' => 'Embed library media',
+            'description' => 'Allows a client to embed any media library item in the posts it creates. Without it, a client can embed only media it uploaded itself.',
+            'available' => true,
+        ],
     ];
 }
 
@@ -1041,7 +1046,44 @@ function bms_api_create_remote_media(array $payload, array $token, array $file):
     } catch (RuntimeException|InvalidArgumentException $e) {
         throw bms_api_refused($e, 'media_upload_invalid');
     }
+    bms_api_record_media_token($media, $token);
     return bms_api_media_response($media);
+}
+
+/**
+ * Record on a media item the API stored the token that stored it, so that
+ * token can embed it without media:read (bms_api_media_reference_record()).
+ * The item is stored either way: where the token cannot be recorded, such
+ * as before migration 0043 has run, only a token with media:read can embed
+ * it.
+ */
+function bms_api_record_media_token(array $media, array $token): void
+{
+    $mediaId = (int)($media['id'] ?? 0);
+    $tokenId = (int)($token['id'] ?? 0);
+    if ($mediaId < 1 || $tokenId < 1) {
+        return;
+    }
+    try {
+        $stmt = bms_db()->prepare('UPDATE ' . bms_table('media') . ' SET api_token_id = :token_id WHERE id = :id');
+        $stmt->execute(['token_id' => $tokenId, 'id' => $mediaId]);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_api_record_media_token', $e);
+    }
+}
+
+/**
+ * Whether a token may embed a media item: any item with media:read, and
+ * otherwise only one it uploaded itself, through the media endpoints or a
+ * post's own uploads and imports.
+ */
+function bms_api_token_may_embed_media(array $token, array $media): bool
+{
+    if (in_array('media:read', bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []), true)) {
+        return true;
+    }
+    $tokenId = (int)($token['id'] ?? 0);
+    return $tokenId > 0 && (int)($media['api_token_id'] ?? 0) === $tokenId;
 }
 
 function bms_api_remote_media_import_url(array $payload): string
@@ -1221,12 +1263,17 @@ function bms_api_media_display_mode(array $payload): string
     return $mode;
 }
 
-function bms_api_media_reference_record(array $item): array
+/**
+ * The media library item a post's reference names, by its id or address.
+ * An item the token may not embed (bms_api_token_may_embed_media()) is
+ * refused as one that does not exist.
+ */
+function bms_api_media_reference_record(array $item, array $token): array
 {
     $mediaId = (int)($item['media_id'] ?? 0);
     if ($mediaId > 0) {
         $media = bms_media_find($mediaId);
-        if (!is_array($media) || bms_media_is_trashed($media)) {
+        if (!is_array($media) || bms_media_is_trashed($media) || !bms_api_token_may_embed_media($token, $media)) {
             throw new BMS_Api_Exception('Referenced media ID was not found.', 422, 'media_reference_not_found');
         }
         return $media;
@@ -1243,7 +1290,7 @@ function bms_api_media_reference_record(array $item): array
     }
 
     $media = bms_media_find_by_public_path($publicPath);
-    if (!is_array($media) || bms_media_is_trashed($media)) {
+    if (!is_array($media) || bms_media_is_trashed($media) || !bms_api_token_may_embed_media($token, $media)) {
         throw new BMS_Api_Exception('Referenced media URL was not found.', 422, 'media_reference_not_found');
     }
     return $media;
@@ -1267,17 +1314,18 @@ function bms_api_media_embed_item_from_record(array $media, string $source = 'li
  * The media a post request embeds, checked before anything is stored;
  * bms_api_store_embedded_media() stores it. The display mode and the number
  * of items are checked, at most four inline as in a gallery; each library
- * item the request references is found; and each upload and import is read
- * into a temporary file and checked as the media library will check it. A
- * request refused for any of them stores nothing. Each item holds an embed:
- * a library item's, ready to use, or the one an upload or import will
- * have, at an address of the length its stored file will have. An upload
- * or import also holds its file and payload; bms_api_remove_temp_file()
- * removes each file, as does the end of the request.
+ * item the request references is found, among the items the token may
+ * embed; and each upload and import is read into a temporary file and
+ * checked as the media library will check it. A request refused for any of
+ * them stores nothing. Each item holds an embed: a library item's, ready to
+ * use, or the one an upload or import will have, at an address of the
+ * length its stored file will have. An upload or import also holds its file
+ * and payload; bms_api_remove_temp_file() removes each file, as does the
+ * end of the request.
  *
  * @return array{display:string,position:string,items:list<array<string,mixed>>}
  */
-function bms_api_embedded_media_plan(array $payload): array
+function bms_api_embedded_media_plan(array $payload, array $token): array
 {
     $display = bms_api_media_display_mode($payload);
     $referenceItems = bms_api_payload_media_reference_items($payload);
@@ -1296,7 +1344,7 @@ function bms_api_embedded_media_plan(array $payload): array
     $items = [];
     $seen = [];
     foreach ($referenceItems as $item) {
-        $media = bms_api_media_reference_record($item);
+        $media = bms_api_media_reference_record($item, $token);
         $embed = bms_api_media_embed_item_from_record(
             $media,
             'library',
@@ -1810,7 +1858,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
 
     // The whole post is checked before its embedded media is stored, with the embeds its uploads
     // and imports will have: a refused post stores nothing.
-    $plan = bms_api_embedded_media_plan($payload);
+    $plan = bms_api_embedded_media_plan($payload, $token);
     $checked = false;
     try {
         bms_api_check_remote_post_body($content, array_column($plan['items'], 'embed'), $plan['display'], $plan['position']);

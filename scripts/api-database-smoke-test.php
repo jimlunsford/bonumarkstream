@@ -2216,7 +2216,8 @@ function bms_api_smoke_verify_post_media(string $root): void
     }
     // Room for every request below within one minute.
     bms_api_smoke_set_setting('remote_posting_rate_limit_per_minute', '600');
-    $writer = bms_api_create_token('Media writer', ['status:read', 'stream:draft', 'media:upload'], null, 1);
+    // media:read: the PDF below is the owner's upload, not the token's.
+    $writer = bms_api_create_token('Media writer', ['status:read', 'stream:draft', 'media:upload', 'media:read'], null, 1);
     $headers = ['Accept: application/json', 'Content-Type: application/json', 'Authorization: Bearer ' . (string)$writer['plain_token']];
     $failures = [];
     $server = BmsApiTestServer::start($root);

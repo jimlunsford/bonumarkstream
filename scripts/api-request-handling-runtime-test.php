@@ -16,6 +16,8 @@
  *   a gallery.
  * - Brackets in alt text are written as parentheses in the Markdown the API
  *   writes, so the image shows; the media item keeps its alt text.
+ * - A token without media:read can embed only media it uploaded itself: any
+ *   other item is refused as one that does not exist.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -45,7 +47,7 @@ $newToken = static function (string $name, array $scopes) use ($ownerId): string
     $created = bms_api_create_token($name, $scopes, null, $ownerId);
     return (string)($created['plain_token'] ?? '');
 };
-$full = $newToken('Full probe', ['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload']);
+$full = $newToken('Full probe', ['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload', 'media:read']);
 $draftOnly = $newToken('Draft probe', ['stream:draft']);
 $statusOnly = $newToken('Status probe', ['status:read']);
 $setting = static function (string $key, string $value) use ($pdo, $prefix): void {
@@ -324,6 +326,67 @@ bts_section('Brackets in alt text do not stop the image from showing', static fu
     bts_check($alts === ['Chart (2024) edition', 'Map (north) )side('] && !str_contains($html, '!['), 'The saved post shows both images, with that alt text (' . json_encode($alts) . ')');
     $stored = (string)$pdo->query("SELECT alt_text FROM `{$prefix}media` WHERE id = " . (int)($upload['media_id'] ?? 0))->fetchColumn();
     bts_check($stored === 'Chart [2024] edition' && ($upload['alt_text'] ?? '') === 'Chart [2024] edition', 'The uploaded media item keeps its alt text as sent (' . $stored . ')');
+});
+
+bts_section('A token without media:read embeds only media it uploaded itself', static function () use ($pdo, $prefix, $json, $expect, $newToken): void {
+    $image = imagecreatetruecolor(8, 8);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 160, 60, 90));
+    ob_start();
+    imagepng($image);
+    $png = (string)ob_get_clean();
+    $writer = $newToken('Writer probe', ['stream:draft', 'media:upload']);
+    $otherWriter = $newToken('Other writer probe', ['stream:draft', 'media:upload']);
+    $reader = $newToken('Reader probe', ['stream:draft', 'media:read']);
+    $writerId = (int)$pdo->query("SELECT id FROM `{$prefix}api_tokens` WHERE token_name = 'Writer probe'")->fetchColumn();
+    // An item uploaded in Admin, whose original name only Admin shows.
+    $pdo->exec("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, privacy_status, privacy_checked_at, created_at, updated_at) VALUES ('owner-item.png', 'owner-original-name.png', 'media/2026/02/owner-item.png', 'image/png', 10, 8, 8, 'Owner item', '', NULL, 'cleaned', NOW(), NOW(), NOW())");
+    $ownerItem = (int)$pdo->lastInsertId();
+    $ownerUrl = bms_site_url('media/2026/02/owner-item.png');
+    $posts = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts`")->fetchColumn();
+
+    $uploaded = $json('/api/v1/media', ['filename' => 'writer.png', 'content_base64' => base64_encode($png), 'alt_text' => 'Writer image'], $writer);
+    $mine = (int)($uploaded['json']['media']['media_id'] ?? 0);
+    $mineUrl = (string)($uploaded['json']['media']['url'] ?? '');
+    bts_expect($uploaded['status'] === 201 && $mine > 0 && $mineUrl !== '', 'The writer uploads an image (HTTP ' . $uploaded['status'] . ')');
+    $recorded = (int)$pdo->query("SELECT api_token_id FROM `{$prefix}media` WHERE id = " . $mine)->fetchColumn();
+    bts_check($recorded === $writerId, 'The upload records the token that stored it (' . $recorded . ')');
+
+    // The token embeds its own upload, by id and by address.
+    $byId = $json('/api/v1/stream/posts', ['content' => 'Own upload by id', 'media_ids' => [$mine]], $writer);
+    bts_check($byId['status'] === 201 && (int)($byId['json']['post']['embedded_media'][0]['media_id'] ?? 0) === $mine, 'A token without media:read embeds its own upload by id (HTTP ' . $byId['status'] . ')');
+    $byUrl = $json('/api/v1/stream/posts', ['content' => 'Own upload by address', 'media_url' => $mineUrl], $writer);
+    bts_check($byUrl['status'] === 201 && (int)($byUrl['json']['post']['embedded_media'][0]['media_id'] ?? 0) === $mine, 'A token without media:read embeds its own upload by address (HTTP ' . $byUrl['status'] . ')');
+
+    // Any other item is refused as one that does not exist, and the answer does not name it.
+    $before = $posts();
+    foreach ([
+        'An item uploaded in Admin, by id' => [['content' => 'Owner item by id', 'media_ids' => [$ownerItem]], $writer],
+        'An item uploaded in Admin, by address' => [['content' => 'Owner item by address', 'media_url' => $ownerUrl], $writer],
+        'An item uploaded in Admin, in a gallery' => [['content' => 'Owner item in a gallery', 'media_display' => 'gallery', 'media_items' => [['media_id' => $ownerItem]]], $writer],
+        'Another token\'s upload, by id' => [['content' => 'Another token\'s upload', 'media_ids' => [$mine]], $otherWriter],
+        'Another token\'s upload, by address' => [['content' => 'Another token\'s upload by address', 'media_url' => $mineUrl], $otherWriter],
+    ] as $label => [$payload, $bearer]) {
+        $answer = $json('/api/v1/stream/posts', $payload, $bearer);
+        $expect($label . ' is refused for a token without media:read', $answer, 422, 'media_reference_not_found');
+        bts_check(!str_contains((string)$answer['body'], 'owner-original-name') && !str_contains((string)$answer['body'], 'Owner item') && !str_contains((string)$answer['body'], 'writer.png'), $label . ': the answer names no media item');
+    }
+    $error = static fn(array $response): string => json_encode([$response['status'], $response['json']['error']['code'] ?? '', $response['json']['error']['message'] ?? '']);
+    $missing = $error($json('/api/v1/stream/posts', ['content' => 'Missing item', 'media_ids' => [999999]], $writer));
+    $hidden = $error($json('/api/v1/stream/posts', ['content' => 'Owner item by id', 'media_ids' => [$ownerItem]], $writer));
+    bts_check($hidden === $missing, 'The refusal is the same as for an item that does not exist (' . $hidden . ', ' . $missing . ')');
+    bts_check($posts() === $before, 'No refused post is saved');
+
+    // A post's own upload counts as the token's.
+    $embedded = $json('/api/v1/stream/posts', ['content' => 'Post upload', 'media_uploads' => [['filename' => 'inline.png', 'content_base64' => base64_encode($png), 'alt_text' => 'Inline image']]], $writer);
+    $inline = (int)($embedded['json']['post']['embedded_media'][0]['media_id'] ?? 0);
+    $again = $json('/api/v1/stream/posts', ['content' => 'Post upload again', 'media_ids' => [$inline]], $writer);
+    bts_check($embedded['status'] === 201 && $inline > 0 && $again['status'] === 201, 'A token embeds media a post of its own uploaded (HTTP ' . $embedded['status'] . ', then ' . $again['status'] . ')');
+
+    // With media:read, a token embeds any item.
+    $read = $json('/api/v1/stream/posts', ['content' => 'Reader post', 'media_ids' => [$ownerItem, $mine]], $reader);
+    bts_check($read['status'] === 201 && count((array)($read['json']['post']['embedded_media'] ?? [])) === 2, 'A token with media:read embeds an Admin upload and another token\'s (HTTP ' . $read['status'] . ')');
+    $scopes = bms_api_token_scope_definitions();
+    bts_check(isset($scopes['media:read']) && !empty($scopes['media:read']['available']), 'media:read is a scope Admin offers');
 });
 
 bts_finish('API request handling test');

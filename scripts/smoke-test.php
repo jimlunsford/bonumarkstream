@@ -612,7 +612,7 @@ foreach ($apiRouteFiles as $relative => $handlerCall) {
         continue;
     }
 }
-foreach (['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload'] as $requiredScope) {
+foreach (['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload', 'media:read'] as $requiredScope) {
     if (!str_contains($apiDocs, $requiredScope) || !str_contains($remotePostingDocs, $requiredScope)) {
         bm_smoke_fail($failures, 'Remote API documentation is missing required scope: ' . $requiredScope);
     }

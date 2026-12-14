@@ -31,6 +31,7 @@ Each endpoint checks the token before it reads the request body. A request witho
 | `stream:draft` | Allows remote stream post creation as drafts. |
 | `stream:publish` | Allows remote stream post publishing when direct publishing is enabled. |
 | `media:upload` | Allows remote image uploads when remote media uploads are enabled. |
+| `media:read` | Allows a post to embed any media library item by its ID or address. Without it, a token can embed only media it uploaded itself. |
 
 ## Admin controls
 
@@ -188,6 +189,7 @@ Required scopes:
 | Published post | `stream:draft`, `stream:publish` |
 | Scheduled post | `stream:draft`, `stream:publish` |
 | Post with `media_upload` or `media_uploads` | Post scopes above plus `media:upload` |
+| Post that embeds library media the token did not upload | Post scopes above plus `media:read` |
 
 An image in `content` names a media library file by its `/media/` address or by the file name the library keeps it under, such as the `url` or `filename` a media response gives. A request whose content names a library file by the name it was uploaded with is refused with `media_name_not_allowed`, and nothing is saved. An image whose address names no library file, such as one on another site, is kept as written.
 
@@ -337,6 +339,7 @@ Notes:
 - Gallery mode accepts images only. The first gallery image also becomes `featured_media` for existing themes, feeds, and social metadata.
 - Content plus embedded media must be 5,000 characters or fewer.
 - Referenced media URLs must point to existing Bonumark media library items.
+- A token without `media:read` can reference only media it uploaded itself: through `POST /api/v1/media`, `POST /api/v1/media/import`, or a post's own uploads and imports. Any other item, by its ID or its address, is refused with `media_reference_not_found`, as an item that does not exist is. Media uploaded in Admin, and media a token stored before the upgrade that added `media:read`, can be referenced only with `media:read`.
 - One-step uploads and URL imports inside `POST /api/v1/stream/posts` only work when remote media uploads are enabled and the token also has the `media:upload` scope.
 - URL imports accept public HTTP/HTTPS image URLs only. Bonumark rejects local, private, reserved, unsafe, non-image, oversized, or unsupported remote files.
 - Known fake 1x1 placeholder uploads are rejected with `placeholder_media_rejected`.
@@ -545,7 +548,7 @@ Error codes, by HTTP status:
 | `422` | `media_limit` | A post embeds more than four media items inline. |
 | `422` | `media_gallery_images_only` | A gallery item is not an image. |
 | `422` | `invalid_media_reference` | A media reference has neither `media_id` nor `media_url`, or its URL is not a Bonumark media item. |
-| `422` | `media_reference_not_found` | The referenced media ID or URL was not found. |
+| `422` | `media_reference_not_found` | The referenced media ID or URL was not found, or the token has no `media:read` and did not upload it. |
 | `422` | `media_name_not_allowed` | An image in the content names a media library file by the name it was uploaded with, not by its `/media/` address or stored file name. |
 | `422` | `media_file_required` | A media upload that is not JSON, such as a multipart upload, has no file. |
 | `422` | `media_filename_required` | A JSON image upload has no file name. |

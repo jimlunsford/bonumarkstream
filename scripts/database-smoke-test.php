@@ -320,7 +320,7 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
         'users' => ['session_version', 'email_normalized', 'pending_email', 'pending_email_token_hash', 'pending_email_expires_at'],
         'posts' => ['scheduled_at', 'is_pinned', 'pinned_at', 'federation_withheld'],
         'trash' => ['post_id', 'original_status', 'content_body', 'content_front_matter'],
-        'media' => ['privacy_status', 'privacy_note', 'privacy_checked_at'],
+        'media' => ['privacy_status', 'privacy_note', 'privacy_checked_at', 'api_token_id'],
         'user_profiles' => ['featured_items_json', 'profile_photos_json'],
         'activitypub_keys' => ['key_token', 'public_key_pem', 'private_key_encrypted', 'status'],
         'activitypub_local_objects' => ['post_id', 'object_uri', 'content_hash', 'last_object_json', 'publication_generation', 'transition_sequence', 'deleted_at'],
@@ -379,7 +379,7 @@ function bms_database_smoke_verify_schema(PDO $pdo, string $prefix, array $expec
     if (!is_array($emailClaimIndex) || (int)($emailClaimIndex['Non_unique'] ?? 1) !== 0) {
         throw new RuntimeException("{$label} account email claims are not uniquely indexed.");
     }
-    foreach ([['comments', 'user_created'], ['comments', 'ip_created'], ['throttle_hits', 'bucket_key_one'], ['throttle_hits', 'bucket_key_two'], ['throttle_hits', 'bucket_key_three'], ['throttle_hits', 'expires_at'], ['pending_shares', 'token_hash'], ['pending_shares', 'expires_at']] as [$table, $index]) {
+    foreach ([['comments', 'user_created'], ['comments', 'ip_created'], ['throttle_hits', 'bucket_key_one'], ['throttle_hits', 'bucket_key_two'], ['throttle_hits', 'bucket_key_three'], ['throttle_hits', 'expires_at'], ['pending_shares', 'token_hash'], ['pending_shares', 'expires_at'], ['media', 'api_token_id']] as [$table, $index]) {
         $indexStmt = $pdo->query("SHOW INDEX FROM `{$prefix}{$table}` WHERE Key_name = " . $pdo->quote($index));
         if ($indexStmt === false || !$indexStmt->fetch()) {
             throw new RuntimeException("{$label} expected {$table} index was not created: {$index}");

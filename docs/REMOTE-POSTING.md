@@ -34,6 +34,7 @@ Included now:
 - Client examples for PowerShell, curl, Python, GitHub Actions, Apple Shortcuts, Zapier, Make, IFTTT, and generic no-code tools
 - Optional remote image uploads
 - `media:upload` token scope
+- `media:read` token scope, to embed media library items the token did not upload
 - `POST /api/v1/media` media endpoint
 - `POST /api/v1/media/import` media URL import endpoint
 
@@ -273,6 +274,7 @@ This does not automatically create or update a post. Use the returned `markdown`
 - Publish confirmation is required by default.
 - Remote image upload and URL import are disabled by default.
 - Remote media upload requires the `media:upload` token scope.
+- A token without the `media:read` scope can embed only media it uploaded itself.
 
 Do not publish real tokens in documentation, support tickets, GitHub issues, screenshots, or examples.
 

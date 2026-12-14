@@ -53,6 +53,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - The Remote API checks a request's token, and the scope its endpoint always needs, before it reads the request body.
 - The Remote API's audit log records only requests whose token matches an active token, nothing while the API is off, and removes entries after 90 days.
 - The Remote API's rate limit counts each endpoint once, however its address is spelled.
+- A Remote API token without the `media:read` scope can embed only media it uploaded itself.
 - Web cron is disabled by default. Its key is stored as a keyed hash made with the security salt, and each network may try 10 wrong keys in 10 minutes.
 - The SMTP password is stored encrypted with a key derived from the installation security salt in `config.php`, and no export includes it. Admin → Mail warns when an SMTP transport would send the SMTP username and password without encryption.
 - System Check warns when the security salt in `config.php` is empty, shorter than the installer writes, or the `config.sample.php` placeholder. Bonumark never changes the salt.
