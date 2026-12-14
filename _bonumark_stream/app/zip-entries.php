@@ -9,9 +9,10 @@
  * count as slashes. A ZIP is extracted only when every entry passes its
  * caller's limits: how many entries it may have, how large one entry and
  * all of them may be, how long and how deep a name may be. A symbolic link
- * is neither extracted nor left behind by an extraction. An entry is read or
- * copied only up to its caller's size: the size the ZIP declares is checked
- * before reading, and the bytes as they are read.
+ * is neither extracted nor left behind by an extraction. An entry is read,
+ * copied or extracted only up to its caller's sizes: the size the ZIP
+ * declares is checked before reading, and the bytes as they are read and
+ * written.
  *
  * Each caller keeps its own limits and messages. This file uses nothing but
  * PHP itself: the upgrade engine loads it next to the functions of the
@@ -91,6 +92,13 @@ function bms_zip_entry_is_symlink(ZipArchive $zip, int $index): bool
  * $each($name), for each entry in turn with its name, backslashes as
  * slashes, may refuse it by throwing. $extracted($relative), for each file
  * extracted, may refuse it the same way.
+ *
+ * Each entry is written under its name, as ZipArchive::extractTo() wrote
+ * it, through its own stream. Its bytes are counted as they are written and
+ * held to max_entry_bytes and max_total_bytes, whatever sizes the ZIP
+ * declares: an entry that holds more is refused as entry_size or
+ * total_size, and its file is removed. The caller removes $destination
+ * when it refuses.
  */
 function bms_zip_safe_extract(ZipArchive $zip, string $destination, array $limits, ?callable $each = null, ?callable $extracted = null): void
 {
@@ -126,11 +134,26 @@ function bms_zip_safe_extract(ZipArchive $zip, string $destination, array $limit
         }
     }
 
-    if (!$zip->extractTo($destination)) {
+    $root = rtrim(str_replace('\\', '/', $destination), '/');
+    if (!is_dir($root) && !@mkdir($root, 0777, true)) {
         throw $refuse('extract');
     }
+    $written = 0;
+    for ($index = 0; $index < $count; $index++) {
+        // The name as ZipArchive::extractTo() wrote it: a backslash is a
+        // folder only where the system reads it as one.
+        $name = (string)$zip->getNameIndex($index);
+        $isFolder = str_ends_with($name, '/') || (DIRECTORY_SEPARATOR === '\\' && str_ends_with($name, '\\'));
+        $target = $root . '/' . ($isFolder ? substr($name, 0, -1) : $name);
+        $folder = $isFolder ? $target : dirname($target);
+        if (!is_dir($folder) && !@mkdir($folder, 0777, true)) {
+            throw $refuse('extract');
+        }
+        if (!$isFolder) {
+            $written += bms_zip_write_entry($zip, $index, $target, (int)$limits['max_entry_bytes'], (int)$limits['max_total_bytes'] - $written, $refuse);
+        }
+    }
 
-    $root = rtrim(str_replace('\\', '/', $destination), '/');
     $iterator = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($destination, FilesystemIterator::SKIP_DOTS),
         RecursiveIteratorIterator::SELF_FIRST
@@ -143,6 +166,61 @@ function bms_zip_safe_extract(ZipArchive $zip, string $destination, array $limit
             $extracted(substr(str_replace('\\', '/', $item->getPathname()), strlen($root) + 1));
         }
     }
+}
+
+/**
+ * Write the entry at $index to the file $target through its stream and
+ * return the bytes written. More than $maxBytes is refused as entry_size,
+ * more than $room as total_size, and a stream that cannot be opened, read
+ * or written as extract; the file is then removed. The file keeps the
+ * entry's modification time, as ZipArchive::extractTo() keeps it.
+ */
+function bms_zip_write_entry(ZipArchive $zip, int $index, string $target, int $maxBytes, int $room, callable $refuse): int
+{
+    // getStreamIndex() came in PHP 8.2; before it, an entry opens by its name.
+    $input = method_exists($zip, 'getStreamIndex') ? $zip->getStreamIndex($index) : $zip->getStream((string)$zip->getNameIndex($index));
+    $output = $input ? @fopen($target, 'wb') : false;
+    if (!$input || !$output) {
+        if ($input) {
+            fclose($input);
+        }
+        throw $refuse('extract');
+    }
+    $bytes = 0;
+    $complete = false;
+    try {
+        while (!feof($input)) {
+            $chunk = @fread($input, 65536);
+            if ($chunk === false) {
+                throw $refuse('extract');
+            }
+            $bytes += strlen($chunk);
+            if ($bytes > $maxBytes) {
+                throw $refuse('entry_size');
+            }
+            if ($bytes > $room) {
+                throw $refuse('total_size');
+            }
+            if ($chunk !== '' && @fwrite($output, $chunk) !== strlen($chunk)) {
+                throw $refuse('extract');
+            }
+        }
+        $complete = true;
+    } finally {
+        fclose($input);
+        $closed = fclose($output);
+        if (!$complete || !$closed) {
+            @unlink($target);
+        }
+    }
+    if (!$closed) {
+        throw $refuse('extract');
+    }
+    $stat = $zip->statIndex($index);
+    if (is_array($stat) && (int)($stat['mtime'] ?? 0) > 0) {
+        @touch($target, (int)$stat['mtime']);
+    }
+    return $bytes;
 }
 
 /**

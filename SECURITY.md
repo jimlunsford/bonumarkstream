@@ -46,6 +46,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - An image is refused before anything decodes it when processing it would take more memory than PHP has left: 8 bytes for each pixel.
 - SVG uploads are blocked.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
+- Upgrade and theme packages are held to their size limits by the bytes written as they are unpacked, not only by the sizes the ZIP lists.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.
 - Remote Posting API tokens are scoped and stored as hashes.
 - Web cron is disabled by default. Its key is stored as a keyed hash made with the security salt, and each network may try 10 wrong keys in 10 minutes.
