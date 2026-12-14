@@ -146,7 +146,7 @@ function bms_media_image_attributes(string $url, string $alt = '', array $option
     }
 
     if ($src === '') {
-        $clean = function_exists('bms_clean_url') ? bms_clean_url($rawUrl) : $rawUrl;
+        $clean = bms_clean_url($rawUrl);
         $src = $clean !== '#' ? $clean : '';
     }
 
