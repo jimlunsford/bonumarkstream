@@ -199,6 +199,13 @@
       ]
     },
     {
+      "name": "Run script names HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/script-names-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run accounts, sessions, and abuse limits HTTP regression test",
       "seconds": {"php81-mysql": 31, "php81-mariadb": 28, "php83-mysql": 29, "php83-mariadb": 28, "php84-mariadb": 47, "php85-mysql": 47},
       "run": [

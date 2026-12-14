@@ -39,7 +39,11 @@
  * and Nginx refuse files in _bonumark_stream/ and scripts/ with 403 by the
  * shipped rules; for the root install a second Apache without
  * mod_authz_core serves the same files, so the rules' Deny from all branch
- * is the one that refuses them, and the Admin partials. On Nginx, an Import upload of 1.5 MB, over
+ * is the one that refuses them, and the Admin partials. A file in media/ or
+ * assets/themes/ whose name holds a script extension anywhere, such as
+ * report.php.pdf, is refused with 403 and does not run, on Apache and Nginx
+ * and, for the root install, on a second Apache that maps .php to PHP with
+ * AddHandler. On Nginx, an Import upload of 1.5 MB, over
  * Nginx's own default limit, reaches Bonumark. Profile and Stream names with
  * dots, underscores and capitals, and search/, open their pages. Last, with
  * ActivityPub on, Following and its conversation stay private, and WebFinger
@@ -288,8 +292,11 @@ function ws_php_fpm(): string
     return '';
 }
 
-/** Start one private PHP-FPM pool for the Apache and Nginx sites. */
-function ws_start_fpm(string $binary): string
+/**
+ * Start one private PHP-FPM pool for the Apache and Nginx sites, with
+ * $settings added to the pool.
+ */
+function ws_start_fpm(string $binary, string $settings = ''): string
 {
     global $isRoot;
     $directory = bts_temp_dir('web-server-php-fpm');
@@ -299,7 +306,7 @@ function ws_start_fpm(string $binary): string
     $pool = "[global]\npid = {$directory}/php-fpm.pid\nerror_log = {$directory}/php-fpm.log\ndaemonize = no\n\n[bms]\n"
         . ($isRoot ? "user = root\ngroup = root\n" : '')
         . "listen = {$socket}\nlisten.mode = 0666\npm = static\npm.max_children = 6\ncatch_workers_output = yes\nclear_env = no\n"
-        . "php_admin_value[upload_max_filesize] = 64M\nphp_admin_value[post_max_size] = 64M\nphp_admin_value[error_log] = {$directory}/php-error.log\nphp_admin_flag[log_errors] = on\n";
+        . "php_admin_value[upload_max_filesize] = 64M\nphp_admin_value[post_max_size] = 64M\nphp_admin_value[error_log] = {$directory}/php-error.log\nphp_admin_flag[log_errors] = on\n" . $settings;
     file_put_contents($directory . '/php-fpm.conf', $pool);
     bts_start(array_merge([$binary, '-y', $directory . '/php-fpm.conf', '-F'], $isRoot ? ['-R'] : []), $directory . '/php-fpm.out', $directory, null, $directory . '/php-fpm.conf');
     for ($attempt = 0; $attempt < 100 && !file_exists($socket); $attempt++) {
@@ -381,8 +388,8 @@ function ws_nginx_config(array $site, string $socket): string
         ['listen 127.0.0.1:' . $site['port'] . ';', 'server_name 127.0.0.1;', 'root ' . $site['docroot'] . ';', 'fastcgi_pass unix:' . $socket . ';', 'client_max_body_size 2m;'], $server);
     $layout = $site['layout'];
     if ($layout !== '') {
-        $server = str_replace(['rewrite ^/', 'rewrite "^/', ' /index.php?', 'location / {', 'location ^~ /_bonumark_stream/', 'location ^~ /scripts/', 'location ~* ^/media/', 'location ~ ^/assets/themes/', 'location ~ ^/media/', 'location = /admin/import.php', 'error_page 413 /admin/import.php', 'location ~ ^/admin/_'],
-            ['rewrite ^' . $layout . '/', 'rewrite "^' . $layout . '/', ' ' . $layout . '/index.php?', 'location ' . $layout . '/ {', 'location ^~ ' . $layout . '/_bonumark_stream/', 'location ^~ ' . $layout . '/scripts/', 'location ~* ^' . $layout . '/media/', 'location ~ ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/media/', 'location = ' . $layout . '/admin/import.php', 'error_page 413 ' . $layout . '/admin/import.php', 'location ~ ^' . $layout . '/admin/_'], $server);
+        $server = str_replace(['rewrite ^/', 'rewrite "^/', ' /index.php?', 'location / {', 'location ^~ /_bonumark_stream/', 'location ^~ /scripts/', 'location ~* ^/media/', 'location ~* ^/assets/themes/', 'location ~ ^/assets/themes/', 'location ~ ^/media/', 'location = /admin/import.php', 'error_page 413 /admin/import.php', 'location ~ ^/admin/_'],
+            ['rewrite ^' . $layout . '/', 'rewrite "^' . $layout . '/', ' ' . $layout . '/index.php?', 'location ' . $layout . '/ {', 'location ^~ ' . $layout . '/_bonumark_stream/', 'location ^~ ' . $layout . '/scripts/', 'location ~* ^' . $layout . '/media/', 'location ~* ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/assets/themes/', 'location ~ ^' . $layout . '/media/', 'location = ' . $layout . '/admin/import.php', 'error_page 413 ' . $layout . '/admin/import.php', 'location ~ ^' . $layout . '/admin/_'], $server);
     }
     $directory = $site['directory'];
     foreach (['fastcgi_params', 'mime.types'] as $include) {
@@ -701,6 +708,120 @@ function ws_check_apache_access_compat(array $site, string $label, string $marke
 }
 
 /**
+ * media/ and assets/themes/ hold only static files. A file there whose name
+ * holds a script extension anywhere, such as report.php.pdf or style.php.css,
+ * is refused with 403 and never runs, by the shipped .htaccess files on
+ * Apache and the shipped server block on Nginx. Other files there are sent
+ * as they are, PHP source included. On the root Apache install, a second
+ * Apache maps .php to PHP with AddHandler, as some hosts do, which runs a
+ * name such as probe.php.txt anywhere else on the site; the shipped rules
+ * keep such a file in those two folders from running there too.
+ */
+function ws_check_script_names(array $site, string $label): void
+{
+    $marker = 'ws-scripts-' . bin2hex(random_bytes(6));
+    $source = "<?php echo 'WS-RAN-' . 'AS-PHP'; ?>\n";
+    $refused = [];
+    foreach (['media' => ['report.php.pdf', 'logo.php.png', 'notes.phtml.txt', 'archive.phar', 'run.pl', 'run.cgi'], 'assets/themes' => ['style.php.css', 'print.phtml.css', 'theme.pht', 'source.phps', 'old.php5', 'icon.php.png']] as $folder => $names) {
+        foreach ($names as $name) {
+            $refused[] = $folder . '/' . $marker . '/' . $name;
+        }
+    }
+    $served = ['media/' . $marker . '/notes.txt', 'assets/themes/' . $marker . '/plain.css'];
+    $folders = [$site['app'] . '/media/' . $marker, $site['app'] . '/assets/themes/' . $marker];
+    foreach ($folders as $folder) {
+        mkdir($folder, 0755, true);
+        chmod($folder, 0755);
+    }
+    foreach (array_merge($refused, $served) as $relative) {
+        file_put_contents($site['app'] . '/' . $relative, $source);
+        chmod($site['app'] . '/' . $relative, 0644);
+    }
+    try {
+        $none = [];
+        $answers = [];
+        foreach ($refused as $relative) {
+            $response = bts_http(ws_path($site, $relative), $none, null, WS_HTTP);
+            if ($response['status'] !== 403 || str_contains($response['body'], 'WS-RAN-AS-PHP') || str_contains($response['body'], "'WS-RAN-'")) {
+                $answers[] = $relative . ' (HTTP ' . $response['status'] . (str_contains($response['body'], 'WS-RAN-AS-PHP') ? ', ran' : '') . ')';
+            }
+        }
+        bts_check($answers === [], "{$label}: A file in media/ or assets/themes/ whose name holds a script extension anywhere is refused with 403 and does not run (" . count($refused) . ' names' . ($answers === [] ? '' : '; not refused: ' . implode(', ', $answers)) . ')');
+        $sent = [];
+        foreach ($served as $relative) {
+            $response = bts_http(ws_path($site, $relative), $none, null, WS_HTTP);
+            if ($response['status'] !== 200 || $response['body'] !== $source) {
+                $sent[] = $relative . ' (HTTP ' . $response['status'] . ')';
+            }
+        }
+        bts_check($sent === [], "{$label}: Other files in media/ and assets/themes/ are sent as static files, PHP source included" . ($sent === [] ? '' : ' (not: ' . implode(', ', $sent) . ')'));
+        if ($site['server'] === 'apache' && $site['layout'] === '') {
+            ws_check_apache_add_handler($site, $label, $marker, $refused, $source);
+        }
+    } finally {
+        foreach (array_merge($refused, $served) as $relative) {
+            @unlink($site['app'] . '/' . $relative);
+        }
+        foreach ($folders as $folder) {
+            @rmdir($folder);
+        }
+    }
+}
+
+/**
+ * A second Apache serves the root install's document root with PHP mapped by
+ * AddHandler, through a PHP-FPM pool that runs a script of any extension,
+ * so a name such as probe.php.txt runs as PHP. In media/ and assets/themes/
+ * the shipped rules refuse such a name with 403, and it does not run.
+ *
+ * @param list<string> $refused paths relative to the site root
+ */
+function ws_check_apache_add_handler(array $site, string $label, string $marker, array $refused, string $source): void
+{
+    global $isRoot;
+    $binary = (string)$GLOBALS['servers']['apache'];
+    $directory = bts_temp_dir('web-server-apache-addhandler');
+    // AddHandler lower-cases its handler, so the socket's path must be lower case.
+    $socket = ws_start_fpm((string)$GLOBALS['fpm'], "security.limit_extensions =\n");
+    if (strtolower($socket) !== $socket) {
+        bts_skip("{$label}: Script names under AddHandler", 'the PHP-FPM socket path is not lower case');
+        return;
+    }
+    $address = bts_free_address();
+    file_put_contents($directory . '/apache.conf', "ServerRoot \"{$directory}\"\nServerName 127.0.0.1\nListen {$address}\nPidFile {$directory}/apache.pid\nDefaultRuntimeDir {$directory}\nMutex file:{$directory} default\n"
+        . "ErrorLog {$directory}/apache-error.log\nLogLevel warn\n" . ws_apache_load($binary, ['mpm_event', 'unixd', 'log_config', 'authz_core', 'authz_host', 'dir', 'mime', 'rewrite', 'setenvif', 'headers', 'expires', 'proxy', 'proxy_fcgi', 'alias']) . ws_apache_user_and_types()
+        . "<Directory />\n  Options FollowSymLinks\n  AllowOverride None\n  Require all denied\n</Directory>\n"
+        . "DocumentRoot \"{$site['docroot']}\"\n<Directory \"{$site['docroot']}\">\n  Options FollowSymLinks\n  AllowOverride All\n  Require all granted\n</Directory>\n"
+        . "AddHandler \"proxy:unix:{$socket}|fcgi://localhost\" .php\n");
+    if ($isRoot) {
+        ws_open_tree($directory);
+    }
+    $probe = $site['app'] . '/' . $marker . '-probe.php.txt';
+    file_put_contents($probe, $source);
+    chmod($probe, 0644);
+    $process = bts_start([$binary, '-f', $directory . '/apache.conf', '-DFOREGROUND'], $directory . '/apache.out', $directory, null, $directory . '/apache.conf');
+    try {
+        if (!bts_wait_for_address($address, 10.0)) {
+            throw new RuntimeException('Apache with AddHandler did not start: ' . trim((string)@file_get_contents($directory . '/apache-error.log') . ' ' . (string)@file_get_contents($directory . '/apache.out')));
+        }
+        $none = [];
+        $ran = bts_http('http://' . $address . '/' . basename($probe), $none, null, WS_HTTP);
+        bts_check($ran['status'] === 200 && trim($ran['body']) === 'WS-RAN-AS-PHP', "{$label}: With AddHandler, a name such as probe.php.txt outside media/ and assets/themes/ runs as PHP (HTTP {$ran['status']})");
+        $answers = [];
+        foreach ($refused as $relative) {
+            $response = bts_http('http://' . $address . '/' . $relative, $none, null, WS_HTTP);
+            if ($response['status'] !== 403 || str_contains($response['body'], 'WS-RAN-AS-PHP')) {
+                $answers[] = $relative . ' (HTTP ' . $response['status'] . (str_contains($response['body'], 'WS-RAN-AS-PHP') ? ', ran' : '') . ')';
+            }
+        }
+        bts_check($answers === [], "{$label}: With AddHandler, the shipped rules refuse each such name in media/ and assets/themes/ with 403, and none runs" . ($answers === [] ? '' : ' (not refused: ' . implode(', ', $answers) . ')'));
+    } finally {
+        bts_stop($process);
+        @unlink($probe);
+    }
+}
+
+/**
  * Routes Bonumark keeps beside ActivityPub's: Profile and Stream names with
  * dots, underscores and capitals reach their pages. Then ActivityPub: the
  * private Following conversation, and the protocol routes.
@@ -872,6 +993,7 @@ function ws_check_site(array $site): void
     ws_check_system_check($site, $label);
     if ($site['server'] !== 'builtin') {
         ws_check_private_paths($site, $label);
+        ws_check_script_names($site, $label);
     }
 
     // Admin partials are included by Admin pages; a direct request is refused.

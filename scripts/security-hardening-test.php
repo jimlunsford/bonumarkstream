@@ -372,7 +372,7 @@ function bms_sec_child(string $tree, string $check): void
             $result = bms_upgrade_finish_site_files($backup);
             $report['result'] = $result;
             $report['notices'] = bms_upgrade_finish_site_files_notices($result);
-            $report['state_after'] = bms_upgrade_media_rules_state()['status'];
+            $report['state_after'] = bms_server_rules_file_state('media/.htaccess')['status'];
         } else {
             $report['error'] = 'unknown check';
         }
@@ -472,12 +472,21 @@ bms_sec_section('H1', static function () use ($root): void {
     $themes = strpos($nginx, 'location ~ ^/assets/themes/ {');
     $media = strpos($nginx, 'location ~ ^/media/ {');
     $dotfiles = strpos($nginx, 'location ~ /\.(?!well-known(?:/|$)) {');
-    $mediaPhp = strpos($nginx, 'location ~* ^/media/.*\.(?:php\d?|phtml|phar)(?:/|$) {');
+    $mediaPhp = strpos($nginx, 'location ~* ^/media/.*\.(?:php\d?|phtml|pht|phps|phar|cgi|pl)(?:[./]|$) {');
+    $themesPhp = strpos($nginx, 'location ~* ^/assets/themes/.*\.(?:php\d?|phtml|pht|phps|phar|cgi|pl)(?:[./]|$) {');
     $php = strpos($nginx, 'location ~ \.php$ {');
     $cache = strpos($nginx, 'location ~* \.(?:css|js|mjs|jpg|jpeg|png|gif|webp|svg|ico|avif|woff|woff2)$ {');
     bms_sec_check('H1', 'Nginx example has passive-file locations for /assets/themes/ and /media/', $themes !== false && $media !== false);
     bms_sec_check('H1', 'Nginx passive-file locations send the policy and nosniff', substr_count($nginx, $nginxThemePolicy) >= 1 && substr_count($nginx, $nginxMediaPolicy) >= 2 && substr_count($nginx, 'add_header X-Content-Type-Options "nosniff" always;') >= 3);
-    bms_sec_check('H1', 'Nginx passive-file locations follow the dotfile and media PHP denials', $themes !== false && $media !== false && $dotfiles !== false && $mediaPhp !== false && $dotfiles < $themes && $mediaPhp < $themes && $mediaPhp < $media);
+    bms_sec_check('H1', 'Nginx passive-file locations follow the dotfile and script-name denials', $themes !== false && $media !== false && $dotfiles !== false && $mediaPhp !== false && $themesPhp !== false && $dotfiles < $themes && $mediaPhp < $themes && $mediaPhp < $media && $themesPhp < $themes && $themesPhp < $media);
+    // The two denials refuse a script extension anywhere in a name, in a
+    // folder's name too, and nothing else.
+    foreach (['/media/2026/01/shell.php', '/media/2026/01/report.php.pdf', '/media/a.PHTML', '/media/x.phar/y.png', '/media/run.pl', '/media/run.cgi', '/assets/themes/t/style.php.css', '/assets/themes/t/a.pht', '/assets/themes/t/b.phps.css', '/assets/themes/t/c.php5'] as $uri) {
+        bms_sec_check('H1', 'Nginx refuses ' . $uri, preg_match('#^/(?:media|assets/themes)/.*\.(?:php\d?|phtml|pht|phps|phar|cgi|pl)(?:[./]|$)#i', $uri) === 1);
+    }
+    foreach (['/media/2026/01/photo.jpg', '/media/php.png', '/media/notes.plain.txt', '/media/report-php.pdf', '/assets/themes/t/style.css', '/assets/themes/t/php.css'] as $uri) {
+        bms_sec_check('H1', 'Nginx serves ' . $uri, preg_match('#^/(?:media|assets/themes)/.*\.(?:php\d?|phtml|pht|phps|phar|cgi|pl)(?:[./]|$)#i', $uri) !== 1);
+    }
     bms_sec_check('H1', 'Nginx passive-file locations precede the PHP and cache locations', $themes !== false && $media !== false && $php !== false && $cache !== false && $themes < $php && $media < $php && $themes < $cache && $media < $cache);
 });
 
@@ -693,18 +702,25 @@ bms_sec_section('L2', static function (): void {
 // ---------------------------------------------------------------------------
 bms_sec_section('L3', static function () use ($root): void {
     $rules = bms_sec_file('media/.htaccess');
-    bms_sec_check('L3', 'media/.htaccess denies PHP-like files', str_contains($rules, '<FilesMatch "(?i)\.(php\d?|phtml|phar)$">') && str_contains($rules, 'Require all denied') && str_contains($rules, 'Deny from all'));
-    bms_sec_check('L3', 'media/.htaccess turns the PHP engine off where mod_php allows it', str_contains($rules, 'php_flag engine off'));
-    if (preg_match('/<FilesMatch "([^"]+)">/', $rules, $match) === 1) {
+    $list = '.php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .pht .phps .phar .cgi .pl';
+    foreach (['media/.htaccess' => 'media.htaccess', 'assets/themes/.htaccess' => 'theme-assets.htaccess'] as $file => $copy) {
+        $source = bms_sec_file($file);
+        bms_sec_check('L3', $file . ' denies a script extension anywhere in a name', str_contains($source, '<FilesMatch "(?i)\.(php\d?|phtml|pht|phps|phar|cgi|pl)(\.|$)">') && str_contains($source, 'Require all denied') && str_contains($source, 'Deny from all'));
+        bms_sec_check('L3', $file . ' removes every handler and type of a script extension', str_contains($source, "RemoveHandler {$list}\n") && str_contains($source, "RemoveType {$list}\n") && str_contains($source, '<IfModule mod_mime.c>'));
+        bms_sec_check('L3', $file . ' turns the PHP engine off where mod_php allows it', substr_count($source, 'php_flag engine off') === 2 && str_contains($source, '<IfModule mod_php.c>') && str_contains($source, '<IfModule mod_php7.c>'));
+        bms_sec_check('L3', 'The managed copy of ' . $file . ' is byte-identical to it', $source !== '' && bms_sec_file('_bonumark_stream/app/server-rules/' . $copy) === $source);
+        if (preg_match('/<FilesMatch "([^"]+)">/', $source, $match) !== 1) {
+            bms_sec_check('L3', $file . ' declares a FilesMatch pattern', false);
+            continue;
+        }
         $pattern = '#' . $match[1] . '#';
-        foreach (['shell.php', 'shell.PHP', 'shell.php5', 'shell.php8', 'shell.phtml', 'shell.phar'] as $name) {
-            bms_sec_check('L3', 'media/.htaccess pattern denies ' . $name, preg_match($pattern, $name) === 1);
-        }
-        foreach (['photo.jpg', 'clip.mp4', 'notes.txt', 'paper.pdf', 'php.png'] as $name) {
-            bms_sec_check('L3', 'media/.htaccess pattern allows ' . $name, preg_match($pattern, $name) !== 1);
-        }
-    } else {
-        bms_sec_check('L3', 'media/.htaccess declares a FilesMatch pattern', false);
+        $denied = ['shell.php', 'shell.PHP', 'shell.php5', 'shell.php8', 'shell.phtml', 'shell.phar', 'x.php.css', 'y.phtml.css', 'logo.php.png', 'report.php.pdf', 'a.pht', 'b.phps', 'c.cgi', 'd.pl', 'e.PL.txt'];
+        $allowed = ['photo.jpg', 'clip.mp4', 'notes.txt', 'paper.pdf', 'php.png', 'notes.plain.txt', 'report-php.pdf', 'style.css'];
+        bms_sec_check('L3', $file . ' pattern denies ' . implode(', ', $denied), array_filter($denied, static fn(string $name): bool => preg_match($pattern, $name) !== 1) === []);
+        bms_sec_check('L3', $file . ' pattern allows ' . implode(', ', $allowed), array_filter($allowed, static fn(string $name): bool => preg_match($pattern, $name) === 1) === []);
+        // Every name the installer and import refuse is refused here too.
+        $names = array_map(static fn(string $extension): string => 'name.' . $extension . '.css', bms_script_file_extensions());
+        bms_sec_check('L3', $file . ' pattern denies every name the theme installer and import refuse', array_filter($names, static fn(string $name): bool => !bms_path_has_script_extension($name) || preg_match($pattern, $name) !== 1) === []);
     }
     bms_sec_check('L3', 'media/.htaccess is package-managed', bms_package_managed_software_path('media/.htaccess'));
     bms_sec_check('L3', 'Other media files stay owner data', !bms_package_managed_software_path('media/photo.jpg') && !bms_package_managed_software_path('media/.gitkeep'));
@@ -731,7 +747,12 @@ bms_sec_section('L3', static function () use ($root): void {
     // release carries a managed copy where every upgrader installs it.
     $source = '_bonumark_stream/app/server-rules/media.htaccess';
     bms_sec_check('L3', 'The release carries a managed copy of media/.htaccess under _bonumark_stream/app/', is_file($root . '/' . $source) && bms_package_managed_software_path($source));
-    bms_sec_check('L3', 'The managed copy is byte-identical to media/.htaccess', $rules !== '' && bms_sec_file($source) === $rules);
+
+    // The copies earlier releases shipped, which an upgrade replaces.
+    foreach (['media/.htaccess' => 'media-v0.8.7.htaccess', 'assets/themes/.htaccess' => 'theme-assets-v0.8.7.htaccess'] as $file => $fixture) {
+        $earlier = hash_file('sha256', __DIR__ . '/fixtures/server-rules/' . $fixture);
+        bms_sec_check('L3', 'The v0.8.7 copy of ' . $file . ' is listed as an earlier release\'s copy', in_array($earlier, bms_server_rules_earlier_copies($file), true));
+    }
 });
 
 // ---------------------------------------------------------------------------
@@ -835,21 +856,78 @@ bms_sec_section('Upgrade finish', static function () use ($root): void {
     bms_sec_check('Upgrade finish', 'A second run finds media/.htaccess current and removes nothing', ($again['result']['media_rules']['status'] ?? '') === 'current' && ($again['result']['repository_only']['removed'] ?? null) === [] && ($again['notices'] ?? null) === []);
     bms_sec_check('Upgrade finish', 'A second run creates no backup folder', (glob($site . '/_bonumark_stream/backups/upgrades/*') ?: []) === $backups);
 
-    // A changed file is repaired; the owner's version goes to the backup.
-    file_put_contents($site . '/media/.htaccess', $expected . "# Owner change\n");
+    // A copy an earlier release shipped is replaced with this release's,
+    // with Windows line endings too.
+    $expectedTheme = (string)file_get_contents($root . '/assets/themes/.htaccess');
+    $earlierMedia = (string)file_get_contents(__DIR__ . '/fixtures/server-rules/media-v0.8.7.htaccess');
+    $earlierTheme = (string)file_get_contents(__DIR__ . '/fixtures/server-rules/theme-assets-v0.8.7.htaccess');
+    file_put_contents($site . '/media/.htaccess', $earlierMedia);
+    file_put_contents($site . '/assets/themes/.htaccess', str_replace("\n", "\r\n", $earlierTheme));
     $before = bms_sec_media_snapshot($site);
-    mkdir($site . '/_bonumark_stream/backups/upgrades/20990101-000000', 0755);
-    file_put_contents($site . '/backup-root.txt', $site . '/_bonumark_stream/backups/upgrades/20990101-000000');
-    $repaired = bms_sec_run_child($site, 'finish-site-files');
-    bms_sec_check('Upgrade finish', 'A changed media/.htaccess is replaced with the release copy', ($repaired['result']['media_rules']['status'] ?? '') === 'repaired' && (string)file_get_contents($site . '/media/.htaccess') === $expected);
-    bms_sec_check('Upgrade finish', 'The changed file is kept in the upgrade\'s own backup', (string)@file_get_contents($site . '/_bonumark_stream/backups/upgrades/20990101-000000/media/.htaccess') === $expected . "# Owner change\n");
-    bms_sec_check('Upgrade finish', 'Repair leaves uploaded media byte-identical', bms_sec_media_snapshot($site) === $before);
+    $updated = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'An earlier release\'s media/.htaccess is updated to this release\'s copy', ($updated['result']['media_rules']['status'] ?? '') === 'updated' && (string)file_get_contents($site . '/media/.htaccess') === $expected);
+    bms_sec_check('Upgrade finish', 'An earlier release\'s assets/themes/.htaccess with Windows line endings is updated too', ($updated['result']['theme_rules']['status'] ?? '') === 'updated' && (string)file_get_contents($site . '/assets/themes/.htaccess') === $expectedTheme);
+    $messages = implode(' | ', array_map(static fn(array $notice): string => $notice['type'] . ': ' . $notice['message'], (array)($updated['notices'] ?? [])));
+    bms_sec_check('Upgrade finish', 'The owner is told both files were updated', str_contains($messages, 'success: Updated media/.htaccess to this release\'s copy.') && str_contains($messages, 'success: Updated assets/themes/.htaccess to this release\'s copy.'));
+    bms_sec_check('Upgrade finish', 'Updating leaves uploaded media byte-identical', bms_sec_media_snapshot($site) === $before);
 
-    // A backup path outside the private backups folder is never written.
-    file_put_contents($site . '/media/.htaccess', "# Changed again\n");
+    // A copy the owner edited is left as it is, and reported.
+    file_put_contents($site . '/media/.htaccess', $expected . "# Owner change\n");
+    file_put_contents($site . '/assets/themes/.htaccess', $earlierTheme . "# Owner change\n");
+    $backups = glob($site . '/_bonumark_stream/backups/upgrades/*') ?: [];
+    $edited = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'An edited media/.htaccess is left as it is', ($edited['result']['media_rules']['status'] ?? '') === 'edited' && (string)file_get_contents($site . '/media/.htaccess') === $expected . "# Owner change\n");
+    bms_sec_check('Upgrade finish', 'An edited assets/themes/.htaccess is left as it is', ($edited['result']['theme_rules']['status'] ?? '') === 'edited' && (string)file_get_contents($site . '/assets/themes/.htaccess') === $earlierTheme . "# Owner change\n");
+    $messages = implode(' | ', array_map(static fn(array $notice): string => $notice['type'] . ': ' . $notice['message'], (array)($edited['notices'] ?? [])));
+    bms_sec_check('Upgrade finish', 'The owner is told each edited file was kept and where this release\'s copy is', str_contains($messages, 'warning: media/.htaccess was edited on this site, so the upgrade kept it.') && str_contains($messages, '_bonumark_stream/app/server-rules/media.htaccess')
+        && str_contains($messages, 'warning: assets/themes/.htaccess was edited on this site, so the upgrade kept it.') && str_contains($messages, '_bonumark_stream/app/server-rules/theme-assets.htaccess'));
+    bms_sec_check('Upgrade finish', 'Leaving them makes no backup', (glob($site . '/_bonumark_stream/backups/upgrades/*') ?: []) === $backups);
+
+    // Every upgrade copies the package's assets/themes/.htaccess over the
+    // site's. The copy the owner had edited, in the upgrade's own backup, is
+    // put back; an earlier release's copy there is not.
+    $upgradeBackup = $site . '/_bonumark_stream/backups/upgrades/20990101-000000';
+    mkdir($upgradeBackup . '/assets/themes', 0755, true);
+    file_put_contents($site . '/backup-root.txt', $upgradeBackup);
+    file_put_contents($site . '/media/.htaccess', $expected);
+    file_put_contents($upgradeBackup . '/assets/themes/.htaccess', $earlierTheme);
+    file_put_contents($site . '/assets/themes/.htaccess', $expectedTheme);
+    $copied = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'An earlier release\'s assets/themes/.htaccess the upgrade replaced stays replaced', ($copied['result']['theme_rules']['status'] ?? '') === 'current' && (string)file_get_contents($site . '/assets/themes/.htaccess') === $expectedTheme);
+    file_put_contents($upgradeBackup . '/assets/themes/.htaccess', $earlierTheme . "# Owner change\n");
+    $copied = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'The edited assets/themes/.htaccess the upgrade replaced is put back from its backup', ($copied['result']['theme_rules']['status'] ?? '') === 'edited' && (string)file_get_contents($site . '/assets/themes/.htaccess') === $earlierTheme . "# Owner change\n");
+    $again = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'Finishing again changes nothing', ($again['result']['theme_rules']['status'] ?? '') === 'edited' && (string)file_get_contents($site . '/assets/themes/.htaccess') === $earlierTheme . "# Owner change\n");
+
+    // The finish step of v0.8.7's owner-run helper replaced a media/.htaccess
+    // that was not its release's copy, and kept the copy in the upgrade's
+    // backup. The copy the owner had edited is put back; an earlier
+    // release's copy there is not.
+    mkdir($upgradeBackup . '/media', 0755, true);
+    file_put_contents($upgradeBackup . '/media/.htaccess', $earlierMedia);
+    $before = bms_sec_media_snapshot($site);
+    $copied = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'An earlier release\'s media/.htaccess that v0.8.7\'s finish step replaced stays replaced', ($copied['result']['media_rules']['status'] ?? '') === 'current' && (string)file_get_contents($site . '/media/.htaccess') === $expected);
+    file_put_contents($upgradeBackup . '/media/.htaccess', $expected . "# Owner change\n");
+    $copied = bms_sec_run_child($site, 'finish-site-files');
+    bms_sec_check('Upgrade finish', 'The edited media/.htaccess that v0.8.7\'s finish step replaced is put back from the upgrade backup', ($copied['result']['media_rules']['status'] ?? '') === 'edited' && (string)file_get_contents($site . '/media/.htaccess') === $expected . "# Owner change\n");
+    bms_sec_check('Upgrade finish', 'Putting it back leaves uploaded media byte-identical, and no other file appears in media/', bms_sec_media_snapshot($site) === $before && glob($site . '/media/.htaccess.*.tmp') === []);
+    file_put_contents($site . '/media/.htaccess', $expected);
+    unlink($upgradeBackup . '/media/.htaccess');
+    rmdir($upgradeBackup . '/media');
+
+    // A backup path outside the private backups folder is never read.
+    file_put_contents($site . '/assets/themes/.htaccess', $expectedTheme);
+    mkdir($site . '/media/assets/themes', 0755, true);
+    file_put_contents($site . '/media/assets/themes/.htaccess', "# Not a backup\n");
     file_put_contents($site . '/backup-root.txt', $site . '/media');
     $outside = bms_sec_run_child($site, 'finish-site-files');
-    bms_sec_check('Upgrade finish', 'A backup path outside the private backups folder is not used', ($outside['result']['media_rules']['status'] ?? '') === 'repaired' && !is_file($site . '/media/media/.htaccess') && str_starts_with((string)($outside['result']['media_rules']['backup'] ?? ''), realpath($site . '/_bonumark_stream/backups/upgrades') . '/'));
+    bms_sec_check('Upgrade finish', 'A backup path outside the private backups folder is not used', ($outside['result']['theme_rules']['status'] ?? '') === 'current' && (string)file_get_contents($site . '/assets/themes/.htaccess') === $expectedTheme);
+    unlink($site . '/media/assets/themes/.htaccess');
+    rmdir($site . '/media/assets/themes');
+    rmdir($site . '/media/assets');
+    unlink($site . '/backup-root.txt');
 
     // Only regular files at the exact paths, only when the release no longer
     // lists them, and never in a Git checkout.
@@ -974,20 +1052,34 @@ echo json_encode(["installer_base_url" => bms_install_base_url_from_request(), "
         bms_sec_check('System Check', 'Admin and the installer probe the same private URL in ' . $install, ($setup['installer_base_url'] ?? '') === 'http://' . $probed . $folder && ($setup['request_site_url'] ?? '') === 'http://' . $probed . $folder && ($setup['requests'] ?? []) === [$folder . '/_bonumark_stream/VERSION'] && ($setup['probe']['status'] ?? '') === 'exposed');
     }
 
-    // media/.htaccess compared with the release copy.
-    $states = [
-        'missing' => [null, 'Apache/2.4', 'fail', 'media/.htaccess is missing.'],
-        'modified' => [$rules . "# Changed\n", 'Apache/2.4', 'fail', 'media/.htaccess differs from this release\'s copy.'],
-        'current' => [$rules, 'Apache/2.4', 'pass', 'media/.htaccess matches this release.'],
-        'missing on Nginx' => [null, 'nginx/1.24', 'warn', 'media/.htaccess is missing. Nginx does not read it'],
+    // media/.htaccess and assets/themes/.htaccess compared with the release copy.
+    $themeRules = (string)file_get_contents($root . '/assets/themes/.htaccess');
+    $earlier = [
+        'media/.htaccess' => (string)file_get_contents(__DIR__ . '/fixtures/server-rules/media-v0.8.7.htaccess'),
+        'assets/themes/.htaccess' => (string)file_get_contents(__DIR__ . '/fixtures/server-rules/theme-assets-v0.8.7.htaccess'),
     ];
-    foreach ($states as $state => [$bytes, $software, $status, $message]) {
-        @unlink($fixtures . '/www/media/.htaccess');
-        if ($bytes !== null) {
-            file_put_contents($fixtures . '/www/media/.htaccess', $bytes);
+    foreach (['media/.htaccess' => ['Media folder rules', $rules], 'assets/themes/.htaccess' => ['Theme folder rules', $themeRules]] as $file => [$label, $current]) {
+        $states = [
+            'missing' => [null, 'Apache/2.4', 'fail', $file . ' is missing.'],
+            'earlier' => [$earlier[$file], 'Apache/2.4', 'fail', $file . ' is not this release\'s copy. It was not edited on this site, so finishing an upgrade replaces it.'],
+            'edited' => [$current . "# Changed\n", 'Apache/2.4', 'fail', $file . ' was edited on this site, so upgrades keep it.'],
+            'current' => [$current, 'Apache/2.4', 'pass', $file . ' matches this release.'],
+            'missing on Nginx' => [null, 'nginx/1.24', 'warn', $file . ' is missing. Nginx does not read it'],
+            'edited on Nginx' => [$current . "# Changed\n", 'nginx/1.24', 'warn', $file . ' was edited on this site, so upgrades keep it. Nginx does not read it'],
+        ];
+        @mkdir(dirname($fixtures . '/www/' . $file), 0755, true);
+        foreach ($states as $state => [$bytes, $software, $status, $message]) {
+            @unlink($fixtures . '/www/' . $file);
+            if ($bytes !== null) {
+                file_put_contents($fixtures . '/www/' . $file, $bytes);
+            }
+            $row = $request('', 'protected', '/admin/system-check.php?software=' . rawurlencode($software))['rows'][$label] ?? [];
+            bms_sec_check('System Check', $label . ' reports ' . $state . ' ' . $file . ' as ' . $status, ($row['status'] ?? '') === $status && str_starts_with((string)($row['message'] ?? ''), $message));
         }
-        $row = $request('', 'protected', '/admin/system-check.php?software=' . rawurlencode($software))['rows']['Media folder rules'] ?? [];
-        bms_sec_check('System Check', 'Media folder rules reports ' . $state . ' media/.htaccess as ' . $status, ($row['status'] ?? '') === $status && str_starts_with((string)($row['message'] ?? ''), $message));
+        file_put_contents($fixtures . '/www/' . $file, $current . "# Changed\n");
+        $row = $request('', 'protected', '/admin/system-check.php?software=Apache%2F2.4')['rows'][$label] ?? [];
+        bms_sec_check('System Check', $label . ' tells the owner where this release\'s copy of an edited ' . $file . ' is', str_contains((string)($row['message'] ?? ''), 'Compare it with _bonumark_stream/app/server-rules/' . ($file === 'media/.htaccess' ? 'media.htaccess' : 'theme-assets.htaccess')));
+        file_put_contents($fixtures . '/www/' . $file, $current);
     }
 });
 

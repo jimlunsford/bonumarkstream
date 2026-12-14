@@ -217,10 +217,12 @@ if (is_file($root . '/_bonumark_stream/app/mail.php')) {
 if (function_exists('bms_mail_protect_stored_smtp_password') && bms_mail_protect_stored_smtp_password() === 'plaintext') {
     echo "WARNING: The saved SMTP password is not encrypted. Add a security_salt of at least 32 characters to config.php.\n";
 }
-// Install or repair media/.htaccess and remove repository files that release
-// packages no longer include. Uploaded media is never changed.
+// Bring the folder rules files to this release's copy unless they were edited
+// on the site, and remove repository files that release packages no longer
+// include. Uploaded media is never changed.
 $siteFiles = bms_upgrade_finish_site_files((string)($result['backup'] ?? ''));
 echo 'media/.htaccess: ' . (string)($siteFiles['media_rules']['status'] ?? 'unknown') . "\n";
+echo 'assets/themes/.htaccess: ' . (string)($siteFiles['theme_rules']['status'] ?? 'unknown') . "\n";
 foreach (bms_upgrade_finish_site_files_notices($siteFiles) as $notice) {
     echo ($notice['type'] === 'warning' ? 'WARNING: ' : '') . $notice['message'] . "\n";
 }

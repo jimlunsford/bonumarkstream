@@ -297,6 +297,7 @@ function bms_security_status(): array
         'message' => $probe['message'],
     ];
     $items[] = bms_media_rules_check_item((string)($webServer['family'] ?? 'unknown'));
+    $items[] = bms_folder_rules_check_item('assets/themes/.htaccess', (string)($webServer['family'] ?? 'unknown'));
     $items[] = bms_server_rules_check_item((string)($webServer['family'] ?? 'unknown'));
 
     foreach (bms_runtime_directory_status() as $directory) {
@@ -397,50 +398,67 @@ function bms_security_status(): array
 
 /**
  * System Check row for media/.htaccess, compared with the release's managed
- * copy. Reports only; the upgraded code installs or repairs the file when an
- * upgrade completes.
+ * copy. Reports only; finishing an upgrade installs the file, or replaces a
+ * copy an earlier release shipped, and leaves one edited on the site.
  */
 function bms_media_rules_check_item(string $webServerFamily): array
 {
-    require_once __DIR__ . '/upgrader.php';
-    $label = 'Media folder rules';
-    $status = (string)(bms_upgrade_media_rules_state()['status'] ?? 'unavailable');
+    return bms_folder_rules_check_item('media/.htaccess', $webServerFamily);
+}
+
+/**
+ * System Check row for a folder rules file (bms_server_rules_folder_files()):
+ * Media folder rules or Theme folder rules. Reports only.
+ */
+function bms_folder_rules_check_item(string $relative, string $webServerFamily): array
+{
+    require_once __DIR__ . '/server-rules.php';
+    $media = $relative === 'media/.htaccess';
+    $label = $media ? 'Media folder rules' : 'Theme folder rules';
+    $folder = $media ? 'media/' : 'assets/themes/';
+    $copy = bms_server_rules_files()[$relative] ?? '';
+    $does = 'stops Apache and LiteSpeed from running any file in ' . $folder . ' as a script and sends restrictive headers for ' . ($media ? 'uploaded' : 'theme') . ' files.';
+    $status = (string)(bms_server_rules_file_state($relative)['status'] ?? 'unavailable');
     if ($status === 'current') {
         return ['label' => $label, 'status' => 'pass', 'message' => $webServerFamily === 'nginx'
-            ? 'media/.htaccess matches this release. Nginx does not read it; the /media/ location in the shipped server block applies the same rules.'
-            : 'media/.htaccess matches this release. It stops Apache and LiteSpeed from running PHP in media/ and sends restrictive headers for uploaded files.'];
+            ? $relative . ' matches this release. Nginx does not read it; the /' . $folder . ' location in the shipped server block applies the same rules.'
+            : $relative . ' matches this release. It ' . $does];
     }
-    $repair = ' Copy media/.htaccess from the release ZIP into the site\'s media folder, or run php scripts/run-migrations.php --run as the application owner.';
+    $repair = ' Copy ' . $relative . ' from the release ZIP into the site\'s ' . rtrim($folder, '/') . ' folder, or run php scripts/run-migrations.php --run as the application owner.';
     if ($status === 'unavailable') {
-        return ['label' => $label, 'status' => 'warn', 'message' => 'media/.htaccess could not be checked because this release\'s copy of it is missing or does not match the release manifest.' . $repair];
+        return ['label' => $label, 'status' => 'warn', 'message' => $relative . ' could not be checked because this release\'s copy of it is missing or does not match the release manifest.' . $repair];
     }
     $problem = match ($status) {
-        'missing' => 'media/.htaccess is missing.',
-        'modified' => 'media/.htaccess differs from this release\'s copy.',
-        default => 'media/.htaccess is not a regular file.',
+        'missing' => $relative . ' is missing.',
+        'earlier' => $relative . ' is not this release\'s copy. It was not edited on this site, so finishing an upgrade replaces it.',
+        'edited' => $relative . ' was edited on this site, so upgrades keep it.',
+        default => $relative . ' is not a regular file.',
     };
-    if ($webServerFamily === 'nginx') {
-        return ['label' => $label, 'status' => 'warn', 'message' => $problem . ' Nginx does not read it and applies the same rules through the /media/ location in the shipped server block, but the file is part of the release.' . $repair];
+    if ($status === 'edited') {
+        $repair = ' Compare it with _bonumark_stream/app/server-rules/' . $copy . ' and add the rules it lacks, or replace it with that copy.';
     }
-    return ['label' => $label, 'status' => 'fail', 'message' => $problem . ' On Apache and LiteSpeed it stops PHP from running in media/ and sends restrictive headers for uploaded files.' . $repair];
+    if ($webServerFamily === 'nginx') {
+        return ['label' => $label, 'status' => 'warn', 'message' => $problem . ' Nginx does not read it and applies the same rules through the /' . $folder . ' location in the shipped server block, but the file is part of the release.' . $repair];
+    }
+    return ['label' => $label, 'status' => 'fail', 'message' => $problem . ' This release\'s copy ' . $does . $repair];
 }
 
 /**
  * System Check row for the release's server rules files: the .htaccess file
- * of each folder the site has, outside media/, which Media folder rules
- * checks. Reports only. Opening an Admin page installs a missing one
- * (bms_install_missing_server_rules_for_owner()), so one this row finds
- * missing could not be installed.
+ * of each folder the site has, outside media/ and assets/themes/, which
+ * Media folder rules and Theme folder rules check. Reports only. Opening an
+ * Admin page installs a missing one (bms_install_missing_server_rules_for_owner()),
+ * so one this row finds missing could not be installed.
  */
 function bms_server_rules_check_item(string $webServerFamily): array
 {
     require_once __DIR__ . '/server-rules.php';
     $label = 'Server rules files';
-    $missing = array_values(array_diff(bms_server_rules_missing(), ['media/.htaccess']));
+    $missing = array_values(array_diff(bms_server_rules_missing(), bms_server_rules_folder_files()));
     if ($missing === []) {
         return ['label' => $label, 'status' => 'pass', 'message' => $webServerFamily === 'nginx'
-            ? 'Every .htaccess file of this release outside media/ is in place. Nginx does not read them; the shipped server block applies the same rules.'
-            : 'Every .htaccess file of this release outside media/ is in place.'];
+            ? 'Every .htaccess file of this release outside media/ and assets/themes/ is in place. Nginx does not read them; the shipped server block applies the same rules.'
+            : 'Every .htaccess file of this release outside media/ and assets/themes/ is in place.'];
     }
     $one = count($missing) === 1;
     $message = bms_server_rules_list($missing) . ($one ? ' is' : ' are') . ' missing. Opening an Admin page installs a missing one from this release, but '

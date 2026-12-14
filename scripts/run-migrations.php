@@ -5,9 +5,10 @@
  * This script never replaces application files or elevates privileges. It runs
  * only the migration files already present in the installed Bonumark release.
  * When --run completes, it also finishes the site files the upgraded release
- * manages: it installs or repairs media/.htaccess and removes CLAUDE.md and
- * .gitattributes, which release packages no longer include, from the site
- * root. Always back up the database before using --run.
+ * manages: it brings media/.htaccess and assets/themes/.htaccess to this
+ * release's copy unless they were edited on the site, and removes CLAUDE.md
+ * and .gitattributes, which release packages no longer include, from the
+ * site root. Always back up the database before using --run.
  *
  * --finish finishes an upgrade whose SQL migrations have run: it runs the
  * PHP steps of this release's migrations that are pending
@@ -15,7 +16,9 @@
  * does. It runs no SQL migration, and does nothing while one is pending or
  * an upgrade recovery is recorded. The deployment check runs it at the end
  * of an upgrade by scripts/deploy-update.php, whose process runs the code of
- * the version it replaced.
+ * the version it replaced, with --upgrade-backup naming that upgrade's
+ * backup folder: a folder rules file the owner had edited, which the upgrade
+ * replaced and kept there, is put back.
  */
 
 declare(strict_types=1);
@@ -31,15 +34,16 @@ if (PHP_SAPI !== 'cli') {
 $root = dirname(__DIR__);
 require_once $root . '/_bonumark_stream/app/database.php';
 
-$options = getopt('', ['check', 'run', 'finish', 'confirm-backup', 'from-version:']);
+$options = getopt('', ['check', 'run', 'finish', 'confirm-backup', 'from-version:', 'upgrade-backup:']);
 $check = array_key_exists('check', $options);
 $run = array_key_exists('run', $options);
 $finish = array_key_exists('finish', $options);
 $confirmedBackup = array_key_exists('confirm-backup', $options);
 $fromVersion = trim((string)($options['from-version'] ?? ''));
+$upgradeBackup = is_string($options['upgrade-backup'] ?? null) ? trim($options['upgrade-backup']) : '';
 $targetVersion = trim((string)@file_get_contents($root . '/VERSION'));
 
-if ((int)$check + (int)$run + (int)$finish !== 1) {
+if ((int)$check + (int)$run + (int)$finish !== 1 || (array_key_exists('upgrade-backup', $options) && !$finish)) {
     bms_manual_migration_usage();
     exit(1);
 }
@@ -69,7 +73,15 @@ if ($recovery !== []) {
 }
 
 if ($finish) {
-    exit(bms_manual_migration_finish($root, $pending, $recovery));
+    if ($upgradeBackup !== '') {
+        require_once $root . '/_bonumark_stream/app/upgrader.php';
+        $upgradeBackup = bms_upgrade_finish_backup_root($upgradeBackup, false);
+        if ($upgradeBackup === '') {
+            fwrite(STDERR, "--upgrade-backup must name a folder in _bonumark_stream/backups/upgrades/.\n");
+            exit(1);
+        }
+    }
+    exit(bms_manual_migration_finish($root, $pending, $recovery, $upgradeBackup));
 }
 
 if ($pending === []) {
@@ -179,8 +191,9 @@ try {
  * the exit status: 0 when no step remains pending.
  *
  * @param list<string> $pending
+ * @param string $upgradeBackup the backup folder of the upgrade being finished, or ''
  */
-function bms_manual_migration_finish(string $root, array $pending, array $recovery): int
+function bms_manual_migration_finish(string $root, array $pending, array $recovery, string $upgradeBackup = ''): int
 {
     printf("Pending migrations: %d\n", count($pending));
     foreach ($pending as $migration) {
@@ -204,7 +217,7 @@ function bms_manual_migration_finish(string $root, array $pending, array $recove
         echo '  - ' . $migration . "\n";
     }
     bms_manual_migration_protect_secrets($root);
-    bms_manual_migration_finish_site_files($root);
+    bms_manual_migration_finish_site_files($root, $upgradeBackup);
     if ($result['status'] === 'failed') {
         $error = $result['error'] instanceof Throwable ? $result['error']->getMessage() : 'unknown error';
         fwrite(STDERR, 'A PHP step stopped: ' . $error . "\nIt is recorded only once it finishes, so it is safe to run --finish again once the cause is fixed.\n");
@@ -227,14 +240,16 @@ function bms_manual_migration_protect_secrets(string $root): void
 }
 
 /**
- * Install or repair media/.htaccess and remove repository files that release
- * packages no longer include. Uploaded media is never changed.
+ * Bring the folder rules files to this release's copy unless they were
+ * edited on the site, and remove repository files that release packages no
+ * longer include. Uploaded media is never changed.
  */
-function bms_manual_migration_finish_site_files(string $root): void
+function bms_manual_migration_finish_site_files(string $root, string $upgradeBackup = ''): void
 {
     require_once $root . '/_bonumark_stream/app/upgrader.php';
-    $siteFiles = bms_upgrade_finish_site_files();
+    $siteFiles = bms_upgrade_finish_site_files($upgradeBackup);
     echo 'media/.htaccess: ' . (string)($siteFiles['media_rules']['status'] ?? 'unknown') . "\n";
+    echo 'assets/themes/.htaccess: ' . (string)($siteFiles['theme_rules']['status'] ?? 'unknown') . "\n";
     foreach (bms_upgrade_finish_site_files_notices($siteFiles) as $notice) {
         echo ($notice['type'] === 'warning' ? 'WARNING: ' : '') . $notice['message'] . "\n";
     }
@@ -246,5 +261,5 @@ function bms_manual_migration_usage(): void
     fwrite(STDERR, "Usage:\n");
     fwrite(STDERR, "  php scripts/{$script} --check\n");
     fwrite(STDERR, "  php scripts/{$script} --run --confirm-backup --from-version=X.Y.Z\n");
-    fwrite(STDERR, "  php scripts/{$script} --finish\n");
+    fwrite(STDERR, "  php scripts/{$script} --finish [--upgrade-backup=PATH]\n");
 }

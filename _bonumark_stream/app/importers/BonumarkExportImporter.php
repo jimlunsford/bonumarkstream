@@ -582,6 +582,10 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
         } elseif (!isset(bms_allowed_media_extensions()[$extension])) {
             $warnings[] = 'Skipped unsupported media file in export: ' . basename($entry) . '.';
             $size = 0;
+        } elseif (bms_path_has_script_extension($entry)) {
+            // A name such as report.php.pdf: a server could run it as a script.
+            $warnings[] = 'Skipped media file whose name holds a script extension: ' . basename($entry) . '.';
+            $size = 0;
         }
         return $checked[$entry] = $size;
     }

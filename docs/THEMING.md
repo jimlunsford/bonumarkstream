@@ -39,6 +39,8 @@ A theme package may not include:
 
 Theme packages cannot include SVG files. The theme installer refuses any package that contains or declares one. A theme that was installed with an SVG image or screenshot before this rule keeps working. Theme Health lists each SVG file as a warning, and an update of that theme must replace them with PNG, JPEG, GIF, or WebP files. The shipped Apache rules and Nginx example also serve `assets/themes/` and `media/` with a restrictive Content-Security-Policy and `X-Content-Type-Options: nosniff`.
 
+No file or folder name in a theme can hold a script extension, `php`, `php3` to `php8`, `phtml`, `pht`, `phps`, `phar`, `cgi`, or `pl`, anywhere in it, not only at its end: `style.php.css`, `logo.php.png`, and `notes.pl.txt` are refused as `style.php` is. The theme installer refuses a package with such a name and names the file. Theme Health lists such a file in an installed theme as an error, so the theme cannot be activated until the file is renamed or removed; a theme that is already active keeps working. The shipped Apache rules and Nginx example serve every file in `assets/themes/` and `media/` as a file, and never run one as a script, whatever its name.
+
 ## Copying Midnight Ledger
 
 Midnight Ledger is installed in two folders, as every theme is: its manifest, documentation, and layouts in `_bonumark_stream/themes/default/`, and its CSS and screenshot in `assets/themes/default/assets/`, the folder browsers load them from. Each file is in one of them only.
