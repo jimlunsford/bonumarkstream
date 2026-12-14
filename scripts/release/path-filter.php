@@ -4,7 +4,8 @@
  *
  *   php scripts/release/path-filter.php --branch NAME [--event NAME] [--base REVISION] [--fetch] [--tree TREE] [--github-output FILE]
  *
- * The lint jobs run for every change. The database jobs are skipped only
+ * The lint jobs run for every change, and they check the links in Markdown
+ * files (scripts/markdown-link-test.js). The database jobs are skipped only
  * when every path the change touches is a repository-only document: a
  * Markdown file (.md) that HEAD's .gitattributes export-ignores, as
  * scripts/fixtures/export-ignore.php reads it, such as CLAUDE.md or the

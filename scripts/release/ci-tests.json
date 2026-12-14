@@ -62,7 +62,6 @@
         "while IFS= read -r -d '' file; do",
         "  jq empty \"$file\"",
         "done < <(find . -type f -name '*.json' -print0)",
-        "node scripts/markdown-link-test.js",
         "node scripts/public-interactions-test.js",
         "node scripts/composer-mount-test.js",
         "node scripts/stream-endpoint-test.js",

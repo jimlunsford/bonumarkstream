@@ -25,6 +25,7 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - Do not commit `_bonumark_stream/config.php`, `installed.lock`, uploads, exports, backups, logs, database dumps, API tokens, or local test data.
 - Update public documentation only when the source actually supports the documented behavior.
 - Run PHP lint across changed PHP files, JavaScript syntax checks across changed JavaScript files, and JSON validation for changed JSON files.
+- Run `node scripts/markdown-link-test.js` after changing a Markdown file: it checks that every relative link leads to a file that is there. CI's lint jobs run it for every change, a change to documents alone included.
 - Run the package smoke test, `php scripts/smoke-test.php --source-tree`, from the checkout root, as described in [Package smoke test](#package-smoke-test).
 - A packaged `.htaccess` file has a byte-identical copy in `_bonumark_stream/app/server-rules/`, which Admin installs where the site is missing the file. Change both together, and give a new `.htaccess` file a copy and an entry in `bms_server_rules_files()`; the package smoke test fails until they match.
 - When changing Nginx support, run `nginx -t` against the shipped example in a disposable test configuration and keep its route/security contract aligned with the bundled Apache/LiteSpeed rules.

@@ -706,6 +706,23 @@ $filters(static function (string $tree): void {
 [$code, $output] = rtt_tool('path-filter.php', ['--tree', $repository, '--base', $base]);
 rtt_check($code === 2 && str_contains($output, 'Usage:'), 'path-filter.php without --branch prints its usage', $output);
 
+// Work 66D: the jobs that run for every change, the lint jobs, check the
+// links in Markdown files, and the database jobs, which a change to
+// documents alone skips, do not need to.
+$workflow = (string)file_get_contents(bmr_root() . '/.github/workflows/compatibility.yml');
+$jobs = [];
+foreach (preg_split('/^(?=  [a-z][a-z0-9-]*:\n)/m', (string)substr($workflow, (int)strpos($workflow, "\njobs:\n") + 7)) ?: [] as $job) {
+    if (preg_match('/^  ([a-z][a-z0-9-]*):\n/', $job, $name) === 1) {
+        $jobs[$name[1]] = $job;
+    }
+}
+$linkCheck = 'node scripts/markdown-link-test.js';
+rtt_check(isset($jobs['php-next-lint']) && preg_match('/^\s+run: ' . preg_quote($linkCheck, '/') . '$/m', $jobs['php-next-lint']) === 1
+    && !str_contains($jobs['php-next-lint'], 'if:'),
+    'The lint jobs, which run for every change, check the links in Markdown files', implode(', ', array_keys($jobs)));
+rtt_check(substr_count($workflow . (string)file_get_contents(bmr_root() . '/scripts/release/ci-tests.json'), $linkCheck) === 1,
+    'The links are checked in one place');
+
 // ---------------------------------------------------------------------------
 // Work 62D: scripts/release/rehearse.php
 // ---------------------------------------------------------------------------

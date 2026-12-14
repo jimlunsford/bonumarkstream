@@ -52,9 +52,10 @@ jobs:
         id: filter
         run: php scripts/release/path-filter.php --fetch --event "$GITHUB_EVENT_NAME" --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
 
-  # PHP 8.4 and 8.5: every PHP file must lint without a deprecation, and the
-  # tests that need no database must pass without printing one. These jobs
-  # answer in about a minute, and they are the only jobs that run for a
+  # PHP 8.4 and 8.5: every PHP file must lint without a deprecation, every
+  # link in a Markdown file must lead to a file that is there, and the tests
+  # that need no database must pass without printing a deprecation. These
+  # jobs answer in about a minute, and they are the only jobs that run for a
   # change to repository-only documents. The database jobs below run the
   # full suite on these versions too.
   php-next-lint:
@@ -101,6 +102,12 @@ jobs:
             fi
           done < <(find . -type f -name '*.php' -print0)
           exit "$failed"
+
+      - name: Check Markdown links
+        # The one check of the links in Markdown files. It runs here, in the
+        # jobs that run for every change, so a change to documents alone
+        # cannot merge with a broken link.
+        run: node scripts/markdown-link-test.js
 
       - name: Run database-free tests with deprecations as failures
         run: |
