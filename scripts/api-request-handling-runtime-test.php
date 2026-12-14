@@ -11,6 +11,9 @@
  * - The rate limit counts each endpoint once, however its address is
  *   spelled.
  * - An idempotency key still processing past its expiry is free again.
+ * - A post is checked whole before its embedded media is stored, so a
+ *   refused post stores none, and embeds at most four items inline, as in
+ *   a gallery.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -213,6 +216,74 @@ bts_section('An idempotency key still processing past its expiry is free again',
     $processing('current-key', $payload + ['idempotency_key' => 'current-key'], 30);
     $held = $send('current-key', $payload);
     bts_check($held['status'] === 409 && ($held['json']['error']['code'] ?? '') === 'idempotency_key_processing', 'A key still processing before its expiry is refused as before (HTTP ' . $held['status'] . ')');
+});
+
+bts_section('A post is checked whole before its embedded media is stored', static function () use ($site, $pdo, $prefix, $json, $expect, $setting, $full): void {
+    $image = imagecreatetruecolor(8, 8);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    ob_start();
+    imagepng($image);
+    $png = (string)ob_get_clean();
+    $upload = static fn(string $name = 'probe.png', string $bytes = ''): array => ['filename' => $name, 'content_base64' => base64_encode($bytes !== '' ? $bytes : $png), 'alt_text' => 'Probe image'];
+    $mediaRoot = bts_site($site)['root'] . '/media';
+    /** The media library's records and the files in media/ outside _generated/. */
+    $state = static function () use ($pdo, $prefix, $mediaRoot): array {
+        $files = 0;
+        if (is_dir($mediaRoot)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($mediaRoot, FilesystemIterator::SKIP_DOTS)) as $file) {
+                $relative = substr((string)$file, strlen($mediaRoot) + 1);
+                $files += $file->isFile() && !str_starts_with($relative, '_generated/') && !str_starts_with(basename($relative), '.') ? 1 : 0;
+            }
+        }
+        return ['records' => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}media`")->fetchColumn(), 'files' => $files];
+    };
+    /** Check that $payload is refused with $status $code and leaves the library as it was. */
+    $refused = static function (string $label, array $payload, int $status, string $code) use ($json, $expect, $state, $full): void {
+        $before = $state();
+        $expect($label, $json('/api/v1/stream/posts', $payload, $full), $status, $code);
+        $after = $state();
+        bts_check($after === $before, $label . ': nothing is stored (' . json_encode($before) . ' before, ' . json_encode($after) . ' after)');
+    };
+
+    // Library items to reference: four images and a PDF.
+    $insert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, privacy_status, privacy_checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, 10, 8, 8, 'Library item', '', NULL, 'cleaned', NOW(), NOW(), NOW())");
+    $library = [];
+    foreach (['one.png', 'two.png', 'three.png', 'four.png', 'five.png', 'notes.pdf'] as $name) {
+        $insert->execute(['library-' . $name, $name, 'media/2026/01/library-' . $name, str_ends_with($name, '.pdf') ? 'application/pdf' : 'image/png']);
+        $library[$name] = (int)$pdo->lastInsertId();
+    }
+
+    $refused('A post with an upload and content over 5,000 characters', ['content' => str_repeat('a', 4990), 'media_uploads' => [$upload()]], 413, 'content_too_large');
+    $refused('A scheduled post with an upload and no valid time', ['content' => 'Scheduled probe', 'status' => 'scheduled', 'scheduled_at' => 'not a time', 'media_uploads' => [$upload()]], 422, 'invalid_scheduled_at');
+    $refused('A post whose second upload is not an image', ['content' => 'Two uploads', 'media_uploads' => [$upload(), $upload('notes.png', str_repeat('This is not an image. ', 20))]], 422, 'media_upload_invalid');
+    $refused('A gallery with an upload and a PDF', ['content' => 'Gallery probe', 'media_display' => 'gallery', 'media_ids' => [$library['notes.pdf']], 'media_uploads' => [$upload()]], 422, 'media_gallery_images_only');
+    $refused('An upload with alt text over 255 characters, after a valid one', ['content' => 'Alt probe', 'media_uploads' => [$upload(), ['alt_text' => str_repeat('a', 256)] + $upload()]], 422, 'alt_text_invalid');
+
+    // Inline, as in a gallery, a post embeds at most four items.
+    $refused('A post with five items inline', ['content' => 'Five inline', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png'], $library['four.png'], $library['five.png']]], 422, 'media_limit');
+    $refused('A post with four library items and an upload inline', ['content' => 'Five inline', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png'], $library['four.png']], 'media_uploads' => [$upload()]], 422, 'media_limit');
+    $refused('A gallery of five', ['content' => 'Five in a gallery', 'media_display' => 'gallery', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png'], $library['four.png'], $library['five.png']]], 422, 'media_gallery_limit');
+
+    // An upload refused only as it is stored: in Strict privacy mode, a GIF, which this site
+    // cannot clean. The upload stored before it is removed.
+    $gif = imagecreatetruecolor(8, 8);
+    imagefill($gif, 0, 0, (int)imagecolorallocate($gif, 200, 120, 40));
+    ob_start();
+    imagegif($gif);
+    $gifBytes = (string)ob_get_clean();
+    $setting('media_privacy_mode', 'strict');
+    $refused('A post whose second upload cannot be stored, after a first that was', ['content' => 'Strict probe', 'media_uploads' => [$upload(), $upload('probe.gif', $gifBytes)]], 422, 'media_upload_invalid');
+    $setting('media_privacy_mode', 'best_effort');
+
+    $before = $state();
+    $four = $json('/api/v1/stream/posts', ['content' => 'Four inline', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png']], 'media_uploads' => [$upload()]], $full);
+    $after = $state();
+    bts_check($four['status'] === 201 && count((array)($four['json']['post']['embedded_media'] ?? [])) === 4 && $after['records'] === $before['records'] + 1 && $after['files'] === $before['files'] + 1,
+        'A post with four items inline, one of them an upload, is saved with the upload stored (HTTP ' . $four['status'] . ', ' . json_encode($before) . ' before, ' . json_encode($after) . ' after)');
+    $postId = (int)($four['json']['post']['post_id'] ?? 0);
+    $stored = (string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = " . $postId)->fetchColumn();
+    $uploadedUrl = (string)($four['json']['post']['embedded_media'][3]['url'] ?? '');
+    bts_check($uploadedUrl !== '' && str_contains($stored, '](' . $uploadedUrl . ')') && substr_count($stored, '![') === 4, 'The saved post shows the four items, the upload at its stored address');
 });
 
 bts_finish('API request handling test');

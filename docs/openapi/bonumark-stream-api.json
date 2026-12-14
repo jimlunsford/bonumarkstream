@@ -66,7 +66,7 @@
       "post": {
         "operationId": "createStreamPost",
         "summary": "Create a stream post",
-        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media or upload/embed JSON image media with media:upload.",
+        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media or upload/embed JSON image media with media:upload. A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post cannot be saved after its media was stored, that media is removed.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -873,7 +873,7 @@
               "gallery"
             ],
             "default": "inline",
-            "description": "Use inline to insert media into Markdown, or gallery to store one to four image items as the post photo gallery."
+            "description": "Use inline to insert media into Markdown, or gallery to store one to four image items as the post photo gallery. Either way, a post embeds at most four media items."
           }
         },
         "additionalProperties": true

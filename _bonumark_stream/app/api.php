@@ -995,7 +995,16 @@ function bms_api_reject_placeholder_media_upload(array $payload, array $file): v
     }
 }
 
-function bms_api_create_remote_media(array $payload, array $token, array $file): array
+/**
+ * Check an image upload or import as storing it will, without storing it:
+ * remote uploads are on, the file is no known placeholder, its alt text is
+ * valid, and the media library takes it as an image. Returns the file as
+ * the media library reads it (bms_media_validate_upload()), with the alt
+ * text and caption it will be stored with.
+ *
+ * @return array{valid:array<string,mixed>,alt_text:string,caption:string}
+ */
+function bms_api_check_remote_media(array $payload, array $file): array
 {
     if (!bms_api_remote_media_upload_enabled()) {
         throw new BMS_Api_Exception('Remote media uploads are disabled.', 403, 'remote_media_upload_disabled');
@@ -1003,9 +1012,23 @@ function bms_api_create_remote_media(array $payload, array $token, array $file):
     bms_api_reject_placeholder_media_upload($payload, $file);
     $altText = bms_api_alt_text($payload, ['alt_text', 'alt', 'description']);
     $caption = bms_api_string_field($payload, ['caption'], 500);
+    try {
+        $valid = bms_media_validate_upload($file);
+        if (!str_starts_with((string)$valid['mime'], 'image/')) {
+            throw new RuntimeException('This upload must be an image file.');
+        }
+    } catch (RuntimeException|InvalidArgumentException $e) {
+        throw bms_api_refused($e, 'media_upload_invalid');
+    }
+    return ['valid' => $valid, 'alt_text' => $altText, 'caption' => $caption];
+}
+
+function bms_api_create_remote_media(array $payload, array $token, array $file): array
+{
+    $checked = bms_api_check_remote_media($payload, $file);
     $uploadedBy = bms_api_token_author_id($token);
     try {
-        $media = bms_media_upload($file, $altText, $caption, [
+        $media = bms_media_upload($file, $checked['alt_text'], $checked['caption'], [
             'image_only' => true,
             'uploaded_by' => $uploadedBy,
         ]);
@@ -1030,34 +1053,50 @@ function bms_api_remote_media_import_url(array $payload): string
     return $url;
 }
 
-function bms_api_import_remote_media(array $payload, array $token): array
+/**
+ * Download the image an import names into a temporary file. Returns the
+ * file, as an upload's, and the URL; bms_api_remove_temp_file() removes the
+ * file, as does the end of the request.
+ *
+ * @return array{file:array<string,mixed>,url:string}
+ */
+function bms_api_download_remote_media(array $payload): array
 {
     if (!bms_api_remote_media_upload_enabled()) {
         throw new BMS_Api_Exception('Remote media imports are disabled.', 403, 'remote_media_upload_disabled');
     }
     $url = bms_api_remote_media_import_url($payload);
-    $download = null;
     try {
         $download = bms_import_download_remote_image($url);
-        $file = [
+    } catch (RuntimeException|InvalidArgumentException $e) {
+        throw bms_api_refused($e, 'media_import_failed');
+    }
+    $path = (string)($download['path'] ?? '');
+    if ($path !== '') {
+        register_shutdown_function('bms_api_remove_temp_file', $path);
+    }
+    return [
+        'file' => [
             'name' => (string)($payload['filename'] ?? $download['filename'] ?? 'imported-image'),
             'type' => (string)($download['mime'] ?? ''),
-            'tmp_name' => (string)($download['path'] ?? ''),
+            'tmp_name' => $path,
             'error' => UPLOAD_ERR_OK,
             'size' => (int)($download['size'] ?? 0),
             '_bms_api_tmp' => true,
-        ];
-        $media = bms_api_create_remote_media($payload, $token, $file);
-        $media['source_url'] = $url;
+        ],
+        'url' => $url,
+    ];
+}
+
+function bms_api_import_remote_media(array $payload, array $token): array
+{
+    $download = bms_api_download_remote_media($payload);
+    try {
+        $media = bms_api_create_remote_media($payload, $token, $download['file']);
+        $media['source_url'] = $download['url'];
         return $media;
-    } catch (BMS_Api_Exception $e) {
-        throw $e;
-    } catch (RuntimeException|InvalidArgumentException $e) {
-        throw bms_api_refused($e, 'media_import_failed');
     } finally {
-        if (is_array($download) && !empty($download['path']) && is_file((string)$download['path'])) {
-            @unlink((string)$download['path']);
-        }
+        bms_api_remove_temp_file((string)$download['file']['tmp_name']);
     }
 }
 
@@ -1218,24 +1257,38 @@ function bms_api_media_embed_item_from_record(array $media, string $source = 'li
     return $item;
 }
 
-function bms_api_embedded_media(array $payload, array $token): array
+/**
+ * The media a post request embeds, checked before anything is stored;
+ * bms_api_store_embedded_media() stores it. The display mode and the number
+ * of items are checked, at most four inline as in a gallery; each library
+ * item the request references is found; and each upload and import is read
+ * into a temporary file and checked as the media library will check it. A
+ * request refused for any of them stores nothing. Each item holds an embed:
+ * a library item's, ready to use, or the one an upload or import will
+ * have, at an address of the length its stored file will have. An upload
+ * or import also holds its file and payload; bms_api_remove_temp_file()
+ * removes each file, as does the end of the request.
+ *
+ * @return array{display:string,position:string,items:list<array<string,mixed>>}
+ */
+function bms_api_embedded_media_plan(array $payload): array
 {
-    $embedded = [];
-    $seen = [];
     $display = bms_api_media_display_mode($payload);
     $referenceItems = bms_api_payload_media_reference_items($payload);
     $uploadItems = bms_api_payload_media_uploads($payload);
     $importItems = bms_api_payload_media_imports($payload);
-    if ($display === 'gallery') {
-        $requestedCount = count($referenceItems) + count($uploadItems) + count($importItems);
-        if ($requestedCount < 1) {
-            throw new BMS_Api_Exception('Gallery mode requires at least one image.', 422, 'media_gallery_required');
-        }
-        if ($requestedCount > 4) {
-            throw new BMS_Api_Exception('Photo galleries support up to four images.', 422, 'media_gallery_limit');
-        }
+    $requestedCount = count($referenceItems) + count($uploadItems) + count($importItems);
+    if ($display === 'gallery' && $requestedCount < 1) {
+        throw new BMS_Api_Exception('Gallery mode requires at least one image.', 422, 'media_gallery_required');
+    }
+    if ($requestedCount > 4) {
+        throw $display === 'gallery'
+            ? new BMS_Api_Exception('Photo galleries support up to four images.', 422, 'media_gallery_limit')
+            : new BMS_Api_Exception('A post can embed up to four media items.', 422, 'media_limit');
     }
 
+    $items = [];
+    $seen = [];
     foreach ($referenceItems as $item) {
         $media = bms_api_media_reference_record($item);
         $embed = bms_api_media_embed_item_from_record(
@@ -1245,62 +1298,81 @@ function bms_api_embedded_media(array $payload, array $token): array
             bms_api_string_field($item, ['caption'], 500)
         );
         $key = 'id:' . (string)$embed['media_id'];
-        if (!isset($seen[$key])) {
-            $seen[$key] = true;
-            $embedded[] = $embed;
+        if (isset($seen[$key])) {
+            continue;
+        }
+        $seen[$key] = true;
+        // An upload or import is always an image.
+        if ($display === 'gallery' && (!str_starts_with(strtolower(trim((string)$embed['mime_type'])), 'image/') || trim((string)$embed['public_path']) === '')) {
+            throw new BMS_Api_Exception('Photo galleries can contain image media only.', 422, 'media_gallery_images_only');
+        }
+        $items[] = ['embed' => $embed];
+    }
+
+    $planned = false;
+    try {
+        foreach ($uploadItems as $uploadPayload) {
+            $file = bms_api_uploaded_file_from_json_payload($uploadPayload);
+            $items[] = ['payload' => $uploadPayload, 'file' => $file, 'source' => 'uploaded', 'url' => ''];
+            $items[array_key_last($items)]['embed'] = bms_api_planned_embed($uploadPayload, $file, 'uploaded');
+        }
+        foreach ($importItems as $importPayload) {
+            $download = bms_api_download_remote_media($importPayload);
+            $items[] = ['payload' => $importPayload, 'file' => $download['file'], 'source' => 'imported', 'url' => $download['url']];
+            $items[array_key_last($items)]['embed'] = bms_api_planned_embed($importPayload, $download['file'], 'imported');
+        }
+        $planned = true;
+    } finally {
+        if (!$planned) {
+            bms_api_remove_planned_files($items);
         }
     }
 
-    foreach ($uploadItems as $uploadPayload) {
-        $file = bms_api_uploaded_file_from_json_payload($uploadPayload);
-        $tmp = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
-        try {
-            $media = bms_api_create_remote_media($uploadPayload, $token, $file);
-            $key = 'id:' . (string)($media['media_id'] ?? '');
-            if (!isset($seen[$key])) {
-                $seen[$key] = true;
-                $media['source'] = 'uploaded';
-                $embedded[] = $media;
-            }
-        } finally {
-            bms_api_remove_temp_file($tmp);
+    return [
+        'display' => $display,
+        'position' => bms_api_media_embed_position($payload),
+        'items' => $items,
+    ];
+}
+
+/**
+ * The embed an upload or import will have once stored, after checking it
+ * (bms_api_check_remote_media()): its alt text, caption and type, at an
+ * address of the length its stored file will have.
+ */
+function bms_api_planned_embed(array $payload, array $file, string $source): array
+{
+    $checked = bms_api_check_remote_media($payload, $file);
+    $valid = $checked['valid'];
+    $altText = trim($checked['alt_text']) !== '' ? trim($checked['alt_text']) : 'Uploaded image';
+    // Named as bms_media_unique_relative_path() names a stored file.
+    $publicPath = 'media/' . date('Y/m') . '/bms-' . str_repeat('0', 24) . '.' . strtolower((string)$valid['extension']);
+    return bms_api_media_response([
+        'public_path' => $publicPath,
+        'mime_type' => (string)$valid['mime'],
+        'alt_text' => $altText,
+        'caption' => trim($checked['caption']),
+    ]) + ['source' => $source];
+}
+
+/** Remove the temporary files of the uploads and imports of a plan of bms_api_embedded_media_plan(). */
+function bms_api_remove_planned_files(array $items): void
+{
+    foreach ($items as $item) {
+        if (!empty($item['file']['_bms_api_tmp'])) {
+            bms_api_remove_temp_file((string)($item['file']['tmp_name'] ?? ''));
         }
     }
+}
 
-    foreach ($importItems as $importPayload) {
-        $media = bms_api_import_remote_media($importPayload, $token);
-        $key = 'id:' . (string)($media['media_id'] ?? '');
-        if (!isset($seen[$key])) {
-            $seen[$key] = true;
-            $media['source'] = 'imported';
-            $embedded[] = $media;
-        }
-    }
-
-    if ($display === 'gallery') {
-        if (count($embedded) > 4) {
-            throw new BMS_Api_Exception('Photo galleries support up to four images.', 422, 'media_gallery_limit');
-        }
-        $gallery = [];
-        foreach ($embedded as $item) {
-            $mime = strtolower(trim((string)($item['mime_type'] ?? '')));
-            $publicPath = trim((string)($item['public_path'] ?? ''));
-            if (!str_starts_with($mime, 'image/') || $publicPath === '') {
-                throw new BMS_Api_Exception('Photo galleries can contain image media only.', 422, 'media_gallery_images_only');
-            }
-            $gallery[] = $publicPath;
-        }
-        return [
-            'items' => $embedded,
-            'gallery' => bms_normalize_media_gallery($gallery),
-            'markdown' => '',
-            'position' => bms_api_media_embed_position($payload),
-            'display' => 'gallery',
-        ];
-    }
-
+/**
+ * The Markdown of the inline media of $items, each embed's Markdown with
+ * its caption, as a post's body takes it.
+ */
+function bms_api_embedded_media_markdown(array $items): string
+{
     $markdownList = [];
-    foreach ($embedded as $item) {
+    foreach ($items as $item) {
         $markdown = trim((string)($item['markdown'] ?? ''));
         if ($markdown !== '') {
             $caption = trim((string)($item['caption'] ?? ''));
@@ -1310,14 +1382,79 @@ function bms_api_embedded_media(array $payload, array $token): array
             $markdownList[] = $markdown;
         }
     }
+    return implode("\n\n", $markdownList);
+}
 
+/**
+ * Store the uploads and imports of a plan of bms_api_embedded_media_plan()
+ * and return the post's embedded media: its items, in the plan's order,
+ * with the gallery or the Markdown they make. When one cannot be stored,
+ * those stored before it are removed (bms_api_remove_embedded_media()).
+ * The plan's files are removed either way.
+ */
+function bms_api_store_embedded_media(array $plan, array $token): array
+{
+    $embedded = [];
+    $stored = false;
+    try {
+        foreach ($plan['items'] as $item) {
+            if (!isset($item['file'])) {
+                $embedded[] = $item['embed'];
+                continue;
+            }
+            $media = bms_api_create_remote_media((array)$item['payload'], $token, (array)$item['file']);
+            if ((string)$item['source'] === 'imported') {
+                $media['source_url'] = (string)$item['url'];
+            }
+            $media['source'] = (string)$item['source'];
+            $embedded[] = $media;
+        }
+        $stored = true;
+    } finally {
+        if (!$stored) {
+            bms_api_remove_embedded_media($embedded);
+        }
+        bms_api_remove_planned_files($plan['items']);
+    }
+
+    if ($plan['display'] === 'gallery') {
+        return [
+            'items' => $embedded,
+            'gallery' => bms_normalize_media_gallery(array_map(static fn(array $item): string => trim((string)($item['public_path'] ?? '')), $embedded)),
+            'markdown' => '',
+            'position' => $plan['position'],
+            'display' => 'gallery',
+        ];
+    }
     return [
         'items' => $embedded,
         'gallery' => [],
-        'markdown' => implode("\n\n", $markdownList),
-        'position' => bms_api_media_embed_position($payload),
+        'markdown' => bms_api_embedded_media_markdown($embedded),
+        'position' => $plan['position'],
         'display' => 'inline',
     ];
+}
+
+/**
+ * Remove the media a request stored for a post that was then not saved:
+ * the uploads and imports among $items, embeds of
+ * bms_api_store_embedded_media(). Library items stay.
+ */
+function bms_api_remove_embedded_media(array $items): void
+{
+    foreach ($items as $item) {
+        if (!in_array((string)($item['source'] ?? ''), ['uploaded', 'imported'], true)) {
+            continue;
+        }
+        try {
+            $media = bms_media_find((int)($item['media_id'] ?? 0));
+            if (is_array($media)) {
+                bms_media_remove_stored($media);
+            }
+        } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_api_remove_embedded_media', $e);
+        }
+    }
 }
 
 /**
@@ -1660,34 +1797,81 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         }
     }
 
-    $body = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
-    $body = str_replace(["\r\n", "\r"], "\n", $body);
-    $body = trim($body);
-    bms_api_check_media_names($body);
+    $content = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
+    $content = str_replace(["\r\n", "\r"], "\n", $content);
+    $content = trim($content);
+    bms_api_check_media_names($content);
 
-    $embeddedMedia = bms_api_embedded_media($payload, $token);
-    $mediaGallery = bms_normalize_media_gallery($embeddedMedia['gallery'] ?? []);
-    $body = bms_api_body_with_embedded_media($body, (string)($embeddedMedia['markdown'] ?? ''), (string)($embeddedMedia['position'] ?? 'after'));
-    if ($body === '' && !$mediaGallery) {
+    // The whole post is checked before its embedded media is stored, with the embeds its uploads
+    // and imports will have: a refused post stores nothing.
+    $plan = bms_api_embedded_media_plan($payload);
+    $checked = false;
+    try {
+        bms_api_check_remote_post_body($content, array_column($plan['items'], 'embed'), $plan['display'], $plan['position']);
+        $scheduledAtUtc = '';
+        if ($targetStatus === 'scheduled') {
+            try {
+                $scheduledAtUtc = (string)bms_scheduled_input_to_utc(bms_api_string_field($payload, ['scheduled_at', 'publish_at'], 32));
+            } catch (RuntimeException $e) {
+                throw bms_api_refused($e, 'invalid_scheduled_at');
+            }
+            if ($scheduledAtUtc === '') {
+                throw new BMS_Api_Exception('scheduled_at is required when status is scheduled.', 422, 'scheduled_at_required');
+            }
+        }
+        $checked = true;
+    } finally {
+        if (!$checked) {
+            bms_api_remove_planned_files($plan['items']);
+        }
+    }
+
+    $embeddedMedia = bms_api_store_embedded_media($plan, $token);
+    $postMayExist = false;
+    $saved = false;
+    try {
+        $post = bms_api_save_remote_stream_post($payload, $token, $targetStatus, $content, $embeddedMedia, $scheduledAtUtc, $postMayExist);
+        $saved = true;
+        return $post;
+    } finally {
+        // A post that was not saved leaves none of the media this request stored for it. An error
+        // while the post is saved may come after it was saved, and then its media stays.
+        if (!$saved && !$postMayExist) {
+            bms_api_remove_embedded_media($embeddedMedia['items']);
+        }
+    }
+}
+
+/**
+ * The body of a remote post: $content with the Markdown of $embeds when
+ * they are shown inline. Refused when it is empty with no gallery
+ * (content_required) or longer than 5,000 characters (content_too_large).
+ */
+function bms_api_check_remote_post_body(string $content, array $embeds, string $display, string $position): string
+{
+    $gallery = $display === 'gallery' ? $embeds : [];
+    $body = $display === 'gallery' ? $content : bms_api_body_with_embedded_media($content, bms_api_embedded_media_markdown($embeds), $position);
+    if ($body === '' && $gallery === []) {
         throw new BMS_Api_Exception('Content or embedded media is required.', 422, 'content_required');
     }
     $bodyLength = function_exists('mb_strlen') ? mb_strlen($body) : strlen($body);
     if ($bodyLength > 5000) {
         throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
     }
+    return $body;
+}
 
+/**
+ * Save a remote post whose embedded media is stored
+ * (bms_api_store_embedded_media()) and whose content and schedule are
+ * checked. Returns the API's answer for it. $postMayExist is true while an
+ * error could come from saving it after the post was saved.
+ */
+function bms_api_save_remote_stream_post(array $payload, array $token, string $targetStatus, string $content, array $embeddedMedia, string $scheduledAtUtc, bool &$postMayExist): array
+{
+    $mediaGallery = bms_normalize_media_gallery($embeddedMedia['gallery'] ?? []);
+    $body = bms_api_check_remote_post_body($content, (array)($embeddedMedia['items'] ?? []), (string)($embeddedMedia['display'] ?? 'inline'), (string)($embeddedMedia['position'] ?? 'after'));
     $now = date('Y-m-d H:i:s');
-    $scheduledAtUtc = '';
-    if ($targetStatus === 'scheduled') {
-        try {
-            $scheduledAtUtc = (string)bms_scheduled_input_to_utc(bms_api_string_field($payload, ['scheduled_at', 'publish_at'], 32));
-        } catch (RuntimeException $e) {
-            throw bms_api_refused($e, 'invalid_scheduled_at');
-        }
-        if ($scheduledAtUtc === '') {
-            throw new BMS_Api_Exception('scheduled_at is required when status is scheduled.', 422, 'scheduled_at_required');
-        }
-    }
     $date = bms_api_string_field($payload, ['date'], 20);
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
         $date = date('Y-m-d');
@@ -1740,10 +1924,13 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         $page = bms_parse_markdown_string($raw);
         $filename = (string)$page['slug'] . '.md';
         try {
+            $postMayExist = true;
             $postId = $targetStatus === 'scheduled'
                 ? bms_schedule_post_page($page, 'scheduled', $filename, $authorId, $scheduledAtUtc, true)
                 : bms_insert_database_content($page, $section, $filename, $authorId);
         } catch (BmsSlugTakenException $taken) {
+            // Refused before anything was saved.
+            $postMayExist = false;
             $fields['slug'] = bms_stream_unique_slug((string)$page['slug']);
         }
     }

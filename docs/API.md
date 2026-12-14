@@ -81,7 +81,7 @@ or:
 
 If the same token repeats the same request with the same key, Bonumark Stream returns the stored response instead of creating a duplicate post. If the same key is reused for different request content, the API returns `409 idempotency_key_conflict`.
 
-While the first request with a key is still creating its post, a repeat of it gets `409 idempotency_key_processing`; send it again once the first request has answered to get the stored response. A key's record expires 24 hours after it is recorded. If the first request ended without answering, for example because an error stopped it on the site, its key stays `processing` until then; after that, a request with the key is taken as a new request. Requests sent at the same moment with one key create one post. A request that fails before it creates a post, such as one refused with `422`, does not keep its key, so the same request can be sent again.
+While the first request with a key is still creating its post, a repeat of it gets `409 idempotency_key_processing`; send it again once the first request has answered to get the stored response. A key's record expires 24 hours after it is recorded. If the first request ended without answering, for example because an error stopped it on the site, its key stays `processing` until then; after that, a request with the key is taken as a new request. Requests sent at the same moment with one key create one post. A request that fails before it creates a post, such as one refused with `422`, does not keep its key and stores no media, so the same request can be sent again.
 
 ## Status endpoint
 
@@ -332,6 +332,8 @@ Notes:
 - Posts may be text-only, media-only, or text with embedded media.
 - Embedded media is appended after the content by default. Use `media_position: "before"` to place embedded media first.
 - `media_display` defaults to `inline`. Use `gallery` to store one to four image items as an ordered photo gallery without inserting them into the Markdown body.
+- A post embeds at most four media items, inline as in a gallery, counting every reference, upload, and import together. A post with more is refused with `media_limit`, or `media_gallery_limit` in a gallery.
+- The whole post is checked before any media it uploads or imports is stored: its media, its content and length, and its schedule. A refused post stores no media. If a post cannot be saved after its media was stored, the media is removed.
 - Gallery mode accepts images only. The first gallery image also becomes `featured_media` for existing themes, feeds, and social metadata.
 - Content plus embedded media must be 5,000 characters or fewer.
 - Referenced media URLs must point to existing Bonumark media library items.
@@ -539,6 +541,7 @@ Error codes, by HTTP status:
 | `422` | `invalid_media_display` | `media_display` is neither `inline` nor `gallery`. |
 | `422` | `media_gallery_required` | Gallery mode was requested without an image. |
 | `422` | `media_gallery_limit` | A gallery has more than four images. |
+| `422` | `media_limit` | A post embeds more than four media items inline. |
 | `422` | `media_gallery_images_only` | A gallery item is not an image. |
 | `422` | `invalid_media_reference` | A media reference has neither `media_id` nor `media_url`, or its URL is not a Bonumark media item. |
 | `422` | `media_reference_not_found` | The referenced media ID or URL was not found. |
