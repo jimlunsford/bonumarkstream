@@ -3185,7 +3185,15 @@
       const uploadStatus = picker.querySelector('[data-media-upload-status]');
       const libraryStatus = picker.querySelector('[data-media-library-status]');
       const endpoint = picker.getAttribute('data-media-endpoint') || '';
-      let uploadShouldInsert = true;
+      // One upload at a time: while one is in progress both upload buttons
+      // are disabled and another press does nothing. Whether an upload
+      // inserts its file is the choice made when it started.
+      let uploadInProgress = false;
+      function setUploadInProgress(inProgress) {
+        uploadInProgress = inProgress;
+        [uploadInsert, uploadOnly].forEach(function (button) { if (button) { button.disabled = inProgress; } });
+        if (uploadForm) { uploadForm.setAttribute('aria-busy', inProgress ? 'true' : 'false'); }
+      }
       function setUploadStatus(message) { if (uploadStatus) { uploadStatus.textContent = message || ''; } }
       function mediaUploadPayload() {
         const payload = new FormData();
@@ -3210,8 +3218,8 @@
           field.value = '';
         });
       }
-      function handleUpload() {
-        if (!uploadForm || !endpoint || !window.fetch) { return; }
+      function handleUpload(insertAfterUpload) {
+        if (uploadInProgress || !uploadForm || !endpoint || !window.fetch) { return; }
         const fileInputForUpload = uploadForm.querySelector('input[type="file"][name="media_file"]');
         if (!fileInputForUpload || !fileInputForUpload.files || !fileInputForUpload.files.length) {
           setUploadStatus('Choose a media file before uploading.');
@@ -3224,6 +3232,7 @@
           payload.append('image_only', '1');
         }
         setUploadStatus('Uploading media...');
+        setUploadInProgress(true);
         fetch(endpoint, { method: 'POST', body: payload, credentials: 'same-origin' })
           .then(function (response) { return response.json().then(function (json) { json.status = response.status; return json; }); })
           .then(function (json) {
@@ -3235,7 +3244,7 @@
             if (libraryStatus) { libraryStatus.textContent = 'Library refreshed.'; }
             resetMediaUploadPanel();
             setUploadStatus(json.message || 'Media uploaded.');
-            if (uploadShouldInsert && json.media) {
+            if (insertAfterUpload && json.media) {
               const pickerMode = picker.getAttribute('data-media-picker-mode') || 'body';
               const completed = pickerMode === 'gallery'
                 ? addMediaToPhotoGallery(root, json.media)
@@ -3245,25 +3254,19 @@
               setMediaTab(picker, 'library');
             }
           })
-          .catch(function () { setUploadStatus('Upload failed. Check the file type and try again.'); });
+          .catch(function () { setUploadStatus('Upload failed. Check the file type and try again.'); })
+          .finally(function () { setUploadInProgress(false); });
       }
       if (uploadOnly) {
-        uploadOnly.addEventListener('click', function () {
-          uploadShouldInsert = false;
-          handleUpload();
-        });
+        uploadOnly.addEventListener('click', function () { handleUpload(false); });
       }
       if (uploadInsert) {
-        uploadInsert.addEventListener('click', function () {
-          uploadShouldInsert = true;
-          handleUpload();
-        });
+        uploadInsert.addEventListener('click', function () { handleUpload(true); });
       }
       if (uploadForm && uploadForm.tagName && uploadForm.tagName.toLowerCase() === 'form') {
         uploadForm.addEventListener('submit', function (event) {
           event.preventDefault();
-          uploadShouldInsert = true;
-          handleUpload();
+          handleUpload(true);
         });
       }
       const dropzone = picker.querySelector('[data-media-dropzone]');

@@ -63,6 +63,10 @@
  *   with the live URL warning on a published Page.
  * - The gallery's photo picker refuses a non-image upload and adds an
  *   uploaded photo.
+ * - An upload in progress (Work 66D): while the server holds it, both upload
+ *   buttons are disabled and the other button, pressed during it, sends
+ *   nothing; the file is stored once, and inserted only if its upload
+ *   started with Upload and Insert.
  * - Local Places: every Admin screen links assets/admin-places.css, which
  *   styles the Stream Post editor's picker and its add-place dialog; the
  *   directory's search and category filter (over HTTP), its records and
@@ -477,6 +481,9 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     // Files the gallery's picker uploads: a text file, then a photo.
     file_put_contents($report . '/gallery-note.txt', "A note, not a photo.\n");
     bpt_image($report . '/gallery-photo.png', 64, 48, [40, 70, 110], [230, 200, 120]);
+    // Files uploaded while the server holds the upload.
+    bpt_image($report . '/held-only.png', 40, 30, [90, 40, 60], [200, 220, 240]);
+    bpt_image($report . '/held-insert.png', 40, 30, [30, 90, 60], [240, 220, 200]);
     $arguments = json_encode(['password' => BTS_OWNER_PASSWORD, 'files' => $report, 'media' => (int)($mediaId[1] ?? 0), 'revision' => (int)$ids['revision'], 'postId' => (int)$ids['post'], 'pageId' => (int)$ids['page'], 'place' => (int)$ids['place'], 'waiting' => bts_site($site)['root'] . '/_bonumark_stream/content/published/loading-post.md']);
     $status = bts_command(['node', __DIR__ . '/script-loading-browser-test.cjs', bts_site($site)['base'], (string)$arguments, $report], $report . '/browser.log')['status'];
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
@@ -568,6 +575,29 @@ bts_section('Scripts each page loads', static function () use ($source): void {
         PHP);
     bts_check(($textUpload['status'] ?? '') === 'This upload must be an image file.' && count((array)($textUpload['paths'] ?? [])) === 1 && ($storedMedia['text'] ?? -1) === 0, "The gallery's picker refuses a text file (\"" . ($textUpload['status'] ?? '') . '"), keeps the gallery as it was and stores no media (' . count((array)($textUpload['paths'] ?? [])) . ' photo; ' . ($storedMedia['text'] ?? '?') . ' other files stored)');
     bts_check(!empty($photoUpload['closed']) && ($photoUpload['line']['text'] ?? '') === '2 of 4 photos' && count($photoPaths) === 2 && count((array)($storedMedia['photo'] ?? [])) === 1 && trim((string)end($photoPaths), '/') === trim((string)($storedMedia['photo'][0] ?? '-'), '/'), "The gallery's picker uploads a photo, adds it to the gallery and closes (" . ($photoUpload['line']['text'] ?? '') . '; ' . implode(', ', $photoPaths) . ')');
+    // An upload in progress (Work 66D): one upload at a time, and the file is
+    // inserted only when its upload started with Upload and Insert.
+    $heldMedia = bts_run($site, <<<'PHP'
+        $count = $pdo->prepare('SELECT COUNT(*) FROM `' . $prefix . 'media` WHERE original_filename = ?');
+        $counts = [];
+        foreach (['held-only.png', 'held-insert.png'] as $name) {
+            $count->execute([$name]);
+            $counts[$name] = (int)$count->fetchColumn();
+        }
+        bts_out($counts);
+        PHP);
+    foreach ([
+        'held-only.png' => ['Upload Only, then Upload and Insert pressed during it', 0, false, 'Media Library'],
+        'held-insert.png' => ['Upload and Insert, then Upload Only pressed during it', 1, true, ''],
+    ] as $name => [$presses, $inserted, $closed, $tab]) {
+        $held = (array)($gallery[$name] ?? []);
+        bts_check(($held['during']['insert'] ?? false) === true && ($held['during']['only'] ?? false) === true && ($held['after']['insert'] ?? true) === false && ($held['after']['only'] ?? true) === false,
+            'Media picker: while an upload is in progress both upload buttons are disabled, and they are enabled again after it (' . $presses . '; ' . bts_show(['during' => $held['during'] ?? null, 'after' => $held['after'] ?? null]) . ')');
+        bts_check(($held['sentWhileHeld'] ?? 0) === 1 && ($held['sent'] ?? 0) === 1 && ($heldMedia[$name] ?? 0) === 1,
+            'Media picker: ' . $presses . ' uploads the file once (' . ($held['sent'] ?? '?') . ' uploads sent, ' . ($heldMedia[$name] ?? '?') . ' stored)');
+        bts_check(($held['inserted'] ?? -1) === $inserted && ($held['closed'] ?? null) === $closed && ($closed || ($held['tab'] ?? '') === $tab),
+            'Media picker: ' . $presses . ' inserts the file ' . ($inserted === 1 ? 'once and closes' : 'nowhere and shows the Media Library') . ', as the first press chose (' . bts_show(['inserted' => $held['inserted'] ?? null, 'closed' => $held['closed'] ?? null, 'tab' => $held['tab'] ?? null]) . ')');
+    }
 
     // Local Places in Chrome.
     $layout = (array)($places['layout'] ?? []);

@@ -40,7 +40,11 @@
 //   gallery      the Stream Post editor's gallery count line after adding a
 //                photo, then after adding it again (text and is-error); the
 //                upload status and gallery after uploading a text file, then
-//                a photo, from the gallery's picker
+//                a photo, from the gallery's picker; under held-only.png and
+//                held-insert.png, an upload the server holds: the upload
+//                buttons while it is held and after, the uploads sent while
+//                it was held and in all, the images it inserted, whether the
+//                picker closed, and the picker's selected tab
 //   places       Local Places' Find nearby (feedback, results), its layout
 //                at 1440 and 390 pixels, and Find nearby where the device
 //                refuses location; the place editor (its preview empty,
@@ -424,6 +428,74 @@ const editorState = (element, selectors) => {
       const closed = await page.locator('.media-picker[hidden]').waitFor({state: 'attached', timeout: 10000}).then(() => true, () => false);
       result.gallery.photo = {closed, line: await galleryLine(), paths: await galleryPaths()};
     });
+    // An upload in progress (Work 66D): the server holds each upload until
+    // the step lets it through. While one is held, both upload buttons are
+    // disabled, and the other button, pressed during it, sends nothing. The
+    // upload inserts its file only if it started with Upload and Insert:
+    // Upload Only, then Upload and Insert during it, stores the file once and
+    // inserts nothing; Upload and Insert, then Upload Only during it, stores
+    // and inserts it once.
+    for (const [name, first, second] of [['held-only.png', 'data-media-upload-only', 'data-media-upload-insert'], ['held-insert.png', 'data-media-upload-insert', 'data-media-upload-only']]) {
+      await step('edit.php upload in progress (' + name + ')', async () => {
+        await page.goto(base + '/admin/edit.php?id=' + args.postId);
+        await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+        const posts = [];
+        let release;
+        const held = new Promise((resolve) => { release = resolve; });
+        await page.route('**/admin/media-picker.php*', async (route) => {
+          if (route.request().method() === 'POST') {
+            posts.push(route.request().url());
+            await held;
+          }
+          await route.continue();
+        });
+        // Images in the editor: in the visual editor and in the Markdown.
+        const images = () => page.evaluate(() => {
+          const visual = document.querySelector('#visual-editor');
+          const textarea = document.querySelector('#body_markdown');
+          return (visual ? visual.querySelectorAll('img').length : 0) + (textarea ? (textarea.value.match(/!\[/g) || []).length : 0);
+        });
+        const buttons = () => page.evaluate(() => {
+          const picker = document.querySelector('[data-media-picker]');
+          return {insert: picker.querySelector('[data-media-upload-insert]').disabled, only: picker.querySelector('[data-media-upload-only]').disabled};
+        });
+        const opener = page.locator('[data-open-media-picker]').first();
+        await reveal(opener);
+        const before = await images();
+        await opener.click();
+        await page.locator('.media-picker:not([hidden]) [data-media-tab="upload"]').click();
+        await page.locator('.media-picker:not([hidden]) input[name="media_file"]').setInputFiles(path.join(args.files, name));
+        await page.locator('.media-picker:not([hidden]) [' + first + ']').click();
+        for (let waited = 0; posts.length === 0 && waited < 10000; waited += 50) {
+          await page.waitForTimeout(50);
+        }
+        const during = await buttons();
+        // The other button, pressed as a person would, without waiting for it.
+        await page.locator('.media-picker:not([hidden]) [' + second + ']').evaluate((button) => button.click());
+        await page.waitForTimeout(500);
+        const sentWhileHeld = posts.length;
+        release();
+        // Every upload sent has its answer.
+        await page.waitForFunction(() => {
+          const status = document.querySelector('[data-media-upload-status]');
+          return status && !/^Uploading/.test(status.textContent.trim());
+        }, null, {timeout: 10000});
+        await page.waitForTimeout(1500);
+        result.gallery[name] = {
+          during,
+          sentWhileHeld,
+          sent: posts.length,
+          inserted: (await images()) - before,
+          closed: await page.locator('[data-media-picker][hidden]').count() === 1,
+          after: await buttons(),
+          tab: await page.evaluate(() => ((document.querySelector('[data-media-picker] [role="tab"][aria-selected="true"]') || {}).textContent || '').trim()),
+        };
+        await page.unroute('**/admin/media-picker.php*');
+        if (!result.gallery[name].closed) {
+          await page.locator('.media-picker:not([hidden]) .media-picker-panel [data-close-media-picker]').click();
+        }
+      });
+    }
 
     // Confirmations on the revision screens.
     for (const [screen, url] of [['revisions.php', '/admin/revisions.php?post_id=' + args.postId + '&view=' + args.revision], ['compare-revision.php', '/admin/compare-revision.php?id=' + args.revision]]) {
