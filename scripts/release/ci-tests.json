@@ -1049,6 +1049,15 @@
       ]
     },
     {
+      "name": "Run upgrade records test",
+      "seconds": {"php81-mysql": 15, "php81-mariadb": 12, "php83-mysql": 15, "php83-mariadb": 12, "php84-mariadb": 13, "php85-mysql": 15},
+      "run": [
+        "# The records scripts/release/upgrade-from.php compares before and",
+        "# after each upgrade: each kind of change to them is named.",
+        "php scripts/upgrade-records-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run default settings test on a fresh install",
       "seconds": {"php81-mysql": 4, "php81-mariadb": 2, "php83-mysql": 4, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 4},
       "run": [
