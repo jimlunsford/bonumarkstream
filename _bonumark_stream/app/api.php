@@ -349,12 +349,23 @@ function bms_api_rate_take(string $bucket, string $identifier, bool $keepRefused
     throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited', null, max(1, (int)$take['retry_after']));
 }
 
+/**
+ * Record an API request in the audit log, under its token. Only a request
+ * with a token that matches an active token is recorded: one without a
+ * token, with a token that matches none, or sent while the API is off,
+ * which is refused before its token is looked up, adds no row. Creating and
+ * revoking a token in Admin are recorded under it too. Each record removes
+ * rows older than bms_api_audit_retention_days(), up to 100 at a time.
+ */
 function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $statusCode, string $message = '', string $requestId = ''): void
 {
+    if ($tokenId === null || $tokenId < 1) {
+        return;
+    }
     try {
         $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('api_audit_log') . ' (token_id, event, method, route, ip_hash, user_agent_hash, status_code, success, message, request_id, created_at) VALUES (:token_id, :event, :method, :route, :ip_hash, :user_agent_hash, :status_code, :success, :message, :request_id, NOW())');
         $stmt->execute([
-            'token_id' => $tokenId !== null && $tokenId > 0 ? $tokenId : null,
+            'token_id' => $tokenId,
             'event' => substr($event, 0, 80),
             'method' => substr(bms_api_request_method(), 0, 12),
             'route' => substr(bms_api_request_route(), 0, 255),
@@ -367,6 +378,34 @@ function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $
         ]);
     } catch (Throwable $e) {
         // API audit failure should not leak details to clients.
+        return;
+    }
+    bms_api_prune_audit_log();
+}
+
+/** The days a row of the API audit log is kept. */
+function bms_api_audit_retention_days(): int
+{
+    return 90;
+}
+
+/**
+ * Remove rows of the API audit log older than
+ * bms_api_audit_retention_days(), the oldest first, at most $limit of them.
+ * Returns how many were removed.
+ */
+function bms_api_prune_audit_log(int $limit = 100): int
+{
+    try {
+        $pdo = bms_db();
+        $stmt = $pdo->query('SELECT id FROM ' . bms_table('api_audit_log') . ' WHERE created_at < DATE_SUB(NOW(), INTERVAL ' . bms_api_audit_retention_days() . ' DAY) ORDER BY created_at ASC LIMIT ' . max(1, $limit));
+        $ids = array_map('intval', $stmt ? ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+        if ($ids === []) {
+            return 0;
+        }
+        return (int)$pdo->exec('DELETE FROM ' . bms_table('api_audit_log') . ' WHERE id IN (' . implode(',', $ids) . ')');
+    } catch (Throwable $e) {
+        return 0;
     }
 }
 
@@ -422,7 +461,6 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
 
     if ($plainToken === '') {
         bms_api_record_address_failure();
-        bms_api_record_audit(null, 'auth_missing', false, 401, 'Missing bearer token.');
         throw new BMS_Api_Exception('Missing bearer token.', 401, 'missing_bearer_token');
     }
 
@@ -440,7 +478,6 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
     }
     if (!$token) {
         // The place stays taken: this failure counts against the address.
-        bms_api_record_audit(null, 'auth_failed', false, 401, 'Invalid bearer token.');
         throw new BMS_Api_Exception('Invalid bearer token.', 401, 'invalid_bearer_token');
     }
     bms_throttle_release_quietly($addressHit);
@@ -1830,9 +1867,6 @@ function bms_api_handle_status_endpoint(): never
 
         bms_api_json_response(bms_api_status_payload($token), 200);
     } catch (Throwable $e) {
-        if ($e instanceof BMS_Api_Exception) {
-            bms_api_record_audit(null, 'status_error', false, $e->statusCode, $e->apiCode);
-        }
         bms_api_error_response($e);
     }
 }

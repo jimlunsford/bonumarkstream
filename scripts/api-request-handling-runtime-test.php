@@ -6,6 +6,8 @@
  *   401 whatever its body holds, and a token without the scope an endpoint
  *   always needs with 403, before the body is read. The scopes a post's
  *   body asks for are checked once it has been.
+ * - The audit log records only requests with a token that matches an active
+ *   token, none while the API is off, and removes rows after 90 days.
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -101,6 +103,48 @@ bts_section('The token is checked before the body is read', static function () u
     $expect('A post that uploads media from a token without media:upload is refused for its scope', $json('/api/v1/stream/posts', ['content' => 'Upload probe', 'media_upload' => ['filename' => 'probe.png', 'content_base64' => 'AAAA']], $draftOnly), 403, 'missing_scope');
     $made = $json('/api/v1/stream/posts', ['content' => 'Draft probe'], $draftOnly);
     bts_check($made['status'] === 201 && !empty($made['json']['post']['post_id']), 'A draft from a draft-only token is created');
+});
+
+bts_section('The audit log records only requests with a matching token, for 90 days', static function () use ($pdo, $prefix, $request, $json, $setting, $full): void {
+    $rows = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_audit_log`")->fetchColumn();
+    $unknown = 'bms_' . str_repeat('1', 40);
+
+    $before = $rows();
+    for ($i = 0; $i < 3; $i++) {
+        $json('/api/v1/stream/posts', ['content' => 'No token'], '');
+        $json('/api/v1/stream/posts', ['content' => 'Unknown token'], $unknown);
+        $request('/api/v1/status', '', $unknown, 'GET', '');
+        $request('/api/v1/media', '', '');
+    }
+    $added = $rows() - $before;
+    bts_check($added === 0, 'Requests without a token, or with one that matches no token, add no audit row (' . $added . ' added)');
+
+    $setting('remote_posting_enabled', '0');
+    $before = $rows();
+    for ($i = 0; $i < 3; $i++) {
+        $request('/api/v1/status', '', $unknown, 'GET', '');
+        $request('/api/v1/status', '', $full, 'GET', '');
+        $json('/api/v1/stream/posts', ['content' => 'API off'], $full);
+    }
+    $added = $rows() - $before;
+    bts_check($added === 0, 'Requests while the API is off add no audit row (' . $added . ' added)');
+    $setting('remote_posting_enabled', '1');
+
+    $before = $rows();
+    $checked = $request('/api/v1/status', '', $full, 'GET', '');
+    $latest = $pdo->query("SELECT t.token_name, l.event FROM `{$prefix}api_audit_log` l JOIN `{$prefix}api_tokens` t ON t.id = l.token_id ORDER BY l.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+    bts_check($checked['status'] === 200 && $rows() === $before + 1 && ($latest['token_name'] ?? '') === 'Full probe' && ($latest['event'] ?? '') === 'status_check',
+        'A request with a valid token is recorded under its token (' . json_encode($latest) . ')');
+
+    // Rows older than 90 days are removed when a row is recorded; younger ones stay.
+    $tokenId = (int)$pdo->query("SELECT id FROM `{$prefix}api_tokens` WHERE token_name = 'Full probe'")->fetchColumn();
+    $insert = $pdo->prepare("INSERT INTO `{$prefix}api_audit_log` (token_id, event, method, route, status_code, success, message, created_at) VALUES (?, ?, 'GET', '/api/v1/status', 200, 1, 'Age fixture', DATE_SUB(NOW(), INTERVAL ? DAY))");
+    foreach ([['aged_91', 91], ['aged_120', 120], ['aged_89', 89]] as [$event, $days]) {
+        $insert->execute([$tokenId, $event, $days]);
+    }
+    $request('/api/v1/status', '', $full, 'GET', '');
+    $aged = $pdo->query("SELECT event FROM `{$prefix}api_audit_log` WHERE event LIKE 'aged%' ORDER BY event")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+    bts_check($aged === ['aged_89'], 'Recording a request removes the rows older than 90 days and keeps the younger (left: ' . implode(', ', $aged) . ')');
 });
 
 bts_finish('API request handling test');

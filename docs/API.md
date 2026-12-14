@@ -45,6 +45,10 @@ Remote posting has these Admin settings:
 | API rate limit per token per minute | 60 | Limits accidental loops and abuse. |
 | Allow remote image uploads | Off | Allows tokens with `media:upload` to upload image files through the API. |
 
+## Audit log
+
+Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. Creating and revoking a token in Admin are recorded too. Entries are kept for 90 days, then removed.
+
 ## Idempotency
 
 `POST /api/v1/stream/posts` supports idempotency to prevent duplicate posts when a client retries a request.
