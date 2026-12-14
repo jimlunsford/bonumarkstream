@@ -32,7 +32,7 @@ function bms_profile_metadata_plain_text(string $text, int $limit = 160): string
  */
 function bms_profile_render_text(?array $user, callable $render): mixed
 {
-    if ($user === null || bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin' || !function_exists('bms_media_with_stored_names')) {
+    if ($user === null || bms_normalize_role((string)($user['role'] ?? 'commenter')) === 'admin') {
         return $render();
     }
     return bms_media_with_stored_names($render);
