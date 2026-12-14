@@ -1119,6 +1119,13 @@
       ]
     },
     {
+      "name": "Run API request handling test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "run": [
+        "php scripts/api-request-handling-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run pending account counts test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [

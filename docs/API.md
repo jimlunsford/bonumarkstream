@@ -20,6 +20,8 @@ Admin → Settings → Remote Posting
 
 Bonumark Stream stores only token hashes. The full token is shown once when created.
 
+Each endpoint checks the token before it reads the request body. A request without a token, or with one that matches no active token, gets `401` whatever its body holds, and a token without the scope the endpoint always needs gets `403` before its body is read: `stream:draft` to create a post, `media:upload` to upload or import media. The scopes a post's body asks for, such as `stream:publish` for a published post, are checked once the body has been read.
+
 ## Scopes
 
 | Scope | Purpose |

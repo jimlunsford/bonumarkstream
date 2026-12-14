@@ -506,7 +506,8 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "Bonumark Stream API token"
+        "bearerFormat": "Bonumark Stream API token",
+        "description": "Each endpoint checks the token before it reads the request body: a request without a token, or with one that matches no active token, gets 401 whatever its body holds, and a token without the scope the endpoint always needs (stream:draft to create a post, media:upload to upload or import media) gets 403 before its body is read. The scopes a post's body asks for, such as stream:publish, are checked once the body has been read."
       }
     },
     "responses": {

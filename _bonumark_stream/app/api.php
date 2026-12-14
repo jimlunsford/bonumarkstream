@@ -447,6 +447,21 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
 
     bms_api_rate_take('api_token', (string)(int)($token['id'] ?? 0), true, (int)$token['id'], 'Token rate limit exceeded.');
 
+    $token['scopes'] = bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []);
+    bms_api_require_scopes($token, $requiredScopes);
+
+    bms_api_touch_token($token);
+    return $token;
+}
+
+/**
+ * Refuse the request with 403 missing_scope unless $token, as
+ * bms_api_authenticate() returned it, holds every scope in $requiredScopes.
+ * An endpoint whose request body asks for further scopes authenticates
+ * before it reads the body, and checks those scopes here once it has.
+ */
+function bms_api_require_scopes(array $token, array $requiredScopes): void
+{
     $scopes = bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []);
     foreach ($requiredScopes as $scope) {
         if (!in_array($scope, $scopes, true)) {
@@ -454,10 +469,6 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
             throw new BMS_Api_Exception('Token does not have the required scope.', 403, 'missing_scope');
         }
     }
-
-    bms_api_touch_token($token);
-    $token['scopes'] = $scopes;
-    return $token;
 }
 
 function bms_api_create_token(string $name, array $scopes, ?string $expiresAt, ?int $createdBy = null): array
@@ -1716,6 +1727,8 @@ function bms_api_handle_media_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
+        // The token is checked before the body is read.
+        $token = bms_api_authenticate(['media:upload']);
         $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? ''));
         $isJson = str_contains($contentType, 'application/json');
         if ($isJson) {
@@ -1728,7 +1741,6 @@ function bms_api_handle_media_endpoint(): never
             ];
         }
         $requestId = bms_api_request_id_from_payload($payload);
-        $token = bms_api_authenticate(['media:upload']);
         // Only a JSON request carries its image in the body; any other needs a file.
         $file = bms_api_uploaded_file_from_request($isJson ? $payload : null);
         $tmpFile = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
@@ -1775,9 +1787,10 @@ function bms_api_handle_media_import_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
+        // The token is checked before the body is read.
+        $token = bms_api_authenticate(['media:upload']);
         $payload = bms_api_read_json_body(32768);
         $requestId = bms_api_request_id_from_payload($payload);
-        $token = bms_api_authenticate(['media:upload']);
         $media = bms_api_import_remote_media($payload, $token);
         $response = [
             'ok' => true,
@@ -1853,19 +1866,21 @@ function bms_api_handle_stream_posts_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
+        // The token, and the scope every post needs, are checked before the body is read;
+        // the scopes the body asks for once it has been.
+        $token = bms_api_authenticate(['stream:draft']);
+        $tokenId = (int)($token['id'] ?? 0);
         $payload = bms_api_read_json_body(max(2097152, (int)ceil(bms_current_media_upload_limit_bytes() * 1.6) + 524288));
         $requestId = bms_api_request_id_from_payload($payload);
         $targetStatus = bms_api_normalize_requested_status($payload);
-        $requiredScopes = ['stream:draft'];
+        $requiredScopes = [];
         if (in_array($targetStatus, ['published', 'scheduled'], true)) {
             $requiredScopes[] = 'stream:publish';
         }
         if (bms_api_payload_has_media_uploads($payload)) {
             $requiredScopes[] = 'media:upload';
         }
-
-        $token = bms_api_authenticate($requiredScopes);
-        $tokenId = (int)($token['id'] ?? 0);
+        bms_api_require_scopes($token, $requiredScopes);
         $idempotencyKey = bms_api_idempotency_key_from_payload($payload);
         $requestHash = bms_api_request_hash($payload);
 
