@@ -476,27 +476,50 @@ function bms_markdown_normalize_imported_html_images(string $markdown): string
     return $markdown;
 }
 
-function bms_html_image_with_priority(string $imageHtml, string $loading = 'eager', string $fetchPriority = 'high'): string
+/**
+ * Whether the first image of a list of Stream cards, or of a single post,
+ * is still to be made. bms_with_first_image_priority() opens it around the
+ * rendering; while it is open, the first image generator to ask
+ * (bms_image_priority_take()) gets it and writes its image to load at once
+ * with high priority. $open sets it.
+ */
+function bms_image_priority_open(?bool $open = null): bool
 {
-    if (preg_match('#^<img\b#i', trim($imageHtml)) !== 1) {
-        return $imageHtml;
+    static $state = false;
+    if ($open !== null) {
+        $state = $open;
     }
-
-    $loading = in_array($loading, ['lazy', 'eager'], true) ? $loading : 'eager';
-    $fetchPriority = in_array($fetchPriority, ['high', 'low', 'auto'], true) ? $fetchPriority : 'high';
-
-    $imageHtml = preg_replace('/\sloading\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $imageHtml) ?? $imageHtml;
-    $imageHtml = preg_replace('/\sfetchpriority\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $imageHtml) ?? $imageHtml;
-    $imageHtml = preg_replace('/\sdecoding\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $imageHtml) ?? $imageHtml;
-
-    return preg_replace('/\s*\/?>$/', ' loading="' . $loading . '" fetchpriority="' . $fetchPriority . '" decoding="async">', trim($imageHtml), 1) ?? $imageHtml;
+    return $state;
 }
 
-function bms_markdown_prioritize_first_image(string $html): string
+/**
+ * Whether the image a generator is making is the first of its list or
+ * post: true once, while bms_with_first_image_priority() renders. That
+ * image loads at once, with high priority (loading="eager"
+ * fetchpriority="high"); every other image loads lazily.
+ */
+function bms_image_priority_take(): bool
 {
-    return preg_replace_callback('#<img\b[^>]*>#i', static function (array $matches): string {
-        return bms_html_image_with_priority((string)$matches[0], 'eager', 'high');
-    }, $html, 1) ?? $html;
+    if (!bms_image_priority_open()) {
+        return false;
+    }
+    bms_image_priority_open(false);
+    return true;
+}
+
+/**
+ * What $render returns, with the first image it makes written to load at
+ * once, with high priority. The image generators write it so as they make
+ * it; the finished HTML is not changed.
+ */
+function bms_with_first_image_priority(callable $render): string
+{
+    bms_image_priority_open(true);
+    try {
+        return (string)$render();
+    } finally {
+        bms_image_priority_open(false);
+    }
 }
 
 /**
@@ -517,9 +540,11 @@ function bms_markdown_image_html(string $src, string $alt = '', string $title = 
         }
     }
 
-    if ($cleanSrc === '#' && function_exists('bms_media_public_relative_from_url')) {
+    // An address the page refuses, such as //host/media/..., shows this
+    // site's file at its /media/ path only when that file exists.
+    if ($cleanSrc === '#' && function_exists('bms_media_public_relative_from_url') && function_exists('bms_media_file_exists')) {
         $relative = bms_media_public_relative_from_url($rawSrc);
-        if ($relative !== '' && function_exists('bms_url_path')) {
+        if ($relative !== '' && bms_media_file_exists($relative) && function_exists('bms_url_path')) {
             $cleanSrc = bms_url_path($relative);
         }
     }
@@ -543,7 +568,8 @@ function bms_markdown_image_html(string $src, string $alt = '', string $title = 
         return '<img ' . $attributes . $titleAttr . '>';
     }
 
-    return '<img src="' . htmlspecialchars(str_replace(' ', '%20', $cleanSrc), ENT_QUOTES, 'UTF-8') . '" alt="' . $altEscaped . '" loading="lazy" decoding="async"' . $titleAttr . '>';
+    $loading = bms_image_priority_take() ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+    return '<img src="' . htmlspecialchars(str_replace(' ', '%20', $cleanSrc), ENT_QUOTES, 'UTF-8') . '" alt="' . $altEscaped . '" ' . $loading . ' decoding="async"' . $titleAttr . '>';
 }
 
 /**

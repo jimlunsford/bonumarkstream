@@ -478,6 +478,24 @@ function bms_scheduled_task_handlers(): array
                 ]
             );
             bms_register_scheduled_task_handler(
+                'activitypub_receipts',
+                static function (array $context): array {
+                    $removed = bms_activitypub_prune_inbox_receipts();
+                    $days = bms_activitypub_inbox_receipt_retention_days();
+                    return [
+                        'ok' => true,
+                        'count' => $removed,
+                        'message' => $removed > 0
+                            ? 'Removed ' . $removed . ' inbox receipt' . ($removed === 1 ? '' : 's') . ' older than ' . $days . ' days.'
+                            : 'No inbox receipts were older than ' . $days . ' days.',
+                    ];
+                },
+                [
+                    'label' => 'ActivityPub inbox receipts',
+                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
+                ]
+            );
+            bms_register_scheduled_task_handler(
                 'activitypub_owner_actions',
                 static function (array $context): array {
                     return bms_activitypub_run_owner_deliveries((int)($context['activitypub_delivery_limit'] ?? 20));

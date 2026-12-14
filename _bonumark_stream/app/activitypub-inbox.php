@@ -225,6 +225,9 @@ function bms_activitypub_discover_remote_actor(string $actorUri, bool $force = f
         throw new BmsActivityPubSecurityException('The remote actor fetch returned an invalid document.', 502);
     }
     $actor = bms_activitypub_validate_remote_actor_document($document, $actorUri, $resolver);
+    if (!hash_equals($actor['actor_uri'], bms_activitypub_fetched_url($fetched, $actorUri))) {
+        throw new BmsActivityPubSecurityException('The remote actor document was not served at its own address.', 502);
+    }
     if (!$persist) {
         return $actor;
     }
@@ -420,22 +423,37 @@ function bms_activitypub_insert_replay_fingerprint(array $verification): bool
     }
 }
 
-function bms_activitypub_existing_receipt(string $activityUri): ?array
+/** The receipt of the activity $activityUri from $actorUri: receipts are kept per actor and id (migration 0042). */
+function bms_activitypub_existing_receipt(string $actorUri, string $activityUri): ?array
 {
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE activity_uri = :activity_uri LIMIT 1');
-    $stmt->execute(['activity_uri' => $activityUri]);
+    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE activity_uri = :activity_uri AND actor_uri = :actor_uri LIMIT 1');
+    $stmt->execute(['activity_uri' => $activityUri, 'actor_uri' => $actorUri]);
     $row = $stmt->fetch();
     return is_array($row) ? $row : null;
 }
 
+/** The activity types the inbox acts on; bms_activitypub_process_verified_activity() ignores every other. */
+function bms_activitypub_inbox_supported_types(): array
+{
+    return ['Follow', 'Undo', 'Accept', 'Reject', 'Create', 'Update', 'Delete', 'Like', 'Announce'];
+}
+
+/**
+ * Store the receipt of a new activity. An activity of a type the inbox acts
+ * on keeps its JSON; any other type keeps only its id, its type and the
+ * hash of the body it came in, with who sent it.
+ */
 function bms_activitypub_insert_receipt(array $activity, array $verification, string $body): array
 {
     $activityUri = bms_activitypub_identifier_uri((string)($activity['id'] ?? ''), true);
-    $existing = bms_activitypub_existing_receipt($activityUri);
+    $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
+    $existing = bms_activitypub_existing_receipt($actorUri, $activityUri);
     if (is_array($existing)) {
         return ['receipt' => $existing, 'duplicate' => true];
     }
-    $json = json_encode($activity, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    $json = in_array(trim((string)($activity['type'] ?? '')), bms_activitypub_inbox_supported_types(), true)
+        ? json_encode($activity, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)
+        : '';
     if (!is_string($json)) {
         throw new BmsActivityPubSecurityException('The activity could not be retained safely.', 400);
     }
@@ -444,7 +462,7 @@ function bms_activitypub_insert_receipt(array $activity, array $verification, st
         $stmt->execute([
             'activity_uri' => $activityUri,
             'activity_type' => bms_text_substr(trim((string)($activity['type'] ?? '')), 0, 40),
-            'actor_uri' => bms_activitypub_actor_reference($activity['actor'] ?? null),
+            'actor_uri' => $actorUri,
             'key_id' => (string)$verification['key_id'],
             'body_hash' => hash('sha256', $body),
             'signature_date' => (string)$verification['signature_date'],
@@ -456,13 +474,13 @@ function bms_activitypub_insert_receipt(array $activity, array $verification, st
         if ((string)$e->getCode() !== '23000') {
             throw $e;
         }
-        $existing = bms_activitypub_existing_receipt($activityUri);
+        $existing = bms_activitypub_existing_receipt($actorUri, $activityUri);
         if (!is_array($existing)) {
             throw $e;
         }
         return ['receipt' => $existing, 'duplicate' => true];
     }
-    $receipt = bms_activitypub_existing_receipt($activityUri);
+    $receipt = bms_activitypub_existing_receipt($actorUri, $activityUri);
     return ['receipt' => is_array($receipt) ? $receipt : ['id' => (int)bms_db()->lastInsertId()], 'duplicate' => false];
 }
 
@@ -543,15 +561,59 @@ function bms_activitypub_queue_follow_response(array $follower, string $decision
         'inbox_url' => $inboxUrl,
         'status' => 'pending',
     ]);
+    $inserted = $stmt->rowCount() > 0 ? (int)bms_db()->lastInsertId() : 0;
     $update = bms_db()->prepare('UPDATE ' . bms_table('activitypub_followers') . ' SET response_activity_uri = :activity_uri, updated_at = UTC_TIMESTAMP() WHERE id = :id');
     $update->execute(['activity_uri' => $activityUri, 'id' => (int)$follower['id']]);
-    if ($stmt->rowCount() > 0) {
-        return (int)bms_db()->lastInsertId();
+    // One response per follower waits to be sent: this one. A response the
+    // follower's earlier decision superseded is queued again when the owner
+    // returns to that decision.
+    $revive = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'pending', attempt_count = 0, available_at = UTC_TIMESTAMP(), http_status = NULL, last_error = NULL, updated_at = UTC_TIMESTAMP() WHERE dedupe_key = :dedupe_key AND delivery_type = 'follower_response' AND status = 'superseded'");
+    $revive->execute(['dedupe_key' => $dedupeKey]);
+    bms_activitypub_supersede_follower_responses();
+    if ($inserted > 0) {
+        return $inserted;
     }
     $select = bms_db()->prepare('SELECT id FROM ' . bms_table('activitypub_deliveries') . ' WHERE dedupe_key = :dedupe_key LIMIT 1');
     $select->execute(['dedupe_key' => $dedupeKey]);
     $id = $select->fetchColumn();
     return $id !== false ? (int)$id : null;
+}
+
+/**
+ * Supersede every Accept or Reject still waiting to be sent that is no
+ * longer its follower's current response: each follower keeps one queued
+ * response, the newest. Returns how many were superseded.
+ */
+function bms_activitypub_supersede_follower_responses(): int
+{
+    $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_deliveries') . " d SET d.status = 'superseded', d.last_error = 'A newer response to the same follower replaced it.', d.updated_at = UTC_TIMESTAMP() WHERE d.delivery_type = 'follower_response' AND d.event_id IS NULL AND d.status IN ('pending', 'retry') AND NOT EXISTS (SELECT 1 FROM " . bms_table('activitypub_followers') . " f WHERE f.response_activity_uri = d.activity_uri)");
+    $stmt->execute();
+    return $stmt->rowCount();
+}
+
+/** How long inbox receipts are kept, in days. */
+function bms_activitypub_inbox_receipt_retention_days(): int
+{
+    return 30;
+}
+
+/**
+ * Remove inbox receipts older than the retention period, at most $limit of
+ * them, oldest first. Kept are the receipts a follower or a remote reply
+ * still reads: a follower's Follow, which its Accept or Reject quotes, and
+ * the Create or Update of a reply. Returns how many were removed.
+ */
+function bms_activitypub_prune_inbox_receipts(int $limit = 1000): int
+{
+    $limit = max(1, min(10000, $limit));
+    $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('activitypub_inbox_receipts')
+        . ' WHERE received_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL ' . bms_activitypub_inbox_receipt_retention_days() . ' DAY)'
+        . ' AND id NOT IN (SELECT follow_receipt_id FROM ' . bms_table('activitypub_followers') . ')'
+        . ' AND id NOT IN (SELECT created_receipt_id FROM ' . bms_table('activitypub_remote_replies') . ')'
+        . ' AND id NOT IN (SELECT last_receipt_id FROM ' . bms_table('activitypub_remote_replies') . ')'
+        . ' ORDER BY id ASC LIMIT ' . $limit);
+    $stmt->execute();
+    return $stmt->rowCount();
 }
 
 function bms_activitypub_process_follow(array $activity, array $remoteActor, int $receiptId): string
@@ -709,6 +771,11 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         throw new BmsActivityPubSecurityException('The activity type is invalid.', 400);
     }
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
+    // An activity's id is on its actor's own host, so no actor can take the
+    // id of another site's activity.
+    if (!hash_equals(bms_activitypub_actor_domain($actorUri), bms_activitypub_actor_domain((string)$activity['id']))) {
+        throw new BmsActivityPubSecurityException('The activity id is not on the actor\'s host.', 400);
+    }
     $hostHeader = strtolower(rtrim(trim((string)($headers['host'] ?? '')), '.'));
     if (!hash_equals(bms_activitypub_account_host(), $hostHeader)) {
         throw new BmsActivityPubSecurityException('The signed Host does not match this site.', 401);
@@ -763,9 +830,16 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     if (!$remoteActorWasCached) {
         $remoteActor = bms_activitypub_store_remote_actor($remoteActor);
     }
-    // The activity's place under the inbound limit: given back below when
-    // no new receipt is stored for it.
-    $activityHit = bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
+    // The activity's places under the inbound limits, for every type per
+    // actor and per network, and for the six interaction types per actor
+    // and type: given back below when no new receipt is stored for it.
+    $activityHits = bms_activitypub_enforce_inbound_limit($actorUri, (string)$discovery['client_address']);
+    try {
+        $activityHits[] = bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
+    } catch (Throwable $e) {
+        array_map('bms_throttle_release_quietly', $activityHits);
+        throw $e;
+    }
 
     $pdo = bms_db();
     $pdo->beginTransaction();
@@ -776,7 +850,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         $insert = bms_activitypub_insert_receipt($activity, $verification, $body);
         if (!empty($insert['duplicate'])) {
             $pdo->commit();
-            bms_throttle_release_quietly($activityHit);
+            array_map('bms_throttle_release_quietly', $activityHits);
             return ['status' => 'duplicate', 'result_code' => 'duplicate_activity', 'receipt_id' => (int)$insert['receipt']['id']];
         }
         $receiptId = (int)$insert['receipt']['id'];
@@ -789,7 +863,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        bms_throttle_release_quietly($activityHit);
+        array_map('bms_throttle_release_quietly', $activityHits);
         throw $e;
     }
 }
@@ -889,6 +963,7 @@ function bms_activitypub_run_response_deliveries(int $limit = 20, ?callable $tra
     }
     $limit = max(1, min(100, $limit));
     bms_db()->exec("UPDATE " . bms_table('activitypub_deliveries') . " SET status = 'retry', available_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE delivery_type = 'follower_response' AND event_id IS NULL AND status = 'processing' AND last_attempt_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)");
+    bms_activitypub_supersede_follower_responses();
     $stmt = bms_db()->query("SELECT * FROM " . bms_table('activitypub_deliveries') . " WHERE delivery_type = 'follower_response' AND event_id IS NULL AND status IN ('pending', 'retry') AND available_at <= UTC_TIMESTAMP() ORDER BY available_at ASC, id ASC LIMIT " . $limit);
     $rows = $stmt ? ($stmt->fetchAll() ?: []) : [];
     $delivered = 0;

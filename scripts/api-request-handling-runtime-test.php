@@ -1,0 +1,392 @@
+<?php
+/**
+ * Remote API request handling (Work 66C), against a disposable site:
+ *
+ * - The token comes first: a request without a valid token is refused with
+ *   401 whatever its body holds, and a token without the scope an endpoint
+ *   always needs with 403, before the body is read. The scopes a post's
+ *   body asks for are checked once it has been.
+ * - The audit log records only requests with a token that matches an active
+ *   token, none while the API is off, and removes rows after 90 days.
+ * - The rate limit counts each endpoint once, however its address is
+ *   spelled.
+ * - An idempotency key still processing past its expiry is free again.
+ * - A post is checked whole before its embedded media is stored, so a
+ *   refused post stores none, and embeds at most four items inline, as in
+ *   a gallery.
+ * - Brackets in alt text are written as parentheses in the Markdown the API
+ *   writes, so the image shows; the media item keeps its alt text.
+ * - A token without media:read can embed only media it uploaded itself: any
+ *   other item is refused as one that does not exist.
+ *
+ * Runs against a disposable install (scripts/fixtures/disposable-site.php).
+ * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
+ * BMS_DB_DANGER_RESET=1. Only random bms_t* tables are created and
+ * removed. Application files and the loopback HTTP server are temporary.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$site = bts_site_start([
+    'config' => ['site_name' => 'API Requests Fixture', 'site_tagline' => 'API requests', 'remote_posting_enabled' => '1', 'remote_media_upload_enabled' => '1', 'remote_posting_direct_publish_enabled' => '1'],
+]);
+$prefix = bts_site($site)['prefix'];
+$root = bts_site($site)['root'];
+
+require $root . '/_bonumark_stream/app/api.php';
+$pdo = bms_db();
+$ownerId = (int)bts_row($site, 'users', "username = 'owner'")['id'];
+$newToken = static function (string $name, array $scopes) use ($ownerId): string {
+    $created = bms_api_create_token($name, $scopes, null, $ownerId);
+    return (string)($created['plain_token'] ?? '');
+};
+$full = $newToken('Full probe', ['status:read', 'stream:read', 'stream:draft', 'stream:publish', 'media:upload', 'media:read']);
+$draftOnly = $newToken('Draft probe', ['stream:draft']);
+$statusOnly = $newToken('Status probe', ['status:read']);
+$setting = static function (string $key, string $value) use ($pdo, $prefix): void {
+    $pdo->prepare("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$key, $value]);
+};
+// No limit of the API's is reached unless a section sets one.
+$setting('remote_posting_rate_limit_per_minute', '600');
+
+bts_expect(bts_site_answers($site) && strlen($full) > 30 && strlen($draftOnly) > 30 && strlen($statusOnly) > 30, 'Isolated loopback server starts and the tokens exist');
+fwrite(STDOUT, 'Runtime: PHP ' . PHP_VERSION . ' / ' . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION) . "\n");
+
+/**
+ * A request to $path with $body; $bearer '' sends no Authorization header.
+ * Returns the response with its decoded JSON.
+ */
+$request = static function (string $path, string $body, string $bearer, string $method = 'POST', string $contentType = 'application/json') use ($site): array {
+    $cookies = [];
+    $headers = $contentType !== '' ? ['Content-Type: ' . $contentType] : [];
+    if ($bearer !== '') {
+        $headers[] = 'Authorization: Bearer ' . $bearer;
+    }
+    $response = bts_request($site, $path, $cookies, null, ['method' => $method, 'body' => $body, 'headers' => $headers]);
+    return $response + ['json' => json_decode((string)$response['body'], true)];
+};
+$json = static fn(string $path, array $payload, string $bearer): array => $request($path, (string)json_encode($payload, JSON_UNESCAPED_SLASHES), $bearer);
+$code = static fn(array $response): string => (string)($response['json']['error']['code'] ?? '');
+$answer = static fn(array $response): string => 'HTTP ' . $response['status'] . ($code($response) !== '' ? ' ' . $code($response) : '');
+/** Check that $response is HTTP $status with $expectedCode. */
+$expect = static function (string $label, array $response, int $status, string $expectedCode) use ($code, $answer): bool {
+    return bts_check($response['status'] === $status && $code($response) === $expectedCode, $label . ' (' . $answer($response) . ', expected HTTP ' . $status . ' ' . $expectedCode . ')');
+};
+
+// First, while no request has counted against the client address on any endpoint.
+bts_section('The rate limit counts each endpoint once, however its address is spelled', static function () use ($request, $setting, $newToken): void {
+    $limited = $newToken('Limit probe', ['status:read', 'stream:read']);
+    // The spellings of the status endpoint this server answers: without a token, the
+    // endpoint answers each without counting it.
+    $spellings = [];
+    foreach (['/api/v1/status', '/api/v1/status/', '/api/v1/status.php', '/api/v1/%73tatus', '/api/v1/Status', '/index.php?__bonumark_route=api_status', '/?__bonumark_route=api_status'] as $spelling) {
+        $probe = $request($spelling, '', '', 'GET', '');
+        if ($probe['status'] === 200 && ($probe['json']['api'] ?? '') === 'bonumark-stream') {
+            $spellings[] = $spelling;
+        }
+    }
+    bts_expect(count($spellings) >= 3, 'The status endpoint answers several spellings of its address (' . implode(', ', $spellings) . ')');
+
+    $setting('remote_posting_rate_limit_per_minute', '5');
+    $accepted = 0;
+    $refused = 0;
+    foreach ($spellings as $spelling) {
+        for ($i = 0; $i < 3; $i++) {
+            $answer = $request($spelling, '', $limited, 'GET', '');
+            $accepted += $answer['status'] === 200 ? 1 : 0;
+            $refused += $answer['status'] === 429 ? 1 : 0;
+        }
+    }
+    bts_check($accepted === 5 && $refused === 3 * count($spellings) - 5, 'With a limit of 5 a minute, ' . (3 * count($spellings)) . ' status checks through ' . count($spellings) . ' spellings take 5 (' . $accepted . ' taken, ' . $refused . ' refused)');
+    $read = $request('/api/v1/stream/posts', '', $limited, 'GET', '');
+    bts_check($read['status'] === 200, 'Another endpoint keeps its own limit (HTTP ' . $read['status'] . ')');
+    $setting('remote_posting_rate_limit_per_minute', '600');
+});
+
+bts_section('The token is checked before the body is read', static function () use ($request, $json, $expect, $setting, $full, $draftOnly, $statusOnly): void {
+    $unknown = 'bms_' . str_repeat('0', 40);
+    // A body that is not JSON: each endpoint that reads one.
+    foreach (['/api/v1/stream/posts', '/api/v1/media', '/api/v1/media/import'] as $path) {
+        $expect('A request to ' . $path . ' without a token, whose body is not JSON, is refused for its token', $request($path, '{"content":', ''), 401, 'missing_bearer_token');
+        $expect('A request to ' . $path . ' with an unknown token, whose body is not JSON, is refused for its token', $request($path, '{"content":', $unknown), 401, 'invalid_bearer_token');
+        $expect('A request to ' . $path . ' with an empty body and no token is refused for its token', $request($path, '', ''), 401, 'missing_bearer_token');
+    }
+
+    // A body over the size limit: with a limit of 1 MB, posts take 1.6 MB and 512 KB
+    // more, at least 2 MB; media take 1.6 MB, at least 2 MB; imports 32 KB.
+    $setting('media_upload_limit_mb', '1');
+    $big = '{"content":"' . str_repeat('a', 2700000) . '"}';
+    $expect('A post body over the size limit with an unknown token is refused for its token', $request('/api/v1/stream/posts', $big, $unknown), 401, 'invalid_bearer_token');
+    $expect('A media body over the size limit without a token is refused for its token', $request('/api/v1/media', $big, ''), 401, 'missing_bearer_token');
+    $expect('An import body over the size limit with an unknown token is refused for its token', $request('/api/v1/media/import', '{"image_url":"' . str_repeat('a', 40000) . '"}', $unknown), 401, 'invalid_bearer_token');
+    $setting('media_upload_limit_mb', '10');
+
+    // A token without the scope the endpoint always needs is refused before its body is read.
+    $expect('A media upload from a token without media:upload, whose body is not JSON, is refused for its scope', $request('/api/v1/media', '{"filename":', $statusOnly), 403, 'missing_scope');
+    $expect('A media import from a token without media:upload, whose body is empty, is refused for its scope', $request('/api/v1/media/import', '', $draftOnly), 403, 'missing_scope');
+    $expect('A post from a token without stream:draft, whose body is not JSON, is refused for its scope', $request('/api/v1/stream/posts', '{"content":', $statusOnly), 403, 'missing_scope');
+
+    // With a valid token, the body is read and checked as before.
+    $expect('A post from a valid token whose body is not JSON is refused for its body', $request('/api/v1/stream/posts', '{"content":', $full), 400, 'invalid_json');
+    $expect('A media upload from a valid token with an empty JSON body is refused for its body', $request('/api/v1/media', '', $full), 400, 'missing_json_body');
+    $expect('A media import from a valid token whose body is not JSON is refused for its body', $request('/api/v1/media/import', '[1', $full), 400, 'invalid_json');
+
+    // The scopes a post's body asks for are checked once it has been read.
+    $expect('A published post from a draft-only token is refused for its scope', $json('/api/v1/stream/posts', ['content' => 'Published probe', 'status' => 'published', 'confirm_publish' => true], $draftOnly), 403, 'missing_scope');
+    $expect('A post that uploads media from a token without media:upload is refused for its scope', $json('/api/v1/stream/posts', ['content' => 'Upload probe', 'media_upload' => ['filename' => 'probe.png', 'content_base64' => 'AAAA']], $draftOnly), 403, 'missing_scope');
+    $made = $json('/api/v1/stream/posts', ['content' => 'Draft probe'], $draftOnly);
+    bts_check($made['status'] === 201 && !empty($made['json']['post']['post_id']), 'A draft from a draft-only token is created');
+});
+
+bts_section('The audit log records only requests with a matching token, for 90 days', static function () use ($pdo, $prefix, $request, $json, $setting, $full): void {
+    $rows = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_audit_log`")->fetchColumn();
+    $unknown = 'bms_' . str_repeat('1', 40);
+
+    $before = $rows();
+    for ($i = 0; $i < 3; $i++) {
+        $json('/api/v1/stream/posts', ['content' => 'No token'], '');
+        $json('/api/v1/stream/posts', ['content' => 'Unknown token'], $unknown);
+        $request('/api/v1/status', '', $unknown, 'GET', '');
+        $request('/api/v1/media', '', '');
+    }
+    $added = $rows() - $before;
+    bts_check($added === 0, 'Requests without a token, or with one that matches no token, add no audit row (' . $added . ' added)');
+
+    $setting('remote_posting_enabled', '0');
+    $before = $rows();
+    for ($i = 0; $i < 3; $i++) {
+        $request('/api/v1/status', '', $unknown, 'GET', '');
+        $request('/api/v1/status', '', $full, 'GET', '');
+        $json('/api/v1/stream/posts', ['content' => 'API off'], $full);
+    }
+    $added = $rows() - $before;
+    bts_check($added === 0, 'Requests while the API is off add no audit row (' . $added . ' added)');
+    $setting('remote_posting_enabled', '1');
+
+    $before = $rows();
+    $checked = $request('/api/v1/status', '', $full, 'GET', '');
+    $latest = $pdo->query("SELECT t.token_name, l.event FROM `{$prefix}api_audit_log` l JOIN `{$prefix}api_tokens` t ON t.id = l.token_id ORDER BY l.id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+    bts_check($checked['status'] === 200 && $rows() === $before + 1 && ($latest['token_name'] ?? '') === 'Full probe' && ($latest['event'] ?? '') === 'status_check',
+        'A request with a valid token is recorded under its token (' . json_encode($latest) . ')');
+
+    // Rows older than 90 days are removed when a row is recorded; younger ones stay.
+    $tokenId = (int)$pdo->query("SELECT id FROM `{$prefix}api_tokens` WHERE token_name = 'Full probe'")->fetchColumn();
+    $insert = $pdo->prepare("INSERT INTO `{$prefix}api_audit_log` (token_id, event, method, route, status_code, success, message, created_at) VALUES (?, ?, 'GET', '/api/v1/status', 200, 1, 'Age fixture', DATE_SUB(NOW(), INTERVAL ? DAY))");
+    foreach ([['aged_91', 91], ['aged_120', 120], ['aged_89', 89]] as [$event, $days]) {
+        $insert->execute([$tokenId, $event, $days]);
+    }
+    $request('/api/v1/status', '', $full, 'GET', '');
+    $aged = $pdo->query("SELECT event FROM `{$prefix}api_audit_log` WHERE event LIKE 'aged%' ORDER BY event")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+    bts_check($aged === ['aged_89'], 'Recording a request removes the rows older than 90 days and keeps the younger (left: ' . implode(', ', $aged) . ')');
+});
+
+bts_section('An idempotency key still processing past its expiry is free again', static function () use ($site, $pdo, $prefix, $request, $full): void {
+    $tokenId = (int)$pdo->query("SELECT id FROM `{$prefix}api_tokens` WHERE token_name = 'Full probe'")->fetchColumn();
+    $route = bts_site($site)['path'] . '/api/v1/stream/posts';
+    /** A record of $key as a request with $payload left it: processing, expiring $minutes from now. */
+    $processing = static function (string $key, array $payload, int $minutes) use ($pdo, $prefix, $tokenId, $route): void {
+        $pdo->prepare("INSERT INTO `{$prefix}api_idempotency_keys` (token_id, idempotency_key, request_hash, response_status, response_json, created_at, last_used_at, expires_at) VALUES (?, ?, ?, 0, '', DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL ? MINUTE))")
+            ->execute([$tokenId, $key, bms_api_request_hash($payload, 'POST', $route), $minutes]);
+    };
+    $send = static function (string $key, array $payload) use ($request, $full): array {
+        return $request('/api/v1/stream/posts', (string)json_encode($payload + ['idempotency_key' => $key], JSON_UNESCAPED_SLASHES), $full);
+    };
+    $records = static function (string $key) use ($pdo, $prefix, $tokenId): array {
+        $stmt = $pdo->prepare("SELECT response_status, response_json <> '' AS answered, expires_at > NOW() AS current FROM `{$prefix}api_idempotency_keys` WHERE token_id = ? AND idempotency_key = ?");
+        $stmt->execute([$tokenId, $key]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    };
+
+    $payload = ['content' => 'Stale key probe'];
+    $processing('stale-key', $payload + ['idempotency_key' => 'stale-key'], -1);
+    $first = $send('stale-key', $payload);
+    bts_check($first['status'] === 201 && !empty($first['json']['post']['post_id']), 'A request whose key is still processing past its expiry creates its post (HTTP ' . $first['status'] . ' ' . (string)($first['json']['error']['code'] ?? '') . ')');
+    $rows = $records('stale-key');
+    bts_check(count($rows) === 1 && (int)$rows[0]['response_status'] === 201 && (int)$rows[0]['answered'] === 1 && (int)$rows[0]['current'] === 1, 'The key has one record, the new request\'s, with its answer (' . json_encode($rows) . ')');
+    $again = $send('stale-key', $payload);
+    bts_check($again['status'] === 201 && ($again['json']['post']['post_id'] ?? 0) === ($first['json']['post']['post_id'] ?? -1), 'Sending it again gets the stored answer');
+
+    $processing('other-content-key', ['content' => 'Other content', 'idempotency_key' => 'other-content-key'], -1);
+    $other = $send('other-content-key', ['content' => 'Stale key, new content']);
+    bts_check($other['status'] === 201, 'An expired record for other content frees its key too (HTTP ' . $other['status'] . ')');
+
+    $processing('current-key', $payload + ['idempotency_key' => 'current-key'], 30);
+    $held = $send('current-key', $payload);
+    bts_check($held['status'] === 409 && ($held['json']['error']['code'] ?? '') === 'idempotency_key_processing', 'A key still processing before its expiry is refused as before (HTTP ' . $held['status'] . ')');
+});
+
+bts_section('A post is checked whole before its embedded media is stored', static function () use ($site, $pdo, $prefix, $json, $expect, $setting, $full): void {
+    $image = imagecreatetruecolor(8, 8);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 40, 120, 200));
+    ob_start();
+    imagepng($image);
+    $png = (string)ob_get_clean();
+    $upload = static fn(string $name = 'probe.png', string $bytes = ''): array => ['filename' => $name, 'content_base64' => base64_encode($bytes !== '' ? $bytes : $png), 'alt_text' => 'Probe image'];
+    $mediaRoot = bts_site($site)['root'] . '/media';
+    /** The media library's records and the files in media/ outside _generated/. */
+    $state = static function () use ($pdo, $prefix, $mediaRoot): array {
+        $files = 0;
+        if (is_dir($mediaRoot)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($mediaRoot, FilesystemIterator::SKIP_DOTS)) as $file) {
+                $relative = substr((string)$file, strlen($mediaRoot) + 1);
+                $files += $file->isFile() && !str_starts_with($relative, '_generated/') && !str_starts_with(basename($relative), '.') ? 1 : 0;
+            }
+        }
+        return ['records' => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}media`")->fetchColumn(), 'files' => $files];
+    };
+    /** Check that $payload is refused with $status $code and leaves the library as it was. */
+    $refused = static function (string $label, array $payload, int $status, string $code) use ($json, $expect, $state, $full): void {
+        $before = $state();
+        $expect($label, $json('/api/v1/stream/posts', $payload, $full), $status, $code);
+        $after = $state();
+        bts_check($after === $before, $label . ': nothing is stored (' . json_encode($before) . ' before, ' . json_encode($after) . ' after)');
+    };
+
+    // Library items to reference: four images and a PDF.
+    $insert = $pdo->prepare("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, privacy_status, privacy_checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, 10, 8, 8, 'Library item', '', NULL, 'cleaned', NOW(), NOW(), NOW())");
+    $library = [];
+    foreach (['one.png', 'two.png', 'three.png', 'four.png', 'five.png', 'notes.pdf'] as $name) {
+        $insert->execute(['library-' . $name, $name, 'media/2026/01/library-' . $name, str_ends_with($name, '.pdf') ? 'application/pdf' : 'image/png']);
+        $library[$name] = (int)$pdo->lastInsertId();
+    }
+
+    $refused('A post with an upload and content over 5,000 characters', ['content' => str_repeat('a', 4990), 'media_uploads' => [$upload()]], 413, 'content_too_large');
+    $refused('A scheduled post with an upload and no valid time', ['content' => 'Scheduled probe', 'status' => 'scheduled', 'scheduled_at' => 'not a time', 'media_uploads' => [$upload()]], 422, 'invalid_scheduled_at');
+    $refused('A post whose second upload is not an image', ['content' => 'Two uploads', 'media_uploads' => [$upload(), $upload('notes.png', str_repeat('This is not an image. ', 20))]], 422, 'media_upload_invalid');
+    $refused('A gallery with an upload and a PDF', ['content' => 'Gallery probe', 'media_display' => 'gallery', 'media_ids' => [$library['notes.pdf']], 'media_uploads' => [$upload()]], 422, 'media_gallery_images_only');
+    $refused('An upload with alt text over 255 characters, after a valid one', ['content' => 'Alt probe', 'media_uploads' => [$upload(), ['alt_text' => str_repeat('a', 256)] + $upload()]], 422, 'alt_text_invalid');
+
+    // Inline, as in a gallery, a post embeds at most four items.
+    $refused('A post with five items inline', ['content' => 'Five inline', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png'], $library['four.png'], $library['five.png']]], 422, 'media_limit');
+    $refused('A post with four library items and an upload inline', ['content' => 'Five inline', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png'], $library['four.png']], 'media_uploads' => [$upload()]], 422, 'media_limit');
+    $refused('A gallery of five', ['content' => 'Five in a gallery', 'media_display' => 'gallery', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png'], $library['four.png'], $library['five.png']]], 422, 'media_gallery_limit');
+
+    // An upload refused only as it is stored: in Strict privacy mode, a GIF, which this site
+    // cannot clean. The upload stored before it is removed.
+    $gif = imagecreatetruecolor(8, 8);
+    imagefill($gif, 0, 0, (int)imagecolorallocate($gif, 200, 120, 40));
+    ob_start();
+    imagegif($gif);
+    $gifBytes = (string)ob_get_clean();
+    $setting('media_privacy_mode', 'strict');
+    $refused('A post whose second upload cannot be stored, after a first that was', ['content' => 'Strict probe', 'media_uploads' => [$upload(), $upload('probe.gif', $gifBytes)]], 422, 'media_upload_invalid');
+    $setting('media_privacy_mode', 'best_effort');
+
+    $before = $state();
+    $four = $json('/api/v1/stream/posts', ['content' => 'Four inline', 'media_ids' => [$library['one.png'], $library['two.png'], $library['three.png']], 'media_uploads' => [$upload()]], $full);
+    $after = $state();
+    bts_check($four['status'] === 201 && count((array)($four['json']['post']['embedded_media'] ?? [])) === 4 && $after['records'] === $before['records'] + 1 && $after['files'] === $before['files'] + 1,
+        'A post with four items inline, one of them an upload, is saved with the upload stored (HTTP ' . $four['status'] . ', ' . json_encode($before) . ' before, ' . json_encode($after) . ' after)');
+    $postId = (int)($four['json']['post']['post_id'] ?? 0);
+    $stored = (string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = " . $postId)->fetchColumn();
+    $uploadedUrl = (string)($four['json']['post']['embedded_media'][3]['url'] ?? '');
+    bts_check($uploadedUrl !== '' && str_contains($stored, '](' . $uploadedUrl . ')') && substr_count($stored, '![') === 4, 'The saved post shows the four items, the upload at its stored address');
+});
+
+bts_section('Brackets in alt text do not stop the image from showing', static function () use ($pdo, $prefix, $json, $full): void {
+    $image = imagecreatetruecolor(8, 8);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 90, 160, 60));
+    ob_start();
+    imagepng($image);
+    $png = (string)ob_get_clean();
+    $libraryId = (int)$pdo->query("SELECT id FROM `{$prefix}media` WHERE mime_type = 'image/png' ORDER BY id LIMIT 1")->fetchColumn();
+    $made = $json('/api/v1/stream/posts', [
+        'content' => 'Brackets probe',
+        'media_uploads' => [['filename' => 'chart.png', 'content_base64' => base64_encode($png), 'alt_text' => 'Chart [2024] edition']],
+        'media_items' => [['media_id' => $libraryId, 'alt_text' => 'Map [north] ]side[']],
+    ], $full);
+    $post = (array)($made['json']['post'] ?? []);
+    $embedded = (array)($post['embedded_media'] ?? []);
+    $upload = [];
+    $library = [];
+    foreach ($embedded as $item) {
+        if (($item['source'] ?? '') === 'uploaded') {
+            $upload = (array)$item;
+        } else {
+            $library = (array)$item;
+        }
+    }
+    bts_expect($made['status'] === 201 && $upload !== [] && $library !== [], 'The post with an upload and a library item is created (HTTP ' . $made['status'] . ')');
+    bts_check(($upload['markdown'] ?? '') === '![Chart (2024) edition](' . ($upload['url'] ?? '') . ')' && ($library['markdown'] ?? '') === '![Map (north) )side(](' . ($library['url'] ?? '') . ')',
+        'The Markdown the API writes has the brackets as parentheses (' . ($upload['markdown'] ?? '') . ' and ' . ($library['markdown'] ?? '') . ')');
+    $body = (string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = " . (int)($post['post_id'] ?? 0))->fetchColumn();
+    $html = bms_markdown_to_html($body, false);
+    $alts = [];
+    if (preg_match_all('/<img\b[^>]*\balt="([^"]*)"/', $html, $matches) > 0) {
+        $alts = array_map(static fn(string $alt): string => html_entity_decode($alt, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $matches[1]);
+    }
+    sort($alts);
+    bts_check($alts === ['Chart (2024) edition', 'Map (north) )side('] && !str_contains($html, '!['), 'The saved post shows both images, with that alt text (' . json_encode($alts) . ')');
+    $stored = (string)$pdo->query("SELECT alt_text FROM `{$prefix}media` WHERE id = " . (int)($upload['media_id'] ?? 0))->fetchColumn();
+    bts_check($stored === 'Chart [2024] edition' && ($upload['alt_text'] ?? '') === 'Chart [2024] edition', 'The uploaded media item keeps its alt text as sent (' . $stored . ')');
+});
+
+bts_section('A token without media:read embeds only media it uploaded itself', static function () use ($pdo, $prefix, $json, $expect, $newToken): void {
+    $image = imagecreatetruecolor(8, 8);
+    imagefill($image, 0, 0, (int)imagecolorallocate($image, 160, 60, 90));
+    ob_start();
+    imagepng($image);
+    $png = (string)ob_get_clean();
+    $writer = $newToken('Writer probe', ['stream:draft', 'media:upload']);
+    $otherWriter = $newToken('Other writer probe', ['stream:draft', 'media:upload']);
+    $reader = $newToken('Reader probe', ['stream:draft', 'media:read']);
+    $writerId = (int)$pdo->query("SELECT id FROM `{$prefix}api_tokens` WHERE token_name = 'Writer probe'")->fetchColumn();
+    // An item uploaded in Admin, whose original name only Admin shows.
+    $pdo->exec("INSERT INTO `{$prefix}media` (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, privacy_status, privacy_checked_at, created_at, updated_at) VALUES ('owner-item.png', 'owner-original-name.png', 'media/2026/02/owner-item.png', 'image/png', 10, 8, 8, 'Owner item', '', NULL, 'cleaned', NOW(), NOW(), NOW())");
+    $ownerItem = (int)$pdo->lastInsertId();
+    $ownerUrl = bms_site_url('media/2026/02/owner-item.png');
+    $posts = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}posts`")->fetchColumn();
+
+    $uploaded = $json('/api/v1/media', ['filename' => 'writer.png', 'content_base64' => base64_encode($png), 'alt_text' => 'Writer image'], $writer);
+    $mine = (int)($uploaded['json']['media']['media_id'] ?? 0);
+    $mineUrl = (string)($uploaded['json']['media']['url'] ?? '');
+    bts_expect($uploaded['status'] === 201 && $mine > 0 && $mineUrl !== '', 'The writer uploads an image (HTTP ' . $uploaded['status'] . ')');
+    $recorded = (int)$pdo->query("SELECT api_token_id FROM `{$prefix}media` WHERE id = " . $mine)->fetchColumn();
+    bts_check($recorded === $writerId, 'The upload records the token that stored it (' . $recorded . ')');
+
+    // The token embeds its own upload, by id and by address.
+    $byId = $json('/api/v1/stream/posts', ['content' => 'Own upload by id', 'media_ids' => [$mine]], $writer);
+    bts_check($byId['status'] === 201 && (int)($byId['json']['post']['embedded_media'][0]['media_id'] ?? 0) === $mine, 'A token without media:read embeds its own upload by id (HTTP ' . $byId['status'] . ')');
+    $byUrl = $json('/api/v1/stream/posts', ['content' => 'Own upload by address', 'media_url' => $mineUrl], $writer);
+    bts_check($byUrl['status'] === 201 && (int)($byUrl['json']['post']['embedded_media'][0]['media_id'] ?? 0) === $mine, 'A token without media:read embeds its own upload by address (HTTP ' . $byUrl['status'] . ')');
+
+    // Any other item is refused as one that does not exist, and the answer does not name it.
+    $before = $posts();
+    foreach ([
+        'An item uploaded in Admin, by id' => [['content' => 'Owner item by id', 'media_ids' => [$ownerItem]], $writer],
+        'An item uploaded in Admin, by address' => [['content' => 'Owner item by address', 'media_url' => $ownerUrl], $writer],
+        'An item uploaded in Admin, in a gallery' => [['content' => 'Owner item in a gallery', 'media_display' => 'gallery', 'media_items' => [['media_id' => $ownerItem]]], $writer],
+        'Another token\'s upload, by id' => [['content' => 'Another token\'s upload', 'media_ids' => [$mine]], $otherWriter],
+        'Another token\'s upload, by address' => [['content' => 'Another token\'s upload by address', 'media_url' => $mineUrl], $otherWriter],
+    ] as $label => [$payload, $bearer]) {
+        $answer = $json('/api/v1/stream/posts', $payload, $bearer);
+        $expect($label . ' is refused for a token without media:read', $answer, 422, 'media_reference_not_found');
+        bts_check(!str_contains((string)$answer['body'], 'owner-original-name') && !str_contains((string)$answer['body'], 'Owner item') && !str_contains((string)$answer['body'], 'writer.png'), $label . ': the answer names no media item');
+    }
+    $error = static fn(array $response): string => json_encode([$response['status'], $response['json']['error']['code'] ?? '', $response['json']['error']['message'] ?? '']);
+    $missing = $error($json('/api/v1/stream/posts', ['content' => 'Missing item', 'media_ids' => [999999]], $writer));
+    $hidden = $error($json('/api/v1/stream/posts', ['content' => 'Owner item by id', 'media_ids' => [$ownerItem]], $writer));
+    bts_check($hidden === $missing, 'The refusal is the same as for an item that does not exist (' . $hidden . ', ' . $missing . ')');
+    bts_check($posts() === $before, 'No refused post is saved');
+
+    // A post's own upload counts as the token's.
+    $embedded = $json('/api/v1/stream/posts', ['content' => 'Post upload', 'media_uploads' => [['filename' => 'inline.png', 'content_base64' => base64_encode($png), 'alt_text' => 'Inline image']]], $writer);
+    $inline = (int)($embedded['json']['post']['embedded_media'][0]['media_id'] ?? 0);
+    $again = $json('/api/v1/stream/posts', ['content' => 'Post upload again', 'media_ids' => [$inline]], $writer);
+    bts_check($embedded['status'] === 201 && $inline > 0 && $again['status'] === 201, 'A token embeds media a post of its own uploaded (HTTP ' . $embedded['status'] . ', then ' . $again['status'] . ')');
+
+    // With media:read, a token embeds any item.
+    $read = $json('/api/v1/stream/posts', ['content' => 'Reader post', 'media_ids' => [$ownerItem, $mine]], $reader);
+    bts_check($read['status'] === 201 && count((array)($read['json']['post']['embedded_media'] ?? [])) === 2, 'A token with media:read embeds an Admin upload and another token\'s (HTTP ' . $read['status'] . ')');
+    $scopes = bms_api_token_scope_definitions();
+    bts_check(isset($scopes['media:read']) && !empty($scopes['media:read']['available']), 'media:read is a scope Admin offers');
+});
+
+bts_finish('API request handling test');

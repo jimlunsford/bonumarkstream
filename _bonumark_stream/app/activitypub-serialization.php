@@ -154,14 +154,16 @@ function bms_activitypub_profile_media_url(string $value, ?string $baseUrl = nul
 
 /**
  * The address of the owner's profile picture or cover ($kind 'avatar' or
- * 'cover'): a full address as stored, or a stored path that
- * bms_profile_image_path() finds inside its folder.
+ * 'cover'): a full address as stored, or for a stored path that
+ * bms_profile_image_path() finds inside its folder, the copy pages show at
+ * its own size (bms_profile_image_full_copy()), never the stored file.
  */
 function bms_activitypub_profile_image_url(string $value, string $kind, ?string $baseUrl = null): string
 {
     if (preg_match('#^https?://#i', trim($value)) !== 1) {
         // profiles.php, which the actor's route loads, checks the stored path.
-        $value = function_exists('bms_profile_image_path') ? bms_profile_image_path($value, $kind) : '';
+        $relative = function_exists('bms_profile_image_path') ? bms_profile_image_path($value, $kind) : '';
+        $value = $relative !== '' && function_exists('bms_profile_image_full_copy') ? bms_profile_image_full_copy($relative) : '';
     }
     return bms_activitypub_profile_media_url($value, $baseUrl);
 }

@@ -623,6 +623,35 @@ function bms_portability_prepare_media_directory(string $destination): void
     throw new RuntimeException('A restored media file would be written outside the media folder.');
 }
 
+/**
+ * With Strict privacy on, write to $destination a copy of the image $valid
+ * names, cleaned by this site, through a temporary name in the same folder,
+ * and return its privacy status. An image this site cannot clean is refused
+ * (bms_media_privacy_store_upload()), and $destination is left as it was.
+ * Null, with nothing written, when Strict privacy is off or $valid is not an
+ * image. $valid's file may be $destination itself.
+ */
+function bms_portability_strict_clean(array $valid, string $destination): ?array
+{
+    if (bms_media_privacy_mode() !== 'strict' || !str_starts_with(strtolower((string)($valid['mime'] ?? '')), 'image/')) {
+        return null;
+    }
+    bms_portability_prepare_media_directory($destination);
+    $temporary = dirname($destination) . '/.bms-restore-' . bin2hex(random_bytes(8));
+    try {
+        $privacy = bms_media_privacy_store_upload($valid, $temporary);
+        @chmod($temporary, 0644);
+        if (!rename($temporary, $destination)) {
+            throw new RuntimeException('Could not place a restored media file.');
+        }
+    } finally {
+        if (is_file($temporary)) {
+            @unlink($temporary);
+        }
+    }
+    return $privacy;
+}
+
 /** Copy a staged file into place through a temporary name in the same folder. */
 function bms_portability_place_file(string $source, string $destination): void
 {
@@ -749,6 +778,10 @@ function bms_portability_insert_media_record(array $item, string $path, array $v
  * same bytes, the existing file and record are kept. When it holds a different
  * file, the restored file gets a new name. An image the export does not mark
  * as privacy-cleaned is cleaned again under this site's media privacy mode.
+ * With Strict privacy on, every image is cleaned again, whatever the export
+ * marks: one already in place without a record is cleaned where it is, and
+ * one put back under this site's record is cleaned unless it holds the bytes
+ * the record names (bms_portability_strict_clean()).
  *
  * @return array{status:string,path:string,message:string}
  *   status is 'restored', 'reused', 'missing', or 'failed'.
@@ -779,7 +812,8 @@ function bms_portability_restore_media_item(array $item, string $token): array
         }
         if ($exportedHash !== '' && is_file($destination) && !is_link($destination) && hash_equals($exportedHash, (string)hash_file('sha256', $destination))) {
             $valid = bms_media_validate_upload(['name' => $name, 'tmp_name' => $destination, 'size' => (int)filesize($destination), 'error' => UPLOAD_ERR_OK]);
-            $privacy = ['status' => (string)($item['privacy_status'] ?? 'legacy_unchecked') ?: 'legacy_unchecked', 'note' => (string)($item['privacy_note'] ?? '')];
+            $privacy = bms_portability_strict_clean($valid, $destination)
+                ?? ['status' => (string)($item['privacy_status'] ?? 'legacy_unchecked') ?: 'legacy_unchecked', 'note' => (string)($item['privacy_note'] ?? '')];
             bms_portability_insert_media_record($item, $path, $valid, $privacy, []);
             return ['status' => 'restored', 'path' => $path, 'message' => ''];
         }
@@ -793,7 +827,8 @@ function bms_portability_restore_media_item(array $item, string $token): array
                 return ['status' => 'reused', 'path' => $path, 'message' => ''];
             }
             $valid = bms_media_validate_upload(['name' => $name, 'tmp_name' => $destination, 'size' => (int)filesize($destination), 'error' => UPLOAD_ERR_OK]);
-            $privacy = ['status' => (string)($item['privacy_status'] ?? 'legacy_unchecked') ?: 'legacy_unchecked', 'note' => (string)($item['privacy_note'] ?? '')];
+            $privacy = bms_portability_strict_clean($valid, $destination)
+                ?? ['status' => (string)($item['privacy_status'] ?? 'legacy_unchecked') ?: 'legacy_unchecked', 'note' => (string)($item['privacy_note'] ?? '')];
             bms_portability_insert_media_record($item, $path, $valid, $privacy, []);
             return ['status' => 'restored', 'path' => $path, 'message' => ''];
         }
@@ -804,15 +839,21 @@ function bms_portability_restore_media_item(array $item, string $token): array
         $path = bms_portability_unique_media_path($path);
         $destination = bms_public_path($path);
     } elseif ($existing !== null) {
-        // A record without its file: put the file back under the record.
-        bms_media_validate_upload(['name' => $name, 'tmp_name' => $stagedPath, 'size' => (int)filesize($stagedPath), 'error' => UPLOAD_ERR_OK]);
-        bms_portability_place_file($stagedPath, $destination);
+        // A record without its file: put the file back under the record. With
+        // Strict privacy on, an image that is not the file the record names
+        // goes back cleaned.
+        $valid = bms_media_validate_upload(['name' => $name, 'tmp_name' => $stagedPath, 'size' => (int)filesize($stagedPath), 'error' => UPLOAD_ERR_OK]);
+        if (hash_equals(strtolower((string)($existing['file_hash'] ?? '')), $stagedHash) || bms_portability_strict_clean($valid, $destination) === null) {
+            bms_portability_place_file($stagedPath, $destination);
+        }
         return ['status' => 'reused', 'path' => $path, 'message' => ''];
     }
 
     $valid = bms_media_validate_upload(['name' => $name, 'tmp_name' => $stagedPath, 'size' => (int)filesize($stagedPath), 'error' => UPLOAD_ERR_OK]);
     $isImage = str_starts_with((string)$valid['mime'], 'image/');
-    $keepBytes = !$isImage || (string)($item['privacy_status'] ?? '') === 'cleaned';
+    // An image the export marks as cleaned keeps its bytes, unless Strict
+    // privacy is on: then this site cleans it again.
+    $keepBytes = !$isImage || ((string)($item['privacy_status'] ?? '') === 'cleaned' && bms_media_privacy_mode() !== 'strict');
     // Inside a hold, the file waits in the hold's folder until its record is saved.
     $target = bms_media_write_target($path);
     $written = false;

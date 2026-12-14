@@ -198,6 +198,17 @@ function bms_site_identity_plain_text(string $html): string
     return bms_plain_text($html);
 }
 
+/**
+ * $html with the first $limit matches of $pattern replaced by $text, taken
+ * as it is. preg_replace() reads $0, $1, \1 and the like in a replacement as
+ * parts of the match, so a page title such as "Save $10" lost its "$10";
+ * here every character of $text stays text.
+ */
+function bms_html_replace_text(string $pattern, string $text, string $html, int $limit = 1): string
+{
+    return preg_replace_callback($pattern, static fn(): string => $text, $html, $limit) ?? $html;
+}
+
 function bms_text_length(string $value): int
 {
     return function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : count(preg_split('//u', $value, -1, PREG_SPLIT_NO_EMPTY) ?: []);

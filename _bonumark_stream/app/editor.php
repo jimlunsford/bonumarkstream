@@ -652,9 +652,7 @@ function bms_editor_mobile_action_bar(string $section, string $buttonLabel, arra
 function bms_dual_editor(string $bodyMarkdown): void
 {
     $defaultMode = bms_default_editor_mode();
-    $initialHtml = function_exists('bms_markdown_to_html')
-        ? bms_markdown_to_html($bodyMarkdown, false)
-        : '<p>' . htmlspecialchars($bodyMarkdown, ENT_QUOTES, 'UTF-8') . '</p>';
+    $initialHtml = bms_markdown_to_html($bodyMarkdown, false);
     ?>
     <div class="dual-editor" data-bonumark-editor data-autosave-enabled="<?= bms_autosave_enabled() ? '1' : '0' ?>" data-autosave-url="<?= htmlspecialchars(bms_admin_url('autosave.php'), ENT_QUOTES, 'UTF-8') ?>" data-default-mode="<?= htmlspecialchars($defaultMode, ENT_QUOTES, 'UTF-8') ?>">
       <div class="autosave-banner" data-autosave-banner hidden>

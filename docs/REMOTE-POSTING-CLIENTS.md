@@ -31,6 +31,7 @@ Create a token with the narrowest scopes needed:
 | Create drafts | `stream:draft` |
 | Publish directly | `stream:draft`, `stream:publish` |
 | Upload or import media | `media:upload` plus the post scopes needed |
+| Embed media library items the token did not upload | `media:read` plus the post scopes needed |
 
 Use these placeholders in examples:
 

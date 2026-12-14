@@ -14,6 +14,8 @@
  *   ZIP declares them, each at its limit and one past it; a link or, for a
  *   theme, a file it may not hold, left after the extraction; and the files
  *   a theme may hold.
+ * - Upgrade and theme packages whose entries hold more than they declare:
+ *   the bytes written are held to the same limits (Work 66C).
  * - The importers read an entry only up to its size, as the ZIP declares it
  *   and as it is read; they skip an entry with an unsafe name, and the
  *   Bluesky and Twitter/X importers say so; a restore copies media only from
@@ -56,6 +58,27 @@ function bzt_zip_by_hand(string $path, array $entries): string
         $offset = strlen($out);
         $out .= pack('VvvvvvVVVvv', 0x04034b50, 20, 0, 0, 0, 0, $crc, $size, $declared, strlen($name), 0) . $name . $data;
         $central .= pack('VvvvvvvVVVvvvvvVV', 0x02014b50, $mode !== null ? (3 << 8) | 20 : 20, 20, 0, 0, 0, 0, $crc, $size, $declared, strlen($name), 0, 0, 0, 0, $mode !== null ? ($mode << 16) : 0, $offset) . $name;
+    }
+    $out .= $central . pack('VvvvvVVv', 0x06054b50, 0, 0, count($entries), count($entries), strlen($central), strlen($out), 0);
+    file_put_contents($path, $out);
+    return $path;
+}
+
+/**
+ * Write a ZIP of deflated entries by hand: each [name, data, the size it
+ * declares]. The data is compressed, so a ZIP of a few kilobytes can hold
+ * megabytes while it declares a few bytes.
+ */
+function bzt_deflated_zip_by_hand(string $path, array $entries): string
+{
+    $out = '';
+    $central = '';
+    foreach ($entries as [$name, $data, $declared]) {
+        $compressed = (string)gzdeflate((string)$data, 9);
+        $crc = crc32((string)$data);
+        $offset = strlen($out);
+        $out .= pack('VvvvvvVVVvv', 0x04034b50, 20, 0, 8, 0, 0, $crc, strlen($compressed), (int)$declared, strlen((string)$name), 0) . $name . $compressed;
+        $central .= pack('VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0, 8, 0, 0, $crc, strlen($compressed), (int)$declared, strlen((string)$name), 0, 0, 0, 0, 0, $offset) . $name;
     }
     $out .= $central . pack('VvvvvVVv', 0x06054b50, 0, 0, count($entries), count($entries), strlen($central), strlen($out), 0);
     file_put_contents($path, $out);
@@ -200,6 +223,79 @@ PHP, ['cases' => array_map(static fn(array $case): array => [$case[0], $case[1],
         $expected = $expected === 'the SVG message' ? (string)($results['the SVG message'] ?? '') : $expected;
         $got = (string)($results[$index] ?? 'no result');
         bts_check($got === $expected, ($caller === 'upgrade' ? 'An ' : 'A ') . $caller . ' package with ' . $label . ': ' . bts_show($got));
+    }
+});
+
+bts_section('Packages whose entries hold more than they declare', static function () use ($site, $work): void {
+    // [caller, what the ZIP holds, a ZIP, the limit in bytes, the message it is refused with]
+    $cases = [];
+    $callers = [
+        'upgrade' => ['prefix' => 'Upgrade package', 'entry' => 10, 'total' => 50, 'name' => 'pkg/big.php'],
+        'theme' => ['prefix' => 'Theme package', 'entry' => 5, 'total' => 15, 'name' => 'pkg/big.css'],
+    ];
+    foreach ($callers as $caller => $limits) {
+        $p = $limits['prefix'];
+        $path = static fn(string $label): string => $work . '/' . $caller . '-' . md5($label) . '-deflated.zip';
+        $entry = $limits['entry'] * BZT_MIB;
+        $cases[] = [$caller, 'an entry that declares 3 bytes and holds ' . $limits['entry'] . ' MiB and a byte', bzt_deflated_zip_by_hand($path('entry'), [[$limits['name'], str_repeat('u', $entry + 1), 3]]), $entry, $p . ' contains a file larger than the allowed limit.'];
+        // Entries of one MiB less than the entry limit each, one more than
+        // the total limit holds, each declaring 3 bytes.
+        $each = $entry - BZT_MIB;
+        $many = [];
+        for ($i = 0; $i <= intdiv($limits['total'] * BZT_MIB, $each); $i++) {
+            $many[] = [str_replace('big', 'part' . $i, $limits['name']), str_repeat('t', $each), 3];
+        }
+        $cases[] = [$caller, count($many) . ' entries that declare 3 bytes each and hold ' . ($each / BZT_MIB) . ' MiB each', bzt_deflated_zip_by_hand($path('total'), $many), $limits['total'] * BZT_MIB, $p . ' expands beyond the allowed size limit.'];
+    }
+
+    $results = bts_run($site, <<<'PHP'
+require_once __DIR__ . '/_bonumark_stream/app/upgrader.php';
+require_once __DIR__ . '/_bonumark_stream/app/theme-installer.php';
+$out = ['libzip' => defined('ZipArchive::LIBZIP_VERSION') ? ZipArchive::LIBZIP_VERSION : 'unknown'];
+foreach ($arguments['cases'] as $index => [$caller, $path]) {
+    $destination = sys_get_temp_dir() . '/bzt-' . bin2hex(random_bytes(6));
+    mkdir($destination, 0700, true);
+    $zip = new ZipArchive();
+    $opened = $zip->open($path);
+    $outcome = 'extracted';
+    try {
+        if ($opened !== true) {
+            throw new RuntimeException('The ZIP did not open: ' . $opened);
+        }
+        $caller === 'upgrade' ? bms_upgrade_safe_extract($zip, $destination) : bms_theme_installer_safe_extract($zip, $destination);
+    } catch (Throwable $e) {
+        $outcome = $e->getMessage();
+    }
+    if ($opened === true) {
+        $zip->close();
+    }
+    // What is left where it extracted, before the caller removes it.
+    $bytes = 0;
+    $largest = 0;
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($destination, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $item) {
+        if ($item->isFile()) {
+            $bytes += $item->getSize();
+            $largest = max($largest, $item->getSize());
+            unlink($item->getPathname());
+        } else {
+            rmdir($item->getPathname());
+        }
+    }
+    rmdir($destination);
+    $out[$index] = ['outcome' => $outcome, 'bytes' => $bytes, 'largest' => $largest];
+}
+bts_out($out);
+PHP, ['cases' => array_map(static fn(array $case): array => [$case[0], $case[2]], $cases)]);
+
+    foreach ($cases as $index => [$caller, $label, $zipPath, $limit, $expected]) {
+        $got = $results[$index] ?? ['outcome' => 'no result', 'bytes' => -1, 'largest' => -1];
+        // A libzip that stops reading an entry at the size it declares
+        // reports the read as failed, and the package as one it could not
+        // extract: that refuses it too.
+        $refusals = [$expected, $caller === 'upgrade' ? 'Could not extract the upgrade package.' : 'Could not extract the theme package.'];
+        bts_check(in_array($got['outcome'], $refusals, true) && $got['bytes'] <= $limit && $got['largest'] <= $limit,
+            ($caller === 'upgrade' ? 'An ' : 'A ') . $caller . ' package of ' . filesize($zipPath) . ' bytes with ' . $label . ' is refused, with no more than its limit written: '
+            . bts_show($got) . ', libzip ' . bts_show($results['libzip'] ?? ''));
     }
 });
 

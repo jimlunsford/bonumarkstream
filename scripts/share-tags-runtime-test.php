@@ -191,6 +191,8 @@ function share_tags_prepare(string $site): array
         $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Local photo', 'local-photo', 'published', 'stream', '', ?, ?, 'Stream', 'stream', 'content/published/local-photo.md', NULL, '2026-12-01', NULL, ?, '2026-12-01 09:00:00', '2026-12-01 09:00:00', '2026-12-01 09:00:00')")
             ->execute([$owner, $body, json_encode(['featured_media' => $paths['featured']]), hash('sha256', $body)]);
         $paths['second_picture_url'] = bms_user_avatar_url(['avatar_path' => $paths['second_avatar']], 192, true);
+        // The cover is shown through its copy made without metadata (Work 66C).
+        $paths['cover_copy'] = 'media/_generated/profile-covers/owner-cover-1600w.png';
         bts_out($paths);
         PHP);
 }
@@ -237,7 +239,7 @@ foreach (['' => 'at the domain\'s root', '/blog' => 'in a folder'] as $folder =>
 
         $profile = share_tags_head(bts_request($site, '/profile/owner', $visitor)['body']);
         bts_check_same(share_tags_pick($profile, ['canonical', 'og:url', 'og:image', 'twitter:image']), [
-            'canonical' => $base . '/profile/owner', 'og:url' => $base . '/profile/owner', 'og:image' => $base . '/' . $paths['cover'], 'twitter:image' => $base . '/' . $paths['cover'],
+            'canonical' => $base . '/profile/owner', 'og:url' => $base . '/profile/owner', 'og:image' => $base . '/' . $paths['cover_copy'], 'twitter:image' => $base . '/' . $paths['cover_copy'],
         ], 'The owner\'s Profile: its address and its cover');
         $second = share_tags_head(bts_request($site, '/profile/second', $visitor)['body']);
         bts_check(str_starts_with((string)$paths['second_picture_url'], bts_site($site)['path'] . '/media/'), 'A picture\'s address starts with the site\'s folder');
@@ -350,7 +352,7 @@ bts_run($site, <<<'PHP'
     PHP);
 $withoutImage = ['Home' => '/', 'The Stream archive' => '/stream/', 'Search' => '/search.php?q=photo', 'A Page' => '/pages/about/', 'A Stream Post without a featured image' => '/stream/plain-note/'];
 $featured = $base . '/' . $paths['featured'];
-$cover = $base . '/' . $paths['cover'];
+$cover = $base . '/' . $paths['cover_copy'];
 $picture = $origin . $paths['second_picture_url'];
 $shareId = share_tags_media($site, 'share-card.png', 1200, 630, 'A harbor at dawn');
 $share = $base . '/media/uploads/2026/12/share-card.png';

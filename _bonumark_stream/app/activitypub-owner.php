@@ -649,6 +649,9 @@ function bms_activitypub_fetch_remote_object(string $objectUri, bool $force = fa
     if (!is_array($note) || array_is_list($note) || !hash_equals($objectUri, bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false))) {
         throw new BmsActivityPubSecurityException('The remote object document does not match the requested object.', 502);
     }
+    if (!hash_equals($objectUri, bms_activitypub_fetched_url($fetched, $objectUri))) {
+        throw new BmsActivityPubSecurityException('The remote object document was not served at its own address.', 502);
+    }
     $actorUri = bms_activitypub_note_actor($note);
     $actor = bms_activitypub_discover_remote_actor($actorUri, false, $fetcher, $resolver, true);
     return bms_activitypub_store_remote_object($note, $actor);

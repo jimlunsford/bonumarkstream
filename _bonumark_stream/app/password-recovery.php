@@ -59,28 +59,6 @@ function bms_password_recovery_account_allowed(int $userId): bool
     }
 }
 
-function bms_password_recovery_find_user(string $identifier): ?array
-{
-    $identifier = trim($identifier);
-    if ($identifier === '') {
-        return null;
-    }
-
-    // An exact username wins. Otherwise the address is matched; when earlier
-    // versions let several accounts share it, the oldest account is chosen,
-    // so the same request always reaches the same account.
-    $username = bms_normalize_username($identifier);
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('users') . ' WHERE status = :status AND (username = :username OR email = :email) ORDER BY CASE WHEN username = :username_rank THEN 0 ELSE 1 END ASC, id ASC LIMIT 1');
-    $stmt->execute([
-        'status' => 'active',
-        'username' => $username,
-        'email' => strtolower($identifier),
-        'username_rank' => $username,
-    ]);
-    $user = $stmt->fetch();
-    return is_array($user) ? $user : null;
-}
-
 function bms_password_recovery_token(): string
 {
     return bin2hex(random_bytes(32));
@@ -149,7 +127,7 @@ function bms_password_recovery_request_reset(string $identifier): string
     }
 
     try {
-        $user = bms_password_recovery_find_user($identifier);
+        $user = bms_find_user_by_username_or_email($identifier, 'active');
         $email = is_array($user) ? trim((string)($user['email'] ?? '')) : '';
         if ($user && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) && bms_password_recovery_account_allowed((int)$user['id'])) {
             $token = bms_password_recovery_token();

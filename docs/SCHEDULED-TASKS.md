@@ -90,6 +90,9 @@ Each run does these tasks:
 
 - **Scheduled posts:** publishes stream posts whose scheduled time has passed.
 - **Temporary files:** removes abandoned temporary files: import previews and the files they staged, media an import copied for an item it never saved, upgrade packages nobody installed, and exports that stopped partway, once nothing has changed in them for a day, and the rate limit files earlier versions kept in `_bonumark_stream/tmp/`.
-- **ActivityPub publications, follower responses, and owner actions:** send new, changed, and removed posts to followers, answer follow requests, and deliver the owner's follows, likes, and boosts and the undoing of them. These three tasks run only while ActivityPub is enabled, or after its actor has been permanently deactivated so that the actor's Delete still reaches followers, and only from server cron, web cron, or a manual run. See [ActivityPub](ACTIVITYPUB.md#delivery-and-recovery).
+- **ActivityPub publications, follower responses, and owner actions:** send new, changed, and removed posts to followers, answer follow requests, and deliver the owner's follows, likes, and boosts and the undoing of them.
+- **ActivityPub inbox receipts:** removes the inbox's receipts of activities older than 30 days, up to 1,000 a run, except a follower's `Follow` and the `Create` or `Update` of a remote reply. See [ActivityPub](ACTIVITYPUB.md#security-model).
+
+The four ActivityPub tasks run only while ActivityPub is enabled, or after its actor has been permanently deactivated so that the actor's Delete still reaches followers, and only from server cron, web cron, or a manual run. See [ActivityPub](ACTIVITYPUB.md#delivery-and-recovery).
 
 The runner is intentionally a reusable core system, so future features can add their own due-task logic without relying on theme code, site traffic, or a separate scheduler.

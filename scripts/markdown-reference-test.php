@@ -331,7 +331,7 @@ $claims = [
         ref_is("# Title\n\nBody", "<h1 id=\"title\">Title</h1>\n<p>Body</p>"),
         ref_is("#\nHarbor notes", '<p># Harbor notes</p>'),
         ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = bms_markdown_to_html($body, false);'),
-        ref_see('_bonumark_stream/app/profiles-page.php', '$aboutHtml = $aboutMarkdown !== \'\' ? bms_markdown_to_html($aboutMarkdown, false) : \'\';'),
+        ref_see('_bonumark_stream/app/profiles-page.php', 'static fn(): string => bms_markdown_to_html($aboutMarkdown, false)'),
     ],
     'Emphasis works in paragraphs, headings, list items, table cells, and link labels.' => [
         ref_is('*p*', '<p><em>p</em></p>'),
@@ -659,18 +659,39 @@ $claims = [
         ref_is('![A harbor](</media/2026/01/harbor at dusk.jpg>)', '<p><img src="/media/2026/01/harbor%20at%20dusk.jpg" alt="A harbor" loading="lazy" decoding="async"></p>'),
         ref_has('![a](</m/a (b.png>)', 'src="/m/a%20(b.png"'),
     ],
-    'When the image\'s file name is the name of a file in the site\'s media library, or the name that file was uploaded with, the image shows that file, wherever its address points.' => [
+    'When the image\'s address is the `/media/` address of a file in the site\'s media library, or its file name is the name the library keeps that file under, or the name that file was uploaded with, the image shows that file, wherever its address points.' => [
         ref_see('scripts/importers-runtime-test.php', 'A library image inside a link shows the library file'),
         ref_see('scripts/admin-media-runtime-test.php', 'An image named by the original upload name of a library file shows that file'),
+        ref_see('scripts/media-library-names-runtime-test.php', "'upload name, on another host'"),
+        ref_see('scripts/media-library-names-runtime-test.php', "'stored name'"),
+        ref_see('scripts/media-library-names-runtime-test.php', "'/media/ address'"),
+    ],
+    'A name matches only whole: a file whose name merely starts with it is not shown.' => [
+        ref_see('scripts/media-library-names-runtime-test.php', "'a name that only starts like stored names'"),
+        ref_see('scripts/media-library-names-runtime-test.php', "'a name holding %'"),
+    ],
+    'When several files match, the newest is shown.' => [
+        ref_see('scripts/media-library-names-runtime-test.php', "'upload name of two files'"),
     ],
     'A `%20` in the address counts as a space there, and each space in the file\'s own address is written as `%20`: `![Old](/media/2019/03/old%20harbor.png)` shows the library file `old harbor.png` at `/media/2019/03/old%20harbor.png`.' => [
         ref_see('scripts/importers-runtime-test.php', 'A file the library names harbor-at-dusk.png, named as Harbor at Dusk.png in angle brackets, shows that file, as the address written with %20'),
         ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named without angle brackets by its path with a space or with %20, is written with %20, with its width and height'),
         ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named in angle brackets by its path or by its name, is written with %20, with its width and height'),
     ],
+    'In the About text of a Commenter\'s profile, and in content sent through the Remote API, only a file\'s `/media/` address and the name the library keeps it under find it; the name it was uploaded with does not.' => [
+        ref_see('scripts/media-library-names-runtime-test.php', 'The Commenter\\\'s About text names a file by its upload name, and the profile does not show that file'),
+        ref_see('scripts/media-library-names-runtime-test.php', 'The Commenter\\\'s images named by a stored name and by a /media/ address show those files'),
+    ],
+    'The Remote API refuses content with an image that names a library file any other way.' => [
+        ref_see('scripts/media-library-names-runtime-test.php', 'whose image names a library file by its upload name, with HTTP 422 media_name_not_allowed'),
+    ],
     'Otherwise, an image whose address is refused (see [Addresses](#addresses)) is left out.' => [
         ref_is('x ![a](javascript:alert(1)) y', '<p>x  y</p>'),
         ref_is('x ![a](//elsewhere.example/a.png) y', '<p>x  y</p>'),
+    ],
+    'A refused address whose path holds `/media/`, such as `//example.com/media/2026/01/harbor.jpg`, shows the site\'s file at that path only when the file exists.' => [
+        ref_see('scripts/media-library-names-runtime-test.php', 'An image at //host/media/ whose file does not exist here is left out'),
+        ref_see('scripts/media-library-names-runtime-test.php', 'An image at //host/media/ whose file exists here shows that file'),
     ],
     'An `<img>` tag in the text becomes an image too.' => [
         ref_is('<img src="/a.png" alt="A" title="T">', '<p><img src="/a.png" alt="A" loading="lazy" decoding="async" title="T"></p>'),

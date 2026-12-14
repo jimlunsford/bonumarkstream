@@ -248,6 +248,13 @@
       ]
     },
     {
+      "name": "Run network limits for likes, shares and registration HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 7, "php85-mysql": 7},
+      "run": [
+        "php scripts/network-limits-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run password reset links HTTP regression test",
       "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
       "run": [
@@ -358,6 +365,20 @@
       "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
       "run": [
         "php scripts/activitypub-inbox-limits-test.php"
+      ]
+    },
+    {
+      "name": "Run ActivityPub inbox growth test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "run": [
+        "php scripts/activitypub-inbox-growth-test.php"
+      ]
+    },
+    {
+      "name": "Run ActivityPub addresses and ids test",
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "run": [
+        "php scripts/activitypub-origins-test.php"
       ]
     },
     {
@@ -690,6 +711,13 @@
       ]
     },
     {
+      "name": "Run Media library names HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "run": [
+        "php scripts/media-library-names-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run comments on Stream Posts HTTP regression test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
@@ -846,6 +874,20 @@
       ]
     },
     {
+      "name": "Run text in the page head HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/head-text-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run first image priority HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/first-image-priority-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run share tags HTTP regression test",
       "seconds": {"php81-mysql": 10, "php81-mariadb": 8, "php83-mysql": 9, "php83-mariadb": 8, "php84-mariadb": 8, "php85-mysql": 9},
       "run": [
@@ -857,6 +899,13 @@
       "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
         "php scripts/activitypub-folder-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run ActivityPub stored activities HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/activitypub-stored-activities-runtime-test.php"
       ]
     },
     {
@@ -1084,6 +1133,13 @@
       ]
     },
     {
+      "name": "Run API request handling test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "run": [
+        "php scripts/api-request-handling-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run pending account counts test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [
@@ -1109,6 +1165,13 @@
       "seconds": {"php81-mysql": 6, "php81-mariadb": 3, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 6},
       "run": [
         "php scripts/like-cookie-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run analytics collector HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 4},
+      "run": [
+        "php scripts/analytics-collector-runtime-test.php"
       ]
     },
     {
@@ -1167,6 +1230,27 @@
       "seconds": {"php81-mysql": 12, "php81-mariadb": 6, "php83-mysql": 9, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 10},
       "run": [
         "php scripts/profile-export-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run profile image privacy HTTP regression test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 6, "php83-mysql": 8, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 8},
+      "run": [
+        "php scripts/profile-image-privacy-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run image memory limit HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 3, "php83-mariadb": 2, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/image-memory-limit-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run restored image privacy HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "run": [
+        "php scripts/restore-image-privacy-runtime-test.php"
       ]
     },
     {

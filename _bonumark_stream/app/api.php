@@ -119,6 +119,11 @@ function bms_api_token_scope_definitions(): array
             'description' => 'Allows a trusted client to upload image media through the API when remote media uploads are enabled.',
             'available' => true,
         ],
+        'media:read' => [
+            'label' => 'Embed library media',
+            'description' => 'Allows a client to embed any media library item in the posts it creates. Without it, a client can embed only media it uploaded itself.',
+            'available' => true,
+        ],
     ];
 }
 
@@ -199,6 +204,21 @@ function bms_api_request_route(): string
     $uri = (string)($_SERVER['REQUEST_URI'] ?? '');
     $path = parse_url($uri, PHP_URL_PATH);
     return is_string($path) && $path !== '' ? $path : '/api/v1/status';
+}
+
+/**
+ * The API route answering this request, as its endpoint names it: status,
+ * stream/posts, media or media/import, however the request spelled its
+ * address. Each endpoint sets it as it starts; until one has, it is the
+ * request's path in lowercase. With $name, sets it; returns the route.
+ */
+function bms_api_route_name(?string $name = null): string
+{
+    static $current = '';
+    if ($name !== null) {
+        $current = $name;
+    }
+    return $current !== '' ? $current : strtolower(substr(bms_api_request_route(), 0, 120));
 }
 
 function bms_api_request_method(): string
@@ -306,18 +326,20 @@ function bms_api_error_response(Throwable $e): never
  *   refuses.
  *
  * The requests are kept in the shared rate limit store; see throttle.php.
- * The route counts as the database compared it, ignoring letter case. A
- * refused request gets 429 with Retry-After: the seconds until enough of
- * the requests counted have left the minute for a request to be taken. When
- * the store cannot be used, including before migration 0039 has created it,
- * every request with a token is refused with 429, as when the attempt table
- * could not be read, and Retry-After is the minute itself.
+ * A route is the endpoint answering the request (bms_api_route_name()),
+ * however its address is spelled, so a GET and a POST to stream/posts
+ * count together. A refused request gets 429 with Retry-After: the seconds
+ * until enough of the requests counted have left the minute for a request
+ * to be taken. When the store cannot be used, including before migration
+ * 0039 has created it, every request with a token is refused with 429, as
+ * when the attempt table could not be read, and Retry-After is the minute
+ * itself.
  *
  * @return list<string> The keys of $identifier on this request's route.
  */
 function bms_api_rate_keys(string $identifier): array
 {
-    return [$identifier . "\0" . strtolower(substr(bms_api_request_route(), 0, 120))];
+    return [$identifier . "\0" . bms_api_route_name()];
 }
 
 /** Record a request that failed authentication against its client address. */
@@ -349,12 +371,23 @@ function bms_api_rate_take(string $bucket, string $identifier, bool $keepRefused
     throw new BMS_Api_Exception('API rate limit exceeded.', 429, 'rate_limited', null, max(1, (int)$take['retry_after']));
 }
 
+/**
+ * Record an API request in the audit log, under its token. Only a request
+ * with a token that matches an active token is recorded: one without a
+ * token, with a token that matches none, or sent while the API is off,
+ * which is refused before its token is looked up, adds no row. Creating and
+ * revoking a token in Admin are recorded under it too. Each record removes
+ * rows older than bms_api_audit_retention_days(), up to 100 at a time.
+ */
 function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $statusCode, string $message = '', string $requestId = ''): void
 {
+    if ($tokenId === null || $tokenId < 1) {
+        return;
+    }
     try {
         $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('api_audit_log') . ' (token_id, event, method, route, ip_hash, user_agent_hash, status_code, success, message, request_id, created_at) VALUES (:token_id, :event, :method, :route, :ip_hash, :user_agent_hash, :status_code, :success, :message, :request_id, NOW())');
         $stmt->execute([
-            'token_id' => $tokenId !== null && $tokenId > 0 ? $tokenId : null,
+            'token_id' => $tokenId,
             'event' => substr($event, 0, 80),
             'method' => substr(bms_api_request_method(), 0, 12),
             'route' => substr(bms_api_request_route(), 0, 255),
@@ -367,6 +400,34 @@ function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $
         ]);
     } catch (Throwable $e) {
         // API audit failure should not leak details to clients.
+        return;
+    }
+    bms_api_prune_audit_log();
+}
+
+/** The days a row of the API audit log is kept. */
+function bms_api_audit_retention_days(): int
+{
+    return 90;
+}
+
+/**
+ * Remove rows of the API audit log older than
+ * bms_api_audit_retention_days(), the oldest first, at most $limit of them.
+ * Returns how many were removed.
+ */
+function bms_api_prune_audit_log(int $limit = 100): int
+{
+    try {
+        $pdo = bms_db();
+        $stmt = $pdo->query('SELECT id FROM ' . bms_table('api_audit_log') . ' WHERE created_at < DATE_SUB(NOW(), INTERVAL ' . bms_api_audit_retention_days() . ' DAY) ORDER BY created_at ASC LIMIT ' . max(1, $limit));
+        $ids = array_map('intval', $stmt ? ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+        if ($ids === []) {
+            return 0;
+        }
+        return (int)$pdo->exec('DELETE FROM ' . bms_table('api_audit_log') . ' WHERE id IN (' . implode(',', $ids) . ')');
+    } catch (Throwable $e) {
+        return 0;
     }
 }
 
@@ -422,7 +483,6 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
 
     if ($plainToken === '') {
         bms_api_record_address_failure();
-        bms_api_record_audit(null, 'auth_missing', false, 401, 'Missing bearer token.');
         throw new BMS_Api_Exception('Missing bearer token.', 401, 'missing_bearer_token');
     }
 
@@ -440,13 +500,27 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
     }
     if (!$token) {
         // The place stays taken: this failure counts against the address.
-        bms_api_record_audit(null, 'auth_failed', false, 401, 'Invalid bearer token.');
         throw new BMS_Api_Exception('Invalid bearer token.', 401, 'invalid_bearer_token');
     }
     bms_throttle_release_quietly($addressHit);
 
     bms_api_rate_take('api_token', (string)(int)($token['id'] ?? 0), true, (int)$token['id'], 'Token rate limit exceeded.');
 
+    $token['scopes'] = bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []);
+    bms_api_require_scopes($token, $requiredScopes);
+
+    bms_api_touch_token($token);
+    return $token;
+}
+
+/**
+ * Refuse the request with 403 missing_scope unless $token, as
+ * bms_api_authenticate() returned it, holds every scope in $requiredScopes.
+ * An endpoint whose request body asks for further scopes authenticates
+ * before it reads the body, and checks those scopes here once it has.
+ */
+function bms_api_require_scopes(array $token, array $requiredScopes): void
+{
     $scopes = bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []);
     foreach ($requiredScopes as $scope) {
         if (!in_array($scope, $scopes, true)) {
@@ -454,10 +528,6 @@ function bms_api_authenticate(array $requiredScopes = ['status:read']): array
             throw new BMS_Api_Exception('Token does not have the required scope.', 403, 'missing_scope');
         }
     }
-
-    bms_api_touch_token($token);
-    $token['scopes'] = $scopes;
-    return $token;
 }
 
 function bms_api_create_token(string $name, array $scopes, ?string $expiresAt, ?int $createdBy = null): array
@@ -591,7 +661,10 @@ function bms_api_request_hash(array $payload, string $method = '', string $route
  * creates anything, to release (bms_api_idempotency_release()). A key
  * another request holds, still processing or for other content, is
  * refused with 409 and its record is left as it is, also when that request
- * records the key between this one's look and its own record.
+ * records the key between this one's look and its own record. A record
+ * still processing past its expires_at, left by a request that ended
+ * without answering, has expired: it is removed, and this request records
+ * the key as its own.
  */
 function bms_api_idempotency_begin(int $tokenId, string $key, string $requestHash): ?array
 {
@@ -600,13 +673,21 @@ function bms_api_idempotency_begin(int $tokenId, string $key, string $requestHas
     }
     try {
         for ($attempt = 1; $attempt <= 3; $attempt++) {
-            $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
+            $stmt = bms_db()->prepare('SELECT *, (expires_at IS NOT NULL AND expires_at < NOW()) AS bms_expired FROM ' . bms_table('api_idempotency_keys') . ' WHERE token_id = :token_id AND idempotency_key = :idempotency_key LIMIT 1');
             $stmt->execute([
                 'token_id' => $tokenId,
                 'idempotency_key' => $key,
             ]);
             $existing = $stmt->fetch();
             $stmt->closeCursor();
+            if (is_array($existing) && (string)($existing['response_json'] ?? '') === '' && !empty($existing['bms_expired'])) {
+                // Still processing past its expiry: the request that recorded it never answered.
+                // Only that record goes, and only while it is still unanswered and expired;
+                // then this request looks again, as when no record was there.
+                $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('api_idempotency_keys') . ' WHERE id = :id AND (response_json = \'\' OR response_json IS NULL) AND expires_at < NOW()');
+                $stmt->execute(['id' => (int)$existing['id']]);
+                continue;
+            }
             if (is_array($existing)) {
                 if (!hash_equals((string)($existing['request_hash'] ?? ''), $requestHash)) {
                     throw new BMS_Api_Exception('Idempotency key was already used for a different request.', 409, 'idempotency_key_conflict');
@@ -760,11 +841,17 @@ function bms_api_alt_text(array $payload, array $keys): string
     }
 }
 
+/**
+ * $text as the alt text of an image in the Markdown the API writes, on one
+ * line. Markdown has no escape for a bracket in alt text, so [ and ] are
+ * written as ( and ): the image shows, with that alt text. The media item
+ * keeps its alt text as it is.
+ */
 function bms_api_markdown_alt_text(string $text): string
 {
     $text = trim(str_replace(["\r", "\n"], ' ', $text));
     $text = preg_replace('/\s+/', ' ', $text) ?? '';
-    $text = str_replace([']', '['], ['\\]', '\\['], $text);
+    $text = str_replace(['[', ']'], ['(', ')'], $text);
     return $text !== '' ? $text : 'Uploaded image';
 }
 
@@ -919,7 +1006,16 @@ function bms_api_reject_placeholder_media_upload(array $payload, array $file): v
     }
 }
 
-function bms_api_create_remote_media(array $payload, array $token, array $file): array
+/**
+ * Check an image upload or import as storing it will, without storing it:
+ * remote uploads are on, the file is no known placeholder, its alt text is
+ * valid, and the media library takes it as an image. Returns the file as
+ * the media library reads it (bms_media_validate_upload()), with the alt
+ * text and caption it will be stored with.
+ *
+ * @return array{valid:array<string,mixed>,alt_text:string,caption:string}
+ */
+function bms_api_check_remote_media(array $payload, array $file): array
 {
     if (!bms_api_remote_media_upload_enabled()) {
         throw new BMS_Api_Exception('Remote media uploads are disabled.', 403, 'remote_media_upload_disabled');
@@ -927,16 +1023,67 @@ function bms_api_create_remote_media(array $payload, array $token, array $file):
     bms_api_reject_placeholder_media_upload($payload, $file);
     $altText = bms_api_alt_text($payload, ['alt_text', 'alt', 'description']);
     $caption = bms_api_string_field($payload, ['caption'], 500);
+    try {
+        $valid = bms_media_validate_upload($file);
+        if (!str_starts_with((string)$valid['mime'], 'image/')) {
+            throw new RuntimeException('This upload must be an image file.');
+        }
+    } catch (RuntimeException|InvalidArgumentException $e) {
+        throw bms_api_refused($e, 'media_upload_invalid');
+    }
+    return ['valid' => $valid, 'alt_text' => $altText, 'caption' => $caption];
+}
+
+function bms_api_create_remote_media(array $payload, array $token, array $file): array
+{
+    $checked = bms_api_check_remote_media($payload, $file);
     $uploadedBy = bms_api_token_author_id($token);
     try {
-        $media = bms_media_upload($file, $altText, $caption, [
+        $media = bms_media_upload($file, $checked['alt_text'], $checked['caption'], [
             'image_only' => true,
             'uploaded_by' => $uploadedBy,
         ]);
     } catch (RuntimeException|InvalidArgumentException $e) {
         throw bms_api_refused($e, 'media_upload_invalid');
     }
+    bms_api_record_media_token($media, $token);
     return bms_api_media_response($media);
+}
+
+/**
+ * Record on a media item the API stored the token that stored it, so that
+ * token can embed it without media:read (bms_api_media_reference_record()).
+ * The item is stored either way: where the token cannot be recorded, such
+ * as before migration 0043 has run, only a token with media:read can embed
+ * it.
+ */
+function bms_api_record_media_token(array $media, array $token): void
+{
+    $mediaId = (int)($media['id'] ?? 0);
+    $tokenId = (int)($token['id'] ?? 0);
+    if ($mediaId < 1 || $tokenId < 1) {
+        return;
+    }
+    try {
+        $stmt = bms_db()->prepare('UPDATE ' . bms_table('media') . ' SET api_token_id = :token_id WHERE id = :id');
+        $stmt->execute(['token_id' => $tokenId, 'id' => $mediaId]);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_api_record_media_token', $e);
+    }
+}
+
+/**
+ * Whether a token may embed a media item: any item with media:read, and
+ * otherwise only one it uploaded itself, through the media endpoints or a
+ * post's own uploads and imports.
+ */
+function bms_api_token_may_embed_media(array $token, array $media): bool
+{
+    if (in_array('media:read', bms_api_normalize_scopes($token['scopes'] ?? $token['scopes_json'] ?? []), true)) {
+        return true;
+    }
+    $tokenId = (int)($token['id'] ?? 0);
+    return $tokenId > 0 && (int)($media['api_token_id'] ?? 0) === $tokenId;
 }
 
 function bms_api_remote_media_import_url(array $payload): string
@@ -954,34 +1101,50 @@ function bms_api_remote_media_import_url(array $payload): string
     return $url;
 }
 
-function bms_api_import_remote_media(array $payload, array $token): array
+/**
+ * Download the image an import names into a temporary file. Returns the
+ * file, as an upload's, and the URL; bms_api_remove_temp_file() removes the
+ * file, as does the end of the request.
+ *
+ * @return array{file:array<string,mixed>,url:string}
+ */
+function bms_api_download_remote_media(array $payload): array
 {
     if (!bms_api_remote_media_upload_enabled()) {
         throw new BMS_Api_Exception('Remote media imports are disabled.', 403, 'remote_media_upload_disabled');
     }
     $url = bms_api_remote_media_import_url($payload);
-    $download = null;
     try {
         $download = bms_import_download_remote_image($url);
-        $file = [
+    } catch (RuntimeException|InvalidArgumentException $e) {
+        throw bms_api_refused($e, 'media_import_failed');
+    }
+    $path = (string)($download['path'] ?? '');
+    if ($path !== '') {
+        register_shutdown_function('bms_api_remove_temp_file', $path);
+    }
+    return [
+        'file' => [
             'name' => (string)($payload['filename'] ?? $download['filename'] ?? 'imported-image'),
             'type' => (string)($download['mime'] ?? ''),
-            'tmp_name' => (string)($download['path'] ?? ''),
+            'tmp_name' => $path,
             'error' => UPLOAD_ERR_OK,
             'size' => (int)($download['size'] ?? 0),
             '_bms_api_tmp' => true,
-        ];
-        $media = bms_api_create_remote_media($payload, $token, $file);
-        $media['source_url'] = $url;
+        ],
+        'url' => $url,
+    ];
+}
+
+function bms_api_import_remote_media(array $payload, array $token): array
+{
+    $download = bms_api_download_remote_media($payload);
+    try {
+        $media = bms_api_create_remote_media($payload, $token, $download['file']);
+        $media['source_url'] = $download['url'];
         return $media;
-    } catch (BMS_Api_Exception $e) {
-        throw $e;
-    } catch (RuntimeException|InvalidArgumentException $e) {
-        throw bms_api_refused($e, 'media_import_failed');
     } finally {
-        if (is_array($download) && !empty($download['path']) && is_file((string)$download['path'])) {
-            @unlink((string)$download['path']);
-        }
+        bms_api_remove_temp_file((string)$download['file']['tmp_name']);
     }
 }
 
@@ -1100,12 +1263,17 @@ function bms_api_media_display_mode(array $payload): string
     return $mode;
 }
 
-function bms_api_media_reference_record(array $item): array
+/**
+ * The media library item a post's reference names, by its id or address.
+ * An item the token may not embed (bms_api_token_may_embed_media()) is
+ * refused as one that does not exist.
+ */
+function bms_api_media_reference_record(array $item, array $token): array
 {
     $mediaId = (int)($item['media_id'] ?? 0);
     if ($mediaId > 0) {
         $media = bms_media_find($mediaId);
-        if (!is_array($media) || bms_media_is_trashed($media)) {
+        if (!is_array($media) || bms_media_is_trashed($media) || !bms_api_token_may_embed_media($token, $media)) {
             throw new BMS_Api_Exception('Referenced media ID was not found.', 422, 'media_reference_not_found');
         }
         return $media;
@@ -1122,7 +1290,7 @@ function bms_api_media_reference_record(array $item): array
     }
 
     $media = bms_media_find_by_public_path($publicPath);
-    if (!is_array($media) || bms_media_is_trashed($media)) {
+    if (!is_array($media) || bms_media_is_trashed($media) || !bms_api_token_may_embed_media($token, $media)) {
         throw new BMS_Api_Exception('Referenced media URL was not found.', 422, 'media_reference_not_found');
     }
     return $media;
@@ -1142,26 +1310,41 @@ function bms_api_media_embed_item_from_record(array $media, string $source = 'li
     return $item;
 }
 
-function bms_api_embedded_media(array $payload, array $token): array
+/**
+ * The media a post request embeds, checked before anything is stored;
+ * bms_api_store_embedded_media() stores it. The display mode and the number
+ * of items are checked, at most four inline as in a gallery; each library
+ * item the request references is found, among the items the token may
+ * embed; and each upload and import is read into a temporary file and
+ * checked as the media library will check it. A request refused for any of
+ * them stores nothing. Each item holds an embed: a library item's, ready to
+ * use, or the one an upload or import will have, at an address of the
+ * length its stored file will have. An upload or import also holds its file
+ * and payload; bms_api_remove_temp_file() removes each file, as does the
+ * end of the request.
+ *
+ * @return array{display:string,position:string,items:list<array<string,mixed>>}
+ */
+function bms_api_embedded_media_plan(array $payload, array $token): array
 {
-    $embedded = [];
-    $seen = [];
     $display = bms_api_media_display_mode($payload);
     $referenceItems = bms_api_payload_media_reference_items($payload);
     $uploadItems = bms_api_payload_media_uploads($payload);
     $importItems = bms_api_payload_media_imports($payload);
-    if ($display === 'gallery') {
-        $requestedCount = count($referenceItems) + count($uploadItems) + count($importItems);
-        if ($requestedCount < 1) {
-            throw new BMS_Api_Exception('Gallery mode requires at least one image.', 422, 'media_gallery_required');
-        }
-        if ($requestedCount > 4) {
-            throw new BMS_Api_Exception('Photo galleries support up to four images.', 422, 'media_gallery_limit');
-        }
+    $requestedCount = count($referenceItems) + count($uploadItems) + count($importItems);
+    if ($display === 'gallery' && $requestedCount < 1) {
+        throw new BMS_Api_Exception('Gallery mode requires at least one image.', 422, 'media_gallery_required');
+    }
+    if ($requestedCount > 4) {
+        throw $display === 'gallery'
+            ? new BMS_Api_Exception('Photo galleries support up to four images.', 422, 'media_gallery_limit')
+            : new BMS_Api_Exception('A post can embed up to four media items.', 422, 'media_limit');
     }
 
+    $items = [];
+    $seen = [];
     foreach ($referenceItems as $item) {
-        $media = bms_api_media_reference_record($item);
+        $media = bms_api_media_reference_record($item, $token);
         $embed = bms_api_media_embed_item_from_record(
             $media,
             'library',
@@ -1169,62 +1352,81 @@ function bms_api_embedded_media(array $payload, array $token): array
             bms_api_string_field($item, ['caption'], 500)
         );
         $key = 'id:' . (string)$embed['media_id'];
-        if (!isset($seen[$key])) {
-            $seen[$key] = true;
-            $embedded[] = $embed;
+        if (isset($seen[$key])) {
+            continue;
+        }
+        $seen[$key] = true;
+        // An upload or import is always an image.
+        if ($display === 'gallery' && (!str_starts_with(strtolower(trim((string)$embed['mime_type'])), 'image/') || trim((string)$embed['public_path']) === '')) {
+            throw new BMS_Api_Exception('Photo galleries can contain image media only.', 422, 'media_gallery_images_only');
+        }
+        $items[] = ['embed' => $embed];
+    }
+
+    $planned = false;
+    try {
+        foreach ($uploadItems as $uploadPayload) {
+            $file = bms_api_uploaded_file_from_json_payload($uploadPayload);
+            $items[] = ['payload' => $uploadPayload, 'file' => $file, 'source' => 'uploaded', 'url' => ''];
+            $items[array_key_last($items)]['embed'] = bms_api_planned_embed($uploadPayload, $file, 'uploaded');
+        }
+        foreach ($importItems as $importPayload) {
+            $download = bms_api_download_remote_media($importPayload);
+            $items[] = ['payload' => $importPayload, 'file' => $download['file'], 'source' => 'imported', 'url' => $download['url']];
+            $items[array_key_last($items)]['embed'] = bms_api_planned_embed($importPayload, $download['file'], 'imported');
+        }
+        $planned = true;
+    } finally {
+        if (!$planned) {
+            bms_api_remove_planned_files($items);
         }
     }
 
-    foreach ($uploadItems as $uploadPayload) {
-        $file = bms_api_uploaded_file_from_json_payload($uploadPayload);
-        $tmp = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
-        try {
-            $media = bms_api_create_remote_media($uploadPayload, $token, $file);
-            $key = 'id:' . (string)($media['media_id'] ?? '');
-            if (!isset($seen[$key])) {
-                $seen[$key] = true;
-                $media['source'] = 'uploaded';
-                $embedded[] = $media;
-            }
-        } finally {
-            bms_api_remove_temp_file($tmp);
+    return [
+        'display' => $display,
+        'position' => bms_api_media_embed_position($payload),
+        'items' => $items,
+    ];
+}
+
+/**
+ * The embed an upload or import will have once stored, after checking it
+ * (bms_api_check_remote_media()): its alt text, caption and type, at an
+ * address of the length its stored file will have.
+ */
+function bms_api_planned_embed(array $payload, array $file, string $source): array
+{
+    $checked = bms_api_check_remote_media($payload, $file);
+    $valid = $checked['valid'];
+    $altText = trim($checked['alt_text']) !== '' ? trim($checked['alt_text']) : 'Uploaded image';
+    // Named as bms_media_unique_relative_path() names a stored file.
+    $publicPath = 'media/' . date('Y/m') . '/bms-' . str_repeat('0', 24) . '.' . strtolower((string)$valid['extension']);
+    return bms_api_media_response([
+        'public_path' => $publicPath,
+        'mime_type' => (string)$valid['mime'],
+        'alt_text' => $altText,
+        'caption' => trim($checked['caption']),
+    ]) + ['source' => $source];
+}
+
+/** Remove the temporary files of the uploads and imports of a plan of bms_api_embedded_media_plan(). */
+function bms_api_remove_planned_files(array $items): void
+{
+    foreach ($items as $item) {
+        if (!empty($item['file']['_bms_api_tmp'])) {
+            bms_api_remove_temp_file((string)($item['file']['tmp_name'] ?? ''));
         }
     }
+}
 
-    foreach ($importItems as $importPayload) {
-        $media = bms_api_import_remote_media($importPayload, $token);
-        $key = 'id:' . (string)($media['media_id'] ?? '');
-        if (!isset($seen[$key])) {
-            $seen[$key] = true;
-            $media['source'] = 'imported';
-            $embedded[] = $media;
-        }
-    }
-
-    if ($display === 'gallery') {
-        if (count($embedded) > 4) {
-            throw new BMS_Api_Exception('Photo galleries support up to four images.', 422, 'media_gallery_limit');
-        }
-        $gallery = [];
-        foreach ($embedded as $item) {
-            $mime = strtolower(trim((string)($item['mime_type'] ?? '')));
-            $publicPath = trim((string)($item['public_path'] ?? ''));
-            if (!str_starts_with($mime, 'image/') || $publicPath === '') {
-                throw new BMS_Api_Exception('Photo galleries can contain image media only.', 422, 'media_gallery_images_only');
-            }
-            $gallery[] = $publicPath;
-        }
-        return [
-            'items' => $embedded,
-            'gallery' => bms_normalize_media_gallery($gallery),
-            'markdown' => '',
-            'position' => bms_api_media_embed_position($payload),
-            'display' => 'gallery',
-        ];
-    }
-
+/**
+ * The Markdown of the inline media of $items, each embed's Markdown with
+ * its caption, as a post's body takes it.
+ */
+function bms_api_embedded_media_markdown(array $items): string
+{
     $markdownList = [];
-    foreach ($embedded as $item) {
+    foreach ($items as $item) {
         $markdown = trim((string)($item['markdown'] ?? ''));
         if ($markdown !== '') {
             $caption = trim((string)($item['caption'] ?? ''));
@@ -1234,14 +1436,98 @@ function bms_api_embedded_media(array $payload, array $token): array
             $markdownList[] = $markdown;
         }
     }
+    return implode("\n\n", $markdownList);
+}
 
+/**
+ * Store the uploads and imports of a plan of bms_api_embedded_media_plan()
+ * and return the post's embedded media: its items, in the plan's order,
+ * with the gallery or the Markdown they make. When one cannot be stored,
+ * those stored before it are removed (bms_api_remove_embedded_media()).
+ * The plan's files are removed either way.
+ */
+function bms_api_store_embedded_media(array $plan, array $token): array
+{
+    $embedded = [];
+    $stored = false;
+    try {
+        foreach ($plan['items'] as $item) {
+            if (!isset($item['file'])) {
+                $embedded[] = $item['embed'];
+                continue;
+            }
+            $media = bms_api_create_remote_media((array)$item['payload'], $token, (array)$item['file']);
+            if ((string)$item['source'] === 'imported') {
+                $media['source_url'] = (string)$item['url'];
+            }
+            $media['source'] = (string)$item['source'];
+            $embedded[] = $media;
+        }
+        $stored = true;
+    } finally {
+        if (!$stored) {
+            bms_api_remove_embedded_media($embedded);
+        }
+        bms_api_remove_planned_files($plan['items']);
+    }
+
+    if ($plan['display'] === 'gallery') {
+        return [
+            'items' => $embedded,
+            'gallery' => bms_normalize_media_gallery(array_map(static fn(array $item): string => trim((string)($item['public_path'] ?? '')), $embedded)),
+            'markdown' => '',
+            'position' => $plan['position'],
+            'display' => 'gallery',
+        ];
+    }
     return [
         'items' => $embedded,
         'gallery' => [],
-        'markdown' => implode("\n\n", $markdownList),
-        'position' => bms_api_media_embed_position($payload),
+        'markdown' => bms_api_embedded_media_markdown($embedded),
+        'position' => $plan['position'],
         'display' => 'inline',
     ];
+}
+
+/**
+ * Remove the media a request stored for a post that was then not saved:
+ * the uploads and imports among $items, embeds of
+ * bms_api_store_embedded_media(). Library items stay.
+ */
+function bms_api_remove_embedded_media(array $items): void
+{
+    foreach ($items as $item) {
+        if (!in_array((string)($item['source'] ?? ''), ['uploaded', 'imported'], true)) {
+            continue;
+        }
+        try {
+            $media = bms_media_find((int)($item['media_id'] ?? 0));
+            if (is_array($media)) {
+                bms_media_remove_stored($media);
+            }
+        } catch (Throwable $e) {
+            bms_log_lookup_failure('bms_api_remove_embedded_media', $e);
+        }
+    }
+}
+
+/**
+ * Content sent through the Remote API names a Media Library file only by
+ * the file's stored name or its /media/ address (bms_media_name_rule()). A
+ * saved post is shown as the owner's own content is, which also takes the
+ * name a file was uploaded with, so content whose images would show a
+ * library file by another name is refused before anything is saved.
+ */
+function bms_api_check_media_names(string $body): void
+{
+    if ($body === '' || (stripos($body, '![') === false && stripos($body, '<img') === false && stripos($body, '&lt;img') === false)) {
+        return;
+    }
+    $shown = bms_markdown_to_html($body, false);
+    $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, false));
+    if (!hash_equals($stored, $shown)) {
+        throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
+    }
 }
 
 function bms_api_body_with_embedded_media(string $body, string $mediaMarkdown, string $position = 'after'): string
@@ -1565,33 +1851,81 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         }
     }
 
-    $body = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
-    $body = str_replace(["\r\n", "\r"], "\n", $body);
-    $body = trim($body);
+    $content = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
+    $content = str_replace(["\r\n", "\r"], "\n", $content);
+    $content = trim($content);
+    bms_api_check_media_names($content);
 
-    $embeddedMedia = bms_api_embedded_media($payload, $token);
-    $mediaGallery = bms_normalize_media_gallery($embeddedMedia['gallery'] ?? []);
-    $body = bms_api_body_with_embedded_media($body, (string)($embeddedMedia['markdown'] ?? ''), (string)($embeddedMedia['position'] ?? 'after'));
-    if ($body === '' && !$mediaGallery) {
+    // The whole post is checked before its embedded media is stored, with the embeds its uploads
+    // and imports will have: a refused post stores nothing.
+    $plan = bms_api_embedded_media_plan($payload, $token);
+    $checked = false;
+    try {
+        bms_api_check_remote_post_body($content, array_column($plan['items'], 'embed'), $plan['display'], $plan['position']);
+        $scheduledAtUtc = '';
+        if ($targetStatus === 'scheduled') {
+            try {
+                $scheduledAtUtc = (string)bms_scheduled_input_to_utc(bms_api_string_field($payload, ['scheduled_at', 'publish_at'], 32));
+            } catch (RuntimeException $e) {
+                throw bms_api_refused($e, 'invalid_scheduled_at');
+            }
+            if ($scheduledAtUtc === '') {
+                throw new BMS_Api_Exception('scheduled_at is required when status is scheduled.', 422, 'scheduled_at_required');
+            }
+        }
+        $checked = true;
+    } finally {
+        if (!$checked) {
+            bms_api_remove_planned_files($plan['items']);
+        }
+    }
+
+    $embeddedMedia = bms_api_store_embedded_media($plan, $token);
+    $postMayExist = false;
+    $saved = false;
+    try {
+        $post = bms_api_save_remote_stream_post($payload, $token, $targetStatus, $content, $embeddedMedia, $scheduledAtUtc, $postMayExist);
+        $saved = true;
+        return $post;
+    } finally {
+        // A post that was not saved leaves none of the media this request stored for it. An error
+        // while the post is saved may come after it was saved, and then its media stays.
+        if (!$saved && !$postMayExist) {
+            bms_api_remove_embedded_media($embeddedMedia['items']);
+        }
+    }
+}
+
+/**
+ * The body of a remote post: $content with the Markdown of $embeds when
+ * they are shown inline. Refused when it is empty with no gallery
+ * (content_required) or longer than 5,000 characters (content_too_large).
+ */
+function bms_api_check_remote_post_body(string $content, array $embeds, string $display, string $position): string
+{
+    $gallery = $display === 'gallery' ? $embeds : [];
+    $body = $display === 'gallery' ? $content : bms_api_body_with_embedded_media($content, bms_api_embedded_media_markdown($embeds), $position);
+    if ($body === '' && $gallery === []) {
         throw new BMS_Api_Exception('Content or embedded media is required.', 422, 'content_required');
     }
     $bodyLength = function_exists('mb_strlen') ? mb_strlen($body) : strlen($body);
     if ($bodyLength > 5000) {
         throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
     }
+    return $body;
+}
 
+/**
+ * Save a remote post whose embedded media is stored
+ * (bms_api_store_embedded_media()) and whose content and schedule are
+ * checked. Returns the API's answer for it. $postMayExist is true while an
+ * error could come from saving it after the post was saved.
+ */
+function bms_api_save_remote_stream_post(array $payload, array $token, string $targetStatus, string $content, array $embeddedMedia, string $scheduledAtUtc, bool &$postMayExist): array
+{
+    $mediaGallery = bms_normalize_media_gallery($embeddedMedia['gallery'] ?? []);
+    $body = bms_api_check_remote_post_body($content, (array)($embeddedMedia['items'] ?? []), (string)($embeddedMedia['display'] ?? 'inline'), (string)($embeddedMedia['position'] ?? 'after'));
     $now = date('Y-m-d H:i:s');
-    $scheduledAtUtc = '';
-    if ($targetStatus === 'scheduled') {
-        try {
-            $scheduledAtUtc = (string)bms_scheduled_input_to_utc(bms_api_string_field($payload, ['scheduled_at', 'publish_at'], 32));
-        } catch (RuntimeException $e) {
-            throw bms_api_refused($e, 'invalid_scheduled_at');
-        }
-        if ($scheduledAtUtc === '') {
-            throw new BMS_Api_Exception('scheduled_at is required when status is scheduled.', 422, 'scheduled_at_required');
-        }
-    }
     $date = bms_api_string_field($payload, ['date'], 20);
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
         $date = date('Y-m-d');
@@ -1644,10 +1978,13 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         $page = bms_parse_markdown_string($raw);
         $filename = (string)$page['slug'] . '.md';
         try {
+            $postMayExist = true;
             $postId = $targetStatus === 'scheduled'
                 ? bms_schedule_post_page($page, 'scheduled', $filename, $authorId, $scheduledAtUtc, true)
                 : bms_insert_database_content($page, $section, $filename, $authorId);
         } catch (BmsSlugTakenException $taken) {
+            // Refused before anything was saved.
+            $postMayExist = false;
             $fields['slug'] = bms_stream_unique_slug((string)$page['slug']);
         }
     }
@@ -1678,6 +2015,7 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
 
 function bms_api_handle_media_endpoint(): never
 {
+    bms_api_route_name('media');
     $token = null;
     $payload = [];
     $requestId = '';
@@ -1696,6 +2034,8 @@ function bms_api_handle_media_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
+        // The token is checked before the body is read.
+        $token = bms_api_authenticate(['media:upload']);
         $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? $_SERVER['HTTP_CONTENT_TYPE'] ?? ''));
         $isJson = str_contains($contentType, 'application/json');
         if ($isJson) {
@@ -1708,7 +2048,6 @@ function bms_api_handle_media_endpoint(): never
             ];
         }
         $requestId = bms_api_request_id_from_payload($payload);
-        $token = bms_api_authenticate(['media:upload']);
         // Only a JSON request carries its image in the body; any other needs a file.
         $file = bms_api_uploaded_file_from_request($isJson ? $payload : null);
         $tmpFile = !empty($file['_bms_api_tmp']) ? (string)($file['tmp_name'] ?? '') : '';
@@ -1738,6 +2077,7 @@ function bms_api_handle_media_endpoint(): never
 
 function bms_api_handle_media_import_endpoint(): never
 {
+    bms_api_route_name('media/import');
     $token = null;
     $payload = [];
     $requestId = '';
@@ -1755,9 +2095,10 @@ function bms_api_handle_media_import_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
+        // The token is checked before the body is read.
+        $token = bms_api_authenticate(['media:upload']);
         $payload = bms_api_read_json_body(32768);
         $requestId = bms_api_request_id_from_payload($payload);
-        $token = bms_api_authenticate(['media:upload']);
         $media = bms_api_import_remote_media($payload, $token);
         $response = [
             'ok' => true,
@@ -1776,6 +2117,7 @@ function bms_api_handle_media_import_endpoint(): never
 
 function bms_api_handle_status_endpoint(): never
 {
+    bms_api_route_name('status');
     try {
         if (!bms_is_installed()) {
             throw new BMS_Api_Exception('Bonumark Stream is not installed.', 503, 'not_installed');
@@ -1797,15 +2139,13 @@ function bms_api_handle_status_endpoint(): never
 
         bms_api_json_response(bms_api_status_payload($token), 200);
     } catch (Throwable $e) {
-        if ($e instanceof BMS_Api_Exception) {
-            bms_api_record_audit(null, 'status_error', false, $e->statusCode, $e->apiCode);
-        }
         bms_api_error_response($e);
     }
 }
 
 function bms_api_handle_stream_posts_endpoint(): never
 {
+    bms_api_route_name('stream/posts');
     if (in_array(bms_api_request_method(), ['GET', 'HEAD'], true)) {
         bms_api_handle_stream_posts_read_endpoint();
     }
@@ -1833,19 +2173,21 @@ function bms_api_handle_stream_posts_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
+        // The token, and the scope every post needs, are checked before the body is read;
+        // the scopes the body asks for once it has been.
+        $token = bms_api_authenticate(['stream:draft']);
+        $tokenId = (int)($token['id'] ?? 0);
         $payload = bms_api_read_json_body(max(2097152, (int)ceil(bms_current_media_upload_limit_bytes() * 1.6) + 524288));
         $requestId = bms_api_request_id_from_payload($payload);
         $targetStatus = bms_api_normalize_requested_status($payload);
-        $requiredScopes = ['stream:draft'];
+        $requiredScopes = [];
         if (in_array($targetStatus, ['published', 'scheduled'], true)) {
             $requiredScopes[] = 'stream:publish';
         }
         if (bms_api_payload_has_media_uploads($payload)) {
             $requiredScopes[] = 'media:upload';
         }
-
-        $token = bms_api_authenticate($requiredScopes);
-        $tokenId = (int)($token['id'] ?? 0);
+        bms_api_require_scopes($token, $requiredScopes);
         $idempotencyKey = bms_api_idempotency_key_from_payload($payload);
         $requestHash = bms_api_request_hash($payload);
 

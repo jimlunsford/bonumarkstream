@@ -84,7 +84,8 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
     $saved = false;
 
     $capability = bms_media_resize_capability($mime);
-    if ($capability && function_exists($capability['load']) && function_exists($capability['save']) && function_exists('imagecreatetruecolor')) {
+    if ($capability && function_exists($capability['load']) && function_exists($capability['save']) && function_exists('imagecreatetruecolor')
+        && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
         $source = @$capability['load']($sourceFile);
         if ($source) {
             $target = imagecreatetruecolor($targetWidth, $targetHeight);
@@ -105,7 +106,7 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
         }
     }
 
-    if (!$saved && class_exists('Imagick')) {
+    if (!$saved && class_exists('Imagick') && bms_media_can_decode($sourceFile, $sourceWidth, $sourceHeight)) {
         try {
             $image = new Imagick($sourceFile);
             if ($image->getNumberImages() > 1) {
@@ -120,6 +121,11 @@ function bms_media_generate_responsive_variant(string $relativePath, int $target
                 $image->setImageFormat('webp');
             } elseif ($mime === 'image/png') {
                 $image->setImageFormat('png');
+            }
+            // A smaller size carries no location or camera data, as one GD
+            // makes does not.
+            if (method_exists($image, 'stripImage')) {
+                $image->stripImage();
             }
             $saved = (bool)$image->writeImage($generatedFile);
             $image->clear();

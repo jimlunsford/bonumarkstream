@@ -271,7 +271,8 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
     $file = (string)($source['file'] ?? '');
     $sourceWidth = (int)($source['width'] ?? 0);
     $sourceHeight = (int)($source['height'] ?? 0);
-    if ($loader === '' || !function_exists($loader) || !function_exists('imagecreatetruecolor') || !function_exists('imagecopyresampled') || !function_exists('imagepng') || !is_file($file) || $sourceWidth < 1 || $sourceHeight < 1) {
+    if ($loader === '' || !function_exists($loader) || !function_exists('imagecreatetruecolor') || !function_exists('imagecopyresampled') || !function_exists('imagepng') || !is_file($file) || $sourceWidth < 1 || $sourceHeight < 1
+        || !bms_media_can_decode($file, $sourceWidth, $sourceHeight)) {
         return false;
     }
 
@@ -313,7 +314,8 @@ function bms_pwa_render_site_icon_with_gd(array $source, int $size): bool
 
 function bms_pwa_render_site_icon_with_imagick(array $source, int $size): bool
 {
-    if (!class_exists('Imagick') || !is_file((string)($source['file'] ?? ''))) {
+    $file = (string)($source['file'] ?? '');
+    if (!class_exists('Imagick') || !is_file($file) || !bms_media_can_decode($file, (int)($source['width'] ?? 0), (int)($source['height'] ?? 0))) {
         return false;
     }
 
@@ -416,7 +418,7 @@ function bms_inject_public_pwa_tags(string $html): string
     if (trim($tags) === '') {
         return $html;
     }
-    return preg_replace('/<\/head>/i', rtrim($tags) . "\n</head>", $html, 1) ?? $html;
+    return bms_html_replace_text('/<\/head>/i', rtrim($tags) . "\n</head>", $html);
 }
 
 function bms_pwa_manifest_data(): array
@@ -793,9 +795,10 @@ function bms_share_target_refuse(string $message, string $type, int $status, boo
 }
 
 /**
- * Shares to the mobile share target are limited per client address: at
- * most 30 in five minutes. Every share is counted, including one that is
- * refused. The shares are kept in the shared rate limit store; see
+ * Shares to the mobile share target are limited per network, as
+ * bms_client_network_key() names it (every IPv6 address of one /64 is one
+ * network): at most 30 in five minutes. Every share is counted, including
+ * one that is refused. The shares are kept in the shared rate limit store; see
  * throttle.php. When the store cannot be used, including before migration
  * 0039 has created it, shares are refused, as when their state file could
  * not be written.
@@ -805,7 +808,7 @@ function bms_share_target_rate_limited(): bool
     // Loaded here: every page that shows the site's theme loads this file.
     require_once __DIR__ . '/throttle.php';
     try {
-        return !bms_throttle_take('share_target', [bms_client_address() ?: 'unknown'], 30, 300, ['keep_refused' => true])['allowed'];
+        return !bms_throttle_take('share_target', [bms_client_network_key(bms_client_address())], 30, 300, ['keep_refused' => true])['allowed'];
     } catch (BmsThrottleUnavailableException $e) {
         error_log('Bonumark Stream share target rate limit storage is unavailable.');
         return true;

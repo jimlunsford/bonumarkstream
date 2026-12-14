@@ -28,6 +28,31 @@ function bms_find_user_by_username_any(string $username): ?array
     return is_array($user) ? $user : null;
 }
 
+/**
+ * The account with status $status that a person names when they ask for a
+ * password reset or a new verification email. Text that holds an @ names an
+ * email address and is matched against addresses only; any other text names
+ * a username and is matched against usernames only. When earlier versions
+ * let several accounts share an address, the oldest is chosen, so the same
+ * request always reaches the same account.
+ */
+function bms_find_user_by_username_or_email(string $text, string $status): ?array
+{
+    $text = trim($text);
+    if ($text === '') {
+        return null;
+    }
+    if (str_contains($text, '@')) {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('users') . ' WHERE email = :email AND status = :status ORDER BY id ASC LIMIT 1');
+        $stmt->execute(['email' => bms_normalize_email($text), 'status' => $status]);
+    } else {
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('users') . ' WHERE username = :username AND status = :status ORDER BY id ASC LIMIT 1');
+        $stmt->execute(['username' => bms_normalize_username($text), 'status' => $status]);
+    }
+    $user = $stmt->fetch();
+    return is_array($user) ? $user : null;
+}
+
 function bms_find_user_by_id(int|string $id): ?array
 {
     bms_require_installed();

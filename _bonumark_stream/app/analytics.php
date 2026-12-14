@@ -1,13 +1,22 @@
 <?php
 require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/throttle.php';
 
 /**
  * Privacy-First Analytics
  *
  * This module records only aggregate public page-view counters. It deliberately
  * avoids cookies, browser storage, visitor IDs, sessions, IP hashes, user-agent
- * storage, raw referrers, query strings, and event-level browsing logs.
+ * storage, raw referrers, query strings, and event-level browsing logs. Its
+ * per-network limit keeps each recorded view's hit in the rate-limit table,
+ * as every rate limit does: a salted hash of the network, for ten minutes.
  */
+
+/** Page views the collector records from one network in a window; more are not counted. */
+const BMS_ANALYTICS_NETWORK_VIEWS = 60;
+
+/** That window, in seconds: ten minutes. */
+const BMS_ANALYTICS_NETWORK_WINDOW = 600;
 
 function bms_analytics_enabled(): bool
 {
@@ -116,21 +125,65 @@ function bms_analytics_path_is_eligible(string $path): bool
         || preg_match('#^/pages/[A-Za-z0-9._~-]+/?$#', $path) === 1;
 }
 
-function bms_analytics_content_from_path(string $path): array
+/**
+ * What an eligible public path shows: its own address, content type and slug.
+ * A Stream post or Page counts only while it is published, under its own
+ * address however the path spells it, and a page of the Stream archive only
+ * up to the last page. Null when the path shows none of these.
+ *
+ * @return array{page_path:string,content_type:string,content_slug:string}|null
+ */
+function bms_analytics_published_content(string $path): ?array
 {
     if ($path === '/') {
-        return ['content_type' => 'home', 'content_slug' => ''];
+        return ['page_path' => '/', 'content_type' => 'home', 'content_slug' => ''];
     }
-    if ($path === '/stream/' || preg_match('#^/stream/page/[1-9][0-9]*/$#', $path) === 1) {
-        return ['content_type' => 'stream_index', 'content_slug' => ''];
+    if ($path === '/stream/') {
+        return ['page_path' => '/stream/', 'content_type' => 'stream_index', 'content_slug' => ''];
     }
-    if (preg_match('#^/stream/([A-Za-z0-9._~-]+)/?$#', $path, $matches) === 1) {
-        return ['content_type' => 'stream', 'content_slug' => bms_slugify((string)$matches[1])];
+    if (preg_match('#^/stream/page/([1-9][0-9]{0,8})/?$#', $path, $matches) === 1) {
+        $number = (int)$matches[1];
+        $total = bms_stream_query_count(['statuses' => ['published'], 'main_stream' => true]);
+        if ($number > max(1, (int)ceil($total / bms_stream_posts_per_page()))) {
+            return null;
+        }
+        return ['page_path' => '/stream/page/' . $number . '/', 'content_type' => 'stream_index', 'content_slug' => ''];
     }
-    if (preg_match('#^/pages/([A-Za-z0-9._~-]+)/?$#', $path, $matches) === 1) {
-        return ['content_type' => 'page', 'content_slug' => bms_slugify((string)$matches[1])];
+    if (preg_match('#^/(stream|pages)/([A-Za-z0-9._~-]+)/?$#', $path, $matches) === 1) {
+        $type = $matches[1] === 'pages' ? 'page' : 'stream';
+        $slug = bms_slug_text($matches[2]);
+        if ($slug === '' || !bms_analytics_published_slug_exists($type, $slug)) {
+            return null;
+        }
+        return ['page_path' => '/' . $matches[1] . '/' . $slug . '/', 'content_type' => $type, 'content_slug' => $slug];
     }
-    return ['content_type' => 'other', 'content_slug' => ''];
+    return null;
+}
+
+/** Whether a published Stream post ($type 'stream') or Page ('page') has the slug $slug. */
+function bms_analytics_published_slug_exists(string $type, string $slug): bool
+{
+    $stmt = bms_db()->prepare('SELECT 1 FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
+    $stmt->execute(['slug' => $slug, 'status' => 'published', 'post_type' => $type === 'page' ? 'page' : 'stream']);
+    return $stmt->fetchColumn() !== false;
+}
+
+/**
+ * Count one page view against the visitor's network, and say whether it may
+ * be recorded: at most BMS_ANALYTICS_NETWORK_VIEWS in the window. The count
+ * is kept in the rate-limit table, as a salted hash of the network, for the
+ * window only. Before that table exists, every view may be recorded.
+ */
+function bms_analytics_take_network_view(): bool
+{
+    try {
+        return bms_throttle_take('analytics', [bms_client_network_key(bms_client_address())], BMS_ANALYTICS_NETWORK_VIEWS, BMS_ANALYTICS_NETWORK_WINDOW)['allowed'];
+    } catch (BmsThrottleUnavailableException $e) {
+        if ($e->tableMissing()) {
+            return true;
+        }
+        throw $e;
+    }
 }
 
 function bms_analytics_referrer_domain(string $value): string
@@ -251,7 +304,11 @@ function bms_analytics_record_page_view(array $payload, string $userAgent = ''):
         return false;
     }
 
-    $content = bms_analytics_content_from_path($path);
+    $content = bms_analytics_published_content($path);
+    if ($content === null || !bms_analytics_take_network_view()) {
+        return false;
+    }
+
     $referrer = bms_analytics_referrer_domain((string)($payload['referrer'] ?? ''));
     $source = bms_analytics_sanitize_utm((string)($payload['utm_source'] ?? ''));
     $medium = bms_analytics_sanitize_utm((string)($payload['utm_medium'] ?? ''));
@@ -264,8 +321,8 @@ function bms_analytics_record_page_view(array $payload, string $userAgent = ''):
     $stmt = bms_db()->prepare($sql);
     $stmt->execute([
         'report_date' => bms_analytics_site_day(),
-        'page_path' => $path,
-        'content_type' => (string)$content['content_type'],
+        'page_path' => $content['page_path'],
+        'content_type' => $content['content_type'],
         'content_slug' => bms_analytics_clean_text((string)$content['content_slug'], 190),
         'referrer_domain' => $referrer,
         'device_category' => (string)$classification['device_category'],
@@ -446,7 +503,7 @@ function bms_inject_public_analytics_script(string $html): string
     if ($markup === '' || $html === '' || stripos($html, '</body>') === false) {
         return $html;
     }
-    return preg_replace('/<\/body>/i', $markup . "\n</body>", $html, 1) ?? $html;
+    return bms_html_replace_text('/<\/body>/i', $markup . "\n</body>", $html);
 }
 
 function bms_handle_analytics_collector_request(): void

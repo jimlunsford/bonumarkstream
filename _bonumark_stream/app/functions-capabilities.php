@@ -2,8 +2,9 @@
 
 /**
  * What the server allows: automatic upgrades, its web server's rules, the
- * size of an upload, and theme ZIP installs, with the byte sizes they are
- * given in. functions.php loads this file.
+ * size of an upload, the images its memory can process, and theme ZIP
+ * installs, with the byte sizes they are given in. functions.php loads
+ * this file.
  */
 
 require_once __DIR__ . '/functions.php';
@@ -184,6 +185,61 @@ function bms_php_ini_bytes(string $value): ?int
         return null;
     }
     return (int)floor($bytes);
+}
+
+/**
+ * The memory PHP has left for this request, in bytes: memory_limit less
+ * what the request already holds. Null when PHP sets no limit.
+ */
+function bms_media_memory_left(): ?int
+{
+    $limit = bms_php_ini_bytes((string)ini_get('memory_limit'));
+    if ($limit === null || $limit <= 0) {
+        return null;
+    }
+    return max(0, $limit - memory_get_usage(true));
+}
+
+/**
+ * The memory an image $width × $height takes to process: GD holds 4 bytes
+ * for each pixel it decodes, and cleaning or resizing an image holds the
+ * decoded image and the copy it makes at once, so 8 bytes a pixel.
+ */
+function bms_media_image_decode_bytes(int $width, int $height): float
+{
+    return (float)max(0, $width) * (float)max(0, $height) * 8.0;
+}
+
+/** Whether an image $width × $height fits the memory PHP has left (bms_media_image_decode_bytes()). */
+function bms_media_image_fits_memory(int $width, int $height): bool
+{
+    $left = bms_media_memory_left();
+    return $left === null || bms_media_image_decode_bytes($width, $height) <= (float)$left;
+}
+
+/**
+ * Whether the image at $file may be decoded, by GD or by Imagick: whether
+ * its size, read by getimagesize() unless given, fits the memory PHP has
+ * left. An image whose size cannot be read is left to the decoder.
+ */
+function bms_media_can_decode(string $file, int $width = 0, int $height = 0): bool
+{
+    if ($width < 1 || $height < 1) {
+        $info = is_file($file) ? @getimagesize($file) : false;
+        if (!is_array($info)) {
+            return true;
+        }
+        $width = (int)($info[0] ?? 0);
+        $height = (int)($info[1] ?? 0);
+    }
+    return bms_media_image_fits_memory($width, $height);
+}
+
+/** Why an image $width × $height is refused when it does not fit the memory PHP has left, with the size to resize it to. */
+function bms_media_image_too_large_message(int $width, int $height): string
+{
+    $megapixels = max(0.1, floor((int)bms_media_memory_left() / 8 / 100000) / 10);
+    return 'This image is ' . $width . ' × ' . $height . ' pixels, more than this server has the memory to process. Resize it to at most ' . number_format($megapixels, 1) . ' megapixels and upload it again.';
 }
 
 /**

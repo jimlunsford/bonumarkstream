@@ -66,7 +66,7 @@
       "post": {
         "operationId": "createStreamPost",
         "summary": "Create a stream post",
-        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media or upload/embed JSON image media with media:upload.",
+        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media or upload/embed JSON image media with media:upload. Embeds at most four media items. A refused post stores no media.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -161,7 +161,7 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "409": {
-            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response).",
+            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response). A key's record expires 24 hours after it is recorded: a key whose request ended without answering stays processing until then, and is then taken as new.",
             "content": {
               "application/json": {
                 "schema": {
@@ -506,7 +506,8 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "Bonumark Stream API token"
+        "bearerFormat": "Bonumark Stream API token",
+        "description": "Each endpoint checks the token before it reads the request body: a request without a token, or with one that matches no active token, gets 401 whatever its body holds, and a token without the scope the endpoint always needs (stream:draft to create a post, media:upload to upload or import media) gets 403 before its body is read. The scopes a post's body asks for, such as stream:publish, are checked once the body has been read."
       }
     },
     "responses": {
@@ -539,7 +540,7 @@
         }
       },
       "RateLimited": {
-        "description": "The token or the client address has made as many requests in the last minute as the API rate limit allows: code rate_limited. While a site's upgrade waits for its database migration, every request with a token gets this answer. The Retry-After header gives the seconds to wait.",
+        "description": "The token or the client address has made as many requests in the last minute on this endpoint as the API rate limit allows: code rate_limited. Each endpoint counts on its own, however its address is spelled; a GET and a POST to /api/v1/stream/posts count together. While a site's upgrade waits for its database migration, every request with a token gets this answer. The Retry-After header gives the seconds to wait.",
         "headers": {
           "Retry-After": {
             "description": "Whole seconds, at least 1, until a request is taken again. While the upgrade waits for its migration, 60.",
@@ -691,7 +692,8 @@
                 "stream:read",
                 "stream:draft",
                 "stream:publish",
-                "media:upload"
+                "media:upload",
+                "media:read"
               ]
             }
           },
@@ -702,11 +704,12 @@
       },
       "CreateStreamPostRequest": {
         "type": "object",
+        "description": "A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post cannot be saved after its media was stored, that media is removed. Existing media is embedded by its ID or address: with media:read, any media library item; without it, only media the token uploaded itself.",
         "required": [],
         "properties": {
           "content": {
             "type": "string",
-            "description": "Markdown or plain text content for the stream post.",
+            "description": "Markdown or plain text content for the stream post. An image names a media library file by its /media/ address or by the file name the library keeps it under; content whose image names one by the name it was uploaded with is refused with media_name_not_allowed (422), and nothing is saved.",
             "maxLength": 5000
           },
           "body": {
@@ -777,7 +780,7 @@
           "media_id": {
             "type": "integer",
             "minimum": 1,
-            "description": "Single existing media library item to embed."
+            "description": "Single existing media library item to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "media_ids": {
             "type": "array",
@@ -785,18 +788,18 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "Existing media library item IDs to embed."
+            "description": "Existing media library item IDs to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "media_url": {
             "type": "string",
-            "description": "URL or public path for a single existing Bonumark media library item to embed."
+            "description": "URL or public path for a single existing Bonumark media library item to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "media_urls": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "URLs or public paths for existing Bonumark media library items to embed."
+            "description": "URLs or public paths for existing Bonumark media library items to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
           },
           "public_path": {
             "type": "string",
@@ -819,7 +822,7 @@
           },
           "media_items": {
             "type": "array",
-            "description": "Structured existing media references with optional alt text or caption overrides.",
+            "description": "Structured existing media references with optional alt text or caption overrides. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is.",
             "items": {
               "$ref": "#/components/schemas/EmbeddedMediaReference"
             }
@@ -872,7 +875,7 @@
               "gallery"
             ],
             "default": "inline",
-            "description": "Use inline to insert media into Markdown, or gallery to store one to four image items as the post photo gallery."
+            "description": "Use inline to insert media into Markdown, or gallery to store one to four image items as the post photo gallery. Either way, a post embeds at most four media items."
           }
         },
         "additionalProperties": true
@@ -1140,7 +1143,8 @@
             "type": "string"
           },
           "markdown": {
-            "type": "string"
+            "type": "string",
+            "description": "Markdown that shows the item: ![alt text](url), with the alt text on one line and a [ or ] in it written as ( or ), so the image shows. alt_text keeps the alt text as stored."
           },
           "edit_url": {
             "type": "string",

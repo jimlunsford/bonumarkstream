@@ -172,6 +172,20 @@ function bms_activitypub_decode_json_document(string $json, int $maxBytes): arra
     return $decoded;
 }
 
+/**
+ * The address that answered a fetch of $requestedUrl: the URL a redirect
+ * ended at, as bms_activitypub_fetch_json() returns it, or $requestedUrl
+ * when the fetch gives none. A fetched actor or object is accepted only when
+ * this address is its id, so a document reached through a redirect from
+ * another address is refused, whatever id it gives.
+ */
+function bms_activitypub_fetched_url(mixed $fetched, string $requestedUrl): string
+{
+    return is_array($fetched) && is_array($fetched['document'] ?? null) && is_string($fetched['url'] ?? null)
+        ? trim((string)$fetched['url'])
+        : $requestedUrl;
+}
+
 function bms_activitypub_fetch_json(string $url, ?callable $transport = null, ?callable $resolver = null, ?array $signingKey = null): array
 {
     $accept = 'Accept: application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/json;q=0.8';

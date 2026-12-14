@@ -23,10 +23,13 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Admin routes require login and capability checks. Each Admin screen and action is listed with what it needs, and Admin refuses a file it does not list.
 - Mutating admin actions use CSRF protection.
 - Public comments use CSRF protection and are rate limited per account and per network. The owner can hold a new commenter's first comment for review.
-- Public likes are unauthenticated but rate-limited.
+- Public likes are unauthenticated but rate-limited: 30 a minute per browser and per network. Asking which posts a browser liked names at most 100 posts a request.
+- Mobile shares are limited to 30 in five minutes per network, and registration to 8 failed attempts an hour per network, username, or email address.
 - Search is rate limited per network. The signed-in owner is not limited.
+- With analytics on, the collector records a view only of Home, the Stream and its pages up to the last, and a Stream post or Page while it is published, under its own address. It records at most 60 page views in ten minutes from one network.
 - Rate limits keep their hits in one database table, as salted hashes of the addresses, networks, accounts, usernames, and email addresses they count by.
 - Password reset requests and verification email resends are each limited per account, however a request names it, and per network: 5 an hour each. A refused password reset request gets the usual answer and sends no email.
+- A password reset request or a verification email resend whose text holds an `@` finds an account by its email address only; any other text finds one by its username only.
 - Registration creates at most 10 accounts a day from one network, and the site sends at most 50 verification emails a day. Email address changes are limited to 5 a day per account and 5 a day per network, counted whether or not the new address is in use.
 - Sign-in attempts are throttled per username and network, and per network across usernames, with a delay that doubles after each further failure. A username is never locked by itself, so failures from one network do not block the account elsewhere. Remembered devices are not throttled.
 - Each signed-in session is bound to the account's credentials. Changing or resetting a password signs out every other session of that account, and Account offers Sign out all other devices. The session that makes the change stays signed in.
@@ -37,10 +40,22 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Verification links work only for accounts that are still waiting for email verification.
 - Registration is disabled by default unless enabled in settings.
 - An invite code's use is counted in the same step that creates the account, so registrations sent at the same moment never use a code more times than it allows.
+- Link previews, the images an import or the Remote API downloads, and ActivityPub's requests go only to public addresses. A URL's host may hold no `%` and no character outside ASCII, every address it resolves to must be public, and the connection goes to the address that was checked, on the checked port, through no proxy. Each redirect is checked the same way before it is followed.
+- With ActivityPub on, a remote actor or note is accepted only from the address that is its id, and an activity only when its id is on its actor's host.
+- With ActivityPub on, the inbox takes at most 120 activities in 10 minutes from one actor and 300 from one network, of every type. It keeps only the id, the type and the body hash of an activity of a type it does not act on, and removes receipts after 30 days, except those a follower or a remote reply still uses.
+- An image finds a Media Library file only by a whole name. In a Commenter's About text and in content sent through the Remote API, it finds a file only by the file's `/media/` address or the name the library keeps it under, not by the name it was uploaded with; the Remote API refuses content that names a file that way.
+- Profile pictures and covers are re-encoded without their metadata, as post photos are, and Strict privacy mode refuses one it cannot clean. Pages show a profile picture, cover or Profile photo only through copies made without metadata, never the stored file.
+- An image is refused before anything decodes it when processing it would take more memory than PHP has left: 8 bytes for each pixel.
+- With Strict privacy on, restoring an export cleans every image again, whatever privacy status the export gives it.
 - SVG uploads are blocked.
 - Theme packages are code-free. PHP, JavaScript, HTML files, server configuration files, symlinks, and executable code are rejected during theme ZIP installation.
+- Upgrade and theme packages are held to their size limits by the bytes written as they are unpacked, not only by the sizes the ZIP lists.
 - `_bonumark_stream/` and `scripts/` are protected by `.htaccess` on Apache and LiteSpeed; the package also ships a maintained Nginx configuration example.
 - Remote Posting API tokens are scoped and stored as hashes.
+- The Remote API checks a request's token, and the scope its endpoint always needs, before it reads the request body.
+- The Remote API's audit log records only requests whose token matches an active token, nothing while the API is off, and removes entries after 90 days.
+- The Remote API's rate limit counts each endpoint once, however its address is spelled.
+- A Remote API token without the `media:read` scope can embed only media it uploaded itself.
 - Web cron is disabled by default. Its key is stored as a keyed hash made with the security salt, and each network may try 10 wrong keys in 10 minutes.
 - The SMTP password is stored encrypted with a key derived from the installation security salt in `config.php`, and no export includes it. Admin → Mail warns when an SMTP transport would send the SMTP username and password without encryption.
 - System Check warns when the security salt in `config.php` is empty, shorter than the installer writes, or the `config.sample.php` placeholder. Bonumark never changes the salt.

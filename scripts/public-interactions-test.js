@@ -132,6 +132,36 @@ async function startPage(bodyClass, owner = true) {
       refresh: seen.intervals + seen.windowEvents.length + seen.documentEvents.filter(k => k === 'visibilitychange').length, requests: seen.requests}
   };
 }
+// A page with more posts than the like-status endpoint answers at once (100) asks about them in
+// turns: one request at a time, each naming at most 100 posts, until every button is current.
+async function hydrateLongPage(total) {
+  const pageButtons = Array.from({length: total}, (_, i) => button('post-' + i));
+  const sent = [];
+  const pageDocument = {readyState: 'loading', hidden: false, activeElement: null,
+    addEventListener() {}, dispatchEvent() {}, querySelector() { return null; },
+    querySelectorAll(k) { return ({'[data-stream-like]': pageButtons, 'script[src]': [streamScript]})[k] || []; }};
+  const pageWindow = {location: {href: 'https://example.test/'}, addEventListener() {}, setInterval() {}, setTimeout() {}};
+  const page = vm.createContext({document: pageDocument, window: pageWindow, URL, Promise, Date, console,
+    CustomEvent: context.CustomEvent, FormData: context.FormData,
+    fetch(url, options) { return new Promise((resolve, reject) => sent.push({url, options, resolve, reject})); }});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/shared.js'), 'utf8'), page);
+  vm.runInContext(source, page);
+  const done = pageWindow.testHooks.hydrateLikes(pageDocument);
+  const batches = [];
+  for (let round = 0; round < 10; round++) {
+    await tick();
+    if (sent.length === 0) break;
+    assert.equal(sent.length, 1, 'The page sends one like-status request at a time');
+    const req = sent.shift();
+    const slugs = new URL(req.url).searchParams.get('slugs').split(',');
+    batches.push(slugs.length);
+    const data = {};
+    for (const slug of slugs) data[slug] = {count: 7, comments: 1, liked: false};
+    respond(req, {ok: true, data});
+  }
+  await done;
+  return {batches, current: pageButtons.filter(b => b.dataset.likeCount === '7').length};
+}
 function respond(req, value, ok = true) {
   req.resolve({ok, status: ok ? 200 : 422, headers: {get: () => 'application/json'},
     json: () => Promise.resolve(value), text: () => Promise.resolve(typeof value === 'string' ? value : JSON.stringify(value))});
@@ -260,6 +290,9 @@ function counts(likes, comments) {
     assert.deepEqual(preview.scripts, [], previewClass + ": a preview loads no owner's script for Quick edit or Move to trash");
     assert.deepEqual(preview.live, {like: [], card: false, quickEdit: false, trash: [], comments: false, loadMore: [], refresh: 0, requests: 0}, previewClass);
   }
+  assert.deepEqual(await hydrateLongPage(205), {batches: [100, 100, 5], current: 205}, 'A page of 205 posts asks about 100, 100, then 5');
+  assert.deepEqual(await hydrateLongPage(100), {batches: [100], current: 100}, 'A page of 100 posts asks once');
+  console.log('PASS like status: a page of more than 100 posts asks about them 100 at a time, one request after another');
   console.log('PASS card selection, pointer drag, child control, modified click, blank-space and self-navigation guards; comment busy/focus contract');
   console.log('PASS composer: rejected input, interrupted response, retained attachments, corrected retry');
   console.log('PASS public interactions: initial/duplicate surfaces, ordering, local Like, async comment, draft retention, remote removal and visible-only polling');

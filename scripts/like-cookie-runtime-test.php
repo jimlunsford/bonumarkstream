@@ -9,6 +9,9 @@
  * says the request is HTTPS, or a listed proxy says so in X-Forwarded-Proto,
  * and not over plain HTTP or with that header from another address.
  *
+ * Asking which posts are liked names at most 100 posts a request, each
+ * counted once; more is refused (Work 66C).
+ *
  * BMS_LIKE_COOKIE_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
  * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
@@ -79,6 +82,25 @@ bts_section('Liking a post sets the like cookie', static function () use ($site,
     $other = [];
     $elsewhere = bts_request($site, '/stream/' . $slug . '/', $other);
     bts_check(lc_button_liked($elsewhere['body'], $slug) === false && bts_set_cookie($elsewhere, 'bms_stream_like_key') === '', 'Another browser sees the post as not liked, and gets no like cookie');
+});
+
+bts_section('Asking which posts are liked names at most 100 posts', static function () use ($site, $slug): void {
+    $others = array_map(static fn(int $i): string => 'status-cap-' . $i, range(1, 100));
+    $ask = static function (array $slugs) use ($site): array {
+        $visitor = [];
+        $response = bts_request($site, '/stream-like.php?slugs=' . rawurlencode(implode(',', $slugs)), $visitor);
+        return [$response['status'], json_decode($response['body'], true)];
+    };
+
+    [$status, $answer] = $ask(array_merge([$slug], array_slice($others, 0, 99)));
+    bts_check($status === 200 && count($answer['data'] ?? []) === 100 && (int)($answer['data'][$slug]['count'] ?? -1) === 1, 'Asking about 100 posts answers all 100 (HTTP ' . $status . ')');
+
+    [$status, $answer] = $ask(array_merge([$slug], $others));
+    bts_check($status === 400 && ($answer['ok'] ?? null) === false && !isset($answer['data']), 'Asking about 101 posts is refused (HTTP ' . $status . ')');
+    bts_check(($answer['message'] ?? '') === 'Ask about at most 100 stream posts at a time.', 'The refusal says how many posts one request can name');
+
+    [$status, $answer] = $ask(array_merge(array_fill(0, 150, $slug), array_slice($others, 0, 99)));
+    bts_check($status === 200 && count($answer['data'] ?? []) === 100, 'A post named more than once counts once (HTTP ' . $status . ')');
 });
 
 bts_section('The like cookie is Secure only over HTTPS', static function () use ($source): void {

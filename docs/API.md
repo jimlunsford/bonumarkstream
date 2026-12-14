@@ -20,6 +20,8 @@ Admin → Settings → Remote Posting
 
 Bonumark Stream stores only token hashes. The full token is shown once when created.
 
+Each endpoint checks the token before it reads the request body. A request without a token, or with one that matches no active token, gets `401` whatever its body holds, and a token without the scope the endpoint always needs gets `403` before its body is read: `stream:draft` to create a post, `media:upload` to upload or import media. The scopes a post's body asks for, such as `stream:publish` for a published post, are checked once the body has been read.
+
 ## Scopes
 
 | Scope | Purpose |
@@ -29,6 +31,7 @@ Bonumark Stream stores only token hashes. The full token is shown once when crea
 | `stream:draft` | Allows remote stream post creation as drafts. |
 | `stream:publish` | Allows remote stream post publishing when direct publishing is enabled. |
 | `media:upload` | Allows remote image uploads when remote media uploads are enabled. |
+| `media:read` | Allows a post to embed any media library item by its ID or address. Without it, a token can embed only media it uploaded itself. |
 
 ## Admin controls
 
@@ -42,6 +45,14 @@ Remote posting has these Admin settings:
 | Require explicit publish confirmation | On | Requires `confirm_publish: true` or `confirmation: "publish"` for published requests. |
 | API rate limit per token per minute | 60 | Limits accidental loops and abuse. |
 | Allow remote image uploads | Off | Allows tokens with `media:upload` to upload image files through the API. |
+
+## Rate limits
+
+The rate limit set in Remote Posting counts each endpoint on its own: `/api/v1/status`, `/api/v1/stream/posts`, `/api/v1/media` and `/api/v1/media/import`. An endpoint counts once however its address is spelled, such as `/api/v1/status`, `/api/v1/status/` or `/api/v1/status.php`, and a `GET` and a `POST` to `/api/v1/stream/posts` count together. Requests with a valid token count against the token. Requests without a valid token count against the client address. A request over the limit gets `429 rate_limited`; see [Error responses](#error-responses).
+
+## Audit log
+
+Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. Creating and revoking a token in Admin are recorded too. Entries are kept for 90 days, then removed.
 
 ## Idempotency
 
@@ -71,7 +82,7 @@ or:
 
 If the same token repeats the same request with the same key, Bonumark Stream returns the stored response instead of creating a duplicate post. If the same key is reused for different request content, the API returns `409 idempotency_key_conflict`.
 
-While the first request with a key is still creating its post, a repeat of it gets `409 idempotency_key_processing`; send it again once the first request has answered to get the stored response. Requests sent at the same moment with one key create one post. A request that fails before it creates a post, such as one refused with `422`, does not keep its key, so the same request can be sent again.
+While the first request with a key is still creating its post, a repeat of it gets `409 idempotency_key_processing`; send it again once the first request has answered to get the stored response. A key's record expires 24 hours after it is recorded. If the first request ended without answering, for example because an error stopped it on the site, its key stays `processing` until then; after that, a request with the key is taken as a new request. Requests sent at the same moment with one key create one post. A request that fails before it creates a post, such as one refused with `422`, does not keep its key and stores no media, so the same request can be sent again.
 
 ## Status endpoint
 
@@ -178,6 +189,9 @@ Required scopes:
 | Published post | `stream:draft`, `stream:publish` |
 | Scheduled post | `stream:draft`, `stream:publish` |
 | Post with `media_upload` or `media_uploads` | Post scopes above plus `media:upload` |
+| Post that embeds library media the token did not upload | Post scopes above plus `media:read` |
+
+An image in `content` names a media library file by its `/media/` address or by the file name the library keeps it under, such as the `url` or `filename` a media response gives. A request whose content names a library file by the name it was uploaded with is refused with `media_name_not_allowed`, and nothing is saved. An image whose address names no library file, such as one on another site, is kept as written.
 
 ### Create draft request
 
@@ -320,12 +334,16 @@ Notes:
 - Posts may be text-only, media-only, or text with embedded media.
 - Embedded media is appended after the content by default. Use `media_position: "before"` to place embedded media first.
 - `media_display` defaults to `inline`. Use `gallery` to store one to four image items as an ordered photo gallery without inserting them into the Markdown body.
+- A post embeds at most four media items, inline as in a gallery, counting every reference, upload, and import together. A post with more is refused with `media_limit`, or `media_gallery_limit` in a gallery.
+- The whole post is checked before any media it uploads or imports is stored: its media, its content and length, and its schedule. A refused post stores no media. If a post cannot be saved after its media was stored, the media is removed.
 - Gallery mode accepts images only. The first gallery image also becomes `featured_media` for existing themes, feeds, and social metadata.
 - Content plus embedded media must be 5,000 characters or fewer.
 - Referenced media URLs must point to existing Bonumark media library items.
+- A token without `media:read` can reference only media it uploaded itself: through `POST /api/v1/media`, `POST /api/v1/media/import`, or a post's own uploads and imports. Any other item, by its ID or its address, is refused with `media_reference_not_found`, as an item that does not exist is. Media uploaded in Admin, and media a token stored before the upgrade that added `media:read`, can be referenced only with `media:read`.
 - One-step uploads and URL imports inside `POST /api/v1/stream/posts` only work when remote media uploads are enabled and the token also has the `media:upload` scope.
 - URL imports accept public HTTP/HTTPS image URLs only. Bonumark rejects local, private, reserved, unsafe, non-image, oversized, or unsupported remote files.
 - Known fake 1x1 placeholder uploads are rejected with `placeholder_media_rejected`.
+- In the Markdown the API writes for an embedded image, a `[` or `]` in the alt text is written as `(` or `)`, so the image shows: alt text `Chart [2024]` is written `![Chart (2024)](https://example.com/media/2026/01/chart.png)`. The media item keeps its alt text as sent.
 - Slugs are normalized and made unique if needed.
 - A request always creates a new post and never changes one that exists. When the slug, the one asked for or the one made from the text, is taken, the post gets the next free slug, such as `my-post-2`, also when another post takes the slug while the request is saved.
 - `title`, `description`, `seo_title`, and `robots` are each kept on one line: a line break, vertical tab, form feed, or line or paragraph separator (U+0085, U+2028, U+2029) in them is stored as a space.
@@ -399,6 +417,7 @@ Remote media uploads only work when all of these are true:
 - The token has the `media:upload` scope.
 - The uploaded file passes the existing Bonumark media validation rules.
 - The uploaded file is an image. Non-image media remains admin-only in this pass.
+- The image fits the memory the server has to process it: its width × height × 8 bytes is no more than the memory PHP has left. A larger one is refused with `media_upload_invalid` and a message that names the size to resize it to. See `docs/MEDIA-PRIVACY.md`.
 
 Multipart form request fields:
 
@@ -526,9 +545,11 @@ Error codes, by HTTP status:
 | `422` | `invalid_media_display` | `media_display` is neither `inline` nor `gallery`. |
 | `422` | `media_gallery_required` | Gallery mode was requested without an image. |
 | `422` | `media_gallery_limit` | A gallery has more than four images. |
+| `422` | `media_limit` | A post embeds more than four media items inline. |
 | `422` | `media_gallery_images_only` | A gallery item is not an image. |
 | `422` | `invalid_media_reference` | A media reference has neither `media_id` nor `media_url`, or its URL is not a Bonumark media item. |
-| `422` | `media_reference_not_found` | The referenced media ID or URL was not found. |
+| `422` | `media_reference_not_found` | The referenced media ID or URL was not found, or the token has no `media:read` and did not upload it. |
+| `422` | `media_name_not_allowed` | An image in the content names a media library file by the name it was uploaded with, not by its `/media/` address or stored file name. |
 | `422` | `media_file_required` | A media upload that is not JSON, such as a multipart upload, has no file. |
 | `422` | `media_filename_required` | A JSON image upload has no file name. |
 | `422` | `media_content_required` | A JSON image upload has no base64 content. |

@@ -65,6 +65,8 @@ A Bonumark Post ID and an ActivityPub object identity are different concepts. Th
 
 Once a generation is deleted, its object URI is permanently retired. Direct dereference returns `410 Gone` with a Tombstone. A stale retry, Create, or Update cannot revive it. Replies, Likes, Announces, and Undo history remain attached to the generation they originally targeted.
 
+Each `Create`, `Update`, and `Delete` the site sends is stored and served at its id: a post's first `Create` at `/activitypub/activities/create/<post>`, every other activity at `/activitypub/activities/events/<n>`. A stored activity is served only while its post is published, in the generation the activity belongs to. Once the post is moved to Drafts, trashed, deleted, or published again as a new generation, or stops being published any other way, its stored activities answer `410 Gone`, and its object answers `410 Gone` with a Tombstone. While the post stays published in the same generation, its `Create` and `Update` activities are served as they were sent.
+
 ## Followers, Following, and interactions
 
 Inbound Follow requests are authenticated and follow the configured manual or automatic approval policy. Accept, Reject, and Undo Follow state is durable. Actor and domain blocks are enforced across follower, reply, interaction, Following, cache, and outbound-owner-action paths.
@@ -77,7 +79,7 @@ Public Like totals combine eligible local Likes with eligible active current-gen
 
 Owner replies are normal Bonumark posts with retained permalinks and conversation context. Published owner federated replies are excluded from the ordinary main Stream, including its pinned and archive presentation. Owner Like and Announce actions retain exact Undo history.
 
-Remote Actor Delete permanently marks that remote identity deleted locally, retires active follower and Following relationships, hides or tombstones its cached content, and preserves receipts and identity history. A remote actor URI returning `410` receives the same permanent treatment. A `404` is recorded as unavailable and can recover if a later validated fetch succeeds. Repeated permanent inbox failures retire active relationships without deleting their history.
+Remote Actor Delete permanently marks that remote identity deleted locally, retires active follower and Following relationships, hides or tombstones its cached content, and preserves its identity history. Its inbox receipts are kept for 30 days, like any other (see Security model). A remote actor URI returning `410` receives the same permanent treatment. A `404` is recorded as unavailable and can recover if a later validated fetch succeeds. Repeated permanent inbox failures retire active relationships without deleting their history.
 
 ## Operational states
 
@@ -141,7 +143,7 @@ Inbound verification supports legacy HTTP Signatures and RFC 9421 HTTP Message S
 
 Federation remote access requires public HTTPS and the hardened Bonumark transport. It rejects loopback, private, link-local, reserved, carrier-grade NAT, and metadata destinations; validates DNS; pins connections when supported; verifies the connected address; and revalidates every bounded redirect. Timeouts, redirect counts, response sizes, JSON depth, inbound request size, and remote HTML are bounded.
 
-Inbox processing verifies Host, Date or signature creation time, Digest or Content-Digest, signed target fields, actor, key owner, activity identity, replay state, and durable deduplication. Remote HTML and links are sanitized before presentation. Frontend owner actions require authentication, owner capability, and CSRF validation.
+Inbox processing verifies Host, Date or signature creation time, Digest or Content-Digest, signed target fields, actor, key owner, activity identity, replay state, and durable deduplication. An activity's id must be on its actor's host; one whose id is on another host is refused with HTTP 400. Receipts are kept per actor and activity id (migration 0042), so an activity is a duplicate only when the same actor sent the same id before. A remote actor or object document is accepted only when the address that answered is its id: a document reached through a redirect from another address is refused, whatever id it gives. Remote HTML and links are sanitized before presentation. Frontend owner actions require authentication, owner capability, and CSRF validation.
 
 Inbox checks that need neither the network nor the signer's key run first: Host, the signature fields and covered components, Digest or Content-Digest, and Date or signature creation time. A request that fails any of them is rejected before Bonumark fetches anything. A request from a cached actor whose cache entry is still fresh then goes straight to signature verification and is never limited. Only a request whose actor must be fetched or refreshed reaches the inbox lookup limits:
 
@@ -150,6 +152,12 @@ Inbox checks that need neither the network nor the signer's key run first: Host,
 - A lookup whose request authenticates stops counting, so ordinary federation from new actors is not limited.
 
 A request refused by these limits receives HTTP 429, which federation servers retry later. The lookup records hold only salted hashes of the network, host, and actor, in `throttle_hits`, the table every rate limit shares. Each is removed once its 10 minutes have passed, as new hits are recorded.
+
+Every authenticated activity, whatever its type, counts toward one inbound limit: 120 in 10 minutes from one actor, and 300 in 10 minutes from one network, whatever the actors. `Create`, `Update`, and `Delete` are also limited to 30 of each type, and `Like`, `Announce`, and `Undo` to 120 of each, from one actor in 10 minutes. An activity past a limit receives HTTP 429, which federation servers retry later. An activity that stores no new receipt, such as a duplicate, gives its places back.
+
+The inbox keeps a receipt of each activity it takes. An activity of a type the inbox acts on (`Follow`, `Undo`, `Accept`, `Reject`, `Create`, `Update`, `Delete`, `Like`, and `Announce`) keeps its JSON. Any other type, such as `Flag`, keeps only its id, its type, the hash of its body, and who sent it. The scheduled task ActivityPub inbox receipts removes receipts older than 30 days, except a follower's `Follow`, which its `Accept` or `Reject` quotes, and the `Create` or `Update` a remote reply is shown from.
+
+Each follower has at most one `Accept` or `Reject` waiting to be sent: the newest. An earlier response still waiting is marked superseded and is never sent, and returning to an earlier decision queues its response again.
 
 ## Hosting requirements
 

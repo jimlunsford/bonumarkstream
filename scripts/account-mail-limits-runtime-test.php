@@ -25,6 +25,10 @@
  *   to an address another account has counts, so an account cannot test
  *   addresses without limit. Registration still says when an address is in
  *   use.
+ * - A password reset request or a resend whose text holds an @ names that
+ *   email address and finds an account by its address only; other text
+ *   finds one by its username only. An address such as sam@example.test
+ *   never reaches the account named sam-example.test (Work 66C).
  *
  * BMS_ACCOUNT_MAIL_LIMITS_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -137,6 +141,16 @@ function aml_register(string $site, string $client, string $username, bool $matc
 {
     return aml_account($site, $client, 'register', ['company_url' => '', 'username' => $username, 'display_name' => ucfirst($username), 'email' => $email !== '' ? $email : $username . '@example.test',
         'password' => AML_PASSWORD, 'confirm_password' => $match ? AML_PASSWORD : 'Other-Passphrase-66']);
+}
+
+/** Add an account named $username with the address $email and the status $status. */
+function aml_named(string $site, string $username, string $email, string $status): void
+{
+    bts_run($site, <<<'PHP'
+        $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (?, ?, ?, IF(? = 'active', UTC_TIMESTAMP(), NULL), ?, 'commenter', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$arguments['username'], ucfirst((string)$arguments['username']), $arguments['email'], $arguments['status'], password_hash('Named-Passphrase-66', PASSWORD_DEFAULT), $arguments['status']]);
+        bts_out(true);
+        PHP, ['username' => $username, 'email' => $email, 'status' => $status]);
 }
 
 /** The text of a page's notices, in one line. */
@@ -330,6 +344,40 @@ bts_section('Email address changes are limited per account and per network, 5 a 
         $answers[] = aml_change_email($site, '2001:db8:66b:8::' . $account, 'neighbor' . $account, AML_PASSWORD, 'neighbor' . $account . '-new@example.test');
     }
     bts_check(count(aml_mail_since($before)) === 5 && str_contains($answers[5], 'Too many email address changes in the last day. Try again later.'), 'Of six accounts changing their address from one /64, five send a confirmation and the sixth is refused (' . count(aml_mail_since($before)) . ' sent)');
+});
+
+bts_section('Text with an @ names an email address only; other text, a username only', static function () use ($site): void {
+    aml_clear($site);
+    // Usernames that an address turns into when it is read as a username.
+    aml_named($site, 'sam-example.test', 'sam-elsewhere@example.test', 'active');
+    aml_named($site, 'sam', 'sam@example.test', 'active');
+    aml_named($site, 'kim-example.test', 'kim-elsewhere@example.test', 'active');
+    aml_named($site, 'dana-example.test', 'dana-elsewhere@example.test', 'pending');
+    aml_named($site, 'dana', 'dana@example.test', 'pending');
+    aml_named($site, 'lee-example.test', 'lee-elsewhere@example.test', 'pending');
+
+    $before = count(aml_mail());
+    aml_reset($site, '198.51.100.201', 'sam@example.test');
+    bts_check_same(aml_mail_since($before), ['sam@example.test'], 'A password reset for sam@example.test reaches the account with that address, not the one named sam-example.test');
+    $before = count(aml_mail());
+    $answer = aml_reset($site, '198.51.100.202', 'kim@example.test');
+    bts_check(aml_mail_since($before) === [] && str_contains($answer['body'], AML_RESET_ANSWER), 'A password reset for kim@example.test, which no account has, sends nothing, though an account is named kim-example.test');
+    $before = count(aml_mail());
+    aml_reset($site, '198.51.100.203', 'sam-example.test');
+    bts_check_same(aml_mail_since($before), ['sam-elsewhere@example.test'], 'A password reset for the username sam-example.test reaches that account');
+    $before = count(aml_mail());
+    aml_reset($site, '198.51.100.204', 'example.test');
+    bts_check(aml_mail_since($before) === [], 'Text without an @ is not matched against addresses');
+
+    $before = count(aml_mail());
+    aml_resend($site, '198.51.100.205', 'dana@example.test');
+    bts_check_same(aml_mail_since($before), ['dana@example.test'], 'A resend for dana@example.test reaches the pending account with that address, not the one named dana-example.test');
+    $before = count(aml_mail());
+    $answer = aml_resend($site, '198.51.100.206', 'lee@example.test');
+    bts_check(aml_mail_since($before) === [] && str_contains($answer['body'], AML_RESEND_ANSWER), 'A resend for lee@example.test, which no account has, sends nothing, though a pending account is named lee-example.test');
+    $before = count(aml_mail());
+    aml_resend($site, '198.51.100.207', 'Lee-Example.Test');
+    bts_check_same(aml_mail_since($before), ['lee-elsewhere@example.test'], 'A resend for the username lee-example.test, in another case, reaches that account');
 });
 
 bts_finish('Account mail limits runtime test');

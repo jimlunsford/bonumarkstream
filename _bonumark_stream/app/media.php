@@ -154,6 +154,10 @@ function bms_media_validate_upload(array $file): array
         $width = (int)$imageInfo[0];
         $height = (int)$imageInfo[1];
         $mime = (string)($imageInfo['mime'] ?? '');
+        // Judged from its size, before anything decodes it.
+        if (!bms_media_image_fits_memory($width, $height)) {
+            throw new RuntimeException(bms_media_image_too_large_message($width, $height));
+        }
     }
 
     if ($mime === '' && function_exists('finfo_open')) {
@@ -431,7 +435,15 @@ function bms_media_delete_permanently(int $id): void
     if (!bms_media_is_trashed($media)) {
         throw new RuntimeException('Move this media item to trash before permanent deletion.');
     }
+    bms_media_remove_stored($media);
+}
 
+/**
+ * Remove a media item for good: its file, its smaller sizes and copies,
+ * and its record. The caller has checked that it may.
+ */
+function bms_media_remove_stored(array $media): void
+{
     $publicPath = trim((string)($media['public_path'] ?? ''));
     if ($publicPath !== '' && str_starts_with($publicPath, 'media/')) {
         $file = bms_public_path($publicPath);
@@ -442,7 +454,7 @@ function bms_media_delete_permanently(int $id): void
         bms_media_delete_generated_variants($publicPath);
     }
     $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('media') . ' WHERE id = :id');
-    $stmt->execute(['id' => $id]);
+    $stmt->execute(['id' => (int)($media['id'] ?? 0)]);
 }
 
 function bms_media_bulk_action(array $ids, string $action): array

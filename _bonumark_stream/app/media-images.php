@@ -6,6 +6,8 @@
  */
 
 require_once __DIR__ . '/media.php';
+// The first image of a list or post takes the priority there (bms_image_priority_take()).
+require_once __DIR__ . '/markdown.php';
 
 /**
  * One entry of srcset: the address of the image at $relativePath, then its
@@ -123,6 +125,11 @@ function bms_media_image_attributes(string $url, string $alt = '', array $option
     $rawUrl = html_entity_decode(trim($url), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $src = '';
     $resolvedRelative = '';
+    // The first image of a list of Stream cards, or of a single post, loads
+    // at once, with high priority (bms_with_first_image_priority()).
+    if (bms_image_priority_take()) {
+        $options = array_replace($options, ['loading' => 'eager', 'fetchpriority' => 'high', 'decoding' => 'async']);
+    }
 
     $resolved = bms_media_resolve_existing_public_relative_from_url($rawUrl);
     if ($resolved !== '') {
@@ -139,7 +146,7 @@ function bms_media_image_attributes(string $url, string $alt = '', array $option
     }
 
     if ($src === '') {
-        $clean = function_exists('bms_clean_url') ? bms_clean_url($rawUrl) : $rawUrl;
+        $clean = bms_clean_url($rawUrl);
         $src = $clean !== '#' ? $clean : '';
     }
 

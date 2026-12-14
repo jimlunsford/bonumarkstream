@@ -243,6 +243,38 @@ function bms_activitypub_enforce_stage5_rate_limit(string $actorUri, string $typ
     return (int)$take['id'];
 }
 
+/**
+ * The inbound limit on activities of every type, the six above included:
+ * 120 in ten minutes from one actor, and 300 in ten minutes from one
+ * network, whatever the actors (bms_client_network_key(): an IPv4 address,
+ * or an IPv6 /64). Returns the hits taken, which the inbox gives back when
+ * an activity stores no new receipt.
+ *
+ * @return list<int>
+ */
+function bms_activitypub_enforce_inbound_limit(string $actorUri, string $clientAddress): array
+{
+    $hits = [];
+    try {
+        foreach ([
+            ['activitypub_inbound_actor', bms_text_lower($actorUri), 120],
+            ['activitypub_inbound_network', bms_client_network_key($clientAddress), 300],
+        ] as [$bucket, $key, $limit]) {
+            $take = bms_throttle_take($bucket, [$key], $limit, 600, ['inclusive' => true]);
+            if (!$take['allowed']) {
+                throw new BmsActivityPubSecurityException('The remote actor has exceeded the inbound activity rate limit.', 429);
+            }
+            $hits[] = (int)$take['id'];
+        }
+    } catch (Throwable $e) {
+        foreach ($hits as $hit) {
+            bms_throttle_release_quietly($hit);
+        }
+        throw $e;
+    }
+    return $hits;
+}
+
 function bms_activitypub_note_actor(array $note): string
 {
     return bms_activitypub_actor_reference($note['attributedTo'] ?? $note['actor'] ?? null);
