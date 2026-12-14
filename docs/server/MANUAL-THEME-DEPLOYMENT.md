@@ -55,7 +55,7 @@ Only files actually declared by `theme.json` should be copied to the public asse
 
 When updating a theme, replace that theme's two directories deliberately. Do not delete unrelated themes.
 
-A manual deployment bypasses the Admin installer's file checks, so apply the same rules yourself. Do not deploy SVG, PHP, JavaScript, HTML, or server configuration files into either theme directory. Theme Health warns about any SVG image or screenshot it finds in an installed theme.
+A manual deployment bypasses the Admin installer's file checks, so apply the same rules yourself. Do not deploy SVG, PHP, JavaScript, HTML, or server configuration files into either theme directory, nor a file or folder whose name holds a script extension (`php`, `php3` to `php8`, `phtml`, `pht`, `phps`, `phar`, `cgi`, or `pl`) anywhere in it, as `style.php.css` does: Theme Health lists such a file as an error. Theme Health warns about any SVG image or screenshot it finds in an installed theme.
 
 ## Simple single-folder theme ZIPs
 

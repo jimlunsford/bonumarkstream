@@ -39,7 +39,7 @@ At minimum, Nginx must reject direct HTTP access to:
 
 The Admin partials location matches only `_*.php` files in `admin/`; a file whose name starts with an underscore elsewhere on the site is not affected. Admin partials also refuse a direct request themselves, so a configuration without that location still answers `403` for them.
 
-The example also refuses PHP execution from `/media/` as defense in depth.
+The example serves `/media/` and `/assets/themes/` as static files only, never through PHP, and refuses any name in them that holds a script extension anywhere, such as `shell.php`, `report.php.pdf`, or `style.php.css`: `.php`, `.php3` to `.php8`, `.phtml`, `.pht`, `.phps`, `.phar`, `.cgi`, and `.pl`. Keep those two refusals before the `/media/` and `/assets/themes/` locations. A server block made from an earlier example refuses only names in `/media/` that end in `.php`, `.phtml`, or `.phar`, with or without a digit after `.php`; copy the two `location` blocks from the current example.
 
 After configuration, these checks should not return HTTP 200:
 

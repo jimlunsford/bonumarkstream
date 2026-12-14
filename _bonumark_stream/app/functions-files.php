@@ -150,6 +150,40 @@ function bms_ensure_runtime_directories(): array
 }
 
 /**
+ * The extensions a web server may run a file by. A server that maps an
+ * extension to a handler, as Apache's AddHandler does, runs a file whose
+ * name holds one anywhere, so neither x.php.css nor report.php.pdf is ever
+ * put in a theme's folders or in media/ (bms_path_has_script_extension()).
+ * The shipped server rules for those folders name the same extensions.
+ *
+ * @return list<string>
+ */
+function bms_script_file_extensions(): array
+{
+    return ['php', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'phtml', 'pht', 'phps', 'phar', 'cgi', 'pl'];
+}
+
+/**
+ * Whether a name in $path, a file's or a folder's, holds one of
+ * bms_script_file_extensions() anywhere after its first dot, in any letter
+ * case: x.php.css, images/logo.PHP.png and a.phtml/b.css all do.
+ */
+function bms_path_has_script_extension(string $path): bool
+{
+    $extensions = array_flip(bms_script_file_extensions());
+    foreach (explode('/', str_replace('\\', '/', $path)) as $name) {
+        $parts = explode('.', strtolower($name));
+        array_shift($parts);
+        foreach ($parts as $part) {
+            if (isset($extensions[$part])) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
  * Return true when a relative path is package-managed application software.
  * Runtime/owner data and public uploads are intentionally outside this set.
  */

@@ -309,6 +309,7 @@ $textReads = [
     ['_bonumark_stream/app/importers.php', '$message = $e->getMessage();', 1, 'Import compares a database error with known causes to name a plain reason.'],
     ['_bonumark_stream/app/database.php', '$message = strtolower($e->getMessage());', 1, 'A migration compares the text with errors that mean the change is already in place.'],
     ['_bonumark_stream/app/auth-users.php', "str_contains((string)\$e->getMessage(), 'email_normalized')", 1, 'An account change compares the text to tell a duplicate address from other errors.'],
+    ['_bonumark_stream/app/database-content-save.php', "str_contains(\$e->getMessage(), 'post_type_slug_status')", 1, 'A new post compares the text to tell a slug another post holds from other errors.'],
     ['admin/export.php', "str_contains(\$failure->getMessage(), 'already running')", 1, 'Export compares the text to tell an export in progress from a failure.'],
     ['_bonumark_stream/app/pages.php', "'Page creation cleanup failed: ' . \$cleanup->getMessage()", 1, 'The cause in the exception chain, for the error log; the owner sees the outer message only.'],
     ['_bonumark_stream/app/registration.php', '$mailError = $e->getMessage();', 1, 'The registration route writes it only to the error log.'],

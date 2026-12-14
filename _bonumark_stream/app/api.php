@@ -1624,35 +1624,35 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
         $fields['slug'] = bms_stream_unique_slug((string)$fields['slug']);
     }
 
-    $raw = bms_build_markdown_document($fields, $body);
-    if (strlen($raw) > 1024 * 1024 * 2) {
-        throw new BMS_Api_Exception('Remote post is too large.', 413, 'post_too_large');
-    }
-
-    $page = bms_parse_markdown_string($raw);
-    $filename = (string)$page['slug'] . '.md';
     $authorId = bms_api_token_author_id($token);
-    $postId = 0;
-
     $section = match ($targetStatus) {
         'published' => 'published',
         'scheduled' => 'scheduled',
         default => 'drafts',
     };
 
-    if ($targetStatus === 'scheduled') {
-        $postId = bms_schedule_post_page($page, 'scheduled', $filename, $authorId, $scheduledAtUtc);
-    } elseif (bms_database_content_columns_ready()) {
-        $postId = bms_upsert_database_content($page, $section, $filename, $authorId);
-    } else {
-        bms_sync_stream_metadata($page, $section, $filename, $authorId);
-        $found = bms_find_database_content_by_slug_status((string)$page['slug'], $targetStatus, 'stream');
-        $postId = is_array($found) ? (int)($found['id'] ?? 0) : 0;
+    // A request always creates a new post; it never changes one that exists.
+    // When another post takes the slug before this one is saved, the post
+    // gets the next free slug, as the slug chosen above would have been. A
+    // post that finds no free slug in ten tries is not saved.
+    $postId = 0;
+    for ($attempt = 1; $postId < 1 && $attempt <= 10; $attempt++) {
+        $raw = bms_build_markdown_document($fields, $body);
+        if (strlen($raw) > 1024 * 1024 * 2) {
+            throw new BMS_Api_Exception('Remote post is too large.', 413, 'post_too_large');
+        }
+        $page = bms_parse_markdown_string($raw);
+        $filename = (string)$page['slug'] . '.md';
+        try {
+            $postId = $targetStatus === 'scheduled'
+                ? bms_schedule_post_page($page, 'scheduled', $filename, $authorId, $scheduledAtUtc, true)
+                : bms_insert_database_content($page, $section, $filename, $authorId);
+        } catch (BmsSlugTakenException $taken) {
+            $fields['slug'] = bms_stream_unique_slug((string)$page['slug']);
+        }
     }
-
     if ($postId < 1) {
-        $found = bms_find_database_content_by_slug_status((string)$page['slug'], $targetStatus, 'stream');
-        $postId = is_array($found) ? (int)($found['id'] ?? 0) : 0;
+        throw new RuntimeException('The remote post could not be saved.');
     }
 
     $editType = $targetStatus === 'published' ? 'published' : ($targetStatus === 'scheduled' ? 'scheduled' : 'draft');

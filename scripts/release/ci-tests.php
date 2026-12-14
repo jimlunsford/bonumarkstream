@@ -5,7 +5,7 @@
  *   php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]
  *   php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]
  *   php scripts/release/ci-tests.php run --setup SETUP (--part N --parts N | --test TEST...) [--tree TREE] [--results FOLDER] [--list FILE]
- *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]
+ *   php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--expect-strict] [--github-output FILE] [--list FILE]
  *   php scripts/release/ci-tests.php release-zips FOLDER
  *   php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]
  *
@@ -59,7 +59,9 @@
  * ran exactly the tests the cut gives it, so that every test of the
  * setup's list ran in exactly one part, and every test passed or was not
  * on this path. NAME, the check's name, must be the setup's name in the
- * list. It writes strict, 1 or 0, and package_sha256, the SHA-256 of the
+ * list. With --expect-strict, which a run that rehearses the strict release
+ * steps passes, every part must also have run on the strict release path.
+ * It writes strict, 1 or 0, and package_sha256, the SHA-256 of the
  * package every part tested, or nothing when they differ, to GITHUB_OUTPUT.
  *
  * release-zips puts in FOLDER every release ZIP of BUILDS.json that no
@@ -98,7 +100,7 @@ const BMR_CI_USAGE = "Usage:\n"
     . "  php scripts/release/ci-tests.php list --setup SETUP [--parts N] [--json] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php plan --setup SETUP --part N --parts N [--github-output FILE] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php run --setup SETUP (--part N --parts N | --test TEST...) [--tree TREE] [--results FOLDER] [--list FILE]\n"
-    . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--github-output FILE] [--list FILE]\n"
+    . "  php scripts/release/ci-tests.php verify --setup SETUP --name NAME RESULTS [--expect-strict] [--github-output FILE] [--list FILE]\n"
     . "  php scripts/release/ci-tests.php release-zips FOLDER\n"
     . "  php scripts/release/ci-tests.php check [--list FILE] [--workflow FILE]";
 /** What a part can prepare for its tests. */
@@ -480,11 +482,14 @@ $options = ['setup' => '', 'name' => '', 'part' => null, 'parts' => null, 'tree'
     'list' => bmr_root() . '/scripts/release/ci-tests.json', 'workflow' => bmr_root() . '/.github/workflows/compatibility.yml'];
 $tests = [];
 $json = false;
+$expectStrict = false;
 $positional = [];
 while ($arguments !== []) {
     $argument = (string)array_shift($arguments);
     if ($argument === '--json') {
         $json = true;
+    } elseif ($argument === '--expect-strict') {
+        $expectStrict = true;
     } elseif ($argument === '--test' && $arguments !== []) {
         $tests[] = (string)array_shift($arguments);
     } elseif (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options) && $arguments !== []) {
@@ -645,6 +650,7 @@ if ($command === 'verify') {
     $seen = [];
     $ran = [];
     $strictValues = [];
+    $notStrict = [];
     $packages = [];
     $lines = [];
     foreach ($records as $record) {
@@ -663,6 +669,9 @@ if ($command === 'verify') {
             $problems[] = $label . '\'s job ' . ($record['status'] === '' ? 'left no status' : 'ended with ' . $record['status']) . '.';
         }
         $strictValues[] = (bool)($record['strict'] ?? false);
+        if (empty($record['strict'])) {
+            $notStrict[] = $label;
+        }
         $packages[] = (string)($record['package']['sha256'] ?? '');
         $names = [];
         $time = 0.0;
@@ -706,6 +715,11 @@ if ($command === 'verify') {
     }
     if (count(array_unique($strictValues)) > 1) {
         $problems[] = 'The parts do not agree on whether this is the strict release path.';
+    }
+    if ($expectStrict && $notStrict !== []) {
+        $last = array_pop($notStrict);
+        $problems[] = 'This run rehearses the strict release steps, and ' . ($notStrict === [] ? $last : implode(', ', $notStrict) . ' and ' . $last)
+            . ' did not decide strict: ' . ($notStrict === [] ? 'its' : 'their') . ' tests ran off the strict release path.';
     }
     $strict = ($strictValues[0] ?? false) ? '1' : '0';
     $package = count(array_unique($packages)) === 1 ? $packages[0] : '';

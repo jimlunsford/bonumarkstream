@@ -3,7 +3,7 @@
  * Make the commit of a strict-path rehearsal: a test packaging commit in the
  * checkout the CI workflow runs in, which is never pushed or delivered.
  *
- *   php scripts/release/rehearse.php [--tree TREE]
+ *   php scripts/release/rehearse.php [--tree TREE] [--github-env FILE]
  *
  * The strict release steps of .github/workflows/compatibility.yml run only
  * for a change that prepares a package (scripts/release/strict-path.php). A
@@ -19,6 +19,14 @@
  *   the upgrade guide's heading for the build, and docs/releases/vVERSION.md;
  * - manifest.php writes the release manifest again;
  * - the change is committed in TREE, by a fixed author.
+ *
+ * The step that decides the strict path (scripts/release/strict-path.php)
+ * compares the rehearsal commit with the commit the rehearsal started from:
+ * with --github-env, or in GitHub Actions where GITHUB_ENV names the file,
+ * the tool writes BMS_REHEARSAL_BASE, that commit's full id, for the steps
+ * that follow. The workflow's own base for a manual run, the default
+ * branch, can name the rehearsal commit itself, as it does in a rehearsal
+ * of the default branch, and a commit compared with itself is not strict.
  *
  * Nothing is pushed: the tool runs no git push, and the workflow's token may
  * only read the repository. A rehearsal uploads no package and no browser
@@ -45,18 +53,21 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/lib.php';
 
-const BMR_REHEARSE_USAGE = 'Usage: php scripts/release/rehearse.php [--tree TREE]';
+const BMR_REHEARSE_USAGE = 'Usage: php scripts/release/rehearse.php [--tree TREE] [--github-env FILE]';
 /** The name every stand-in write-up gives the rehearsal build. */
 const BMR_REHEARSAL_NAME = 'Strict path rehearsal';
 
 $arguments = array_slice($argv, 1);
 $tree = '';
+$githubEnv = (string)getenv('GITHUB_ENV');
 while ($arguments !== []) {
     $argument = (string)array_shift($arguments);
     if ($argument === '--tree' && $arguments !== []) {
         $tree = (string)array_shift($arguments);
     } elseif (str_starts_with($argument, '--tree=')) {
         $tree = substr($argument, strlen('--tree='));
+    } elseif ($argument === '--github-env' && $arguments !== []) {
+        $githubEnv = (string)array_shift($arguments);
     } else {
         bmr_fail(BMR_REHEARSE_USAGE, 2);
     }
@@ -124,8 +135,12 @@ bmr_git($tree, ['-c', 'user.name=Bonumark strict path rehearsal', '-c', 'user.em
     'commit', '--quiet', '--no-verify', '--message', 'Strict path rehearsal v' . $version . ' of ' . $commit . ': never pushed or delivered']);
 $made = trim(bmr_git($tree, ['rev-parse', 'HEAD']));
 $changed = array_values(array_filter(explode("\n", bmr_git($tree, ['diff', '--name-only', $commit, $made]))));
+if ($githubEnv !== '' && file_put_contents($githubEnv, 'BMS_REHEARSAL_BASE=' . $commit . "\n", FILE_APPEND) === false) {
+    bmr_fail('Could not write ' . $githubEnv . '.');
+}
 
 fwrite(STDOUT, 'Rehearsal: v' . $from . ' -> v' . $version . ' in commit ' . $made . ' of ' . $commit . ', in this checkout only.' . "\n"
     . 'Changed: ' . implode(', ', $changed) . "\n"
+    . ($githubEnv !== '' ? 'The strict path decision compares it with ' . $commit . ', the commit it started from (BMS_REHEARSAL_BASE).' . "\n" : '')
     . 'Nothing is pushed, no package is uploaded, and v' . $version . ' stays free.' . "\n");
 exit(0);

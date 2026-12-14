@@ -199,6 +199,13 @@
       ]
     },
     {
+      "name": "Run script names HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/script-names-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run accounts, sessions, and abuse limits HTTP regression test",
       "seconds": {"php81-mysql": 31, "php81-mariadb": 28, "php83-mysql": 29, "php83-mariadb": 28, "php84-mariadb": 47, "php85-mysql": 47},
       "run": [
@@ -419,6 +426,27 @@
       ]
     },
     {
+      "name": "Run content actions keep values HTTP regression test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 6, "php83-mysql": 6, "php83-mariadb": 6, "php84-mariadb": 6, "php85-mysql": 6},
+      "run": [
+        "php scripts/content-actions-keep-values-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run revisions follow their post HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/revisions-follow-post-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run restore needs text HTTP regression test",
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
+      "run": [
+        "php scripts/revisions-restore-needs-text-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run Post metadata sync regression test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
@@ -603,6 +631,13 @@
       "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 4},
       "run": [
         "php scripts/admin-media-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run comments on Stream Posts HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/comments-stream-posts-runtime-test.php"
       ]
     },
     {
@@ -920,6 +955,13 @@
       ]
     },
     {
+      "name": "Run exports continued after a stopped step regression test",
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 10, "php83-mysql": 10, "php83-mariadb": 10, "php84-mariadb": 10, "php85-mysql": 10},
+      "run": [
+        "php scripts/export-resume-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run export and import between sites HTTP regression test",
       "seconds": {"php81-mysql": 15, "php81-mariadb": 8, "php83-mysql": 13, "php83-mariadb": 8, "php84-mariadb": 10, "php85-mysql": 13},
       "needs": ["earlier sources"],
@@ -969,6 +1011,13 @@
       "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [
         "php scripts/api-idempotency-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run API new posts test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 5, "php83-mysql": 5, "php83-mariadb": 5, "php84-mariadb": 5, "php85-mysql": 5},
+      "run": [
+        "php scripts/api-new-posts-runtime-test.php"
       ]
     },
     {

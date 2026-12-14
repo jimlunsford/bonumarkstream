@@ -802,10 +802,11 @@ bts_section('Restoring a revision whose text is only in its file', static functi
     $public = bts_request($site, '/stream/' . $slug . '/', $guest);
     bts_check($public['status'] === 200 && str_contains($public['body'], 'A second line of it.') && !str_contains($public['body'], 'Current text of the post.'), 'The public page shows that text');
 
-    // With no text, a post is given the starting text of an empty post.
-    $empty = rr_text(bms_parse_markdown_string(bms_build_markdown_document(['title' => 'File kept fixture'], ''))['body']);
-    rr_restore($site, $owner, $ids['missing'], 'draft');
-    bts_check($newest() > $draftId && rr_text($post($newest())['content_body'] ?? '') === $empty, 'A revision whose file is not there restores as before: the draft has the starting text of an empty post');
+    // With no text, a restore would give the post the starting text of an
+    // empty post (Work 66A): it is refused, and nothing is made.
+    $missing = rr_restore($site, $owner, $ids['missing'], 'draft');
+    $missingNotice = $missing['status'] === 302 ? rr_flash(bts_request($site, (string)preg_replace('#^https?://[^/]+#', '', (string)$missing['location']), $owner)['body']) : '';
+    bts_check($newest() === $draftId && str_contains($missingNotice, 'This revision has no text to restore.'), 'A revision whose file is not there is not restored: no draft is made, and the owner is told why');
 
     bts_check($stored() === $before, 'The stored revisions are not changed');
     bts_check(@file_get_contents($root . '/_bonumark_stream/' . $before[0]['markdown_path']) === $file, 'The revision\'s file is kept as it is');

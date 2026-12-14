@@ -72,6 +72,26 @@ function bms_server_rules_missing(): array
 }
 
 /**
+ * SHA-256 the installed release manifest records for each path: '' for an
+ * entry that holds no valid one.
+ *
+ * @return array<string,string>
+ */
+function bms_server_rules_manifest_hashes(): array
+{
+    $recorded = [];
+    $manifestPath = bms_root_path('RELEASE-MANIFEST.json');
+    $manifest = is_file($manifestPath) ? json_decode((string)@file_get_contents($manifestPath), true) : null;
+    foreach ((is_array($manifest) && is_array($manifest['files'] ?? null)) ? $manifest['files'] : [] as $entry) {
+        if (is_array($entry)) {
+            $hash = strtolower(trim((string)($entry['sha256'] ?? '')));
+            $recorded[str_replace('\\', '/', (string)($entry['path'] ?? ''))] = preg_match('/^[a-f0-9]{64}$/', $hash) === 1 ? $hash : '';
+        }
+    }
+    return $recorded;
+}
+
+/**
  * Install each missing server rules file from the release's copy, through a
  * temporary file renamed into place. A copy that does not match what the
  * installed release manifest records for the file is not used.
@@ -88,17 +108,7 @@ function bms_server_rules_install_missing(): array
         return $result;
     }
 
-    $recorded = [];
-    $manifestPath = bms_root_path('RELEASE-MANIFEST.json');
-    $manifest = is_file($manifestPath) ? json_decode((string)@file_get_contents($manifestPath), true) : null;
-    foreach ((is_array($manifest) && is_array($manifest['files'] ?? null)) ? $manifest['files'] : [] as $entry) {
-        if (is_array($entry)) {
-            // As bms_upgrade_installed_manifest_sha256() reads it.
-            $hash = strtolower(trim((string)($entry['sha256'] ?? '')));
-            $recorded[str_replace('\\', '/', (string)($entry['path'] ?? ''))] = preg_match('/^[a-f0-9]{64}$/', $hash) === 1 ? $hash : '';
-        }
-    }
-
+    $recorded = bms_server_rules_manifest_hashes();
     $copies = bms_server_rules_files();
     foreach ($missing as $relative) {
         $copy = bms_root_path('app/server-rules/' . $copies[$relative]);
@@ -130,6 +140,92 @@ function bms_server_rules_install_missing(): array
         $result['installed'][] = $relative;
     }
     return $result;
+}
+
+/**
+ * The folder rules files, which keep the server from running any file in
+ * their folder as a script. An upgrade brings this release's copy of each
+ * (bms_upgrade_update_folder_rules()), except where the owner edited it by
+ * hand: that file is left as it is, and System Check reports it.
+ *
+ * @return list<string>
+ */
+function bms_server_rules_folder_files(): array
+{
+    return ['media/.htaccess', 'assets/themes/.htaccess'];
+}
+
+/**
+ * SHA-256 of each copy of a folder rules file that an earlier release
+ * shipped, with LF line endings. A file that holds one of them was not
+ * edited on the site, so an upgrade may replace it.
+ *
+ * @return list<string>
+ */
+function bms_server_rules_earlier_copies(string $relative): array
+{
+    $copies = [
+        // v0.8.6 and v0.8.7.
+        'media/.htaccess' => ['c156a787b6a88938ae93770c2c72b889a89c19527a1548ed291ea470e557fe82'],
+        'assets/themes/.htaccess' => ['1a6b7278ea40d16139bf8670318d6d04150b0105455f50a1e10e54c3c7a568c9'],
+    ];
+    return $copies[$relative] ?? [];
+}
+
+/**
+ * What a rules file holds, compared with this release's copy, whose SHA-256
+ * is $expectedSha256: current (that copy, byte for byte), earlier (that copy
+ * or an earlier release's, unchanged but for line endings), or edited
+ * (anything else).
+ */
+function bms_server_rules_bytes_status(string $relative, string $bytes, string $expectedSha256): string
+{
+    if (hash_equals($expectedSha256, hash('sha256', $bytes))) {
+        return 'current';
+    }
+    $lf = hash('sha256', str_replace("\r\n", "\n", $bytes));
+    foreach (array_merge([$expectedSha256], bms_server_rules_earlier_copies($relative)) as $known) {
+        if (hash_equals($known, $lf)) {
+            return 'earlier';
+        }
+    }
+    return 'edited';
+}
+
+/**
+ * Compare a rules file of the site with this release's copy. Reads only.
+ *
+ * Status is current, earlier or edited (bms_server_rules_bytes_status()),
+ * missing, not_file (a folder or symbolic link), or unavailable (this
+ * release's copy is missing or does not match the release manifest).
+ *
+ * @return array{status:string, expected_sha256:string, source_bytes:?string}
+ */
+function bms_server_rules_file_state(string $relative): array
+{
+    $copies = bms_server_rules_files();
+    $recorded = bms_server_rules_manifest_hashes()[$relative] ?? '';
+    $source = isset($copies[$relative]) ? bms_root_path('app/server-rules/' . $copies[$relative]) : '';
+    clearstatcache();
+    $sourceBytes = $source !== '' && is_file($source) && !is_link($source) ? @file_get_contents($source) : false;
+    if (!is_string($sourceBytes) || $sourceBytes === '') {
+        return ['status' => 'unavailable', 'expected_sha256' => $recorded, 'source_bytes' => null];
+    }
+    $expected = hash('sha256', $sourceBytes);
+    if ($recorded !== '' && !hash_equals($recorded, $expected)) {
+        return ['status' => 'unavailable', 'expected_sha256' => $recorded, 'source_bytes' => null];
+    }
+
+    $target = bms_server_rules_target($relative);
+    if (is_link($target) || (file_exists($target) && !is_file($target))) {
+        $status = 'not_file';
+    } elseif (!file_exists($target)) {
+        $status = 'missing';
+    } else {
+        $bytes = @file_get_contents($target);
+        $status = is_string($bytes) ? bms_server_rules_bytes_status($relative, $bytes, $expected) : 'edited';
+    }
+    return ['status' => $status, 'expected_sha256' => $expected, 'source_bytes' => $sourceBytes];
 }
 
 /** A list of paths for a sentence: a, b and c. */

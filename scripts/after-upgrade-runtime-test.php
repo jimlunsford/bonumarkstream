@@ -178,7 +178,7 @@ PHP);
         }
         bts_check($logSince($offset) === '' && $temporary === [], 'Installing them logs nothing and leaves no temporary file');
         $check = bts_request($id, '/admin/system-check.php', $owner);
-        bts_check(str_contains($check['body'], 'Server rules files') && str_contains($check['body'], 'Every .htaccess file of this release outside media/ is in place.'), 'System Check finds the .htaccess files in place');
+        bts_check(str_contains($check['body'], 'Server rules files') && str_contains($check['body'], 'Every .htaccess file of this release outside media/ and assets/themes/ is in place.'), 'System Check finds the .htaccess files in place');
 
         // A copy that does not match the release manifest is not used.
         $copy = $root . '/_bonumark_stream/app/server-rules/scripts.htaccess';

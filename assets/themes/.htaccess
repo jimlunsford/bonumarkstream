@@ -1,5 +1,33 @@
-# Theme assets are passive files: restrictive policy and no MIME sniffing.
-# Pages that load theme CSS, fonts, and images are not affected by this policy.
+# Theme assets are passive files. Never run server-side code here.
+
+# No file here is run as a script, whatever follows a script extension in
+# its name: no handler or type the server maps to one applies here.
+<IfModule mod_mime.c>
+  RemoveHandler .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .pht .phps .phar .cgi .pl
+  RemoveType .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .pht .phps .phar .cgi .pl
+</IfModule>
+
+# A file whose name holds a script extension anywhere, such as theme.php or
+# style.php.css, is not served.
+<FilesMatch "(?i)\.(php\d?|phtml|pht|phps|phar|cgi|pl)(\.|$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order Allow,Deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+  php_flag engine off
+</IfModule>
+
+# Restrictive policy and no MIME sniffing. Pages that load theme CSS, fonts,
+# and images are not affected by this policy.
 <IfModule mod_headers.c>
   Header always set Content-Security-Policy "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
   Header always set X-Content-Type-Options "nosniff"

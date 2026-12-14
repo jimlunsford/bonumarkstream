@@ -310,6 +310,31 @@ function ep_check_no_errors(array $site, string $what): void
     }
 }
 
+/**
+ * Write into the site at $root the release manifest a package of $source
+ * holds: every file of $source, with its SHA-256. The manifest kept in a
+ * source tree records the files of the last build, so a packaged file
+ * changed since, such as a folder rules file, does not match it, and an
+ * upgrade to the source would find this release's copy of that file
+ * damaged.
+ */
+function ep_write_source_manifest(string $source, string $root): void
+{
+    $skip = ['.git', 'node_modules', '_bonumark_stream/RELEASE-MANIFEST.json'];
+    $files = [];
+    $iterator = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), static function (SplFileInfo $file) use ($source, $skip): bool {
+        return !$file->isLink() && !in_array(str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1)), $skip, true);
+    }));
+    foreach ($iterator as $file) {
+        if ($file->isFile()) {
+            $files[] = ['path' => str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen($source) + 1)), 'sha256' => (string)hash_file('sha256', $file->getPathname())];
+        }
+    }
+    usort($files, static fn(array $a, array $b): int => strcmp($a['path'], $b['path']));
+    $version = trim((string)@file_get_contents($source . '/VERSION'));
+    file_put_contents($root . '/_bonumark_stream/RELEASE-MANIFEST.json', (string)json_encode(['name' => 'bonumark-stream', 'version' => $version, 'files' => $files], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+}
+
 /** Run one of the site's CLI tools with every error shown on stderr; return [exit code, stdout, stderr]. */
 function ep_cli(array $site, array $arguments): array
 {

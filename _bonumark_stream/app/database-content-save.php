@@ -98,7 +98,29 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
     return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
 }
 
-function bms_upsert_database_content(array $page, string $section, string $filename, ?int $authorId = null): int
+/** Thrown when a new post's slug is held by another post of its type and status. */
+final class BmsSlugTakenException extends RuntimeException
+{
+}
+
+/**
+ * Save $page as a new post, never over one that exists. The Remote API
+ * creates its posts this way: bms_upsert_database_content() would update the
+ * post of the same type that holds the page's slug and status. Throws
+ * BmsSlugTakenException when such a post holds them by the time the row is
+ * written, so the caller can choose the next free slug.
+ */
+function bms_insert_database_content(array $page, string $section, string $filename, ?int $authorId = null): int
+{
+    return bms_upsert_database_content($page, $section, $filename, $authorId, true);
+}
+
+/**
+ * Save $page: the post its post_id names, or else the post of its type with
+ * its slug and status, or a new post when there is none. With $newPostOnly
+ * the page is always a new post; see bms_insert_database_content().
+ */
+function bms_upsert_database_content(array $page, string $section, string $filename, ?int $authorId = null, bool $newPostOnly = false): int
 {
     if (!bms_is_installed() || !bms_database_content_columns_ready()) {
         return 0;
@@ -107,15 +129,21 @@ function bms_upsert_database_content(array $page, string $section, string $filen
     $pdo = bms_db();
     $existing = null;
     $requestedPostId = (int)($page['post_id'] ?? $page['id'] ?? 0);
+    if ($newPostOnly && $requestedPostId > 0) {
+        throw new RuntimeException('A new post cannot be saved over the post with id ' . $requestedPostId . '.');
+    }
     try {
-        if ($requestedPostId > 0) {
+        if ($newPostOnly) {
+            $row = false;
+        } elseif ($requestedPostId > 0) {
             $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
             $stmt->execute(['id' => $requestedPostId]);
+            $row = $stmt->fetch();
         } else {
             $stmt = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
             $stmt->execute(['slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type']]);
+            $row = $stmt->fetch();
         }
-        $row = $stmt->fetch();
         $existing = is_array($row) ? $row : null;
     } catch (Throwable $e) {
         $existing = null;
@@ -183,11 +211,19 @@ function bms_upsert_database_content(array $page, string $section, string $filen
             && $record['post_type'] === 'stream'
             && bms_posts_federation_withheld_ready();
         $stmt = $pdo->prepare('INSERT INTO ' . bms_table('posts') . ' (author_id, title, slug, status, post_type, description, content_body, content_front_matter, content_source, storage_mode, category, category_slug, markdown_path, html_path, date_published, scheduled_at, is_pinned, pinned_at, content_hash, created_at, updated_at, published_at' . ($withheld ? ', federation_withheld' : '') . ') VALUES (:author_id, :title, :slug, :status, :post_type, :description, :content_body, :content_front_matter, :content_source, :storage_mode, :category, :category_slug, :markdown_path, :html_path, :date_published, :scheduled_at, 0, NULL, :content_hash, NOW(), NOW(), :published_at' . ($withheld ? ', 1' : '') . ')');
-        $stmt->execute([
-            'author_id' => $record['author_id'], 'title' => $record['title'], 'slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type'], 'description' => $record['description'],
-            'content_body' => $record['content_body'], 'content_front_matter' => $record['content_front_matter'], 'content_source' => $record['content_source'], 'storage_mode' => $record['storage_mode'],
-            'category' => $record['category'], 'category_slug' => $record['category_slug'], 'markdown_path' => $record['markdown_path'], 'html_path' => $record['html_path'], 'date_published' => $record['date_published'], 'scheduled_at' => ($record['scheduled_at'] !== '' ? $record['scheduled_at'] : null), 'content_hash' => $record['content_hash'], 'published_at' => $record['status'] === 'published' ? gmdate('Y-m-d H:i:s') : null,
-        ]);
+        try {
+            $stmt->execute([
+                'author_id' => $record['author_id'], 'title' => $record['title'], 'slug' => bms_slugify((string)$record['slug']), 'status' => $record['status'], 'post_type' => $record['post_type'], 'description' => $record['description'],
+                'content_body' => $record['content_body'], 'content_front_matter' => $record['content_front_matter'], 'content_source' => $record['content_source'], 'storage_mode' => $record['storage_mode'],
+                'category' => $record['category'], 'category_slug' => $record['category_slug'], 'markdown_path' => $record['markdown_path'], 'html_path' => $record['html_path'], 'date_published' => $record['date_published'], 'scheduled_at' => ($record['scheduled_at'] !== '' ? $record['scheduled_at'] : null), 'content_hash' => $record['content_hash'], 'published_at' => $record['status'] === 'published' ? gmdate('Y-m-d H:i:s') : null,
+            ]);
+        } catch (PDOException $e) {
+            // The posts table keeps one post of a type for each slug and status.
+            if ($newPostOnly && (string)$e->getCode() === '23000' && str_contains($e->getMessage(), 'post_type_slug_status')) {
+                throw new BmsSlugTakenException('Another post already uses this slug.', 0, $e);
+            }
+            throw $e;
+        }
         $postId = (int)$pdo->lastInsertId();
     }
     bms_stream_sort_key_refresh($postId);
@@ -280,40 +316,63 @@ function bms_database_content_filename_for_page(array $page): string
     return $slug . '.md';
 }
 
-function bms_database_content_page_for_status(array $page, string $status, string $postType = 'stream'): array
+/**
+ * The value of each key bms_build_markdown_document() writes, for $page, a
+ * Stream Post or a Page as it is stored. Each starts from the stored front
+ * matter: the posts row's, a Trash record's, or a revision's own. A value the
+ * page itself holds is used over it: what the posts row keeps in its own
+ * columns, such as the title, slug, description, and time in the stream,
+ * and a value made again when the page was read, such as a revision's
+ * title. The date and the tags are the stored front matter's, when it holds
+ * them: the page's own date can be when it went to Trash or when the
+ * revision was kept, and its tags can be none.
+ */
+function bms_stored_document_fields(array $page): array
 {
-    $status = in_array($status, ['draft', 'published', 'scheduled'], true) ? $status : 'draft';
+    $stored = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $fields = [];
+    foreach (bms_document_front_matter_keys() as $key) {
+        if (array_key_exists($key, $page) && $key !== 'date' && $key !== 'tags') {
+            $fields[$key] = $page[$key];
+        } elseif (array_key_exists($key, $stored)) {
+            $fields[$key] = $stored[$key];
+        }
+    }
+    $storedDate = is_string($stored['date'] ?? null) ? trim($stored['date']) : '';
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $storedDate) !== 1) {
+        $storedDate = '';
+    }
+    $fields['date'] = $storedDate !== '' ? $storedDate : (string)($page['date'] ?? date('Y-m-d'));
+    if (!array_key_exists('tags', $stored)) {
+        $fields['tags'] = $page['tags'] ?? [];
+    }
+    return $fields;
+}
+
+/**
+ * $page, a Stream Post or a Page ($postType) as it is stored, with only the
+ * front matter values in $changes changed. Every action that moves or
+ * restores a post builds it here, as Quick Edit does: each value the action
+ * does not change stays as stored (bms_stored_document_fields()), a Local
+ * Place and a link preview included, and so does each stored front matter
+ * key that bms_build_markdown_document() does not write. The body stays.
+ * $prepare, when given, gets the values before the document is built, and
+ * returns them.
+ */
+function bms_stored_content_page_with(array $page, array $changes, string $postType, ?Closure $prepare = null): array
+{
     $postType = $postType === 'page' ? 'page' : 'stream';
-    $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
-    $raw = bms_build_markdown_document([
-        'title' => (string)($page['title'] ?? ($postType === 'page' ? 'Untitled Page' : 'Untitled')),
-        'slug' => (string)($page['slug'] ?? ''),
-        'status' => $status,
-        'content_type' => $postType,
-        'date' => (string)($page['date'] ?? date('Y-m-d')),
-        'description' => (string)($page['description'] ?? ''),
-        'category' => $postType === 'page' ? 'Page' : (string)($page['category'] ?? 'Stream'),
-        'tags' => $page['tags'] ?? [],
-        'featured_media' => (string)($page['featured_media'] ?? $frontMatter['featured_media'] ?? ''),
-        'media_gallery' => bms_normalize_media_gallery(
-            $page['media_gallery'] ?? $frontMatter['media_gallery'] ?? [],
-            (string)($page['featured_media'] ?? $frontMatter['featured_media'] ?? '')
-        ),
-        'stream_created_at' => (string)($page['stream_created_at'] ?? $frontMatter['stream_created_at'] ?? ''),
-        'scheduled_at' => $status === 'scheduled' ? (string)($page['scheduled_at'] ?? $frontMatter['scheduled_at'] ?? '') : '',
-        'seo_title' => (string)($page['seo_title'] ?? $frontMatter['seo_title'] ?? ''),
-        'robots' => (string)($page['robots'] ?? $frontMatter['robots'] ?? ''),
-        'link_preview_url' => (string)($page['link_preview_url'] ?? $frontMatter['link_preview_url'] ?? ''),
-        'link_preview_title' => (string)($page['link_preview_title'] ?? $frontMatter['link_preview_title'] ?? ''),
-        'link_preview_description' => (string)($page['link_preview_description'] ?? $frontMatter['link_preview_description'] ?? ''),
-        'link_preview_image' => (string)($page['link_preview_image'] ?? $frontMatter['link_preview_image'] ?? ''),
-        'link_preview_site_name' => (string)($page['link_preview_site_name'] ?? $frontMatter['link_preview_site_name'] ?? ''),
-    ], (string)($page['body'] ?? ''));
+    $fields = array_replace(bms_stored_document_fields($page), $changes, ['content_type' => $postType]);
+    if ($prepare !== null) {
+        $fields = $prepare($fields);
+    }
+    $raw = bms_build_markdown_document($fields, (string)($page['body'] ?? ''));
     $updated = bms_parse_markdown_string($raw);
+    $stored = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $updated['front_matter'] += array_diff_key($stored, array_flip(array_merge(bms_document_front_matter_keys(), ['status', 'content_type'])));
     $updated['content_type'] = $postType;
     $updated['post_type'] = $postType;
-    $updated['status'] = $status;
-    $updated['content_status'] = $status;
+    $updated['content_status'] = $updated['status'];
     $updated['raw'] = $raw;
     if (isset($page['author_id'])) {
         $updated['author_id'] = (int)$page['author_id'];
@@ -329,4 +388,20 @@ function bms_database_content_page_for_status(array $page, string $status, strin
         }
     }
     return $updated;
+}
+
+/**
+ * $page, a Stream Post or a Page ($postType) as it is stored, moved to
+ * $status ('draft', 'published' or 'scheduled'). Only the status changes,
+ * and the publish time a scheduled post waits for, which no other post
+ * keeps; see bms_stored_content_page_with().
+ */
+function bms_database_content_page_for_status(array $page, string $status, string $postType = 'stream'): array
+{
+    $status = in_array($status, ['draft', 'published', 'scheduled'], true) ? $status : 'draft';
+    $changes = ['status' => $status];
+    if ($status !== 'scheduled') {
+        $changes['scheduled_at'] = '';
+    }
+    return bms_stored_content_page_with($page, $changes, $postType);
 }

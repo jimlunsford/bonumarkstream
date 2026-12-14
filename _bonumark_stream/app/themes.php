@@ -230,13 +230,17 @@ function bms_theme_directory_disallowed_code_errors(string $path): array
     }
 
     $badExtensions = ['php', 'phtml', 'phar', 'js', 'mjs', 'cjs', 'html', 'htm'];
+    $root = rtrim(str_replace('\\', '/', $path), '/');
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS));
     foreach ($iterator as $file) {
         if (!$file instanceof SplFileInfo || !$file->isFile()) {
             continue;
         }
         $extension = strtolower($file->getExtension());
-        if (in_array($extension, $badExtensions, true)) {
+        // A name in the theme that holds a script extension anywhere, as
+        // x.php.css does, is refused as a script file is.
+        $relative = substr(str_replace('\\', '/', $file->getPathname()), strlen($root) + 1);
+        if (in_array($extension, $badExtensions, true) || bms_path_has_script_extension($relative)) {
             $errors[] = 'Themes must be code-free. Executable or script files are not allowed: ' . $file->getFilename();
         }
         $basename = strtolower($file->getBasename());

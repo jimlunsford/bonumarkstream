@@ -149,6 +149,10 @@ function bms_comment_normalize_status(string $status): string
     return in_array($status, ['approved', 'pending', 'trash'], true) ? $status : 'pending';
 }
 
+/**
+ * The published Stream Post with $slug, which comments are made on. A
+ * published Page can have the same slug; comments never go to a Page.
+ */
 function bms_find_published_post_for_comment(string $slug): ?array
 {
     $slug = bms_slugify($slug);
@@ -156,8 +160,8 @@ function bms_find_published_post_for_comment(string $slug): ?array
         return null;
     }
     try {
-        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status LIMIT 1');
-        $stmt->execute(['slug' => $slug, 'status' => 'published']);
+        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
+        $stmt->execute(['slug' => $slug, 'status' => 'published', 'post_type' => 'stream']);
         $post = $stmt->fetch();
         return is_array($post) ? $post : null;
     } catch (Throwable $e) {

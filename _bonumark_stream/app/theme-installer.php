@@ -39,6 +39,11 @@ function bms_theme_installer_is_allowed_file(string $relative): bool
         return false;
     }
 
+    // A name that holds a script extension anywhere, as x.php.css does.
+    if (bms_path_has_script_extension($relative)) {
+        return false;
+    }
+
     if (in_array($basename, ['license', 'copying', 'notice'], true)) {
         return true;
     }

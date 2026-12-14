@@ -327,6 +327,8 @@ Notes:
 - URL imports accept public HTTP/HTTPS image URLs only. Bonumark rejects local, private, reserved, unsafe, non-image, oversized, or unsupported remote files.
 - Known fake 1x1 placeholder uploads are rejected with `placeholder_media_rejected`.
 - Slugs are normalized and made unique if needed.
+- A request always creates a new post and never changes one that exists. When the slug, the one asked for or the one made from the text, is taken, the post gets the next free slug, such as `my-post-2`, also when another post takes the slug while the request is saved.
+- `title`, `description`, `seo_title`, and `robots` are each kept on one line: a line break, vertical tab, form feed, or line or paragraph separator (U+0085, U+2028, U+2029) in them is stored as a space.
 - `scheduled_at` and `publish_at` use the site timezone for input and are stored internally as UTC.
 
 ### Draft response

@@ -27,8 +27,9 @@ if ($isPage) {
 if (!$byPostId && $slug !== '') {
     bms_admin_redirect_to_content_id('revisions.php', bms_revision_list_post_id($slug, $postType), ['type', 'slug'], 'post_id');
 }
-// An id that names no post lists nothing.
-$revisions = $byPostId && $listPost === null ? [] : bms_list_revisions($slug !== '' ? $slug : null, 150, $postType);
+// An id that names no post lists nothing. A post's revisions are those that
+// name it by its id, and those kept without its id under its slug.
+$revisions = $byPostId && $listPost === null ? [] : bms_list_revisions($slug !== '' ? $slug : null, 150, $postType, $listPost !== null ? $postId : 0);
 $listUrl = static function (array $query) use ($isPage, $listPost, $postId): string {
     $query = $listPost !== null
         ? ['post_id' => (string)$postId, 'view' => (string)($query['view'] ?? '')]
@@ -54,6 +55,8 @@ bms_admin_header($title, $isPage ? [
     if ($revisionSource === '') {
         $revisionSource = (string)bms_revision_file_text((string)($viewRevision['markdown_path'] ?? ''));
     }
+    // Restore is offered only for a revision with something to restore.
+    $canRestore = bms_revision_has_content($viewRevision);
   ?>
   <section class="panel revision-view-panel">
     <div class="section-header-row">
@@ -61,6 +64,7 @@ bms_admin_header($title, $isPage ? [
         <h2>Revision Content</h2>
         <p class="meta"><?= htmlspecialchars(bms_format_stored_datetime((string)$viewRevision['created_at']), ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars((string)($viewRevision['status'] ?? ''), ENT_QUOTES, 'UTF-8') ?></p>
       </div>
+      <?php if ($canRestore): ?>
       <form method="post" action="<?= htmlspecialchars(bms_admin_url('restore-revision.php'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(bms_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="revision_id" value="<?= (int)$viewRevision['id'] ?>">
@@ -72,6 +76,7 @@ bms_admin_header($title, $isPage ? [
         <input type="hidden" name="restore_mode" value="current">
         <button type="submit" class="secondary-button">Restore Over Current</button>
       </form>
+      <?php endif; ?>
     </div>
     <?php if ($revisionSource === ''): ?>
       <div class="notice-stack"><div class="flash notice warning" role="status"><span class="notice-icon" aria-hidden="true">!</span><div class="notice-copy"><strong>Warning</strong><p>This revision content is unavailable.</p></div></div></div>
@@ -93,8 +98,7 @@ bms_admin_header($title, $isPage ? [
       <tbody>
       <?php foreach ($revisions as $revision): ?>
         <?php
-          $hasDatabaseContent = trim((string)($revision['content_body'] ?? '')) !== '';
-          $exists = $hasDatabaseContent || bms_revision_file_path((string)($revision['markdown_path'] ?? '')) !== null;
+          $exists = bms_revision_has_content($revision);
           $displayTitle = trim((string)($revision['title'] ?? '')) ?: (string)$revision['slug'];
         ?>
         <tr>

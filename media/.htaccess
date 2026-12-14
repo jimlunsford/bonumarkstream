@@ -1,5 +1,15 @@
 # Public media holds uploaded files. Never run server-side code here.
-<FilesMatch "(?i)\.(php\d?|phtml|phar)$">
+
+# No file here is run as a script, whatever follows a script extension in
+# its name: no handler or type the server maps to one applies here.
+<IfModule mod_mime.c>
+  RemoveHandler .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .pht .phps .phar .cgi .pl
+  RemoveType .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .pht .phps .phar .cgi .pl
+</IfModule>
+
+# A file whose name holds a script extension anywhere, such as shell.php or
+# report.php.pdf, is not served.
+<FilesMatch "(?i)\.(php\d?|phtml|pht|phps|phar|cgi|pl)(\.|$)">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

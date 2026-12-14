@@ -666,7 +666,7 @@ function bms_portability_restore_variants(array $item, string $token): array
         $path = bms_portability_clean_media_path((string)($variant['path'] ?? ''));
         $staged = (string)($variant['staged'] ?? '');
         $label = preg_replace('/[^a-z0-9_-]/i', '', (string)($variant['label'] ?? '')) ?: (string)count($variants);
-        if ($path === '' || bms_portability_media_category($path) !== 'derivative' || $staged === '') {
+        if ($path === '' || bms_portability_media_category($path) !== 'derivative' || $staged === '' || bms_path_has_script_extension($path)) {
             continue;
         }
         $stagedPath = bms_import_staging_path($token, $staged);
@@ -759,6 +759,10 @@ function bms_portability_restore_media_item(array $item, string $token): array
     $path = bms_portability_clean_media_path((string)($item['public_path'] ?? ''));
     if ($path === '' || bms_portability_media_category($path) !== 'library') {
         return ['status' => 'failed', 'path' => '', 'message' => 'Skipped a media file with an unsupported path.'];
+    }
+    if (bms_path_has_script_extension($path)) {
+        // A name such as report.php.pdf: a server could run it as a script.
+        return ['status' => 'failed', 'path' => '', 'message' => 'Skipped ' . basename($path) . ': its name holds a script extension.'];
     }
     $name = basename($path);
     $staged = (string)($item['staged'] ?? '');

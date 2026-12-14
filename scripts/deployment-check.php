@@ -94,7 +94,7 @@ if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         }
         $actual = hash_file('sha256', $path);
         if (!is_string($actual) || !hash_equals($expected, strtolower($actual))) {
-            $failures[] = 'Package-managed file hash mismatch: ' . $relative . $repair;
+            $failures[] = 'Package-managed file hash mismatch: ' . $relative . bms_deployment_folder_rules_repair($root, $relative, $repair);
         }
     }
     $manifestFileSet['_bonumark_stream/RELEASE-MANIFEST.json'] = true;
@@ -176,6 +176,32 @@ echo "Next: open Admin > System Check for PHP runtime writability, private HTTP 
 exit(0);
 
 /**
+ * What to do about a folder rules file that is not this release's copy: an
+ * earlier release's copy, which finishing an upgrade replaces, or one edited
+ * on the site, which upgrades leave as it is. Any other file keeps $repair.
+ * The code of an earlier version, which this check runs with where PHP
+ * cannot start a process, cannot tell them apart, so it keeps $repair too.
+ */
+function bms_deployment_folder_rules_repair(string $root, string $relative, string $repair): string
+{
+    if (!in_array($relative, ['media/.htaccess', 'assets/themes/.htaccess'], true)) {
+        return $repair;
+    }
+    if (!function_exists('bms_server_rules_files')) {
+        require_once $root . '/_bonumark_stream/app/server-rules.php';
+    }
+    if (!function_exists('bms_server_rules_file_state')) {
+        return $repair;
+    }
+    $folder = dirname($relative);
+    return match ((string)(bms_server_rules_file_state($relative)['status'] ?? '')) {
+        'earlier' => '. It is not this release\'s copy and was not edited on this site: run php scripts/run-migrations.php --run to update it, or copy it from the release ZIP into the ' . $folder . ' folder',
+        'edited' => '. It was edited on this site, so upgrades keep it: compare it with _bonumark_stream/app/server-rules/' . (bms_server_rules_files()[$relative] ?? '') . ' and add the rules it lacks, or replace it with that copy',
+        default => $repair,
+    };
+}
+
+/**
  * Finish the upgrade, then run this check, each in a new PHP process that
  * runs this release's code, with their output passed through, and exit with
  * the check's status. Returns only when PHP cannot start a process, so the
@@ -184,7 +210,12 @@ exit(0);
 function bms_deployment_check_in_new_processes(string $root): void
 {
     echo "Finishing the upgrade with this release's code:\n";
-    $finish = bms_deployment_run_php($root, ['scripts/run-migrations.php', '--finish']);
+    $arguments = ['scripts/run-migrations.php', '--finish'];
+    $backup = bms_deployment_helper_upgrade_backup($root);
+    if ($backup !== '') {
+        $arguments[] = '--upgrade-backup=' . $backup;
+    }
+    $finish = bms_deployment_run_php($root, $arguments);
     if ($finish === null) {
         echo "PHP could not start a new process. Open Admin to finish the upgrade, or run php scripts/run-migrations.php --finish.\n"
             . "The check below runs with the code of the version the upgrade replaced.\n\n";
@@ -197,6 +228,24 @@ function bms_deployment_check_in_new_processes(string $root): void
         return;
     }
     exit($check);
+}
+
+/**
+ * The backup folder of the upgrade the owner-run helper that loaded this
+ * file has just run, or '' when there is none. The helper of every version
+ * since v0.7.2 keeps the upgrade's result in $result.
+ */
+function bms_deployment_helper_upgrade_backup(string $root): string
+{
+    $result = $GLOBALS['result'] ?? null;
+    $backup = is_array($result) && is_string($result['backup'] ?? null) ? $result['backup'] : '';
+    $upgrades = realpath($root . '/_bonumark_stream/backups/upgrades');
+    $candidate = $backup !== '' ? realpath($backup) : false;
+    if ($upgrades === false || $candidate === false || !is_dir($candidate) || $candidate === $upgrades
+        || !str_starts_with(str_replace('\\', '/', $candidate) . '/', str_replace('\\', '/', $upgrades) . '/')) {
+        return '';
+    }
+    return $candidate;
 }
 
 /**

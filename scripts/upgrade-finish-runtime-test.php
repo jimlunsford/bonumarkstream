@@ -380,6 +380,9 @@ try {
         file_put_contents($root . '/assets/themes/' . $slug . '/theme.css', '/* ' . $slug . " */\n");
     }
     $ownerTheme = [(string)file_get_contents($root . '/_bonumark_stream/themes/microblog-stream/theme.json'), (string)file_get_contents($root . '/assets/themes/microblog-stream/theme.css')];
+    // The owner edited assets/themes/.htaccess.
+    $themeRulesEdited = (string)file_get_contents($root . '/assets/themes/.htaccess') . "# Owner change\n";
+    file_put_contents($root . '/assets/themes/.htaccess', $themeRulesEdited);
     // An upload an earlier release kept in uploads/.
     @mkdir($root . '/uploads/2026', 0755, true);
     file_put_contents($root . '/uploads/2026/old-upload.jpg', random_bytes(3072));
@@ -437,6 +440,7 @@ try {
     bts_check($run['status'] === 302 && str_contains($run['location'], 'post_upgrade=1'), 'The upgrade redirects to the upgraded code');
     clearstatcache();
     bts_check(!file_exists($root . '/media/.htaccess') && is_file($root . '/CLAUDE.md'), 'Before the redirect, the file copy has installed no media/.htaccess and left CLAUDE.md');
+    bts_check((string)file_get_contents($root . '/assets/themes/.htaccess') === (string)file_get_contents($package['root'] . '/assets/themes/.htaccess'), "Before the redirect, the file copy has replaced the owner's assets/themes/.htaccess with the release's copy");
     bts_check(trim((string)file_get_contents($root . '/VERSION')) === '99.0.0' && hash_file('sha256', $root . '/_bonumark_stream/app/upgrader.php') === hash_file('sha256', $package['root'] . '/_bonumark_stream/app/upgrader.php'), 'The package replaced the site software, the upgrader included');
     // Runtime storage for the request after the upgrade: a folder that is
     // missing, and one whose name a file holds.
@@ -456,6 +460,9 @@ try {
     bts_check(count($removedCopies) === 1 && (string)file_get_contents($removedCopies[0]) === "# Contributor notes from an earlier package\n", 'The removed CLAUDE.md is kept in the upgrade backup');
     $dashboard = bts_request($site, '/admin/', $owner);
     bts_check(str_contains($dashboard['body'], 'Installed media/.htaccess from this release.') && str_contains($dashboard['body'], 'Removed CLAUDE.md and .gitattributes from the site root.'), 'The owner is told what the upgrade installed and removed');
+    bts_check((string)file_get_contents($root . '/assets/themes/.htaccess') === $themeRulesEdited, "Finishing Admin > Upgrade puts back the owner's edited assets/themes/.htaccess from the upgrade backup");
+    bts_check(in_array("Warning: assets/themes/.htaccess was edited on this site, so the upgrade kept it. This release's copy may hold rules it lacks: compare it with _bonumark_stream/app/server-rules/theme-assets.htaccess. System Check reports it until the two match.", bms_finish_notices($dashboard['body']), true),
+        'The owner is told the upgrade left the edited assets/themes/.htaccess as it is');
     $backups = bms_finish_backup_folders($root);
     bts_check(count($backups) === 3 && array_slice($backups, 0, 2) === ['20010301-000000', '20010401-000000'] && is_file($root . '/_bonumark_stream/backups/upgrades/' . $backups[2] . '/UPGRADE.txt'), 'Admin > Upgrade keeps the three newest upgrade backups, its own included');
     bts_check(str_contains($dashboard['body'], 'Removed 2 older upgrade backups from _bonumark_stream/backups/upgrades/: 20010101-000000, 20010201-000000.'), 'The owner is told which older upgrade backups were removed');
@@ -483,6 +490,11 @@ try {
 
     $systemCheck = bts_request($site, '/admin/system-check.php', $owner);
     bts_check(str_contains($systemCheck['body'], 'Media folder rules') && str_contains($systemCheck['body'], 'media/.htaccess matches this release.'), 'System Check reports media/.htaccess as current');
+    bts_check(str_contains($systemCheck['body'], 'Theme folder rules') && str_contains($systemCheck['body'], 'assets/themes/.htaccess was edited on this site, so upgrades keep it.'), 'System Check reports the edited assets/themes/.htaccess');
+    // The owner replaces it with this release's copy.
+    file_put_contents($root . '/assets/themes/.htaccess', (string)file_get_contents($package['root'] . '/assets/themes/.htaccess'));
+    $systemCheck = bts_request($site, '/admin/system-check.php', $owner);
+    bts_check(str_contains($systemCheck['body'], 'assets/themes/.htaccess matches this release.'), 'Once it is this release\'s copy, System Check reports assets/themes/.htaccess as current');
     $deployment = bms_finish_cli([$root . '/scripts/deployment-check.php'], $root);
     bts_check($deployment['code'] === 0 && str_contains($deployment['output'], 'Deployment check passed.'), 'The deployment check passes after the upgrade');
     $databaseVersion = (string)$pdo->query('SELECT VERSION()')->fetchColumn();
@@ -622,14 +634,78 @@ PHP);
         && (string)@file_get_contents($root . '/api/v1/media/.htaccess') === (string)file_get_contents($package['root'] . '/api/v1/media/.htaccess'),
         'run-migrations.php --run installs the missing admin/.htaccess and api/v1/media/.htaccess, byte for byte');
     bts_check(!file_exists($root . '/CLAUDE.md') && !file_exists($root . '/.gitattributes') && str_contains($manual['output'], 'Removed CLAUDE.md and .gitattributes'), 'run-migrations.php --run removes the root repository files');
+    // A copy the owner edited is left as it is and reported; a copy an
+    // earlier release shipped is updated.
     file_put_contents($root . '/media/.htaccess', $rules . "# Owner change\n");
     $manual = bms_finish_cli([$root . '/scripts/run-migrations.php', '--run'], $root);
     clearstatcache();
     $saved = glob($root . '/_bonumark_stream/backups/upgrades/*-finish*/media/.htaccess') ?: [];
-    bts_check($manual['code'] === 0 && str_contains($manual['output'], 'media/.htaccess: repaired') && (string)file_get_contents($root . '/media/.htaccess') === $rules && count($saved) === 1 && str_ends_with((string)file_get_contents($saved[0]), "# Owner change\n"), 'run-migrations.php --run repairs a changed media/.htaccess and keeps the changed copy in a backup');
+    bts_check($manual['code'] === 0 && str_contains($manual['output'], 'media/.htaccess: edited') && str_contains($manual['output'], 'WARNING: media/.htaccess was edited on this site, so the upgrade kept it.')
+        && (string)file_get_contents($root . '/media/.htaccess') === $rules . "# Owner change\n" && $saved === [],
+        'run-migrations.php --run leaves an edited media/.htaccess as it is, and says so');
+    $deployment = bms_finish_cli([$root . '/scripts/deployment-check.php'], $root);
+    bts_check($deployment['code'] !== 0 && str_contains($deployment['output'], 'Package-managed file hash mismatch: media/.htaccess. It was edited on this site, so upgrades keep it: compare it with _bonumark_stream/app/server-rules/media.htaccess'),
+        'The deployment check names the edited media/.htaccess and where this release\'s copy is');
+    file_put_contents($root . '/media/.htaccess', (string)file_get_contents(__DIR__ . '/fixtures/server-rules/media-v0.8.7.htaccess'));
+    $deployment = bms_finish_cli([$root . '/scripts/deployment-check.php'], $root);
+    bts_check($deployment['code'] !== 0 && str_contains($deployment['output'], 'Package-managed file hash mismatch: media/.htaccess. It is not this release\'s copy and was not edited on this site: run php scripts/run-migrations.php --run to update it'),
+        'The deployment check names an earlier release\'s media/.htaccess and the repair');
+    $manual = bms_finish_cli([$root . '/scripts/run-migrations.php', '--run'], $root);
+    clearstatcache();
+    bts_check($manual['code'] === 0 && str_contains($manual['output'], 'media/.htaccess: updated') && str_contains($manual['output'], 'assets/themes/.htaccess: current') && (string)file_get_contents($root . '/media/.htaccess') === $rules,
+        'run-migrations.php --run updates an earlier release\'s media/.htaccess to this release\'s copy');
     $check = bms_finish_cli([$root . '/scripts/run-migrations.php', '--check'], $root);
     bts_check($check['code'] === 0 && !str_contains($check['output'], 'media/.htaccess'), 'run-migrations.php --check changes and reports no site files');
     bts_check(bms_finish_media_snapshot($root) === $media, 'run-migrations.php leaves uploaded media byte-identical');
+
+    // The owner-run helper of v0.8.7, run from inside the site, copies the
+    // package over the site, assets/themes/.htaccess included, and its own
+    // finish step replaces a media/.htaccess that is not this release's
+    // copy; it keeps both copies in the upgrade's backup. The deployment
+    // check it loads passes that backup to the finish step it runs with
+    // this release's code, which puts back each copy the owner had edited.
+    file_put_contents($work . '/v087-helper.php', <<<'PHP'
+<?php
+// The helper of every version since v0.7.2 holds the upgrade's result in
+// $result when it loads the deployment check.
+$result = ['backup' => $argv[2]];
+require $argv[1] . '/scripts/deployment-check.php';
+PHP);
+    // The backup is named older than every other, so the finish step, which
+    // keeps the three newest upgrade backups, removes it and no other.
+    $helperBackup = $root . '/_bonumark_stream/backups/upgrades/20000101-000000';
+    $seedHelperBackup = static function (string $mediaRules, string $themeRules) use ($helperBackup): void {
+        @mkdir($helperBackup . '/media', 0755, true);
+        @mkdir($helperBackup . '/assets/themes', 0755, true);
+        file_put_contents($helperBackup . '/media/.htaccess', $mediaRules);
+        file_put_contents($helperBackup . '/assets/themes/.htaccess', $themeRules);
+    };
+    $backupsBefore = bms_finish_backup_folders($root);
+    $themeRules = (string)file_get_contents($package['root'] . '/assets/themes/.htaccess');
+    $seedHelperBackup($rules . "# Owner change\n", $themeRules . "# Owner change\n");
+    file_put_contents($root . '/assets/themes/.htaccess', $themeRules);
+    $older = bms_finish_cli([$work . '/v087-helper.php', $root, $helperBackup], $root);
+    clearstatcache();
+    bts_check(str_contains($older['output'], 'media/.htaccess: edited') && str_contains($older['output'], 'assets/themes/.htaccess: edited')
+        && (string)file_get_contents($root . '/media/.htaccess') === $rules . "# Owner change\n" && (string)file_get_contents($root . '/assets/themes/.htaccess') === $themeRules . "# Owner change\n",
+        "The deployment check an owner-run helper loads gives the finish step the upgrade's backup, which puts back the edited media/.htaccess and assets/themes/.htaccess the helper replaced");
+    bts_check($older['code'] !== 0 && str_contains($older['output'], 'WARNING: assets/themes/.htaccess was edited on this site, so the upgrade kept it.')
+        && str_contains($older['output'], 'Package-managed file hash mismatch: assets/themes/.htaccess. It was edited on this site, so upgrades keep it'),
+        'The owner is told the upgrade kept the edited file, and the deployment check reports it');
+    // An earlier release's copies in the backup stay replaced.
+    $seedHelperBackup((string)file_get_contents(__DIR__ . '/fixtures/server-rules/media-v0.8.7.htaccess'), (string)file_get_contents(__DIR__ . '/fixtures/server-rules/theme-assets-v0.8.7.htaccess'));
+    file_put_contents($root . '/media/.htaccess', $rules);
+    file_put_contents($root . '/assets/themes/.htaccess', $themeRules);
+    $older = bms_finish_cli([$work . '/v087-helper.php', $root, $helperBackup], $root);
+    clearstatcache();
+    bts_check($older['code'] === 0 && str_contains($older['output'], 'media/.htaccess: current') && str_contains($older['output'], 'assets/themes/.htaccess: current') && str_contains($older['output'], 'Deployment check passed.')
+        && (string)file_get_contents($root . '/media/.htaccess') === $rules && (string)file_get_contents($root . '/assets/themes/.htaccess') === $themeRules,
+        "An earlier release's copies in the upgrade's backup are not put back, and the deployment check passes");
+    $refused = bms_finish_cli([$root . '/scripts/run-migrations.php', '--finish', '--upgrade-backup=' . $root . '/media'], $root);
+    bts_check($refused['code'] !== 0 && str_contains($refused['output'], '--upgrade-backup must name a folder in _bonumark_stream/backups/upgrades/.') && (string)file_get_contents($root . '/media/.htaccess') === $rules,
+        'run-migrations.php --finish refuses an --upgrade-backup outside the upgrade backups folder');
+    bts_remove_tree($helperBackup);
+    bts_check(bms_finish_backup_folders($root) === $backupsBefore, 'Finishing removed only the oldest upgrade backup, the one the helper of this check left');
 
     // The owner-run helper, run from an extracted package with --site-root.
     unlink($root . '/media/.htaccess');

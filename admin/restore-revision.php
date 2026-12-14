@@ -36,8 +36,9 @@ try {
 
     if ($mode === 'current') {
         $page = bms_restore_revision_over_current($id);
-        $type = ($page['restored_status'] ?? 'draft') === 'published' ? 'published' : 'draft';
-        $what = $isPage ? ($type === 'published' ? 'published page' : 'draft page') : ($type === 'published' ? 'published stream post' : 'draft');
+        $restoredStatus = (string)($page['restored_status'] ?? 'draft');
+        $type = in_array($restoredStatus, ['published', 'scheduled'], true) ? $restoredStatus : 'draft';
+        $what = $isPage ? ($type === 'published' ? 'published page' : 'draft page') : ($type === 'published' ? 'published stream post' : ($type === 'scheduled' ? 'scheduled stream post' : 'draft'));
         bms_flash('Revision restored over the current ' . $what . ': “' . $page['title'] . '”.', 'success');
         bms_redirect(bms_restored_revision_editor_url($page, $type, $isPage));
     }

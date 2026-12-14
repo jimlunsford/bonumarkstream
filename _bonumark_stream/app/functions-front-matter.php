@@ -84,7 +84,12 @@ function bms_parse_markdown_string(string $raw): array
     $frontMatter = [];
     $body = $raw;
 
-    if (preg_match('/\A---\R(.*?)\R---\R?(.*)\z/s', $raw, $matches)) {
+    // UTF-8 text is read by characters, as bms_parse_front_matter() reads
+    // its lines, so the two end a line at the same characters. Read by
+    // bytes, the last byte of a letter such as Å or ą counts as a line end,
+    // and a value holding "Å---" would end the front matter there.
+    $utf8 = preg_match('//u', $raw) === 1;
+    if (preg_match($utf8 ? '/\A---\R(.*?)\R---\R?(.*)\z/su' : '/\A---\R(.*?)\R---\R?(.*)\z/s', $raw, $matches)) {
         $frontMatterRaw = trim($matches[1]);
         $body = $matches[2];
         $frontMatter = bms_parse_front_matter($frontMatterRaw);
@@ -289,11 +294,27 @@ function bms_normalize_media_gallery(mixed $value, string $featuredMedia = ''): 
     return array_values($clean);
 }
 
+/**
+ * One front matter value: double-quoted, with backslash and quote escaped,
+ * on one line. Each character that ends a line where bms_parse_markdown_string()
+ * and bms_parse_front_matter() read one, every character \R matches in
+ * UTF-8 mode, becomes a space, so a value can never start a line of its own
+ * and be read as another key. A CR LF pair becomes one space.
+ */
 function bms_front_matter_quote(string $value): string
 {
-    $value = str_replace(["\r\n", "\r", "\n"], ' ', trim($value));
+    $value = trim(str_replace(["\r\n", "\r", "\n", "\x0B", "\x0C", "\u{0085}", "\u{2028}", "\u{2029}"], ' ', $value));
     $value = str_replace(['\\', '"'], ['\\\\', '\\"'], $value);
     return '"' . $value . '"';
+}
+
+/**
+ * The front matter keys bms_build_markdown_document() writes from the values
+ * it is given; it also writes status and content_type, which every save sets.
+ */
+function bms_document_front_matter_keys(): array
+{
+    return ['title', 'slug', 'date', 'description', 'category', 'tags', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at', 'seo_title', 'robots', 'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name', 'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'];
 }
 
 function bms_build_markdown_document(array $fields, string $body): string
