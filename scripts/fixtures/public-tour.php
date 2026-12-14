@@ -186,12 +186,16 @@ function bpt_seed(string $site, string $configuration): void
                 $follower->execute([$row['id'], $row['uri'], $row['uri'] . '#follow']);
             }
             // Cached posts of the followed accounts: a plain note, a reply to
-            // it, one behind a content warning, and one with an image.
+            // it, one behind a content warning, one with an image, one with a
+            // video and one with audio, the last two on their own sites, so
+            // shown as links.
             $object = $pdo->prepare('INSERT INTO `' . $prefix . "activitypub_remote_objects` (remote_actor_id, actor_uri, object_uri, object_type, source_activity_uri, last_activity_uri, content_html, content_text, content_hash, human_url, metadata_json, lifecycle_state, remote_published_at, remote_updated_at, fetched_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, 'Note', ?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, '2026-01-14 10:00:00', '2030-01-01 00:00:00', ?, ?)");
             foreach ([['ann', 1, '<p>Morning light on the mesa. Anyone else up this early?</p>', [], '2026-01-14 08:00:00'],
                 ['ben', 2, '<p>Up since five. The canal path was empty.</p>', ['inReplyTo' => 'https://alpha.fixture.test/users/ann/statuses/1'], '2026-01-14 08:30:00'],
                 ['ann', 3, '<p>Notes on a hard week, behind a warning.</p>', ['summary' => 'A hard week', 'sensitive' => true], '2026-01-13 20:00:00'],
-                ['ben', 4, '<p>Saguaro in bloom.</p>', ['media' => [['kind' => 'image', 'media_type' => 'image/png', 'url' => 'https://beta.fixture.test/media/saguaro.png', 'alt_text' => 'A saguaro in bloom', 'width' => 640, 'height' => 480]]], '2026-01-13 18:00:00']] as [$name, $n, $html, $metadata, $date]) {
+                ['ben', 4, '<p>Saguaro in bloom.</p>', ['media' => [['kind' => 'image', 'media_type' => 'image/png', 'url' => 'https://beta.fixture.test/media/saguaro.png', 'alt_text' => 'A saguaro in bloom', 'width' => 640, 'height' => 480]]], '2026-01-13 18:00:00'],
+                ['ann', 5, '<p>Wind over the lake, one second of it.</p>', ['media' => [['kind' => 'video', 'media_type' => 'video/mp4', 'url' => 'https://alpha.fixture.test/media/lake.mp4', 'alt_text' => 'Wind over the lake', 'width' => 1280, 'height' => 720]]], '2026-01-13 16:00:00'],
+                ['ben', 6, '<p>Cactus wrens at dawn.</p>', ['media' => [['kind' => 'audio', 'media_type' => 'audio/mpeg', 'url' => 'https://beta.fixture.test/media/wrens.mp3', 'alt_text' => '', 'width' => 0, 'height' => 0]]], '2026-01-13 14:00:00']] as [$name, $n, $html, $metadata, $date]) {
                 $uri = $actors[$name]['uri'] . '/statuses/' . $n;
                 $text = trim(strip_tags($html));
                 $object->execute([$actors[$name]['id'], $actors[$name]['uri'], $uri, $uri . '/activity', $uri . '/activity', $html, $text, hash('sha256', $text), 'https://' . $actors[$name]['host'] . '/@' . $name . '/' . $n,

@@ -243,6 +243,11 @@ function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array 
         return $result;
     }
 
+    // Each number read back from $forward and $backward is cast to int, and
+    // every loop counts up: an index that runs from the end is worked out
+    // from the count. PHP 8.4 and 8.5 with opcache's JIT miscompiled loops
+    // that count down in Editor Recovery's alignment and in Compare (a PHP
+    // bug; see docs/COMPATIBILITY.md).
     $width = $m + 1;
     $forward = array_fill(0, ($n + 1) * $width, 0);
     for ($i = 1; $i <= $n; $i++) {
@@ -251,30 +256,33 @@ function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array 
         $previous = $row - $width;
         for ($j = 1; $j <= $m; $j++) {
             if ($key === $revision[$j - 1]) {
-                $forward[$row + $j] = $forward[$previous + $j - 1] + 1;
+                $forward[$row + $j] = (int)$forward[$previous + $j - 1] + 1;
             } else {
-                $up = $forward[$previous + $j];
-                $left = $forward[$row + $j - 1];
+                $up = (int)$forward[$previous + $j];
+                $left = (int)$forward[$row + $j - 1];
                 $forward[$row + $j] = $up > $left ? $up : $left;
             }
         }
     }
+    // The same from the end: $i and $j count down as the loops count up.
     $backward = array_fill(0, ($n + 1) * $width, 0);
-    for ($i = $n - 1; $i >= 0; $i--) {
+    for ($fromEnd = 1; $fromEnd <= $n; $fromEnd++) {
+        $i = $n - $fromEnd;
         $key = $current[$i];
         $row = $i * $width;
         $next = $row + $width;
-        for ($j = $m - 1; $j >= 0; $j--) {
+        for ($fromRight = 1; $fromRight <= $m; $fromRight++) {
+            $j = $m - $fromRight;
             if ($key === $revision[$j]) {
-                $backward[$row + $j] = $backward[$next + $j + 1] + 1;
+                $backward[$row + $j] = (int)$backward[$next + $j + 1] + 1;
             } else {
-                $down = $backward[$next + $j];
-                $right = $backward[$row + $j + 1];
+                $down = (int)$backward[$next + $j];
+                $right = (int)$backward[$row + $j + 1];
                 $backward[$row + $j] = $down > $right ? $down : $right;
             }
         }
     }
-    $longest = $forward[$n * $width + $m];
+    $longest = (int)$forward[$n * $width + $m];
     foreach ($wanted as $i) {
         if (!isset($currentPlace[$i])) {
             $result[$i] = ['indexes' => [], 'moved' => false];
@@ -284,7 +292,7 @@ function bms_link_recovery_align(array $currentKeys, array $revisionKeys, array 
         $key = $current[$place];
         $indexes = [];
         for ($j = 0; $j < $m; $j++) {
-            if ($revision[$j] === $key && $forward[$place * $width + $j] + 1 + $backward[($place + 1) * $width + $j + 1] === $longest) {
+            if ($revision[$j] === $key && (int)$forward[$place * $width + $j] + 1 + (int)$backward[($place + 1) * $width + $j + 1] === $longest) {
                 $indexes[] = $revisionIndex[$j];
             }
         }

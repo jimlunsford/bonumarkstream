@@ -587,7 +587,11 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
             return $this->markdownAsHtml('[' . $this->markdownLinkText($label) . '](' . $href . ')');
         }, $html) ?? $html;
 
-        for ($level = 6; $level >= 1; $level--) {
+        // Headings from h6 to h1. The loop counts up and the level is worked
+        // out from it: PHP's JIT miscompiled loops that count down
+        // (docs/COMPATIBILITY.md).
+        for ($step = 0; $step < 6; $step++) {
+            $level = 6 - $step;
             $html = preg_replace_callback('#<h' . $level . '\b[^>]*>(.*?)</h' . $level . '>#is', function ($matches) use ($level): string {
                 $text = $this->htmlToPlainText((string)$matches[1]);
                 return $text !== '' ? "\n\n" . $this->markdownAsHtml(str_repeat('#', $level) . ' ' . $text) . "\n\n" : '';

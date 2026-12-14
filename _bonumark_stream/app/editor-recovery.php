@@ -229,10 +229,15 @@ function bms_editor_recovery_step(array $newer, array $older, array $outputs): a
     $options = [];
     foreach ($outputs['groups'] as $g => $group) {
         $first = (int)$outputs['blocks'][$group['from']][0];
-        $last = (int)$outputs['blocks'][$group['to']][1];
-        while ($last > $first && bms_editor_recovery_blank((string)($older[$last] ?? ''))) {
-            $last--;
+        $end = (int)$outputs['blocks'][$group['to']][1];
+        // The blank lines the group ends with, counted up from its end, as
+        // bms_editor_recovery_align() counts: PHP's JIT miscompiled loops
+        // that count down (docs/COMPATIBILITY.md).
+        $trailing = 0;
+        while ($trailing < $end - $first && bms_editor_recovery_blank((string)($older[$end - $trailing] ?? ''))) {
+            $trailing++;
         }
+        $last = $end - $trailing;
         $lines = array_slice($older, $first, $last - $first + 1);
         $original = implode("\n", $lines);
         $drop = [];

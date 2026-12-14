@@ -15,8 +15,11 @@
  * - a request that records its key just after another one did, between
  *   its look and its own record, gets 409 and leaves the other's record;
  * - requests sent at the same moment with one key create one post;
- * - a request that fails before its post exists releases its own record,
- *   so the same request can be sent again.
+ * - a request that fails before its post may have been saved releases its
+ *   own record, so the same request can be sent again;
+ * - a request that fails after its post was saved keeps its record with
+ *   its own answer, so a retry with the key gets that answer again and
+ *   creates no second post (Work 66E).
  *
  * The first request is held while it creates its post: the test's own
  * database transaction holds an uncommitted post with the slug the request
@@ -261,6 +264,31 @@ bts_section('A request that fails releases its own record', static function () u
     bts_check($second['status'] === 422 && $code($second) === 'content_required', 'The same request again gets the same answer, not 409 (' . $describe($second) . ')');
     $fixed = $request(['title' => 'Empty probe', 'content' => 'Now with content.'], $key);
     bts_check($fixed['status'] === 201, 'The key then serves a request that succeeds (' . $describe($fixed) . ')');
+});
+
+bts_section('A request that fails after its post was saved keeps its record', static function () use ($pdo, $prefix, $request, $records, $postsTitled, $code, $describe): void {
+    $key = 'saved-' . bin2hex(random_bytes(4));
+    $payload = ['title' => 'Saved probe', 'content' => 'Saved, then the request failed.'];
+    // Without its post_terms table the site saves the post, then fails to link it to its category.
+    $pdo->exec("RENAME TABLE `{$prefix}post_terms` TO `{$prefix}post_terms_away`");
+    try {
+        $first = $request($payload, $key);
+    } finally {
+        $pdo->exec("RENAME TABLE `{$prefix}post_terms_away` TO `{$prefix}post_terms`");
+    }
+    bts_check($first['status'] === 500 && $code($first) === 'server_error', 'The request fails after saving its post (' . $describe($first) . ')');
+    bts_check($postsTitled('Saved probe') === 1, 'Its post was saved');
+    $stored = $records($key);
+    bts_check(count($stored) === 1 && (int)$stored[0]['response_status'] === 500 && json_decode((string)$stored[0]['response_json'], true) === $first['json'], 'It kept its record, with its own answer');
+
+    $retry = $request($payload, $key);
+    bts_check($retry['status'] === 500 && $retry['json'] === $first['json'], 'A retry with the key gets the stored answer (' . $describe($retry) . ')');
+    bts_check($postsTitled('Saved probe') === 1, 'The retry created no second post');
+    $other = $request(['title' => 'Saved probe', 'content' => 'Other content.'], $key);
+    bts_check($other['status'] === 409 && $code($other) === 'idempotency_key_conflict', 'Other content with the key gets 409 idempotency_key_conflict (' . $describe($other) . ')');
+    bts_check($records($key) === $stored, 'The stored answer is unchanged');
+    $fresh = $request($payload, 'saved-new-' . bin2hex(random_bytes(4)));
+    bts_check($fresh['status'] === 201 && $postsTitled('Saved probe') === 2, 'The same request with a new key creates a post (' . $describe($fresh) . ')');
 });
 
 bts_finish('API idempotency test');

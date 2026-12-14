@@ -46,6 +46,11 @@ require_once dirname(__DIR__) . '/markdown.php';
  * tags. replaceStructures() writes only the lists, tables, and definition
  * lists of a WordPress post, whose other HTML the WordPress importer
  * converts.
+ *
+ * Every loop counts up. A loop that runs from the end, over the open
+ * elements or a list of children or digits, works out its index from the
+ * count: PHP's JIT miscompiled loops that count down (a PHP bug; see
+ * docs/COMPATIBILITY.md).
  */
 final class BMS_HtmlMarkdown
 {
@@ -370,13 +375,14 @@ final class BMS_HtmlMarkdown
     {
         $this->written = $this->next;
         $children = $this->nodes[0][self::CHILDREN];
-        $last = count($children) - 1;
-        if ($open !== null && ($children[$last] ?? null) === $open) {
-            $last--;
-        }
-        for ($cut = $last; $cut >= 0; $cut--) {
-            $child = $children[$cut];
+        $count = count($children);
+        // The open element, when it is the last child, is not read yet.
+        $skip = $open !== null && ($children[$count - 1] ?? null) === $open ? 1 : 0;
+        $cut = -1;
+        for ($fromEnd = $skip; $fromEnd < $count; $fromEnd++) {
+            $child = $children[$count - 1 - $fromEnd];
             if (is_int($child) && $this->nodes[$child][self::NAME] !== 'li' && (isset(self::BLOCK[$this->nodes[$child][self::NAME]]) || $this->nodes[$child][self::HOLDS_BLOCK])) {
+                $cut = $count - 1 - $fromEnd;
                 break;
             }
         }
@@ -478,8 +484,9 @@ final class BMS_HtmlMarkdown
     /** Marks the open elements as holding a block, from the innermost out to one already marked. @param list<int> $stack */
     private function markHoldsBlock(array $stack): void
     {
-        for ($index = count($stack) - 1; $index > 0 && !$this->nodes[$stack[$index]][self::HOLDS_BLOCK]; $index--) {
-            $this->nodes[$stack[$index]][self::HOLDS_BLOCK] = true;
+        $top = count($stack) - 1;
+        for ($fromTop = 0; $fromTop < $top && !$this->nodes[$stack[$top - $fromTop]][self::HOLDS_BLOCK]; $fromTop++) {
+            $this->nodes[$stack[$top - $fromTop]][self::HOLDS_BLOCK] = true;
         }
     }
 
@@ -493,7 +500,9 @@ final class BMS_HtmlMarkdown
      */
     private function closeWithin(array &$stack, array $names, array $scope, int $at): void
     {
-        for ($index = count($stack) - 1; $index > 0; $index--) {
+        $top = count($stack) - 1;
+        for ($fromTop = 0; $fromTop < $top; $fromTop++) {
+            $index = $top - $fromTop;
             $name = $this->nodes[$stack[$index]][self::NAME];
             if (isset($names[$name])) {
                 while (count($stack) > $index) {
@@ -515,7 +524,9 @@ final class BMS_HtmlMarkdown
             $this->startTag($stack, 'br', '', $at, $after);
             return;
         }
-        for ($index = count($stack) - 1; $index > 0; $index--) {
+        $top = count($stack) - 1;
+        for ($fromTop = 0; $fromTop < $top; $fromTop++) {
+            $index = $top - $fromTop;
             $open = $this->nodes[$stack[$index]][self::NAME];
             if ($open === $name) {
                 while (count($stack) > $index + 1) {
@@ -915,7 +926,9 @@ final class BMS_HtmlMarkdown
 
     private static function nextNumber(string $number): string
     {
-        for ($index = strlen($number) - 1; $index >= 0; $index--) {
+        $length = strlen($number);
+        for ($fromEnd = 0; $fromEnd < $length; $fromEnd++) {
+            $index = $length - 1 - $fromEnd;
             if ($number[$index] !== '9') {
                 $number[$index] = (string)((int)$number[$index] + 1);
                 return $number;

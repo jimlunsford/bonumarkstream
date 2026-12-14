@@ -84,17 +84,22 @@ ml_open_document($data, [
 
                       <?php if ($media): ?>
                         <div class="following-media stream-card-media<?= count($media) > 1 ? ' is-gallery' : '' ?>">
-                          <?php foreach ($media as $attachment): ?>
-                            <?php if ((string)($attachment['kind'] ?? '') === 'image'): ?>
+                          <?php foreach ($media as $attachment):
+                            $kind = (string)($attachment['kind'] ?? '');
+                            $altText = (string)($attachment['alt_text'] ?? '');
+                          ?>
+                            <?php if ($kind === 'image'): ?>
                               <a href="<?= $h((string)$attachment['url']) ?>" rel="nofollow noopener noreferrer">
-                                <img src="<?= $h((string)$attachment['url']) ?>" alt="<?= $h((string)($attachment['alt_text'] ?? '')) ?>" loading="lazy" decoding="async" referrerpolicy="no-referrer"<?= (int)($attachment['width'] ?? 0) > 0 ? ' width="' . (int)$attachment['width'] . '"' : '' ?><?= (int)($attachment['height'] ?? 0) > 0 ? ' height="' . (int)$attachment['height'] . '"' : '' ?>>
+                                <img src="<?= $h((string)$attachment['url']) ?>" alt="<?= $h($altText) ?>" loading="lazy" decoding="async" referrerpolicy="no-referrer"<?= (int)($attachment['width'] ?? 0) > 0 ? ' width="' . (int)$attachment['width'] . '"' : '' ?><?= (int)($attachment['height'] ?? 0) > 0 ? ' height="' . (int)$attachment['height'] . '"' : '' ?>>
                               </a>
-                            <?php elseif ((string)($attachment['kind'] ?? '') === 'video'): ?>
+                            <?php elseif (empty($attachment['player'])): ?>
+                              <a class="following-media-link stream-doc-chip" href="<?= $h((string)$attachment['url']) ?>" rel="nofollow noopener noreferrer"><?= $h($altText !== '' ? $altText : ($kind === 'video' ? 'Video' : 'Audio')) ?></a>
+                            <?php elseif ($kind === 'video'): ?>
                               <video controls preload="metadata" playsinline referrerpolicy="no-referrer"><source src="<?= $h((string)$attachment['url']) ?>" type="<?= $h((string)($attachment['media_type'] ?? '')) ?>"></video>
-                              <?php if ((string)($attachment['alt_text'] ?? '') !== ''): ?><p class="following-media-alt"><?= $h((string)$attachment['alt_text']) ?></p><?php endif; ?>
+                              <?php if ($altText !== ''): ?><p class="following-media-alt"><?= $h($altText) ?></p><?php endif; ?>
                             <?php else: ?>
                               <audio controls preload="metadata"><source src="<?= $h((string)$attachment['url']) ?>" type="<?= $h((string)($attachment['media_type'] ?? '')) ?>"></audio>
-                              <?php if ((string)($attachment['alt_text'] ?? '') !== ''): ?><p class="following-media-alt"><?= $h((string)$attachment['alt_text']) ?></p><?php endif; ?>
+                              <?php if ($altText !== ''): ?><p class="following-media-alt"><?= $h($altText) ?></p><?php endif; ?>
                             <?php endif; ?>
                           <?php endforeach; ?>
                         </div>

@@ -1856,6 +1856,19 @@ function bms_api_smoke_verify_activitypub_stage6(): void
         || array_key_exists('document_json', $frontendRow) || array_key_exists('metadata_json', $frontendRow)) {
         throw new RuntimeException('The Stage 6.5 theme presentation model exposed invalid, unsafe, or raw remote state.');
     }
+    // Pages play audio and video only from the site itself: Following gives
+    // a player only to video and audio at the site's own address
+    // (https://example.test here), and shows the rest as links (Work 66E).
+    $mediaPresentation = bms_activitypub_following_presentation_row(['lifecycle_state' => 'active', 'metadata_json' => json_encode(['media' => [
+        ['kind' => 'video', 'media_type' => 'video/mp4', 'url' => 'https://example.test/media/clip.mp4'],
+        ['kind' => 'audio', 'media_type' => 'audio/mpeg', 'url' => 'https://example.test/media/clip.mp3'],
+        ['kind' => 'video', 'media_type' => 'video/mp4', 'url' => 'https://media.remote.example/clip.mp4'],
+        ['kind' => 'audio', 'media_type' => 'audio/mpeg', 'url' => 'https://example.test:8443/media/clip.mp3'],
+        ['kind' => 'image', 'media_type' => 'image/png', 'url' => 'https://example.test/media/photo.png'],
+    ]], JSON_UNESCAPED_SLASHES)]);
+    if (array_column($mediaPresentation['media'], 'player') !== [true, true, false, false, false]) {
+        throw new RuntimeException('Following gives a player to video or audio the site does not hold, or none to what it holds.');
+    }
     $remoteNote['content'] = '<p>Stage 6 updated remote Note.</p>';
     $update = ['id' => $actors['owner-target']['uri'] . '/activities/update-note', 'type' => 'Update', 'actor' => $actors['owner-target']['uri'], 'object' => $remoteNote];
     if (($send($update, 'owner-target')['result_code'] ?? '') !== 'remote_note_updated') {

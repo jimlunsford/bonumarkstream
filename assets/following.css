@@ -23,6 +23,7 @@
 .following-content,
 .following-content a,
 .following-media-alt,
+.following-media-link,
 .following-action-error {
   overflow-wrap: anywhere;
 }
