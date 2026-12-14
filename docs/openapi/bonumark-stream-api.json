@@ -21,7 +21,7 @@
       "get": {
         "operationId": "getApiStatus",
         "summary": "Get Remote Posting API status",
-        "description": "Without a token, confirms only that the site runs the Bonumark Stream API. With a valid bearer token while the API is enabled, also returns the version, API settings, endpoint URLs, and token metadata.",
+        "description": "Without a bearer token, confirms only that the site runs the Bonumark Stream API. With a valid bearer token that has status:read, while the API is enabled, also returns the version, API settings, endpoint URLs, and token metadata. Any other bearer token gets an error, such as 401 or 403.",
         "security": [],
         "responses": {
           "200": {
@@ -66,13 +66,13 @@
       "post": {
         "operationId": "createStreamPost",
         "summary": "Create a stream post",
-        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media or upload/embed JSON image media with media:upload. Embeds at most four media items. A refused post stores no media.",
+        "description": "Creates a draft by default. Direct publishing requires Admin approval, stream:publish scope, and publish confirmation when required. Can embed existing media, or upload or import images with media:upload. Embeds at most four media items. A refused post stores no media.",
         "parameters": [
           {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
-            "description": "Unique request key used to prevent duplicate posts on retry.",
+            "description": "Unique request key used to prevent duplicate posts on retry. Only ASCII letters, digits, '.', '_', ':' and '-' are kept, up to 120 of them, and letter case is ignored: order/1, order1 and ORDER1 are one key. A key with none of those characters turns idempotency off.",
             "schema": {
               "type": "string",
               "maxLength": 120
@@ -161,7 +161,7 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "409": {
-            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response). A key's record expires 24 hours after it is recorded: a key whose request ended without answering stays processing until then, and is then taken as new.",
+            "description": "Idempotency key taken: idempotency_key_conflict (the key was used for other content, or for the same content sent to another spelling of this path, such as /api/v1/stream/posts/) or idempotency_key_processing (a request with the key is still creating its post; send the request again after it answers to get the stored response). A key whose request ended without answering stays processing for 24 hours after it was recorded, and is then taken as new. An answered key keeps its answer for at least 24 hours.",
             "content": {
               "application/json": {
                 "schema": {
@@ -171,7 +171,7 @@
             }
           },
           "413": {
-            "description": "Too large: payload_too_large (the request body), media_too_large (an uploaded image), content_too_large (the post is longer than 5,000 characters, counting the Markdown of any embedded media), or post_too_large (the post's document).",
+            "description": "Too large: payload_too_large (the request body), media_too_large (a base64 image in media_upload or media_uploads over the site's media upload limit; an imported image over its limit gets 422 media_import_failed or media_upload_invalid), content_too_large (the post is longer than 5,000 characters, counting the Markdown of any embedded media), or post_too_large (the post's document).",
             "content": {
               "application/json": {
                 "schema": {
@@ -300,7 +300,37 @@
         ],
         "responses": {
           "200": {
-            "description": "Stream post or paginated Stream catalog."
+            "description": "Stream post or paginated Stream catalog: with id, the published post; without it, one page of the catalog. Only the catalog sends the X-Bonumark-Total and X-Bonumark-Total-Pages headers.",
+            "headers": {
+              "X-Bonumark-Total": {
+                "description": "Published posts that match the filters, on every page. Sent with the catalog only.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "X-Bonumark-Total-Pages": {
+                "description": "Pages of the catalog at this per_page, at least 1. Sent with the catalog only.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StreamPostReadResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StreamPostCatalogResponse"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -395,10 +425,17 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "413": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "description": "Too large: payload_too_large (the request body) or media_too_large (a JSON base64 image over the site's media upload limit). A multipart upload over that limit gets 422 media_upload_invalid instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "422": {
-            "description": "Refused upload: media_file_required (a request that is not JSON, such as a multipart upload, has no file), media_filename_required (a JSON upload has no filename), media_content_required, placeholder_media_rejected, alt_text_invalid, or media_upload_invalid.",
+            "description": "Refused upload: media_file_required (a request that is not JSON, such as a multipart upload, has no file), media_filename_required (a JSON upload has no filename), media_content_required, placeholder_media_rejected, alt_text_invalid, or media_upload_invalid (including a multipart upload over the site's media upload limit).",
             "content": {
               "application/json": {
                 "schema": {
@@ -476,7 +513,14 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "413": {
-            "$ref": "#/components/responses/ErrorResponse"
+            "description": "Too large: payload_too_large (the request body is over 32 KB). An image over the 8 MB import limit gets 422 media_import_failed, and one over the site's media upload limit 422 media_upload_invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "422": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -522,7 +566,7 @@
         }
       },
       "MethodNotAllowed": {
-        "description": "The path does not serve the request's method: code method_not_allowed. The Allow header lists the methods the path serves.",
+        "description": "The path does not serve the request's method: code method_not_allowed. The Allow header lists the methods the path serves. /api/v1/status and /api/v1/stream/posts also serve HEAD, which this schema leaves out: it answers with the headers a GET gets, without the body.",
         "headers": {
           "Allow": {
             "description": "The methods the path serves, such as GET, HEAD.",
@@ -540,7 +584,7 @@
         }
       },
       "RateLimited": {
-        "description": "The token or the client address has made as many requests in the last minute on this endpoint as the API rate limit allows: code rate_limited. Each endpoint counts on its own, however its address is spelled; a GET and a POST to /api/v1/stream/posts count together. While a site's upgrade waits for its database migration, every request with a token gets this answer. The Retry-After header gives the seconds to wait.",
+        "description": "Code rate_limited: in the last minute, on this endpoint, the token has sent as many requests as the API rate limit allows, counting requests this limit refused, or the client address has had as many requests fail authentication (no token, or one that matches no active token). The address is checked first, so a valid token is refused too while its address is at the limit. A request without a token is never refused with 429. Each endpoint counts on its own, however its address is spelled; a GET and a POST to /api/v1/stream/posts count together. While a site's upgrade waits for its database migration, every request with a token gets this answer. The Retry-After header gives the seconds to wait.",
         "headers": {
           "Retry-After": {
             "description": "Whole seconds, at least 1, until a request is taken again. While the upgrade waits for its migration, 60.",
@@ -562,7 +606,7 @@
     "schemas": {
       "StatusResponse": {
         "type": "object",
-        "description": "Without a valid bearer token, only ok, api, and authenticated are returned. The version, API settings, capabilities, endpoints, and token metadata are returned only to an authenticated request while the API is enabled.",
+        "description": "Without a bearer token, only ok, api, and authenticated are returned, whether the API is enabled or not. The version, API settings, capabilities, endpoints, and token metadata are returned only to a request with a valid bearer token that has status:read, while the API is enabled. Any other request with a bearer token gets an error, not this response: 401 invalid_bearer_token for a token that matches no active token, 403 missing_scope for one without status:read, 403 remote_posting_disabled while the API is disabled, and 429 rate_limited past the rate limit.",
         "required": [
           "ok",
           "api",
@@ -704,7 +748,7 @@
       },
       "CreateStreamPostRequest": {
         "type": "object",
-        "description": "A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post cannot be saved after its media was stored, that media is removed. Existing media is embedded by its ID or address: with media:read, any media library item; without it, only media the token uploaded itself.",
+        "description": "A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post fails before it is saved, after its media was stored, that media is removed, but an error on the site while the post is being saved keeps it, since the post may have been saved. Existing media is embedded by its ID or address: with media:read, any media library item; without it, only media the token uploaded itself.",
         "required": [],
         "properties": {
           "content": {
@@ -742,12 +786,12 @@
           "client_request_id": {
             "type": "string",
             "maxLength": 120,
-            "description": "Client request ID. Also used as an idempotency key when Idempotency-Key is not sent."
+            "description": "Client request ID, shown in the audit log, which keeps up to 80 characters. Also used as the idempotency key, up to 120 characters, when neither Idempotency-Key nor idempotency_key is sent; it is read as Idempotency-Key is."
           },
           "idempotency_key": {
             "type": "string",
             "maxLength": 120,
-            "description": "Payload idempotency key. Header is preferred."
+            "description": "Payload idempotency key, used when Idempotency-Key is not sent, and read as Idempotency-Key is. Header is preferred."
           },
           "title": {
             "type": "string",
@@ -862,11 +906,11 @@
           },
           "scheduled_at": {
             "type": "string",
-            "description": "Future scheduled publish time in the site timezone, for scheduled posts. Example: 2026-06-25T09:30."
+            "description": "Scheduled publish time in the site timezone, for scheduled posts, written YYYY-MM-DDTHH:MM or YYYY-MM-DD HH:MM with optional seconds. Example: 2026-06-25T09:30. A time with Z or a UTC offset, or one not more than 60 seconds ahead, is refused with invalid_scheduled_at (422)."
           },
           "publish_at": {
             "type": "string",
-            "description": "Alias for scheduled_at."
+            "description": "Alias for scheduled_at, read the same way."
           },
           "media_display": {
             "type": "string",
@@ -906,6 +950,8 @@
           "filename",
           "edit_url",
           "public_url",
+          "scheduled_at",
+          "scheduled_for",
           "embedded_media",
           "media_position",
           "media_display",
@@ -961,14 +1007,14 @@
               "string",
               "null"
             ],
-            "description": "UTC scheduled timestamp for scheduled posts."
+            "description": "For a scheduled post, its time in UTC, written YYYY-MM-DD HH:MM:SS. Null for any other post."
           },
           "scheduled_for": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Human-readable scheduled time in the site timezone."
+            "description": "For a scheduled post, the same time written for people in the site timezone. Null for any other post."
           },
           "media_display": {
             "type": "string",
@@ -1232,8 +1278,10 @@
                 "type": "string",
                 "enum": [
                   "library",
-                  "uploaded"
-                ]
+                  "uploaded",
+                  "imported"
+                ],
+                "description": "library: a media library item the post references; uploaded: an image the post uploaded; imported: an image the post imported by URL, which also has source_url."
               }
             },
             "required": [
@@ -1286,7 +1334,300 @@
           },
           "client_request_id": {
             "type": "string",
-            "maxLength": 120
+            "maxLength": 80,
+            "description": "Request ID shown in the audit log of POST /api/v1/media/import, which keeps up to 80 characters. Media imports have no idempotency."
+          }
+        }
+      },
+      "StreamPostReadResponse": {
+        "type": "object",
+        "description": "GET /api/v1/stream/posts with id: one published post.",
+        "required": [
+          "ok",
+          "post"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "post": {
+            "$ref": "#/components/schemas/PublishedStreamPost"
+          }
+        }
+      },
+      "StreamPostCatalogResponse": {
+        "type": "object",
+        "description": "GET /api/v1/stream/posts without id: one page of the catalog.",
+        "required": [
+          "ok",
+          "posts",
+          "pagination",
+          "filters"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishedStreamPost"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": [
+              "page",
+              "per_page",
+              "returned",
+              "total",
+              "total_pages"
+            ],
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "per_page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "returned": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Posts on this page."
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Published posts that match the filters, on every page."
+              },
+              "total_pages": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "filters": {
+            "type": "object",
+            "description": "The filters the catalog used, normalized.",
+            "required": [
+              "status",
+              "orderby",
+              "order",
+              "modified_after",
+              "include_html"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "published"
+              },
+              "orderby": {
+                "type": "string",
+                "enum": [
+                  "id",
+                  "created_at",
+                  "updated_at",
+                  "published_at"
+                ]
+              },
+              "order": {
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ]
+              },
+              "modified_after": {
+                "type": "string",
+                "description": "The modified_after sent, as an ISO-8601 time in UTC, or an empty string."
+              },
+              "include_html": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "PublishedStreamPost": {
+        "type": "object",
+        "description": "A published Stream post as GET /api/v1/stream/posts returns it.",
+        "required": [
+          "id",
+          "type",
+          "title",
+          "slug",
+          "status",
+          "permalink",
+          "description",
+          "category",
+          "tags",
+          "content",
+          "content_hash",
+          "is_pinned",
+          "pinned_at",
+          "published_at",
+          "modified_at",
+          "created_at",
+          "metadata"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "Stable database ID."
+          },
+          "type": {
+            "type": "string",
+            "const": "stream"
+          },
+          "title": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "const": "published"
+          },
+          "permalink": {
+            "type": "string",
+            "description": "The post's public address."
+          },
+          "description": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/StreamPostTerm"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamPostTerm"
+            }
+          },
+          "content": {
+            "type": "object",
+            "required": [
+              "markdown"
+            ],
+            "properties": {
+              "markdown": {
+                "type": "string"
+              },
+              "html": {
+                "type": "string",
+                "description": "Rendered HTML, sent only with include_html."
+              }
+            }
+          },
+          "content_hash": {
+            "type": "string",
+            "description": "SHA-256, in hexadecimal, of the post's content."
+          },
+          "is_pinned": {
+            "type": "boolean"
+          },
+          "pinned_at": {
+            "type": "string",
+            "description": "ISO-8601 time in UTC, or an empty string."
+          },
+          "published_at": {
+            "type": "string",
+            "description": "ISO-8601 time in UTC, or an empty string."
+          },
+          "modified_at": {
+            "type": "string",
+            "description": "ISO-8601 time in UTC, or an empty string."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "ISO-8601 time in UTC, or an empty string."
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Public metadata.",
+            "properties": {
+              "date_published": {
+                "type": "string"
+              },
+              "stream_created_at": {
+                "type": "string"
+              },
+              "seo_title": {
+                "type": "string"
+              },
+              "robots": {
+                "type": "string"
+              },
+              "featured_media": {
+                "type": "string"
+              },
+              "media_gallery": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "link_preview_url": {
+                "type": "string"
+              },
+              "link_preview_title": {
+                "type": "string"
+              },
+              "link_preview_description": {
+                "type": "string"
+              },
+              "link_preview_image": {
+                "type": "string"
+              },
+              "link_preview_site_name": {
+                "type": "string"
+              },
+              "location": {
+                "type": "object",
+                "description": "The public location labels selected for the post, sent only when the post shows a location. Saved place IDs and coordinates are not returned.",
+                "properties": {
+                  "mode": {
+                    "type": "string"
+                  },
+                  "primary": {
+                    "type": "string"
+                  },
+                  "secondary": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "StreamPostTerm": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "slug"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "0 for a category the post stores without a category term."
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
           }
         }
       }

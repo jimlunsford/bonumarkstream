@@ -217,8 +217,8 @@ Expected result includes a ready-to-use Markdown image embed:
 {
   "ok": true,
   "media": {
-    "url": "https://your-site.example/media/2026/06/example.png",
-    "markdown": "![Example uploaded image](https://your-site.example/media/2026/06/example.png)"
+    "url": "https://your-site.example/media/2026/06/bms-5f0c3a9e81d24b7c6e19a0f3.png",
+    "markdown": "![Example uploaded image](https://your-site.example/media/2026/06/bms-5f0c3a9e81d24b7c6e19a0f3.png)"
   }
 }
 ```
@@ -293,7 +293,7 @@ Expected result:
     "embedded_media": [
       {
         "media_id": 42,
-        "url": "https://your-site.example/media/2026/06/example.png",
+        "url": "https://your-site.example/media/2026/06/bms-5f0c3a9e81d24b7c6e19a0f3.png",
         "source": "uploaded"
       }
     ],

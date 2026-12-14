@@ -151,7 +151,7 @@ bms_admin_header('Remote Posting', [
       </div>
       <div class="settings-field-grid">
         <div class="settings-field-card"><label for="remote_posting_default_status">Default remote post status</label><select id="remote_posting_default_status" name="remote_posting_default_status"><option value="draft" <?= $defaultStatus === 'draft' ? 'selected' : '' ?>>Draft</option><option value="published" <?= $defaultStatus === 'published' ? 'selected' : '' ?> <?= $directPublishEnabled ? '' : 'disabled' ?>>Published</option></select><p class="field-help">Explicit published and scheduled requests still require direct publishing and the publish scope.</p></div>
-        <div class="settings-field-card"><label for="remote_posting_rate_limit_per_minute">Rate limit per token per minute</label><input type="number" id="remote_posting_rate_limit_per_minute" name="remote_posting_rate_limit_per_minute" min="5" max="600" value="<?= (int)$rateLimit ?>"><p class="field-help">Protects endpoints from loops and abuse. Allowed range is 5 to 600.</p></div>
+        <div class="settings-field-card"><label for="remote_posting_rate_limit_per_minute">Rate limit per token per minute</label><input type="number" id="remote_posting_rate_limit_per_minute" name="remote_posting_rate_limit_per_minute" min="5" max="600" value="<?= (int)$rateLimit ?>"><p class="field-help">The requests one token may send to each endpoint in a minute, from 5 to 600. Protects endpoints from loops and abuse.</p></div>
       </div>
       <div class="settings-save-bar"><div><strong>Save remote posting settings</strong><p class="meta">The API uses the updated rules immediately.</p></div><button type="submit">Save remote posting settings</button></div>
     </form>
