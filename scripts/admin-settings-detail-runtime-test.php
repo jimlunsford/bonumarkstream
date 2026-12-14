@@ -316,6 +316,10 @@ $row=$pdo->query("SELECT * FROM `{$prefix}api_tokens` ORDER BY id DESC LIMIT 1")
 bts_expect($r['status']===200&&strlen($plain)>30&&is_array($row)&&$row['token_hash']!==$plain&&!str_contains(json_encode($row),$plain),'Token is visible once and stored only as a hash');
 bts_expect(count(json_decode($row['scopes_json'],true))===5&&str_starts_with($row['expires_at'],'2099-01-01'),'All five scopes and expiry are preserved');
 $html=$get('remote-posting')['body'];bts_expect(!str_contains($html,$plain)&&str_contains($html,'remote-posting.php?revoke_token='.(int)$row['id']),'Reload hides full token and links to revoke review');
+// The direct publishing help says what the API does when it is off: a
+// request to publish or schedule is refused, not saved as a draft.
+$help=preg_match('#<strong>Allow direct remote publishing</strong><small>(.*?)</small>#s',$html,$match)===1?trim(html_entity_decode(strip_tags($match[1]),ENT_QUOTES,'UTF-8')):'';
+bts_check($help==='When off, remote Stream Posts are saved as drafts. A request to publish or schedule a post is refused with remote_publish_disabled, and no post is created.','Direct publishing help says a request to publish or schedule is refused while it is off: '.bts_show($help));
 // Security is a settings hub with live state, not a redirect to System
 // Check: six cards, each opening the setting responsible, and API tokens
 // counting the active tokens.
