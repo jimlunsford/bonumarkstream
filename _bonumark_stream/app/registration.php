@@ -577,15 +577,7 @@ function bms_registration_resend_verification(string $usernameOrEmail): string
         throw new RuntimeException('Too many verification email requests. Try again later.');
     }
 
-    $username = bms_normalize_username($needle);
-    $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('users') . ' WHERE status = :status AND (username = :username OR email = :email) ORDER BY CASE WHEN username = :username_rank THEN 0 ELSE 1 END ASC, id ASC LIMIT 1');
-    $stmt->execute([
-        'status' => 'pending',
-        'username' => $username,
-        'email' => strtolower($needle),
-        'username_rank' => $username,
-    ]);
-    $user = $stmt->fetch();
+    $user = bms_find_user_by_username_or_email($needle, 'pending');
 
     if (is_array($user) && trim((string)($user['email_verified_at'] ?? '')) === '' && bms_registration_resend_account_allowed((int)$user['id'])) {
         try {
