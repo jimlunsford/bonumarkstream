@@ -47,7 +47,8 @@
 //                picker closed, and the picker's selected tab
 //   places       Local Places' Find nearby (feedback, results), its layout
 //                at 1440 and 390 pixels, and Find nearby where the device
-//                refuses location; the place editor (its preview empty,
+//                refuses location, there and in the Stream Post editor's
+//                picker (refusedPicker); the place editor (its preview empty,
 //                with a typed name and cleared, the nearby check's status and
 //                results, and its layout); the Stream Post editor's picker
 //                (status, a nearby result's style, the place it selected);
@@ -76,7 +77,8 @@
 //   menu         where a click inside an open post actions menu, then on a
 //                blank part of the card, leaves the page
 //   profile      the Profile editor's links, Featured work and photos
-//                editors, and Robin's blank starter rows
+//                editors (with where focus is after a photo moves to the
+//                top, back, and to the bottom), and Robin's blank starter rows
 //   viewer       the Profile's photos in their grid, and the photo viewer
 //                on them and on a post's gallery: what it shows, keys and
 //                buttons, focus, its boxes, the open class and overflow of
@@ -575,6 +577,19 @@ const editorState = (element, selectors) => {
           ready: !document.querySelector('[data-places-nearby-find]').disabled,
         };
       });
+      // The Stream Post editor's picker (assets/local-places.js): its Find
+      // nearby can be pressed again after the refusal (Work 66D).
+      await other.goto(base + '/admin/edit.php?id=' + args.postId);
+      await other.locator('.editor-location-card [data-side-card-toggle]').waitFor({state: 'attached'});
+      if (await other.locator('.editor-location-card.is-collapsed').count()) {
+        await other.locator('.editor-location-card [data-side-card-toggle]').click();
+      }
+      await other.locator('.editor-location-card [data-place-nearby]').click();
+      await settled('.editor-location-card [data-place-status]', 'Finding', other);
+      result.places.refusedPicker = await other.evaluate(() => ({
+        text: document.querySelector('.editor-location-card [data-place-status]').textContent.trim(),
+        ready: !document.querySelector('.editor-location-card [data-place-nearby]').disabled,
+      }));
       await refused.close();
     });
     await step('place-edit.php', async () => {
@@ -1077,6 +1092,30 @@ const editorState = (element, selectors) => {
           };
         }));
         result.profile.photos = {initial: await state()};
+        // Focus after a move (Work 66D): the button pressed keeps it, unless
+        // the move disabled it at the top or the bottom; then the row's other
+        // move button takes it. Each move is undone, so the order below is
+        // the order the page opened with.
+        const focused = () => editor.evaluate((element) => {
+          const active = document.activeElement;
+          const list = Array.from(element.querySelectorAll('[data-profile-photo-row]')).filter((row) => !row.hidden);
+          const row = active && active.closest ? active.closest('[data-profile-photo-row]') : null;
+          return {
+            control: active && active.tagName === 'BUTTON' ? active.textContent.trim() : (active ? active.tagName.toLowerCase() : ''),
+            row: list.indexOf(row),
+            photo: row ? (row.querySelector('[data-profile-photo-alt]').value || '(new)') : '',
+            disabled: Boolean(active && active.disabled),
+          };
+        });
+        result.profile.photos.focus = {};
+        await rows.nth(1).getByRole('button', {name: 'Move up', exact: true}).click();
+        result.profile.photos.focus.top = await focused();
+        await rows.nth(0).getByRole('button', {name: 'Move down', exact: true}).click();
+        result.profile.photos.focus.back = await focused();
+        await rows.nth(1).getByRole('button', {name: 'Move down', exact: true}).click();
+        result.profile.photos.focus.bottom = await focused();
+        await rows.nth(2).getByRole('button', {name: 'Move up', exact: true}).click();
+        result.profile.photos.focus.order = (await state()).photos;
         await rows.nth(0).getByRole('button', {name: 'Move down', exact: true}).click();
         result.profile.photos.down = await state();
         await rows.nth(2).getByRole('button', {name: 'Move up', exact: true}).click();

@@ -3421,9 +3421,14 @@
         form.appendChild(keyField);
       }
       const autosaveUrl = root.getAttribute('data-autosave-url') || '';
+      // The server keeps an autosave's time in UTC and sends it without a
+      // zone ("2026-12-14 15:04:05"); a browser would read that as its own
+      // local time. A time without a zone is read as UTC.
       function parseAutosaveTimestamp(value) {
         if (!value) { return 0; }
-        const normalized = String(value).indexOf('T') === -1 ? String(value).replace(' ', 'T') : String(value);
+        let normalized = String(value).trim();
+        if (normalized.indexOf('T') === -1) { normalized = normalized.replace(' ', 'T'); }
+        if (/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(normalized)) { normalized += 'Z'; }
         const parsed = Date.parse(normalized);
         return Number.isNaN(parsed) ? 0 : parsed;
       }
@@ -3613,7 +3618,7 @@
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
             saved.source = 'browser';
-            showRestoreBanner(saved, 'Restored local browser backup from ' + new Date(saved.savedAt || Date.now()).toLocaleString(), 'browser');
+            showRestoreBanner(saved, 'Restored local browser backup from ' + new Date(parseAutosaveTimestamp(saved.savedAt) || Date.now()).toLocaleString(), 'browser');
             return true;
           }
         } catch (error) {}
@@ -3632,7 +3637,7 @@
                 markdown: data.autosave.markdown,
                 savedAt: data.autosave.updated_at,
                 source: 'server'
-              }, 'Restored server autosave from ' + new Date(data.autosave.updated_at || Date.now()).toLocaleString(), 'server');
+              }, 'Restored server autosave from ' + new Date(parseAutosaveTimestamp(data.autosave.updated_at) || Date.now()).toLocaleString(), 'server');
               return true;
             }
             return false;

@@ -291,6 +291,12 @@
         knownLikeEndpoint = endpoint;
         return json;
       }).catch(function (error) {
+        // An endpoint that answered and refused, such as a limit or a
+        // missing form token, has spoken for the site: the next endpoint
+        // is tried only when this one is missing, broken or unreachable.
+        if (error && error.endpointRecoverable === false) {
+          throw error;
+        }
         lastError = error;
         return next();
       });

@@ -71,7 +71,9 @@
  *   styles the Stream Post editor's picker and its add-place dialog; the
  *   directory's search and category filter (over HTTP), its records and
  *   search form at 1440 and 390 pixels, and the message when the device
- *   refuses location; the place editor's preview before a name is typed,
+ *   refuses location, after which Find nearby can be pressed again there
+ *   and in the Stream Post editor's picker (Work 66D); the place editor's
+ *   preview before a name is typed,
  *   with one and cleared, and its layout; Delete Place, which asks for the
  *   exact name (over HTTP) while posts keep their location text; and the
  *   add-place dialog, which asks only for a name and a public label.
@@ -96,7 +98,8 @@
  *   menu stays on the page.
  * - The Profile editor's links, Featured work and photos editors: Add,
  *   Remove, limits, blank starter rows, type-dependent fields, reordering,
- *   and the order the Profile saves.
+ *   where focus goes after a photo moves (Work 66D), and the order the
+ *   Profile saves.
  * - The Profile's photos in their gallery grid, and the photo viewer on them
  *   and on a post's gallery: what it shows, the arrow keys, Previous, Escape
  *   and Close, focus, its boxes, the open class and overflow of the body and
@@ -615,6 +618,9 @@ bts_section('Scripts each page loads', static function () use ($source): void {
     $refused = (array)($places['refused'] ?? []);
     bts_check(($refused['text'] ?? '') === 'Location permission was denied. Allow location access for this site, then try again.' && !empty($refused['error']) && ($refused['color'] ?? '') === $token('--admin-danger') && !empty($refused['results']) && !empty($refused['ready']),
         "Local Places: when the device refuses location, Find nearby says so as an error and can be tried again (\"" . ($refused['text'] ?? '') . '", ' . ($refused['color'] ?? '') . ')');
+    $refusedPicker = (array)($places['refusedPicker'] ?? []);
+    bts_check(($refusedPicker['text'] ?? '') === 'Location permission was denied or the device could not provide a location.' && ($refusedPicker['ready'] ?? false) === true,
+        "The Stream Post editor's Local Places picker: when the device refuses location, Find nearby says so and can be pressed again (\"" . ($refusedPicker['text'] ?? '') . '", ' . (($refusedPicker['ready'] ?? false) ? 'ready' : 'still disabled') . ')');
     $editor = (array)($places['editor'] ?? []);
     $empty = (array)($editor['empty'] ?? []);
     $filled = (array)($editor['filled'] ?? []);
@@ -837,6 +843,12 @@ bts_section('Public interactions in Chrome', static function () use ($source): v
     $violet = 'A violet evening';
     $golden = 'A golden morning';
     $teal = 'A teal afternoon';
+    $photoFocus = (array)($photos['focus'] ?? []);
+    bts_check(($photoFocus['top'] ?? null) === ['control' => 'Move down', 'row' => 0, 'photo' => $golden, 'disabled' => false]
+        && ($photoFocus['back'] ?? null) === ['control' => 'Move down', 'row' => 1, 'photo' => $golden, 'disabled' => false]
+        && ($photoFocus['bottom'] ?? null) === ['control' => 'Move up', 'row' => 2, 'photo' => $golden, 'disabled' => false]
+        && ($photoFocus['order'] ?? null) === [$violet, $golden, $teal],
+        'Profile photos: after a move, focus stays on the button pressed, and when the move takes the photo to the top or the bottom it goes to the row\'s other move button (' . bts_show($photoFocus) . ')');
     bts_check(($photos['initial']['photos'] ?? null) === [$violet, $golden, $teal] && ($photos['initial']['up'] ?? null) === [true, false, false] && ($photos['initial']['down'] ?? null) === [false, false, true]
         && ($photos['down']['photos'] ?? null) === [$golden, $violet, $teal] && ($photos['up']['photos'] ?? null) === [$golden, $teal, $violet] && ($photos['up']['up'] ?? null) === [true, false, false] && ($photos['up']['down'] ?? null) === [false, false, true],
         'Profile photos: Move down and Move up reorder the photos, and the first and last cannot move further (' . bts_show([$photos['initial']['photos'] ?? null, $photos['down']['photos'] ?? null, $photos['up']['photos'] ?? null]) . ')');

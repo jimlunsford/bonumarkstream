@@ -414,7 +414,12 @@
         list.insertBefore(moveRow, next.nextSibling);
       }
       updateState();
-      (upButton || downButton).focus();
+      // Focus stays on the button pressed, unless the move disabled it (the
+      // row reached the top or the bottom): then the row's other move
+      // button takes it.
+      var pressed = upButton || downButton;
+      var other = moveRow.querySelector(upButton ? '[data-profile-photo-down]' : '[data-profile-photo-up]');
+      (pressed.disabled && other && !other.disabled ? other : pressed).focus();
     });
 
     updateState();
