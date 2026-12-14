@@ -312,7 +312,9 @@ jobs:
         # A commit of the checkout that bumps the next patch version, with
         # stand-in write-ups: the strict release steps below then run. The
         # commit is never pushed; this job's token can only read, and a
-        # rehearsal uploads no package and no browser evidence.
+        # rehearsal uploads no package and no browser evidence. It writes
+        # BMS_REHEARSAL_BASE, the commit it started from, which the strict
+        # path decision below compares the rehearsal commit with.
         run: php scripts/release/rehearse.php
 
       - name: Build the release package and the test tree
@@ -329,8 +331,9 @@ jobs:
         run: |
           # Strict on a release/ branch, and on any branch whose change
           # touches VERSION or the release manifest. Writes BMS_STRICT and
-          # BMS_BASE for the steps below.
-          php scripts/release/strict-path.php --fetch --base "$BMS_BASE_REVISION" --branch "$BMS_BRANCH"
+          # BMS_BASE for the steps below. A rehearsal is compared with the
+          # commit it started from.
+          php scripts/release/strict-path.php --fetch --base "${BMS_REHEARSAL_BASE:-$BMS_BASE_REVISION}" --branch "$BMS_BRANCH"
 
       - name: Prepare earlier sources for the upgrade and Editor Recovery tests
         if: steps.part.outputs.earlier_sources == 'true'
@@ -587,9 +590,11 @@ jobs:
       - name: Check that every part passed, and each test ran in one part
         id: verify
         if: ${{ !cancelled() }}
+        # A run that rehearses the strict release steps fails here unless
+        # every part ran on the strict release path.
         env:
           BMS_CHECK_NAME: PHP ${{ matrix.php }} / ${{ matrix.database_label }}
-        run: php scripts/release/ci-tests.php verify --setup ${{ matrix.setup }} --name "$BMS_CHECK_NAME" "$RUNNER_TEMP/bms-part-results"
+        run: php scripts/release/ci-tests.php verify --setup ${{ matrix.setup }} --name "$BMS_CHECK_NAME" ${{ inputs.rehearse_strict && '--expect-strict' || '' }} "$RUNNER_TEMP/bms-part-results"
 
       - name: Build the release-candidate package
         if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}

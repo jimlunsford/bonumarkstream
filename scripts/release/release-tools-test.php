@@ -713,9 +713,10 @@ rtt_check($code === 2 && str_contains($output, 'Usage:'), 'path-filter.php witho
 fwrite(STDOUT, "\nscripts/release/rehearse.php\n");
 $repository = rtt_fixture('rehearse');
 $start = trim(rtt_git($repository, ['rev-parse', 'HEAD']));
-// Run as outside GitHub Actions, wherever this test runs.
+// Run as outside GitHub Actions, wherever this test runs, and never with
+// the environment file of the CI job that runs this test.
 $rehearse = static function (string $tool, array $arguments, string $cwd): array {
-    [$code, $stdout, $stderr] = bmr_run(array_merge(['env', '-u', 'GITHUB_ACTIONS', PHP_BINARY, $tool], $arguments), $cwd);
+    [$code, $stdout, $stderr] = bmr_run(array_merge(['env', '-u', 'GITHUB_ACTIONS', '-u', 'GITHUB_ENV', PHP_BINARY, $tool], $arguments), $cwd);
     return [$code, $stdout . $stderr];
 };
 [$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', [], $repository);
@@ -746,6 +747,35 @@ rtt_check(str_contains($written('CHANGELOG.md'), '## ' . $expected . ' - Strict 
 rtt_check($code === 0, 'The release manifest of the rehearsal commit matches its files', $output);
 rtt_check(!str_contains((string)file_get_contents(bmr_root() . '/scripts/release/rehearse.php'), "'push'"),
     'rehearse.php never runs git push: no git command it runs names push');
+
+// Work 66A: the strict path decision compares a rehearsal with the commit it
+// started from. The workflow's base for a manual run is the default branch,
+// whose name, in a rehearsal of that branch, names the rehearsal commit
+// itself: the fixture's branch is main, as the runner's checkout of main is.
+$decide = static function (string $base) use ($repository): array {
+    $environment = bmr_temp_dir('test-rehearse-decide') . '/github_env';
+    [$code, $output] = rtt_tool('strict-path.php', ['--tree', $repository, '--base', $base, '--branch', 'main', '--github-env', $environment]);
+    return [$code, $output, (string)@file_get_contents($environment)];
+};
+[, $output, $environment] = $decide('main');
+rtt_check(str_starts_with($environment, "BMS_STRICT=0\n"), 'A rehearsal of main compared with main, the rehearsal commit itself, is not strict, which is why the rehearsal names its base', $output);
+rtt_git($repository, ['reset', '-q', '--hard', $start]);
+rtt_git($repository, ['clean', '-q', '-fd']);
+$rehearsalEnvironment = bmr_temp_dir('test-rehearse-env') . '/github_env';
+file_put_contents($rehearsalEnvironment, "EARLIER=1\n");
+[$code, $output] = $rehearse(bmr_root() . '/scripts/release/rehearse.php', ['--tree', $repository, '--github-env', $rehearsalEnvironment], $repository);
+rtt_check($code === 0 && (string)file_get_contents($rehearsalEnvironment) === "EARLIER=1\nBMS_REHEARSAL_BASE=" . $start . "\n"
+    && trim(rtt_git($repository, ['rev-parse', 'HEAD^'])) === $start && str_contains($output, 'The strict path decision compares it with ' . $start),
+    'rehearse.php writes BMS_REHEARSAL_BASE, the commit it started from, after what the environment file held', $output);
+[$code, $output, $environment] = $decide($start);
+rtt_check($code === 0 && $environment === "BMS_STRICT=1\nBMS_BASE=" . $start . "\n"
+    && str_contains($output, 'Decision: strict. The strict release steps run, because VERSION and _bonumark_stream/RELEASE-MANIFEST.json changed from the base'),
+    'Compared with the commit it started from, a rehearsal of main is strict', $output);
+$workflowText = (string)file_get_contents(bmr_root() . '/.github/workflows/compatibility.yml');
+rtt_check(str_contains($workflowText, 'php scripts/release/strict-path.php --fetch --base "${BMS_REHEARSAL_BASE:-$BMS_BASE_REVISION}" --branch "$BMS_BRANCH"'),
+    'The workflow\'s strict path decision compares a rehearsal with BMS_REHEARSAL_BASE, and anything else with its base');
+rtt_check(preg_match('/php scripts\/release\/ci-tests\.php verify [^\n]*\$\{\{ inputs\.rehearse_strict && \'--expect-strict\' \|\| \'\' \}\}/', $workflowText) === 1,
+    'The workflow\'s check of each setup passes --expect-strict to verify in a run that rehearses the strict release steps');
 
 // ---------------------------------------------------------------------------
 // Work 65B: scripts/release/ci-tests.php, the list of CI's database tests
@@ -882,7 +912,7 @@ rtt_check($code === 2 && str_contains($output, 'th matches 5 tests of a; name on
 rtt_check($code === 2 && str_contains($output, 'Part 3 of 2 does not exist.'), 'ci-tests.php run refuses a part the setup does not have', $output);
 
 // verify, on results as actions/download-artifact puts them.
-$verify = static function (array $records, string $name = 'Setup A') use ($ci, $work): array {
+$verify = static function (array $records, string $name = 'Setup A', array $extra = []) use ($ci, $work): array {
     $folder = bmr_temp_dir('test-ci-tests-verify');
     foreach ($records as $label => [$record, $status]) {
         mkdir($folder . '/' . $label);
@@ -892,7 +922,7 @@ $verify = static function (array $records, string $name = 'Setup A') use ($ci, $
         file_put_contents($folder . '/' . $label . '/job-status', $status . "\n");
     }
     $outputFile = $folder . '/github_output';
-    [$code, $output] = $ci(['verify', '--setup', 'a', '--name', $name, $folder, '--github-output', $outputFile]);
+    [$code, $output] = $ci(array_merge(['verify', '--setup', 'a', '--name', $name], $extra, [$folder, '--github-output', $outputFile]));
     return [$code, $output, (string)@file_get_contents($outputFile)];
 };
 $part = static fn(int $number, array $names, string $result = 'passed', bool $strict = false, string $sha = 'abc'): array => ['setup' => 'a', 'name' => 'Setup A',
@@ -923,6 +953,16 @@ rtt_check($code === 1 && str_contains($output, 'This check is named Setup B, and
 [$code, $output, $written] = $verify(['part-results-a-1' => [$part(1, $cutA[1], 'passed', true, 'abc'), 'success'], 'part-results-a-2' => [$part(2, $cutA[2], 'passed', true, 'def'), 'success']]);
 rtt_check($code === 0 && $written === "strict=1\npackage_sha256=\n" && str_contains($output, 'The parts tested packages with different SHA-256s'),
     'ci-tests.php verify writes no package when the parts tested different packages, as a rehearsal makes each its own commit', $output . $written);
+// Work 66A: a run that rehearses the strict release steps passes only when
+// every part ran on the strict release path.
+[$code, $output, $written] = $verify(['part-results-a-1' => [$part(1, $cutA[1], 'passed', true, 'abc'), 'success'], 'part-results-a-2' => [$part(2, $cutA[2], 'passed', true, 'def'), 'success']], 'Setup A', ['--expect-strict']);
+rtt_check($code === 0 && $written === "strict=1\npackage_sha256=\n", 'ci-tests.php verify --expect-strict passes when every part ran on the strict release path', $output . $written);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1]), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']], 'Setup A', ['--expect-strict']);
+rtt_check($code === 1 && str_contains($output, 'This run rehearses the strict release steps, and Part 1 of 2 and Part 2 of 2 did not decide strict: their tests ran off the strict release path.'),
+    'ci-tests.php verify --expect-strict fails when no part decided strict, as each part of a rehearsal of main did, and names the parts', $output);
+[$code, $output] = $verify(['part-results-a-1' => [$part(1, $cutA[1], 'passed', true), 'success'], 'part-results-a-2' => [$part(2, $cutA[2]), 'success']], 'Setup A', ['--expect-strict']);
+rtt_check($code === 1 && str_contains($output, 'This run rehearses the strict release steps, and Part 2 of 2 did not decide strict: its tests ran off the strict release path.'),
+    'ci-tests.php verify --expect-strict fails when one part did not decide strict, and names it', $output);
 
 // The list and the workflow.
 $broken = $fixture;
