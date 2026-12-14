@@ -857,10 +857,6 @@ body.bonumark-admin .admin-sidebar-nav .nav-form button:hover {
   flex-direction: column;
 }
 
-.content-toolbar {
-  margin: -8px 0 16px;
-}
-
 .content-filter {
   border-bottom: 1px solid var(--admin-border);
   display: flex;
@@ -1375,11 +1371,6 @@ body.bonumark-admin .flash.notice.info .notice-copy strong {
   color: var(--admin-text);
 }
 
-body.bonumark-admin .editor-header .actions,
-body.bonumark-admin .content-toolbar {
-  display: none;
-}
-
 @media (max-width: 782px) {
   body.bonumark-admin .admin-page-title {
     align-items: flex-start;
@@ -1785,24 +1776,6 @@ body.bonumark-admin .content-toolbar {
   gap: .75rem;
   flex-wrap: wrap;
   align-items: center;
-}
-
-/* Stream admin utilities */
-.content-type-filter {
-  margin-top: -8px;
-}
-
-.content-preview {
-  color: var(--muted);
-  font-size: .88rem;
-  line-height: 1.45;
-  margin: 6px 0 0;
-  max-width: 58ch;
-}
-
-.content-row.content-type-stream .title-column strong a,
-.content-row.content-type-stream .title-column strong {
-  letter-spacing: -.01em;
 }
 
 /* Publish card action consolidation */

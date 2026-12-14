@@ -32,10 +32,10 @@ The stylesheets are Midnight Ledger's `assets/themes/default/assets/css/theme.cs
 | Feature | Used in | Chrome | Edge | Firefox | Safari |
 | --- | --- | --- | --- | --- | --- |
 | `color-mix()` | public pages: 17 declarations | **111** | **111** | 113 | **16.2** |
-| `:has()` | public pages and Admin: 11 rules | 105 | 105 | **121** | 15.4 |
+| `:has()` | public pages and Admin: 12 rules | 105 | 105 | **121** | 15.4 |
 | `@container` size queries | Admin content lists: 25 rules | 105 | 105 | 110 | 16 |
 | `dvh` unit | Admin media details dialog | 108 | 108 | 101 | 15.4 |
-| `:focus-visible` | public pages and Admin: 72 rules | 86 | 86 | 85 | 15.4 |
+| `:focus-visible` | public pages and Admin: 71 rules | 86 | 86 | 85 | 15.4 |
 | `overflow-wrap: anywhere` | public pages and Admin | 80 | 80 | 65 | 15.4 |
 | `aspect-ratio` | public pages and Admin | 88 | 88 | 89 | 15 |
 | `:is()` | Admin: 108 rules | 88 | 88 | 78 | 14 |
