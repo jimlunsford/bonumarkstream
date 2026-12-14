@@ -56,6 +56,7 @@ Authenticated Admin pages must use the shared layout helpers and shell.
 - Keep navigation grouped by the actual job: Dashboard, Content, Media, Comments, Settings, or System.
 - Add a navigation item only when the feature needs a durable destination. Do not add navigation for a temporary action or secondary state.
 - Preserve active-route behavior and capability checks.
+- List each new file in `admin/` in `bms_admin_route_capability()` in `_bonumark_stream/app/auth.php`, with the capability it needs. `bms_require_login()` refuses a file the list does not name.
 
 Do not build a standalone authenticated Admin shell for one screen.
 

@@ -371,13 +371,24 @@ function bms_current_user_can(string $capability, ?array $subject = null): bool
     return false;
 }
 
+/**
+ * What each Admin screen and action needs, by its file name in admin/: a
+ * capability (bms_current_user_can()); 'signed_in' for any signed-in
+ * account; or 'visitor' for a file anyone may open, which checks access
+ * itself and never calls bms_require_login(). bms_require_login() refuses
+ * a file this map does not list, so a new Admin file must be listed here.
+ * Files whose names start with _ are parts of other screens, never opened
+ * themselves, and are not listed.
+ */
 function bms_admin_route_capability(string $script): ?string
 {
     return match ($script) {
+        'login.php', 'stream-like.php', 'stream-composer.php' => 'visitor',
+        'logout.php' => 'signed_in',
         'index.php', 'welcome.php', 'help.php', 'user.php' => 'view_admin',
         'content.php', 'new.php', 'edit.php', 'preview.php', 'preview-current.php', 'quick-edit.php', 'stream-quick-edit.php', 'stream-trash.php', 'delete.php', 'restore.php', 'delete-permanent.php' => 'edit_content',
         'share-target.php' => 'publish_content',
-        'publish.php', 'unpublish.php', 'pin.php' => 'publish_content',
+        'publish.php', 'unpublish.php', 'pin.php', 'send-to-followers.php' => 'publish_content',
         'pages.php', 'page-new.php', 'page-edit.php', 'page-delete.php', 'page-publish.php', 'page-unpublish.php', 'page-restore.php', 'page-delete-permanent.php' => 'manage_pages',
         'quick-post.php' => 'edit_content',
         'places.php', 'place-edit.php', 'place-delete.php', 'places-nearby.php', 'places-save.php' => 'edit_content',
@@ -395,11 +406,18 @@ function bms_admin_route_capability(string $script): ?string
     };
 }
 
+/**
+ * Refuse this Admin request unless bms_admin_route_capability() lets the
+ * signed-in account open its file. A file the map does not list is refused.
+ */
 function bms_enforce_admin_route_capability(): void
 {
     $script = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
     $capability = bms_admin_route_capability($script);
-    if ($capability !== null) {
+    if ($capability === null) {
+        bms_abort_request('You do not have permission to access this area.', 403);
+    }
+    if ($capability !== 'signed_in' && $capability !== 'visitor') {
         bms_require_capability($capability);
     }
 }
