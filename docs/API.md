@@ -343,7 +343,7 @@ Notes:
 - One-step uploads and URL imports inside `POST /api/v1/stream/posts` only work when remote media uploads are enabled and the token also has the `media:upload` scope.
 - URL imports accept public HTTP/HTTPS image URLs only. Bonumark rejects local, private, reserved, unsafe, non-image, oversized, or unsupported remote files.
 - Known fake 1x1 placeholder uploads are rejected with `placeholder_media_rejected`.
-- In the Markdown the API writes for an embedded image, such as `![Chart (2024)](…)`, a `[` or `]` in the alt text is written as `(` or `)`, so the image shows. The media item keeps its alt text as sent.
+- In the Markdown the API writes for an embedded image, a `[` or `]` in the alt text is written as `(` or `)`, so the image shows: alt text `Chart [2024]` is written `![Chart (2024)](https://example.com/media/2026/01/chart.png)`. The media item keeps its alt text as sent.
 - Slugs are normalized and made unique if needed.
 - A request always creates a new post and never changes one that exists. When the slug, the one asked for or the one made from the text, is taken, the post gets the next free slug, such as `my-post-2`, also when another post takes the slug while the request is saved.
 - `title`, `description`, `seo_title`, and `robots` are each kept on one line: a line break, vertical tab, form feed, or line or paragraph separator (U+0085, U+2028, U+2029) in them is stored as a space.
