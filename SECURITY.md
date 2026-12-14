@@ -33,6 +33,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Each signed-in session is bound to the install that signed it in, by a fingerprint made from the security salt and the table prefix, so two installs that share PHP's session store do not accept each other's sessions. A session gets a new form token whenever it signs in or moves to new credentials.
 - A password reset link stops working once the account's password changes, Sign out all other devices is used, or its email address changes, including when a change is asked for.
 - Each email address belongs to one account. Changing your own address needs your current password, and a new address takes effect only after its confirmation link is opened.
+- Changing your password or email address, and resetting your own password in Admin, need your current password. One account may type 5 wrong current passwords in 15 minutes, and one network 10; past either, the check is refused until the oldest wrong one is 15 minutes old.
 - Verification links work only for accounts that are still waiting for email verification.
 - Registration is disabled by default unless enabled in settings.
 - SVG uploads are blocked.

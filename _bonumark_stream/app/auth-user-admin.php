@@ -186,10 +186,7 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     if ($emailChanged && $id === $currentId) {
         // Changing your own recovery address needs your password, wherever
         // the change is made.
-        $hash = (string)($existing['password_hash'] ?? '');
-        if ($hash === '' || !password_verify($currentPassword, $hash)) {
-            throw new RuntimeException('Enter your current password to change your own email address.');
-        }
+        bms_check_current_password($existing, $currentPassword, 'Enter your current password to change your own email address.');
     }
     if ($emailChanged && bms_email_in_use($email, $id)) {
         throw new RuntimeException(bms_email_in_use_message());
@@ -260,10 +257,7 @@ function bms_admin_reset_user_password(int $id, string $password, string $confir
     // it from Account does. Resetting another account's password does not.
     $resettingOwnPassword = $id === (int)(bms_current_user()['id'] ?? 0);
     if ($resettingOwnPassword) {
-        $hash = (string)($user['password_hash'] ?? '');
-        if ($hash === '' || !password_verify($currentPassword, $hash)) {
-            throw new RuntimeException('Enter your current password to reset your own password.');
-        }
+        bms_check_current_password($user, $currentPassword, 'Enter your current password to reset your own password.');
     }
     if ($password !== $confirmPassword) {
         throw new RuntimeException('Password and confirmation do not match.');

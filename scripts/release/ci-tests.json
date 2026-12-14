@@ -269,6 +269,13 @@
       ]
     },
     {
+      "name": "Run current password limit HTTP regression test",
+      "seconds": {"php81-mysql": 10, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 22, "php85-mysql": 23},
+      "run": [
+        "php scripts/current-password-limit-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run sign-in return HTTP regression test",
       "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 3, "php84-mariadb": 7, "php85-mysql": 8},
       "run": [
