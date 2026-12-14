@@ -7,6 +7,14 @@
  * topic. This file loads them first, so they are all defined before
  * anything else runs, as when they were all in this file.
  */
+
+// A web request never shows PHP's own error messages to visitors, whatever
+// the host's display_errors: they can name files and queries. The error log
+// keeps them. The command line keeps its own setting.
+if (PHP_SAPI !== 'cli') {
+    ini_set('display_errors', '0');
+}
+
 require_once __DIR__ . '/functions-time.php';
 require_once __DIR__ . '/functions-text.php';
 require_once __DIR__ . '/functions-files.php';

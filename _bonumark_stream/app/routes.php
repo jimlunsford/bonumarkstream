@@ -338,29 +338,52 @@ function bms_handle_profile_route(): void
     }
     bms_run_public_scheduled_posts_check('profile');
 
-    $user = null;
-    $id = isset($_GET['id']) && is_numeric($_GET['id']) ? (int)$_GET['id'] : 0;
-    $username = trim((string)($_GET['user'] ?? $_GET['username'] ?? ''));
-
-    // Username is the canonical public profile identifier. The numeric id query
-    // remains as a compatibility fallback for old direct links, but display
-    // names are never treated as routable identifiers.
-    if ($username !== '') {
-        $user = bms_find_public_user_by_username($username);
-    } elseif ($id > 0) {
-        $user = bms_find_public_user_by_id($id);
-    } else {
-        $current = bms_current_user();
-        if ((int)($current['id'] ?? 0) > 0) {
-            $user = bms_find_public_user_by_id((int)$current['id']);
-        }
+    // A profile that cannot be read, as when the database fails, gets the
+    // notice the other public routes show; the error log keeps the detail.
+    try {
+        $user = bms_profile_route_user();
+        $html = bms_profile_page_html($user);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo bms_render_public_theme_template('empty', [
+            'context' => 'profile',
+            'title' => 'This profile could not be shown.',
+            'message' => bms_public_safe_exception_notice($e),
+        ]);
+        return;
     }
 
     if (!$user) {
         http_response_code(404);
     }
 
-    echo bms_profile_page_html($user);
+    echo $html;
+}
+
+/**
+ * The account a profile request shows, or null. Username is the canonical
+ * public profile identifier. The numeric id query remains as a
+ * compatibility fallback for old direct links, but display names are never
+ * treated as routable identifiers. A username or id that is not plain text,
+ * such as ?user[]=x, names no account.
+ */
+function bms_profile_route_user(): ?array
+{
+    $id = isset($_GET['id']) && is_numeric($_GET['id']) ? (int)$_GET['id'] : 0;
+    $named = $_GET['user'] ?? $_GET['username'] ?? '';
+    $username = is_string($named) ? trim($named) : '';
+
+    if ($username !== '') {
+        return bms_find_public_user_by_username($username);
+    }
+    if ($id > 0) {
+        return bms_find_public_user_by_id($id);
+    }
+    if (!is_string($named)) {
+        return null;
+    }
+    $current = bms_current_user();
+    return (int)($current['id'] ?? 0) > 0 ? bms_find_public_user_by_id((int)$current['id']) : null;
 }
 
 

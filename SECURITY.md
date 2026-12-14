@@ -45,6 +45,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - Public sign-in shows the same message for an unknown, pending, or inactive account and a wrong password, and every attempt counts toward the throttle. Sign-in checks a username no active account has against a fixed hash at the cost PHP gives new passwords, so it does the same work as a wrong password, and a password holding a NUL byte signs in to no account. When PHP's default would hash a password differently than its stored hash, signing in stores a new hash of it. Resetting your own password in Admin needs your current password.
 - A new password is at least 12 characters and at most 72 bytes, the part of a password bcrypt reads. A longer password set before this limit still signs in.
 - An upgrade interrupted after its database migrations begin resumes only with the exact release ZIP that started it, unless the owner explicitly accepts a different package.
+- Web requests turn PHP's `display_errors` off as they start, so a visitor never sees PHP's error messages; the error log keeps them. A public page that fails shows a general notice.
 
 Nginx deployments should start with `docs/server/NGINX.md` and the shipped configuration example. Other web servers must provide equivalent deny rules for private folders, `scripts/`, and config files. Shipped test scripts are CLI-only and must not be exposed through the web server.
 
