@@ -684,6 +684,16 @@
       ]
     },
     {
+      "name": "Run theme focus browser regression (PHP 8.3 / MySQL current LTS job only)",
+      "seconds": {"php83-mysql": 150},
+      "setups": ["php83-mysql"],
+      "needs": ["chrome"],
+      "note": "Midnight Ledger's focus outline is the same in every setup, so its browser regression runs in one.",
+      "run": [
+        "php scripts/theme-focus-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run service worker browser regression",
       "seconds": {"php81-mysql": 37, "php81-mariadb": 30, "php83-mysql": 33, "php83-mariadb": 30, "php84-mariadb": 32, "php85-mysql": 35},
       "needs": ["chrome"],

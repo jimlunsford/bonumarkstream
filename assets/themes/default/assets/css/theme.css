@@ -472,7 +472,6 @@ body.bonumark-public .stream-compose-tool.is-active {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
   color: var(--ledger-accent);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-tool-icon,
@@ -563,7 +562,6 @@ body.bonumark-public .stream-compose-more-item:focus-visible {
   border: 0;
   background: var(--ledger-accent-soft);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-advanced[hidden] {
@@ -605,7 +603,6 @@ body.bonumark-public .stream-compose-advanced-close:focus-visible {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-advanced-grid {
@@ -783,7 +780,6 @@ body.bonumark-public .stream-compose-schedule-cancel:hover,
 body.bonumark-public .stream-compose-schedule-cancel:focus-visible {
   border-color: var(--ledger-accent-line);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-preview:empty {
@@ -1106,7 +1102,7 @@ body.bonumark-public .stream-inline-edit textarea {
   line-height: 1.55;
 }
 body.bonumark-public .stream-inline-edit textarea:focus {
-  outline: 2px solid var(--ledger-accent-line);
+  outline: 2px solid var(--ledger-accent);
   outline-offset: 2px;
   border-color: var(--ledger-accent-line);
 }
@@ -1155,9 +1151,14 @@ body.bonumark-public .stream-inline-edit-cancel:focus-visible {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
 }
-body.bonumark-public .stream-inline-edit-save:hover,
-body.bonumark-public .stream-inline-edit-save:focus-visible {
+body.bonumark-public .stream-inline-edit-save:hover {
   filter: brightness(1.06);
+}
+
+/* A filter would change the outline's colour with the button's. */
+body.bonumark-public .stream-inline-edit-cancel:focus-visible,
+body.bonumark-public .stream-inline-edit-save:focus-visible {
+  filter: none;
 }
 body.bonumark-public .stream-inline-edit button:disabled {
   cursor: wait;
@@ -2351,7 +2352,6 @@ body.bonumark-public .stream-compose-link-preview-dismiss:hover,
 body.bonumark-public .stream-compose-link-preview-dismiss:focus-visible {
   border-color: var(--ledger-accent);
   color: var(--ledger-text);
-  outline: none;
 }
 
 body.bonumark-public .stream-compose-link-preview-inner.no-image .stream-compose-link-preview-body {
@@ -2751,8 +2751,7 @@ body.bonumark-public .stream-media-gallery {
 body.bonumark-public .stream-media-gallery-item {
   background: var(--ledger-bg-2);
 }
-body.bonumark-public .stream-media-gallery-item:hover .stream-media-gallery-image,
-body.bonumark-public .stream-media-gallery-item:focus-visible .stream-media-gallery-image {
+body.bonumark-public .stream-media-gallery-item:hover .stream-media-gallery-image {
   opacity: 0.92;
 }
 
@@ -2771,7 +2770,6 @@ body.bonumark-public .stream-compose-preview-actions button:hover,
 body.bonumark-public .stream-compose-preview-actions button:focus-visible {
   border-color: var(--ledger-accent-line);
   color: var(--ledger-text);
-  outline: none;
 }
 
 /* Profile featured work */
@@ -2933,7 +2931,11 @@ body.bonumark-public .profile-photo-link:focus-visible {
   border-color: var(--ledger-accent-line);
   opacity: 0.96;
   transform: translateY(-1px);
-  outline: none;
+}
+
+/* A focused photo is not faded, which would fade its outline. */
+body.bonumark-public .profile-photo-link:focus-visible {
+  opacity: 1;
 }
 body.bonumark-public .profile-photo-caption {
   color: var(--ledger-dim);
@@ -3002,7 +3004,6 @@ body.bonumark-public .account-form .profile-photo-move:hover,
 body.bonumark-public .account-form .profile-photo-move:focus-visible {
   border-color: var(--ledger-accent-line);
   background: var(--ledger-accent-soft);
-  outline: none;
 }
 body.bonumark-public .account-form .profile-photo-move:disabled {
   opacity: 0.38;
@@ -4363,4 +4364,54 @@ body.bonumark-public.context-following-page .following-empty h2 {
   body.bonumark-public.context-following-page .following-media.is-gallery {
     grid-template-columns: 1fr;
   }
+}
+
+/* Midnight Ledger Focus 1.9.11
+   Every control focused from the keyboard draws a 2px outline in the
+   accent, 2px outside its edge. Against the page, card and panel colours
+   the accent reaches 3:1 or more under each accent setting. A text field
+   shows it whenever it has focus, the composer's included. */
+body.bonumark-public :focus-visible {
+  outline: 2px solid var(--ledger-accent);
+  outline-offset: 2px;
+}
+
+/* The composer's Attach button holds a file field that is hidden: the
+   button draws the outline while the field has focus. */
+body.bonumark-public .stream-compose-attach:has(.stream-compose-file:focus-visible) {
+  outline: 2px solid var(--ledger-accent);
+  outline-offset: 2px;
+}
+
+/* Load More's outline is drawn over Back to top, which sits close below. */
+body.bonumark-public .pagination-older a:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+/* A post's menu clips what reaches past its edge, so its items draw the
+   outline just inside their own edge. */
+body.bonumark-public .stream-post-action-item:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A post's media and a gallery clip what reaches past their edge, so a
+   photo there draws the outline just inside its own edge, with a ring of
+   the page colour inside it, so the accent never meets the photo. A
+   focused photo is not faded, which would draw it over the outline. */
+body.bonumark-public .stream-card-media a:focus-visible {
+  position: relative;
+  outline-offset: -2px;
+}
+
+body.bonumark-public .stream-media-gallery-item:focus-visible .stream-media-gallery-image {
+  opacity: 1;
+}
+
+body.bonumark-public .stream-card-media a:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  box-shadow: inset 0 0 0 2px var(--ledger-bg);
+  pointer-events: none;
 }
