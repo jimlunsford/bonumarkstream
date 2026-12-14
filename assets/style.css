@@ -8,7 +8,7 @@
   --muted: #b7b0a6;
   --line: #34312d;
   --accent: #f2f0ea;
-  --danger: #c14b4b;
+  --danger: #f87171;
   --success: #6fbf73;
 }
 
@@ -344,7 +344,7 @@ body.bonumark-public .stream-inline-edit-status {
   font-size: .82rem;
 }
 body.bonumark-public .stream-inline-edit-status.is-error {
-  color: #ef4444;
+  color: var(--danger);
 }
 body.bonumark-public .stream-inline-edit-actions {
   display: flex;
@@ -411,7 +411,7 @@ body.bonumark-public .stream-post-action-item:focus-visible {
 }
 
 body.bonumark-public .stream-post-action-danger {
-  color: #f87171;
+  color: var(--danger);
 }
 body.bonumark-public .stream-post-action-danger:hover,
 body.bonumark-public .stream-post-action-danger:focus-visible {

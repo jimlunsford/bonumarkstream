@@ -18,7 +18,11 @@
  * 3. No rule of Midnight Ledger's stylesheet is statically unmatched while
  *    nothing uses the custom properties it defines. With Chrome's CSS
  *    coverage (scripts/theme-css-runtime-test.php), such a rule is provably
- *    dead.
+ *    dead. No selector in a rule names a class or other markup that core
+ *    never emits either (Work 66D), such as .stream-page-content.
+ *
+ * 3a. Midnight Ledger's current-page links take their colors from its
+ *    tokens, so they follow the accent (Work 66D).
  *
  * 4. No declaration of Midnight Ledger's stylesheet always loses to a later
  *    one: in the same rule, or in a later rule with the same selector under
@@ -179,6 +183,39 @@ foreach ($themeStylesheets as $file) {
     $expect($candidates === [], 'No rule of ' . $file . ' is statically unmatched while nothing uses its custom properties (' . count($candidates) . ' rules, ' . $lines . ' lines'
         . ($candidates === [] ? '' : ', such as ' . implode('; ', array_map(static fn(array $rule): string => $rule['line'] . ' ' . substr(bac_squash($rule['selector_text']), 0, 60), array_slice($candidates, 0, 5)))) . ')');
 }
+
+// No selector of a rule names markup core never emits (Work 66D).
+foreach ($themeStylesheets as $file) {
+    $unmatched = [];
+    foreach (bac_parse((string)file_get_contents($root . '/' . $file)) as $rule) {
+        foreach ($rule['selectors'] as $selector) {
+            $missing = bac_selector_unmatched($markup, $selector);
+            if ($missing !== null) {
+                $unmatched[] = $rule['line'] . ' ' . $selector . ' (' . $missing . ')';
+            }
+        }
+    }
+    $expect($unmatched === [], 'No selector of ' . $file . ' names markup core never emits (' . count($unmatched) . ' selectors'
+        . ($unmatched === [] ? '' : ', such as ' . implode('; ', array_slice($unmatched, 0, 5))) . ')');
+}
+
+// 3a. Current-page links follow the accent (Work 66D).
+$current = [];
+$literal = [];
+foreach (bac_parse((string)file_get_contents($root . '/assets/themes/default/assets/css/theme.css')) as $rule) {
+    if (!preg_match('/\[aria-current="page"\]|\.is-active\b/', $rule['selector_text'])) {
+        continue;
+    }
+    $current[] = $rule['line'];
+    foreach ($rule['declarations'] as $declaration) {
+        if (preg_match('/^(?:color|background|background-color|border-color|outline-color|box-shadow)$/', $declaration['property']) === 1
+            && preg_match('/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/', (string)preg_replace('/var\([^()]*\)/', '', $declaration['value'])) === 1) {
+            $literal[] = $rule['line'] . ' ' . $declaration['property'] . ': ' . $declaration['value'];
+        }
+    }
+}
+$expect($current !== [] && $literal === [], 'Midnight Ledger\'s current-page links take their colors from its tokens (' . count($current) . ' rules'
+    . ($literal === [] ? '' : '; literal: ' . implode('; ', $literal)) . ')');
 
 // 4. No declaration always loses, and each token is declared once.
 $sample = "a { margin: 1px; margin: 2px; }\n.b { font-size: 2rem; }\n.b { font-size: clamp(1rem, 2vw, 3rem); }\n"

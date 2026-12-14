@@ -908,7 +908,6 @@ body.bonumark-public .stream-card-avatar {
 }
 
 body.bonumark-public .stream-card-avatar img,
-body.bonumark-public .stream-avatar,
 body.bonumark-public .avatar {
   width: 100%;
   height: 100%;
@@ -941,7 +940,6 @@ body.bonumark-public .stream-author-initials {
 }
 
 body.bonumark-public .stream-card-avatar .stream-author-initials,
-body.bonumark-public .profile-avatar .stream-author-initials,
 body.bonumark-public .account-avatar .stream-author-initials,
 body.bonumark-public .account-avatar-preview .stream-author-initials,
 body.bonumark-public .comment-avatar .stream-author-initials {
@@ -1266,7 +1264,6 @@ body.bonumark-public .stream-doc-chip {
 /* State, profile, account, search, comments */
 body.bonumark-public .stream-state-card,
 body.bonumark-public .profile-card,
-body.bonumark-public .profile-section,
 body.bonumark-public .stream-comments,
 body.bonumark-public .stream-comments-mount,
 body.bonumark-public .search-card,
@@ -1280,7 +1277,6 @@ body.bonumark-public .account-card {
 
 body.bonumark-public .stream-state-card h1,
 body.bonumark-public .stream-state-card h2,
-body.bonumark-public .profile-section h2,
 body.bonumark-public .comments-header h2 {
   margin: 0 0 0.45rem;
   font-family: var(--ledger-serif);
@@ -1294,13 +1290,11 @@ body.bonumark-public .profile-header {
   gap: 1rem;
 }
 
-body.bonumark-public .profile-avatar,
 body.bonumark-public .account-avatar {
   width: 64px;
   height: 64px;
 }
 
-body.bonumark-public .profile-list,
 body.bonumark-public .comment-list {
   list-style: none;
   margin: 0;
@@ -1309,7 +1303,6 @@ body.bonumark-public .comment-list {
   gap: 0.7rem;
 }
 
-body.bonumark-public .profile-list li,
 body.bonumark-public .comment-item {
   margin: 0;
   padding: 0.85rem;
@@ -1417,7 +1410,6 @@ body.bonumark-public .footer-separator {
 }
 
 /* Admin/account form leftovers used by public account route */
-body.bonumark-public .avatar-upload-row,
 body.bonumark-public .comment-form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1632,14 +1624,14 @@ body.bonumark-public .account-empty {
 body.bonumark-public .stream-site-nav .site-nav-list li.is-active a,
 body.bonumark-public .stream-site-nav .site-nav-list a.is-active,
 body.bonumark-public .stream-site-nav .site-nav-list a[aria-current="page"] {
-  color: #fff7ed;
-  border-color: rgba(249, 115, 22, 0.5);
-  background: rgba(249, 115, 22, 0.14);
+  color: var(--ledger-text);
+  border-color: var(--ledger-line-strong);
+  background: var(--ledger-accent-soft);
 }
 
 body.bonumark-public .site-footer a.is-active,
 body.bonumark-public .site-footer a[aria-current="page"] {
-  color: #fed7aa;
+  color: var(--ledger-text);
 }
 
 /* Profile identity */
@@ -1718,7 +1710,6 @@ body.bonumark-public .profile-hero h1 {
 }
 
 body.bonumark-public .profile-handle,
-body.bonumark-public .profile-muted,
 body.bonumark-public .profile-location {
   margin: 0;
   color: var(--ledger-dim);
@@ -1798,8 +1789,7 @@ body.bonumark-public .profile-link-list {
   gap: 0.65rem;
 }
 
-body.bonumark-public .profile-action-link,
-body.bonumark-public .profile-panel-link {
+body.bonumark-public .profile-action-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1811,8 +1801,7 @@ body.bonumark-public .profile-panel-link {
   font-weight: 700;
 }
 
-body.bonumark-public .profile-action-link:hover,
-body.bonumark-public .profile-panel-link:hover {
+body.bonumark-public .profile-action-link:hover {
   border-color: var(--ledger-accent-line);
   color: var(--ledger-text-strong);
   text-decoration: none;
@@ -2360,14 +2349,12 @@ body.bonumark-public .stream-compose-link-preview-inner.no-image .stream-compose
 
 /* Imported body media compatibility */
 body.bonumark-public .stream-card-content figure,
-body.bonumark-public .ledger-page-content figure,
-body.bonumark-public .stream-page-content figure {
+body.bonumark-public .ledger-page-content figure {
   margin: 1rem 0;
 }
 
 body.bonumark-public .stream-card-content img,
-body.bonumark-public .ledger-page-content img,
-body.bonumark-public .stream-page-content img {
+body.bonumark-public .ledger-page-content img {
   display: block;
   width: auto;
   max-width: 100%;
@@ -2388,8 +2375,7 @@ body.bonumark-public .site-tagline a:focus {
 
 /* Public content rendering */
 body.bonumark-public .ledger-page-content a,
-body.bonumark-public .site-page-content a,
-body.bonumark-public .stream-page-content a {
+body.bonumark-public .site-page-content a {
   color: var(--ledger-accent);
   text-decoration: none;
 }
@@ -2397,16 +2383,13 @@ body.bonumark-public .stream-page-content a {
 body.bonumark-public .ledger-page-content a:hover,
 body.bonumark-public .ledger-page-content a:focus-visible,
 body.bonumark-public .site-page-content a:hover,
-body.bonumark-public .site-page-content a:focus-visible,
-body.bonumark-public .stream-page-content a:hover,
-body.bonumark-public .stream-page-content a:focus-visible {
+body.bonumark-public .site-page-content a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
 
 body.bonumark-public .ledger-page-content blockquote,
-body.bonumark-public .site-page-content blockquote,
-body.bonumark-public .stream-page-content blockquote {
+body.bonumark-public .site-page-content blockquote {
   margin: 1.25rem 0;
   padding: 0.35rem 0 0.35rem 1rem;
   border-left: 3px solid var(--ledger-accent);
@@ -2414,20 +2397,17 @@ body.bonumark-public .stream-page-content blockquote {
 }
 
 body.bonumark-public .ledger-page-content blockquote > *:first-child,
-body.bonumark-public .site-page-content blockquote > *:first-child,
-body.bonumark-public .stream-page-content blockquote > *:first-child {
+body.bonumark-public .site-page-content blockquote > *:first-child {
   margin-top: 0;
 }
 
 body.bonumark-public .ledger-page-content blockquote > *:last-child,
-body.bonumark-public .site-page-content blockquote > *:last-child,
-body.bonumark-public .stream-page-content blockquote > *:last-child {
+body.bonumark-public .site-page-content blockquote > *:last-child {
   margin-bottom: 0;
 }
 
 body.bonumark-public .ledger-page-content .markdown-table-wrap,
-body.bonumark-public .site-page-content .markdown-table-wrap,
-body.bonumark-public .stream-page-content .markdown-table-wrap {
+body.bonumark-public .site-page-content .markdown-table-wrap {
   max-width: 100%;
   margin: 1.35rem 0;
   overflow-x: auto;
@@ -2437,8 +2417,7 @@ body.bonumark-public .stream-page-content .markdown-table-wrap {
 }
 
 body.bonumark-public .ledger-page-content table,
-body.bonumark-public .site-page-content table,
-body.bonumark-public .stream-page-content table {
+body.bonumark-public .site-page-content table {
   width: 100%;
   min-width: 34rem;
   border-collapse: collapse;
@@ -2448,9 +2427,7 @@ body.bonumark-public .stream-page-content table {
 body.bonumark-public .ledger-page-content th,
 body.bonumark-public .ledger-page-content td,
 body.bonumark-public .site-page-content th,
-body.bonumark-public .site-page-content td,
-body.bonumark-public .stream-page-content th,
-body.bonumark-public .stream-page-content td {
+body.bonumark-public .site-page-content td {
   padding: 0.72rem 0.85rem;
   border-bottom: 1px solid var(--ledger-line);
   text-align: left;
@@ -2458,21 +2435,18 @@ body.bonumark-public .stream-page-content td {
 }
 
 body.bonumark-public .ledger-page-content th,
-body.bonumark-public .site-page-content th,
-body.bonumark-public .stream-page-content th {
+body.bonumark-public .site-page-content th {
   color: var(--ledger-text);
   font-weight: 850;
 }
 
 body.bonumark-public .ledger-page-content tr:last-child td,
-body.bonumark-public .site-page-content tr:last-child td,
-body.bonumark-public .stream-page-content tr:last-child td {
+body.bonumark-public .site-page-content tr:last-child td {
   border-bottom: 0;
 }
 
 body.bonumark-public .ledger-page-content code,
-body.bonumark-public .site-page-content code,
-body.bonumark-public .stream-page-content code {
+body.bonumark-public .site-page-content code {
   padding: 0.12rem 0.34rem;
   border: 1px solid var(--ledger-line);
   border-radius: 0.45rem;
@@ -2481,8 +2455,7 @@ body.bonumark-public .stream-page-content code {
 }
 
 body.bonumark-public .ledger-page-content pre,
-body.bonumark-public .site-page-content pre,
-body.bonumark-public .stream-page-content pre {
+body.bonumark-public .site-page-content pre {
   margin: 1.25rem 0;
   padding: 1rem;
   border: 1px solid var(--ledger-line);
@@ -2492,7 +2465,6 @@ body.bonumark-public .stream-page-content pre {
 
 body.bonumark-public .ledger-page-content pre code,
 body.bonumark-public .site-page-content pre code,
-body.bonumark-public .stream-page-content pre code,
 body.bonumark-public .stream-card-content pre code {
   padding: 0;
   border: 0;
@@ -2503,16 +2475,13 @@ body.bonumark-public .stream-card-content pre code {
 body.bonumark-public .ledger-page-content ul,
 body.bonumark-public .ledger-page-content ol,
 body.bonumark-public .site-page-content ul,
-body.bonumark-public .site-page-content ol,
-body.bonumark-public .stream-page-content ul,
-body.bonumark-public .stream-page-content ol {
+body.bonumark-public .site-page-content ol {
   margin: 1rem 0;
   padding-left: 1.4rem;
 }
 
 body.bonumark-public .ledger-page-content li + li,
-body.bonumark-public .site-page-content li + li,
-body.bonumark-public .stream-page-content li + li {
+body.bonumark-public .site-page-content li + li {
   margin-top: 0.22rem;
 }
 
@@ -2520,9 +2489,7 @@ body.bonumark-public .stream-page-content li + li {
 body.bonumark-public .ledger-page-content li > ul,
 body.bonumark-public .ledger-page-content li > ol,
 body.bonumark-public .site-page-content li > ul,
-body.bonumark-public .site-page-content li > ol,
-body.bonumark-public .stream-page-content li > ul,
-body.bonumark-public .stream-page-content li > ol {
+body.bonumark-public .site-page-content li > ol {
   margin: 0.22rem 0 0;
 }
 
@@ -2543,8 +2510,7 @@ body.bonumark-public .stream-compose-link-preview-body,
 body.bonumark-public .site-page-card,
 body.bonumark-public .site-page-content,
 body.bonumark-public .ledger-page-card,
-body.bonumark-public .ledger-page-content,
-body.bonumark-public .stream-page-content {
+body.bonumark-public .ledger-page-content {
   max-width: 100%;
   min-width: 0;
 }
@@ -2573,10 +2539,6 @@ body.bonumark-public .site-page-content,
 body.bonumark-public .site-page-content p,
 body.bonumark-public .site-page-content li,
 body.bonumark-public .site-page-content blockquote,
-body.bonumark-public .stream-page-content,
-body.bonumark-public .stream-page-content p,
-body.bonumark-public .stream-page-content li,
-body.bonumark-public .stream-page-content blockquote,
 body.bonumark-public .stream-link-preview-title,
 body.bonumark-public .stream-link-preview-description,
 body.bonumark-public .stream-link-preview-url,
@@ -2594,17 +2556,14 @@ body.bonumark-public .stream-card-content code,
 body.bonumark-public .ledger-page-content pre,
 body.bonumark-public .ledger-page-content code,
 body.bonumark-public .site-page-content pre,
-body.bonumark-public .site-page-content code,
-body.bonumark-public .stream-page-content pre,
-body.bonumark-public .stream-page-content code {
+body.bonumark-public .site-page-content code {
   white-space: pre-wrap;
   word-break: normal;
 }
 
 body.bonumark-public .stream-card-content pre,
 body.bonumark-public .ledger-page-content pre,
-body.bonumark-public .site-page-content pre,
-body.bonumark-public .stream-page-content pre {
+body.bonumark-public .site-page-content pre {
   max-width: 100%;
   overflow-x: auto;
 }
@@ -2619,9 +2578,7 @@ body.bonumark-public .stream-page-content pre {
   body.bonumark-public .ledger-page-content ul,
   body.bonumark-public .ledger-page-content ol,
   body.bonumark-public .site-page-content ul,
-  body.bonumark-public .site-page-content ol,
-  body.bonumark-public .stream-page-content ul,
-  body.bonumark-public .stream-page-content ol {
+  body.bonumark-public .site-page-content ol {
     padding-left: 1.25rem;
   }
 }
@@ -2670,8 +2627,7 @@ body.bonumark-public .site-page-card,
 body.bonumark-public .ledger-page-header,
 body.bonumark-public .site-page-header,
 body.bonumark-public .ledger-page-content,
-body.bonumark-public .site-page-content,
-body.bonumark-public .stream-page-content {
+body.bonumark-public .site-page-content {
   min-width: 0;
   max-width: 100%;
 }
@@ -2689,8 +2645,7 @@ body.bonumark-public .site-page-content h2,
 body.bonumark-public .site-page-content h3,
 body.bonumark-public .site-page-content h4,
 body.bonumark-public .ledger-page-content p,
-body.bonumark-public .site-page-content p,
-body.bonumark-public .stream-page-content p {
+body.bonumark-public .site-page-content p {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -2702,10 +2657,8 @@ body.bonumark-public .site-page-card {
 
 body.bonumark-public .ledger-page-content .markdown-table-wrap,
 body.bonumark-public .site-page-content .markdown-table-wrap,
-body.bonumark-public .stream-page-content .markdown-table-wrap,
 body.bonumark-public .ledger-page-content pre,
-body.bonumark-public .site-page-content pre,
-body.bonumark-public .stream-page-content pre {
+body.bonumark-public .site-page-content pre {
   width: 100%;
 }
 
@@ -2733,8 +2686,7 @@ body.bonumark-public .stream-page-content pre {
   }
 
   body.bonumark-public .ledger-page-content,
-  body.bonumark-public .site-page-content,
-  body.bonumark-public .stream-page-content {
+  body.bonumark-public .site-page-content {
     font-size: 1rem;
     line-height: 1.68;
   }
@@ -3374,8 +3326,7 @@ body.bonumark-public .profile-interest-list {
 }
 
 body.bonumark-public .profile-interest-list li,
-body.bonumark-public .profile-action-link,
-body.bonumark-public .profile-panel-link {
+body.bonumark-public .profile-action-link {
   min-height: 34px;
   padding: 0.48rem 0.72rem;
   font-size: 0.8rem;

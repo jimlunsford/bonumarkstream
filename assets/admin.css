@@ -1754,10 +1754,10 @@ body.bonumark-admin .content-toolbar {
 /* Editor and media tools */
 .context-help { margin-top: .75rem; border: 1px solid rgba(255,255,255,.10); border-radius: .75rem; padding: .65rem .75rem; background: rgba(255,255,255,.035); }
 .context-help summary { cursor: pointer; font-weight: 700; color: #f3f6fb; }
-.context-help p { margin: .5rem 0 0; color: #aebbd0; font-size: .92rem; }
+.context-help p { margin: .5rem 0 0; color: var(--admin-muted); font-size: .92rem; }
 .autosave-banner { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; border: 1px solid var(--admin-warning); background: var(--admin-warning-surface); color: var(--admin-text); padding: .75rem; border-radius: .85rem; margin-bottom: .8rem; }
 .autosave-banner[hidden] { display: none; }
-.editor-save-state { color: #aebbd0; font-size: .85rem; margin-bottom: .55rem; }
+.editor-save-state { color: var(--admin-muted); font-size: .85rem; margin-bottom: .55rem; }
 .media-picker-tools { display: grid; gap: .65rem; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr); padding: 1rem; border-bottom: 1px solid var(--admin-border); }
 .media-picker-tools input { width: 100%; }
 .media-picker-item[hidden] { display: none; }
@@ -2053,7 +2053,7 @@ body.bonumark-admin .editor-status-strip {
 }
 
 body.bonumark-admin .editor-save-state {
-  color: #aebbd0;
+  color: var(--admin-muted);
   font-size: 0.85rem;
   margin: 0;
 }
@@ -2250,7 +2250,7 @@ body.bonumark-admin .editor-save-state[data-save-state="saved"] {
 }
 
 body.bonumark-admin .editor-save-state[data-save-state="dirty"] {
-  color: #facc15;
+  color: var(--admin-warning);
 }
 
 body.bonumark-admin .editor-save-state[data-save-state="saving"] {
@@ -3164,7 +3164,7 @@ body.bonumark-admin .admin-sidebar {
 }
 
 body.bonumark-admin .admin-sidebar-nav::-webkit-scrollbar-thumb:hover {
-  background: #46505f;
+  background: var(--admin-muted);
 }
 
 
@@ -3990,7 +3990,7 @@ body.bonumark-admin .settings-panel .copy-field {
 /* Privacy-safe media upload indicators */
 .status-pill.warning {
   border-color: var(--admin-warning);
-  color: #facc15;
+  color: var(--admin-warning);
 }
 
 .status-pill.danger {
@@ -4063,7 +4063,7 @@ body.bonumark-admin .notice-stack.media-privacy-notice {
 .editor-location-card .local-places-nearby-button { margin: 0; white-space: nowrap; }
 .editor-location-card .local-places-status { margin: 0; }
 .editor-location-card .local-places-status:empty { display: none; }
-.editor-location-card .local-places-status.is-error { color: #f87171; }
+.editor-location-card .local-places-status.is-error { color: var(--admin-danger); }
 .editor-location-card .local-places-nearby { display: grid; gap: 7px; }
 .editor-location-card .local-places-nearby-result { width: 100%; margin: 0; text-align: left; }
 
@@ -4113,7 +4113,7 @@ body.bonumark-admin .local-places-create-backdrop:hover {
 .local-places-create-fields small { color: var(--muted, #94a3b8); font-weight: 400; }
 .local-places-create-fields .field-help { margin: 0; }
 .local-places-create-status:empty { display: none; }
-.local-places-create-status.is-error { color: #f87171; }
+.local-places-create-status.is-error { color: var(--admin-danger); }
 .local-places-create-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .local-places-create-actions button { margin: 0; }
 

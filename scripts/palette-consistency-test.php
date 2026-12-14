@@ -25,6 +25,16 @@
  * 5. No Admin screen uses the unstyled "notice warning" markup, and an info
  *    notice is titled Note.
  *
+ * 6. Admin's stylesheets take the status hues from their tokens: outside
+ *    admin-shell.css, which defines them, none writes the value of
+ *    --admin-danger, --admin-success or --admin-warning in place of the
+ *    token, and the blue-grays the save state, the help text and the
+ *    sidebar's scrollbar used are gone.
+ *
+ * 7. Core's public stylesheet, the one a theme without a stylesheet shows
+ *    alone, draws its error text in --danger, which reaches 4.5:1 against
+ *    its page and panel colors.
+ *
  * No database or server is used.
  */
 declare(strict_types=1);
@@ -235,6 +245,61 @@ $expect(str_contains($userEdit, '<div class="notice-stack"><div class="flash not
     'The warning about deleting the only other account is a styled warning notice');
 $layout = (string)@file_get_contents($root . '/admin/_layout.php');
 $expect(str_contains($layout, "default => 'Note',") && !str_contains($layout, "'Item'"), 'An info notice is titled Note');
+
+// 6. Admin's stylesheets take the status hues from their tokens (Work 66D).
+$shell = (string)@file_get_contents($root . '/assets/admin-shell.css');
+$status = [];
+foreach (['danger', 'success', 'warning'] as $name) {
+    if (preg_match('/--admin-' . $name . ':\s*(#[0-9a-fA-F]{6})\s*;/', $shell, $match) === 1) {
+        $status[strtolower($match[1])] = '--admin-' . $name;
+    }
+}
+$hardcoded = [];
+foreach (glob($root . '/assets/admin*.css') ?: [] as $path) {
+    if (basename($path) === 'admin-shell.css') {
+        continue;
+    }
+    // A var() fallback names a value only for a token that is missing.
+    $css = (string)preg_replace('/\/\*.*?\*\//s', '', (string)file_get_contents($path));
+    $css = (string)preg_replace('/var\(\s*--[\w-]+\s*,[^()]*(?:\([^()]*\)[^()]*)*\)/', 'var()', $css);
+    if (preg_match_all('/#[0-9a-fA-F]{6}\b/', $css, $matches) > 0) {
+        foreach ($matches[0] as $value) {
+            $value = strtolower($value);
+            if (isset($status[$value]) || in_array($value, ['#46505f', '#aebbd0'], true)) {
+                $hardcoded[] = basename($path) . ' ' . $value . (isset($status[$value]) ? ' (' . $status[$value] . ')' : ' (blue-gray)');
+            }
+        }
+    }
+}
+$expect(count($status) === 3 && $hardcoded === [], 'Admin\'s stylesheets take the status hues from their tokens and use no blue-gray' . ($hardcoded === [] ? '' : ' (' . implode(', ', array_unique($hardcoded)) . ')'));
+
+// 7. Core's error text reaches 4.5:1 (Work 66D).
+$core = (string)@file_get_contents($root . '/assets/style.css');
+$coreColor = static function (string $name) use ($core): ?array {
+    return preg_match('/--' . $name . ':\s*#([0-9a-fA-F]{6})\s*;/', $core, $match) === 1 ? array_map('hexdec', str_split($match[1], 2)) : null;
+};
+$luminance = static function (array $rgb): float {
+    $channel = static fn(int $value): float => ($value / 255) <= 0.03928 ? ($value / 255) / 12.92 : ((($value / 255) + 0.055) / 1.055) ** 2.4;
+    return 0.2126 * $channel($rgb[0]) + 0.7152 * $channel($rgb[1]) + 0.0722 * $channel($rgb[2]);
+};
+$danger = $coreColor('danger');
+$ratios = [];
+foreach (['bg', 'panel', 'panel-2'] as $name) {
+    $back = $coreColor($name);
+    if ($danger !== null && $back !== null) {
+        [$light, $dark] = [max($luminance($danger), $luminance($back)), min($luminance($danger), $luminance($back))];
+        $ratios['--' . $name] = round(($light + 0.05) / ($dark + 0.05), 2);
+    }
+}
+$expect(count($ratios) === 3 && min($ratios) >= 4.5, 'Core\'s --danger reaches 4.5:1 against --bg, --panel and --panel-2 (' . implode(', ', array_map(static fn(string $name, float $ratio): string => $name . ' ' . $ratio . ':1', array_keys($ratios), $ratios)) . ')');
+preg_match_all('/([^{}]*(?:is-error|has-error)[^{}]*)\{([^{}]*)\}/', (string)preg_replace('/\/\*.*?\*\//s', '', $core), $errorRules, PREG_SET_ORDER);
+$literal = [];
+foreach ($errorRules as $rule) {
+    if (preg_match('/(?<![\w-])color:\s*+(?!var\(--danger\))[^;]+/', $rule[2], $match) === 1) {
+        $literal[] = trim($rule[1]) . ' { ' . trim($match[0]) . ' }';
+    }
+}
+$expect($errorRules !== [] && $literal === [], 'Core\'s error text is drawn in var(--danger)' . ($literal === [] ? '' : ' (' . implode('; ', $literal) . ')'));
 
 fwrite(STDOUT, "\nPalette consistency test: " . ($checks - $failures) . ' passed, ' . $failures . " failed.\n");
 exit($failures === 0 ? 0 : 1);
