@@ -18,7 +18,7 @@ A theme package may include:
 - CSS assets
 - Image assets (PNG, JPEG, GIF, WebP, or ICO)
 - Font assets (WOFF or WOFF2)
-- Documentation
+- Documentation: `README.md`, `README.txt`, `LICENSE`, `LICENSE.txt`, and `CHANGELOG.md`
 - Private declarative Layout Schema JSON for supported surfaces
 
 A theme package may not include:
@@ -51,7 +51,7 @@ To create a theme:
 2. Rename the folder and theme slug.
 3. Update `theme.json` metadata and version.
 4. Replace `assets/images/screenshot.png` with a PNG, JPEG, GIF, or WebP screenshot.
-5. Edit the design tokens and presentation rules in `assets/css/theme.css`.
+5. Edit the design tokens and presentation rules in `assets/css/theme.css`. List any stylesheet, image, or font you add in `theme.json` (see [Theme manifest](#theme-manifest)).
 6. Adjust or remove declarative layouts as needed.
 7. Zip the theme folder.
 8. Upload it with **Install Theme** in **Admin → Settings → Themes** when System Check reports **Theme ZIP installation** as available.
@@ -76,6 +76,14 @@ Example:
   "name": "Example Theme",
   "slug": "example-theme",
   "version": "1.0.0",
+  "author": "Example Author",
+  "description": "A short description of the theme.",
+  "screenshot": "assets/images/screenshot.png",
+  "assets": {
+    "css": ["assets/css/theme.css"],
+    "images": ["assets/images/screenshot.png"],
+    "fonts": []
+  },
   "layout_schema": 1,
   "layouts": {
     "profile": "layouts/profile.json",
@@ -85,6 +93,8 @@ Example:
   }
 }
 ```
+
+Declare every file the theme ships. **Install Theme** copies only the stylesheets, images, and fonts listed under `assets`, the `screenshot`, the declared layouts, and the documentation files listed above; it leaves out any other file of the package. A page loads only the stylesheets listed under `assets.css`, in their order, so a theme that lists none adds no styles of its own, and Theme Health warns about it. A font or image that a stylesheet loads with `url()` must be listed under `fonts` or `images` too: otherwise it is not installed, and the browser cannot load it.
 
 Only declared private layout files are installed. Layout JSON is never copied into public theme assets.
 
@@ -122,7 +132,7 @@ Themes should allow grid/flex children to shrink with `min-width: 0`, constrain 
 
 ## Theme Health
 
-Theme Health validates installed theme metadata and every declared layout before activation.
+Theme Health validates installed theme metadata and every declared layout before activation. It lists errors, which keep a theme from being activated, and warnings, which do not: a theme that declares no stylesheet or no screenshot, and an installed SVG image.
 
 A declared but missing, malformed, unsupported, or structurally invalid layout must fail validation. Bonumark Stream does not execute or interpret unvalidated theme input.
 

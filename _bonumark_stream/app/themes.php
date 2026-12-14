@@ -271,6 +271,12 @@ function bms_public_theme_package_health_at_paths(array $theme, string $privateT
 
 
     $assets = is_array($theme['assets'] ?? null) ? $theme['assets'] : [];
+    // Install Theme copies only the files theme.json declares, and a page
+    // loads only the stylesheets it declares, so a theme that declares none
+    // installs and activates without any of its own styles.
+    if (array_filter((array)($assets['css'] ?? []), static fn($asset): bool => trim((string)$asset) !== '') === []) {
+        $warnings[] = 'theme.json declares no stylesheet, so the theme adds no styles of its own. List its CSS files under "assets": {"css": [...]}.';
+    }
     foreach (['css', 'images', 'fonts'] as $type) {
         foreach ((array)($assets[$type] ?? []) as $asset) {
             $asset = bms_theme_asset_reference((string)$asset);

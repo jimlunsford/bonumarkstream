@@ -9,6 +9,12 @@
  *    theme declares is served from a file that exists. No file names the
  *    retired private copies.
  *
+ * 1a. Theme Health warns about a theme that declares no stylesheet, since
+ *    Install Theme copies only the files theme.json declares and a page
+ *    loads only the declared stylesheets; the theme can still be activated.
+ *    The example manifest in docs/THEMING.md declares a stylesheet and the
+ *    metadata Theme Health requires (Work 66D).
+ *
  * 2. The two declarative regression fixtures under
  *    scripts/fixtures/declarative-themes/ hold only the CSS their tests need:
  *    the presentation of their own Profile, Stream Card, Site Header and Home
@@ -145,6 +151,33 @@ foreach (btc_test_files($root) as $relative) {
     }
 }
 $expect($naming === [], 'No code, configuration or test names the retired private copies' . ($naming === [] ? '' : ' (' . implode(', ', array_slice($naming, 0, 8)) . ')'));
+
+// 1a. A theme that declares no stylesheet gets a warning, and the docs' example declares one.
+$noStylesheet = static fn(array $health): array => array_values(array_filter((array)($health['warnings'] ?? []),
+    static fn($warning): bool => str_contains((string)$warning, 'declares no stylesheet')));
+foreach (['no css list' => null, 'an empty css list' => []] as $label => $css) {
+    $bare = is_array($manifest) ? $manifest : [];
+    unset($bare['assets']['css']);
+    if ($css !== null) {
+        $bare['assets']['css'] = $css;
+    }
+    $bareHealth = bms_public_theme_package_health($bare);
+    $expect(count($noStylesheet($bareHealth)) === 1 && !empty($bareHealth['valid']) && ($bareHealth['errors'] ?? ['x']) === [],
+        'Theme Health warns about a theme with ' . $label . ', and the theme can still be activated (' . implode('; ', (array)($bareHealth['warnings'] ?? [])) . ')');
+}
+$expect($noStylesheet($health) === [], 'Theme Health gives no stylesheet warning for Midnight Ledger, which declares one');
+$theming = (string)@file_get_contents($root . '/docs/THEMING.md');
+$example = preg_match('/^## Theme manifest\n.*?^```json\n(.*?)^```/ms', $theming, $match) === 1 ? json_decode($match[1], true) : null;
+$missing = [];
+foreach (['name', 'slug', 'version', 'author', 'description', 'screenshot'] as $field) {
+    if (!is_array($example) || trim((string)($example[$field] ?? '')) === '') {
+        $missing[] = $field;
+    }
+}
+$exampleCss = is_array($example) ? array_filter((array)($example['assets']['css'] ?? []), static fn($asset): bool => trim((string)$asset) !== '') : [];
+$expect(is_array($example) && $missing === [] && $exampleCss !== [],
+    'docs/THEMING.md\'s example manifest declares a stylesheet and the metadata Theme Health requires'
+    . (is_array($example) ? ($missing === [] ? '' : ' (missing: ' . implode(', ', $missing) . ')') . ($exampleCss !== [] ? '' : ' (no stylesheet)') : ' (no example JSON found)'));
 
 // 2. The declarative fixtures hold their own presentation only.
 foreach (['profile-editorial', 'profile-split'] as $fixture) {
