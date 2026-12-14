@@ -6,14 +6,16 @@
  *
  * Before connecting: the URL has at most 2,048 characters and no spaces or
  * control characters, names no user or password, and uses a scheme and a
- * port its caller accepts; its host is not a name for the local machine or
- * network, and every address it resolves to is public (network-guard.php).
- * The connection is pinned to the first of those addresses and speaks only
- * the caller's schemes, with certificates verified. Response headers stop
- * at 64 KiB and the body at the caller's size, and the address cURL
- * connected to must be public and one of those the host resolved to.
- * Redirects are followed one at a time, as many as the caller allows, each
- * to a URL checked again, from the start, before it is requested.
+ * port its caller accepts; its host holds no % and no character outside
+ * ASCII, is not a name for the local machine or network, and every address
+ * it resolves to is public (network-guard.php). The connection goes to the
+ * first of those addresses, on the checked port, whatever name cURL reads
+ * in the URL, through no proxy, and speaks only the caller's schemes, with
+ * certificates verified. Response headers stop at 64 KiB and the body at
+ * the caller's size, and the address cURL connected to must be public and
+ * one of those the host resolved to. Redirects are followed one at a time,
+ * as many as the caller allows, each to a URL checked again, from the
+ * start, before it is requested.
  *
  * Each caller keeps its own limits: its schemes and ports, its times, its
  * response size, its redirects, its user agent and headers. A request this
@@ -101,7 +103,10 @@ function bms_outbound_url(string $url, array $options = []): array
         throw new BmsOutboundRequestException('scheme');
     }
     $host = strtolower(rtrim((string)($parts['host'] ?? ''), '.'));
-    if (trim($host, '[]') === '') {
+    // cURL reads a host its own way: it decodes %XX, and writes a name in
+    // another script in its ASCII form. The name checked here is the name
+    // the URL holds, so a host with % or any byte outside ASCII is refused.
+    if (trim($host, '[]') === '' || str_contains($host, '%') || preg_match('/[\x80-\xff]/', $host) === 1) {
         throw new BmsOutboundRequestException('host');
     }
     if (isset($parts['user']) || isset($parts['pass'])) {
@@ -214,15 +219,12 @@ function bms_outbound_curl_transport(array $target, array $request): array
     $headersTooLarge = false;
     $bodyTooLarge = false;
     $truncated = false;
-    $host = (string)($target['host'] ?? '');
-    // A host name is pinned to the first address it resolved to; an IP
-    // address is its own. The host is checked without the dots that may end
-    // it, and cURL looks a name up as the URL writes it, so the name is
-    // pinned without a final dot, with one, and as the URL writes it.
-    $pin = ':' . (int)($target['port'] ?? 443) . ':' . (str_contains($addresses[0], ':') ? '[' . $addresses[0] . ']' : $addresses[0]);
-    $names = array_unique([$host, $host . '.', strtolower((string)parse_url((string)($target['url'] ?? ''), PHP_URL_HOST))]);
-    $resolve = filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false ? []
-        : array_values(array_map(static fn(string $name): string => $name . $pin, array_filter($names, static fn(string $name): bool => $name !== '' && $name !== '.')));
+    // The connection goes to the first address the host resolved to, on the
+    // checked port, whatever name cURL reads in the URL: a CONNECT_TO entry
+    // with no host and no port matches every name and port, so cURL never
+    // looks a name up itself. An IP address is its own. No proxy is used,
+    // not even one the environment names.
+    $connectTo = ['::' . (str_contains($addresses[0], ':') ? '[' . $addresses[0] . ']' : $addresses[0]) . ':' . (int)($target['port'] ?? 443)];
 
     $curl = curl_init((string)($target['url'] ?? ''));
     if ($curl === false) {
@@ -240,7 +242,8 @@ function bms_outbound_curl_transport(array $target, array $request): array
         CURLOPT_PROTOCOLS => $protocols,
         CURLOPT_REDIR_PROTOCOLS => $protocols,
         CURLOPT_USERAGENT => (string)($request['user_agent'] ?? 'Bonumark Stream'),
-        CURLOPT_RESOLVE => $resolve,
+        CURLOPT_CONNECT_TO => $connectTo,
+        CURLOPT_PROXY => '',
         CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$responseHeaders, &$headerBytes, &$headersTooLarge): int {
             $headerBytes += strlen($line);
             if ($headerBytes > 65536) {

@@ -28,6 +28,12 @@
  *   the body at the fetcher's size, a host name connects to the address it
  *   was checked with, only the fetcher's schemes are spoken, and nothing is
  *   returned from an address that is not public, not even part of a body.
+ * - A host that cURL would read another way, with %XX in it or a character
+ *   outside ASCII, is refused before any lookup, so neither it nor a
+ *   redirect to it reaches a local listener, whatever DNS says; the
+ *   connection goes to the checked address and port whatever name cURL
+ *   reads in the URL; and no proxy is used, not even one the environment
+ *   names.
  */
 declare(strict_types=1);
 
@@ -51,6 +57,7 @@ const BOR_DNS = [
     'mixed.example' => ['93.184.216.34', '10.0.0.1'],
     'mapped.example' => ['::ffff:127.0.0.1'],
     'metadata.example' => ['169.254.169.254'],
+    'xn--bcher-kva.example' => ['93.184.216.34'],
 ];
 
 /**
@@ -173,6 +180,16 @@ bts_section('Every fetcher refuses a URL before any request', static function ()
         ['https://[::ffff:192.168.1.1]/image.png', 'not_public', []],
         ['https://[fd00::1]/image.png', 'not_public', []],
         ['https://0x7f000001/image.png', 'unresolved', []],
+        ['https://a%2eb.example/image.png', 'host', []],
+        ['https://%6c%6f%63%61%6c%68%6f%73%74/image.png', 'host', []],
+        ['https://public%2eexample/image.png', 'host', []],
+        ["https://b\u{00FC}cher.example/image.png", 'host', []],
+        ["https://a\u{FF0E}localhost/image.png", 'host', []],
+        ["https://\u{FF4C}\u{FF4F}\u{FF43}\u{FF41}\u{FF4C}\u{FF48}\u{FF4F}\u{FF53}\u{FF54}/image.png", 'host', []],
+        ["https://public.example\u{3002}/image.png", 'host', []],
+        ['https://[fe80::1%25eth0]/image.png', 'host', []],
+        ['https://xn--bcher-kva.example/image.png', '', ['link preview', 'remote media import', 'ActivityPub']],
+        ['https://public.example/%2e%2e/b%C3%BCcher.png', '', ['link preview', 'remote media import', 'ActivityPub']],
         ['https://public.example/image.png', '', ['link preview', 'remote media import', 'ActivityPub']],
         ['https://93.184.216.34/image.png', '', ['link preview', 'remote media import', 'ActivityPub']],
     ];
@@ -363,7 +380,8 @@ if ($path === "/headers") {
     $port = (int)$port;
     $transport = static function (string $url, array $request, string $host = '127.0.0.1', array $addresses = ['127.0.0.1']) use ($port): array {
         try {
-            $response = bms_outbound_curl_transport(['url' => $url, 'host' => $host, 'port' => $port, 'addresses' => $addresses], $request + ['schemes' => ['http'], 'connect_timeout' => 3, 'timeout' => 10]);
+            // The target's port is the URL's, as bms_outbound_target() gives it.
+            $response = bms_outbound_curl_transport(['url' => $url, 'host' => $host, 'port' => (int)(parse_url($url, PHP_URL_PORT) ?? $port), 'addresses' => $addresses], $request + ['schemes' => ['http'], 'connect_timeout' => 3, 'timeout' => 10]);
             return ['returned', $response];
         } catch (BmsOutboundRequestException $e) {
             return [$e->reason(), $e->partial(), $e->curlReason()];
@@ -417,6 +435,107 @@ if ($path === "/headers") {
         bts_check($message !== '', $fetcher . ' refuses the loopback server: ' . bts_show($message));
     }
     bts_check(count($requested()) === $before, 'The loopback server received no request from a fetcher');
+});
+
+bts_section('A host cURL would read another way never reaches a local listener', static function (): void {
+    if (!function_exists('curl_init')) {
+        bts_skip('cURL', 'PHP has no cURL extension');
+        return;
+    }
+    $folder = bts_temp_dir('outbound-names');
+    $requests = $folder . '/requests.log';
+    $router = '<?php
+file_put_contents(%s, ($_SERVER["HTTP_HOST"] ?? "") . " " . (string)$_SERVER["REQUEST_URI"] . "\n", FILE_APPEND);
+header("Content-Type: text/html");
+echo "<title>Loopback</title>";
+';
+    file_put_contents($folder . '/router.php', sprintf($router, var_export($requests, true)));
+    $address = bts_serve([$folder . '/router.php'], $folder . '/server.log');
+    $port = (int)explode(':', $address)[1];
+    $requested = static fn(): array => is_file($requests) ? array_values(array_filter(explode("\n", (string)file_get_contents($requests)))) : [];
+    // DNS that says every name is public, as a name server someone else runs
+    // can; cURL itself reads "localhost", and every name ending in
+    // ".localhost", as this machine.
+    $resolver = static fn(string $host): array => ['93.184.216.34'];
+    $options = ['schemes' => ['http'], 'ports' => [$port], 'connect_timeout' => 3, 'timeout' => 5, 'max_bytes' => 65536, 'resolver' => $resolver];
+    $hosts = [
+        'a%2elocalhost' => 'a percent-encoded dot',
+        '%6c%6f%63%61%6c%68%6f%73%74' => 'a name written all in %XX',
+        "a\u{FF0E}localhost" => 'a full-width dot',
+        "\u{FF4C}\u{FF4F}\u{FF43}\u{FF41}\u{FF4C}\u{FF48}\u{FF4F}\u{FF53}\u{FF54}" => 'full-width letters',
+        "b\u{00FC}cher\u{3002}localhost" => 'an accented letter and an ideographic full stop',
+    ];
+    foreach ($hosts as $host => $form) {
+        $before = count($requested());
+        $reason = '';
+        try {
+            bms_outbound_request('http://' . $host . ':' . $port . '/direct', $options + ['transport' => 'bms_outbound_curl_transport']);
+        } catch (BmsOutboundRequestException $e) {
+            $reason = $e->reason();
+        }
+        bts_check($reason === 'host' && count($requested()) === $before, 'A host with ' . $form . ' is refused, and the local listener receives nothing (' . bts_show($reason) . ', ' . bts_show(array_slice($requested(), $before)) . ')');
+
+        // The first answer is a redirect to that host; what follows goes
+        // through cURL.
+        $before = count($requested());
+        $answered = false;
+        $transport = static function (array $target, array $request) use (&$answered, $host, $port): array {
+            if (!$answered) {
+                $answered = true;
+                return ['status' => 302, 'headers' => ['location' => ['http://' . $host . ':' . $port . '/after-redirect']], 'body' => '', 'content_type' => '', 'primary_ip' => '93.184.216.34'];
+            }
+            return bms_outbound_curl_transport($target, $request);
+        };
+        $reason = '';
+        try {
+            bms_outbound_request('http://public.example:' . $port . '/start', ['transport' => $transport, 'max_redirects' => 2] + $options);
+        } catch (BmsOutboundRequestException $e) {
+            $reason = $e->reason();
+        }
+        bts_check($reason === 'host' && count($requested()) === $before, 'A redirect to a host with ' . $form . ' is refused, and the local listener receives nothing (' . bts_show($reason) . ', ' . bts_show(array_slice($requested(), $before)) . ')');
+    }
+
+    // The connection goes to the checked address and port, whatever name
+    // cURL reads in the URL: here the checked address is the listener's,
+    // and the name in the URL is one cURL reads as another.
+    $before = count($requested());
+    $result = '';
+    try {
+        bms_outbound_curl_transport(['url' => 'http://a%2eb.invalid:' . $port . '/pinned', 'host' => 'a%2eb.invalid', 'port' => $port, 'addresses' => ['127.0.0.1']], ['schemes' => ['http'], 'connect_timeout' => 3, 'timeout' => 5]);
+    } catch (BmsOutboundRequestException $e) {
+        $result = $e->reason();
+    }
+    $last = $requested()[$before] ?? '';
+    bts_check($last === 'a.b.invalid:' . $port . ' /pinned' && $result === 'connected_address', 'A name cURL reads as another still connects to the checked address, without a lookup: ' . bts_show($last) . ' (' . bts_show($result) . ')');
+
+    // No proxy, not even one the environment names.
+    $proxyFolder = bts_temp_dir('outbound-proxy');
+    $proxied = $proxyFolder . '/requests.log';
+    file_put_contents($proxyFolder . '/router.php', sprintf($router, var_export($proxied, true)));
+    $proxy = bts_serve([$proxyFolder . '/router.php'], $proxyFolder . '/server.log');
+    $saved = [];
+    foreach (['http_proxy', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY'] as $name) {
+        $saved[$name] = getenv($name);
+    }
+    putenv('http_proxy=http://' . $proxy);
+    putenv('all_proxy=http://' . $proxy);
+    putenv('ALL_PROXY=http://' . $proxy);
+    putenv('no_proxy');
+    putenv('NO_PROXY');
+    $before = count($requested());
+    $result = '';
+    try {
+        bms_outbound_curl_transport(['url' => 'http://pinned.example:' . $port . '/no-proxy', 'host' => 'pinned.example', 'port' => $port, 'addresses' => ['127.0.0.1']], ['schemes' => ['http'], 'connect_timeout' => 3, 'timeout' => 5]);
+    } catch (BmsOutboundRequestException $e) {
+        $result = $e->reason();
+    } finally {
+        foreach ($saved as $name => $value) {
+            putenv($value === false ? $name : $name . '=' . $value);
+        }
+    }
+    $viaProxy = is_file($proxied) ? trim((string)file_get_contents($proxied)) : '';
+    bts_check($viaProxy === '' && ($requested()[$before] ?? '') === 'pinned.example:' . $port . ' /no-proxy' && $result === 'connected_address',
+        'A proxy the environment names is not used: the request goes to the checked address (' . bts_show($viaProxy) . ', ' . bts_show($requested()[$before] ?? '') . ')');
 });
 
 bts_section('Only the shared helper requests what a post, an import or a remote server names', static function () use ($root): void {
