@@ -179,8 +179,10 @@ function bms_parse_front_matter_value(string $value): string
     $value = trim($value);
     $length = strlen($value);
     if ($length >= 2 && $value[0] === '"' && $value[$length - 1] === '"') {
+        // The backslashes before the closing quote, counted up from it: PHP's
+        // JIT miscompiled loops that count down (docs/COMPATIBILITY.md).
         $escapes = 0;
-        for ($index = $length - 2; $index >= 1 && $value[$index] === '\\'; $index--) {
+        while ($escapes < $length - 2 && $value[$length - 2 - $escapes] === '\\') {
             $escapes++;
         }
         if ($escapes % 2 === 0) {

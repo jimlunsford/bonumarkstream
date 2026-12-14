@@ -258,7 +258,11 @@ final class BMS_JsonStream
         }
     }
 
-    /** Move past the rest of a string whose opening quote has been read. */
+    /**
+     * Move past the rest of a string whose opening quote has been read.
+     * Backslashes are counted up from the place they end: PHP's JIT
+     * miscompiled loops that count down (docs/COMPATIBILITY.md).
+     */
     private function skipString(): void
     {
         while (true) {
@@ -266,17 +270,18 @@ final class BMS_JsonStream
             if ($quote === false) {
                 // Keep the backslashes at the end: they may escape what comes next.
                 $end = strlen($this->buffer);
-                while ($end > $this->position && $this->buffer[$end - 1] === '\\') {
-                    $end--;
+                $trailing = 0;
+                while ($trailing < $end - $this->position && $this->buffer[$end - 1 - $trailing] === '\\') {
+                    $trailing++;
                 }
-                $this->position = $end;
+                $this->position = $end - $trailing;
                 if (!$this->fill()) {
                     throw new BMS_JsonStreamError('The JSON ends inside a string.');
                 }
                 continue;
             }
             $slashes = 0;
-            for ($index = $quote - 1; $index >= 0 && $this->buffer[$index] === '\\'; $index--) {
+            while ($slashes < $quote && $this->buffer[$quote - 1 - $slashes] === '\\') {
                 $slashes++;
             }
             $this->position = $quote + 1;

@@ -510,10 +510,15 @@ class BMS_BlueskyArchiveImporter implements BMS_ImporterInterface
         for ($i = 0; $i < $len; $i++) {
             $value = ($value << 8) | ord($bytes[$i]);
             $bits += 8;
-            while ($bits >= 5) {
-                $output .= $alphabet[($value >> ($bits - 5)) & 31];
-                $bits -= 5;
+            // Each whole 5-bit group the bits hold, from the highest. The
+            // loop counts up and the shift is worked out from the count:
+            // PHP's JIT miscompiled loops that count down
+            // (docs/COMPATIBILITY.md).
+            $groups = intdiv($bits, 5);
+            for ($group = 1; $group <= $groups; $group++) {
+                $output .= $alphabet[($value >> ($bits - 5 * $group)) & 31];
             }
+            $bits -= 5 * $groups;
         }
         if ($bits > 0) {
             $output .= $alphabet[($value << (5 - $bits)) & 31];
