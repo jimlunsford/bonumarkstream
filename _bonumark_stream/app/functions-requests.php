@@ -143,24 +143,36 @@ function bms_session_cookie_name(): string
 }
 
 /**
- * Accept same-site browser requests and browser/OS handoffs with no Origin.
- * A hostile cross-site form supplies an untrusted Origin or Sec-Fetch-Site.
+ * True when the browser says this request came from another site: its
+ * Origin names another host, or, without an Origin, Sec-Fetch-Site is
+ * cross-site. Only the host is compared, not the scheme, so the answer is
+ * the same whether or not bms_is_https() can see the visitor's HTTPS.
+ * Sign-in, Likes and mobile sharing all ask this.
  */
-function bms_request_origin_is_same_site_or_absent(): bool
+function bms_request_is_cross_site(): bool
 {
     $origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
     if ($origin === '') {
-        $fetchSite = strtolower(trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')));
-        return $fetchSite !== 'cross-site';
+        return strtolower(trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ''))) === 'cross-site';
     }
-
     $host = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
-    if ($host === '') {
-        return false;
+    $parts = parse_url($origin);
+    if ($host === '' || !is_array($parts) || !in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)
+        || (string)($parts['host'] ?? '') === '' || isset($parts['path']) || isset($parts['query']) || isset($parts['user'])) {
+        return true;
     }
-    $scheme = bms_is_https() ? 'https' : 'http';
-    $expected = $scheme . '://' . $host;
-    return hash_equals($expected, rtrim($origin, '/'));
+    $originHost = strtolower((string)$parts['host']) . (isset($parts['port']) ? ':' . (int)$parts['port'] : '');
+    return !hash_equals($host, $originHost);
+}
+
+/**
+ * Accept same-site browser requests and browser/OS handoffs with no Origin:
+ * the host-only check that sign-in uses (bms_request_is_cross_site()). A
+ * form on another site supplies its own Origin or Sec-Fetch-Site.
+ */
+function bms_request_origin_is_same_site_or_absent(): bool
+{
+    return !bms_request_is_cross_site();
 }
 
 /**
