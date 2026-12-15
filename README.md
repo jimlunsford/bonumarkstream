@@ -247,7 +247,7 @@ Bonumark Stream includes:
 - CSRF protection for mutating Admin actions and public comments
 - Rate-limited public likes, comments, and search
 - Sign-in throttling per username and network, with no lockout of a username by itself
-- Sessions that end when the account's password changes or the owner signs out other devices
+- Sessions that end when the account's password changes or the owner signs out other devices, and sign-ins that end after PHP's `session.gc_maxlifetime` (24 minutes by default) without a request
 - One account per email address; changing your own address needs your current password, and on Account and Admin → Account the new address must be confirmed by email
 - Validated media uploads with SVG uploads blocked
 - Hashed Remote Posting API tokens
@@ -259,7 +259,7 @@ See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 
 ## Cookies
 
-A visitor who is not signed in gets no cookie and no PHP session from viewing pages. A session starts when someone signs in or registers, and sets the session cookie: `bms_session_root`, or `bms_session_` followed by a hash for a site in a folder. It is HttpOnly and SameSite=Lax, Secure on HTTPS, and ends when the browser closes. A browser that has the session cookie, or the remembered-device cookie, keeps its session on every page except the feeds, the sitemap, and `robots.txt`, which never start one. The installer uses a session while a site is being installed.
+A visitor who is not signed in gets no cookie and no PHP session from viewing pages. A session starts when someone signs in or registers, and sets the session cookie: `bms_session_root`, or `bms_session_` followed by a hash for a site in a folder. It is HttpOnly and SameSite=Lax, Secure on HTTPS, and ends when the browser closes. A sign-in also ends when it has gone longer than PHP's `session.gc_maxlifetime` without a request: 24 minutes unless the host sets another value. An open Admin page, the full editor and the Stream composer keep it going, and a remembered device signs its browser back in. A browser that has the session cookie, or the remembered-device cookie, keeps its session on every page except the feeds, the sitemap, and `robots.txt`, which never start one. The installer uses a session while a site is being installed.
 
 The sign-in, registration, and password recovery forms, and Admin sign-in, need no session: each carries a token signed with the site's `security_salt`, accepted for two hours, on that form only, and not from a page on another site. Signed-in visitors' forms use their session's token.
 

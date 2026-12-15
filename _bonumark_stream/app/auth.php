@@ -35,6 +35,9 @@ bms_send_security_headers();
  * or registers (bms_attempt_login()); forms shown to a visitor without one
  * carry a signed token instead (bms_form_token()).
  *
+ * A resumed session's sign-in ends when the session has been idle longer
+ * than a sign-in lasts (bms_end_idle_sign_in()).
+ *
  * A request without a session still gets the no-cache headers PHP sends for
  * a session: pages differ for signed-in visitors, and a page's form token
  * expires, so neither may be kept by a cache.
@@ -47,6 +50,7 @@ function bms_resume_session(): void
     foreach ([bms_session_cookie_name(), bms_remember_cookie_name()] as $cookie) {
         if ((string)($_COOKIE[$cookie] ?? '') !== '') {
             bms_start_secure_session();
+            bms_end_idle_sign_in();
             return;
         }
     }
@@ -55,6 +59,119 @@ function bms_resume_session(): void
         header('Cache-Control: no-store, no-cache, must-revalidate');
         header('Pragma: no-cache');
     }
+}
+
+/**
+ * How long a sign-in lasts without a request, in seconds: PHP's
+ * session.gc_maxlifetime as the host sets it, read on every request, 1440
+ * seconds (24 minutes) unless the host changes it. A value below 1 reads as
+ * 1440. PHP's session cleanup removes a session idle that long where it
+ * runs; bms_end_idle_sign_in() ends its sign-in on every host.
+ */
+function bms_sign_in_idle_seconds(): int
+{
+    $seconds = (int)ini_get('session.gc_maxlifetime');
+    return $seconds >= 1 ? $seconds : 1440;
+}
+
+/** Whether this session holds a sign-in, as bms_clear_login_session() removes it. */
+function bms_session_holds_sign_in(): bool
+{
+    return !empty($_SESSION['bms_logged_in']) || !empty($_SESSION['bms_user_id']);
+}
+
+/**
+ * End this session's sign-in when no request has used the session for
+ * longer than bms_sign_in_idle_seconds(), then note this request as the
+ * session's latest. Every request that carries the session counts: a page,
+ * the editor's autosave, and the check every Admin page and the composer
+ * send every 30 seconds. A session signed in before sessions kept the time
+ * counts from its next request.
+ *
+ * The sign-in ends as a sign-out does (bms_logout()), except that a
+ * remembered device is kept: a browser that has one is given a new, empty
+ * session, and the device signs it back in as it does when PHP has removed
+ * an idle session (bms_restore_remembered_login()). The old session keeps
+ * only the time it was handed over, so a request already sent on it does not
+ * use the device's earlier cookie. A browser without one has its session
+ * removed and its session cookie deleted.
+ */
+function bms_end_idle_sign_in(): void
+{
+    $now = time();
+    $latest = $_SESSION['bms_active_at'] ?? null;
+    if (bms_session_holds_sign_in() && is_int($latest) && $now - $latest > bms_sign_in_idle_seconds()) {
+        bms_clear_session_work();
+        if (bms_remember_login_enabled() && (string)($_COOKIE[bms_remember_cookie_name()] ?? '') !== '') {
+            $_SESSION = ['bms_handed_to_device_at' => $now];
+            session_regenerate_id(false);
+            $_SESSION = [];
+        } else {
+            $_SESSION = [];
+            bms_delete_session_cookie();
+            session_destroy();
+        }
+    }
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        $_SESSION['bms_active_at'] = $now;
+    }
+}
+
+/**
+ * Whether this session handed its sign-in to a remembered device less than
+ * a minute ago (bms_end_idle_sign_in()). A request sent on it before the
+ * browser had the new session, such as the autosave the editor sends while
+ * the request that ended the sign-in is answered, is not signed in, and does
+ * not use the device's earlier cookie: that would read as a copied cookie
+ * and forget the device.
+ */
+function bms_session_handed_to_device(): bool
+{
+    $handedAt = $_SESSION['bms_handed_to_device_at'] ?? null;
+    return is_int($handedAt) && time() - $handedAt <= 60;
+}
+
+/**
+ * Clear what belongs to this session alone before it ends: an import
+ * preview and the files it staged, and an unfinished export, which can hold
+ * a private database copy. Signing out never fails; the temporary file
+ * sweep removes what stays behind.
+ */
+function bms_clear_session_work(): void
+{
+    if (!empty($_SESSION['bms_import_preview'])) {
+        try {
+            require_once __DIR__ . '/importers.php';
+            bms_import_clear_preview();
+        } catch (Throwable $e) {
+            error_log('Bonumark Stream could not clear the import preview at sign-out: ' . $e->getMessage());
+        }
+    }
+    if (!empty($_SESSION['bms_export_job'])) {
+        try {
+            require_once __DIR__ . '/export-builder.php';
+            bms_export_job_clear();
+        } catch (Throwable $e) {
+            error_log('Bonumark Stream could not remove the unfinished export at sign-out: ' . $e->getMessage());
+        }
+    }
+}
+
+/** Delete this browser's session cookie, as signing out does. */
+function bms_delete_session_cookie(): void
+{
+    if (!ini_get('session.use_cookies')) {
+        return;
+    }
+    $params = session_get_cookie_params();
+    setcookie(session_name(), '', [
+        'expires' => time() - 42000,
+        'path' => (string)($params['path'] ?? bms_session_cookie_path()),
+        'domain' => (string)($params['domain'] ?? ''),
+        'secure' => (bool)($params['secure'] ?? bms_is_https()),
+        'httponly' => (bool)($params['httponly'] ?? true),
+        'samesite' => 'Lax',
+    ]);
 }
 
 function bms_clear_login_session(): void
@@ -124,6 +241,7 @@ function bms_bind_login_session(array $user, ?int $signedInAt = null): void
     $_SESSION['bms_session_version'] = bms_user_session_version($user);
     $_SESSION['bms_signed_in_at'] = $signedInAt ?? time();
     $_SESSION['bms_install'] = bms_session_install_fingerprint();
+    $_SESSION['bms_active_at'] = time();
     bms_renew_csrf_token();
 }
 
@@ -600,36 +718,8 @@ function bms_rehash_password_at_sign_in(int $userId, string $password, string $h
 function bms_logout(): void
 {
     bms_revoke_current_remember_token();
-    // An import preview, and the files it staged, belong to this session.
-    if (!empty($_SESSION['bms_import_preview'])) {
-        try {
-            require_once __DIR__ . '/importers.php';
-            bms_import_clear_preview();
-        } catch (Throwable $e) {
-            // Signing out never fails; the sweep removes what stays behind.
-            error_log('Bonumark Stream could not clear the import preview at sign-out: ' . $e->getMessage());
-        }
-    }
-    // So does an unfinished export, which can hold a private database copy.
-    if (!empty($_SESSION['bms_export_job'])) {
-        try {
-            require_once __DIR__ . '/export-builder.php';
-            bms_export_job_clear();
-        } catch (Throwable $e) {
-            error_log('Bonumark Stream could not remove the unfinished export at sign-out: ' . $e->getMessage());
-        }
-    }
+    bms_clear_session_work();
     $_SESSION = [];
-    if (ini_get('session.use_cookies')) {
-        $params = session_get_cookie_params();
-        setcookie(session_name(), '', [
-            'expires' => time() - 42000,
-            'path' => (string)($params['path'] ?? bms_session_cookie_path()),
-            'domain' => (string)($params['domain'] ?? ''),
-            'secure' => (bool)($params['secure'] ?? bms_is_https()),
-            'httponly' => (bool)($params['httponly'] ?? true),
-            'samesite' => 'Lax',
-        ]);
-    }
+    bms_delete_session_cookie();
     session_destroy();
 }

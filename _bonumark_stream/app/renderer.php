@@ -223,6 +223,9 @@ function bms_stream_composer_view_data(?string $returnToOverride = null, array $
         'link_preview_endpoint' => bms_admin_url('link-preview.php'),
         'location_picker_html' => bms_place_picker_markup(['location_place_id' => $recovery['location_place_id'] ?? '', 'location_display_mode' => $recovery['location_display_mode'] ?? 'exact'], 'front'),
         'scheduled_runner_url' => bms_admin_url('scheduled-runner.php'),
+        // The composer as it opens now: assets/stream-owner.js asks it for the
+        // form token after the browser has been signed in again.
+        'composer_endpoint' => bms_admin_url('stream-composer.php'),
         'placeholder' => 'What is happening?',
         'body_value' => $recovery['stream_body'] ?? $prefillBody,
         'shared_notice' => $sharedNotice,
@@ -565,6 +568,11 @@ function bms_stream_media_view_data(array $page, array $options = []): ?array
         $type = 'audio';
     } elseif (str_starts_with($mime, 'video/')) {
         $type = 'video';
+    }
+    // A player plays only what the site holds (bms_markdown_media_on_site()):
+    // audio or video on another site is a link to the file, as other files are.
+    if (($type === 'audio' || $type === 'video') && !bms_markdown_media_on_site($mediaUrl)) {
+        $type = 'file';
     }
 
     $alt = bms_stream_media_item_alt($page, (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''), 1, 1);

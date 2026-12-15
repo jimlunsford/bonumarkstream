@@ -75,6 +75,115 @@
     }
   }
 
+  var connectionFailed = 'The connection failed. Your text and attachments are preserved. Retry this submission to check its saved result.';
+
+  // The key this browser keeps a composer's text under while the browser is
+  // signed out: one for the Stream's composer, one for each reply. The
+  // bonumark-autosave: prefix is the editor's: signing out deletes them all
+  // (assets/sign-out.js).
+  function composerCopyKey(form) {
+    var reply = form.querySelector('input[name="activitypub_reply_object_uri"]');
+    return 'bonumark-autosave:composer' + (reply && reply.value ? ':reply:' + reply.value : '');
+  }
+
+  function keepComposerCopy(form) {
+    var body = form.querySelector('[data-stream-body]');
+    try {
+      if (!body || body.value.trim() === '') {
+        return false;
+      }
+      window.localStorage.setItem(composerCopyKey(form), JSON.stringify({ body: body.value, savedAt: new Date().toISOString() }));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function forgetComposerCopy(form) {
+    try {
+      window.localStorage.removeItem(composerCopyKey(form));
+    } catch (error) {}
+  }
+
+  // Puts the text kept while the browser was signed out back in an empty
+  // composer, and says so.
+  function restoreComposerCopy(form, textarea) {
+    var saved = null;
+    try {
+      saved = JSON.parse(window.localStorage.getItem(composerCopyKey(form)) || 'null');
+    } catch (error) {
+      saved = null;
+    }
+    if (!textarea || !saved || typeof saved.body !== 'string' || saved.body === '') {
+      return;
+    }
+    if (textarea.value.trim() !== '') {
+      return;
+    }
+    textarea.value = saved.body;
+    var note = document.createElement('p');
+    note.className = 'stream-compose-notice is-warning';
+    note.setAttribute('role', 'status');
+    note.setAttribute('data-composer-restored', '');
+    note.textContent = 'Restored the text you were writing when you were signed out. It has not been posted.';
+    form.insertBefore(note, form.firstChild);
+  }
+
+  // Asks the composer endpoint for the composer as it opens now. Resolves to
+  // 'signed-out' when the browser is signed out; to 'renewed' when the
+  // browser has been signed in again since this page opened, by a
+  // remembered device or in another tab, with the new sign-in's form token
+  // given to every form on the page and the form's request key replaced; and
+  // to '' otherwise.
+  function renewComposer(form) {
+    var endpoint = coreEndpoint(form.getAttribute('data-stream-composer-endpoint'), ['admin/stream-composer.php']);
+    var returnTo = form.querySelector('input[name="return_to"]');
+    if (!endpoint || !window.fetch || !window.DOMParser) {
+      return Promise.resolve('');
+    }
+    var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'return_to=' + encodeURIComponent(returnTo && returnTo.value ? returnTo.value : '/');
+    return fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (response) {
+      if (response.status === 204 || shared.isSignInPage(response)) {
+        return 'signed-out';
+      }
+      if (!response.ok) {
+        return '';
+      }
+      return response.text().then(function (html) {
+        var opened = new window.DOMParser().parseFromString(html, 'text/html').querySelector('[data-stream-form]');
+        var token = shared.csrfToken(opened);
+        var key = opened ? opened.querySelector('input[name="composer_request_key"]') : null;
+        var keyField = form.querySelector('input[name="composer_request_key"]');
+        if (token === '' || token === shared.csrfToken(form)) {
+          return '';
+        }
+        shared.useToken(token);
+        if (key && keyField) {
+          keyField.value = key.value;
+        }
+        return 'renewed';
+      });
+    }).catch(function () {
+      return '';
+    });
+  }
+
+  // Sends the composer. Resolves to the response and the server's answer, or
+  // null for an answer that is not the composer's: the sign-in page, a
+  // refused form token, or an error page.
+  function sendComposer(form) {
+    return fetch(form.getAttribute('action'), {
+      method: 'POST', body: new FormData(form), credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (response) {
+      return response.json().then(function (result) {
+        return { response: response, result: result };
+      }, function () {
+        return { response: response, result: null };
+      });
+    });
+  }
+
   function submitComposer(form, button, readyLabel) {
     var notice = form.querySelector('[data-composer-error]');
     if (!notice) {
@@ -85,19 +194,40 @@
       form.appendChild(notice);
     }
     notice.textContent = '';
-    return fetch(form.getAttribute('action'), {
-      method: 'POST', body: new FormData(form), credentials: 'same-origin', cache: 'no-store',
-      headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
-    }).then(function (response) {
-      return response.json().then(function (result) {
-        if (!response.ok || !result || result.ok !== true) {
-          throw new Error(result && result.message ? result.message : 'The post could not be saved. Your text is preserved.');
+    return sendComposer(form).then(function (answer) {
+      if (answer.result !== null) {
+        return answer;
+      }
+      // When the browser has been signed in again since this page opened,
+      // the composer is sent once more with the new sign-in's token. While
+      // the browser is signed out, the text stays here and in this browser.
+      return renewComposer(form).then(function (state) {
+        if (state === 'renewed') {
+          return sendComposer(form);
         }
-        if (!result.redirect) { throw new Error('The save result could not be confirmed. Check your Stream and Drafts before starting another post.'); }
-        window.location.href = result.redirect;
+        if (state === 'signed-out') {
+          var signedOut = new Error('You are signed out, so this was not posted. Your text and attachments are still here' + (keepComposerCopy(form) ? ', and this browser keeps your text' : '') + '. Sign in again in another tab, then try again.');
+          signedOut.composerNotice = true;
+          throw signedOut;
+        }
+        return answer;
       });
+    }).then(function (answer) {
+      var response = answer.response;
+      var result = answer.result;
+      if (result === null) {
+        var failed = new Error(connectionFailed);
+        failed.composerNotice = true;
+        throw failed;
+      }
+      if (!response.ok || !result || result.ok !== true) {
+        throw new Error(result && result.message ? result.message : 'The post could not be saved. Your text is preserved.');
+      }
+      if (!result.redirect) { throw new Error('The save result could not be confirmed. Check your Stream and Drafts before starting another post.'); }
+      forgetComposerCopy(form);
+      window.location.href = result.redirect;
     }).catch(function (error) {
-      notice.textContent = error && error.name !== 'SyntaxError' && error.name !== 'TypeError' && error.message ? error.message : 'The connection failed. Your text and attachments are preserved. Retry this submission to check its saved result.';
+      notice.textContent = error && (error.composerNotice || (error.name !== 'SyntaxError' && error.name !== 'TypeError')) && error.message ? error.message : connectionFailed;
     }).finally(function () {
       form.dataset.composerSubmitting = '0';
       if (button) { button.disabled = false; button.textContent = readyLabel; button.classList.remove('is-busy'); }
@@ -649,9 +779,13 @@
       });
 
       if (textarea) {
+        restoreComposerCopy(form, textarea);
         textarea.addEventListener('input', function () {
           autoGrow();
           scheduleLinkPreview();
+          if (textarea.value.trim() === '') {
+            forgetComposerCopy(form);
+          }
         });
         autoGrow();
         scheduleLinkPreview();

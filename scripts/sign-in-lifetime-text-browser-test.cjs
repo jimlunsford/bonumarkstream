@@ -1,0 +1,265 @@
+// Drives a disposable install in Chrome across the end of a sign-in, with
+// text typed in the full editor, the Stream's composer and a comment form,
+// for a browser that is remembered and one that is not. Started by
+// scripts/sign-in-lifetime-text-runtime-test.php, which seeds the records
+// and checks the results and the database. Every wait has a time limit, and
+// a wait that runs out says what it was waiting for.
+//
+// A sign-in ends as it would while a laptop sleeps: the page sends nothing
+// (its requests fail as if offline) for longer than a sign-in lasts, which
+// the site reads from a file on each request. With "cleanup" as the last
+// argument, the site's session files are deleted instead, as a host's
+// session cleanup does.
+const {chromium} = require('playwright-core');
+const fs = require('fs');
+const path = require('path');
+
+const [base, password, out, limitFile, sessions, ending] = process.argv.slice(2);
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base) || process.env.BMS_DB_DANGER_RESET !== '1') {
+  throw Error('A disposable loopback install is required.');
+}
+fs.mkdirSync(out, {recursive: true});
+const shots = process.env.BMS_SIGN_IN_TEXT_SHOTS || '';
+const LIMIT = 15000;
+// How long a sign-in lasts while the test waits one out, in seconds.
+const SHORT = 2;
+const result = {ending: ending === 'cleanup' ? 'cleanup' : 'idle', scenarios: {}};
+
+const within = async (what, promise) => {
+  promise.catch(() => {});
+  let timer;
+  const late = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(Error('nothing happened for ' + LIMIT / 1000 + ' seconds')), LIMIT);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } catch (error) {
+    throw Error('Waiting for ' + what + ': ' + String(error.message).split('\n')[0]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const setLimit = (seconds) => fs.writeFileSync(limitFile, String(seconds));
+
+(async () => {
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BMS_BROWSER_EXECUTABLE || '/usr/bin/google-chrome', args: ['--no-sandbox']});
+  try {
+    let offline = false;
+    const open = async () => {
+      const context = await browser.newContext({viewport: {width: 1440, height: 900}});
+      context.setDefaultTimeout(LIMIT);
+      context.setDefaultNavigationTimeout(LIMIT);
+      await context.route('**/*', (route) => {
+        if (new URL(route.request().url()).origin !== base) { return route.abort(); }
+        return offline ? route.abort('internetdisconnected') : route.continue();
+      });
+      const page = await context.newPage();
+      page.on('dialog', (dialog) => (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()));
+      page.on('pageerror', (error) => console.error('PAGE ERROR ' + error.message));
+      return {context, page};
+    };
+    const signIn = async (page, account, remember) => {
+      if (account === 'owner') {
+        await within('the sign-in page', page.goto(base + '/admin/login.php'));
+        // A browser already signed in, by a remembered device, is sent on.
+        if (!page.url().includes('/admin/login.php')) { return; }
+        await page.locator('[name=username]').fill('owner');
+        await page.locator('[name=password]').fill(password);
+        if (remember) { await page.locator('#remember_me').check(); }
+        await within('signing in', Promise.all([page.waitForNavigation(), page.locator('button[type=submit]').click()]));
+        return;
+      }
+      await within('the account page', page.goto(base + '/account.php'));
+      const form = page.locator('form.account-form');
+      if (await form.count() === 0) { return; }
+      await form.locator('[name=username]').fill(account);
+      await form.locator('[name=password]').fill(password);
+      if (remember) { await form.locator('[name=remember_me]').check(); }
+      await within('signing in as ' + account, Promise.all([page.waitForNavigation(), form.locator('button[type=submit]').click()]));
+    };
+    // Signs in again in another tab of the same browser.
+    const signInElsewhere = async (context, account) => {
+      const other = await context.newPage();
+      await signIn(other, account, false);
+      await other.close();
+    };
+    // Ends the sign-in while the page sends nothing.
+    const endSignIn = async () => {
+      offline = true;
+      if (result.ending === 'cleanup') {
+        fs.readdirSync(sessions).filter((name) => name.startsWith('sess_')).forEach((name) => fs.unlinkSync(path.join(sessions, name)));
+      } else {
+        setLimit(SHORT);
+        await sleep((SHORT + 1.5) * 1000);
+      }
+      offline = false;
+    };
+    // Runs action, the first thing done after the break, and waits for the
+    // server's answer to the first request it sends; then a sign-in lasts an
+    // hour again. Resolves to the answer's status and path.
+    const act = async (page, what, action) => {
+      const first = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).origin === base);
+      first.catch(() => {});
+      await action();
+      const response = await within('the first answer after the break, to ' + what, first);
+      setLimit(3600);
+      return {status: response.status(), path: new URL(response.url()).pathname};
+    };
+    const shoot = async (page, name) => {
+      if (!shots) { return; }
+      fs.mkdirSync(shots, {recursive: true});
+      await page.screenshot({path: path.join(shots, name + '-desktop.png')});
+      await page.setViewportSize({width: 390, height: 844});
+      await sleep(300);
+      await page.screenshot({path: path.join(shots, name + '-phone.png')});
+      await page.setViewportSize({width: 1440, height: 900});
+    };
+    // Resolves to 'left' when the page leaves for another, and to 'message'
+    // when an element that selector finds shows text, or any text when text
+    // is ''.
+    const outcome = (page, selector, text) => {
+      const left = page.waitForNavigation().then(() => 'left');
+      const said = page.waitForFunction(([selector, text]) => Array.prototype.some.call(document.querySelectorAll(selector), (element) => element.textContent.trim() !== '' && element.textContent.indexOf(text) !== -1), [selector, text]).then(() => 'message');
+      left.catch(() => {});
+      said.catch(() => {});
+      return Promise.race([left, said]);
+    };
+    const pageText = async (page) => {
+      await page.waitForLoadState();
+      return (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 1500);
+    };
+    const typeInVisual = async (page, text) => {
+      if ((await page.locator('[data-bonumark-editor]').getAttribute('data-current-mode')) !== 'visual') {
+        await page.locator('#editor-tab-visual').click();
+      }
+      await page.locator('#visual-editor p').last().click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(text);
+    };
+    const localCopies = (page) => page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.indexOf('bonumark-autosave:') === 0).map((key) => [key, window.localStorage.getItem(key)]));
+
+    // The full editor.
+    for (const remember of [true, false]) {
+      const name = 'editor-' + (remember ? 'remembered' : 'not-remembered');
+      const address = base + '/admin/edit.php?type=published&file=' + name + '.md';
+      const seen = result.scenarios[name] = {};
+      const {context, page} = await open();
+      await signIn(page, 'owner', remember);
+      await within('the editor', page.goto(address));
+      await page.locator('[data-bonumark-editor][data-current-mode]').waitFor({state: 'attached'});
+      await typeInVisual(page, ' Written before the break.');
+      await endSignIn();
+      await typeInVisual(page, ' Written after the break.');
+      const leaving = outcome(page, '[data-editor-save-state]', 'signed out');
+      seen.firstAnswer = await act(page, 'the save', () => page.locator('.publish-main-button').first().click());
+      seen.first = await within('the save to leave the editor or say why not', leaving);
+      seen.url = page.url();
+      if (seen.first === 'left') {
+        seen.notice = await pageText(page);
+      } else {
+        seen.saveState = await page.locator('[data-editor-save-state]').innerText();
+        seen.markdown = await page.locator('#body_markdown').inputValue();
+        seen.copies = await localCopies(page);
+        await shoot(page, name);
+        await signInElsewhere(context, 'owner');
+        await within('the second save to leave the editor', Promise.all([page.waitForNavigation(), page.locator('.publish-main-button').first().click()]));
+        seen.secondUrl = page.url();
+        seen.secondNotice = await pageText(page);
+      }
+      seen.copiesAfter = await localCopies(page);
+      if (!String(seen.secondNotice || seen.notice || '').includes('Updated')) {
+        // The save did not go through: signed in again, the owner opens the
+        // post, and the editor offers what it holds of the changes.
+        await signInElsewhere(context, 'owner');
+        const asked = page.waitForResponse((response) => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/admin/autosave.php'));
+        await within('the editor, opened again', page.goto(address));
+        await within('the editor, opened again, to ask for an autosave', asked);
+        await sleep(750);
+        seen.reopenedOffer = await page.locator('[data-autosave-banner]').evaluate((banner) => (!banner.hidden && banner.style.display !== 'none' ? banner.textContent.replace(/\s+/g, ' ').trim() : ''));
+        seen.reopenedMarkdown = await page.locator('#body_markdown').inputValue();
+      }
+      await context.close();
+    }
+
+    // The Stream's composer.
+    for (const remember of [true, false]) {
+      const name = 'composer-' + (remember ? 'remembered' : 'not-remembered');
+      const text = 'Composer text across the break, ' + (remember ? 'remembered' : 'not remembered') + '.';
+      const seen = result.scenarios[name] = {text};
+      const {context, page} = await open();
+      await signIn(page, 'owner', remember);
+      await within('the Stream with its composer', page.goto(base + '/?compose=1'));
+      const body = page.locator('[data-stream-form] [data-stream-body]');
+      await body.waitFor({state: 'visible'});
+      await body.fill(text);
+      await endSignIn();
+      const leaving = outcome(page, '[data-composer-error]', '');
+      seen.firstAnswer = await act(page, 'the post', () => page.locator('[data-stream-form] [data-stream-submit]').click());
+      seen.first = await within('the post to leave the page or say why not', leaving);
+      seen.url = page.url();
+      if (seen.first === 'message') {
+        seen.notice = await page.locator('[data-composer-error]').innerText();
+        seen.body = await body.inputValue();
+        seen.copies = await localCopies(page);
+        await shoot(page, name);
+        // The owner reloads the page.
+        await within('the page to reload', page.reload({waitUntil: 'networkidle'}));
+        seen.reloadedComposer = await body.count() > 0;
+        // Signed in, the owner opens the composer again.
+        if (!seen.reloadedComposer) {
+          await signIn(page, 'owner', false);
+        }
+        await within('the Stream with its composer, signed in', page.goto(base + '/?compose=1'));
+        await body.waitFor({state: 'visible'});
+        seen.restoredBody = await body.inputValue();
+        seen.restoredNote = await page.locator('[data-composer-restored]').innerText().catch(() => '');
+        if (seen.restoredBody !== '') {
+          await shoot(page, name + '-restored');
+          await within('the restored post to leave the page', Promise.all([page.waitForNavigation(), page.locator('[data-stream-form] [data-stream-submit]').click()]));
+          seen.secondUrl = page.url();
+        }
+      }
+      seen.copiesAfter = await localCopies(page);
+      await context.close();
+    }
+
+    // A comment form, for a commenter.
+    for (const remember of [true, false]) {
+      const name = 'comment-' + (remember ? 'remembered' : 'not-remembered');
+      const text = 'Comment across the break, ' + (remember ? 'remembered' : 'not remembered') + '.';
+      const seen = result.scenarios[name] = {text};
+      const {context, page} = await open();
+      await signIn(page, 'reader', remember);
+      await within('the post with its comments', page.goto(base + '/stream/comment-post/'));
+      const body = page.locator('[data-comment-form] textarea');
+      await body.waitFor({state: 'visible'});
+      await body.fill(text);
+      await endSignIn();
+      seen.firstAnswer = await act(page, 'the comment', () => page.locator('[data-comment-form] button[type=submit]').click());
+      const shown = page.waitForFunction((text) => {
+        const list = document.querySelector('[data-public-comment-list]');
+        const kept = document.querySelector('[data-comment-kept]');
+        return (list && list.textContent.indexOf(text) !== -1) || (kept && kept.textContent !== '') || !document.querySelector('[data-comment-form]');
+      }, text);
+      await within('the comment to show, a notice to say why not, or the form to go', shown);
+      seen.listed = await page.locator('[data-public-comment-list]').innerText().then((list) => list.indexOf(text) !== -1).catch(() => false);
+      seen.notice = await page.locator('[data-comment-kept]').innerText().catch(() => '');
+      seen.body = await body.inputValue({timeout: 1000}).catch(() => '');
+      seen.panel = (await page.locator('[data-comments-mount]').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300);
+      if (!seen.listed && seen.body === text) {
+        await shoot(page, name);
+        await signInElsewhere(context, 'reader');
+        const again = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/comments.php') && response.status() === 200);
+        await page.locator('[data-comment-form] button[type=submit]').click();
+        await within('the comment, sent again, to be posted', again);
+        await within('the comment to show', page.waitForFunction((text) => (document.querySelector('[data-public-comment-list]') || {textContent: ''}).textContent.indexOf(text) !== -1, text));
+        seen.listedAfter = true;
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+    fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result, null, 2));
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

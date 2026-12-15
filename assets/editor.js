@@ -3676,9 +3676,12 @@
         showSaveState(autosaveEnabled ? 'Autosave discarded. No unsaved changes.' : 'Autosave discarded.', 'ready');
         deleteServerAutosave();
       }
+      // Shows the banner that offers saved, and says whether it did: a copy
+      // no newer than the post, or with the text the editor holds, is not
+      // offered.
       function showRestoreBanner(saved, label, source) {
-        if (autosaveDismissed || !saved || !saved.markdown || saved.markdown === currentMarkdown() || !banner) { return; }
-        if (!autosaveIsNewerThanSaved(saved)) { return; }
+        if (autosaveDismissed || !saved || !saved.markdown || saved.markdown === currentMarkdown() || !banner) { return false; }
+        if (!autosaveIsNewerThanSaved(saved)) { return false; }
         const bannerTitle = banner.querySelector('[data-autosave-banner-title]');
         const bannerText = banner.querySelector('[data-autosave-banner-text]');
         const sourceType = source || saved.source || 'server';
@@ -3711,6 +3714,7 @@
             discardAutosave();
           };
         }
+        return true;
       }
       root.addEventListener('click', function (event) {
         const discardTrigger = event.target && event.target.closest ? event.target.closest('[data-autosave-discard]') : null;
@@ -3748,69 +3752,138 @@
         }
         return data;
       }
-      function saveBrowserAutosaveFallback() {
+      // Keeps a copy of the post in this browser, under the key its save
+      // sends: the next Admin page deletes it once the server has saved the
+      // post (bms_note_saved_editor_copy()). Says whether it could.
+      function keepBrowserCopy() {
         try {
           const localSnapshot = snapshot();
           localSnapshot.source = 'browser';
           localStorage.setItem(autosaveKeyValue(), JSON.stringify(localSnapshot));
-          showSaveState('Autosave failed. Local backup kept at ' + new Date().toLocaleTimeString() + '.', 'warning');
           return true;
         } catch (error) {
-          showSaveState('Autosave failed and this browser could not keep a local backup.', 'warning');
           return false;
         }
       }
-      function saveServerAutosave() {
-        if (!autosaveUrl || !window.fetch) { return Promise.resolve(false); }
+      function saveBrowserAutosaveFallback() {
+        if (keepBrowserCopy()) {
+          showSaveState('Autosave failed. Local backup kept at ' + new Date().toLocaleTimeString() + '.', 'warning');
+          return true;
+        }
+        showSaveState('Autosave failed and this browser could not keep a local backup.', 'warning');
+        return false;
+      }
+      // The form token this page sends. After a remembered device has signed
+      // this browser back in, or after a sign-in in another tab, the server
+      // refuses the token the page opened with. renewToken() reads this page
+      // as it opens now and gives its token to every form here. It resolves
+      // to 'signed-out' when the browser is signed out, 'renewed' when the
+      // token changed, and '' when it did not or the page could not be read.
+      function renewToken() {
+        const current = shared.csrfToken(form);
+        return shared.adminPageToken(window.location.href).then(function (token) {
+          if (token === '') { return 'signed-out'; }
+          if (token && token !== current) {
+            shared.useToken(token);
+            return 'renewed';
+          }
+          return '';
+        });
+      }
+      // What the owner sees when the sign-in has ended: the changes stay in
+      // the editor, and in this browser when it could keep a copy.
+      function showSignedOut(keptCopy) {
+        showSaveState('You are signed out. Your changes are still here' + (keptCopy ? ' and kept in this browser' : '') + '. Sign in again in another tab, then save.', 'warning');
+      }
+      // Asks the server whether it still accepts this page's form token.
+      // Resolves to 'signed-out' when the browser is signed out, and to ''
+      // otherwise, with the token renewed when the server refused it.
+      function checkSignIn() {
+        if (!autosaveUrl || !window.fetch) { return Promise.resolve(''); }
+        return fetch(autosaveUrl, { method: 'POST', body: serverPayload('check'), credentials: 'same-origin', cache: 'no-store' })
+          .then(function (response) { return response.ok ? response.json() : null; })
+          .catch(function () { return null; })
+          .then(function (data) {
+            if (data && data.ok) { return ''; }
+            return renewToken().then(function (state) { return state === 'signed-out' ? state : ''; });
+          });
+      }
+      // Resolves to 'saved', 'signed-out' or 'failed'. A save the server
+      // refuses is sent once more when the page's token has been renewed.
+      function saveServerAutosave(renewed) {
+        if (!autosaveUrl || !window.fetch) { return Promise.resolve('failed'); }
         return fetch(autosaveUrl, { method: 'POST', body: serverPayload('save'), credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
+          .catch(function () { return null; })
           .then(function (data) {
             if (data && data.ok) {
               clearBrowserAutosave();
               showSaveState('Autosaved to server at ' + new Date().toLocaleTimeString() + '.', 'saved');
-              return true;
+              return 'saved';
             }
-            return false;
-          })
-          .catch(function () { return false; });
+            if (renewed) { return 'failed'; }
+            return renewToken().then(function (state) {
+              if (state === 'renewed') { return saveServerAutosave(true); }
+              return state === 'signed-out' ? state : 'failed';
+            });
+          });
       }
-      function loadBrowserAutosave() {
+      function browserCopy() {
         try {
           const savedRaw = localStorage.getItem(autosaveKeyValue());
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
-            saved.source = 'browser';
-            showRestoreBanner(saved, 'Restored local browser backup from ' + new Date(parseAutosaveTimestamp(saved.savedAt) || Date.now()).toLocaleString(), 'browser');
-            return true;
+            if (saved && typeof saved === 'object') {
+              saved.source = 'browser';
+              return saved;
+            }
           }
         } catch (error) {}
-        return false;
+        return null;
       }
-      function loadServerAutosave() {
-        if (!autosaveUrl || !window.fetch) { return Promise.resolve(false); }
+      function serverCopy() {
+        if (!autosaveUrl || !window.fetch) { return Promise.resolve(null); }
         return fetch(autosaveUrl + '?key=' + encodeURIComponent(autosaveKeyValue()), { credentials: 'same-origin' })
           .then(function (response) { return response.ok ? response.json() : null; })
           .then(function (data) {
-            if (autosaveDismissed) { return true; }
             if (data && data.ok && data.autosave) {
-              showRestoreBanner({
+              return {
                 title: data.autosave.title,
                 slug: data.autosave.slug,
                 markdown: data.autosave.markdown,
                 savedAt: data.autosave.updated_at,
                 source: 'server'
-              }, 'Restored server autosave from ' + new Date(parseAutosaveTimestamp(data.autosave.updated_at) || Date.now()).toLocaleString(), 'server');
-              return true;
+              };
             }
-            return false;
+            return null;
           })
-          .catch(function () { return false; });
+          .catch(function () { return null; });
+      }
+      // Offers the newer of the server autosave and this browser's copy, or,
+      // when that one is not offered, the other.
+      function offerNewestCopy() {
+        return serverCopy().then(function (server) {
+          if (autosaveDismissed) { return; }
+          const copies = [server, browserCopy()].filter(Boolean).sort(function (first, second) {
+            return parseAutosaveTimestamp(second.savedAt) - parseAutosaveTimestamp(first.savedAt);
+          });
+          copies.some(function (saved) {
+            const when = new Date(parseAutosaveTimestamp(saved.savedAt) || Date.now()).toLocaleString();
+            return saved.source === 'browser'
+              ? showRestoreBanner(saved, 'Restored local browser backup from ' + when, 'browser')
+              : showRestoreBanner(saved, 'Restored server autosave from ' + when, 'server');
+          });
+        });
       }
       function runAutosave() {
         if (!autosaveEnabled || !dirty) { return; }
         showSaveState('Autosaving to server...', 'saving');
-        saveServerAutosave().then(function (savedOnServer) {
-          if (!savedOnServer) { saveBrowserAutosaveFallback(); }
+        saveServerAutosave(false).then(function (result) {
+          if (result === 'signed-out') {
+            showSignedOut(keepBrowserCopy());
+          } else if (result !== 'saved') {
+            saveBrowserAutosaveFallback();
+          }
         });
       }
       textarea.addEventListener('input', markDirty);
@@ -3821,11 +3894,7 @@
       });
       showSaveState(autosaveEnabled ? 'Autosave ready. No unsaved changes.' : 'No unsaved changes.', 'ready');
       if (autosaveEnabled) {
-        loadServerAutosave().then(function (foundServerAutosave) {
-          if (!foundServerAutosave && !autosaveDismissed) {
-            loadBrowserAutosave();
-          }
-        });
+        offerNewestCopy();
         setInterval(runAutosave, 30000);
       }
       function editorSubmitButtons() {
@@ -3854,6 +3923,35 @@
           }
         });
       });
+      // A save first asks the server whether the browser is still signed in
+      // (checkSignIn()), with a copy of the post kept in this browser: sent
+      // after the sign-in has ended, the save would leave this page for the
+      // sign-in page and take the changes with it. Signed out, the changes
+      // stay here; otherwise the save is sent, with the token renewed when a
+      // remembered device has signed the browser back in.
+      let signInChecked = false;
+      let checkingSignIn = false;
+      function sendCheckedSave(submitter) {
+        const owned = submitter && submitter.form === form && submitter.type === 'submit' ? submitter : null;
+        if (form.requestSubmit) {
+          // The submit event runs within requestSubmit(); a form the browser
+          // finds invalid sends none, and its next save is checked again.
+          signInChecked = true;
+          if (owned) { form.requestSubmit(owned); } else { form.requestSubmit(); }
+          signInChecked = false;
+          return;
+        }
+        if (owned && owned.name) {
+          const intent = document.createElement('input');
+          intent.type = 'hidden';
+          intent.name = owned.name;
+          intent.value = owned.value || '';
+          form.appendChild(intent);
+        }
+        dirty = false;
+        showSaveState('Submitting saved changes...', 'saving');
+        form.submit();
+      }
       form.addEventListener('submit', function (event) {
         const submitter = event.submitter || document.activeElement;
         const fallbackAction = form.getAttribute('data-last-stream-submit-action') || '';
@@ -3872,7 +3970,24 @@
           showSaveState('Opening current-content preview...', 'ready');
           return;
         }
-        showSaveState('Saving changes...', 'saving');
+        if (event.defaultPrevented) { return; }
+        if (!signInChecked) {
+          event.preventDefault();
+          if (checkingSignIn) { return; }
+          checkingSignIn = true;
+          const keptCopy = autosaveEnabled && keepBrowserCopy();
+          showSaveState('Saving changes...', 'saving');
+          checkSignIn().then(function (state) {
+            checkingSignIn = false;
+            if (state === 'signed-out') {
+              showSignedOut(keptCopy);
+              return;
+            }
+            sendCheckedSave(event.submitter || null);
+          });
+          return;
+        }
+        signInChecked = false;
         // The browser copy stays until the server has saved the post: a save
         // the server refuses must not take the only copy with it.
         dirty = false;

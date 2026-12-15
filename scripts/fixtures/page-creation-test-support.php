@@ -17,8 +17,16 @@ class BmsPageCreationTestPDO extends PDO
     {
         parent::__construct($dsn, $username, $password, $options);
         $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [BmsPageCreationTestStatement::class]);
+        // The fault file arms the request that submits the New Page form.
+        // Other requests leave it in place: before it sends a save, the
+        // editor asks the server whether the browser is still signed in.
         $file = __DIR__ . '/creation-fault';
-        if (is_file($file)) { self::$fault = trim(file_get_contents($file)); unlink($file); }
+        if (is_file($file) && self::submitsNewPage()) { self::$fault = trim(file_get_contents($file)); unlink($file); }
+    }
+    private static function submitsNewPage(): bool
+    {
+        $path = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        return ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && str_ends_with($path, '/admin/page-new.php');
     }
     public static function hit(string $fault): bool
     {

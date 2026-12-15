@@ -270,6 +270,13 @@
       ]
     },
     {
+      "name": "Run sign-in lifetime HTTP regression test",
+      "seconds": {"php81-mysql": 50, "php81-mariadb": 50, "php83-mysql": 50, "php83-mariadb": 50, "php84-mariadb": 50, "php85-mysql": 50},
+      "run": [
+        "php scripts/sign-in-lifetime-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run sign-in and new password HTTP regression test",
       "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 14, "php85-mysql": 15},
       "run": [
@@ -642,6 +649,15 @@
       ]
     },
     {
+      "name": "Run sign-in lifetime text browser regression",
+      "seconds": {"php81-mysql": 45, "php81-mariadb": 45, "php83-mysql": 45, "php83-mariadb": 45, "php84-mariadb": 45, "php85-mysql": 45},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/sign-in-lifetime-text-browser-test.cjs",
+        "php scripts/sign-in-lifetime-text-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run palette consistency browser regression",
       "seconds": {"php81-mysql": 41, "php81-mariadb": 29, "php83-mysql": 36, "php83-mariadb": 30, "php84-mariadb": 34, "php85-mysql": 37},
       "needs": ["chrome"],
@@ -896,6 +912,13 @@
       "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
       "run": [
         "php scripts/first-image-priority-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run featured media HTTP regression test",
+      "seconds": {"php81-mysql": 3, "php81-mariadb": 3, "php83-mysql": 3, "php83-mariadb": 3, "php84-mariadb": 3, "php85-mysql": 3},
+      "run": [
+        "php scripts/featured-media-runtime-test.php"
       ]
     },
     {

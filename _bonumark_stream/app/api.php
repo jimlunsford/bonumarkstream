@@ -2246,6 +2246,7 @@ function bms_api_handle_stream_posts_endpoint(): never
         bms_api_json_response($response, $statusCode);
     } catch (Throwable $e) {
         $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
+        $answer = bms_api_error_answer($e);
         // Only a record this request made: a 409 or a failed look leaves another request's alone.
         // A request that fails before its post may have been saved releases the record, so that a
         // retry can create the post. Once the post may have been saved, the record keeps this
@@ -2253,17 +2254,18 @@ function bms_api_handle_stream_posts_endpoint(): never
         // creates a second post.
         if ($ownsIdempotencyRecord && $tokenId > 0) {
             if ($postMayExist) {
-                $answer = bms_api_error_answer($e);
                 bms_api_idempotency_store($tokenId, $idempotencyKey, $requestHash, $answer['payload'], $answer['status']);
             } else {
                 bms_api_idempotency_release($tokenId, $idempotencyKey, $requestHash);
             }
         }
-        if ($e instanceof BMS_Api_Exception) {
+        // The audit log records the answer, the general 500 included, under the request's token.
+        // A refused token or scope, the API being off and the rate limit are recorded where they
+        // are found, or not at all.
+        $code = (string)$answer['payload']['error']['code'];
+        if (!in_array($code, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
             $event = $targetStatus === 'published' ? 'remote_publish_error' : ($targetStatus === 'scheduled' ? 'remote_schedule_error' : 'remote_draft_error');
-            if (!in_array($e->apiCode, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
-                bms_api_record_audit($tokenId > 0 ? $tokenId : null, $event, false, $e->statusCode, $e->apiCode, $requestId);
-            }
+            bms_api_record_audit($tokenId > 0 ? $tokenId : null, $event, false, $answer['status'], $code, $requestId);
         }
         bms_api_error_response($e);
     }
