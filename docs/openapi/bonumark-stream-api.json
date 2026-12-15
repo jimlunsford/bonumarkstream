@@ -1591,7 +1591,7 @@
               },
               "location": {
                 "type": "object",
-                "description": "The public location labels selected for the post, sent only when the post shows a location. Saved place IDs and coordinates are not returned.",
+                "description": "The public location labels selected for the post, sent only when the post shows a location: the display mode and the labels the post shows. Saved place IDs, coordinates, the place's category and the parts of the place the post does not show are not returned.",
                 "properties": {
                   "mode": {
                     "type": "string"
@@ -1600,9 +1600,6 @@
                     "type": "string"
                   },
                   "secondary": {
-                    "type": "string"
-                  },
-                  "category": {
                     "type": "string"
                   }
                 }

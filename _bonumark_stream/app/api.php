@@ -1718,13 +1718,15 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
     ];
     $place = bms_place_from_page($page);
     if (is_array($place)) {
+        // Only what the post shows: its labels, in the mode it shows them.
+        // The place's category, like its saved ID and its other parts, is
+        // left out.
         $labels = bms_place_public_labels($place, (string)($place['default_display_mode'] ?? ''));
         if (trim((string)($labels['primary'] ?? '')) !== '' || trim((string)($labels['secondary'] ?? '')) !== '') {
             $publicMetadata['location'] = [
                 'mode' => (string)($labels['mode'] ?? ''),
                 'primary' => (string)($labels['primary'] ?? ''),
                 'secondary' => (string)($labels['secondary'] ?? ''),
-                'category' => (string)($place['category'] ?? ''),
             ];
         }
     }

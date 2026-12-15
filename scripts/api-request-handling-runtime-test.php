@@ -24,6 +24,9 @@
  * - With direct publishing off, a post with no status is saved as a draft,
  *   and a request to publish or schedule one is refused with
  *   remote_publish_disabled, as Admin's help says (Work 66D).
+ * - A post's location is read back as the post shows it: the display mode
+ *   and its labels, and nothing else of the place, not its category
+ *   (Work 66H).
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -445,6 +448,34 @@ bts_section('With direct publishing off, a request to publish or schedule is ref
     } finally {
         $setting('remote_posting_direct_publish_enabled', '1');
     }
+});
+
+bts_section('A post\'s location gives only what the post shows', static function () use ($pdo, $prefix, $request, $newToken, $site, $ownerId): void {
+    // Work 66H: a place shown as its city is read back as the post shows it,
+    // with its city and region, and nothing else of the place: not its
+    // category, name, area or saved ID.
+    $frontMatter = ['location_place_id' => '4', 'location_name' => 'The Elm Street House', 'location_category' => 'residence', 'location_area' => 'Maple Heights',
+        'location_locality' => 'Tempe', 'location_region' => 'Arizona', 'location_country' => 'United States', 'location_display_mode' => 'city'];
+    $body = "\nWritten where the post says.\n";
+    $pdo->prepare("INSERT INTO `{$prefix}posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Where It Was Written', 'where-it-was-written', 'published', 'stream', '', ?, ?, 'Stream', 'stream', 'content/published/where-it-was-written.md', NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')")
+        ->execute([$ownerId, $body, json_encode($frontMatter), hash('sha256', $body)]);
+    $postId = (int)$pdo->lastInsertId();
+    $reader = $newToken('Location reader', ['stream:read']);
+    $shown = ['mode' => 'city', 'primary' => 'Tempe', 'secondary' => 'Arizona'];
+    $hidden = static fn(string $text): array => array_values(array_filter(['residence', 'Residence', 'Elm Street', 'Maple Heights'], static fn(string $part): bool => str_contains($text, $part)));
+
+    $one = $request('/api/v1/stream/posts?id=' . $postId, '', $reader, 'GET', '');
+    $location = $one['json']['post']['metadata']['location'] ?? null;
+    bts_check($one['status'] === 200 && $location === $shown, 'One post: its location is the mode and the labels the post shows, and nothing else (' . json_encode($location) . ')');
+    bts_check($hidden((string)$one['body']) === [], 'One post: no part of the place the post does not show is in the answer (' . implode(', ', $hidden((string)$one['body'])) . ')');
+
+    $list = $request('/api/v1/stream/posts?status=published&per_page=100', '', $reader, 'GET', '');
+    $listed = array_values(array_filter((array)($list['json']['posts'] ?? []), static fn(array $post): bool => (int)($post['id'] ?? 0) === $postId));
+    bts_check($list['status'] === 200 && ($listed[0]['metadata']['location'] ?? null) === $shown && $hidden((string)$list['body']) === [], 'The list of posts: the post\'s location is the same, and nothing else of the place is in the answer (' . json_encode($listed[0]['metadata']['location'] ?? null) . ')');
+
+    $cookies = [];
+    $page = bts_request($site, '/stream/where-it-was-written/', $cookies);
+    bts_check($page['status'] === 200 && str_contains($page['body'], 'Tempe') && str_contains($page['body'], 'Arizona') && $hidden($page['body']) === [], 'The post\'s page shows the same city and region, and nothing else of the place');
 });
 
 bts_finish('API request handling test');

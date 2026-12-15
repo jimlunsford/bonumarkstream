@@ -175,7 +175,7 @@ curl -H "Authorization: Bearer YOUR_API_TOKEN_HERE" \
 ```
 
 The catalog response includes `posts`, `pagination`, and normalized filters. Each published post includes its stable ID, title, slug, status, permalink, description, category, tags, Markdown content, optional rendered HTML, content hash, pin state, timestamps, and public metadata. The response also sends `X-Bonumark-Total` and `X-Bonumark-Total-Pages` headers.
-Local Places data is reduced to the public location labels selected for the post. Saved place IDs, coordinates, and undisplayed location components are not returned.
+Local Places data is reduced to the public location labels selected for the post: `metadata.location` holds the display `mode` and the `primary` and `secondary` labels the post shows. Saved place IDs, coordinates, the place's category, and undisplayed location components are not returned.
 
 Example single-post request:
 
