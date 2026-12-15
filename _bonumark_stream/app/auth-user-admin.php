@@ -18,7 +18,6 @@ function bms_list_users(): array
 function bms_create_user(string $username, string $displayName, string $email, string $role, string $password, string $status = 'active', bool $markEmailVerified = true): array
 {
     $username = bms_normalize_username($username);
-    $displayName = trim($displayName);
     $email = strtolower(trim($email));
     $role = bms_normalize_role($role);
     $status = bms_normalize_user_status($status);
@@ -27,7 +26,7 @@ function bms_create_user(string $username, string $displayName, string $email, s
     }
     $role = 'commenter';
     if (strlen($username) < 3) { throw new RuntimeException('Username must be at least 3 characters.'); }
-    if ($displayName === '') { throw new RuntimeException('Display name cannot be empty.'); }
+    $displayName = bms_display_name_from_input($displayName);
     if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) { throw new RuntimeException('Enter a valid email address or leave it blank.'); }
     bms_validate_password_policy($password, $username, $email);
     $existing = bms_find_user_by_username_any($username);
@@ -147,7 +146,6 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
 
     $currentId = (int)(bms_current_user()['id'] ?? 0);
     $username = bms_normalize_username($username);
-    $displayName = trim($displayName);
     $email = strtolower(trim($email));
     $existingRole = bms_normalize_role((string)($existing['role'] ?? 'commenter'));
     $role = $existingRole === 'admin' ? 'admin' : 'commenter';
@@ -157,12 +155,7 @@ function bms_admin_update_user_account(int $id, string $username, string $displa
     if (strlen($username) < 3) {
         throw new RuntimeException('Username must be at least 3 characters.');
     }
-    if ($displayName === '') {
-        throw new RuntimeException('Display name cannot be empty.');
-    }
-    if (strlen($displayName) > 120) {
-        throw new RuntimeException('Display name is too long. Keep it under 120 characters.');
-    }
+    $displayName = bms_display_name_from_input($displayName);
     if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         throw new RuntimeException('Enter a valid email address or leave it blank.');
     }

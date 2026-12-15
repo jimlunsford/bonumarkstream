@@ -230,6 +230,39 @@ function bms_text_lower(string $value): string
     return function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
 }
 
+/**
+ * A display name in one line, as it is saved and shown: each control
+ * character, line separator (U+2028) and paragraph separator (U+2029)
+ * becomes a space, each run of spaces one space, and the spaces at either
+ * end are removed. Bytes that are not UTF-8 become question marks first.
+ */
+function bms_normalize_display_name(string $name): string
+{
+    if (function_exists('mb_check_encoding') && !mb_check_encoding($name, 'UTF-8')) {
+        $name = (string)mb_scrub($name, 'UTF-8');
+    }
+    $name = preg_replace('/[\p{Cc}\x{2028}\x{2029}]/u', ' ', $name) ?? (string)preg_replace('/[\x00-\x1F\x7F]/', ' ', $name);
+    return trim((string)preg_replace('/ {2,}/', ' ', $name));
+}
+
+/**
+ * The display name $name gives (bms_normalize_display_name()). A
+ * RuntimeException says why when it is empty, or longer than the 120
+ * characters an account's display name holds. Registration, Admin's
+ * account screens and the profile save each check a name with it.
+ */
+function bms_display_name_from_input(string $name): string
+{
+    $name = bms_normalize_display_name($name);
+    if ($name === '') {
+        throw new RuntimeException('Display name cannot be empty.');
+    }
+    if (bms_text_length($name) > 120) {
+        throw new RuntimeException('Display name is too long. Keep it under 120 characters.');
+    }
+    return $name;
+}
+
 function bms_normalize_username(string $username): string
 {
     $username = strtolower(trim($username));

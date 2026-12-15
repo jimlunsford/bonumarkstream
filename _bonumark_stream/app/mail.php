@@ -376,6 +376,22 @@ function bms_mail_build_full_message(array $message, bool $includeBccHeader = fa
     return implode("\r\n", $headers) . "\r\n\r\n" . $body;
 }
 
+/**
+ * The opening of a mail to the holder of the account $user: "Hi" and its
+ * display name in one line (bms_normalize_display_name()), or its username
+ * when it has none, a comma and a blank line. A mail to an address that is
+ * not confirmed, such as a new account's or a new address, greets without
+ * the name, "Hi,": whoever typed the address chose the name.
+ */
+function bms_mail_greeting(array $user, bool $addressConfirmed): string
+{
+    $name = bms_normalize_display_name((string)($user['display_name'] ?? ''));
+    if ($name === '') {
+        $name = bms_normalize_display_name((string)($user['username'] ?? ''));
+    }
+    return $addressConfirmed && $name !== '' ? 'Hi ' . $name . ",\n\n" : "Hi,\n\n";
+}
+
 function bms_mail_message_from_settings(array $settings, string $to, string $subject, string $body, string $bodyFormat = 'plain_text', array $attachments = []): array
 {
     $recipients = bms_mail_parse_email_list($to);

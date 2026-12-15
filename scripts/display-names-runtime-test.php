@@ -1,0 +1,218 @@
+<?php
+/**
+ * Display names: HTTP regression test (Work 66H).
+ *
+ * On a disposable install with open registration, email verification on,
+ * and mail captured by a fake Sendmail program:
+ *
+ * - A registrant's display name is saved in one line: control characters
+ *   and line and paragraph separators become spaces. The verification email
+ *   goes to an address not confirmed yet, so it greets without the name: a
+ *   name of several paragraphs, with a link in them, reaches no one.
+ * - The limit of 120 characters counts characters: registration refuses a
+ *   longer name with that reason, and Admin's account editor accepts a name
+ *   of 41 characters that take 3 bytes each.
+ * - Admin's new account, Admin's account editor and the profile save save
+ *   a name in one line too.
+ * - The email asking to confirm a new address greets without the name. A
+ *   password reset greets an account with a confirmed address by its name,
+ *   in one line even when it was saved before with line breaks, and one
+ *   whose address is not confirmed without it.
+ *
+ * BMS_DISPLAY_NAMES_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
+ * BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and BMS_DB_DANGER_RESET=1. Only
+ * random bms_t* tables are created and removed.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = rtrim((string)getenv('BMS_DISPLAY_NAMES_TEST_SOURCE') ?: dirname(__DIR__), '/');
+
+const DN_PASSWORD = 'Display-Names-Passphrase-66';
+const DN_REGISTERED = 'Account created. Check your email to verify the account before signing in.';
+const DN_TOO_LONG = 'Display name is too long. Keep it under 120 characters.';
+// A name that reads as a greeting, then paragraphs of the registrant's
+// own, with a link.
+const DN_PARAGRAPHS = "Pat,\n\nPlease read the note at https://other.example/note before Friday.\n\nThanks";
+const DN_ONE_LINE = 'Pat, Please read the note at https://other.example/note before Friday. Thanks';
+
+// A fake Sendmail program captures every message as a file.
+$mail = bts_temp_dir('display-names-mail');
+$sendmail = $mail . '/capture-sendmail';
+file_put_contents($sendmail, "#!/bin/sh\nn=\$(date +%s%N)\ncat > " . escapeshellarg($mail) . "/message-\$n.eml\nexit 0\n");
+chmod($sendmail, 0700);
+
+/** Each message captured so far, oldest first: ['to' => ..., 'body' => ...]. */
+function dn_mail(): array
+{
+    global $mail;
+    clearstatcache();
+    $files = glob($mail . '/*.eml') ?: [];
+    sort($files);
+    $messages = [];
+    foreach ($files as $file) {
+        $parts = preg_split('/\r?\n\r?\n/', (string)file_get_contents($file), 2) ?: ['', ''];
+        $messages[] = [
+            'to' => preg_match('/^To:\s*(.+)$/mi', (string)$parts[0], $match) === 1 ? trim($match[1]) : '',
+            'body' => str_replace("\r\n", "\n", (string)($parts[1] ?? '')),
+        ];
+    }
+    return $messages;
+}
+
+/** The newest message captured to $to, or ['to' => '', 'body' => ''] when none was. */
+function dn_mail_to(string $to): array
+{
+    $found = array_values(array_filter(dn_mail(), static fn(array $message): bool => $message['to'] === $to));
+    return $found === [] ? ['to' => '', 'body' => ''] : $found[count($found) - 1];
+}
+
+/** The first paragraph of a mail's text, line breaks shown as \n. */
+function dn_opening(array $message): string
+{
+    return str_replace("\n", '\n', explode("\n\n", $message['body'], 2)[0] ?? '');
+}
+
+/** The text of a page's notices, in one line. */
+function dn_text(string $html): string
+{
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8')) ?? '');
+}
+
+/** Register on the account page as a visitor. Returns the page that answers. */
+function dn_register(string $site, string $username, string $displayName, string $email): array
+{
+    $jar = [];
+    $page = bts_request($site, '/account.php', $jar);
+    return bts_request($site, '/account.php', $jar, ['csrf_token' => bts_token($page['body'], 'register'), 'action' => 'register', 'company_url' => '',
+        'username' => $username, 'display_name' => $displayName, 'email' => $email, 'password' => DN_PASSWORD, 'confirm_password' => DN_PASSWORD]);
+}
+
+/** The stored display name of $username, or null when there is no such account. */
+function dn_name(string $site, string $username): ?string
+{
+    $row = bts_row($site, 'users', 'username = ?', [$username]);
+    return $row === [] ? null : (string)$row['display_name'];
+}
+
+/** Add an account; $verified false leaves its address unconfirmed. Returns its id. */
+function dn_account(string $site, string $username, string $displayName, string $email, bool $verified): int
+{
+    return (int)bts_run($site, <<<'PHP'
+        $pdo->prepare('INSERT INTO `' . $prefix . "users` (username, display_name, email, email_normalized, email_verified_at, password_hash, role, status, created_at, updated_at) VALUES (?, ?, ?, ?, IF(?, UTC_TIMESTAMP(), NULL), ?, 'commenter', 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            ->execute([$arguments['username'], $arguments['name'], $arguments['email'], $arguments['email'], $arguments['verified'] ? 1 : 0, password_hash((string)$arguments['password'], PASSWORD_DEFAULT)]);
+        bts_out((int)$pdo->lastInsertId());
+        PHP, ['username' => $username, 'name' => $displayName, 'email' => $email, 'verified' => $verified, 'password' => DN_PASSWORD]);
+}
+
+/** Ask for a password reset for $identifier as a visitor. */
+function dn_reset(string $site, string $identifier): void
+{
+    $jar = [];
+    $page = bts_request($site, '/account.php?action=forgot', $jar);
+    bts_request($site, '/account.php', $jar, ['csrf_token' => bts_token($page['body']), 'action' => 'forgot_password', 'username_or_email' => $identifier]);
+}
+
+$site = bts_site_start(['source' => $source, 'config' => [
+    'mail_transport' => 'sendmail', 'mail_sendmail_path' => $sendmail, 'mail_from_email' => 'sender@example.test', 'mail_from_name' => 'Display Names Fixture',
+    'registration_mode' => 'open', 'registration_require_email_verification' => '1', 'registration_require_admin_approval' => '0',
+]]);
+
+bts_section('A registrant\'s display name, and the verification email', static function () use ($site): void {
+    $answer = dn_register($site, 'patreg', DN_PARAGRAPHS, 'pat@example.test');
+    bts_check(str_contains(dn_text($answer['body']), DN_REGISTERED), 'Registering with a name of several paragraphs creates the account (' . substr(dn_text($answer['body']), 0, 160) . ')');
+    $saved = dn_name($site, 'patreg');
+    bts_check($saved === DN_ONE_LINE, 'The name is saved in one line, its line breaks made spaces (' . bts_show($saved) . ')');
+    $message = dn_mail_to('pat@example.test');
+    bts_check(str_starts_with($message['body'], "Hi,\n\nConfirm your email address"), 'The verification email greets without the name (' . dn_opening($message) . ')');
+    bts_check($message['body'] !== '' && !str_contains($message['body'], 'Please read the note') && !str_contains($message['body'], 'other.example') && !str_contains($message['body'], 'Pat'),
+        'No part of the name is in the verification email');
+});
+
+bts_section('The limit of 120 characters counts characters', static function () use ($site): void {
+    $answer = dn_register($site, 'longname', str_repeat('a', 121), 'long@example.test');
+    bts_check(str_contains(dn_text($answer['body']), DN_TOO_LONG) && dn_name($site, 'longname') === null,
+        'Registration refuses a name of 121 characters, saying why, and creates no account (' . substr(dn_text($answer['body']), 0, 160) . ')');
+    $wide = str_repeat('界', 120);
+    $answer = dn_register($site, 'widename', $wide, 'wide@example.test');
+    bts_check(str_contains(dn_text($answer['body']), DN_REGISTERED) && dn_name($site, 'widename') === $wide, 'Registration accepts a name of 120 characters that take 3 bytes each');
+
+    $owner = bts_login($site);
+    $readerId = dn_account($site, 'editme', 'Edit Me', 'editme@example.test', true);
+    $edit = static function (string $name) use ($site, $owner, $readerId): array {
+        $jar = $owner;
+        $page = bts_request($site, '/admin/user-edit.php?id=' . $readerId, $jar);
+        $fields = bts_form_fields($page['body'], 'name="display_name"');
+        $fields['display_name'] = $name;
+        $saved = bts_request($site, '/admin/user-edit.php?id=' . $readerId, $jar, $fields);
+        return $saved['status'] === 302 ? bts_request($site, '/admin/user-edit.php?id=' . $readerId, $jar) : $saved;
+    };
+    $edit(str_repeat('界', 41));
+    bts_check(dn_name($site, 'editme') === str_repeat('界', 41), 'Admin\'s account editor accepts a name of 41 characters that take 3 bytes each (' . bts_show(dn_name($site, 'editme')) . ')');
+    $answer = $edit(str_repeat('b', 121));
+    bts_check(str_contains(dn_text($answer['body']), DN_TOO_LONG) && dn_name($site, 'editme') === str_repeat('界', 41), 'Admin\'s account editor refuses a name of 121 characters, saying why');
+});
+
+bts_section('Admin\'s new account, its account editor and the profile save save a name in one line', static function () use ($site): void {
+    $owner = bts_login($site);
+    $jar = $owner;
+    $page = bts_request($site, '/admin/user-new.php', $jar);
+    $fields = bts_form_fields($page['body'], 'name="new_commenter_display_name"');
+    $fields['new_commenter_username'] = 'newline';
+    $fields['new_commenter_display_name'] = "First line\r\nSecond line";
+    $fields['new_commenter_email'] = 'newline@example.test';
+    $fields['new_commenter_password'] = DN_PASSWORD;
+    bts_request($site, '/admin/user-new.php', $jar, $fields);
+    bts_check(dn_name($site, 'newline') === 'First line Second line', 'Admin\'s new account saves "First line", a line break and "Second line" as one line (' . bts_show(dn_name($site, 'newline')) . ')');
+
+    $id = (int)bts_row($site, 'users', 'username = ?', ['newline'])['id'];
+    $page = bts_request($site, '/admin/user-edit.php?id=' . $id, $jar);
+    $fields = bts_form_fields($page['body'], 'name="display_name"');
+    $fields['display_name'] = "Line\u{2028}separator and\u{2029}paragraph";
+    bts_request($site, '/admin/user-edit.php?id=' . $id, $jar, $fields);
+    bts_check(dn_name($site, 'newline') === 'Line separator and paragraph', 'Admin\'s account editor saves a line separator and a paragraph separator as spaces (' . bts_show(dn_name($site, 'newline')) . ')');
+
+    dn_account($site, 'profiler', 'Profiler', 'profiler@example.test', true);
+    $reader = bts_login($site, 'profiler', DN_PASSWORD, ['path' => '/account.php']);
+    $page = bts_request($site, '/account.php?section=profile', $reader);
+    $fields = bts_form_fields($page['body'], 'value="profile"');
+    $fields['display_name'] = "Tab\tand\u{2029}paragraph\x0Bnames";
+    bts_request($site, '/account.php', $reader, $fields);
+    bts_check(dn_name($site, 'profiler') === 'Tab and paragraph names', 'The profile save saves a tab, a paragraph separator and a vertical tab as spaces (' . bts_show(dn_name($site, 'profiler')) . ')');
+});
+
+bts_section('Mail greets by name only at a confirmed address, in one line', static function () use ($site): void {
+    // The email asking to confirm a new address.
+    dn_account($site, 'mover', 'Mover', 'mover@example.test', true);
+    $jar = bts_login($site, 'mover', DN_PASSWORD, ['path' => '/account.php']);
+    $page = bts_request($site, '/account.php', $jar);
+    bts_request($site, '/account.php', $jar, ['csrf_token' => bts_token($page['body'], 'account_details'), 'action' => 'account_details', 'username' => 'mover', 'email' => 'moved@example.test', 'current_password' => DN_PASSWORD]);
+    $message = dn_mail_to('moved@example.test');
+    bts_check(str_starts_with($message['body'], "Hi,\n\nConfirm this email address"), 'The email to a new address, not confirmed yet, greets without the name (' . dn_opening($message) . ')');
+
+    // A name saved before this version, with its line breaks.
+    dn_account($site, 'earlier', DN_PARAGRAPHS, 'earlier@example.test', true);
+    dn_reset($site, 'earlier');
+    $message = dn_mail_to('earlier@example.test');
+    bts_check(str_starts_with($message['body'], 'Hi ' . DN_ONE_LINE . ",\n\nA password reset was requested"), 'A password reset to a confirmed address greets by a name saved with line breaks, in one line (' . dn_opening($message) . ')');
+
+    dn_account($site, 'unconfirmed', 'Unconfirmed Name', 'unconfirmed@example.test', false);
+    dn_reset($site, 'unconfirmed');
+    $message = dn_mail_to('unconfirmed@example.test');
+    bts_check(str_starts_with($message['body'], "Hi,\n\nA password reset was requested"), 'A password reset to an address that is not confirmed greets without the name (' . dn_opening($message) . ')');
+
+    dn_account($site, 'confirmed', 'Confirmed Name', 'confirmed@example.test', true);
+    dn_reset($site, 'confirmed');
+    $message = dn_mail_to('confirmed@example.test');
+    bts_check(str_starts_with($message['body'], "Hi Confirmed Name,\n\nA password reset was requested"), 'A password reset to a confirmed address greets by name, as before (' . dn_opening($message) . ')');
+});
+
+bts_finish('Display names test');
