@@ -697,9 +697,11 @@
       // panel (a refused form token, or an error page) keeps its form and its
       // text. The panel is read as it opens now: when the browser has been
       // signed in again since it opened, by a remembered device or in another
-      // tab, the panel opens again with the new sign-in's token and resolves
-      // to its form, with the text, to send once more. Signed out, the
-      // commenter is told so.
+      // tab, the panel opens again with the new sign-in's token and its form
+      // holds the text. Signed in to the account the form posted as, the
+      // promise resolves to that form, to send once more. Signed in to
+      // another account, the form says so, and the comment is sent only when
+      // it is posted again. Signed out, the commenter is told so.
       function keepRefusedComment(form, savedBody) {
         var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'slug=' + encodeURIComponent(slug);
         return fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
@@ -711,13 +713,18 @@
           var openedForm = panel ? panel.querySelector('[data-comment-form]') : null;
           var openedToken = shared.csrfToken(openedForm);
           if (openedToken !== '' && openedToken !== shared.csrfToken(form)) {
+            var account = form.getAttribute('data-comment-account') || '';
+            var sameAccount = /^[1-9][0-9]*$/.test(account) && openedForm.getAttribute('data-comment-account') === account;
             mount.innerHTML = html;
             bindCommentForm();
             var nextForm = mount.querySelector('[data-comment-form]');
             var nextBody = nextForm ? nextForm.querySelector('textarea') : null;
             if (nextBody) { nextBody.value = savedBody; }
             syncRenderedCount();
-            return nextForm;
+            if (sameAccount || !nextForm) { return nextForm; }
+            commentNotice(nextForm, 'This browser is now signed in to another account, so your comment was not posted. It is still here. Post it again only if this account should post it.');
+            announce('');
+            return null;
           }
           var signedOut = !!(panel && !openedForm && panel.querySelector('[data-public-comment-count] .comment-note a'));
           commentNotice(form, signedOut

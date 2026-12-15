@@ -2,8 +2,9 @@
 /**
  * Secrets made from config.php's security_salt, in one place (Work 64B): the
  * key each purpose derives from the salt, and the sealed form a stored secret
- * takes. The SMTP password, ActivityPub signing keys, signed form tokens and
- * the install fingerprint of signed-in sessions use them.
+ * takes. The SMTP password, ActivityPub signing keys, signed form tokens,
+ * the install fingerprint of signed-in sessions and the content_hash the
+ * read API gives use them.
  *
  * A salt is usable when, without spaces at either end, it has at least 32
  * characters and is not config.sample.php's placeholder. Each purpose keeps
@@ -15,6 +16,7 @@
  *   activitypub-key  HKDF-SHA256 of the salt, info bonumark-stream-activitypub-private-key-v1
  *   form-token       HMAC-SHA256 of "bonumark-stream form token", keyed with the salt
  *   session-install  HKDF-SHA256 of the salt, info bonumark-stream-session-install-v1
+ *   api-content-hash HKDF-SHA256 of the salt, info bonumark-stream-api-content-hash-v1
  *
  * A sealed secret is JSON: version 1, cipher aes-256-gcm, and base64 of a
  * random 12-byte IV, the 16-byte tag and the ciphertext, sealed with
@@ -60,6 +62,7 @@ function bms_secret_key(string $purpose): string
         'activitypub-key' => hash_hkdf('sha256', $salt, 32, 'bonumark-stream-activitypub-private-key-v1'),
         'form-token' => hash_hmac('sha256', 'bonumark-stream form token', $salt, true),
         'session-install' => hash_hkdf('sha256', $salt, 32, 'bonumark-stream-session-install-v1'),
+        'api-content-hash' => hash_hkdf('sha256', $salt, 32, 'bonumark-stream-api-content-hash-v1'),
     };
 }
 

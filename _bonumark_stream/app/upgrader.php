@@ -721,24 +721,22 @@ function bms_upgrade_backup_existing(array $items, string $backupRoot, string $p
  * within 0640, the mode the installer gives config.php: only accounts that
  * may read both the live file and a file at 0640 may read the copy. A live
  * file at 0600 gives a copy at 0600, one at 0640 or 0644 a copy at 0640.
- * The copy is written into a file that already has that mode, with write
- * access for its owner while it is written, so it never has the wider mode
- * a new file gets from the umask. A file system that keeps no modes leaves
+ * The copy is written as the installer writes config.php
+ * (bms_write_private_file()): into a new file in the same folder, made at
+ * 0600, which gets that mode once written and is then renamed into place.
+ * So no file that holds the copy, or will, is ever readable by more
+ * accounts than that mode allows. A file system that keeps no modes leaves
  * the copy as it makes it.
  */
 function bms_upgrade_backup_config(string $source, string $destination): void
 {
     $mode = bms_upgrade_backup_config_mode($source);
-    $dir = dirname($destination);
-    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-        throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '.');
-    }
-    if (@file_put_contents($destination, '') === false) {
+    $contents = @file_get_contents($source);
+    if ($contents === false) {
         throw new RuntimeException('Could not copy a file to ' . bms_site_path_label($destination) . '.');
     }
-    @chmod($destination, $mode | 0200);
-    bms_upgrade_copy_recursive($source, $destination);
-    @chmod($destination, $mode);
+    bms_write_private_file($destination, $contents, $mode);
+    bms_upgrade_invalidate_php_runtime_file($destination);
 }
 
 /**

@@ -141,10 +141,10 @@ $claims = [
     ],
     'This page lists the rules Bonumark Stream applies when it turns that Markdown into HTML: on public pages, in RSS feeds, in ActivityPub posts, and in the API\'s `html` field.' => [
         ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = $body !== \'\' ? bms_markdown_to_html($body) : \'\';'),
-        ref_see('_bonumark_stream/app/pages.php', '$bodyHtml = bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true);'),
-        ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = bms_markdown_to_html((string)($page[\'body\'] ?? \'\'));'),
-        ref_see('_bonumark_stream/app/activitypub-serialization.php', '$content = bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true), $baseUrl);'),
-        ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = bms_markdown_to_html($body, false);'),
+        ref_see('_bonumark_stream/app/pages.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true));'),
+        ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\')));'),
+        ref_see('_bonumark_stream/app/activitypub-serialization.php', '$content = (string)bms_content_with_media_names($page, static fn(): string => bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true), $baseUrl));'),
+        ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($body, false));'),
     ],
     'Anything this page does not list is shown as typed.' => [
         ref_is('^sup^, ==mark==, {.class}, and :emoji:', '<p>^sup^, ==mark==, {.class}, and :emoji:</p>'),
@@ -315,10 +315,15 @@ $claims = [
     'A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out.' => [
         ref_public("# Title\n\nBody", '<p>Body</p>'),
         ref_public("# Title\nBody", '<p>Body</p>'),
+        ref_public("#\tTitle\n\nBody", '<p>Body</p>'),
+        // Only a level-1 heading: a first line such as ## Title or #tag
+        // shows, as docs/UPGRADING.md says (Work 66H).
+        ref_public("## Title\n\nBody", "<h2 id=\"title\">Title</h2>\n<p>Body</p>"),
+        ref_public("#tag\n\nBody", "<p>#tag</p>\n<p>Body</p>"),
         ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = $body !== \'\' ? bms_markdown_to_html($body) : \'\';'),
-        ref_see('_bonumark_stream/app/pages.php', '$bodyHtml = bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true);'),
-        ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = bms_markdown_to_html((string)($page[\'body\'] ?? \'\'));'),
-        ref_see('_bonumark_stream/app/activitypub-serialization.php', '$content = bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true), $baseUrl);'),
+        ref_see('_bonumark_stream/app/pages.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true));'),
+        ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page[\'body\'] ?? \'\')));'),
+        ref_see('_bonumark_stream/app/activitypub-serialization.php', '$content = (string)bms_content_with_media_names($page, static fn(): string => bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true), $baseUrl));'),
     ],
     'Blank lines before it do not change that.' => [
         ref_public("\n\n# Title\n\nBody", '<p>Body</p>'),
@@ -347,7 +352,7 @@ $claims = [
     'The API\'s `html` field keeps the heading, and the Profile\'s About text keeps a level-1 heading at its start.' => [
         ref_is("# Title\n\nBody", "<h1 id=\"title\">Title</h1>\n<p>Body</p>"),
         ref_is("#\nHarbor notes", '<p># Harbor notes</p>'),
-        ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = bms_markdown_to_html($body, false);'),
+        ref_see('_bonumark_stream/app/api.php', '$content[\'html\'] = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($body, false));'),
         ref_see('_bonumark_stream/app/profiles-page.php', 'static fn(): string => bms_markdown_to_html($aboutMarkdown, false)'),
     ],
     'Emphasis works in paragraphs, headings, list items, table cells, and link labels.' => [
@@ -729,9 +734,11 @@ $claims = [
         ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named without angle brackets by its path with a space or with %20, is written with %20, with its width and height'),
         ref_see('scripts/importers-runtime-test.php', 'A library file whose own name has a space, named in angle brackets by its path or by its name, is written with %20, with its width and height'),
     ],
-    'In the About text of a Commenter\'s profile, and in content sent through the Remote API, only a file\'s `/media/` address and the name the library keeps it under find it; the name it was uploaded with does not.' => [
+    'In the About text of a Commenter\'s profile, in content sent through the Remote API, and in a post the Remote API created, whose front matter holds `remote_api: "1"`, only a file\'s `/media/` address and the name the library keeps it under find it; the name it was uploaded with does not.' => [
         ref_see('scripts/media-library-names-runtime-test.php', 'The Commenter\\\'s About text names a file by its upload name, and the profile does not show that file'),
         ref_see('scripts/media-library-names-runtime-test.php', 'The Commenter\\\'s images named by a stored name and by a /media/ address show those files'),
+        ref_see('scripts/media-library-names-runtime-test.php', 'The post the API created is marked as one, remote_api: "1" in its stored front matter'),
+        ref_see('scripts/media-library-names-runtime-test.php', 'After the owner uploads files with those names, the token\\\'s post page still shows the images as written'),
     ],
     'The Remote API refuses content with an image that names a library file any other way.' => [
         ref_see('scripts/media-library-names-runtime-test.php', 'whose image names a library file by its upload name, with HTTP 422 media_name_not_allowed'),

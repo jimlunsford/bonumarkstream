@@ -420,6 +420,8 @@ mkdir($tree . '/assets/themes/legacy-svg/assets/images', 0700, true);
 file_put_contents($tree . '/_bonumark_stream/themes/legacy-svg/theme.json', bms_sec_theme_manifest('legacy-svg', 'assets/images/screenshot.svg', ['assets/images/screenshot.svg']));
 file_put_contents($tree . '/assets/themes/legacy-svg/assets/css/theme.css', "body { color: #000; }\n");
 file_put_contents($tree . '/assets/themes/legacy-svg/assets/images/screenshot.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+// An SVG file its theme.json does not declare.
+file_put_contents($tree . '/assets/themes/legacy-svg/assets/images/undeclared.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
 
 bms_sec_section('H1', static function () use ($tree): void {
     $install = bms_sec_run_child($tree, 'theme-install-svg');
@@ -438,6 +440,10 @@ bms_sec_section('H1', static function () use ($tree): void {
     bms_sec_check('H1', 'Installed theme with an SVG screenshot keeps its screenshot URL', str_contains((string)($legacy['screenshot_url'] ?? ''), 'assets/images/screenshot.svg'));
     $svgWarnings = array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'SVG') && str_contains((string)$warning, 'screenshot.svg'));
     bms_sec_check('H1', 'Theme Health warns about the installed SVG file', $svgWarnings !== []);
+    // Work 66H: as docs/THEMING.md says, only an SVG image or screenshot the
+    // theme's theme.json declares gets a warning.
+    $undeclaredWarnings = array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'undeclared.svg'));
+    bms_sec_check('H1', 'Theme Health warns about an SVG file only when theme.json declares it', $undeclaredWarnings === [] && count(array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'SVG'))) === 1);
 
     $bundled = bms_sec_run_child($tree, 'bundled-theme');
     bms_sec_check('H1', 'Midnight Ledger declares a PNG screenshot', ($bundled['screenshot'] ?? '') === 'assets/images/screenshot.png' && ($bundled['images'] ?? []) === ['assets/images/screenshot.png']);
@@ -1387,6 +1393,107 @@ bms_sec_section('Upgrade backup', static function (): void {
         $mode = is_file($copy) ? fileperms($copy) & 0777 : -1;
         bms_sec_check('Upgrade backup', sprintf('A live config.php at %04o is copied into the upgrade backup at %04o, text and all (%s)', $live, $expected, $mode < 0 ? 'no copy' : sprintf('%04o', $mode)),
             $mode === $expected && (string)file_get_contents($copy) === $text && (fileperms($config) & 0777) === $live);
+    }
+
+    // Work 66H: and no file that holds the copy, or will, is ever wider than
+    // that mode, from the moment it is made: an account that opens a file
+    // keeps reading what is written into it after its mode changes. Each step
+    // of the backup is watched (scripts/fixtures/file-mode-observer.php),
+    // under the umask 0022, the usual one, under which a new file is made at
+    // 0644. The copy is long enough to be written in several parts.
+    require_once __DIR__ . '/fixtures/file-mode-observer.php';
+    foreach ([0600 => 0600, 0640 => 0640, 0644 => 0640, 0400 => 0400] as $live => $expected) {
+        $site = bts_temp_dir('upgrade-backup-config-watched');
+        mkdir($site . '/_bonumark_stream', 0755);
+        $config = $site . '/_bonumark_stream/config.php';
+        $text = "<?php\nreturn ['database' => ['password' => 'Backup-Copy-Password-66H']];\n" . str_repeat("// A line that makes the copy longer than one write.\n", 400);
+        file_put_contents($config, $text);
+        chmod($config, $live);
+        $backup = $site . '/_bonumark_stream/backups/upgrades/20261215-130000';
+        $copy = $backup . '/_bonumark_stream/config.php';
+        $umask = umask(0022);
+        BtsFileModeObserver::watch([$backup . '/_bonumark_stream']);
+        try {
+            bms_upgrade_backup_existing([], $backup, $site);
+        } finally {
+            $notes = BtsFileModeObserver::stop();
+            umask($umask);
+        }
+        $history = bts_file_mode_history($notes, $copy);
+        $wider = bts_file_mode_wider($history, $expected);
+        $last = (array)($notes[array_key_last($notes)]['files'] ?? []);
+        bms_sec_check('Upgrade backup', sprintf('A live config.php at %04o: the backup copy is never wider than %04o while it is written (%d steps of it watched%s)', $live, $expected, count($history), $wider === [] ? '' : '; ' . implode('; ', $wider)),
+            count($history) >= 3 && $wider === [] && (string)file_get_contents($copy) === $text);
+        bms_sec_check('Upgrade backup', sprintf('A live config.php at %04o: the copy is the only file left in its folder (%s)', $live, implode(', ', array_map('basename', array_keys($last)))), array_keys($last) === [$copy]);
+    }
+});
+
+bms_sec_section('Private files', static function (): void {
+    // Work 66H: bms_write_private_file(), which writes config.php at install
+    // and its copy in an upgrade backup, never makes a file that holds the
+    // contents wider than the mode asked for, from the moment it is made,
+    // under the usual umask and under none at all. A file already at the
+    // path is replaced, not written into.
+    require_once __DIR__ . '/fixtures/file-mode-observer.php';
+    $secret = "<?php\nreturn ['database' => ['password' => 'Private-File-Password-66H']];\n" . str_repeat("// A line that makes the file longer than one write.\n", 400);
+    foreach ([[0640, 0022], [0640, 0], [0600, 0022], [0400, 0022], [0400, 0]] as [$mode, $mask]) {
+        foreach (['a new file' => false, 'a file already there at 0644' => true] as $case => $existing) {
+            $folder = bts_temp_dir('private-file') . '/_bonumark_stream';
+            mkdir($folder, 0755);
+            $path = $folder . '/config.php';
+            $earlier = '';
+            $earlierInode = 0;
+            if ($existing) {
+                $earlier = "<?php\nreturn ['site_name' => 'Earlier'];\n";
+                file_put_contents($path, $earlier);
+                chmod($path, 0644);
+                clearstatcache();
+                $earlierInode = (int)fileinode($path);
+            }
+            $umask = umask($mask);
+            BtsFileModeObserver::watch([$folder]);
+            try {
+                bms_write_private_file($path, $secret, $mode);
+            } finally {
+                $notes = BtsFileModeObserver::stop();
+                umask($umask);
+            }
+            clearstatcache();
+            $history = bts_file_mode_history($notes, $path);
+            $wider = bts_file_mode_wider($history, $mode);
+            $label = sprintf('%s, at %04o with the umask %04o', $case, $mode, $mask);
+            bms_sec_check('Private files', 'Writing ' . $label . ': the file is never wider than its mode while it is written (' . count($history) . ' steps watched' . ($wider === [] ? '' : '; ' . implode('; ', $wider)) . ')',
+                count($history) >= 3 && $wider === []);
+            bms_sec_check('Private files', 'Writing ' . $label . ': the file ends at its mode with the whole text, alone in its folder',
+                is_file($path) && (fileperms($path) & 0777) === $mode && (string)file_get_contents($path) === $secret && array_values(array_diff(scandir($folder) ?: [], ['.', '..'])) === ['config.php']);
+            if ($existing) {
+                $writtenInto = false;
+                foreach ($notes as $note) {
+                    foreach ((array)$note['files'] as $file) {
+                        $writtenInto = $writtenInto || ((int)$file['inode'] === $earlierInode && (int)$file['size'] !== strlen($earlier));
+                    }
+                }
+                bms_sec_check('Private files', 'Writing ' . $label . ': the file already there is replaced, never written into', !$writtenInto && (int)fileinode($path) !== $earlierInode);
+            }
+        }
+    }
+
+    // A folder it cannot write to: nothing is written, and it says so. Only
+    // an account other than root is refused.
+    if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+        $folder = bts_temp_dir('private-file-locked');
+        chmod($folder, 0555);
+        $elsewhere = glob(sys_get_temp_dir() . '/.bms-*') ?: [];
+        $message = '';
+        try {
+            bms_write_private_file($folder . '/config.php', $secret, 0640);
+        } catch (RuntimeException $e) {
+            $message = $e->getMessage();
+        }
+        chmod($folder, 0700);
+        bms_sec_check('Private files', 'A folder it cannot write to: nothing is written, there or in the system\'s temporary folder, and the error says to check the folder (' . $message . ')',
+            str_starts_with($message, 'Could not write ') && str_contains($message, 'Check that its folder is writable')
+            && array_values(array_diff(scandir($folder) ?: [], ['.', '..'])) === [] && (glob(sys_get_temp_dir() . '/.bms-*') ?: []) === $elsewhere);
     }
 });
 

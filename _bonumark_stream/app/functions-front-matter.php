@@ -316,7 +316,22 @@ function bms_front_matter_quote(string $value): string
  */
 function bms_document_front_matter_keys(): array
 {
-    return ['title', 'slug', 'date', 'description', 'category', 'tags', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at', 'seo_title', 'robots', 'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name', 'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode'];
+    return ['title', 'slug', 'date', 'description', 'category', 'tags', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at', 'seo_title', 'robots', 'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name', 'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode', 'remote_api'];
+}
+
+/**
+ * Whether $page, a Stream Post or a Page, was created through the Remote
+ * API: its front matter holds remote_api: "1". The API writes it on every
+ * post it creates, and every save, export and import keeps it, so it stays
+ * for as long as the post exists. A post the API created before the key
+ * existed does not hold it. Such a post's images and links find Media
+ * Library files only by their stored names (bms_content_with_media_names()).
+ */
+function bms_content_is_remote_api_post(array $page): bool
+{
+    $frontMatter = is_array($page['front_matter'] ?? null) ? $page['front_matter'] : [];
+    $value = $frontMatter['remote_api'] ?? ($page['remote_api'] ?? '');
+    return is_scalar($value) && trim((string)$value) === '1';
 }
 
 function bms_build_markdown_document(array $fields, string $body): string
@@ -381,6 +396,11 @@ function bms_build_markdown_document(array $fields, string $body): string
         foreach ($mediaGallery as $galleryItem) {
             $lines[] = '  - ' . bms_front_matter_quote((string)$galleryItem);
         }
+    }
+
+    // A post the Remote API created (bms_content_is_remote_api_post()).
+    if (trim((string)($fields['remote_api'] ?? '')) === '1') {
+        $lines[] = 'remote_api: "1"';
     }
 
     $lines[] = '---';

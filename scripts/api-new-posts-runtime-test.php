@@ -17,7 +17,8 @@
  *   robots, and the content, which titles and descriptions are made from),
  *   followed by text shaped like other keys that name an existing post:
  *   each request creates one new post that holds the field's text with the
- *   character as a space and only the keys Bonumark writes. A draft
+ *   character as a space and only the keys Bonumark writes, remote_api "1",
+ *   the mark of a post the API created, among them. A draft
  *   token's requests leave the existing draft as it was, and a publishing
  *   token's leave the existing published post as it was, with no revision.
  * - A request that asks for the slug of an existing draft, or of an
@@ -84,8 +85,9 @@ $post = static function (int $id) use ($pdo, $prefix): array {
 $count = static fn(string $table): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}{$table}`")->fetchColumn();
 /** The parts of a post row a change would show in. */
 $state = static fn(array $row): array => array_intersect_key($row, array_flip(['title', 'slug', 'status', 'description', 'content_body', 'content_front_matter', 'content_hash', 'updated_at', 'published_at', 'markdown_path']));
-// The keys Bonumark writes in the front matter of a post the API creates.
-$writtenKeys = ['title', 'slug', 'status', 'content_type', 'date', 'description', 'category', 'tags', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at', 'seo_title', 'robots'];
+// The keys Bonumark writes in the front matter of a post the API creates,
+// with remote_api, the mark of a post the API created.
+$writtenKeys = ['title', 'slug', 'status', 'content_type', 'date', 'description', 'category', 'tags', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at', 'seo_title', 'robots', 'remote_api'];
 
 bts_section('Writing and reading a document agree on where a line ends', static function () use ($breaks): void {
     // Every value the document writer quotes, in a document of its own.
@@ -160,15 +162,15 @@ $sendShaped = static function (string $label, string $field, string $value, stri
     // The stored front matter lists every key Bonumark knows; only those it wrote hold a value.
     $held = array_keys(array_filter($front, static fn(mixed $value): bool => $value !== '' && $value !== [] && $value !== null));
     bts_check($response['status'] === 201 && $newId > 0 && $count('posts') === $before + 1 && ($row['status'] ?? '') === $status
-        && array_diff($held, $writtenKeys) === [] && $holds,
-        $label . ': one new ' . $status . ' post, holding the text with a space and only the keys Bonumark writes (' . $describe($response) . '; ' . bts_show($stored) . ')');
+        && array_diff($held, $writtenKeys) === [] && ($front['remote_api'] ?? null) === '1' && $holds,
+        $label . ': one new ' . $status . ' post, holding the text with a space, only the keys Bonumark writes, and remote_api "1" (' . $describe($response) . '; ' . bts_show($stored) . ')');
 };
 
 bts_section('Line ends in every API text field create a new post and change no other', static function () use ($breaks, $sendShaped, $draftToken, $publishToken): void {
     // Each value fits the shortest field, robots, with its 80 characters.
     foreach ($breaks as $name => $break) {
         foreach (['title', 'slug', 'description', 'excerpt', 'seo_title', 'robots', 'content'] as $field) {
-            $draftValue = 'Before' . $break . 'slug: existing-draft' . $break . 'status: draft' . $break . 'location_place_id: 9';
+            $draftValue = 'Before' . $break . 'slug: existing-draft' . $break . 'status: draft' . $break . 'remote_api: 0';
             $sendShaped('Drafts only token, ' . $name . ' in ' . $field, $field, $draftValue, $draftToken, 'draft');
             $postValue = 'Before' . $break . 'slug: existing-post' . $break . 'status: published' . $break . 'location_place_id: 9';
             $sendShaped('Publishing token, ' . $name . ' in ' . $field, $field, $postValue, $publishToken, 'published');

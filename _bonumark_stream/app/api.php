@@ -6,6 +6,7 @@ require_once __DIR__ . '/media.php';
 require_once __DIR__ . '/import-media.php';
 require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/places.php';
+require_once __DIR__ . '/secrets.php';
 
 class BMS_Api_Exception extends RuntimeException
 {
@@ -121,7 +122,7 @@ function bms_api_token_scope_definitions(): array
         ],
         'media:read' => [
             'label' => 'Embed library media',
-            'description' => 'Allows a client to embed any media library item in the posts it creates. Without it, a client can embed only media it uploaded itself.',
+            'description' => 'Allows a client to embed any media library item by its ID or address. Without it, a client can embed that way only media it uploaded itself, but an image in a post\'s text can still name any library file by its /media/ address or stored file name.',
             'available' => true,
         ],
     ];
@@ -1549,20 +1550,29 @@ function bms_api_remove_embedded_media(array $items): void
 
 /**
  * Content sent through the Remote API names a Media Library file only by
- * the file's stored name or its /media/ address (bms_media_name_rule()). A
- * saved post is shown as the owner's own content is, which also takes the
- * name a file was uploaded with, so content whose images would show a
- * library file by another name is refused before anything is saved.
+ * the file's stored name or its /media/ address (bms_media_name_rule()),
+ * the rule a post the API creates is shown by for as long as it exists
+ * (bms_content_with_media_names()). A body whose images would show a
+ * library file by another name under the rule of the owner's own content
+ * is refused before anything is saved. The check reads the whole body a
+ * post will be saved with: the content, and each embed's caption
+ * (bms_api_check_remote_post_body()).
  */
 function bms_api_check_media_names(string $body): void
 {
     if ($body === '' || (stripos($body, '![') === false && stripos($body, '<img') === false && stripos($body, '&lt;img') === false)) {
         return;
     }
-    $shown = bms_markdown_to_html($body, false);
-    $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, false));
-    if (!hash_equals($stored, $shown)) {
-        throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
+    // The post's page, the feed and ActivityPub show the body without its
+    // first heading, and a first line of just "#" goes with the line after
+    // it, which can be the line that opens a code block. So the body is
+    // checked both as those show it and as it is written, whole.
+    foreach ([false, true] as $stripFirstH1) {
+        $shown = bms_markdown_to_html($body, $stripFirstH1);
+        $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
+        if (!hash_equals($stored, $shown)) {
+            throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
+        }
     }
 }
 
@@ -1680,6 +1690,25 @@ function bms_api_stream_post_terms(int $postId): array
     return $terms[$postId] ?? ['category' => null, 'tags' => []];
 }
 
+/**
+ * The content_hash the read API gives for a post: HMAC-SHA-256 of the hash
+ * stored for it, keyed from the security salt (secrets.php). The stored hash
+ * is made from the post's body and its whole front matter, so it changes
+ * whenever either changes, and so does this; a post with no stored hash uses
+ * the hash of its body. Keyed from a usable salt, it can be compared only with
+ * an earlier content_hash from the same site, and gives nothing else of the
+ * post. Without a usable salt, bms_secret_key() gives an empty key, as for the
+ * site's other keys, and System Check's Security salt row warns.
+ */
+function bms_api_content_hash(array $row, string $body): string
+{
+    $stored = trim((string)($row['content_hash'] ?? ''));
+    if ($stored === '') {
+        $stored = hash('sha256', $body);
+    }
+    return hash_hmac('sha256', $stored, bms_secret_key('api-content-hash'));
+}
+
 function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false, ?array $terms = null): array
 {
     $page = bms_database_row_to_content_page($row);
@@ -1687,10 +1716,7 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
     $slug = (string)($page['slug'] ?? '');
     $status = (string)($page['status'] ?? 'draft');
     $body = (string)($page['body'] ?? '');
-    $contentHash = trim((string)($row['content_hash'] ?? ''));
-    if ($contentHash === '') {
-        $contentHash = hash('sha256', $body);
-    }
+    $contentHash = bms_api_content_hash($row, $body);
     $terms = is_array($terms) ? $terms : bms_api_stream_post_terms($postId);
     $category = is_array($terms['category'] ?? null) ? $terms['category'] : [
         'id' => 0,
@@ -1699,7 +1725,7 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
     ];
     $content = ['markdown' => $body];
     if ($includeHtml) {
-        $content['html'] = bms_markdown_to_html($body, false);
+        $content['html'] = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($body, false));
     }
     $publicMetadata = [
         'date_published' => (string)($page['date_published'] ?? $page['date'] ?? ''),
@@ -1716,13 +1742,15 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
     ];
     $place = bms_place_from_page($page);
     if (is_array($place)) {
+        // Only what the post shows: its labels, in the mode it shows them.
+        // The place's category, like its saved ID and its other parts, is
+        // left out.
         $labels = bms_place_public_labels($place, (string)($place['default_display_mode'] ?? ''));
         if (trim((string)($labels['primary'] ?? '')) !== '' || trim((string)($labels['secondary'] ?? '')) !== '') {
             $publicMetadata['location'] = [
                 'mode' => (string)($labels['mode'] ?? ''),
                 'primary' => (string)($labels['primary'] ?? ''),
                 'secondary' => (string)($labels['secondary'] ?? ''),
-                'category' => (string)($place['category'] ?? ''),
             ];
         }
     }
@@ -1894,10 +1922,11 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     $content = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
     $content = str_replace(["\r\n", "\r"], "\n", $content);
     $content = trim($content);
+    // Content alone first, so a post refused for its own images downloads no import.
     bms_api_check_media_names($content);
 
     // The whole post is checked before its embedded media is stored, with the embeds its uploads
-    // and imports will have: a refused post stores nothing.
+    // and imports will have, their captions included: a refused post stores nothing.
     $plan = bms_api_embedded_media_plan($payload, $token);
     $checked = false;
     try {
@@ -1936,9 +1965,13 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
 }
 
 /**
- * The body of a remote post: $content with the Markdown of $embeds when
- * they are shown inline. Refused when it is empty with no gallery
- * (content_required) or longer than 5,000 characters (content_too_large).
+ * The body of a remote post: $content with the Markdown of $embeds, each
+ * with its caption, when they are shown inline. Refused when it is empty
+ * with no gallery (content_required), longer than 5,000 characters
+ * (content_too_large), or when an image in it, in the content or in a
+ * caption, names a library file by another name than its stored name or
+ * its /media/ address (media_name_not_allowed,
+ * bms_api_check_media_names()).
  */
 function bms_api_check_remote_post_body(string $content, array $embeds, string $display, string $position): string
 {
@@ -1951,6 +1984,7 @@ function bms_api_check_remote_post_body(string $content, array $embeds, string $
     if ($bodyLength > 5000) {
         throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
     }
+    bms_api_check_media_names($body);
     return $body;
 }
 
@@ -1992,6 +2026,10 @@ function bms_api_save_remote_stream_post(array $payload, array $token, string $t
         'seo_title' => $seoTitle,
         'robots' => $robots,
     ], $body, '');
+    // The post is marked as the Remote API's for as long as it exists, so
+    // wherever it is shown its images find library files only by their
+    // stored names, as its content was checked (bms_content_with_media_names()).
+    $fields['remote_api'] = '1';
 
     if ($slugInput !== '') {
         $fields['slug'] = bms_stream_unique_slug((string)$fields['slug']);

@@ -260,8 +260,12 @@ function bms_generated_text_old_excerpt(string $text, int $limit = 160): string
 
 /**
  * What a Stream Post's save gave the generator, worked out from the fields
- * it stored as bms_stream_prepare_metadata_fields() works it out from the
- * fields it is given: [text, created at, featured media, media context].
+ * it stored as bms_stream_prepare_metadata_fields() of v0.8.7 worked it out
+ * from the fields it was given: [text, created at, featured media, media
+ * context]. A post with no text and no media had text made from its place's
+ * name, whatever its display mode. A save now uses the place only as the
+ * post shows it (bms_place_check_in_text()), but posts saved before keep
+ * their titles and descriptions, so they are read here as they were made.
  */
 function bms_generated_text_stream_inputs(array $frontMatter, string $body): array
 {

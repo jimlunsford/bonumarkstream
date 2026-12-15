@@ -49,6 +49,21 @@
  * XML 1.0 does not allow: both feeds leave them out, read as XML, and keep
  * the rest of its text.
  *
+ * Work 66H: a check-in, a Stream Post with no text and no media posted with
+ * a place through the composer, is given its title, search title, meta
+ * description and slug from its place as the post shows it, in each display
+ * mode: the city for City only, the area for Approximate area, and the
+ * place's name only for Place name and city; its page and feed items name
+ * nothing else of the place. A check-in v0.8.7 named after its place keeps
+ * what it stored: migration 0036 changes nothing in it.
+ *
+ * Work 66H: feed readers read an item's description as HTML, so each feed
+ * gives the description escaped, and read as HTML it is the text the post's
+ * meta description shows, with no element in it: for tags in code spans,
+ * "a<b", a typed "&lt;b&gt;", and text in which a character XML does not
+ * allow sits between "]]" and ">", which a feed leaves out before it wraps
+ * the text, so the feed reads as XML with each item as it was written.
+ *
  * BMS_SEO_TEXT_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_* with
  * BMS_DB_DANGER_RESET=1.
@@ -96,6 +111,29 @@ function seo_text_feed_item(string $xml, string $path): ?array
         }
     }
     return null;
+}
+
+/** Plain text as a feed's description gives it: escaped, since feed readers read it as HTML. */
+function seo_text_feed_html(string $text): string
+{
+    return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/** $html read as an HTML document's body: the names of its elements, and its text. */
+function seo_text_read_html(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' . $html . '</body></html>');
+    libxml_clear_errors();
+    $body = $document->getElementsByTagName('body')->item(0);
+    $elements = [];
+    if ($body !== null) {
+        foreach ($body->getElementsByTagName('*') as $element) {
+            $elements[] = $element->nodeName;
+        }
+    }
+    return ['elements' => $elements, 'text' => $body !== null ? $body->textContent : ''];
 }
 
 /** The record of an Admin list that holds $marker: its title and preview text. */
@@ -176,7 +214,7 @@ bts_section('The public posts, the feeds, and Admin → Content', static functio
             if ($description === '') {
                 bts_check_same($item['title'] ?? null, $expected, 'The title of its item in ' . $path . ', from ' . $what);
             }
-            bts_check_same($item['description'] ?? null, $expected, 'The description of its item in ' . $path . ', from ' . $what);
+            bts_check_same($item['description'] ?? null, seo_text_feed_html($expected), 'The description of its item in ' . $path . ', escaped as HTML, from ' . $what);
         }
         // Admin → Content names a post by its id (Work 65F).
         $postId = (int)(bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'stream'])['id'] ?? 0);
@@ -213,6 +251,51 @@ bts_section('A Stream Post with characters XML does not allow', static function 
         }
         bts_check($forbidden === 0 && $feed instanceof SimpleXMLElement, $path . ' holds no character XML 1.0 does not allow, and reads as XML (' . (int)$forbidden . ' found)');
         bts_check(str_contains($encoded, 'Bell  and form feed  and  kept text'), 'The post\'s item in ' . $path . ' keeps the rest of its text (' . bts_show($encoded) . ')');
+    }
+});
+
+// Work 66H: feed readers read an item's description as HTML.
+bts_section('Feed descriptions read as HTML', static function () use ($site): void {
+    $posts = [
+        'seo-feed-code' => ['Use the `<details>` element, never `<img src="x.png">`, then stop.', 'Use the <details> element, never <img src="x.png">, then stop.', 'tags in code spans'],
+        'seo-feed-less' => ['Check if a<b then stop', 'Check if a<b then stop', 'the text "a<b"'],
+        'seo-feed-entity' => ['A typed &lt;b&gt; entity', 'A typed <b> entity', 'a typed "&lt;b&gt;"'],
+        'seo-feed-cdata' => ["Text `x]]\x01><probe-el>y</probe-el><![CDATA[` end", 'Text x]]><probe-el>y</probe-el><![CDATA[ end', 'a character XML does not allow between "]]" and ">"'],
+    ];
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Feed text', ?, 'published', 'stream', '', ?, '{}', 'Stream', 'stream', ?, NULL, '2026-01-07', NULL, ?, '2026-01-07 09:00:00', '2026-01-07 09:00:00', '2026-01-07 09:00:00')");
+        foreach ($arguments['posts'] as $slug => $body) {
+            $insert->execute([$owner, $slug, $body, 'content/published/' . $slug . '.md', hash('sha256', $body)]);
+        }
+        bts_out(true);
+        PHP, ['posts' => array_map(static fn(array $post): string => $post[0], $posts)]);
+    $visitor = [];
+    foreach (['/stream/feed.xml', '/feed.xml'] as $path) {
+        $xml = (string)bts_request($site, $path, $visitor)['body'];
+        $document = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $read = $document->loadXML($xml);
+        libxml_clear_errors();
+        bts_check($read && $document->getElementsByTagName('probe-el')->length === 0, $path . ' reads as XML, with no element made from a post\'s text');
+        foreach ($posts as $slug => [, $expected, $what]) {
+            $item = seo_text_feed_item($xml, '/stream/' . $slug . '/');
+            $description = (string)($item['description'] ?? '');
+            $html = seo_text_read_html($description);
+            bts_check_same($description, seo_text_feed_html($expected), 'The description of its item in ' . $path . ', escaped as HTML, from ' . $what);
+            bts_check($html['elements'] === [] && $html['text'] === $expected, 'Read as HTML, the description of its item in ' . $path . ' is its text, with no element, from ' . $what . ' (' . implode(', ', $html['elements']) . ')');
+        }
+        $children = [];
+        foreach ($document->getElementsByTagName('item') as $item) {
+            if (str_contains((string)$item->getElementsByTagName('link')->item(0)?->textContent, '/stream/seo-feed-cdata/')) {
+                foreach ($item->childNodes as $child) {
+                    if ($child instanceof DOMElement) {
+                        $children[] = $child->nodeName;
+                    }
+                }
+            }
+        }
+        bts_check($children === ['title', 'link', 'guid', 'pubDate', 'description', 'content:encoded'], 'The item of the post with ' . $posts['seo-feed-cdata'][2] . ' in ' . $path . ' holds what an item holds (' . implode(', ', $children) . ')');
     }
 });
 
@@ -307,13 +390,83 @@ bts_section('Titles and descriptions stored before, from an address with parenth
     bts_check_same($head['og:title'], $stored, 'The post\'s og:title is the search title stored before');
     bts_check(str_contains((string)$head['title'], $stored), 'The post\'s <title> holds the search title stored before (got ' . bts_show($head['title']) . ')');
     $item = seo_text_feed_item((string)bts_request($site, '/stream/feed.xml', $visitor)['body'], '/stream/seo-stored-before/');
-    bts_check_same($item['description'] ?? null, $stored, 'Its item in /stream/feed.xml has the description stored before');
+    bts_check_same($item['description'] ?? null, seo_text_feed_html($stored), 'Its item in /stream/feed.xml has the description stored before, escaped as HTML');
     $head = seo_text_head((string)bts_request($site, '/pages/seo-page-stored-before/', $visitor)['body']);
     bts_check_same($head['description'], $stored, 'The Page\'s meta description is the one stored before');
     $record = seo_text_record((string)bts_request($site, '/admin/pages.php', $owner)['body'], '/pages/seo-page-stored-before/</code>');
     bts_check_same($record['preview'] ?? null, $stored, 'Its preview text in Admin → Pages is the description stored before');
     $after = [bts_row($site, 'posts', 'slug = ? AND post_type = ?', ['seo-stored-before', 'stream']), bts_row($site, 'posts', 'slug = ? AND post_type = ?', ['seo-page-stored-before', 'page'])];
     bts_check($after === $before, 'Showing them rewrites neither');
+});
+
+bts_section('A check-in is named after its place as the post shows it', static function () use ($site, &$owner): void {
+    // Work 66H: a Stream Post with no text and no media, posted with a place
+    // through the composer, is given its title, search title, meta
+    // description and slug from "Checked in at" and the place as the post
+    // shows it: the city for City only, the area for Approximate area, and
+    // the place's name only for Place name and city. Before, it was the
+    // place's name whatever the post showed.
+    $editor = bts_request($site, '/admin/place-edit.php', $owner);
+    $saved = bts_request($site, '/admin/places-save.php', $owner, ['csrf_token' => bts_token((string)$editor['body']), 'name' => 'Mercy Hospital Oncology', 'category' => 'other',
+        'area_label' => 'Medical District', 'locality' => 'Springfield', 'region' => 'Illinois', 'country' => 'United States', 'latitude' => '39.7817', 'longitude' => '-89.6501', 'default_display_mode' => 'exact']);
+    $placeId = (int)(json_decode((string)$saved['body'], true)['place']['id'] ?? 0);
+    bts_expect($saved['status'] === 200 && $placeId > 0, 'Admin saves the place Mercy Hospital Oncology, in the Medical District of Springfield, Illinois (HTTP ' . $saved['status'] . ')');
+    $hidden = static fn(string $text): bool => str_contains($text, 'Mercy') || str_contains($text, 'Oncology') || str_contains($text, 'mercy') || str_contains($text, 'oncology');
+    // The title and the search title leave out the text's last period.
+    $cases = [
+        'city' => ['City only', 'checked-in-at-springfield', 'Springfield', ['Mercy Hospital Oncology', 'Medical District']],
+        'area' => ['Approximate area', 'checked-in-at-medical-district', 'Medical District', ['Mercy Hospital Oncology']],
+        'exact' => ['Place name and city', 'checked-in-at-mercy-hospital-oncology', 'Mercy Hospital Oncology', []],
+    ];
+    $visitor = [];
+    foreach ($cases as $mode => [$label, $slug, $shown, $notShown]) {
+        $title = 'Checked in at ' . $shown;
+        $text = $title . '.';
+        $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+        $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+        $last = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+        $response = bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key,
+            'stream_body' => '', 'stream_description' => '', 'stream_submit_action' => 'publish', 'stream_slug' => '', 'stream_scheduled_at' => '',
+            'location_control_present' => '1', 'location_place_id' => (string)$placeId, 'location_display_mode' => $mode]);
+        bts_request($site, '/', $owner);
+        $row = bts_row($site, 'posts', 'id > ? AND post_type = ?', [$last, 'stream'], 'id DESC');
+        $frontMatter = json_decode((string)($row['content_front_matter'] ?? '{}'), true) ?: [];
+        if (!bts_check(in_array($response['status'], [200, 302, 303], true) && (string)($row['status'] ?? '') === 'published' && ($frontMatter['location_display_mode'] ?? '') === $mode,
+            'The composer publishes a check-in with no text and no media, shown as ' . $label . ' (HTTP ' . $response['status'] . ')')) {
+            continue;
+        }
+        $made = ['title' => (string)($row['title'] ?? ''), 'search title' => (string)($frontMatter['seo_title'] ?? ''), 'meta description' => (string)($row['description'] ?? ''), 'slug' => (string)($row['slug'] ?? '')];
+        bts_check($made === ['title' => $title, 'search title' => $title, 'meta description' => $text, 'slug' => $slug],
+            $label . ': the save makes the title and search title ' . bts_show($title) . ', the meta description ' . bts_show($text) . ', and the slug ' . $slug . ' (' . bts_show($made) . ')');
+
+        $page = bts_request($site, '/stream/' . (string)($row['slug'] ?? '') . '/', $visitor);
+        $head = seo_text_head((string)$page['body']);
+        $body = (string)$page['body'];
+        bts_check($page['status'] === 200 && str_contains((string)$head['title'], $title) && $head['og:title'] === $title && $head['description'] === $text && $head['og:description'] === $text
+            && str_contains($body, $shown) && array_filter($notShown, static fn(string $part): bool => str_contains($body, $part)) === [],
+            $label . ': the post\'s page shows ' . $shown . ' in its <title>, description and social tags and in its location, and nothing else of the place' . ($notShown !== [] ? ', not ' . implode(' or ', $notShown) : '') . ' (' . bts_show($head['title']) . ')');
+        foreach (['/stream/feed.xml', '/feed.xml'] as $path) {
+            $item = seo_text_feed_item((string)bts_request($site, $path, $visitor)['body'], '/stream/' . (string)($row['slug'] ?? '') . '/');
+            bts_check(($item['title'] ?? null) === $title && ($item['description'] ?? null) === seo_text_feed_html($text) && ($mode === 'exact' || !$hidden(implode(' ', (array)$item))),
+                $label . ': its item in ' . $path . ' is titled ' . bts_show($title) . ' and described ' . bts_show($text) . ' (' . bts_show($item) . ')');
+        }
+    }
+
+    // Posts saved before keep their titles, descriptions and slugs: migration
+    // 0036 reads a check-in's text from its place's name, as v0.8.7 made it,
+    // and so finds nothing to make again.
+    $kept = bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/generated-text-migration.php';
+        $front = $arguments['front'];
+        [$text, $createdAt, $featured, $media] = bms_generated_text_stream_inputs($front, '');
+        $front['seo_title'] = bms_generated_text_old_seo_title($text, $createdAt, $featured, $media, false);
+        $row = ['post_type' => 'stream', 'content_body' => '', 'content_front_matter' => json_encode($front, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'title' => bms_generated_text_old_post_title($text, $createdAt, $featured, $media, 70), 'description' => bms_generated_text_old_description($text, $createdAt, $featured)];
+        bts_out(['text' => $text, 'title' => $row['title'], 'changes' => bms_generated_text_changes($row)]);
+        PHP, ['front' => ['stream_created_at' => '2026-11-02 09:00:00', 'location_place_id' => (string)$placeId, 'location_name' => 'Mercy Hospital Oncology', 'location_category' => 'other',
+            'location_area' => 'Medical District', 'location_locality' => 'Springfield', 'location_region' => 'Illinois', 'location_country' => 'United States', 'location_display_mode' => 'city']]);
+    bts_check(($kept['text'] ?? '') === 'Checked in at Mercy Hospital Oncology.' && str_contains((string)($kept['title'] ?? ''), 'Mercy Hospital Oncology') && ($kept['changes'] ?? null) === [],
+        'A check-in shown as City only that v0.8.7 named after its place keeps its title, search title and description: migration 0036 changes nothing in it (' . bts_show($kept) . ')');
 });
 
 bts_site_stop($site);

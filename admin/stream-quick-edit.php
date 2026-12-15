@@ -79,7 +79,7 @@ try {
         'ok' => true,
         'message' => 'Post updated.',
         'body' => (string)($page['body'] ?? $body),
-        'body_html' => trim((string)($page['body'] ?? $body)) !== '' ? bms_markdown_to_html((string)($page['body'] ?? $body)) : '',
+        'body_html' => trim((string)($page['body'] ?? $body)) !== '' ? (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page['body'] ?? $body))) : '',
         'content_hash' => $newHash,
     ]);
 } catch (Throwable $e) {

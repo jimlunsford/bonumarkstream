@@ -222,9 +222,16 @@
     },
     {
       "name": "Run remembered devices HTTP regression test",
-      "seconds": {"php81-mysql": 19, "php81-mariadb": 11, "php83-mysql": 17, "php83-mariadb": 12, "php84-mariadb": 18, "php85-mysql": 23},
+      "seconds": {"php81-mysql": 21, "php81-mariadb": 13, "php83-mysql": 19, "php83-mariadb": 14, "php84-mariadb": 20, "php85-mysql": 25},
       "run": [
         "php scripts/remember-me-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run credential changes under way HTTP regression test",
+      "seconds": {"php81-mysql": 27, "php81-mariadb": 24, "php83-mysql": 27, "php83-mariadb": 24, "php84-mariadb": 28, "php85-mysql": 31},
+      "run": [
+        "php scripts/credential-change-under-way-runtime-test.php"
       ]
     },
     {
@@ -246,6 +253,13 @@
       "seconds": {"php81-mysql": 11, "php81-mariadb": 9, "php83-mysql": 10, "php83-mariadb": 9, "php84-mariadb": 12, "php85-mysql": 13},
       "run": [
         "php scripts/account-mail-limits-runtime-test.php"
+      ]
+    },
+    {
+      "name": "Run display names HTTP regression test",
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 6},
+      "run": [
+        "php scripts/display-names-runtime-test.php"
       ]
     },
     {
@@ -658,6 +672,15 @@
       ]
     },
     {
+      "name": "Run refused comment and another account browser regression",
+      "seconds": {"php81-mysql": 22, "php81-mariadb": 22, "php83-mysql": 22, "php83-mariadb": 22, "php84-mariadb": 22, "php85-mysql": 22},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/comment-account-change-browser-test.cjs",
+        "php scripts/comment-account-change-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run palette consistency browser regression",
       "seconds": {"php81-mysql": 41, "php81-mariadb": 29, "php83-mysql": 36, "php83-mariadb": 30, "php84-mariadb": 34, "php85-mysql": 37},
       "needs": ["chrome"],
@@ -739,7 +762,7 @@
     },
     {
       "name": "Run Media library names HTTP regression test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 7, "php85-mysql": 7},
       "run": [
         "php scripts/media-library-names-runtime-test.php"
       ]

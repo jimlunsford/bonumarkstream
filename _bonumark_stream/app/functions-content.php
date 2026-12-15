@@ -131,9 +131,11 @@ function bms_stream_prepare_metadata_fields(array $fields, string $body, string 
     $mediaContext = bms_stream_media_context_from_path($featuredMedia);
     $metadataBody = $body;
     if (trim($metadataBody) === '' && $featuredMedia === '') {
-        $locationLabel = trim((string)($fields['location_name'] ?? $fields['location_area'] ?? $fields['location_locality'] ?? ''));
-        if ($locationLabel !== '') {
-            $metadataBody = 'Checked in at ' . $locationLabel . '.';
+        // A check-in is named after its place as the post shows it.
+        require_once __DIR__ . '/places.php';
+        $checkIn = bms_place_check_in_text($fields);
+        if ($checkIn !== '') {
+            $metadataBody = $checkIn;
         }
     }
 

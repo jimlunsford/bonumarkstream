@@ -379,9 +379,11 @@ function bms_sign_out_other_devices(): void
     $pdo = bms_db();
     $startedTransaction = !$pdo->inTransaction() && $pdo->beginTransaction();
     try {
+        // The account row first, as every credential change does: a sign-in
+        // that would remember a device waits for it (bms_create_remember_token()).
+        $version = bms_bump_user_session_version($userId);
         $cookie = bms_remember_renew_devices($userId);
         bms_retire_password_reset_links($userId);
-        $version = bms_bump_user_session_version($userId);
         if ($startedTransaction) {
             $pdo->commit();
         }
@@ -682,7 +684,9 @@ function bms_attempt_login(string $username, string $password, bool $remember = 
         session_regenerate_id(true);
         bms_bind_login_session($user);
         if ($remember) {
-            bms_create_remember_token((int)$user['id']);
+            // Stored only while the account is still on the generation of
+            // the row whose password was just checked.
+            bms_create_remember_token($user);
         } else {
             bms_revoke_current_remember_token();
         }

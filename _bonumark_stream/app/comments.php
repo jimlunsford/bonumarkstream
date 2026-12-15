@@ -440,6 +440,9 @@ function bms_comments_view_data(string $slug, string $notice = ''): array
         'label' => bms_comment_label($count),
         'comments' => $comments,
         'can_comment' => bms_is_logged_in() && bms_current_user_can('comment'),
+        // The form carries the account it posts as, so a comment refused
+        // for its form token is sent again on its own only by that account.
+        'account_id' => bms_is_logged_in() ? (int)(bms_current_user()['id'] ?? 0) : 0,
         'can_create_comment_account' => $canCreateCommentAccount,
         'login_url' => bms_url_path('account.php?return_to=' . rawurlencode($commentReturnTo)),
         'register_url' => bms_url_path('account.php?action=register&return_to=' . rawurlencode($commentReturnTo) . '#create-account'),

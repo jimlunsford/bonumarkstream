@@ -9,7 +9,14 @@
  * - Admin → Install Theme refuses a theme ZIP that holds such a name, for
  *   each of those extensions and as a folder's name, names the file, and
  *   installs nothing. The same theme without it installs.
- * - Theme Health lists such a file in an installed theme as an error.
+ * - Theme Health lists such a file in an installed theme as an error. An
+ *   active theme that holds one is not used while it does: public pages
+ *   use Midnight Ledger, Admin → Themes shows Midnight Ledger as active,
+ *   and the site keeps the theme as its choice, so public pages use it
+ *   again once the file is gone, as docs/THEMING.md says (Work 66H).
+ * - Install Theme refuses a package that holds a file of a type a theme
+ *   cannot hold, such as a .ttf font, and leaves out an undeclared file of
+ *   a type it can hold, as docs/THEMING.md says (Work 66H).
  * - A Full export whose media library holds such files, as a site of an
  *   earlier version may, imports through Admin → Import with every other
  *   file of its library. The preview names each such file as skipped, and
@@ -140,6 +147,68 @@ bts_section('Theme Health lists a script name in an installed theme', static fun
     bts_check(str_contains($after, 'Themes must be code-free. Executable or script files are not allowed: extra.php.css')
         && str_contains($after, 'Themes must be code-free. Executable or script files are not allowed: notes.pl.txt'),
         'Theme Health lists extra.php.css in the theme\'s assets and notes.pl.txt in its private folder as errors');
+});
+
+bts_section('An active theme that holds a script name is not used until the file is gone', static function () use ($site, $root, &$owner): void {
+    $slug = 'script-name-active';
+    [$upload] = sn_install($site, $owner, $slug, sn_theme($slug));
+    $themes = bts_request($site, '/admin/theme.php', $owner);
+    $activate = bts_request($site, '/admin/theme.php', $owner, ['csrf_token' => bts_token($themes['body']), 'theme_action' => 'activate', 'slug' => $slug]);
+    $choice = static fn(): string => (string)bts_run($site, 'bts_out((string)$pdo->query("SELECT setting_value FROM `{$prefix}settings` WHERE setting_key = \'active_public_theme\'")->fetchColumn());');
+    $home = static function () use ($site): string {
+        $jar = [];
+        return bts_request($site, '/', $jar)['body'];
+    };
+    $uses = static fn(string $html, string $theme): bool => str_contains($html, '/assets/themes/' . $theme . '/assets/css/theme.css');
+    bts_expect($upload['status'] === 302 && $activate['status'] === 302 && $choice() === $slug && $uses($home(), $slug), 'The theme installs and is activated, and the home page uses its stylesheet');
+
+    $file = $root . '/_bonumark_stream/themes/' . $slug . '/notes.pl.txt';
+    file_put_contents($file, "Notes.\n");
+    $page = $home();
+    bts_check(!$uses($page, $slug) && $uses($page, 'default'), 'An active theme that holds notes.pl.txt is not used: public pages use Midnight Ledger');
+    bts_check($choice() === $slug, 'The site keeps the theme as its choice (active_public_theme is ' . $choice() . ')');
+    $admin = html_entity_decode(bts_request($site, '/admin/theme.php', $owner)['body'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    bts_check(str_contains($admin, 'Active: <strong>Midnight Ledger</strong>') && str_contains($admin, 'Executable or script files are not allowed: notes.pl.txt'),
+        'Admin → Themes shows Midnight Ledger as the active theme and lists the file under the theme');
+
+    unlink($file);
+    bts_check($uses($home(), $slug) && $choice() === $slug, 'Once the file is removed, public pages use the theme again, without activating it again');
+});
+
+bts_section('Install Theme refuses a file type a theme cannot hold, and leaves out an undeclared file it can hold', static function () use ($site, $root, &$owner): void {
+    $installed = [];
+    $refusedFiles = ['assets/fonts/body.ttf', 'assets/fonts/body.otf', 'assets/css/theme.css.map', 'assets/scss/theme.scss', 'assets/images/photo.avif', 'preview.html', '.DS_Store', 'vendor/extra.css'];
+    foreach ($refusedFiles as $index => $path) {
+        $slug = 'file-type-' . $index;
+        [$upload, $after] = sn_install($site, $owner, $slug, sn_theme($slug, [$slug . '/' . $path => "x\n"]));
+        clearstatcache();
+        $refused = $upload['status'] === 302 && str_contains($upload['location'], 'theme-install.php')
+            && str_contains($after, 'Theme install failed. Theme package contains a file type or path that is not allowed: ' . basename($path));
+        if (!$refused || is_dir($root . '/_bonumark_stream/themes/' . $slug) || is_dir($root . '/assets/themes/' . $slug)) {
+            $installed[] = $path;
+        }
+    }
+    bts_check($installed === [], 'Install Theme refuses a package that holds a .ttf, .otf, .map, .scss, .avif or .html file, a name that starts with a dot, or a file in a vendor folder, names the file, and installs nothing'
+        . ($installed === [] ? '' : ' (not refused: ' . implode(', ', $installed) . ')'));
+
+    $slug = 'file-type-extra';
+    [$upload] = sn_install($site, $owner, $slug, sn_theme($slug, [
+        $slug . '/assets/css/extra.css' => "body { color: #444; }\n",
+        $slug . '/assets/images/extra.png' => (string)base64_decode(SN_PNG),
+        $slug . '/notes.txt' => "Notes.\n",
+        $slug . '/README.md' => "# Read me\n",
+    ]));
+    clearstatcache();
+    $private = $root . '/_bonumark_stream/themes/' . $slug;
+    $public = $root . '/assets/themes/' . $slug;
+    $leftOut = [];
+    foreach (['assets/css/extra.css', 'assets/images/extra.png', 'notes.txt'] as $path) {
+        if (is_file($private . '/' . $path) || is_file($public . '/' . $path)) {
+            $leftOut[] = $path;
+        }
+    }
+    bts_check($upload['status'] === 302 && str_contains($upload['location'], 'theme.php') && is_file($public . '/assets/css/theme.css') && is_file($private . '/README.md') && $leftOut === [],
+        'Install Theme installs a package with undeclared files of types a theme may hold, and leaves those files out' . ($leftOut === [] ? '' : ' (installed: ' . implode(', ', $leftOut) . ')'));
 });
 
 bts_section('Import skips media files whose names hold a script extension', static function () use ($source, $site, &$owner): void {

@@ -96,7 +96,7 @@ bms_admin_header('Edit Page', [
     <div class="editor-workspace">
       <div class="editor-primary-column">
         <?php bms_page_title_fields($page); ?>
-        <?php bms_dual_editor((string)($page['body'] ?? '')); ?>
+        <?php bms_dual_editor((string)($page['body'] ?? ''), $page); ?>
       </div>
       <aside class="editor-sidebar-column">
         <?php bms_publish_sidebar($section, $section === 'pages/published' ? 'Save' : 'Save Draft', '', ['mode' => 'edit', 'content_type' => 'page', 'file' => $file, 'page' => $page]); ?>

@@ -307,6 +307,50 @@ function bms_write_file(string $path, string $contents): void
     }
 }
 
+/**
+ * Write $contents to $path, a file that only some accounts may read, such as
+ * config.php, so that it is never readable by more accounts than $mode
+ * allows, not even while it is written. A new file takes the umask's mode,
+ * often 0644, until its mode is changed, and an account that opens it in
+ * that moment keeps reading what is written into it afterwards. So the
+ * contents go into a new file in the same folder, made at 0600 (tempnam()),
+ * which gets $mode once written and is then renamed to $path, replacing any
+ * file there in one step. Nothing else ever exists at $path. A file system
+ * that keeps no modes leaves the file as it makes it.
+ */
+function bms_write_private_file(string $path, string $contents, int $mode): void
+{
+    $dir = dirname($path);
+    if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
+        throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '. Check that its parent folder is writable.');
+    }
+    $failed = 'Could not write ' . bms_site_path_label($path) . '. Check that its folder is writable and the server has free space.';
+    $temporary = @tempnam($dir, '.bms-');
+    if ($temporary === false) {
+        throw new RuntimeException($failed);
+    }
+    // tempnam() makes the file in the system's temporary folder when it
+    // cannot make it in $dir. Such a file is not used: renamed across file
+    // systems, it would be copied into a new file at the umask's mode.
+    $folder = realpath($dir);
+    if ($folder === false || realpath(dirname($temporary)) !== $folder) {
+        @unlink($temporary);
+        throw new RuntimeException($failed);
+    }
+    try {
+        if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
+            throw new RuntimeException($failed);
+        }
+        @chmod($temporary, $mode);
+        if (!@rename($temporary, $path)) {
+            throw new RuntimeException($failed);
+        }
+    } catch (Throwable $e) {
+        @unlink($temporary);
+        throw $e;
+    }
+}
+
 function bms_delete_directory(string $dir): void
 {
     if (!is_dir($dir)) {

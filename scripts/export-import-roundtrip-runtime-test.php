@@ -5,10 +5,11 @@
  * A source install is seeded with published, draft, scheduled (future and
  * past), pinned, and previously scheduled Stream Posts, Pages, a custom SEO
  * title and robots setting, a link preview, a Local Places location, a photo
- * gallery, and media library items no post uses. The owner downloads a Full
- * export over authenticated HTTP. A second, fresh install imports it through
- * Admin → Import with "Use detected status" and "Preserve dates", and every
- * carried field is compared with the source exactly.
+ * gallery, a post the Remote API created, and media library items no post
+ * uses. The owner downloads a Full export over authenticated HTTP. A second,
+ * fresh install imports it through Admin → Import with "Use detected status"
+ * and "Preserve dates", and every carried field is compared with the source
+ * exactly.
  *
  * BMS_ROUNDTRIP_TEST_SOURCE optionally selects the application tree to test,
  * for example an older checkout; never an installed site.
@@ -128,6 +129,8 @@ switch ((string)($arguments['command'] ?? '')) {
                 "Launch notes with \"quotes\" and a path C:\\\\launch.\n\n" . bms_media_markdown($hero)],
             ['gallery-walk', 'published', 'stream', ['title' => 'Gallery walk', 'description' => 'Two stops.', 'date' => '2025-06-07', 'stream_created_at' => '2025-06-07 04:09:10', 'featured_media' => (string)$one['public_path'], 'media_gallery' => [(string)$one['public_path'], (string)$two['public_path']]] + $location,
                 'Walking the riverside.'],
+            // A post the Remote API created (remote_api: "1").
+            ['from-the-api', 'published', 'stream', ['title' => 'From the API', 'description' => 'Sent with a token.', 'date' => '2025-07-08', 'stream_created_at' => '2025-07-08 10:00:00', 'remote_api' => '1'], 'Sent through the Remote API.'],
             ['legacy-local', 'published', 'stream', ['title' => 'Old local time', 'description' => 'Stored before UTC storage.', 'date' => '2019-06-01', 'stream_created_at' => '2019-06-01 12:00:00'], 'From the old days.'],
             ['owners-draft', 'draft', 'stream', ['title' => 'Owner\'s "draft" \\ path', 'description' => 'Draft description.', 'date' => '2026-01-05', 'stream_created_at' => '2026-01-05 08:00:00', 'seo_title' => 'Draft SEO', 'robots' => 'noindex'], 'Draft body.'],
             ['unpublished-note', 'draft', 'stream', ['title' => 'Unpublished note', 'description' => 'Was public once.', 'date' => '2024-12-25', 'stream_created_at' => '2024-12-25 05:00:00'], 'Taken down for edits.'],
@@ -155,6 +158,7 @@ switch ((string)($arguments['command'] ?? '')) {
         $times = [
             ['launch-day', 'stream', '2025-03-04 05:06:07'],
             ['gallery-walk', 'stream', '2025-06-07 08:09:10'],
+            ['from-the-api', 'stream', '2025-07-08 14:00:00'],
             ['legacy-local', 'stream', '2019-06-01 12:00:00'],
             ['unpublished-note', 'stream', '2024-12-25 10:00:00'],
             ['about', 'page', '2025-01-10 09:00:00'],
@@ -295,11 +299,14 @@ try {
     };
     $sourceRows = $rows($s);
     $targetRows = $rows($t);
-    rt_check(count($sourceRows) === 11 && count($targetRows) === 11, 'All 11 source records exist on the target');
+    rt_check(count($sourceRows) === 12 && count($targetRows) === 12, 'All 12 source records exist on the target');
+    rt_check(($sourceRows['stream:from-the-api']['front']['remote_api'] ?? null) === '1' && ($targetRows['stream:from-the-api']['front']['remote_api'] ?? null) === '1',
+        'The post the Remote API created is marked as one on the source, and the import keeps the mark');
+    rt_check(!array_key_exists('remote_api', $targetRows['stream:launch-day']['front'] ?? []), 'The owner\'s own post is not marked on either install');
     $sourceInstants = rt_fixture($sites['source'], 'instants');
     $targetInstants = rt_fixture($sites['target'], 'instants');
     $expectedStatus = ['stream:missed-schedule' => 'draft', 'stream:unscheduled' => 'draft'];
-    $frontKeys = ['seo_title', 'robots', 'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name', 'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at'];
+    $frontKeys = ['seo_title', 'robots', 'link_preview_url', 'link_preview_title', 'link_preview_description', 'link_preview_image', 'link_preview_site_name', 'location_place_id', 'location_name', 'location_category', 'location_area', 'location_locality', 'location_region', 'location_country', 'location_display_mode', 'featured_media', 'media_gallery', 'stream_created_at', 'scheduled_at', 'remote_api'];
     foreach ($sourceRows as $key => $before) {
         $after = $targetRows[$key] ?? null;
         if (!is_array($after)) {
@@ -397,7 +404,7 @@ try {
         'csrf_token' => $importToken, 'import_action' => 'import', 'preview_token' => html_entity_decode((string)($againMatch[1] ?? ''), ENT_QUOTES, 'UTF-8'),
         'target_status' => 'original', 'duplicate_policy' => 'skip', 'media_policy' => 'import', 'preserve_dates' => '1', 'range_start' => '1', 'batch_size' => '0',
     ], ['timeout' => 180]);
-    rt_check((int)$pdo->query("SELECT COUNT(*) FROM `{$t}posts`")->fetchColumn() === 11 && (int)$pdo->query("SELECT COUNT(*) FROM `{$t}media`")->fetchColumn() === 6, 'Importing the same export again duplicates no posts or media');
+    rt_check((int)$pdo->query("SELECT COUNT(*) FROM `{$t}posts`")->fetchColumn() === 12 && (int)$pdo->query("SELECT COUNT(*) FROM `{$t}media`")->fetchColumn() === 6, 'Importing the same export again duplicates no posts or media');
     rt_check((glob($trees['target'] . '/_bonumark_stream/import-staging/*/*') ?: []) === [] || (glob($trees['target'] . '/_bonumark_stream/import-staging/previews/*') ?: []) === [], 'Confirmed imports clean their private preview files');
     rt_check($targetCutoverBefore !== '' && (string)$pdo->query("SELECT setting_value FROM `{$t}settings` WHERE setting_key = 'stream_published_at_utc_cutover'")->fetchColumn() <= '2019-06-01 16:00:00', 'The fresh install reads every imported publication time as UTC');
 

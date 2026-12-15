@@ -332,10 +332,7 @@ function bms_update_current_user_identity(
         throw new RuntimeException('You must be signed in to edit a profile.');
     }
 
-    $displayName = bms_profile_text_with_limit($displayName, 120, 'Display name');
-    if ($displayName === '') {
-        throw new RuntimeException('Display name cannot be empty.');
-    }
+    $displayName = bms_display_name_from_input($displayName);
     $bio = bms_profile_text_with_limit($bio, 1000, 'Profile bio');
     $website = bms_profile_normalize_public_url($website, 'website URL');
     $profileVisibility = $profileVisibility === 'private' ? 'private' : 'public';

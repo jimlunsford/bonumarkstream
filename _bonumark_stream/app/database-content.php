@@ -155,6 +155,7 @@ function bms_database_content_raw(array $page): string
         'location_region' => (string)($page['location_region'] ?? $page['front_matter']['location_region'] ?? ''),
         'location_country' => (string)($page['location_country'] ?? $page['front_matter']['location_country'] ?? ''),
         'location_display_mode' => (string)($page['location_display_mode'] ?? $page['front_matter']['location_display_mode'] ?? ''),
+        'remote_api' => bms_content_is_remote_api_post($page) ? '1' : '',
     ], (string)($page['body'] ?? ''));
 }
 

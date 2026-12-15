@@ -154,6 +154,16 @@ function bms_upsert_database_content(array $page, string $section, string $filen
     if ($existing && (string)($existing['post_type'] ?? '') !== (string)$record['post_type']) {
         throw new RuntimeException('The existing post identity belongs to a different content type.');
     }
+    // A post the Remote API created keeps its mark for as long as it exists
+    // (bms_content_is_remote_api_post()), whichever save writes it: the full
+    // editor, for one, builds the post from its form, which does not hold it.
+    if ($existing && !bms_content_is_remote_api_post($page)) {
+        $existingFrontMatter = json_decode((string)($existing['content_front_matter'] ?? ''), true);
+        if (bms_content_is_remote_api_post(['front_matter' => is_array($existingFrontMatter) ? $existingFrontMatter : []])) {
+            $page['front_matter'] = ['remote_api' => '1'] + (is_array($page['front_matter'] ?? null) ? $page['front_matter'] : []);
+            $record = bms_database_content_record_from_page($page, $section, $filename, $authorId);
+        }
+    }
 
     if ($authorId === null && $existing) {
         $existingAuthor = (int)($existing['author_id'] ?? 0);

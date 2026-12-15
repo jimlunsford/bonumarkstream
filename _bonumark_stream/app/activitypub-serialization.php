@@ -357,7 +357,9 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     }
     $published = bms_activitypub_datetime((string)($page['published_at'] ?? $page['stream_created_at'] ?? $page['created_at'] ?? ''));
     $updated = bms_activitypub_datetime((string)($page['updated_at'] ?? ''));
-    $content = bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page['body'] ?? ''), true), $baseUrl);
+    // The post finds library files by its own rule for names
+    // (bms_content_with_media_names()).
+    $content = (string)bms_content_with_media_names($page, static fn(): string => bms_activitypub_absolutize_html(bms_markdown_to_html((string)($page['body'] ?? ''), true), $baseUrl));
     $followers = bms_activitypub_followers_url($baseUrl);
 
     $object = [
@@ -383,7 +385,7 @@ function bms_activitypub_post_object(array $page, ?string $baseUrl = null, bool 
     if (is_array($replyTarget) && trim((string)($replyTarget['in_reply_to_uri'] ?? '')) !== '') {
         $object['inReplyTo'] = (string)$replyTarget['in_reply_to_uri'];
     }
-    $attachments = bms_activitypub_post_attachments($page, $baseUrl);
+    $attachments = (array)bms_content_with_media_names($page, static fn(): array => bms_activitypub_post_attachments($page, $baseUrl));
     if ($attachments !== []) {
         $object['attachment'] = $attachments;
     }

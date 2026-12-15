@@ -14,9 +14,10 @@ require_once __DIR__ . '/media.php';
  *   file's stored name, the name it was uploaded with, each as written or
  *   as its lookup key (bms_media_filename_lookup_key()), and its /media/
  *   address;
- * - 'stored', for text a Commenter writes and content sent through the
- *   Remote API: only a file's stored name, as written, and its /media/
- *   address.
+ * - 'stored', for text a Commenter writes, content sent through the Remote
+ *   API, and a post the Remote API created, wherever it is shown
+ *   (bms_content_with_media_names()): only a file's stored name, as
+ *   written, and its /media/ address.
  * A name is always matched whole. With $rule, sets it; returns the rule
  * that was in place.
  */
@@ -42,6 +43,19 @@ function bms_media_with_stored_names(callable $callback): mixed
     } finally {
         bms_media_name_rule($previous);
     }
+}
+
+/**
+ * What $render returns, made with the rule $page's images and links find
+ * Media Library files by: for a post the Remote API created
+ * (bms_content_is_remote_api_post()), the 'stored' rule, wherever the post
+ * is shown and for as long as it exists, so a file uploaded later never
+ * shows in it whatever its upload name; for any other post, the rule in
+ * place.
+ */
+function bms_content_with_media_names(array $page, callable $render): mixed
+{
+    return bms_content_is_remote_api_post($page) ? bms_media_with_stored_names($render) : $render();
 }
 
 function bms_media_filename_lookup_key(string $filename): string

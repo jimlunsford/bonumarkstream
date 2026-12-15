@@ -92,8 +92,7 @@ function bms_password_recovery_send_email(array $user, string $token): void
     $settings = bms_mail_settings();
     $siteName = (string)bms_setting_or_config('site_name');
     $url = bms_password_recovery_url($token);
-    $displayName = trim((string)($user['display_name'] ?? $user['username'] ?? 'there'));
-    $body = "Hi {$displayName},\n\n"
+    $body = bms_mail_greeting()
         . "A password reset was requested for your {$siteName} account.\n\n"
         . $url . "\n\n"
         . "This link expires in 1 hour. If you did not request this reset, you can ignore this email and your password will stay the same.\n";
