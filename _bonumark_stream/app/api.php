@@ -6,6 +6,7 @@ require_once __DIR__ . '/media.php';
 require_once __DIR__ . '/import-media.php';
 require_once __DIR__ . '/markdown.php';
 require_once __DIR__ . '/places.php';
+require_once __DIR__ . '/secrets.php';
 
 class BMS_Api_Exception extends RuntimeException
 {
@@ -1689,6 +1690,24 @@ function bms_api_stream_post_terms(int $postId): array
     return $terms[$postId] ?? ['category' => null, 'tags' => []];
 }
 
+/**
+ * The content_hash the read API gives for a post: HMAC-SHA-256 of the hash
+ * stored for it, keyed from the security salt (secrets.php). The stored hash
+ * is made from the post's body and its whole front matter, so it changes
+ * whenever either changes, and so does this; a post with no stored hash uses
+ * the hash of its body. Keyed, it can be compared only with an earlier
+ * content_hash: it gives nothing of the post's front matter, such as the parts
+ * of its place the post does not show.
+ */
+function bms_api_content_hash(array $row, string $body): string
+{
+    $stored = trim((string)($row['content_hash'] ?? ''));
+    if ($stored === '') {
+        $stored = hash('sha256', $body);
+    }
+    return hash_hmac('sha256', $stored, bms_secret_key('api-content-hash'));
+}
+
 function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false, ?array $terms = null): array
 {
     $page = bms_database_row_to_content_page($row);
@@ -1696,10 +1715,7 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
     $slug = (string)($page['slug'] ?? '');
     $status = (string)($page['status'] ?? 'draft');
     $body = (string)($page['body'] ?? '');
-    $contentHash = trim((string)($row['content_hash'] ?? ''));
-    if ($contentHash === '') {
-        $contentHash = hash('sha256', $body);
-    }
+    $contentHash = bms_api_content_hash($row, $body);
     $terms = is_array($terms) ? $terms : bms_api_stream_post_terms($postId);
     $category = is_array($terms['category'] ?? null) ? $terms['category'] : [
         'id' => 0,

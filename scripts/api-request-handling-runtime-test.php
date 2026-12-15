@@ -491,12 +491,14 @@ bts_section('With direct publishing off, a request to publish or schedule is ref
 bts_section('A post\'s location gives only what the post shows', static function () use ($pdo, $prefix, $request, $newToken, $site, $ownerId): void {
     // Work 66H: a place shown as its city is read back as the post shows it,
     // with its city and region, and nothing else of the place: not its
-    // category, name, area or saved ID.
+    // category, name, area or saved ID. The post's stored hash is made as a
+    // save makes it, from its body and its front matter.
     $frontMatter = ['location_place_id' => '4', 'location_name' => 'The Elm Street House', 'location_category' => 'residence', 'location_area' => 'Maple Heights',
         'location_locality' => 'Tempe', 'location_region' => 'Arizona', 'location_country' => 'United States', 'location_display_mode' => 'city'];
     $body = "\nWritten where the post says.\n";
+    $frontMatterJson = static fn(array $fields): string => (string)json_encode($fields, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     $pdo->prepare("INSERT INTO `{$prefix}posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Where It Was Written', 'where-it-was-written', 'published', 'stream', '', ?, ?, 'Stream', 'stream', 'content/published/where-it-was-written.md', NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')")
-        ->execute([$ownerId, $body, json_encode($frontMatter), hash('sha256', $body)]);
+        ->execute([$ownerId, $body, $frontMatterJson($frontMatter), hash('sha256', $body . "\n" . $frontMatterJson($frontMatter))]);
     $postId = (int)$pdo->lastInsertId();
     $reader = $newToken('Location reader', ['stream:read']);
     $shown = ['mode' => 'city', 'primary' => 'Tempe', 'secondary' => 'Arizona'];
@@ -514,9 +516,25 @@ bts_section('A post\'s location gives only what the post shows', static function
     $cookies = [];
     $page = bts_request($site, '/stream/where-it-was-written/', $cookies);
     bts_check($page['status'] === 200 && str_contains($page['body'], 'Tempe') && str_contains($page['body'], 'Arizona') && $hidden($page['body']) === [], 'The post\'s page shows the same city and region, and nothing else of the place');
+
+    // Work 66H: content_hash cannot be checked against a guess at what the
+    // post does not show. Rebuilding the front matter from what the answer
+    // shows and a list of guesses for the place's name finds the stored
+    // hash; neither answer's content_hash matches any guess.
+    $guesses = ['The Oak Street House', 'The Elm Street House', 'The Pine Street House', 'Maple Heights Library'];
+    $matches = static function (string $hash) use ($guesses, $frontMatter, $frontMatterJson, $one): array {
+        $markdown = (string)($one['json']['post']['content']['markdown'] ?? '');
+        return array_values(array_filter($guesses, static fn(string $guess): bool => hash_equals(hash('sha256', $markdown . "\n" . $frontMatterJson(array_replace($frontMatter, ['location_name' => $guess]))), $hash)));
+    };
+    $stored = (string)$pdo->query("SELECT content_hash FROM `{$prefix}posts` WHERE id = " . $postId)->fetchColumn();
+    bts_check($matches($stored) === ['The Elm Street House'], 'The stored hash of the post matches the guess of its place\'s real name (' . implode(', ', $matches($stored)) . ')');
+    $oneHash = (string)($one['json']['post']['content_hash'] ?? '');
+    $listHash = (string)($listed[0]['content_hash'] ?? '');
+    bts_check($oneHash !== '' && $oneHash === $listHash && $oneHash !== $stored && $matches($oneHash) === [],
+        'The content_hash of one post and of the list is not the stored hash, and no guess at the place\'s name matches it (' . implode(', ', $matches($oneHash)) . ')');
 });
 
-bts_section('Request IDs, post times and content hashes are as docs/API.md and the OpenAPI file say', static function () use ($site, $pdo, $prefix, $json, $request, $setting, $full): void {
+bts_section('Request IDs, post times and content hashes are as docs/API.md and the OpenAPI file say', static function () use ($site, $root, $pdo, $prefix, $json, $request, $setting, $full): void {
     // A body request_id is the idempotency key when no other key is sent:
     // the same request gets the stored answer, other content gets 409.
     $key = 'request-id-' . bin2hex(random_bytes(4));
@@ -537,15 +555,29 @@ bts_section('Request IDs, post times and content hashes are as docs/API.md and t
         && str_contains($page['body'], '<span>Time</span><span>Event</span><span>Token</span><span>Status</span><span>Route</span><span>Message</span>'),
         'A client_request_id is stored with its audit log entry, and Recent API activity, whose columns are Time, Event, Token, Status, Route and Message, does not show it');
 
-    // content_hash is the hash stored for the post, made from its body and its front matter.
+    // content_hash is HMAC-SHA-256 of the hash stored for the post, made from
+    // its body and its front matter, keyed with HKDF-SHA256 of the security
+    // salt (info bonumark-stream-api-content-hash-v1). It changes when the
+    // post changes.
+    $config = require $root . '/_bonumark_stream/config.php';
+    $hashKey = hash_hkdf('sha256', trim((string)($config['security_salt'] ?? '')), 32, 'bonumark-stream-api-content-hash-v1');
     $published = $json('/api/v1/stream/posts', ['content' => 'A post to read back', 'status' => 'published', 'confirm_publish' => true], $full);
     $postId = (int)($published['json']['post']['post_id'] ?? 0);
-    $read = $request('/api/v1/stream/posts?id=' . $postId, '', $full, 'GET', '');
-    $item = (array)($read['json']['post'] ?? $read['json']['posts'][0] ?? []);
-    $row = $pdo->query("SELECT * FROM `{$prefix}posts` WHERE id = " . $postId)->fetch(PDO::FETCH_ASSOC) ?: [];
-    $hash = (string)($item['content_hash'] ?? '');
-    bts_check($hash !== '' && $hash === (string)($row['content_hash'] ?? '') && $hash === hash('sha256', (string)($row['content_body'] ?? '') . "\n" . (string)($row['content_front_matter'] ?? '')) && $hash !== hash('sha256', (string)($item['content'] ?? '')),
-        'content_hash is the hash stored for the post, of its body and its front matter, not of content alone (' . $hash . ')');
+    $readHash = static function () use ($request, $full, $postId, $pdo, $prefix): array {
+        $read = $request('/api/v1/stream/posts?id=' . $postId, '', $full, 'GET', '');
+        $item = (array)($read['json']['post'] ?? $read['json']['posts'][0] ?? []);
+        $row = $pdo->query("SELECT * FROM `{$prefix}posts` WHERE id = " . $postId)->fetch(PDO::FETCH_ASSOC) ?: [];
+        return [(string)($item['content_hash'] ?? ''), $row, $item];
+    };
+    [$hash, $row, $item] = $readHash();
+    $stored = (string)($row['content_hash'] ?? '');
+    bts_check($hash !== '' && $stored === hash('sha256', (string)($row['content_body'] ?? '') . "\n" . (string)($row['content_front_matter'] ?? '')) && $hash === hash_hmac('sha256', $stored, $hashKey) && $hash !== $stored && $hash !== hash('sha256', (string)($item['content']['markdown'] ?? '')),
+        'content_hash is HMAC-SHA-256 of the hash stored for the post, keyed from the security salt, and not the stored hash (' . $hash . ')');
+    $page = bms_database_row_to_content_page($row);
+    bms_update_post_body($page, "A post to read back, changed.\n");
+    [$changed, $changedRow] = $readHash();
+    bts_check($changed !== $hash && (string)($changedRow['content_hash'] ?? '') !== $stored && $changed === hash_hmac('sha256', (string)($changedRow['content_hash'] ?? ''), $hashKey),
+        'content_hash changes when the post changes, and is the HMAC of its new stored hash (' . $changed . ')');
 
     // On a site in another timezone, a post published before the site's
     // upgrade to v0.5.23 keeps its time on the site's clock: public pages

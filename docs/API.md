@@ -177,6 +177,8 @@ curl -H "Authorization: Bearer YOUR_API_TOKEN_HERE" \
 The catalog response includes `posts`, `pagination`, and normalized filters. Each published post includes its stable ID, title, slug, status, permalink, description, category, tags, Markdown content, optional rendered HTML, content hash, pin state, timestamps, and public metadata. The response also sends `X-Bonumark-Total` and `X-Bonumark-Total-Pages` headers.
 Local Places data is reduced to the public location labels selected for the post: `metadata.location` holds the display `mode` and the `primary` and `secondary` labels the post shows. Saved place IDs, coordinates, the place's category, and undisplayed location components are not returned.
 
+`content_hash` changes whenever the post's Markdown body or its front matter changes, so a client can keep it and compare it with the next value it reads to find posts that changed. It is an HMAC-SHA-256, in hexadecimal, of the hash the site stores for the post, keyed with a key made from the site's `security_salt`, so it says nothing else about the post: compare it only with an earlier `content_hash` from the same site. Every value changes when `security_salt` changes.
+
 Example single-post request:
 
 ```bash

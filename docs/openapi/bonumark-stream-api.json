@@ -1532,7 +1532,7 @@
           },
           "content_hash": {
             "type": "string",
-            "description": "SHA-256, in hexadecimal, that Bonumark Stream stores for the post, made from its Markdown body and its front matter, so it changes when either changes; a post with no stored hash gives the hash of its body alone. It is not a hash of content: compare it only with an earlier content_hash."
+            "description": "HMAC-SHA-256, in hexadecimal, of the hash Bonumark Stream stores for the post, keyed with a key made from the site's security salt. The stored hash is made from the post's Markdown body and its front matter, so this changes when either changes; a post with no stored hash uses the hash of its body. It says nothing else about the post: compare it only with an earlier content_hash from the same site. Every value changes when the security salt changes."
           },
           "is_pinned": {
             "type": "boolean"
