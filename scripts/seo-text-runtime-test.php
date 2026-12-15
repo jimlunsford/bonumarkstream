@@ -49,6 +49,13 @@
  * XML 1.0 does not allow: both feeds leave them out, read as XML, and keep
  * the rest of its text.
  *
+ * Work 66H: feed readers read an item's description as HTML, so each feed
+ * gives the description escaped, and read as HTML it is the text the post's
+ * meta description shows, with no element in it: for tags in code spans,
+ * "a<b", a typed "&lt;b&gt;", and text in which a character XML does not
+ * allow sits between "]]" and ">", which a feed leaves out before it wraps
+ * the text, so the feed reads as XML with each item as it was written.
+ *
  * BMS_SEO_TEXT_TEST_SOURCE optionally selects the application tree to test,
  * for example a checkout of an earlier commit. Requires BMS_DB_* with
  * BMS_DB_DANGER_RESET=1.
@@ -96,6 +103,29 @@ function seo_text_feed_item(string $xml, string $path): ?array
         }
     }
     return null;
+}
+
+/** Plain text as a feed's description gives it: escaped, since feed readers read it as HTML. */
+function seo_text_feed_html(string $text): string
+{
+    return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+/** $html read as an HTML document's body: the names of its elements, and its text. */
+function seo_text_read_html(string $html): array
+{
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' . $html . '</body></html>');
+    libxml_clear_errors();
+    $body = $document->getElementsByTagName('body')->item(0);
+    $elements = [];
+    if ($body !== null) {
+        foreach ($body->getElementsByTagName('*') as $element) {
+            $elements[] = $element->nodeName;
+        }
+    }
+    return ['elements' => $elements, 'text' => $body !== null ? $body->textContent : ''];
 }
 
 /** The record of an Admin list that holds $marker: its title and preview text. */
@@ -176,7 +206,7 @@ bts_section('The public posts, the feeds, and Admin → Content', static functio
             if ($description === '') {
                 bts_check_same($item['title'] ?? null, $expected, 'The title of its item in ' . $path . ', from ' . $what);
             }
-            bts_check_same($item['description'] ?? null, $expected, 'The description of its item in ' . $path . ', from ' . $what);
+            bts_check_same($item['description'] ?? null, seo_text_feed_html($expected), 'The description of its item in ' . $path . ', escaped as HTML, from ' . $what);
         }
         // Admin → Content names a post by its id (Work 65F).
         $postId = (int)(bts_row($site, 'posts', 'slug = ? AND post_type = ?', [$slug, 'stream'])['id'] ?? 0);
@@ -213,6 +243,51 @@ bts_section('A Stream Post with characters XML does not allow', static function 
         }
         bts_check($forbidden === 0 && $feed instanceof SimpleXMLElement, $path . ' holds no character XML 1.0 does not allow, and reads as XML (' . (int)$forbidden . ' found)');
         bts_check(str_contains($encoded, 'Bell  and form feed  and  kept text'), 'The post\'s item in ' . $path . ' keeps the rest of its text (' . bts_show($encoded) . ')');
+    }
+});
+
+// Work 66H: feed readers read an item's description as HTML.
+bts_section('Feed descriptions read as HTML', static function () use ($site): void {
+    $posts = [
+        'seo-feed-code' => ['Use the `<details>` element, never `<img src="x.png">`, then stop.', 'Use the <details> element, never <img src="x.png">, then stop.', 'tags in code spans'],
+        'seo-feed-less' => ['Check if a<b then stop', 'Check if a<b then stop', 'the text "a<b"'],
+        'seo-feed-entity' => ['A typed &lt;b&gt; entity', 'A typed <b> entity', 'a typed "&lt;b&gt;"'],
+        'seo-feed-cdata' => ["Text `x]]\x01><probe-el>y</probe-el><![CDATA[` end", 'Text x]]><probe-el>y</probe-el><![CDATA[ end', 'a character XML does not allow between "]]" and ">"'],
+    ];
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Feed text', ?, 'published', 'stream', '', ?, '{}', 'Stream', 'stream', ?, NULL, '2026-01-07', NULL, ?, '2026-01-07 09:00:00', '2026-01-07 09:00:00', '2026-01-07 09:00:00')");
+        foreach ($arguments['posts'] as $slug => $body) {
+            $insert->execute([$owner, $slug, $body, 'content/published/' . $slug . '.md', hash('sha256', $body)]);
+        }
+        bts_out(true);
+        PHP, ['posts' => array_map(static fn(array $post): string => $post[0], $posts)]);
+    $visitor = [];
+    foreach (['/stream/feed.xml', '/feed.xml'] as $path) {
+        $xml = (string)bts_request($site, $path, $visitor)['body'];
+        $document = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $read = $document->loadXML($xml);
+        libxml_clear_errors();
+        bts_check($read && $document->getElementsByTagName('probe-el')->length === 0, $path . ' reads as XML, with no element made from a post\'s text');
+        foreach ($posts as $slug => [, $expected, $what]) {
+            $item = seo_text_feed_item($xml, '/stream/' . $slug . '/');
+            $description = (string)($item['description'] ?? '');
+            $html = seo_text_read_html($description);
+            bts_check_same($description, seo_text_feed_html($expected), 'The description of its item in ' . $path . ', escaped as HTML, from ' . $what);
+            bts_check($html['elements'] === [] && $html['text'] === $expected, 'Read as HTML, the description of its item in ' . $path . ' is its text, with no element, from ' . $what . ' (' . implode(', ', $html['elements']) . ')');
+        }
+        $children = [];
+        foreach ($document->getElementsByTagName('item') as $item) {
+            if (str_contains((string)$item->getElementsByTagName('link')->item(0)?->textContent, '/stream/seo-feed-cdata/')) {
+                foreach ($item->childNodes as $child) {
+                    if ($child instanceof DOMElement) {
+                        $children[] = $child->nodeName;
+                    }
+                }
+            }
+        }
+        bts_check($children === ['title', 'link', 'guid', 'pubDate', 'description', 'content:encoded'], 'The item of the post with ' . $posts['seo-feed-cdata'][2] . ' in ' . $path . ' holds what an item holds (' . implode(', ', $children) . ')');
     }
 });
 
@@ -307,7 +382,7 @@ bts_section('Titles and descriptions stored before, from an address with parenth
     bts_check_same($head['og:title'], $stored, 'The post\'s og:title is the search title stored before');
     bts_check(str_contains((string)$head['title'], $stored), 'The post\'s <title> holds the search title stored before (got ' . bts_show($head['title']) . ')');
     $item = seo_text_feed_item((string)bts_request($site, '/stream/feed.xml', $visitor)['body'], '/stream/seo-stored-before/');
-    bts_check_same($item['description'] ?? null, $stored, 'Its item in /stream/feed.xml has the description stored before');
+    bts_check_same($item['description'] ?? null, seo_text_feed_html($stored), 'Its item in /stream/feed.xml has the description stored before, escaped as HTML');
     $head = seo_text_head((string)bts_request($site, '/pages/seo-page-stored-before/', $visitor)['body']);
     bts_check_same($head['description'], $stored, 'The Page\'s meta description is the one stored before');
     $record = seo_text_record((string)bts_request($site, '/admin/pages.php', $owner)['body'], '/pages/seo-page-stored-before/</code>');

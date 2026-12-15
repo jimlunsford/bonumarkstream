@@ -1117,9 +1117,15 @@ function bms_rss_date(string|int $raw): string
     return date(DATE_RSS, $time !== false ? $time : time());
 }
 
+/**
+ * $value as a CDATA section. Characters XML 1.0 does not allow are left out
+ * of the value first (bms_xml_allowed_text()), so none that is left out can
+ * join a "]]" and a ">" into an end of the section; then each "]]>" in the
+ * value is split across two sections.
+ */
 function bms_cdata(string $value): string
 {
-    return '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $value) . ']]>';
+    return '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', bms_xml_allowed_text($value)) . ']]>';
 }
 
 /** How many posts a feed lists: the posts-per-page setting, from 20 to 50. */
@@ -1169,7 +1175,9 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
             . '      <link>' . bms_xml_escape($link) . '</link>' . "\n"
             . '      <guid isPermaLink="true">' . bms_xml_escape($link) . '</guid>' . "\n"
             . '      <pubDate>' . bms_rss_date($publishedTime) . '</pubDate>' . "\n"
-            . '      <description>' . bms_cdata($description) . '</description>' . "\n"
+            // Feed readers read a description as HTML, and it is plain text,
+            // so it is escaped, as the body made from it above is.
+            . '      <description>' . bms_cdata(htmlspecialchars($description, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) . '</description>' . "\n"
             . '      <content:encoded>' . bms_cdata($bodyHtml) . '</content:encoded>' . "\n"
             . '    </item>' . "\n";
     }
