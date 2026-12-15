@@ -14,10 +14,11 @@
  *   of 41 characters that take 3 bytes each.
  * - Admin's new account, Admin's account editor and the profile save save
  *   a name in one line too.
- * - The email asking to confirm a new address greets without the name. A
- *   password reset greets an account with a confirmed address by its name,
- *   in one line even when it was saved before with line breaks, and one
- *   whose address is not confirmed without it.
+ * - The email asking to confirm a new address greets without the name, and
+ *   so does a password reset, at an address confirmed or not, and at one a
+ *   registrant gave while email verification was off, which registration
+ *   counts as verified though no one confirmed it. A name saved before with
+ *   line breaks is not in the reset email either.
  *
  * BMS_DISPLAY_NAMES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -189,7 +190,7 @@ bts_section('Admin\'s new account, its account editor and the profile save save 
     bts_check(dn_name($site, 'profiler') === 'Tab and paragraph names', 'The profile save saves a tab, a paragraph separator and a vertical tab as spaces (' . bts_show(dn_name($site, 'profiler')) . ')');
 });
 
-bts_section('Mail greets by name only at a confirmed address, in one line', static function () use ($site): void {
+bts_section('Account mail greets without the name', static function () use ($site): void {
     // The email asking to confirm a new address.
     dn_account($site, 'mover', 'Mover', 'mover@example.test', true);
     $jar = bts_login($site, 'mover', DN_PASSWORD, ['path' => '/account.php']);
@@ -198,21 +199,34 @@ bts_section('Mail greets by name only at a confirmed address, in one line', stat
     $message = dn_mail_to('moved@example.test');
     bts_check(str_starts_with($message['body'], "Hi,\n\nConfirm this email address"), 'The email to a new address, not confirmed yet, greets without the name (' . dn_opening($message) . ')');
 
-    // A name saved before this version, with its line breaks.
-    dn_account($site, 'earlier', DN_PARAGRAPHS, 'earlier@example.test', true);
-    dn_reset($site, 'earlier');
-    $message = dn_mail_to('earlier@example.test');
-    bts_check(str_starts_with($message['body'], 'Hi ' . DN_ONE_LINE . ",\n\nA password reset was requested"), 'A password reset to a confirmed address greets by a name saved with line breaks, in one line (' . dn_opening($message) . ')');
+    dn_account($site, 'confirmed', 'Confirmed Name', 'confirmed@example.test', true);
+    dn_reset($site, 'confirmed');
+    $message = dn_mail_to('confirmed@example.test');
+    bts_check(str_starts_with($message['body'], "Hi,\n\nA password reset was requested"), 'A password reset to a confirmed address greets without the name (' . dn_opening($message) . ')');
 
     dn_account($site, 'unconfirmed', 'Unconfirmed Name', 'unconfirmed@example.test', false);
     dn_reset($site, 'unconfirmed');
     $message = dn_mail_to('unconfirmed@example.test');
     bts_check(str_starts_with($message['body'], "Hi,\n\nA password reset was requested"), 'A password reset to an address that is not confirmed greets without the name (' . dn_opening($message) . ')');
 
-    dn_account($site, 'confirmed', 'Confirmed Name', 'confirmed@example.test', true);
-    dn_reset($site, 'confirmed');
-    $message = dn_mail_to('confirmed@example.test');
-    bts_check(str_starts_with($message['body'], "Hi Confirmed Name,\n\nA password reset was requested"), 'A password reset to a confirmed address greets by name, as before (' . dn_opening($message) . ')');
+    // A name saved before this version, with its line breaks.
+    dn_account($site, 'earlier', DN_PARAGRAPHS, 'earlier@example.test', true);
+    dn_reset($site, 'earlier');
+    $message = dn_mail_to('earlier@example.test');
+    bts_check(str_starts_with($message['body'], "Hi,\n\nA password reset was requested") && !str_contains($message['body'], 'other.example'), 'A password reset greets without a name saved before with line breaks, and holds no part of it (' . dn_opening($message) . ')');
+
+    // With email verification off, registration counts the address it is
+    // given as verified, though no one confirmed it.
+    $verification = static fn(string $value): mixed => bts_run($site, "require_once __DIR__ . '/_bonumark_stream/app/database.php'; bms_set_setting('registration_require_email_verification', \$arguments['value']); bts_out(true);", ['value' => $value]);
+    $verification('0');
+    $answer = dn_register($site, 'offreg', DN_ONE_LINE, 'given@example.test');
+    $row = bts_row($site, 'users', 'username = ?', ['offreg']);
+    bts_expect(trim((string)($row['email_verified_at'] ?? '')) !== '', 'With email verification off, registration counts the address it is given as verified (' . bts_show($row['email_verified_at'] ?? null) . ', ' . substr(dn_text($answer['body']), 0, 120) . ')');
+    dn_reset($site, 'given@example.test');
+    $message = dn_mail_to('given@example.test');
+    bts_check(str_starts_with($message['body'], "Hi,\n\nA password reset was requested"), 'A password reset to an address a registrant gave while email verification was off greets without the name (' . dn_opening($message) . ')');
+    bts_check($message['body'] !== '' && !str_contains($message['body'], 'other.example') && !str_contains($message['body'], 'Friday'), 'No part of that name is in the email');
+    $verification('1');
 });
 
 bts_finish('Display names test');

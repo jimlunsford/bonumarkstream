@@ -377,19 +377,14 @@ function bms_mail_build_full_message(array $message, bool $includeBccHeader = fa
 }
 
 /**
- * The opening of a mail to the holder of the account $user: "Hi" and its
- * display name in one line (bms_normalize_display_name()), or its username
- * when it has none, a comma and a blank line. A mail to an address that is
- * not confirmed, such as a new account's or a new address, greets without
- * the name, "Hi,": whoever typed the address chose the name.
+ * The opening of a mail to an account's address: "Hi," and a blank line,
+ * without the account's name. Whoever typed the address chose the name,
+ * and an account that registered while email verification was off has an
+ * address that no one confirmed, though it counts as verified.
  */
-function bms_mail_greeting(array $user, bool $addressConfirmed): string
+function bms_mail_greeting(): string
 {
-    $name = bms_normalize_display_name((string)($user['display_name'] ?? ''));
-    if ($name === '') {
-        $name = bms_normalize_display_name((string)($user['username'] ?? ''));
-    }
-    return $addressConfirmed && $name !== '' ? 'Hi ' . $name . ",\n\n" : "Hi,\n\n";
+    return "Hi,\n\n";
 }
 
 function bms_mail_message_from_settings(array $settings, string $to, string $subject, string $body, string $bodyFormat = 'plain_text', array $attachments = []): array

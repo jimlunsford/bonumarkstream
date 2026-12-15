@@ -268,8 +268,7 @@ function bms_registration_send_verification_email(array $user, string $token): v
     $settings = bms_mail_settings();
     $siteName = (string)bms_setting_or_config('site_name');
     $url = bms_registration_verification_url($token);
-    // The address is not confirmed yet: the mail greets without the name.
-    $body = bms_mail_greeting($user, false)
+    $body = bms_mail_greeting()
         . "Confirm your email address to continue activating your {$siteName} account.\n\n"
         . $url . "\n\n"
         . "This link expires in 24 hours. If admin approval is required, your account will still need approval after email verification. If you did not request this account, you can ignore this email.\n";
@@ -704,8 +703,7 @@ function bms_account_send_email_change_confirmation(array $user, string $newEmai
     $settings = bms_mail_settings();
     $siteName = (string)bms_setting_or_config('site_name');
     $url = bms_account_email_change_url($token);
-    // The new address is not confirmed yet: the mail greets without the name.
-    $body = bms_mail_greeting($user, false)
+    $body = bms_mail_greeting()
         . "Confirm this email address for your {$siteName} account:\n\n"
         . $url . "\n\n"
         . "This link expires in 24 hours. Your account keeps its current email address until you open it. If you did not ask for this change, ignore this email.\n";
