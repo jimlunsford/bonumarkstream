@@ -1,6 +1,6 @@
 <?php
 /**
- * Text typed across the end of a sign-in (Work 66F).
+ * Text typed across the end of a sign-in (Works 66F and 66G).
  *
  * A sign-in ends after it goes longer than PHP's session.gc_maxlifetime
  * without a request (scripts/sign-in-lifetime-runtime-test.php). Text typed
@@ -20,7 +20,14 @@
  *   and once the owner signs in again the composer has the text back;
  * - a commenter's comment, remembered, is posted;
  * - not remembered, it stays in the form with a notice; signed in again in
- *   another tab, the same comment is posted, once.
+ *   another tab, the same comment is posted, once;
+ * - Quick edit, on a post's own page, remembered, saves the edit;
+ * - not remembered, it stays open with the text, says the owner is signed
+ *   out, and keeps the text in the browser; signed in again in another tab,
+ *   the same save saves the edit; the page, reloaded, has no Quick edit, and
+ *   once the owner signs in again Quick edit opens with the text back; once
+ *   the owner signs out, the browser keeps the text no longer; and a post
+ *   changed in another tab meanwhile refuses the text put back, which stays.
  *
  * BMS_SIGN_IN_TEXT_END=cleanup ends each sign-in by deleting the site's
  * session files, as a host's session cleanup does, instead of waiting past
@@ -67,11 +74,12 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
     bts_run($site, <<<'PHP'
         $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
         $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', 'stream', '', ?, '{}', 'Stream', 'stream', ?, NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')");
-        foreach (['editor-remembered', 'editor-not-remembered', 'comment-post'] as $slug) {
+        $slugs = ['editor-remembered', 'editor-not-remembered', 'comment-post', 'quick-edit-remembered', 'quick-edit-not-remembered', 'quick-edit-reloaded', 'quick-edit-signed-out', 'quick-edit-changed'];
+        foreach ($slugs as $slug) {
             $body = "\nFirst paragraph.\n";
             $insert->execute([$owner, ucwords(str_replace('-', ' ', $slug)), $slug, $body, 'content/published/' . $slug . '.md', hash('sha256', $body)]);
         }
-        bts_out(['seeded' => 3]);
+        bts_out(['seeded' => count($slugs)]);
         PHP);
 
     @mkdir($report, 0700, true);
@@ -79,7 +87,7 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
     $run = bts_command(['node', __DIR__ . '/sign-in-lifetime-text-browser-test.cjs', bts_site($site)['base'], BTS_OWNER_PASSWORD, $report, $limitFile, bts_site($site)['root'] . '/sessions', $ending], $log, 300);
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $seen = is_array($result['scenarios'] ?? null) ? $result['scenarios'] : [];
-    $expected = ['editor-remembered', 'editor-not-remembered', 'composer-remembered', 'composer-not-remembered', 'comment-remembered', 'comment-not-remembered'];
+    $expected = ['editor-remembered', 'editor-not-remembered', 'composer-remembered', 'composer-not-remembered', 'comment-remembered', 'comment-not-remembered', 'quick-edit-remembered', 'quick-edit-not-remembered', 'quick-edit-reloaded', 'quick-edit-signed-out', 'quick-edit-changed'];
     if (!bts_check($run['status'] === 0 && array_keys($seen) === $expected, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 300 seconds' : '') . ' (' . implode(', ', array_keys($seen)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
@@ -157,10 +165,50 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
     bts_check(str_starts_with((string)($comment['notice'] ?? ''), 'You are signed out, so your comment was not posted.') && ($comment['body'] ?? '') === $text, 'Not remembered: the form keeps the comment and says the commenter is signed out ("' . ($comment['notice'] ?? '') . '")');
     bts_check(($comment['listedAfter'] ?? false) === true && $commentsWith($text) === 1, 'Not remembered: signed in again in another tab, the same comment is posted, once (' . $commentsWith($text) . ')');
 
+    // Quick edit, on a post's own page.
+    $postId = static function (string $slug) use ($prefix): int {
+        $statement = bts_pdo()->prepare('SELECT id FROM `' . $prefix . 'posts` WHERE slug = ?');
+        $statement->execute([$slug]);
+        return (int)$statement->fetchColumn();
+    };
+    /** What the owner saw of Quick edit: whether it was open, and what it said. */
+    $view = static fn($view): string => is_array($view) ? (($view['open'] ?? false) ? 'open' : 'closed') . ', "' . ($view['status'] ?? '') . '"' : '?';
+    $quick = $seen['quick-edit-remembered'] ?? [];
+    bts_check($answer($quick) === '403 /admin/stream-quick-edit.php', 'Remembered: Quick edit\'s save, sent with the old form token as the remembered device signs the owner back in, is refused (' . $answer($quick) . ')');
+    bts_check(($quick['first'] ?? '') === 'saved' && $both((string)($quick['post'] ?? '')), 'Remembered: Quick edit saves with the new sign-in\'s token and closes, and the post shows the text typed before and after the sign-in ended (' . ($quick['first'] ?? '?') . ', ' . $view($quick) . ')');
+    bts_check($both($postBody('quick-edit-remembered')), 'Remembered: the saved post holds the text typed before and after the sign-in ended');
+    bts_check($copiesWith($quick['copies'] ?? [], 'Written after the break.') === [] && $copiesWith($quick['copiesAfter'] ?? [], 'Written after the break.') === [], 'Remembered: the browser keeps no copy of the saved edit');
+
+    $quick = $seen['quick-edit-not-remembered'] ?? [];
+    $key = 'bonumark-autosave:quick-edit:' . $postId('quick-edit-not-remembered');
+    bts_check($answer($quick) === '401 /admin/stream-quick-edit.php', 'Not remembered: Quick edit\'s save is refused, as the browser is signed out (' . $answer($quick) . ')');
+    bts_check(($quick['first'] ?? '') === 'message' && ($quick['open'] ?? false) === true && $both((string)($quick['body'] ?? '')), 'Not remembered: Quick edit stays open with the text typed before and after the sign-in ended (' . ($quick['first'] ?? '?') . ')');
+    bts_check(($quick['status'] ?? '') === 'You are signed out, so your edit was not saved. It is still here, and this browser keeps it. Sign in again in another tab, then save.', 'Not remembered: Quick edit says the owner is signed out and the browser keeps the edit (' . $view($quick) . ')');
+    bts_check($copiesWith($quick['copies'] ?? [], 'Written after the break.') === [$key], 'Not remembered: the browser keeps the edit under ' . $key . ' (' . implode(', ', $copiesWith($quick['copies'] ?? [], 'Written after the break.')) . ')');
+    bts_check(($quick['second'] ?? '') === 'saved' && $both($postBody('quick-edit-not-remembered')) && $both((string)($quick['secondView']['post'] ?? '')), 'Not remembered: signed in again in another tab, the same save saves the post with all the text, and the post shows it (' . ($quick['second'] ?? '?') . ', ' . $view($quick['secondView'] ?? null) . ')');
+    bts_check($copiesWith($quick['copiesAfter'] ?? [], 'Written after the break.') === [], 'Not remembered: once the post is saved, the browser keeps no copy of it');
+
+    $quick = $seen['quick-edit-reloaded'] ?? [];
+    bts_check(($quick['first'] ?? '') === 'message' && str_starts_with((string)($quick['status'] ?? ''), 'You are signed out, so your edit was not saved.'), 'Reloaded: Quick edit first says the owner is signed out (' . $view($quick) . ')');
+    bts_check(($quick['reloadedQuickEdit'] ?? true) === false, 'Reloaded while signed out, the post has no Quick edit');
+    bts_check(($quick['restored']['open'] ?? false) === true && $both((string)($quick['restored']['body'] ?? '')) && ($quick['restored']['status'] ?? '') === 'Restored the edit you were writing when you were signed out. It has not been saved.', 'Reloaded: signed in again, the post opens with Quick edit open, the text back, and a note that says so (' . $view($quick['restored'] ?? null) . ')');
+    bts_check(($quick['second'] ?? '') === 'saved' && $both($postBody('quick-edit-reloaded')) && $both((string)($quick['secondView']['post'] ?? '')), 'Reloaded: the restored edit is saved, and the post shows it (' . ($quick['second'] ?? '?') . ')');
+    bts_check($copiesWith($quick['copiesAfter'] ?? [], 'Written after the break.') === [], 'Reloaded: once the post is saved, the browser keeps no copy of it');
+
+    $quick = $seen['quick-edit-signed-out'] ?? [];
+    bts_check(($quick['first'] ?? '') === 'message' && count($copiesWith($quick['copies'] ?? [], 'Written after the break.')) === 1 && count($copiesWith($quick['copiesSignedIn'] ?? [], 'Written after the break.')) === 1, 'Signed out: the browser keeps the edit while the sign-in has ended, and once the owner signs in again');
+    bts_check(($quick['signedOutAt'] ?? '') !== '' && str_ends_with((string)$quick['signedOutAt'], '/admin/login.php') && $copiesWith($quick['copiesSignedOut'] ?? [], 'Written after the break.') === [], 'Signed out: once the owner signs out, the browser keeps the edit no longer (' . ($quick['signedOutAt'] ?? '?') . ')');
+    bts_check(($quick['reopened']['open'] ?? true) === false && ($quick['reopened']['status'] ?? 'missing') === '' && !str_contains($postBody('quick-edit-signed-out'), 'Written after the break.'), 'Signed out: signed in again, the post opens with Quick edit closed and the post unchanged (' . $view($quick['reopened'] ?? null) . ')');
+
+    $quick = $seen['quick-edit-changed'] ?? [];
+    bts_check(($quick['changedElsewhere'] ?? 0) === 200 && ($quick['restored']['open'] ?? false) === true && $both((string)($quick['restored']['body'] ?? '')), 'Changed: with the post changed in another tab, the page, reloaded, still opens Quick edit with the edit back (' . $view($quick['restored'] ?? null) . ')');
+    bts_check(($quick['second'] ?? '') === 'message' && ($quick['secondView']['status'] ?? '') === 'This post changed after the page loaded. Reload the stream before saving your edit.' && trim($postBody('quick-edit-changed')) === 'Changed in another tab.', 'Changed: saving the edit is refused, and the post keeps the change made in the other tab (' . $view($quick['secondView'] ?? null) . ')');
+    bts_check(($quick['secondView']['open'] ?? false) === true && $both((string)($quick['secondView']['body'] ?? '')) && count($copiesWith($quick['copiesAfter'] ?? [], 'Written after the break.')) === 1, 'Changed: the refused edit stays in Quick edit, and the browser keeps it');
+
     // What each step showed, for a report.
     if ($keepReport) {
         foreach ($seen as $name => $steps) {
-            fwrite(STDOUT, '  ' . $name . ': ' . json_encode(array_diff_key((array)$steps, ['copies' => 1, 'copiesAfter' => 1]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+            fwrite(STDOUT, '  ' . $name . ': ' . json_encode(array_diff_key((array)$steps, ['copies' => 1, 'copiesAfter' => 1, 'copiesSignedIn' => 1, 'copiesSignedOut' => 1]), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
         }
     } else {
         bts_remove_tree($report);

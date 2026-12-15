@@ -854,6 +854,103 @@
   }
 
 
+  // The key this browser keeps a Quick edit's text under while the browser
+  // is signed out, one for each post. The bonumark-autosave: prefix is the
+  // editor's: signing out deletes them all (assets/sign-out.js).
+  function quickEditCopyKey(form) {
+    var id = form.querySelector('input[name="post_id"]');
+    return id && /^[0-9]+$/.test(id.value) ? 'bonumark-autosave:quick-edit:' + id.value : '';
+  }
+
+  // Keeps the text in this browser, with the version of the post it edits.
+  // Says whether it could.
+  function keepQuickEditCopy(form, textarea, hashInput) {
+    var key = quickEditCopyKey(form);
+    try {
+      if (!key) {
+        return false;
+      }
+      window.localStorage.setItem(key, JSON.stringify({ body: textarea.value, contentHash: hashInput ? hashInput.value : '', savedAt: new Date().toISOString() }));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function forgetQuickEditCopy(form) {
+    var key = quickEditCopyKey(form);
+    try {
+      if (key) {
+        window.localStorage.removeItem(key);
+      }
+    } catch (error) {}
+  }
+
+  // The text this browser kept for the form's post, or null.
+  function quickEditCopy(form) {
+    var key = quickEditCopyKey(form);
+    var saved = null;
+    try {
+      saved = key ? JSON.parse(window.localStorage.getItem(key) || 'null') : null;
+    } catch (error) {
+      saved = null;
+    }
+    if (!saved || typeof saved.body !== 'string') {
+      return null;
+    }
+    return { body: saved.body, contentHash: typeof saved.contentHash === 'string' ? saved.contentHash : '' };
+  }
+
+  // Asks for the Admin page of the post being edited (admin/quick-edit.php,
+  // beside Quick edit's endpoint) as it opens now, for the form token it
+  // carries. Resolves to 'signed-out' when the browser is signed out; to
+  // 'renewed' when the browser has been signed in again since this page
+  // opened, by a remembered device or in another tab, with the new sign-in's
+  // form token given to every form on the page; and to '' otherwise.
+  function renewQuickEdit(form) {
+    var endpoint = coreEndpoint(form.getAttribute('action'), ['admin/stream-quick-edit.php']);
+    var id = form.querySelector('input[name="post_id"]');
+    if (!endpoint || !id || !/^[0-9]+$/.test(id.value)) {
+      return Promise.resolve('');
+    }
+    var current = shared.csrfToken(form);
+    return shared.adminPageToken(new URL('quick-edit.php', endpoint).href + '?id=' + id.value).then(function (token) {
+      if (token === '') {
+        return 'signed-out';
+      }
+      if (token && token !== current) {
+        shared.useToken(token);
+        return 'renewed';
+      }
+      return '';
+    });
+  }
+
+  // Sends Quick edit. Resolves to the response and its JSON, or null for an
+  // answer that is not JSON, such as a refused form token or an error page.
+  function sendQuickEdit(form) {
+    return fetch(form.action, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {
+        'Accept': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest'
+      },
+      body: new FormData(form)
+    }).then(function (response) {
+      return response.json().then(function (json) {
+        return { response: response, json: json };
+      }, function () {
+        return { response: response, json: null };
+      });
+    });
+  }
+
+  // The posts whose kept text went back into a form on this page: into one
+  // form only, where a post shows twice.
+  var restoredQuickEdits = {};
+
   function setupQuickEdits(root) {
     var scope = root || document;
     var forms = scope.querySelectorAll('[data-stream-quick-edit-form]');
@@ -875,6 +972,11 @@
       var status = form.querySelector('[data-stream-quick-edit-status]');
       var hashInput = form.querySelector('[data-stream-quick-edit-hash]');
       var currentBody = textarea ? textarea.value : '';
+      var currentHash = hashInput ? hashInput.value : '';
+      // Whether this browser keeps the text: from the save that found the
+      // browser signed out, or the page that put a kept text back, until it
+      // is saved or cancelled.
+      var keepingCopy = false;
 
       if (!card || !content || !openButton || !textarea) {
         return;
@@ -890,6 +992,12 @@
       function closeEditor(restoreValue) {
         if (restoreValue) {
           textarea.value = currentBody;
+          if (hashInput) {
+            hashInput.value = currentHash;
+          }
+          // Cancelled: this browser keeps the text no longer.
+          forgetQuickEditCopy(form);
+          keepingCopy = false;
         }
         form.hidden = true;
         content.hidden = false;
@@ -906,7 +1014,9 @@
         (toggle || openButton).focus();
       }
 
-      function openEditor() {
+      // Opens the box with text, or the post's text, and moves focus into it
+      // unless focus is false.
+      function openEditor(text, focus) {
         var menu = openButton.closest('details');
         if (menu) {
           menu.open = false;
@@ -914,8 +1024,11 @@
         content.hidden = true;
         form.hidden = false;
         card.classList.add('is-quick-editing');
-        textarea.value = currentBody;
+        textarea.value = typeof text === 'string' ? text : currentBody;
         sizeTextarea();
+        if (focus === false) {
+          return;
+        }
         window.setTimeout(function () {
           textarea.focus();
           textarea.setSelectionRange(textarea.value.length, textarea.value.length);
@@ -936,7 +1049,12 @@
         });
       }
 
-      textarea.addEventListener('input', sizeTextarea);
+      textarea.addEventListener('input', function () {
+        sizeTextarea();
+        if (keepingCopy) {
+          keepQuickEditCopy(form, textarea, hashInput);
+        }
+      });
       textarea.addEventListener('keydown', function (event) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -944,6 +1062,23 @@
           returnFocus();
         }
       });
+
+      // The text this browser kept while it was signed out goes back into
+      // the box, open, with the version of the post it edits: a save is
+      // refused, as any Quick edit's is, when the post has changed since.
+      var copyKey = quickEditCopyKey(form);
+      var kept = copyKey && !restoredQuickEdits[copyKey] && !insideUserContent(form) ? quickEditCopy(form) : null;
+      if (kept && kept.body === currentBody) {
+        forgetQuickEditCopy(form);
+      } else if (kept) {
+        restoredQuickEdits[copyKey] = true;
+        openEditor(kept.body, false);
+        if (hashInput && kept.contentHash !== '') {
+          hashInput.value = kept.contentHash;
+        }
+        keepingCopy = true;
+        setStatus('Restored the edit you were writing when you were signed out. It has not been saved.', false);
+      }
 
       form.addEventListener('submit', function (event) {
         event.preventDefault();
@@ -962,26 +1097,34 @@
         }
         setStatus('Saving…', false);
 
-        fetch(form.action, {
-          method: 'POST',
-          credentials: 'same-origin',
-          cache: 'no-store',
-          headers: {
-            'Accept': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest'
-          },
-          body: new FormData(form)
-        }).then(function (response) {
-          return response.json().catch(function () {
-            return { ok: false, message: 'Quick edit returned an invalid response.' };
-          }).then(function (json) {
-            if (!response.ok || !json || json.ok !== true) {
-              var error = new Error(json && json.message ? json.message : 'Quick edit could not be saved.');
-              error.status = response.status;
-              throw error;
+        sendQuickEdit(form).then(function (answer) {
+          if (answer.json !== null && answer.response.status !== 401) {
+            return answer;
+          }
+          // An answer that is not Quick edit's, or one that says the sign-in
+          // has ended. When the browser has been signed in again since this
+          // page opened, Quick edit is sent once more with the new
+          // sign-in's token. While the browser is signed out, the text stays
+          // here and in this browser.
+          return renewQuickEdit(form).then(function (state) {
+            if (state === 'renewed') {
+              return sendQuickEdit(form);
             }
-            return json;
+            if (state === 'signed-out') {
+              keepingCopy = keepQuickEditCopy(form, textarea, hashInput);
+              throw new Error('You are signed out, so your edit was not saved. It is still here' + (keepingCopy ? ', and this browser keeps it' : '') + '. Sign in again in another tab, then save.');
+            }
+            return answer;
           });
+        }).then(function (answer) {
+          var response = answer.response;
+          var json = answer.json || { ok: false, message: 'Quick edit returned an invalid response.' };
+          if (!response.ok || json.ok !== true) {
+            var error = new Error(json.message ? json.message : 'Quick edit could not be saved.');
+            error.status = response.status;
+            throw error;
+          }
+          return json;
         }).then(function (json) {
           currentBody = typeof json.body === 'string' ? json.body : textarea.value;
           textarea.value = currentBody;
@@ -989,7 +1132,11 @@
           if (hashInput && json.content_hash) {
             hashInput.value = json.content_hash;
           }
+          currentHash = hashInput ? hashInput.value : currentHash;
           card.classList.toggle('has-no-text', content.innerHTML.trim() === '');
+          // Saved: this browser keeps the text no longer.
+          forgetQuickEditCopy(form);
+          keepingCopy = false;
           closeEditor(false);
           returnFocus();
         }).catch(function (error) {
