@@ -51,7 +51,7 @@ $slug = (string)($data['slug'] ?? '');
       <?php endif; ?>
     </p>
   <?php else: ?>
-    <form class="comment-form" method="post" action="<?= htmlspecialchars((string)($data['comments_url'] ?? 'comments.php'), ENT_QUOTES, 'UTF-8') ?>" data-comment-form>
+    <form class="comment-form" method="post" action="<?= htmlspecialchars((string)($data['comments_url'] ?? 'comments.php'), ENT_QUOTES, 'UTF-8') ?>" data-comment-form data-comment-account="<?= (int)($data['account_id'] ?? 0) ?>">
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars((string)($data['csrf'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="slug" value="<?= htmlspecialchars($slug, ENT_QUOTES, 'UTF-8') ?>">
 
