@@ -72,6 +72,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require __DIR__ . '/fixtures/disposable-site.php';
+require __DIR__ . '/fixtures/file-mode-observer.php';
 bts_require_database();
 if (strtolower((string)getenv('BMS_DB_HOST')) === 'localhost') {
     // "localhost" means the Unix socket, which this test replaces with a listener.
@@ -85,6 +86,7 @@ $temporary = bts_temp_dir('installer-key');
 $socket = $external ? (string)getenv('BMS_INSTALLER_TEST_SOCKET') : $temporary . '/mysql.sock';
 $prefix = 'bms_t' . bin2hex(random_bytes(4)) . '_';
 bts_track('tables', $prefix);
+$modeLog = $temporary . '/file-modes.jsonl';
 $dbHost = (string)getenv('BMS_DB_HOST');
 $dbPort = (string)(getenv('BMS_DB_PORT') ?: '3306');
 $sites = [];
@@ -232,7 +234,10 @@ try {
         // as on a production server, so a fatal error answers with HTTP 500
         // whatever php.ini says.
         foreach (['root' => '', '/blog' => '/blog'] as $label => $path) {
-            $site = bts_site_start(['install' => false, 'path' => $path, 'request_hook' => $probeHook, 'php_ini' => ['opcache.enable=0', 'pdo_mysql.default_socket=' . $socket, 'display_errors=0', 'log_errors=1', 'error_log=' . $temporary . '/php-errors.log']]);
+            // The setup step runs watched: each file in the private folder is
+            // noted at each of its file steps (Work 66H).
+            $site = bts_site_start(['install' => false, 'path' => $path, 'request_hook' => $probeHook, 'environment' => ['BTS_FILE_MODE_LOG' => $modeLog],
+                'php_ini' => ['opcache.enable=0', 'pdo_mysql.default_socket=' . $socket, 'display_errors=0', 'log_errors=1', 'error_log=' . $temporary . '/php-errors.log', 'auto_prepend_file=' . __DIR__ . '/fixtures/file-mode-observer-installer.php']]);
             $sites[] = $site;
             // A copy starts without a setup key, as a new upload does.
             @unlink(bts_site($site)['root'] . '/_bonumark_stream/setup-key.php');
@@ -439,6 +444,24 @@ try {
         bts_check($installed['status'] === 302 && rtrim($installed['location'], '/') === $p . '/admin', $tag . 'Installation completes with the key' . (isset($setupForm['private_storage_verified']) ? ' and the confirmation' : '') . ' and leads to ' . $p . '/admin');
         clearstatcache();
         bts_check(is_file($appDir . '/_bonumark_stream/config.php') && is_file($appDir . '/_bonumark_stream/installed.lock'), $tag . 'Installation writes config.php and installed.lock');
+        if (!$external) {
+            // Work 66H: config.php holds the database password and the salt.
+            // From the moment it is made, the file that holds it, under any
+            // name, is never readable by more accounts than 0640 allows: an
+            // account that opens a file keeps reading what is written into it
+            // after its mode changes. The setup step ran watched, under the
+            // umask 0022, the usual one, under which a new file is made at 0644
+            // (scripts/fixtures/file-mode-observer-installer.php).
+            $records = array_values(array_filter(
+                array_map(static fn(string $line): array => (array)json_decode($line, true), file($modeLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []),
+                static fn(array $record): bool => realpath((string)($record['folder'] ?? '')) === realpath($appDir . '/_bonumark_stream')
+            ));
+            $watched = $records === [] ? ['folder' => '', 'notes' => []] : $records[array_key_last($records)];
+            $history = bts_file_mode_history((array)$watched['notes'], (string)$watched['folder'] . '/config.php');
+            $wider = bts_file_mode_wider($history, 0640);
+            bts_check(count($history) >= 3 && $wider === [], $tag . 'config.php is never wider than 0640 while the installer writes it (' . count($history) . ' steps of it watched' . ($wider === [] ? '' : '; ' . implode('; ', $wider)) . ')');
+            bts_check((fileperms($appDir . '/_bonumark_stream/config.php') & 0777) === 0640, $tag . 'The installer leaves config.php at 0640');
+        }
         $unready = array_values(array_filter($runtimeFolders, static fn(string $relative): bool => !is_dir($appDir . '/' . $relative) || !is_writable($appDir . '/' . $relative)));
         bts_check($missingBefore !== [] && $unready === [] && !file_exists($appDir . '/_bonumark_stream/content/versions') && !file_exists($appDir . '/_bonumark_stream/content/import-markdown'),
             $tag . 'Installation creates the runtime folders (' . implode(', ', $missingBefore) . ' were missing), and no content/versions/ or content/import-markdown/' . ($unready === [] ? '' : ': not ready ' . implode(', ', $unready)));

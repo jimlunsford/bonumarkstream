@@ -190,8 +190,9 @@ function bm_write_config(array $db, array $site): void
     ];
 
     $php = "<?php\nreturn " . var_export($config, true) . ";\n";
-    bms_write_file(bms_config_path(), $php);
-    @chmod(bms_config_path(), 0640);
+    // config.php holds the database password and the salt: it is never
+    // readable by more accounts than 0640 allows, not even while written.
+    bms_write_private_file(bms_config_path(), $php, 0640);
     bms_config(true);
 }
 
