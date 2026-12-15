@@ -717,14 +717,18 @@ function bms_upgrade_backup_existing(array $items, string $backupRoot, string $p
 }
 
 /**
- * Copy config.php into an upgrade backup with mode 0640, the mode the
- * installer gives config.php, so only its owner and group can read the copy.
- * The copy is written into a file that already has that mode, so it never
- * has the wider mode a new file gets from the umask. A file system that
- * keeps no modes leaves the copy as it makes it.
+ * Copy config.php into an upgrade backup. The copy gets the live file's mode
+ * within 0640, the mode the installer gives config.php: only accounts that
+ * may read both the live file and a file at 0640 may read the copy. A live
+ * file at 0600 gives a copy at 0600, one at 0640 or 0644 a copy at 0640.
+ * The copy is written into a file that already has that mode, with write
+ * access for its owner while it is written, so it never has the wider mode
+ * a new file gets from the umask. A file system that keeps no modes leaves
+ * the copy as it makes it.
  */
 function bms_upgrade_backup_config(string $source, string $destination): void
 {
+    $mode = bms_upgrade_backup_config_mode($source);
     $dir = dirname($destination);
     if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
         throw new RuntimeException('Could not create the folder ' . bms_site_path_label($dir) . '.');
@@ -732,9 +736,22 @@ function bms_upgrade_backup_config(string $source, string $destination): void
     if (@file_put_contents($destination, '') === false) {
         throw new RuntimeException('Could not copy a file to ' . bms_site_path_label($destination) . '.');
     }
-    @chmod($destination, 0640);
+    @chmod($destination, $mode | 0200);
     bms_upgrade_copy_recursive($source, $destination);
-    @chmod($destination, 0640);
+    @chmod($destination, $mode);
+}
+
+/**
+ * The mode of an upgrade backup's copy of the config.php at $source: its
+ * permissions that 0640 also gives, so the copy is never readable by more
+ * accounts than the live file, nor by accounts outside its owner and group.
+ * 0640 when the live file's mode cannot be read.
+ */
+function bms_upgrade_backup_config_mode(string $source): int
+{
+    clearstatcache(true, $source);
+    $permissions = @fileperms($source);
+    return $permissions === false ? 0640 : ($permissions & 0640);
 }
 
 function bms_upgrade_existing_manifest_file_set(string $publicRoot, array $manifestFiles): array

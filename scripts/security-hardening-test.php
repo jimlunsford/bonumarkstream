@@ -11,7 +11,8 @@
  * sign-in failure, and the password check that costs the same work with or
  * without an account. Also the repository-only boundary in a repository tree and
  * in a release package, the upgrade finish step that installs media/.htaccess
- * and removes repository files, and the addresses System Check probes.
+ * and removes repository files, the mode of an upgrade backup's copy of
+ * config.php, and the addresses System Check probes.
  *
  * Every check is reported, so a run against an older tree shows exactly which
  * protections are missing. Theme installation and config-dependent checks run
@@ -1366,6 +1367,27 @@ bms_sec_section('#51', static function (): void {
     bms_sec_check('#51', 'Upgrade completion says Software backup created', str_contains($upgrade, 'Software backup created'));
     bms_sec_check('#51', 'Upgrade completion says the database is not backed up', str_contains($upgrade, 'The upgrader does not back up the database.'));
     bms_sec_check('#51', 'Upgrade no longer reports a bare Backup created', !str_contains($upgrade, ". Backup created and "));
+});
+
+bms_sec_section('Upgrade backup', static function (): void {
+    // An upgrade backup's copy of config.php gets the live file's mode within
+    // 0640: it is never readable by more accounts than the live file, nor by
+    // accounts outside its owner and group. A copy at 0400 is still written.
+    foreach ([0600 => 0600, 0640 => 0640, 0644 => 0640, 0604 => 0600, 0400 => 0400] as $live => $expected) {
+        $site = bts_temp_dir('upgrade-backup-config');
+        mkdir($site . '/_bonumark_stream', 0755);
+        $config = $site . '/_bonumark_stream/config.php';
+        $text = "<?php\nreturn ['site_name' => 'Config at " . sprintf('%04o', $live) . "'];\n";
+        file_put_contents($config, $text);
+        chmod($config, $live);
+        $backup = $site . '/_bonumark_stream/backups/upgrades/20261215-120000';
+        bms_upgrade_backup_existing([], $backup, $site);
+        $copy = $backup . '/_bonumark_stream/config.php';
+        clearstatcache();
+        $mode = is_file($copy) ? fileperms($copy) & 0777 : -1;
+        bms_sec_check('Upgrade backup', sprintf('A live config.php at %04o is copied into the upgrade backup at %04o, text and all (%s)', $live, $expected, $mode < 0 ? 'no copy' : sprintf('%04o', $mode)),
+            $mode === $expected && (string)file_get_contents($copy) === $text && (fileperms($config) & 0777) === $live);
+    }
 });
 
 bms_sec_section('#44', static function (): void {
