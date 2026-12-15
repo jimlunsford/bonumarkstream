@@ -29,6 +29,9 @@
  * - A post's location is read back as the post shows it: the display mode
  *   and its labels, and nothing else of the place, not its category
  *   (Work 66H).
+ * - content_hash is an HMAC-SHA-256 of the hash stored for the post, keyed
+ *   from the security salt, and changes when the post changes. On a site
+ *   without a usable salt the key is empty, as docs/API.md says (Work 66H).
  *
  * Runs against a disposable install (scripts/fixtures/disposable-site.php).
  * Uses BMS_DB_HOST, BMS_DB_NAME, BMS_DB_USER, BMS_DB_PASS and requires
@@ -517,8 +520,8 @@ bts_section('A post\'s location gives only what the post shows', static function
     $page = bts_request($site, '/stream/where-it-was-written/', $cookies);
     bts_check($page['status'] === 200 && str_contains($page['body'], 'Tempe') && str_contains($page['body'], 'Arizona') && $hidden($page['body']) === [], 'The post\'s page shows the same city and region, and nothing else of the place');
 
-    // Work 66H: content_hash cannot be checked against a guess at what the
-    // post does not show. Rebuilding the front matter from what the answer
+    // Work 66H: keyed with this site's salt, content_hash cannot be checked
+    // against a guess at what the post does not show. Rebuilding the front matter from what the answer
     // shows and a list of guesses for the place's name finds the stored
     // hash; neither answer's content_hash matches any guess.
     $guesses = ['The Oak Street House', 'The Elm Street House', 'The Pine Street House', 'Maple Heights Library'];
@@ -595,6 +598,38 @@ bts_section('Request IDs, post times and content hashes are as docs/API.md and t
             'A post published before the cutover gives its site-clock time marked as UTC, while its page reads it on the site\'s clock (API ' . bts_show($item['published_at'] ?? null) . ', page ' . bts_show($times[1]) . ', HTTP ' . $public['status'] . ' ' . bts_show($item['permalink'] ?? null) . ')');
     } finally {
         $pdo->exec("DELETE FROM `{$prefix}settings` WHERE setting_key IN ('timezone', 'stream_published_at_utc_cutover')");
+    }
+});
+
+bts_section('Without a usable security salt, content_hash is keyed with an empty key', static function (): void {
+    // A security_salt that is empty makes no key (secrets.php), as docs/API.md
+    // says. The site's other keys work the same way.
+    $unsalted = bts_site_start([
+        'config' => ['site_name' => 'API Requests Without A Salt', 'site_tagline' => 'No salt', 'security_salt' => '', 'remote_posting_enabled' => '1', 'remote_posting_rate_limit_per_minute' => '600'],
+    ]);
+    try {
+        $made = (array)bts_run($unsalted, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+            require_once __DIR__ . '/_bonumark_stream/app/api.php';
+            $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+            $fields = ['title' => 'Without a salt', 'slug' => 'without-a-salt', 'status' => 'published', 'content_type' => 'stream', 'date' => '2026-12-15', 'stream_created_at' => '2026-12-15 08:00:00'];
+            $page = bms_parse_markdown_string(bms_build_markdown_document($fields, 'A post on a site without a salt.'));
+            bts_out([
+                'id' => bms_upsert_database_content($page, 'published', 'without-a-salt.md', $owner),
+                'token' => (string)(bms_api_create_token('Reader', ['stream:read'], null, $owner)['plain_token'] ?? ''),
+                'key' => bms_secret_key('api-content-hash'),
+            ]);
+            PHP);
+        $postId = (int)($made['id'] ?? 0);
+        $cookies = [];
+        $read = bts_request($unsalted, '/api/v1/stream/posts?id=' . $postId, $cookies, null, ['headers' => ['Authorization: Bearer ' . (string)($made['token'] ?? ''), 'Accept: application/json']]);
+        $answer = json_decode((string)$read['body'], true);
+        $hash = (string)(is_array($answer) ? ($answer['post']['content_hash'] ?? '') : '');
+        $stored = (string)(bts_row($unsalted, 'posts', 'id = ?', [$postId])['content_hash'] ?? '');
+        bts_check($read['status'] === 200 && ($made['key'] ?? null) === '' && $stored !== '' && $hash === hash_hmac('sha256', $stored, '') && $hash !== $stored,
+            'Without a usable security salt the key is empty, and content_hash is the HMAC of the stored hash with an empty key (HTTP ' . $read['status'] . ', ' . $hash . ')');
+    } finally {
+        bts_site_stop($unsalted);
     }
 });
 

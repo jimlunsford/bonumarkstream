@@ -1695,9 +1695,10 @@ function bms_api_stream_post_terms(int $postId): array
  * stored for it, keyed from the security salt (secrets.php). The stored hash
  * is made from the post's body and its whole front matter, so it changes
  * whenever either changes, and so does this; a post with no stored hash uses
- * the hash of its body. Keyed, it can be compared only with an earlier
- * content_hash: it gives nothing of the post's front matter, such as the parts
- * of its place the post does not show.
+ * the hash of its body. Keyed from a usable salt, it can be compared only with
+ * an earlier content_hash from the same site, and gives nothing else of the
+ * post. Without a usable salt, bms_secret_key() gives an empty key, as for the
+ * site's other keys, and System Check's Security salt row warns.
  */
 function bms_api_content_hash(array $row, string $body): string
 {
