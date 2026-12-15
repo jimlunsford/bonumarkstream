@@ -2,6 +2,12 @@
 
 Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up. The root [CHANGELOG.md](../CHANGELOG.md) lists the public releases.
 
+## 0.8.8 - Editor Fidelity and Large Archives Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `50554e2136988b4c733cedc5abf2c8eed58b4f35` with Works 49 through 66H; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
+
+Covers the work completed since v0.8.7: an editor that keeps a post's Markdown, with Admin → System → Recovery for posts earlier editors rewrote; Markdown rendering fixes; revisions for Pages; large archives, imports, and exports; changes to accounts, sign-in, sessions, the Remote API, ActivityPub, media, and upgrades; and Midnight Ledger 1.9.11. Adds database migrations `0030` to `0043`. Every session signs in once more after the upgrade. Read the owner actions in the [v0.8.8 development build notes](../docs/releases/v0.8.8.md) before upgrading.
+
 ## 0.8.7 - Security Hardening and Content Portability Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Supersedes the v0.8.6 development build, which was delivered for review and not shipped. Packages `main` at `a24adaf105f77535f3fa28723a65feb8ebbbbbb3` with Works 42 through 47; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.

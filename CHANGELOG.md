@@ -2,6 +2,12 @@
 
 This file lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up.
 
+## 0.8.8 - Editor Fidelity and Large Archives Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Includes everything in the unreleased v0.8.7 build.
+
+Packages Works 49 through 66H: an editor that keeps a post's Markdown, with Admin → System → Recovery for posts earlier editors rewrote; Markdown rendering fixes; revisions for Pages; archives, search, feeds, the sitemap, and Admin → Content that read only what they show; large imports and exports in steps; changes to accounts, sign-in, sessions, the Remote API, ActivityPub, media, and upgrades; and Midnight Ledger 1.9.11. Adds database migrations `0030` to `0043`. Every session signs in once more after the upgrade. Read the owner actions in the [v0.8.8 development build notes](docs/releases/v0.8.8.md) before upgrading.
+
 ## 0.8.7 - Security Hardening and Content Portability Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Supersedes the v0.8.6 development build, which was delivered for review and not shipped, and includes everything in the unreleased v0.8.4, v0.8.5, and v0.8.6 builds.

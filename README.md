@@ -7,7 +7,7 @@ It is built for people who want the speed of a personal stream without handing t
 - Homepage: https://bonumark.org
 - Demo: https://demo.bonumark.org
 - Repository: https://github.com/jimlunsford/bonumarkstream
-- Current version: **0.8.7** (development build, not a public release)
+- Current version: **0.8.8** (development build, not a public release)
 - Current public GitHub release: **v0.8.3**, published November 4, 2026
 - [Download the official v0.8.3 release](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3).
 
@@ -38,7 +38,7 @@ That means the project favors:
 
 ## Current development build
 
-v0.8.7, **Security Hardening and Content Portability Development Build**, is an unreleased development build, and public v0.8.3 remains the official download; read the owner actions in the [development build notes](docs/releases/v0.8.7.md) before upgrading.
+v0.8.8, **Editor Fidelity and Large Archives Development Build**, is an unreleased development build, and public v0.8.3 remains the official download; read the owner actions in the [development build notes](docs/releases/v0.8.8.md) before upgrading.
 
 ### ActivityPub foundation
 
