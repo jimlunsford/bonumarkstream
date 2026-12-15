@@ -23,6 +23,9 @@
  * A list would fill a missing key before it reads, which would hide a
  * write that stores none, so the test's requests turn that off
  * (BMS_STREAM_SORT_KEYS_NO_FILL) and the checks read the rows directly.
+ * The hook that defines it can run twice in one request and defines it
+ * once; the server shows PHP's messages, so a message from the hook would
+ * show in the sign-in page.
  * ActivityPub is on, so a publication does not also write the federation
  * flag, whose refresh would hide one too.
  * The site runs in America/New_York with a published-time cutover, so
@@ -207,14 +210,19 @@ function sortkey_wxr(array $posts): string
 }
 
 bts_section('Stream order keys', static function () use ($source): void {
+    // The router runs the hook for every request, and the prepend for each
+    // file the router passes through, so a request can run it twice: it
+    // defines the constant once. The server shows PHP's messages, so a
+    // message from the hook, which runs before the site turns them off,
+    // would land in the page before its headers.
     $hook = sys_get_temp_dir() . '/bms-sort-key-hook-' . bin2hex(random_bytes(4)) . '.php';
-    file_put_contents($hook, "<?php\ndefine('BMS_STREAM_SORT_KEYS_NO_FILL', true);\n");
+    file_put_contents($hook, "<?php\nif (!defined('BMS_STREAM_SORT_KEYS_NO_FILL')) {\n    define('BMS_STREAM_SORT_KEYS_NO_FILL', true);\n}\n");
     try {
         $site = bts_site_start([
             'source' => $source,
             'timezone' => 'America/New_York',
             'request_hook' => $hook,
-            'php_ini' => ['auto_prepend_file=' . $hook],
+            'php_ini' => ['auto_prepend_file=' . $hook, 'display_errors=1'],
             // ActivityPub records publications, so a transition does not also
             // write the federation flag, whose own key refresh would cover for
             // a path that stores no key.
@@ -231,6 +239,10 @@ bts_section('Stream order keys', static function () use ($source): void {
             $created = bms_api_create_token('Sort key client', ['stream:draft', 'stream:publish'], null, $owner);
             bts_out((string)($created['plain_token'] ?? ''));
             PHP);
+        $visitor = [];
+        $signInPage = bts_request($site, '/admin/login.php', $visitor);
+        bts_expect($signInPage['status'] === 200 && !str_contains($signInPage['body'], 'BMS_STREAM_SORT_KEYS_NO_FILL'),
+            'The sign-in page, which runs the hook twice, shows no message from it while the server shows PHP\'s messages');
         $owner = bts_login($site);
         $base = bts_site($site)['base'];
 
