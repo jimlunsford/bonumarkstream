@@ -25,15 +25,15 @@ Other records:
 As of 2026-12-15:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
-- **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–66H) is unreleased.
-- **Next build number:** 0.8.8.
-- **Active Work:** none. The closing audit's fixes are done, in Works 66A to 66D, and the follow-ups, in Works 66E to 66H. The closing audit ran again, and Work 66H fixed what it found and made the closing gate's last fixes. The closing gate is closed. Next: the build. The 65+ block is done, the compatibility pass for the custom theme is done ([`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) 2.2.0), and the closing audit ran.
+- **Latest delivered build:** v0.8.8 (`ed365ec`), a development build, delivered 2026-12-15. Not a public release. It packages Works 49–66H.
+- **`main`:** `VERSION` reads 0.8.8.
+- **Next build number:** 0.8.9.
+- **Active Work:** none. The closing audit's fixes are done, in Works 66A to 66H, and the closing gate is closed. v0.8.8 is built and delivered. Next: the owner's call on a public release, then 0.8.9.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
-**Version:** 0.8.8. Whether it becomes a public release is the owner's decision after the closing audit.
+**Version:** 0.8.8, delivered as a development build on 2026-12-15 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
 
 **Scope:** everything merged since v0.8.7, plus every remaining code-health audit item. The owner decided on 2026-12-06, and confirmed on 2026-12-07, that all of it lands before the build (see the Decision Log).
 
@@ -79,11 +79,11 @@ As of 2026-12-15:
 | 66G | [#117](https://github.com/jimlunsford/bonumarkstream/pull/117) | Follow-ups to the closing audit: Recent API activity also lists reads of the Stream, media uploads and media imports that end in the general 500; Quick edit keeps an edit across the end of a sign-in: signed in again by a remembered device, it saves; signed out, it stays open with the edit and says so, the browser keeps the edit until it is saved or cancelled, and Quick edit opens with it the next time the post shows while the owner is signed in; signing out deletes the browser's copy |
 | 66H | [#118](https://github.com/jimlunsford/bonumarkstream/pull/118) | Fixes from the closing audit's rerun: a Remote API post's captions name library files by the same rule as its content, before anything is stored; a password change, a reset, Sign out all other devices or a change of an account's status also ends what was under way: a sign-in still checking the earlier password remembers no device, and a remembered device signing back in at that moment signs nobody in; a reset link or a status change that cannot forget the remembered devices changes nothing and says so; a comment refused because the browser signed in again after its form opened is sent again on its own only when the same account is signed in, and otherwise its text goes back in the form, which says the browser is now signed in to another account; feed descriptions are escaped as HTML, and characters XML does not allow are left out of each value; turning Remember this device off forgets every remembered device, as a line by the checkbox says; `config.php` and the upgrade backup's copy of it are never easier to read than their mode, even while they are written; the read API leaves out a place's category; display names are one line of at most 120 characters, and the verification, new address and password reset emails greet without the name; the docs say what the code does, among them what happens to an active theme that holds a file a theme cannot hold, which files Install Theme refuses, and what `media:read` limits. The closing gate's last fixes: a post the Remote API creates is marked `remote_api: "1"` in its front matter, and shows its images as they were sent for as long as it exists, so a file uploaded later never shows in it; the read API's `content_hash` is keyed with the site's security salt and still changes whenever the post changes; a check-in with no text and no media is named after its place as the post shows it: the city for City only, the area for Approximate area, and the place's name only for Place name and city |
 
-### Left Before The Build
+### Left Before A Public Release
 
 Details are in the Backlog.
 
-1. The build
+1. The owner's call on a public release, its notes, its tag and the "Latest" marker
 
 ### Gates
 
@@ -99,7 +99,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 1. **The closing audit's fixes.** Decided, in Works 66A to 66D (see the Decision Log), and the follow-ups, in Works 66E to 66H. All eight are done.
 2. **The final strict rehearsal and the closing audit's rerun.** Done: Work 66H fixed what the rerun found, and ran the rehearsal on its head.
 3. **The closing gate's last fixes.** Done, in Work 66H, as the owner decided them. The gate is closed.
-4. **The build, 0.8.8.** Decided (see the Decision Log). It needs the owner's go.
+4. **The build, 0.8.8.** Done: delivered on 2026-12-15 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 
