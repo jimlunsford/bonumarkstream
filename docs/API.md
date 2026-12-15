@@ -31,7 +31,7 @@ Each endpoint checks the token before it reads the request body. A request witho
 | `stream:draft` | Allows remote stream post creation as drafts. |
 | `stream:publish` | Allows remote stream post publishing when direct publishing is enabled. |
 | `media:upload` | Allows remote image uploads when remote media uploads are enabled. |
-| `media:read` | Allows a post to embed any media library item by its ID or address. Without it, a token can embed only media it uploaded itself. |
+| `media:read` | Allows a post's media reference fields, `media_id`, `media_ids`, `media_url`, `media_urls`, and `media_items`, to name any media library item. Without it, those fields name only media the token uploaded itself. An image in `content` or in a caption can name any library file by its `/media/` address or stored file name, with or without this scope. |
 
 ## Admin controls
 
@@ -57,7 +57,7 @@ A request without a token is never refused with `429`, and a request to `/api/v1
 
 ## Audit log
 
-Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. A request refused for its token's scopes is recorded as `scope_denied`, and one refused by its token's rate limit as `rate_limited`. Once its token has been checked, any other failure of a request to `/api/v1/stream/posts`, `/api/v1/media` or `/api/v1/media/import` is recorded with its HTTP status and error code, `500 server_error` included: a read, `GET /api/v1/stream/posts`, as `stream_read_error`; a post, `POST /api/v1/stream/posts`, as `remote_draft_error`, `remote_publish_error` or `remote_schedule_error`, by the status it asked for; a media upload as `remote_media_error`; and a media import as `remote_media_import_error`. Creating and revoking a token in Admin are recorded too. Entries are kept for 90 days, then removed.
+Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. A request refused for its token's scopes is recorded as `scope_denied`, and one refused by its token's rate limit as `rate_limited`. Once its token has been checked, any other failure of a request to `/api/v1/stream/posts`, `/api/v1/media` or `/api/v1/media/import` is recorded with its HTTP status and error code, `500 server_error` included: a read, `GET /api/v1/stream/posts`, as `stream_read_error`; a post, `POST /api/v1/stream/posts`, as `remote_draft_error`, `remote_publish_error` or `remote_schedule_error`, by the status it asked for; a media upload as `remote_media_error`; and a media import as `remote_media_import_error`. Creating and revoking a token in Admin are recorded too. A repeat of a post request that gets its stored answer (see [Idempotency](#idempotency)) is recorded as `idempotency_replay`, with the stored answer's status, and is shown as a success even when that answer was a failure, such as `500 server_error`. Each new entry removes up to 100 entries older than 90 days, the oldest first; nothing else removes them. While no entry is recorded, as while the API is off or no client uses it, older entries stay, and Recent API activity still lists the latest of them.
 
 ## Idempotency
 
@@ -87,7 +87,7 @@ or:
 
 If the same token repeats the same request with the same key, Bonumark Stream returns the stored response instead of creating a duplicate post. If the same key is reused for different request content, the API returns `409 idempotency_key_conflict`.
 
-The header is used when it is sent; otherwise `idempotency_key`, then `client_request_id`. A key keeps only its ASCII letters, digits, `.`, `_`, `:` and `-`, up to the first 120 of them, and letter case is ignored: `order/1`, `order1` and `ORDER1` are one key. A key with none of those characters, such as one written only in other scripts, leaves the request without idempotency. A repeat must be the same request: the same body, sent to the address spelled the same way. A repeat sent to `/api/v1/stream/posts/` with a key first used at `/api/v1/stream/posts` gets `409 idempotency_key_conflict`.
+The header is used when it is sent; otherwise `idempotency_key`, then `client_request_id`, then `request_id`. A key keeps only its ASCII letters, digits, `.`, `_`, `:` and `-`, up to the first 120 of them, and letter case is ignored: `order/1`, `order1` and `ORDER1` are one key. A key with none of those characters, such as one written only in other scripts, leaves the request without idempotency. A repeat must be the same request: the same body, sent to the address spelled the same way. A repeat sent to `/api/v1/stream/posts/` with a key first used at `/api/v1/stream/posts` gets `409 idempotency_key_conflict`.
 
 While the first request with a key is still creating its post, a repeat of it gets `409 idempotency_key_processing`; send it again once the first request has answered to get the stored response. A key's record is kept for 24 hours after it is recorded. An answered key's record can be kept longer: until it is cleared, the key still gets its stored response, or `409 idempotency_key_conflict` for other content. If the first request ended without answering, for example because PHP stopped it at its time or memory limit, its key stays `processing` for those 24 hours; after that, a request with the key is taken as a new request. Requests sent at the same moment with one key create one post. A request that fails before saving its post begins, such as one refused with `422` or one that ends with a `500` while its media is stored, does not keep its key and stores no media, so the same request can be sent again. A request that fails once saving its post has begun, such as one that ends with `500 server_error` because of a database error while the post was saved, keeps its key with that answer: its post may have been saved, with the media the request stored, so the same request sent again with the key gets the same answer and never creates a second post. Look for the post, in Admin or with `GET /api/v1/stream/posts`, before sending the request again with a new key.
 
@@ -198,9 +198,9 @@ Required scopes:
 | Published post | `stream:draft`, `stream:publish` |
 | Scheduled post | `stream:draft`, `stream:publish` |
 | Post with `media_upload`, `media_uploads`, or a URL import (`media_import`, `media_imports`, `media_import_url`, `image_url`, or `remote_image_url`) | Post scopes above plus `media:upload` |
-| Post that embeds library media the token did not upload | Post scopes above plus `media:read` |
+| Post whose `media_id`, `media_ids`, `media_url`, `media_urls`, or `media_items` names library media the token did not upload | Post scopes above plus `media:read` |
 
-An image in `content`, or in the `caption` of embedded media shown inline, names a media library file by its `/media/` address or by the file name the library keeps it under, such as the `url` or `filename` a media response gives. A caption joins the post's Markdown after its media, so it is read as content is, and so is the caption a referenced item was stored with. A request whose content or caption names a library file by the name it was uploaded with is refused with `media_name_not_allowed`, and nothing is saved. An image whose address names no library file, such as one on another site, is kept as written.
+An image in `content`, or in the `caption` of embedded media shown inline, names a media library file by its `/media/` address or by the file name the library keeps it under, such as the `url` or `filename` a media response gives. It can name any file of the library this way, whoever uploaded it, with or without `media:read`. A caption joins the post's Markdown after its media, so it is read as content is, and so is the caption a referenced item was stored with. A request whose content or caption has an image whose file name is the name a library file was uploaded with is refused with `media_name_not_allowed`, and nothing is saved, wherever the image's address points: with a library file uploaded as `harbor.jpg`, `https://cdn.example.net/photos/harbor.jpg` is refused too. An image whose address and file name name no library file, such as most images on another site, is kept as written.
 
 ### Create draft request
 
@@ -243,7 +243,7 @@ Scheduled publishing only works when all of these are true:
 {
   "content": "This post will publish later from a trusted external client.",
   "status": "scheduled",
-  "scheduled_at": "2026-06-25T09:30",
+  "scheduled_at": "2030-06-25T09:30",
   "client_request_id": "example-scheduled-001"
 }
 ```
@@ -307,7 +307,7 @@ Optional fields:
   "seo_title": "Optional SEO title",
   "robots": "noindex",
   "date": "2026-06-10",
-  "scheduled_at": "2026-06-25T09:30",
+  "scheduled_at": "2030-06-25T09:30",
   "media_id": 42,
   "media_url": "https://example.com/media/2026/06/bms-5f0c3a9e81d24b7c6e19a0f3.png",
   "media_ids": [42, 43],
@@ -348,7 +348,7 @@ Notes:
 - Gallery mode accepts images only. The first gallery image also becomes `featured_media` for existing themes, feeds, and social metadata.
 - Content plus embedded media must be 5,000 characters or fewer.
 - Referenced media URLs must point to existing Bonumark media library items.
-- A token without `media:read` can reference only media it uploaded itself: through `POST /api/v1/media`, `POST /api/v1/media/import`, or a post's own uploads and imports. Any other item, by its ID or its address, is refused with `media_reference_not_found`, as an item that does not exist is. Media uploaded in Admin, and media a token stored before the upgrade that added `media:read`, can be referenced only with `media:read`.
+- Without `media:read`, the reference fields, `media_id`, `media_ids`, `media_url`, `media_urls`, and `media_items`, name only media the token uploaded itself: through `POST /api/v1/media`, `POST /api/v1/media/import`, or a post's own uploads and imports. Any other item, by its ID or its address, is refused with `media_reference_not_found`, as an item that does not exist is. Media uploaded in Admin, and media a token stored before the upgrade that added `media:read`, can be referenced only with `media:read`. The rule is for the reference fields only: an image in `content` or in a caption can name any library file by its `/media/` address or stored file name, whoever uploaded it.
 - One-step uploads and URL imports inside `POST /api/v1/stream/posts` only work when remote media uploads are enabled and the token also has the `media:upload` scope.
 - URL imports accept public HTTP/HTTPS image URLs only. Bonumark rejects local, private, reserved, unsafe, non-image, oversized, or unsupported remote files.
 - Known fake 1x1 placeholder uploads are rejected with `placeholder_media_rejected`.
@@ -454,7 +454,7 @@ Multipart form request fields:
 | `media_file` | Yes | Image file upload. The field may also be named `file`, `media`, or `image`. A request without a file is refused with `media_file_required`. |
 | `alt_text` | No | Alt text or description. |
 | `caption` | No | Optional caption. |
-| `client_request_id` | No | Request ID shown in the audit log. |
+| `client_request_id` | No | Request ID, stored with the request's audit log entry, up to 80 characters. Recent API activity does not show it. |
 
 JSON base64 request:
 

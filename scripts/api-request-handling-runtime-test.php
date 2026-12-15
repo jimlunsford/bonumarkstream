@@ -19,8 +19,10 @@
  *   a gallery.
  * - Brackets in alt text are written as parentheses in the Markdown the API
  *   writes, so the image shows; the media item keeps its alt text.
- * - A token without media:read can embed only media it uploaded itself: any
- *   other item is refused as one that does not exist.
+ * - Without media:read, a token's media reference fields name only media it
+ *   uploaded itself: any other item is refused as one that does not exist.
+ *   An image in its content still names any library file by its /media/
+ *   address or stored file name, as docs/API.md says (Work 66H).
  * - With direct publishing off, a post with no status is saved as a draft,
  *   and a request to publish or schedule one is refused with
  *   remote_publish_disabled, as Admin's help says (Work 66D).
@@ -191,6 +193,16 @@ bts_section('The audit log records only requests with a matching token, for 90 d
     foreach ([['aged_91', 91], ['aged_120', 120], ['aged_89', 89]] as [$event, $days]) {
         $insert->execute([$tokenId, $event, $days]);
     }
+    // Nothing but a new entry removes them: requests that record nothing,
+    // as while the API is off, leave them, and Recent API activity, which
+    // reads bms_api_recent_audit_log(), still lists them (Work 66H).
+    $json('/api/v1/stream/posts', ['content' => 'No token'], '');
+    $setting('remote_posting_enabled', '0');
+    $request('/api/v1/status', '', $full, 'GET', '');
+    $setting('remote_posting_enabled', '1');
+    $listed = array_values(array_filter(array_map(static fn(array $entry): string => (string)($entry['event'] ?? ''), bms_api_recent_audit_log(100)), static fn(string $event): bool => str_starts_with($event, 'aged')));
+    sort($listed);
+    bts_check($listed === ['aged_120', 'aged_89', 'aged_91'], 'Until an entry is recorded, rows older than 90 days stay, and Recent API activity\'s list holds them (' . implode(', ', $listed) . ')');
     $request('/api/v1/status', '', $full, 'GET', '');
     $aged = $pdo->query("SELECT event FROM `{$prefix}api_audit_log` WHERE event LIKE 'aged%' ORDER BY event")->fetchAll(PDO::FETCH_COLUMN) ?: [];
     bts_check($aged === ['aged_89'], 'Recording a request removes the rows older than 90 days and keeps the younger (left: ' . implode(', ', $aged) . ')');
@@ -228,7 +240,17 @@ bts_section('A post request that ends in the general 500 is in the audit log', s
         bts_check($failed['status'] === 500 && ($failed['json']['error']['code'] ?? '') === 'server_error'
             && count($rows) === 1 && $rows[0]['event'] === $event && (int)$rows[0]['success'] === 0 && (int)$rows[0]['status_code'] === 500 && $rows[0]['message'] === 'server_error',
             $case['label'] . ' that ends in 500 server_error is recorded as ' . $event . ' with code server_error (HTTP ' . $failed['status'] . ', ' . $show($rows) . ')');
+        $last = [$requestId, ['content' => $case['label'] . ' that ends in the general 500.', 'client_request_id' => $requestId] + $case['fields']];
     }
+
+    // Its client_request_id is its idempotency key, so the same request sent
+    // again gets the stored 500. docs/API.md says how that is recorded today:
+    // as idempotency_replay, with the stored status, shown as a success.
+    [$requestId, $payload] = $last;
+    $again = $json('/api/v1/stream/posts', $payload, $full);
+    $rows = $row($requestId);
+    bts_check($again['status'] === 500 && count($rows) === 2 && $rows[0]['event'] === 'idempotency_replay' && (int)$rows[0]['success'] === 1 && (int)$rows[0]['status_code'] === 500,
+        'The same request sent again gets the stored 500, recorded as idempotency_replay with status 500 and shown as a success (HTTP ' . $again['status'] . ', ' . $show($rows) . ')');
 });
 
 bts_section('An idempotency key still processing past its expiry is free again', static function () use ($site, $pdo, $prefix, $request, $full): void {
@@ -372,7 +394,7 @@ bts_section('Brackets in alt text do not stop the image from showing', static fu
     bts_check($stored === 'Chart [2024] edition' && ($upload['alt_text'] ?? '') === 'Chart [2024] edition', 'The uploaded media item keeps its alt text as sent (' . $stored . ')');
 });
 
-bts_section('A token without media:read embeds only media it uploaded itself', static function () use ($pdo, $prefix, $json, $expect, $newToken): void {
+bts_section('A token without media:read names in its reference fields only media it uploaded itself', static function () use ($site, $root, $pdo, $prefix, $json, $expect, $newToken): void {
     $image = imagecreatetruecolor(8, 8);
     imagefill($image, 0, 0, (int)imagecolorallocate($image, 160, 60, 90));
     ob_start();
@@ -431,6 +453,22 @@ bts_section('A token without media:read embeds only media it uploaded itself', s
     bts_check($read['status'] === 201 && count((array)($read['json']['post']['embedded_media'] ?? [])) === 2, 'A token with media:read embeds an Admin upload and another token\'s (HTTP ' . $read['status'] . ')');
     $scopes = bms_api_token_scope_definitions();
     bts_check(isset($scopes['media:read']) && !empty($scopes['media:read']['available']), 'media:read is a scope Admin offers');
+
+    // The rule is for the reference fields only: an image in the content names
+    // any library file by its /media/ address or stored file name (Work 66H).
+    // A stored name finds a file that is in media/.
+    @mkdir($root . '/media/2026/02', 0755, true);
+    file_put_contents($root . '/media/2026/02/owner-item.png', $png);
+    $inContent = $json('/api/v1/stream/posts', ['content' => "Owner item in content\n\n![Owner](/media/2026/02/owner-item.png)\n\n![Again](owner-item.png)"], $writer);
+    $body = (string)$pdo->query("SELECT content_body FROM `{$prefix}posts` WHERE id = " . (int)($inContent['json']['post']['post_id'] ?? 0))->fetchColumn();
+    // Rendered in a request of the site's own, as its pages render it.
+    preg_match_all('/<img\b[^>]*\bsrc="([^"]*)"/', (string)bts_run($site, 'require_once __DIR__ . "/_bonumark_stream/app/renderer.php"; bts_out(bms_markdown_to_html($arguments["body"], false));', ['body' => $body]), $shown);
+    $ownerPath = (string)parse_url($ownerUrl, PHP_URL_PATH);
+    bts_check($inContent['status'] === 201 && $shown[1] === [$ownerPath, $ownerPath],
+        'Without media:read, a token\'s content names an item uploaded in Admin by its /media/ address and by its stored file name (HTTP ' . $inContent['status'] . ', ' . bts_show($shown[1]) . ')');
+    $description = (string)($scopes['media:read']['description'] ?? '');
+    bts_check(str_contains($description, 'by its ID or address') && str_contains($description, 'an image in a post\'s text can still name any library file'),
+        'Admin\'s media:read text says the scope is for IDs and addresses, and that a post\'s text can name any library file (' . $description . ')');
 });
 
 bts_section('With direct publishing off, a request to publish or schedule is refused', static function () use ($pdo, $prefix, $json, $expect, $setting, $full): void {
@@ -476,6 +514,56 @@ bts_section('A post\'s location gives only what the post shows', static function
     $cookies = [];
     $page = bts_request($site, '/stream/where-it-was-written/', $cookies);
     bts_check($page['status'] === 200 && str_contains($page['body'], 'Tempe') && str_contains($page['body'], 'Arizona') && $hidden($page['body']) === [], 'The post\'s page shows the same city and region, and nothing else of the place');
+});
+
+bts_section('Request IDs, post times and content hashes are as docs/API.md and the OpenAPI file say', static function () use ($site, $pdo, $prefix, $json, $request, $setting, $full): void {
+    // A body request_id is the idempotency key when no other key is sent:
+    // the same request gets the stored answer, other content gets 409.
+    $key = 'request-id-' . bin2hex(random_bytes(4));
+    $first = $json('/api/v1/stream/posts', ['content' => 'Keyed by request_id', 'request_id' => $key], $full);
+    $again = $json('/api/v1/stream/posts', ['content' => 'Keyed by request_id', 'request_id' => $key], $full);
+    $other = $json('/api/v1/stream/posts', ['content' => 'Other content with the same request_id', 'request_id' => $key], $full);
+    bts_check($first['status'] === 201 && $again['status'] === 201 && (int)($again['json']['post']['post_id'] ?? 0) === (int)($first['json']['post']['post_id'] ?? -1)
+        && $other['status'] === 409 && ($other['json']['error']['code'] ?? '') === 'idempotency_key_conflict',
+        'A body request_id is the idempotency key: the same request gets the stored answer, other content gets 409 idempotency_key_conflict (HTTP ' . $first['status'] . ', ' . $again['status'] . ', ' . $other['status'] . ')');
+
+    // A client_request_id is stored with the audit log entry; Recent API activity does not show it.
+    $requestId = 'shown-nowhere-' . bin2hex(random_bytes(4));
+    $json('/api/v1/stream/posts', ['content' => 'With a client request ID', 'client_request_id' => $requestId], $full);
+    $stored = (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}api_audit_log` WHERE request_id = " . $pdo->quote($requestId))->fetchColumn();
+    $owner = bts_login($site);
+    $page = bts_request($site, '/admin/remote-posting.php', $owner);
+    bts_check($stored === 1 && $page['status'] === 200 && str_contains($page['body'], 'Recent API activity') && !str_contains($page['body'], $requestId)
+        && str_contains($page['body'], '<span>Time</span><span>Event</span><span>Token</span><span>Status</span><span>Route</span><span>Message</span>'),
+        'A client_request_id is stored with its audit log entry, and Recent API activity, whose columns are Time, Event, Token, Status, Route and Message, does not show it');
+
+    // content_hash is the hash stored for the post, made from its body and its front matter.
+    $published = $json('/api/v1/stream/posts', ['content' => 'A post to read back', 'status' => 'published', 'confirm_publish' => true], $full);
+    $postId = (int)($published['json']['post']['post_id'] ?? 0);
+    $read = $request('/api/v1/stream/posts?id=' . $postId, '', $full, 'GET', '');
+    $item = (array)($read['json']['post'] ?? $read['json']['posts'][0] ?? []);
+    $row = $pdo->query("SELECT * FROM `{$prefix}posts` WHERE id = " . $postId)->fetch(PDO::FETCH_ASSOC) ?: [];
+    $hash = (string)($item['content_hash'] ?? '');
+    bts_check($hash !== '' && $hash === (string)($row['content_hash'] ?? '') && $hash === hash('sha256', (string)($row['content_body'] ?? '') . "\n" . (string)($row['content_front_matter'] ?? '')) && $hash !== hash('sha256', (string)($item['content'] ?? '')),
+        'content_hash is the hash stored for the post, of its body and its front matter, not of content alone (' . $hash . ')');
+
+    // On a site in another timezone, a post published before the site's
+    // upgrade to v0.5.23 keeps its time on the site's clock: public pages
+    // read it so, and the read API gives that clock time marked as UTC.
+    $pdo->exec("UPDATE `{$prefix}posts` SET published_at = '2020-06-01 09:00:00' WHERE id = " . $postId);
+    $setting('timezone', 'America/New_York');
+    $setting('stream_published_at_utc_cutover', '2021-01-01 00:00:00');
+    try {
+        $read = $request('/api/v1/stream/posts?id=' . $postId, '', $full, 'GET', '');
+        $item = (array)($read['json']['post'] ?? $read['json']['posts'][0] ?? []);
+        $jar = [];
+        $public = bts_request($site, (string)parse_url((string)($item['permalink'] ?? ''), PHP_URL_PATH), $jar);
+        preg_match_all('/<time datetime="([^"]*)"/', $public['body'], $times);
+        bts_check(($item['published_at'] ?? '') === '2020-06-01T09:00:00+00:00' && in_array('2020-06-01T09:00:00-04:00', $times[1], true),
+            'A post published before the cutover gives its site-clock time marked as UTC, while its page reads it on the site\'s clock (API ' . bts_show($item['published_at'] ?? null) . ', page ' . bts_show($times[1]) . ', HTTP ' . $public['status'] . ' ' . bts_show($item['permalink'] ?? null) . ')');
+    } finally {
+        $pdo->exec("DELETE FROM `{$prefix}settings` WHERE setting_key IN ('timezone', 'stream_published_at_utc_cutover')");
+    }
 });
 
 bts_finish('API request handling test');

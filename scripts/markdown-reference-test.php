@@ -315,6 +315,11 @@ $claims = [
     'A Stream post or a Page that starts with a level-1 heading (`# Title`) is published without that heading: the public page, the RSS feed, and ActivityPub leave it out.' => [
         ref_public("# Title\n\nBody", '<p>Body</p>'),
         ref_public("# Title\nBody", '<p>Body</p>'),
+        ref_public("#\tTitle\n\nBody", '<p>Body</p>'),
+        // Only a level-1 heading: a first line such as ## Title or #tag
+        // shows, as docs/UPGRADING.md says (Work 66H).
+        ref_public("## Title\n\nBody", "<h2 id=\"title\">Title</h2>\n<p>Body</p>"),
+        ref_public("#tag\n\nBody", "<p>#tag</p>\n<p>Body</p>"),
         ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = $body !== \'\' ? bms_markdown_to_html($body) : \'\';'),
         ref_see('_bonumark_stream/app/pages.php', '$bodyHtml = bms_markdown_to_html((string)($page[\'body\'] ?? \'\'), true);'),
         ref_see('_bonumark_stream/app/renderer.php', '$bodyHtml = bms_markdown_to_html((string)($page[\'body\'] ?? \'\'));'),

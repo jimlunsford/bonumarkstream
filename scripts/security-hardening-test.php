@@ -420,6 +420,8 @@ mkdir($tree . '/assets/themes/legacy-svg/assets/images', 0700, true);
 file_put_contents($tree . '/_bonumark_stream/themes/legacy-svg/theme.json', bms_sec_theme_manifest('legacy-svg', 'assets/images/screenshot.svg', ['assets/images/screenshot.svg']));
 file_put_contents($tree . '/assets/themes/legacy-svg/assets/css/theme.css', "body { color: #000; }\n");
 file_put_contents($tree . '/assets/themes/legacy-svg/assets/images/screenshot.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+// An SVG file its theme.json does not declare.
+file_put_contents($tree . '/assets/themes/legacy-svg/assets/images/undeclared.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
 
 bms_sec_section('H1', static function () use ($tree): void {
     $install = bms_sec_run_child($tree, 'theme-install-svg');
@@ -438,6 +440,10 @@ bms_sec_section('H1', static function () use ($tree): void {
     bms_sec_check('H1', 'Installed theme with an SVG screenshot keeps its screenshot URL', str_contains((string)($legacy['screenshot_url'] ?? ''), 'assets/images/screenshot.svg'));
     $svgWarnings = array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'SVG') && str_contains((string)$warning, 'screenshot.svg'));
     bms_sec_check('H1', 'Theme Health warns about the installed SVG file', $svgWarnings !== []);
+    // Work 66H: as docs/THEMING.md says, only an SVG image or screenshot the
+    // theme's theme.json declares gets a warning.
+    $undeclaredWarnings = array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'undeclared.svg'));
+    bms_sec_check('H1', 'Theme Health warns about an SVG file only when theme.json declares it', $undeclaredWarnings === [] && count(array_filter((array)($legacy['warnings'] ?? []), static fn($warning): bool => str_contains((string)$warning, 'SVG'))) === 1);
 
     $bundled = bms_sec_run_child($tree, 'bundled-theme');
     bms_sec_check('H1', 'Midnight Ledger declares a PNG screenshot', ($bundled['screenshot'] ?? '') === 'assets/images/screenshot.png' && ($bundled['images'] ?? []) === ['assets/images/screenshot.png']);

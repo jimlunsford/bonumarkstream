@@ -1575,6 +1575,18 @@ foreach ($lineInputs as $index => $value) {
 renderer_check(isset($lineRenders['html']) && $differences === [] && $shown > 400 && $wrapped > 150 && $nextLine > 10 && $angleLines > 300, 'mdRenderMarkdown() shows the images bms_markdown_to_html() shows, with the same address, alt text, and title, in ' . (count($lineInputs) - count($differences)) . ' of ' . count($lineInputs) . ' generated paragraphs: ' . $shown . ' with images, ' . $wrapped . ' of them with a new line before the first ")", and ' . $nextLine . ' that go on from "![x](" to a new line and "<"; ' . $angleLines . ' paragraphs start with an address in angle brackets over two lines'
     . ($differences === [] ? '' : '; not in ' . implode(', ', array_map(static fn($value): string => json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), array_slice($differences, 0, 5)))));
 
+// Work 66H: the one image the panes show and the public page does not, as
+// docs/UPGRADING.md says. An <img> tag whose address has no quotation marks
+// shows in the editor; the public page and the API's html count the value
+// as empty and leave the tag out. In quotation marks, both show it.
+$unquotedTag = '<img src=/media/2026/01/harbor.jpg alt=Harbor>';
+$quotedTag = '<img src="/media/2026/01/harbor.jpg" alt="Harbor">';
+$tagPanes = renderer_editor_html($source . '/assets/editor.js', [$unquotedTag, $quotedTag]);
+$paneImages = array_map(static fn($html): array => array_map(static fn(array $image): string => $image[0], renderer_images((string)$html)), (array)($tagPanes['html'] ?? []));
+$pageImages = array_map(static fn(string $markdown): array => array_map(static fn(array $image): string => $image[0], renderer_images(bms_markdown_to_html($markdown, false))), [$unquotedTag, $quotedTag]);
+renderer_check($paneImages === [['/media/2026/01/harbor.jpg'], ['/media/2026/01/harbor.jpg']] && $pageImages === [[], ['/media/2026/01/harbor.jpg']],
+    'An <img> tag whose address has no quotation marks shows in the editor\'s panes and is left out of the public page and the API\'s html; in quotation marks, both show it (panes ' . json_encode($paneImages, JSON_UNESCAPED_SLASHES) . ', page ' . json_encode($pageImages, JSON_UNESCAPED_SLASHES) . ')');
+
 /**
  * Work 65D, item 6: the images, and the links and media players with an
  * address other than #, in an HTML fragment, in order: [tag, address, alt

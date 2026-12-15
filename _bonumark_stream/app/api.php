@@ -121,7 +121,7 @@ function bms_api_token_scope_definitions(): array
         ],
         'media:read' => [
             'label' => 'Embed library media',
-            'description' => 'Allows a client to embed any media library item in the posts it creates. Without it, a client can embed only media it uploaded itself.',
+            'description' => 'Allows a client to embed any media library item by its ID or address. Without it, a client can embed that way only media it uploaded itself, but an image in a post\'s text can still name any library file by its /media/ address or stored file name.',
             'available' => true,
         ],
     ];

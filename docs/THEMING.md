@@ -37,9 +37,9 @@ A theme package may not include:
 - Symlinks
 - Arbitrary executable code
 
-Theme packages cannot include SVG files. The theme installer refuses any package that contains or declares one. A theme that was installed with an SVG image or screenshot before this rule keeps working. Theme Health lists each SVG file as a warning, and an update of that theme must replace them with PNG, JPEG, GIF, or WebP files. The shipped Apache rules and Nginx example also serve `assets/themes/` and `media/` with a restrictive Content-Security-Policy and `X-Content-Type-Options: nosniff`.
+Theme packages cannot include SVG files. The theme installer refuses any package that contains or declares one. A theme that was installed with an SVG image or screenshot before this rule keeps working. Theme Health warns about each SVG image and screenshot the theme's `theme.json` declares; an SVG file it does not declare gets no warning. An update of that theme must hold no SVG file, and must replace the declared ones with PNG, JPEG, GIF, or WebP files. The shipped Apache rules and Nginx example also serve `assets/themes/` and `media/` with a restrictive Content-Security-Policy and `X-Content-Type-Options: nosniff`.
 
-No file or folder name in a theme can hold a script extension, `php`, `php3` to `php8`, `phtml`, `pht`, `phps`, `phar`, `cgi`, or `pl`, anywhere in it, not only at its end: `style.php.css`, `logo.php.png`, and `notes.pl.txt` are refused as `style.php` is. The theme installer refuses a package with such a name and names the file. Theme Health lists such a file in an installed theme as an error, so the theme cannot be activated until the file is renamed or removed; a theme that is already active keeps working. The shipped Apache rules and Nginx example serve every file in `assets/themes/` and `media/` as a file, and never run one as a script, whatever its name.
+No file or folder name in a theme can hold a script extension, `php`, `php3` to `php8`, `phtml`, `pht`, `phps`, `phar`, `cgi`, or `pl`, anywhere in it, not only at its end: `style.php.css`, `logo.php.png`, and `notes.pl.txt` are refused as `style.php` is. The theme installer refuses a package with such a name and names the file. Theme Health lists such a file in an installed theme as an error, so the theme cannot be activated until the file is renamed or removed. An active theme that holds such a file is not used while it does: public pages use Midnight Ledger, and Admin → Themes shows Midnight Ledger as the active theme and lists the file under the theme. The site keeps the theme as its choice, so once the file is renamed or removed, public pages use the theme again without activating it again. The shipped Apache rules and Nginx example serve every file in `assets/themes/` and `media/` as a file, and never run one as a script, whatever its name.
 
 ## Copying Midnight Ledger
 
@@ -94,7 +94,7 @@ Example:
 }
 ```
 
-Declare every file the theme ships. **Install Theme** copies only the stylesheets, images, and fonts listed under `assets`, the `screenshot`, the declared layouts, and the documentation files listed above; it leaves out any other file of the package. A page loads only the stylesheets listed under `assets.css`, in their order, so a theme that lists none adds no styles of its own, and Theme Health warns about it. A font or image that a stylesheet loads with `url()` must be listed under `fonts` or `images` too: otherwise it is not installed, and the browser cannot load it.
+Declare every file the theme ships. **Install Theme** copies only the stylesheets, images, and fonts listed under `assets`, the `screenshot`, the declared layouts, and the documentation files listed above, and leaves out any other file of the package that a theme may hold. A theme may hold only files ending in `.json`, `.md`, `.txt`, `.css`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.woff`, `.woff2`, or `.ico`, and files named `LICENSE`, `COPYING`, or `NOTICE`. A package that holds any other file is refused whole, and nothing is installed: a `.ttf` or `.otf` font, a `.map` or `.scss` file, an `.avif` image, an `.html` page, a name that starts with a dot, such as `.DS_Store`, or a file in a folder named `app`, `admin`, `template`, `templates`, `view`, `views`, `vendor`, or `node_modules`. Install Theme then says "Theme package contains a file type or path that is not allowed" and names the file. A page loads only the stylesheets listed under `assets.css`, in their order, so a theme that lists none adds no styles of its own, and Theme Health warns about it. A font or image that a stylesheet loads with `url()` must be listed under `fonts` or `images` too: otherwise it is not installed, and the browser cannot load it.
 
 Only declared private layout files are installed. Layout JSON is never copied into public theme assets.
 
@@ -132,7 +132,7 @@ Themes should allow grid/flex children to shrink with `min-width: 0`, constrain 
 
 ## Theme Health
 
-Theme Health validates installed theme metadata and every declared layout before activation. It lists errors, which keep a theme from being activated, and warnings, which do not: a theme that declares no stylesheet or no screenshot, and an installed SVG image.
+Theme Health validates installed theme metadata and every declared layout before activation. It lists errors, which keep a theme from being activated, and from being used while it is active, and warnings, which do not: a theme that declares no stylesheet or no screenshot, and an SVG image or screenshot its `theme.json` declares.
 
 A declared but missing, malformed, unsupported, or structurally invalid layout must fail validation. Bonumark Stream does not execute or interpret unvalidated theme input.
 

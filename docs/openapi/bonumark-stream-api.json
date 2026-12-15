@@ -22,7 +22,12 @@
         "operationId": "getApiStatus",
         "summary": "Get Remote Posting API status",
         "description": "Without a bearer token, confirms only that the site runs the Bonumark Stream API. With a valid bearer token that has status:read, while the API is enabled, also returns the version, API settings, endpoint URLs, and token metadata. Any other bearer token gets an error, such as 401 or 403.",
-        "security": [],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Status payload.",
@@ -748,7 +753,7 @@
       },
       "CreateStreamPostRequest": {
         "type": "object",
-        "description": "A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post fails before it is saved, after its media was stored, that media is removed, but an error on the site while the post is being saved keeps it, since the post may have been saved. Existing media is embedded by its ID or address: with media:read, any media library item; without it, only media the token uploaded itself.",
+        "description": "A post embeds at most four media items, inline as in a gallery (media_limit, or media_gallery_limit in a gallery). The whole post is checked before any media it uploads or imports is stored, so a refused post stores none; if the post fails before it is saved, after its media was stored, that media is removed, but an error on the site while the post is being saved keeps it, since the post may have been saved. Existing media is embedded by its ID or address in the reference fields, media_id, media_ids, media_url, media_urls, public_path, public_paths and media_items: with media:read, any media library item; without it, only media the token uploaded itself. An image in content or a caption can name any library file by its /media/ address or stored file name, with or without media:read.",
         "required": [],
         "properties": {
           "content": {
@@ -786,12 +791,12 @@
           "client_request_id": {
             "type": "string",
             "maxLength": 120,
-            "description": "Client request ID, shown in the audit log, which keeps up to 80 characters. Also used as the idempotency key, up to 120 characters, when neither Idempotency-Key nor idempotency_key is sent; it is read as Idempotency-Key is."
+            "description": "Client request ID, stored with the request's audit log entry, up to 80 characters; Recent API activity does not show it. Also used as the idempotency key, up to 120 characters, when neither Idempotency-Key nor idempotency_key is sent; it is read as Idempotency-Key is. A body request_id is read the same way when client_request_id is not sent."
           },
           "idempotency_key": {
             "type": "string",
             "maxLength": 120,
-            "description": "Payload idempotency key, used when Idempotency-Key is not sent, and read as Idempotency-Key is. Header is preferred."
+            "description": "Payload idempotency key, used when Idempotency-Key is not sent, and read as Idempotency-Key is. Header is preferred. Without either, client_request_id is the key, and then request_id."
           },
           "title": {
             "type": "string",
@@ -824,7 +829,7 @@
           "media_id": {
             "type": "integer",
             "minimum": 1,
-            "description": "Single existing media library item to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
+            "description": "Single existing media library item to embed. Without media:read, this field names only media the token uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is. The rule is for the reference fields only: an image in content can name any library file by its /media/ address or stored file name."
           },
           "media_ids": {
             "type": "array",
@@ -832,29 +837,29 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "Existing media library item IDs to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
+            "description": "Existing media library item IDs to embed. Without media:read, this field names only media the token uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is. The rule is for the reference fields only: an image in content can name any library file by its /media/ address or stored file name."
           },
           "media_url": {
             "type": "string",
-            "description": "URL or public path for a single existing Bonumark media library item to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
+            "description": "URL or public path for a single existing Bonumark media library item to embed. Without media:read, this field names only media the token uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is. The rule is for the reference fields only: an image in content can name any library file by its /media/ address or stored file name."
           },
           "media_urls": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "URLs or public paths for existing Bonumark media library items to embed. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is."
+            "description": "URLs or public paths for existing Bonumark media library items to embed. Without media:read, this field names only media the token uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is. The rule is for the reference fields only: an image in content can name any library file by its /media/ address or stored file name."
           },
           "public_path": {
             "type": "string",
-            "description": "Alias for a single existing Bonumark media public path."
+            "description": "Alias for media_url: a single existing Bonumark media public path. Without media:read, it names only media the token uploaded itself, as media_url does."
           },
           "public_paths": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Existing Bonumark media public paths to embed."
+            "description": "Alias for media_urls: existing Bonumark media public paths to embed. Without media:read, they name only media the token uploaded itself, as media_urls does."
           },
           "media_position": {
             "type": "string",
@@ -866,7 +871,7 @@
           },
           "media_items": {
             "type": "array",
-            "description": "Structured existing media references with optional alt text or caption overrides. A token without media:read can embed only media it uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is.",
+            "description": "Structured existing media references with optional alt text or caption overrides. Without media:read, this field names only media the token uploaded itself; any other item is refused with media_reference_not_found, as one that does not exist is. The rule is for the reference fields only: an image in content can name any library file by its /media/ address or stored file name.",
             "items": {
               "$ref": "#/components/schemas/EmbeddedMediaReference"
             }
@@ -906,7 +911,7 @@
           },
           "scheduled_at": {
             "type": "string",
-            "description": "Scheduled publish time in the site timezone, for scheduled posts, written YYYY-MM-DDTHH:MM or YYYY-MM-DD HH:MM with optional seconds. Example: 2026-06-25T09:30. A time with Z or a UTC offset, or one not more than 60 seconds ahead, is refused with invalid_scheduled_at (422)."
+            "description": "Scheduled publish time in the site timezone, for scheduled posts, written YYYY-MM-DDTHH:MM or YYYY-MM-DD HH:MM with optional seconds. Example: 2030-06-25T09:30. A time with Z or a UTC offset, or one not more than 60 seconds ahead, is refused with invalid_scheduled_at (422)."
           },
           "publish_at": {
             "type": "string",
@@ -1335,7 +1340,7 @@
           "client_request_id": {
             "type": "string",
             "maxLength": 80,
-            "description": "Request ID shown in the audit log of POST /api/v1/media/import, which keeps up to 80 characters. Media imports have no idempotency."
+            "description": "Request ID, stored with the audit log entry of POST /api/v1/media/import, up to 80 characters; Recent API activity does not show it. Media imports have no idempotency."
           }
         }
       },
@@ -1527,7 +1532,7 @@
           },
           "content_hash": {
             "type": "string",
-            "description": "SHA-256, in hexadecimal, of the post's content."
+            "description": "SHA-256, in hexadecimal, that Bonumark Stream stores for the post, made from its Markdown body and its front matter, so it changes when either changes; a post with no stored hash gives the hash of its body alone. It is not a hash of content: compare it only with an earlier content_hash."
           },
           "is_pinned": {
             "type": "boolean"
@@ -1538,7 +1543,7 @@
           },
           "published_at": {
             "type": "string",
-            "description": "ISO-8601 time in UTC, or an empty string."
+            "description": "ISO-8601 time in UTC, or an empty string. On a site whose timezone is not UTC, a post published before the site's upgrade to v0.5.23 stored its time on the site's clock, and gives that clock time marked as UTC."
           },
           "modified_at": {
             "type": "string",

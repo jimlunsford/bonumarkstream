@@ -31,7 +31,7 @@ Create a token with the narrowest scopes needed:
 | Create drafts | `stream:draft` |
 | Publish directly | `stream:draft`, `stream:publish` |
 | Upload or import media | `media:upload` plus the post scopes needed |
-| Embed media library items the token did not upload | `media:read` plus the post scopes needed |
+| Name media library items the token did not upload in `media_id`, `media_ids`, `media_url`, `media_urls`, or `media_items` | `media:read` plus the post scopes needed |
 
 Use these placeholders in examples:
 
@@ -359,28 +359,32 @@ Basic draft shortcut:
 
 ```text
 1. Text
-   https://example.com/api/v1/stream/posts
+   Posted from Apple Shortcuts.
 
-2. Dictionary
-   content: Posted from Apple Shortcuts.
+2. Generate Hash
+   Type: SHA256
+   Input: the Text value above
+
+3. Dictionary
+   content: the Text value from step 1
    status: draft
-   client_request_id: shortcuts-draft-001
+   client_request_id: shortcuts-, then the Hash from step 2
 
-3. Get Contents of URL
-   URL: the Text value above
+4. Get Contents of URL
+   URL: https://example.com/api/v1/stream/posts
    Method: POST
    Headers:
      Authorization: Bearer YOUR_API_TOKEN_HERE
      Content-Type: application/json
-     Idempotency-Key: shortcuts-draft-001
+     Idempotency-Key: shortcuts-, then the Hash from step 2
    Request Body: JSON
    JSON: the Dictionary value above
 
-4. Show Result
+5. Show Result
    Show the response from Get Contents of URL
 ```
 
-For a reusable shortcut, replace the fixed `content` value with dictated text, selected text, clipboard text, or Share Sheet input.
+For a reusable shortcut, replace the text in step 1 with dictated text, selected text, clipboard text, or Share Sheet input. The key is made from the text, so each new text gets its own key, and running the shortcut again with the same text, within 24 hours, gets the first run's answer instead of a second draft. A fixed key, such as `shortcuts-draft-001`, works only once: every later run with other text gets `409 idempotency_key_conflict`.
 
 Good Shortcuts patterns:
 
@@ -482,11 +486,11 @@ Body:
 {
   "content": "{{TextField}}",
   "status": "draft",
-  "client_request_id": "ifttt-{{OccurredAt}}"
+  "client_request_id": "UNIQUE_ID_FROM_THE_TRIGGER"
 }
 ```
 
-Use the ingredient names available in your Applet. The exact names depend on the trigger service.
+Use the ingredient names available in your Applet. The exact names depend on the trigger service. For `client_request_id`, use an ingredient that names the event and no other, such as an item's ID or address. Do not use a time such as `{{OccurredAt}}`: two events in the same minute have the same time, and the second, with other text, gets `409 idempotency_key_conflict` instead of a draft. If the trigger has no such ingredient, leave `client_request_id` out: each event then makes its own draft, and nothing stops a repeated event from making a second one.
 
 Good IFTTT use cases:
 

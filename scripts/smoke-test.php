@@ -375,6 +375,191 @@ if ($isRepositoryTree) {
         bm_smoke_fail($failures, 'Compatibility CI does not run Prepare Chrome acceptance after an earlier failure (if: always()), so one failure fails every browser test after it.');
     }
 }
+// What the docs say about these behaviours (Work 66H). Each entry names a
+// document, a sentence it must hold, and earlier wording it must no longer
+// hold, then the test and the check of it that show the sentence holds.
+// The tests are repository-only, so the last is looked for only in a
+// repository tree.
+$docsClaimTexts = [];
+$docsClaimText = static function (string $path) use ($root, &$docsClaimTexts): string {
+    return $docsClaimTexts[$path] ??= (string)(@file_get_contents($root . '/' . $path) ?: '');
+};
+$activeThemeCheck = ['scripts/script-names-runtime-test.php', 'An active theme that holds notes.pl.txt is not used: public pages use Midnight Ledger'];
+$svgWarningCheck = ['scripts/security-hardening-test.php', 'Theme Health warns about an SVG file only when theme.json declares it'];
+$contentNamesCheck = ['scripts/api-request-handling-runtime-test.php', 'content names an item uploaded in Admin by its /media/ address and by its stored file name'];
+$referenceFieldsCheck = ['scripts/api-request-handling-runtime-test.php', 'A token without media:read names in its reference fields only media it uploaded itself'];
+$requestIdKeyCheck = ['scripts/api-request-handling-runtime-test.php', 'A body request_id is the idempotency key: the same request gets the stored answer, other content gets 409 idempotency_key_conflict'];
+$requestIdShownCheck = ['scripts/api-request-handling-runtime-test.php', 'A client_request_id is stored with its audit log entry, and Recent API activity, whose columns are Time, Event, Token, Status, Route and Message, does not show it'];
+$auditAgeCheck = ['scripts/api-request-handling-runtime-test.php', 'Until an entry is recorded, rows older than 90 days stay'];
+$docsClaims = [
+    // An active theme that holds a file a theme cannot hold.
+    ['docs/THEMING.md', 'An active theme that holds such a file is not used while it does: public pages use Midnight Ledger, and Admin → Themes shows Midnight Ledger as the active theme and lists the file under the theme.', ['a theme that is already active keeps working'], $activeThemeCheck],
+    ['docs/THEMING.md', 'The site keeps the theme as its choice, so once the file is renamed or removed, public pages use the theme again without activating it again.', [], ['scripts/script-names-runtime-test.php', 'Once the file is removed, public pages use the theme again, without activating it again']],
+    ['docs/UPGRADING.md', 'An active theme that holds such a file is not used while it does: after the upgrade, public pages use Midnight Ledger until the file is renamed or removed, and then use the theme again, without activating it again.', ['a theme that is already active keeps working'], $activeThemeCheck],
+    // The files a theme may hold.
+    ['docs/THEMING.md', 'A package that holds any other file is refused whole, and nothing is installed:', ['; it leaves out any other file of the package.'], ['scripts/script-names-runtime-test.php', 'Install Theme refuses a package that holds a .ttf, .otf, .map, .scss, .avif or .html file, a name that starts with a dot, or a file in a vendor folder, names the file, and installs nothing']],
+    ['docs/THEMING.md', 'and leaves out any other file of the package that a theme may hold.', [], ['scripts/script-names-runtime-test.php', 'Install Theme installs a package with undeclared files of types a theme may hold, and leaves those files out']],
+    // Theme Health's SVG warnings.
+    ['docs/THEMING.md', "Theme Health warns about each SVG image and screenshot the theme's `theme.json` declares; an SVG file it does not declare gets no warning.", ['Theme Health lists each SVG file as a warning'], $svgWarningCheck],
+    ['docs/THEMING.md', 'and an SVG image or screenshot its `theme.json` declares.', ['and an installed SVG image.'], $svgWarningCheck],
+    ['docs/UPGRADING.md', 'Theme Health warns about each SVG image and screenshot its `theme.json` declares.', ['Theme Health lists each SVG file as a warning'], $svgWarningCheck],
+    ['docs/UPGRADING.md', 'A theme that uses SVG shows a warning for each SVG image and screenshot its `theme.json` declares, and stays active.', ['shows a warning for each SVG file and stays active'], $svgWarningCheck],
+    // An <img> tag whose address has no quotation marks.
+    ['docs/UPGRADING.md', "One kind of image still differs: an `<img>` tag whose address has no quotation marks, such as `<img src=/media/2026/01/harbor.jpg>`, shows in the panes, but the public page and the API's `html` field leave it out", [], ['scripts/markdown-renderer-corpus-test.php', 'An <img> tag whose address has no quotation marks shows in the editor']],
+    // A first line that is a level-1 heading.
+    ['docs/UPGRADING.md', 'A first line that is a level-1 heading, `#` and a space or a tab before its text as in `# Title`, is still left out, after blank lines too, and so is a first line of just `#` with the next line of text. A first line such as `## Title` or `#tag` is not a level-1 heading, and shows.', ['A first line that starts with `#`, after blank lines too, is still left out.'], ['scripts/markdown-reference-test.php', 'ref_public("#tag\n\nBody", "<p>#tag</p>\n<p>Body</p>")']],
+    // media:read: what the reference fields name, and what content can name.
+    ['docs/API.md', "| `media:read` | Allows a post's media reference fields, `media_id`, `media_ids`, `media_url`, `media_urls`, and `media_items`, to name any media library item. Without it, those fields name only media the token uploaded itself. An image in `content` or in a caption can name any library file by its `/media/` address or stored file name, with or without this scope. |", ['Allows a post to embed any media library item by its ID or address.'], $contentNamesCheck],
+    ['docs/API.md', '| Post whose `media_id`, `media_ids`, `media_url`, `media_urls`, or `media_items` names library media the token did not upload | Post scopes above plus `media:read` |', ['| Post that embeds library media the token did not upload |'], $referenceFieldsCheck],
+    ['docs/API.md', 'It can name any file of the library this way, whoever uploaded it, with or without `media:read`.', [], $contentNamesCheck],
+    ['docs/API.md', 'The rule is for the reference fields only: an image in `content` or in a caption can name any library file by its `/media/` address or stored file name, whoever uploaded it.', ['A token without `media:read` can reference only media it uploaded itself'], $contentNamesCheck],
+    ['docs/REMOTE-POSTING.md', '- `media:read` token scope, for media reference fields that name media library items the token did not upload', ['to embed media library items the token did not upload'], $referenceFieldsCheck],
+    ['docs/REMOTE-POSTING.md', "An image in a post's text or a caption can still name any media library file by its `/media/` address or stored file name.", ['A token without the `media:read` scope can embed only media it uploaded itself.'], $contentNamesCheck],
+    ['docs/REMOTE-POSTING-CLIENTS.md', '| Name media library items the token did not upload in `media_id`, `media_ids`, `media_url`, `media_urls`, or `media_items` |', ['| Embed media library items the token did not upload |'], $referenceFieldsCheck],
+    ['docs/UPGRADING.md', "An image in a post's `content` or a caption is not limited this way: it can name any library file by its `/media/` address or stored file name, as before.", ['A token can now embed only media it uploaded itself'], $contentNamesCheck],
+    ['SECURITY.md', "Without the `media:read` scope, a Remote API token's media reference fields name only media it uploaded itself.", ['A Remote API token without the `media:read` scope can embed only media it uploaded itself.'], $referenceFieldsCheck],
+    ['_bonumark_stream/migrations/README.md', "so, without `media:read`, a token's media reference fields name only media it uploaded itself.", ['so a token without `media:read` can embed only media it uploaded itself'], $referenceFieldsCheck],
+    ['_bonumark_stream/app/api.php', "Without it, a client can embed that way only media it uploaded itself, but an image in a post\\'s text can still name any library file by its /media/ address or stored file name.", [], ['scripts/api-request-handling-runtime-test.php', 'media:read text says the scope is for IDs and addresses']],
+    ['docs/openapi/bonumark-stream-api.json', 'The rule is for the reference fields only: an image in content can name any library file by its /media/ address or stored file name.', ['A token without media:read can embed only media it uploaded itself'], $contentNamesCheck],
+    // An image that names a library file by its upload name.
+    ['docs/API.md', "wherever the image's address points: with a library file uploaded as `harbor.jpg`, `https://cdn.example.net/photos/harbor.jpg` is refused too.", ['An image whose address names no library file, such as one on another site, is kept as written.'], ['scripts/media-library-names-runtime-test.php', 'whose image names a library file by its upload name, with HTTP 422 media_name_not_allowed']],
+    // The audit log.
+    ['docs/API.md', "is recorded as `idempotency_replay`, with the stored answer's status, and is shown as a success even when that answer was a failure, such as `500 server_error`.", [], ['scripts/api-request-handling-runtime-test.php', 'The same request sent again gets the stored 500, recorded as idempotency_replay with status 500 and shown as a success']],
+    ['docs/API.md', 'Each new entry removes up to 100 entries older than 90 days, the oldest first; nothing else removes them. While no entry is recorded, as while the API is off or no client uses it, older entries stay, and Recent API activity still lists the latest of them.', ['Entries are kept for 90 days, then removed.'], $auditAgeCheck],
+    ['SECURITY.md', 'Each new entry removes entries older than 90 days.', ['and removes entries after 90 days.'], $auditAgeCheck],
+    // Request IDs and idempotency keys.
+    ['docs/API.md', 'The header is used when it is sent; otherwise `idempotency_key`, then `client_request_id`, then `request_id`.', [], $requestIdKeyCheck],
+    ['docs/openapi/bonumark-stream-api.json', 'Without either, client_request_id is the key, and then request_id.', [], $requestIdKeyCheck],
+    ['docs/API.md', "| `client_request_id` | No | Request ID, stored with the request's audit log entry, up to 80 characters. Recent API activity does not show it. |", ['| `client_request_id` | No | Request ID shown in the audit log. |'], $requestIdShownCheck],
+    ['docs/openapi/bonumark-stream-api.json', "Client request ID, stored with the request's audit log entry, up to 80 characters; Recent API activity does not show it.", ['Client request ID, shown in the audit log'], $requestIdShownCheck],
+    // A post's time and hash in the read API.
+    ['docs/openapi/bonumark-stream-api.json', "On a site whose timezone is not UTC, a post published before the site's upgrade to v0.5.23 stored its time on the site's clock, and gives that clock time marked as UTC.", [], ['scripts/api-request-handling-runtime-test.php', 'A post published before the cutover gives its site-clock time marked as UTC']],
+    ['docs/openapi/bonumark-stream-api.json', 'made from its Markdown body and its front matter, so it changes when either changes; a post with no stored hash gives the hash of its body alone.', ["SHA-256, in hexadecimal, of the post's content."], ['scripts/api-request-handling-runtime-test.php', 'content_hash is the hash stored for the post, of its body and its front matter, not of content alone']],
+    // The recipes' keys: one made from the text, or from the event, never
+    // a fixed key or a time, which two requests with other text share.
+    ['docs/REMOTE-POSTING-CLIENTS.md', 'client_request_id: shortcuts-, then the Hash from step 2', ['client_request_id: shortcuts-draft-001'], $requestIdKeyCheck],
+    ['docs/REMOTE-POSTING-CLIENTS.md', 'Idempotency-Key: shortcuts-, then the Hash from step 2', ['Idempotency-Key: shortcuts-draft-001'], $requestIdKeyCheck],
+    ['docs/REMOTE-POSTING-CLIENTS.md', '"client_request_id": "UNIQUE_ID_FROM_THE_TRIGGER"', ['"client_request_id": "ifttt-{{OccurredAt}}"'], $requestIdKeyCheck],
+];
+foreach ($docsClaims as [$claimDoc, $claimSays, $claimOld, $claimSee]) {
+    $claimText = $docsClaimText($claimDoc);
+    if (!str_contains($claimText, $claimSays)) {
+        bm_smoke_fail($failures, $claimDoc . ' must say: ' . $claimSays);
+    }
+    foreach ($claimOld as $old) {
+        if (str_contains($claimText, $old)) {
+            bm_smoke_fail($failures, $claimDoc . ' still holds earlier wording the code does not match: ' . $old);
+        }
+    }
+    if ($isRepositoryTree && !str_contains($docsClaimText($claimSee[0]), $claimSee[1])) {
+        bm_smoke_fail($failures, $claimSee[0] . ' no longer holds the check that shows ' . $claimDoc . ' is right ("' . $claimSee[1] . '"): ' . $claimSays);
+    }
+}
+
+// The status endpoint answers without a token, as with one.
+$openApiObjects = json_decode($docsClaimText('docs/openapi/bonumark-stream-api.json'));
+$statusSecurity = $openApiObjects->paths->{'/api/v1/status'}->get->security ?? null;
+if (!is_array($statusSecurity) || count($statusSecurity) !== 2
+    || !($statusSecurity[0] instanceof stdClass) || get_object_vars($statusSecurity[0]) !== []
+    || !($statusSecurity[1] instanceof stdClass) || array_keys(get_object_vars($statusSecurity[1])) !== ['bearerAuth'] || $statusSecurity[1]->bearerAuth !== []) {
+    bm_smoke_fail($failures, 'The OpenAPI file must give GET /api/v1/status the security [{}, {"bearerAuth": []}]: it answers without a token, and with one.');
+}
+if ($isRepositoryTree && !str_contains($docsClaimText('scripts/api-database-smoke-test.php'), "'api' => 'bonumark-stream', 'authenticated' => false]")) {
+    bm_smoke_fail($failures, 'scripts/api-database-smoke-test.php no longer checks that the status endpoint answers without a token, as the OpenAPI file says.');
+}
+
+// A scheduled_at example the API refuses as past teaches a client to send
+// 422 invalid_scheduled_at.
+$scheduledExamples = 0;
+foreach (['docs/API.md', 'docs/REMOTE-POSTING.md', 'docs/REMOTE-POSTING-CLIENTS.md', 'docs/openapi/bonumark-stream-api.json'] as $scheduledDoc) {
+    preg_match_all('/(?:"scheduled_at":\s*"|Example: )(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}/', $docsClaimText($scheduledDoc), $scheduledMatches);
+    foreach ($scheduledMatches[1] as $scheduledDate) {
+        $scheduledExamples++;
+        if ($scheduledDate <= gmdate('Y-m-d')) {
+            bm_smoke_fail($failures, $scheduledDoc . ' gives the scheduled_at example ' . $scheduledDate . ', which is not ahead of today, so the API would refuse it with invalid_scheduled_at: move the example later.');
+        }
+    }
+}
+if ($scheduledExamples < 4) {
+    bm_smoke_fail($failures, 'The docs give fewer scheduled_at examples than the four this test reads (' . $scheduledExamples . '): update this test with them.');
+}
+
+// COMPATIBILITY.md names every browser test and every ActivityPub test of
+// scripts/release/ci-tests.json, on the line that lists its kind. A new
+// test of either kind needs its phrase here and on that line.
+if ($isRepositoryTree) {
+    $compatibilityLines = [
+        'activitypub' => '- every ActivityPub suite: ',
+        'http' => '- HTTP regression tests, ',
+        'browser' => '- browser tests in Chrome of ',
+    ];
+    $compatibilityPhrases = [
+        'Run revocation confirmation browser regression' => ['browser', 'revocation confirmation'],
+        'Run System interface HTTP regression test, with Chrome acceptance' => ['browser', "System's Chrome acceptance runs in the two PHP 8.3 setups"],
+        'Run System interface HTTP regression test; Chrome acceptance runs in the PHP 8.3 jobs' => ['browser', "System's Chrome acceptance runs in the two PHP 8.3 setups"],
+        'Run Admin navigation HTTP and browser regression test' => ['browser', 'Admin navigation'],
+        'Run atomic Page creation runtime and browser regression' => ['browser', 'Page creation'],
+        'Run Admin inline handler HTTP and browser regression' => ['browser', 'inline handlers'],
+        'Run script loading regression' => ['browser', 'script loading'],
+        'Run public drawing browser regression' => ['browser', 'public drawing'],
+        'Run stepped export and import browser regression' => ['browser', 'stepped export and import'],
+        'Run editor round-trip browser regression' => ['browser', 'the editor (round trip'],
+        'Run editor Markdown corpus browser regression' => ['browser', 'the Markdown corpus'],
+        'Run editor browser copies regression' => ['browser', 'browser copies'],
+        'Run editor server autosave browser regression' => ['browser', 'server autosave'],
+        'Run editor recovery differential browser test' => ['browser', 'Editor Recovery against earlier editors'],
+        'Run editor fidelity browser regression' => ['browser', 'fidelity'],
+        'Run plain text from HTML regression test' => ['browser', 'plain text from HTML'],
+        'Run sign-in lifetime text browser regression' => ['browser', 'sign-in lifetime text'],
+        'Run refused comment and another account browser regression' => ['browser', 'a refused comment sent again after another account signs in'],
+        'Run palette consistency browser regression' => ['browser', 'palette consistency'],
+        'Run service worker browser regression' => ['browser', 'the service worker'],
+        'Run dead Admin CSS browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'dead Admin CSS'],
+        'Run dead theme CSS browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'dead theme CSS'],
+        'Run theme focus browser regression (PHP 8.3 / MySQL current LTS job only)' => ['browser', 'theme focus regressions in the PHP 8.3/MySQL 8.4 setup'],
+        'Run ActivityPub foundation test' => ['activitypub', 'foundation'],
+        'Run ActivityPub read-only identity test' => ['activitypub', 'read-only identity'],
+        'Run ActivityPub security test' => ['activitypub', 'security'],
+        'Run ActivityPub Stage 5 interaction test' => ['activitypub', 'Stage 5 interactions'],
+        'Run ActivityPub Stage 6 owner participation test' => ['activitypub', 'Stage 6 owner participation'],
+        'Run ActivityPub Stage 6.5 frontend federation test' => ['activitypub', 'Stage 6.5 frontend federation'],
+        'Run ActivityPub cache cleanup regression and negative controls' => ['activitypub', 'remote cache cleanup with its two negative controls'],
+        'Run ActivityPub inbox lookup limits test' => ['activitypub', 'inbox lookup limits'],
+        'Run ActivityPub inbox growth test' => ['activitypub', 'inbox growth'],
+        'Run ActivityPub addresses and ids test' => ['activitypub', 'addresses and ids'],
+        'Run ActivityPub folder addresses HTTP regression test' => ['http', "ActivityPub's folder addresses"],
+        'Run ActivityPub stored activities HTTP regression test' => ['http', 'stored activities'],
+        'Run remote reply text HTTP regression test' => ['http', 'remote reply text'],
+    ];
+    $compatibilityDoc = $docsClaimText('docs/COMPATIBILITY.md');
+    $compatibilityLineText = [];
+    foreach ($compatibilityLines as $kind => $start) {
+        $compatibilityLineText[$kind] = preg_match('/^' . preg_quote($start, '/') . '.*$/m', $compatibilityDoc, $lineMatch) === 1 ? $lineMatch[0] : '';
+        if ($compatibilityLineText[$kind] === '') {
+            bm_smoke_fail($failures, 'docs/COMPATIBILITY.md has no line starting "' . $start . '"; this test reads that line.');
+        }
+    }
+    $listedTests = json_decode($docsClaimText('scripts/release/ci-tests.json'), true);
+    $listedNames = [];
+    foreach ((array)($listedTests['tests'] ?? []) as $listedTest) {
+        $listedName = (string)($listedTest['name'] ?? '');
+        $listedNames[$listedName] = true;
+        $listedCommands = implode("\n", array_map('strval', (array)($listedTest['run'] ?? [])));
+        $isBrowserTest = in_array('chrome', (array)($listedTest['needs'] ?? []), true);
+        $isActivityPubTest = str_starts_with($listedName, 'Run ') && preg_match('/^php scripts\/activitypub-[a-z0-9-]+\.php/m', $listedCommands) === 1;
+        if (($isBrowserTest || $isActivityPubTest) && !isset($compatibilityPhrases[$listedName])) {
+            bm_smoke_fail($failures, 'scripts/release/ci-tests.json runs "' . $listedName . '", which docs/COMPATIBILITY.md must name: add its phrase there and here.');
+        }
+    }
+    foreach ($compatibilityPhrases as $phraseTest => [$phraseKind, $phrase]) {
+        if (!isset($listedNames[$phraseTest])) {
+            bm_smoke_fail($failures, 'This test names "' . $phraseTest . '", which scripts/release/ci-tests.json no longer runs: remove it here, and its phrase from docs/COMPATIBILITY.md.');
+        } elseif (!str_contains($compatibilityLineText[$phraseKind] ?? '', $phrase)) {
+            bm_smoke_fail($failures, 'docs/COMPATIBILITY.md does not name "' . $phrase . '" on its line "' . $compatibilityLines[$phraseKind] . '…", which "' . $phraseTest . '" runs.');
+        }
+    }
+}
+
 if (!str_contains($installDocsEarly, 'Fresh install on a locked-down application tree')
     || !str_contains($manualDeployDocs, 'php scripts/run-migrations.php --check')
     || !str_contains($manualDeployDocs, '--confirm-backup --from-version="$CURRENT_VERSION"')) {
