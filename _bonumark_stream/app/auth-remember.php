@@ -164,17 +164,19 @@ function bms_revoke_current_remember_token(): void
     bms_clear_remember_cookie();
 }
 
+/**
+ * Forget every remembered device of an account. Run it in the transaction
+ * that changes the account's credentials or status: when the devices
+ * cannot be removed, the error stops that change, so no change completes
+ * while the devices it should end still sign in.
+ */
 function bms_revoke_user_remember_tokens(int $userId): void
 {
     if ($userId < 1) {
         return;
     }
-    try {
-        $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id');
-        $stmt->execute(['user_id' => $userId]);
-    } catch (Throwable $e) {
-        // Token cleanup should not block the account action that requested it.
-    }
+    $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :user_id');
+    $stmt->execute(['user_id' => $userId]);
     if ((int)($_SESSION['bms_user_id'] ?? 0) === $userId) {
         bms_clear_remember_cookie();
     }
@@ -276,11 +278,23 @@ function bms_remember_expires_at_utc(int $unixTimestamp): string
     return gmdate('Y-m-d H:i:s', $unixTimestamp);
 }
 
-function bms_create_remember_token(int $userId): void
+/**
+ * Remember this browser as a device of $user, the account row whose
+ * password this sign-in checked. The device is stored in one statement,
+ * and only while the account is still active and on the credential
+ * generation of that row: a password change, a reset, Sign out all other
+ * devices or a change of status forgets the account's devices and moves it
+ * to a new generation, so one that commits while the password is checked
+ * leaves no device behind. The account row is read with a lock, so a
+ * change still in progress is waited for and read as committed. The
+ * cookie is set only when the device was stored. Returns whether it was.
+ */
+function bms_create_remember_token(array $user): bool
 {
+    $userId = (int)($user['id'] ?? 0);
     if ($userId < 1 || !bms_remember_login_enabled()) {
         bms_clear_remember_cookie();
-        return;
+        return false;
     }
 
     bms_delete_expired_remember_tokens();
@@ -289,16 +303,38 @@ function bms_create_remember_token(int $userId): void
     $validator = bin2hex(random_bytes(32));
     $expires = time() + (bms_remember_login_days() * 86400);
 
-    $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('remember_tokens') . ' (user_id, selector, token_hash, user_agent_hash, expires_at, created_at) VALUES (:user_id, :selector, :token_hash, :user_agent_hash, :expires_at, NOW())');
-    $stmt->execute([
-        'user_id' => $userId,
+    $sql = 'INSERT INTO ' . bms_table('remember_tokens') . ' (user_id, selector, token_hash, user_agent_hash, expires_at, created_at)'
+        . ' SELECT id, :selector, :token_hash, :user_agent_hash, :expires_at, NOW() FROM ' . bms_table('users')
+        . ' WHERE id = :user_id AND status = :status';
+    $parameters = [
         'selector' => $selector,
         'token_hash' => hash('sha256', $validator),
         'user_agent_hash' => bms_remember_user_agent_hash(),
         'expires_at' => bms_remember_expires_at_utc($expires),
-    ]);
+        'user_id' => $userId,
+        'status' => 'active',
+    ];
+    // Before the migration that adds the generation, an account has none.
+    if (array_key_exists('session_version', $user)) {
+        $sql .= ' AND session_version = :session_version';
+        $parameters['session_version'] = (int)$user['session_version'];
+    }
+    try {
+        $stmt = bms_db()->prepare($sql . ' FOR UPDATE');
+        $stmt->execute($parameters);
+        $stored = $stmt->rowCount() === 1;
+    } catch (Throwable $e) {
+        // The sign-in stands; this browser is just not remembered.
+        bms_log_lookup_failure('bms_create_remember_token', $e);
+        $stored = false;
+    }
+    if (!$stored) {
+        bms_clear_remember_cookie();
+        return false;
+    }
 
     bms_set_remember_cookie($selector, $validator, $expires);
+    return true;
 }
 
 function bms_restore_remembered_login(): bool
@@ -330,41 +366,48 @@ function bms_restore_remembered_login(): bool
     }
 
     try {
-        $stmt = bms_db()->prepare('SELECT * FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector AND expires_at >= NOW() LIMIT 1');
-        $stmt->execute(['selector' => $selector]);
-        $row = $stmt->fetch();
-        if (!is_array($row) || !hash_equals((string)($row['token_hash'] ?? ''), hash('sha256', $validator))) {
+        // The device and its account are read together, in one statement, so
+        // a credential change reads as done or not begun: never a device the
+        // change forgot with the account's new generation.
+        $stmt = bms_db()->prepare('SELECT u.*, t.token_hash AS remember_token_hash, t.user_agent_hash AS remember_user_agent_hash, t.created_at AS remember_created_at FROM ' . bms_table('remember_tokens') . ' t INNER JOIN ' . bms_table('users') . ' u ON u.id = t.user_id WHERE t.selector = :selector AND t.expires_at >= NOW() AND u.status = :status LIMIT 1');
+        $stmt->execute(['selector' => $selector, 'status' => 'active']);
+        $user = $stmt->fetch();
+        $tokenHash = is_array($user) ? (string)($user['remember_token_hash'] ?? '') : '';
+        if ($tokenHash === '' || !hash_equals($tokenHash, hash('sha256', $validator))) {
             bms_revoke_current_remember_token();
             return false;
         }
         // A device remembered before devices were bound to the browser family
         // holds the hash of its whole User-Agent. It still signs in from that
         // same browser, and is bound to the family and platform below.
-        $binding = (string)($row['user_agent_hash'] ?? '');
+        $binding = (string)($user['remember_user_agent_hash'] ?? '');
         if (!hash_equals($binding, bms_remember_user_agent_hash()) && !hash_equals($binding, bms_remember_legacy_user_agent_hash())) {
             bms_revoke_current_remember_token();
             return false;
         }
 
-        $user = bms_find_user_by_id((int)($row['user_id'] ?? 0));
-        if (!$user) {
-            bms_revoke_current_remember_token();
-            return false;
-        }
-
-        session_regenerate_id(true);
-        // The device signs back in with the sign-in it was remembered with.
-        bms_bind_login_session($user, bms_remembered_signed_in_at($row));
-
+        // Only the device as it was read is renewed. When a change has
+        // forgotten it since, or another request renewed it first, no row
+        // changes and this request is not signed in; the cookie is left for
+        // the request that renewed it.
         $newValidator = bin2hex(random_bytes(32));
         $expires = time() + (bms_remember_login_days() * 86400);
-        $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, user_agent_hash = :user_agent_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector');
+        $update = bms_db()->prepare('UPDATE ' . bms_table('remember_tokens') . ' SET token_hash = :token_hash, user_agent_hash = :user_agent_hash, expires_at = :expires_at, last_used_at = NOW() WHERE selector = :selector AND token_hash = :read_token_hash');
         $update->execute([
             'token_hash' => hash('sha256', $newValidator),
             'user_agent_hash' => bms_remember_user_agent_hash(),
             'expires_at' => bms_remember_expires_at_utc($expires),
             'selector' => $selector,
+            'read_token_hash' => $tokenHash,
         ]);
+        if ($update->rowCount() !== 1) {
+            return false;
+        }
+
+        session_regenerate_id(true);
+        // The device signs back in with the sign-in it was remembered with,
+        // on the account's generation read with it.
+        bms_bind_login_session($user, bms_remembered_signed_in_at(['created_at' => $user['remember_created_at'] ?? '']));
         bms_set_remember_cookie($selector, $newValidator, $expires);
         return true;
     } catch (Throwable $e) {

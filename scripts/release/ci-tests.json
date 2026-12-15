@@ -228,6 +228,13 @@
       ]
     },
     {
+      "name": "Run credential changes under way HTTP regression test",
+      "seconds": {"php81-mysql": 24, "php81-mariadb": 21, "php83-mysql": 24, "php83-mariadb": 21, "php84-mariadb": 25, "php85-mysql": 28},
+      "run": [
+        "php scripts/credential-change-under-way-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run attempt pruning HTTP regression test",
       "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
       "run": [

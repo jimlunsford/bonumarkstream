@@ -445,11 +445,13 @@ function bms_admin_delete_user(int $id, int $reassignToUserId, string $confirmat
             // Profile identity table is optional on pre-migration installs.
         }
 
-        // The account's remembered devices go with it.
-        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :id');
+        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
         $stmt->execute(['id' => $id]);
 
-        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('users') . ' WHERE id = :id LIMIT 1');
+        // The account's remembered devices go with it. The account row goes
+        // first, so a sign-in that would remember a device waits for this
+        // and then finds no account (bms_create_remember_token()).
+        $stmt = $pdo->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE user_id = :id');
         $stmt->execute(['id' => $id]);
         $pdo->commit();
     } catch (Throwable $e) {
