@@ -21,14 +21,20 @@
  *   image names a library file by the name it was uploaded with, as a draft
  *   and as a published post. Content that names files by their stored names
  *   or their /media/ addresses is published and shows those files.
+ * - The API reads the content as it is written and as the post's page shows
+ *   it, which leaves out a first line of just "#" with the line after it:
+ *   an image that the written text holds in code, opened on that line,
+ *   shows on the page, so the API refuses it too.
  * - Captions are content too. For a token without media:read, the API
  *   refuses, with HTTP 422, storing no post and no media, a post whose
  *   embed has a caption with an image that names a library file by its
- *   upload name: an upload's caption, as Markdown and as a raw <img>; a
- *   caption given with a reference to the token's own upload; the caption
- *   that upload was stored with; and, checked the way a request checks it
- *   with a file in place of the download, an import's caption. A caption
- *   that names a file by its stored name is published and shows that file.
+ *   upload name: an upload's caption, as Markdown and as a raw <img>, also
+ *   after content whose first line is just "#" and whose next line opens a
+ *   code block; a caption given with a reference to the token's own upload;
+ *   the caption that upload was stored with; and, checked the way a request
+ *   checks it with a file in place of the download, an import's caption. A
+ *   caption that names a file by its stored name is published and shows
+ *   that file.
  *
  * BMS_MEDIA_NAMES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -188,6 +194,11 @@ bts_section('The Remote API', static function () use ($site, $prefix, $paths, $s
         'a published post' => ['content' => "Notes\n\n![P](https://cdn.example.org/field-notes.png)", 'status' => 'published', 'confirm_publish' => true],
         'a draft' => ['content' => "Notes\n\n![P](field-notes.png)", 'status' => 'draft'],
         'a raw <img> tag' => ['content' => '<img src="https://cdn.example.org/field-notes.png" alt="P">', 'status' => 'published', 'confirm_publish' => true],
+        // The post's page leaves out a first line of just "#" with the line
+        // after it, so what the written text holds in code shows there.
+        'content whose first line is just "#", before a code block' => ['content' => "#\n```\n![P](field-notes.png)\n```", 'status' => 'published', 'confirm_publish' => true],
+        'content whose first line is just "#", before a code block that names a language' => ['content' => "#\n```js\n![P](field-notes.png)\n```", 'status' => 'published', 'confirm_publish' => true],
+        'content whose first line is just "#", before code across lines' => ['content' => "#\n`x\n![P](field-notes.png)\nx`", 'status' => 'published', 'confirm_publish' => true],
     ] as $label => $payload) {
         $refused = $create($payload);
         $error = is_array($refused['json']['error'] ?? null) ? $refused['json']['error'] : [];
@@ -253,6 +264,11 @@ bts_section('Captions in Remote API posts', static function () use ($site, $pref
         'a caption given with a reference to its own upload' => ['content' => 'Walk', 'media_items' => [['media_id' => $ownId, 'caption' => '![x](field-notes.png)']]],
         'the caption its own upload was stored with' => ['content' => 'Walk', 'media_id' => $ownNamedId],
         "an upload's caption, in a draft" => ['content' => 'Walk', 'media_upload' => $upload('![x](field-notes.png)'), 'status' => 'draft'],
+        // A code block opened on the second line runs to the end of the
+        // written text, captions included; the post's page leaves that line
+        // out with a first line of just "#".
+        "an upload's caption, after content whose first line is just \"#\" and opens a code block" => ['content' => "#\n```", 'media_upload' => $upload('![x](field-notes.png)')],
+        "an upload's caption, as a raw <img>, after content whose first line is just \"#\" and opens a code block" => ['content' => "#\n```", 'media_upload' => $upload('<img src="field-notes.png" alt="">')],
     ] as $label => $payload) {
         $payload += ['status' => 'published', 'confirm_publish' => true];
         $answer = $send('/api/v1/stream/posts.php', $payload);

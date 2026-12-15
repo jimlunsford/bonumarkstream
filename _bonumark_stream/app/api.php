@@ -1561,10 +1561,16 @@ function bms_api_check_media_names(string $body): void
     if ($body === '' || (stripos($body, '![') === false && stripos($body, '<img') === false && stripos($body, '&lt;img') === false)) {
         return;
     }
-    $shown = bms_markdown_to_html($body, false);
-    $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, false));
-    if (!hash_equals($stored, $shown)) {
-        throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
+    // The post's page, the feed and ActivityPub show the body without its
+    // first heading, and a first line of just "#" goes with the line after
+    // it, which can be the line that opens a code block. So the body is
+    // checked both as those show it and as it is written, whole.
+    foreach ([false, true] as $stripFirstH1) {
+        $shown = bms_markdown_to_html($body, $stripFirstH1);
+        $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
+        if (!hash_equals($stored, $shown)) {
+            throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
+        }
     }
 }
 
