@@ -1,7 +1,7 @@
 {
   "name": "bonumark-stream",
   "version": "0.8.8",
-  "generated_at": "2026-12-15T19:17:57.121411+00:00",
+  "generated_at": "2026-12-15T19:30:00.990448+00:00",
   "files": [
     {
       "path": ".gitignore",
@@ -1549,7 +1549,7 @@
     },
     {
       "path": "docs/UPGRADING.md",
-      "sha256": "4dce752c442e84bf9ebf7b14c6f20f4a45d2cebf1a03f11956de737d7c4315e3"
+      "sha256": "c0dacde5fb1310e5b348367c7f25884138221a2dbbfe4b2bdcdef16120ba0630"
     },
     {
       "path": "docs/openapi/bonumark-stream-api.json",
