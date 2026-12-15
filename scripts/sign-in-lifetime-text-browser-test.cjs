@@ -1,6 +1,6 @@
 // Drives a disposable install in Chrome across the end of a sign-in, with
-// text typed in the full editor, the Stream's composer and a comment form,
-// for a browser that is remembered and one that is not. Started by
+// text typed in the full editor, the Stream's composer, a comment form and
+// Quick edit, for a browser that is remembered and one that is not. Started by
 // scripts/sign-in-lifetime-text-runtime-test.php, which seeds the records
 // and checks the results and the database. Every wait has a time limit, and
 // a wait that runs out says what it was waiting for.
@@ -256,6 +256,127 @@ const setLimit = (seconds) => fs.writeFileSync(limitFile, String(seconds));
         await within('the comment to show', page.waitForFunction((text) => (document.querySelector('[data-public-comment-list]') || {textContent: ''}).textContent.indexOf(text) !== -1, text));
         seen.listedAfter = true;
       }
+      await context.close();
+    }
+
+    // Quick edit, on a post's own page: the page has no composer, so nothing
+    // on it keeps a sign-in going. Remembered; not remembered, signed in
+    // again in another tab; not remembered, the page reloaded; not
+    // remembered, the owner then signing in and out; and not remembered, the
+    // post changed in another tab before the page is reloaded.
+    const quickEditForm = (page) => page.locator('[data-stream-quick-edit-form]').first();
+    const quickEditBox = (page) => quickEditForm(page).locator('[data-stream-quick-edit-textarea]');
+    const openQuickEdit = async (page) => {
+      const menu = page.locator('details[data-stream-actions-menu]').first();
+      if (!await menu.evaluate((element) => element.open)) {
+        await menu.locator('summary').click();
+      }
+      await page.locator('[data-stream-quick-edit-open]').first().click();
+      await quickEditBox(page).waitFor({state: 'visible'});
+    };
+    const typeInQuickEdit = async (page, text) => {
+      await quickEditBox(page).evaluate((box) => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); });
+      await page.keyboard.type(text);
+    };
+    // Resolves to 'saved' when Quick edit closes, and to 'message' when it
+    // stays open and says why. Asked once the save has started.
+    const quickEditOutcome = (page) => page.waitForFunction(() => {
+      const form = document.querySelector('[data-stream-quick-edit-form]');
+      const status = form ? form.querySelector('[data-stream-quick-edit-status]') : null;
+      const said = status ? status.textContent.trim() : '';
+      if (!form || form.dataset.saving === '1') { return false; }
+      return form.hidden ? 'saved' : (said !== '' && said !== 'Saving…' ? 'message' : false);
+    }).then((handle) => handle.jsonValue());
+    const saveQuickEdit = async (page, what) => {
+      await quickEditForm(page).locator('[data-stream-quick-edit-save]').click();
+      return within(what, quickEditOutcome(page));
+    };
+    // What the owner sees of Quick edit and the post.
+    const quickEditView = (page) => page.evaluate(() => {
+      const form = document.querySelector('[data-stream-quick-edit-form]');
+      const card = form ? form.closest('[data-stream-card]') : null;
+      const content = card ? card.querySelector('[data-stream-quick-edit-content]') : null;
+      const status = form ? form.querySelector('[data-stream-quick-edit-status]') : null;
+      return {
+        open: !!form && !form.hidden,
+        status: status ? status.textContent.trim() : '',
+        body: form ? form.querySelector('[data-stream-quick-edit-textarea]').value : '',
+        post: content && !content.hidden ? content.textContent.replace(/\s+/g, ' ').trim() : '',
+      };
+    });
+    for (const name of ['quick-edit-remembered', 'quick-edit-not-remembered', 'quick-edit-reloaded', 'quick-edit-signed-out', 'quick-edit-changed']) {
+      const remember = name === 'quick-edit-remembered';
+      const address = base + '/stream/' + name + '/';
+      const seen = result.scenarios[name] = {};
+      const {context, page} = await open();
+      await signIn(page, 'owner', remember);
+      await within('the post with Quick edit', page.goto(address));
+      await openQuickEdit(page);
+      await typeInQuickEdit(page, ' Written before the break.');
+      await endSignIn();
+      await typeInQuickEdit(page, ' Written after the break.');
+      seen.firstAnswer = await act(page, 'Quick edit', () => quickEditForm(page).locator('[data-stream-quick-edit-save]').click());
+      seen.first = await within('Quick edit to save or say why not', quickEditOutcome(page));
+      Object.assign(seen, await quickEditView(page));
+      seen.copies = await localCopies(page);
+      if (seen.first === 'message' && name === 'quick-edit-not-remembered') {
+        await shoot(page, name);
+        await signInElsewhere(context, 'owner');
+        seen.second = await saveQuickEdit(page, 'Quick edit, saved again, to save or say why not');
+        seen.secondView = await quickEditView(page);
+      } else if (seen.first === 'message' && name === 'quick-edit-reloaded') {
+        // The owner reloads the page, then signs in again and opens the post.
+        await within('the post to reload', page.reload({waitUntil: 'networkidle'}));
+        seen.reloadedQuickEdit = await page.locator('[data-stream-quick-edit-form]').count() > 0;
+        if (!seen.reloadedQuickEdit) {
+          await signIn(page, 'owner', false);
+        }
+        await within('the post, signed in', page.goto(address, {waitUntil: 'networkidle'}));
+        await quickEditForm(page).waitFor({state: 'attached'});
+        seen.restored = await quickEditView(page);
+        if (seen.restored.open) {
+          await shoot(page, name + '-restored');
+          seen.second = await saveQuickEdit(page, 'the restored edit to save or say why not');
+          seen.secondView = await quickEditView(page);
+        }
+      } else if (seen.first === 'message' && name === 'quick-edit-signed-out') {
+        // Signed in again, the owner signs out from Admin, then signs in and
+        // opens the post once more.
+        await signIn(page, 'owner', false);
+        await within('Admin', page.goto(base + '/admin/index.php'));
+        seen.copiesSignedIn = await localCopies(page);
+        await within('signing out', Promise.all([page.waitForNavigation(), page.locator('.admin-sidebar-logout button[type=submit]').click()]));
+        await within('the sign-in page to finish the sign-out', page.waitForFunction(() => window.location.hash === ''));
+        seen.signedOutAt = new URL(page.url()).pathname;
+        seen.copiesSignedOut = await localCopies(page);
+        await signIn(page, 'owner', false);
+        await within('the post, signed in again', page.goto(address, {waitUntil: 'networkidle'}));
+        await quickEditForm(page).waitFor({state: 'attached'});
+        seen.reopened = await quickEditView(page);
+      } else if (seen.first === 'message' && name === 'quick-edit-changed') {
+        // Signed in again in another tab, the post is changed there, as the
+        // full editor or the API could. This page, reloaded, puts the edit
+        // back, and the owner saves it.
+        const other = await context.newPage();
+        await signIn(other, 'owner', false);
+        await within('the post in another tab', other.goto(address, {waitUntil: 'networkidle'}));
+        seen.changedElsewhere = await within('the post to change in another tab', other.evaluate(async () => {
+          const form = document.querySelector('[data-stream-quick-edit-form]');
+          const fields = new FormData(form);
+          fields.set('body', 'Changed in another tab.');
+          const response = await fetch(form.action, {method: 'POST', body: fields, credentials: 'same-origin', headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}});
+          return response.status;
+        }));
+        await other.close();
+        await within('the post to reload', page.reload({waitUntil: 'networkidle'}));
+        await quickEditForm(page).waitFor({state: 'attached'});
+        seen.restored = await quickEditView(page);
+        if (seen.restored.open) {
+          seen.second = await saveQuickEdit(page, 'the restored edit of a changed post to save or say why not');
+          seen.secondView = await quickEditView(page);
+        }
+      }
+      seen.copiesAfter = await localCopies(page);
       await context.close();
     }
   } finally {

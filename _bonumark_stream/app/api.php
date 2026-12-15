@@ -423,6 +423,24 @@ function bms_api_record_audit(?int $tokenId, string $event, bool $success, int $
     bms_api_prune_audit_log();
 }
 
+/**
+ * Record a failed request in the audit log as $event, under its token, with
+ * the status and code of the answer it gets (bms_api_error_answer()): the
+ * general 500 as server_error. A request without a valid token, sent while
+ * the API is off, refused for its scope or over the rate limit is recorded
+ * where that is found, or not at all, so its answer adds no row here.
+ */
+function bms_api_record_error_audit(?array $token, string $event, Throwable $e, string $requestId = ''): void
+{
+    $answer = bms_api_error_answer($e);
+    $code = (string)$answer['payload']['error']['code'];
+    if (in_array($code, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
+        return;
+    }
+    $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
+    bms_api_record_audit($tokenId > 0 ? $tokenId : null, $event, false, $answer['status'], $code, $requestId);
+}
+
 /** The days a row of the API audit log is kept. */
 function bms_api_audit_retention_days(): int
 {
@@ -1849,10 +1867,7 @@ function bms_api_handle_stream_posts_read_endpoint(): never
             'filters' => (array)($result['filters'] ?? []),
         ], 200);
     } catch (Throwable $e) {
-        $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
-        if ($e instanceof BMS_Api_Exception && !in_array($e->apiCode, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
-            bms_api_record_audit($tokenId > 0 ? $tokenId : null, 'stream_read_error', false, $e->statusCode, $e->apiCode);
-        }
+        bms_api_record_error_audit($token, 'stream_read_error', $e);
         bms_api_error_response($e);
     }
 }
@@ -2090,10 +2105,7 @@ function bms_api_handle_media_endpoint(): never
     } catch (Throwable $e) {
         // bms_api_error_response() ends the request, so no finally block would run after it.
         bms_api_remove_temp_file($tmpFile);
-        $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
-        if ($e instanceof BMS_Api_Exception && !in_array($e->apiCode, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
-            bms_api_record_audit($tokenId > 0 ? $tokenId : null, 'remote_media_error', false, $e->statusCode, $e->apiCode, $requestId);
-        }
+        bms_api_record_error_audit($token, 'remote_media_error', $e, $requestId);
         bms_api_error_response($e);
     }
 }
@@ -2131,10 +2143,7 @@ function bms_api_handle_media_import_endpoint(): never
         bms_api_record_audit((int)($token['id'] ?? 0), 'remote_media_imported', true, 201, 'Remote media imported: ' . (string)($media['filename'] ?? ''), $requestId);
         bms_api_json_response($response, 201);
     } catch (Throwable $e) {
-        $tokenId = is_array($token) ? (int)($token['id'] ?? 0) : 0;
-        if ($e instanceof BMS_Api_Exception && !in_array($e->apiCode, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
-            bms_api_record_audit($tokenId > 0 ? $tokenId : null, 'remote_media_import_error', false, $e->statusCode, $e->apiCode, $requestId);
-        }
+        bms_api_record_error_audit($token, 'remote_media_import_error', $e, $requestId);
         bms_api_error_response($e);
     }
 }
@@ -2259,14 +2268,8 @@ function bms_api_handle_stream_posts_endpoint(): never
                 bms_api_idempotency_release($tokenId, $idempotencyKey, $requestHash);
             }
         }
-        // The audit log records the answer, the general 500 included, under the request's token.
-        // A refused token or scope, the API being off and the rate limit are recorded where they
-        // are found, or not at all.
-        $code = (string)$answer['payload']['error']['code'];
-        if (!in_array($code, ['missing_bearer_token', 'invalid_bearer_token', 'remote_posting_disabled', 'missing_scope', 'rate_limited'], true)) {
-            $event = $targetStatus === 'published' ? 'remote_publish_error' : ($targetStatus === 'scheduled' ? 'remote_schedule_error' : 'remote_draft_error');
-            bms_api_record_audit($tokenId > 0 ? $tokenId : null, $event, false, $answer['status'], $code, $requestId);
-        }
+        $event = $targetStatus === 'published' ? 'remote_publish_error' : ($targetStatus === 'scheduled' ? 'remote_schedule_error' : 'remote_draft_error');
+        bms_api_record_error_audit($token, $event, $e, $requestId);
         bms_api_error_response($e);
     }
 }

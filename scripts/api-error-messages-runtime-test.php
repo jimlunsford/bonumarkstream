@@ -7,7 +7,16 @@
  * /api/v1/media/import) answer a refused file with 422 and Bonumark's
  * reason. When the media table refuses the row (a renamed column), each
  * must answer the API's general 500, with no SQL in the body, and the
- * error log must keep the detail.
+ * error log must keep the detail. A read of the Stream (GET
+ * /api/v1/stream/posts) whose table is missing answers the same.
+ *
+ * Remote Posting's audit log records each of those failures once, under
+ * its token, with its HTTP status and code, the general 500 as
+ * server_error: a media upload as remote_media_error, a media import as
+ * remote_media_import_error and a read as stream_read_error (Work 66G). A
+ * request refused for its token, its scope or the rate limit, or sent
+ * while the API is off, adds only what it added before: scope_denied,
+ * rate_limited, or nothing.
  *
  * A media upload without a file answers media_file_required, unless it
  * is JSON, whose image is in the body: a JSON upload without a file name
@@ -61,7 +70,7 @@ file_put_contents($apiPath, str_replace($download, "        \$download = is_file
 require $root . '/_bonumark_stream/app/api.php';
 $pdo = bms_db();
 $ownerId = (int)bts_row($site, 'users', "username = 'owner'")['id'];
-$created = bms_api_create_token('API errors probe', ['status:read', 'media:upload', 'stream:draft'], null, $ownerId);
+$created = bms_api_create_token('API errors probe', ['status:read', 'stream:read', 'media:upload', 'stream:draft'], null, $ownerId);
 $token = (string)($created['plain_token'] ?? '');
 
 bts_expect(bts_site_answers($site) && strlen($token) > 30, 'Isolated loopback server starts and a media token exists');
@@ -76,7 +85,28 @@ $post = static function (string $path, array $payload) use ($site, $token): arra
 };
 $upload = static fn(string $name, string $bytes): array => $post('/api/v1/media.php', ['filename' => $name, 'content_base64' => base64_encode($bytes), 'alt_text' => 'Probe image']);
 $import = static fn(): array => $post('/api/v1/media/import.php', ['image_url' => 'https://1.1.1.1/probe.png', 'alt_text' => 'Probe image']);
+// A GET with the bearer token and no cookies.
+$get = static function (string $path) use ($site, $token): array {
+    $cookies = [];
+    $response = bts_request($site, $path, $cookies, null, ['method' => 'GET', 'headers' => ['Authorization: Bearer ' . $token]]);
+    return $response + ['json' => json_decode($response['body'], true)];
+};
 $mediaRows = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}media`")->fetchColumn();
+// The audit log: the id of its last row, and the rows $send adds, each as the Admin list shows it.
+$lastAudit = static fn(): int => (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM `{$prefix}api_audit_log`")->fetchColumn();
+$auditOf = static function (callable $send) use ($pdo, $prefix, $lastAudit): array {
+    $after = $lastAudit();
+    $response = $send();
+    $statement = $pdo->prepare("SELECT event, success, status_code, message FROM `{$prefix}api_audit_log` WHERE id > ? ORDER BY id");
+    $statement->execute([$after]);
+    $rows = array_map(static fn(array $row): array => ['event' => (string)$row['event'], 'success' => (int)$row['success'], 'status_code' => (int)$row['status_code'], 'message' => (string)$row['message']], $statement->fetchAll(PDO::FETCH_ASSOC) ?: []);
+    return [$response, $rows];
+};
+// A failed request is recorded once: $event, failed, with its HTTP status and code.
+$audited = static function (array $rows, string $event, int $status, string $code, string $label): void {
+    bts_check($rows === [['event' => $event, 'success' => 0, 'status_code' => $status, 'message' => $code]],
+        $label . ' is recorded once, as ' . $event . ' with HTTP ' . $status . ' and code ' . $code . ' (' . bts_show($rows) . ')');
+};
 // The body of the API's general 500, with nothing of the database in it.
 $general = static function (array $response, string $label) use ($prefix): void {
     $error = is_array($response['json']['error'] ?? null) ? $response['json']['error'] : [];
@@ -94,15 +124,16 @@ bts_expect($response['status'] === 201 && !empty($response['json']['ok']), 'Medi
 file_put_contents($root . '/_bonumark_stream/api-download-double.png', $png);
 $response = $import();
 bts_expect($response['status'] === 201 && !empty($response['json']['ok']), 'Media import stores a PNG through the download double');
-$response = $upload('probe.png', 'This is not an image.');
+[$response, $refusedAudit] = $auditOf(static fn(): array => $upload('probe.png', 'This is not an image.'));
 bts_expect($response['status'] === 422 && ($response['json']['error']['code'] ?? '') === 'media_upload_invalid' && ($response['json']['error']['message'] ?? '') === 'The uploaded file does not appear to be a valid image.', 'A refused upload answers 422 with Bonumark\'s reason');
+$audited($refusedAudit, 'remote_media_error', 422, 'media_upload_invalid', 'As before, a refused upload');
 
 // The media table refuses the row.
 $rows = $mediaRows();
 $pdo->exec("ALTER TABLE `{$prefix}media` RENAME COLUMN `caption` TO `refused_unavailable_column`");
 try {
-    $uploadResponse = $upload('probe.png', $png);
-    $importResponse = $import();
+    [$uploadResponse, $uploadAudit] = $auditOf(static fn(): array => $upload('probe.png', $png));
+    [$importResponse, $importAudit] = $auditOf($import);
 } finally {
     $pdo->exec("ALTER TABLE `{$prefix}media` RENAME COLUMN `refused_unavailable_column` TO `caption`");
 }
@@ -110,6 +141,77 @@ $general($uploadResponse, 'Media upload with a database error');
 $general($importResponse, 'Media import with a database error');
 $logged('A media request with a database error');
 bts_expect($mediaRows() === $rows, 'Neither request stored a media row');
+$audited($uploadAudit, 'remote_media_error', 500, 'server_error', 'A media upload with a database error');
+$audited($importAudit, 'remote_media_import_error', 500, 'server_error', 'A media import with a database error');
+
+// A read of the Stream: a post that does not exist is refused as before, and a read whose
+// table is missing gets the general 500.
+[$response, $missingAudit] = $auditOf(static fn(): array => $get('/api/v1/stream/posts?id=999999'));
+bts_check($response['status'] === 404 && ($response['json']['error']['code'] ?? '') === 'stream_post_not_found', 'A read of a post that does not exist answers 404 stream_post_not_found (HTTP ' . $response['status'] . ')');
+$audited($missingAudit, 'stream_read_error', 404, 'stream_post_not_found', 'As before, a read of a post that does not exist');
+$pdo->exec("RENAME TABLE `{$prefix}posts` TO `{$prefix}posts_away`");
+try {
+    [$readResponse, $readAudit] = $auditOf(static fn(): array => $get('/api/v1/stream/posts'));
+} finally {
+    $pdo->exec("RENAME TABLE `{$prefix}posts_away` TO `{$prefix}posts`");
+}
+$general($readResponse, 'A read of the Stream with a database error');
+$audited($readAudit, 'stream_read_error', 500, 'server_error', 'A read of the Stream with a database error');
+
+// A request refused for its token, its scope or the rate limit, or sent while the API is off,
+// adds what it added before on each endpoint: scope_denied, rate_limited, or nothing.
+$endpoints = [
+    'A read of the Stream' => ['GET', '/api/v1/stream/posts', 'stream:read'],
+    'A media upload' => ['POST', '/api/v1/media.php', 'media:upload'],
+    'A media import' => ['POST', '/api/v1/media/import.php', 'media:upload'],
+];
+// A request to $endpoint with $bearer, or with no Authorization header for ''. A POST sends an
+// empty JSON body, which the endpoint refuses once the token has passed.
+$send = static function (array $endpoint, string $bearer) use ($site): array {
+    $cookies = [];
+    $options = ['method' => $endpoint[0], 'headers' => $bearer !== '' ? ['Authorization: Bearer ' . $bearer] : []];
+    if ($endpoint[0] === 'POST') {
+        $options['body'] = '';
+        $options['headers'][] = 'Content-Type: application/json';
+    }
+    return bts_request($site, $endpoint[1], $cookies, null, $options);
+};
+$statusOnly = (string)(bms_api_create_token('API errors status probe', ['status:read'], null, $ownerId)['plain_token'] ?? '');
+$limited = (string)(bms_api_create_token('API errors limit probe', ['stream:read', 'media:upload'], null, $ownerId)['plain_token'] ?? '');
+$setting = static function (string $key, string $value) use ($pdo, $prefix): void {
+    $pdo->prepare("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$key, $value]);
+};
+foreach ($endpoints as $label => $endpoint) {
+    [$responses, $added] = $auditOf(static fn(): array => [$send($endpoint, ''), $send($endpoint, 'bms_' . str_repeat('2', 40))]);
+    bts_check($responses[0]['status'] === 401 && $responses[1]['status'] === 401 && $added === [],
+        $label . ' without a token, or with one that matches none, adds no audit row (HTTP ' . $responses[0]['status'] . ' and ' . $responses[1]['status'] . ', ' . bts_show($added) . ')');
+    [$response, $added] = $auditOf(static fn(): array => $send($endpoint, $statusOnly));
+    bts_check($response['status'] === 403 && $added === [['event' => 'scope_denied', 'success' => 0, 'status_code' => 403, 'message' => 'Missing scope: ' . $endpoint[2]]],
+        $label . ' from a token without ' . $endpoint[2] . ' is recorded once, as scope_denied (HTTP ' . $response['status'] . ', ' . bts_show($added) . ')');
+}
+$setting('remote_posting_enabled', '0');
+try {
+    foreach ($endpoints as $label => $endpoint) {
+        [$response, $added] = $auditOf(static fn(): array => $send($endpoint, $token));
+        bts_check($response['status'] === 403 && $added === [], $label . ' while the API is off adds no audit row (HTTP ' . $response['status'] . ', ' . bts_show($added) . ')');
+    }
+} finally {
+    $setting('remote_posting_enabled', '1');
+}
+$setting('remote_posting_rate_limit_per_minute', '5');
+try {
+    foreach ($endpoints as $label => $endpoint) {
+        // Five requests take the token's places on the endpoint; the sixth is over the limit.
+        for ($i = 0; $i < 5; $i++) {
+            $send($endpoint, $limited);
+        }
+        [$response, $added] = $auditOf(static fn(): array => $send($endpoint, $limited));
+        bts_check($response['status'] === 429 && $added === [['event' => 'rate_limited', 'success' => 0, 'status_code' => 429, 'message' => 'Token rate limit exceeded.']],
+            $label . ' over the rate limit is recorded once, as rate_limited (HTTP ' . $response['status'] . ', ' . bts_show($added) . ')');
+    }
+} finally {
+    $setting('remote_posting_rate_limit_per_minute', '60');
+}
 
 // A media upload without a file: multipart with no file part, with an empty file field (which
 // PHP reports as no file), and a form. A JSON upload carries its image in the body instead.

@@ -650,7 +650,7 @@
     },
     {
       "name": "Run sign-in lifetime text browser regression",
-      "seconds": {"php81-mysql": 45, "php81-mariadb": 45, "php83-mysql": 45, "php83-mariadb": 45, "php84-mariadb": 45, "php85-mysql": 45},
+      "seconds": {"php81-mysql": 70, "php81-mariadb": 70, "php83-mysql": 70, "php83-mariadb": 70, "php84-mariadb": 70, "php85-mysql": 70},
       "needs": ["chrome"],
       "run": [
         "node --check scripts/sign-in-lifetime-text-browser-test.cjs",
