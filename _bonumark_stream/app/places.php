@@ -301,6 +301,24 @@ function bms_place_public_labels(array $place, string $mode = ''): array
     ];
 }
 
+/**
+ * The text a Stream Post with no text and no media is given its generated
+ * title, search title, description and slug from, made from its place
+ * $fields (location_*) as the post shows the place: "Checked in at" and the
+ * first label of bms_place_public_labels(), so the city for City only, the
+ * area for Approximate area, and the place's name only where the post shows
+ * it. '' when the post shows no place.
+ */
+function bms_place_check_in_text(array $fields): string
+{
+    $place = bms_place_from_page(['front_matter' => $fields]);
+    if ($place === null) {
+        return '';
+    }
+    $label = trim((string)(bms_place_public_labels($place)['primary'] ?? ''));
+    return $label !== '' ? 'Checked in at ' . $label . '.' : '';
+}
+
 function bms_place_snapshot_fields(array $place, string $displayMode = ''): array
 {
     return [
