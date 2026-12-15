@@ -12,6 +12,31 @@ function bms_remember_login_enabled(): bool
     return (string)bms_setting_or_config('remember_login_enabled') === '1';
 }
 
+/**
+ * Whether remembered devices are on, read from the database as it is now,
+ * not from this request's copy of the setting.
+ */
+function bms_remember_login_enabled_now(): bool
+{
+    $cache = &bms_setting_cache();
+    unset($cache['remember_login_enabled']);
+    return bms_remember_login_enabled();
+}
+
+/**
+ * Forget every remembered device, of every account, and this browser's
+ * remembered-device cookie. Turning Remember this device off calls it, once
+ * the setting is stored (admin/settings-reading.php). Returns how many
+ * devices were forgotten.
+ */
+function bms_forget_all_remembered_devices(): int
+{
+    $stmt = bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens'));
+    $stmt->execute();
+    bms_clear_remember_cookie();
+    return $stmt->rowCount();
+}
+
 function bms_remember_login_days(): int
 {
     $days = (int)bms_setting_or_config('remember_login_days');
@@ -326,6 +351,12 @@ function bms_create_remember_token(array $user): bool
     } catch (Throwable $e) {
         // The sign-in stands; this browser is just not remembered.
         bms_log_lookup_failure('bms_create_remember_token', $e);
+        $stored = false;
+    }
+    // Turning remembered devices off stores the setting, then forgets every
+    // device: one stored as they were turned off is forgotten here.
+    if ($stored && !bms_remember_login_enabled_now()) {
+        bms_db()->prepare('DELETE FROM ' . bms_table('remember_tokens') . ' WHERE selector = :selector')->execute(['selector' => $selector]);
         $stored = false;
     }
     if (!$stored) {

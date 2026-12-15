@@ -14,7 +14,8 @@
  *   One sign-in races each kind of change: Admin resetting a Commenter's
  *   password, the owner's reset link during an Admin sign-in, the owner's
  *   own change in Admin → Account, a Commenter's Sign out all other
- *   devices, and Admin deactivating a Commenter.
+ *   devices, and Admin deactivating a Commenter. One more races the owner
+ *   turning Remember this device off, which forgets every device.
  * - A remembered device signing back in. When the change lands after the
  *   device is read and before its account is, or after both are read and
  *   before the device is renewed, the device signs nobody in.
@@ -385,6 +386,33 @@ bts_section('Admin deactivates a Commenter while the Commenter signs in', static
     $answer = cu_answer($signIn, $jar);
     bts_check((string)(bts_row($site, 'users', 'id = ?', [$readerId])['status'] ?? '') === 'inactive', 'Deactivation: the account is inactive');
     cu_after_sign_in_race($site, 'Deactivation', $readerId, $underWay, $answer, $jar, false);
+});
+
+bts_section('Remembered devices are turned off while a Commenter signs in', static function () use ($source): void {
+    [$site, , $readerId] = cu_site($source);
+    $admin = bts_login($site);
+    $page = bts_request($site, '/admin/settings-reading.php', $admin);
+    $fields = bts_form_fields($page['body'], 'name="remember_login_enabled"');
+    unset($fields['remember_login_enabled']);
+    cu_store_hash($site, $readerId, cu_hash(CU_READER_PASSWORD, CU_SLOW_COST));
+
+    $attempts = cu_hits($site, 'sign_in');
+    [$signIn, $jar] = cu_start_sign_in($site, 'reader', CU_READER_PASSWORD, false);
+    $started = cu_wait_for_sign_in($site, $attempts);
+    bts_request($site, '/admin/settings-reading.php', $admin, $fields);
+    $underWay = $started && !cu_answered($signIn);
+    $answer = cu_answer($signIn, $jar);
+    bts_check((string)(bts_row($site, 'settings', 'setting_key = ?', ['remember_login_enabled'], 'setting_key ASC')['setting_value'] ?? '') === '0', 'Turned off: Remember this device is saved off');
+    bts_check($underWay && $answer['status'] === 302, 'Turned off: the sign-in was still checking the password when the setting was saved, and signed in (HTTP ' . $answer['status'] . ')');
+    bts_check(cu_devices($site, $readerId) === [], 'Turned off: the sign-in remembers no device (' . count(cu_devices($site, $readerId)) . ' remembered)');
+    bts_check((string)($jar['bms_remember'] ?? '') === '', 'Turned off: the browser is given no remembered-device cookie');
+
+    $page = bts_request($site, '/admin/settings-reading.php', $admin);
+    $fields = bts_form_fields($page['body'], 'name="remember_login_enabled"');
+    $fields['remember_login_enabled'] = '1';
+    bts_request($site, '/admin/settings-reading.php', $admin, $fields);
+    $device = ['bms_remember' => (string)($jar['bms_remember'] ?? '')];
+    bts_check($device['bms_remember'] === '' || !cu_signed_in($site, $device, false), 'Turned on again: the browser\'s remembered-device cookie signs nobody in');
 });
 
 bts_section('A remembered device signs back in while its account changes', static function () use ($source): void {

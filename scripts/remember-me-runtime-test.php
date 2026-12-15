@@ -26,7 +26,9 @@
  * records the use, and retires the cookie it replaced. On a site whose
  * timezone is far from UTC, the device's expiry is stored on the UTC clock.
  * The Admin and Account sign-in forms offer "Remember this device" only
- * while remembered devices are on. Signing out is a POST of the account
+ * while remembered devices are on. Turning them off in Admin → Settings →
+ * Reading forgets every remembered device, of every account, as the line by
+ * the checkbox says, so turning them on again signs none of them back in. Signing out is a POST of the account
  * page's form with the session's token: the old GET address signs nobody
  * out, and no page links to it.
  *
@@ -395,6 +397,34 @@ bts_section('Sign-in forms offer Remember this device only while it is on', stat
             bts_check($signIn['status'] === 302 && $remembered === ($state === 'on'), "{$label} with the box ticked " . ($state === 'on' ? 'remembers the device' : 'remembers nothing while it is off') . ' (HTTP ' . $signIn['status'] . ')');
         }
     }
+});
+
+bts_section('Turning Remember this device off forgets every remembered device', static function () use ($source): void {
+    [$site, $ownerId, $readerId] = rm_site($source);
+    $reader = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => RM_CHROME_WINDOWS]]));
+    $owner = rm_device(bts_login($site, 'owner', BTS_OWNER_PASSWORD, ['remember' => true, 'request' => ['user_agent' => RM_FIREFOX_LINUX]]));
+    bts_check(count(rm_selectors($site, $readerId)) === 1 && count(rm_selectors($site, $ownerId)) === 1, 'The Commenter and the owner each have a remembered device');
+
+    $admin = bts_login($site);
+    $page = bts_request($site, '/admin/settings-reading.php', $admin);
+    $line = preg_match('/name="remember_login_enabled"[^>]*>.*?<small>(.*?)<\/small>/s', $page['body'], $match) === 1 ? trim(html_entity_decode(strip_tags($match[1]), ENT_QUOTES, 'UTF-8')) : '';
+    bts_check(str_contains($line, 'Turning this off forgets every remembered device, of every account'), 'The line by the checkbox says turning it off forgets every remembered device (' . bts_show($line) . ')');
+    $fields = bts_form_fields($page['body'], 'name="remember_login_enabled"');
+    unset($fields['remember_login_enabled']);
+    bts_request($site, '/admin/settings-reading.php', $admin, $fields);
+    $saved = bts_request($site, '/admin/settings-reading.php', $admin);
+    bts_check((string)(bts_row($site, 'settings', 'setting_key = ?', ['remember_login_enabled'], 'setting_key ASC')['setting_value'] ?? '') === '0', 'Remember this device is saved off');
+    bts_check(str_contains(rm_flash($saved['body']), 'Remembered devices are off: 2 remembered devices are forgotten.'), 'Admin says the remembered devices are forgotten (' . rm_flash($saved['body']) . ')');
+    bts_check(rm_selectors($site, $readerId) === [] && rm_selectors($site, $ownerId) === [], 'Turned off, it forgets every remembered device, of every account');
+
+    $fields = bts_form_fields($saved['body'], 'name="remember_login_enabled"');
+    $fields['remember_login_enabled'] = '1';
+    bts_request($site, '/admin/settings-reading.php', $admin, $fields);
+    bts_check((string)(bts_row($site, 'settings', 'setting_key = ?', ['remember_login_enabled'], 'setting_key ASC')['setting_value'] ?? '') === '1', 'Remember this device is saved on again');
+    bts_check(!rm_remembered_signs_in($site, $reader, RM_CHROME_WINDOWS), 'Turned on again, the Commenter\'s earlier device does not sign in');
+    bts_check(!rm_remembered_signs_in($site, $owner, RM_FIREFOX_LINUX, true), 'Turned on again, the owner\'s earlier device does not open Admin');
+    $again = rm_device(bts_login($site, 'reader', RM_READER_PASSWORD, ['path' => '/account.php', 'remember' => true, 'request' => ['user_agent' => RM_CHROME_WINDOWS]]));
+    bts_check(rm_remembered_signs_in($site, $again, RM_CHROME_WINDOWS), 'Turned on again, a device remembered afterwards signs in');
 });
 
 bts_section('Signing out is a POST of the account page\'s form', static function () use ($source): void {

@@ -16,6 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $pwaEnabled = !empty($_POST['pwa_enabled']) ? '1' : '0';
     $pwaShareTarget = !empty($_POST['pwa_share_target_enabled']) ? '1' : '0';
     $rememberLoginEnabled = !empty($_POST['remember_login_enabled']) ? '1' : '0';
+    $rememberLoginWasEnabled = bms_remember_login_enabled();
     $rememberLoginDays = max(1, min(90, (int)($_POST['remember_login_days'] ?? 30)));
     $streamIndexPolicy = (string)($_POST['stream_index_policy'] ?? 'smart');
     if (!in_array($streamIndexPolicy, ['all', 'smart', 'noindex'], true)) {
@@ -36,7 +37,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         bms_set_setting('pwa_share_target_enabled', $pwaShareTarget);
         bms_set_setting('remember_login_enabled', $rememberLoginEnabled);
         bms_set_setting('remember_login_days', (string)$rememberLoginDays);
-        bms_flash('Reading settings saved. Dynamic public routes use the updated settings immediately.', 'success');
+        // Off, no device signs in, and none is kept to sign in once it is
+        // on again: every remembered device is forgotten.
+        $forgotten = $rememberLoginEnabled === '0' ? bms_forget_all_remembered_devices() : 0;
+        $message = 'Reading settings saved. Dynamic public routes use the updated settings immediately.';
+        if ($rememberLoginWasEnabled && $rememberLoginEnabled === '0') {
+            $message .= match ($forgotten) {
+                0 => ' Remembered devices are off. No device was remembered.',
+                1 => ' Remembered devices are off: 1 remembered device is forgotten.',
+                default => ' Remembered devices are off: ' . $forgotten . ' remembered devices are forgotten.',
+            };
+        }
+        bms_flash($message, 'success');
         bms_redirect(bms_admin_url('settings-reading.php'));
     } catch (Throwable $e) {
         bms_log_admin_exception('settings-reading', $e);
@@ -125,7 +137,7 @@ bms_admin_header('Reading Settings', [
   <section class="panel settings-section-panel">
     <div class="settings-section-header"><div><p class="eyebrow">Sign-in persistence</p><h2>Remembered devices</h2><p class="meta">Remembered login uses a separate device token, not a longer normal session. It is cleared on logout or password changes.</p></div></div>
     <div class="settings-option-list">
-      <label class="settings-option-card"><input id="remember_login_enabled" type="checkbox" name="remember_login_enabled" value="1" <?= $rememberLoginEnabled ? 'checked' : '' ?>><span class="settings-option-copy"><strong>Show Remember this device on login forms</strong><small>Useful when Bonumark Stream is installed like an app on a trusted device.</small></span></label>
+      <label class="settings-option-card"><input id="remember_login_enabled" type="checkbox" name="remember_login_enabled" value="1" <?= $rememberLoginEnabled ? 'checked' : '' ?>><span class="settings-option-copy"><strong>Show Remember this device on login forms</strong><small>Useful when Bonumark Stream is installed like an app on a trusted device. Turning this off forgets every remembered device, of every account: each signs in with its password again.</small></span></label>
     </div>
     <div class="settings-field-grid">
       <div class="settings-field-card">

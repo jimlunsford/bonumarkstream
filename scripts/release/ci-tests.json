@@ -222,14 +222,14 @@
     },
     {
       "name": "Run remembered devices HTTP regression test",
-      "seconds": {"php81-mysql": 19, "php81-mariadb": 11, "php83-mysql": 17, "php83-mariadb": 12, "php84-mariadb": 18, "php85-mysql": 23},
+      "seconds": {"php81-mysql": 21, "php81-mariadb": 13, "php83-mysql": 19, "php83-mariadb": 14, "php84-mariadb": 20, "php85-mysql": 25},
       "run": [
         "php scripts/remember-me-runtime-test.php"
       ]
     },
     {
       "name": "Run credential changes under way HTTP regression test",
-      "seconds": {"php81-mysql": 24, "php81-mariadb": 21, "php83-mysql": 24, "php83-mariadb": 21, "php84-mariadb": 25, "php85-mysql": 28},
+      "seconds": {"php81-mysql": 27, "php81-mariadb": 24, "php83-mysql": 27, "php83-mariadb": 24, "php84-mariadb": 28, "php85-mysql": 31},
       "run": [
         "php scripts/credential-change-under-way-runtime-test.php"
       ]
