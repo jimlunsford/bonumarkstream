@@ -159,7 +159,7 @@ bms_admin_header('Edit Stream Post: ' . $page['title'], $headerActions);
     <div class="editor-workspace">
       <div class="editor-primary-column">
         <?php bms_stream_title_fields($page); ?>
-        <?php bms_dual_editor($page['body']); ?>
+        <?php bms_dual_editor($page['body'], $page); ?>
       </div>
       <aside class="editor-sidebar-column">
         <?php bms_publish_sidebar($section, $section === 'published' ? 'Update Post' : ($section === 'scheduled' ? 'Save Scheduled Post' : 'Save Draft'), $section === 'published' ? 'Updates the live database source immediately.' : ($section === 'scheduled' ? 'Keeps this post scheduled. You can reschedule, publish now, or cancel back to draft.' : 'Saves the draft in the database. Publish and trash actions are available here after the draft is saved.'), [

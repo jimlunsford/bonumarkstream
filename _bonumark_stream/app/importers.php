@@ -435,11 +435,14 @@ function bms_import_commit_item(BMS_ImportItem $item, array &$context, array &$s
     $mediaGallery = bms_normalize_media_gallery($processedGallery);
     $featuredMedia = $mediaGallery[0] ?? '';
 
-    // Fields carried by the importer: SEO, link preview, location, and the
-    // schedule. Importers that read none of them leave these empty.
+    // Fields carried by the importer: SEO, link preview, location, the
+    // schedule, and the mark of a post the Remote API created
+    // (bms_content_is_remote_api_post()). Importers that read none of them
+    // leave these empty.
     $carried = [
         'seo_title' => $item->metaValue('seo_title'),
         'robots' => $item->metaValue('robots'),
+        'remote_api' => $item->metaValue('remote_api') === '1' ? '1' : '',
     ];
     foreach (bms_portability_link_preview_keys() as $key) {
         $carried[$key] = $item->metaValue($key);

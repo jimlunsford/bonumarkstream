@@ -1549,12 +1549,13 @@ function bms_api_remove_embedded_media(array $items): void
 
 /**
  * Content sent through the Remote API names a Media Library file only by
- * the file's stored name or its /media/ address (bms_media_name_rule()). A
- * saved post is shown as the owner's own content is, which also takes the
- * name a file was uploaded with, so a body whose images would show a
- * library file by another name is refused before anything is saved. The
- * check reads the whole body a post will be saved with: the content, and
- * each embed's caption (bms_api_check_remote_post_body()).
+ * the file's stored name or its /media/ address (bms_media_name_rule()),
+ * the rule a post the API creates is shown by for as long as it exists
+ * (bms_content_with_media_names()). A body whose images would show a
+ * library file by another name under the rule of the owner's own content
+ * is refused before anything is saved. The check reads the whole body a
+ * post will be saved with: the content, and each embed's caption
+ * (bms_api_check_remote_post_body()).
  */
 function bms_api_check_media_names(string $body): void
 {
@@ -1707,7 +1708,7 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
     ];
     $content = ['markdown' => $body];
     if ($includeHtml) {
-        $content['html'] = bms_markdown_to_html($body, false);
+        $content['html'] = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($body, false));
     }
     $publicMetadata = [
         'date_published' => (string)($page['date_published'] ?? $page['date'] ?? ''),
@@ -2008,6 +2009,10 @@ function bms_api_save_remote_stream_post(array $payload, array $token, string $t
         'seo_title' => $seoTitle,
         'robots' => $robots,
     ], $body, '');
+    // The post is marked as the Remote API's for as long as it exists, so
+    // wherever it is shown its images find library files only by their
+    // stored names, as its content was checked (bms_content_with_media_names()).
+    $fields['remote_api'] = '1';
 
     if ($slugInput !== '') {
         $fields['slug'] = bms_stream_unique_slug((string)$fields['slug']);

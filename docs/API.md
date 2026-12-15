@@ -202,6 +202,8 @@ Required scopes:
 
 An image in `content`, or in the `caption` of embedded media shown inline, names a media library file by its `/media/` address or by the file name the library keeps it under, such as the `url` or `filename` a media response gives. It can name any file of the library this way, whoever uploaded it, with or without `media:read`. A caption joins the post's Markdown after its media, so it is read as content is, and so is the caption a referenced item was stored with. A request whose content or caption has an image whose file name is the name a library file was uploaded with is refused with `media_name_not_allowed`, and nothing is saved, wherever the image's address points: with a library file uploaded as `harbor.jpg`, `https://cdn.example.net/photos/harbor.jpg` is refused too. An image whose address and file name name no library file, such as most images on another site, is kept as written.
 
+Each post the API creates holds `remote_api: "1"` in its front matter. Wherever such a post is shown, on its page, on the Stream, in feeds, in posts sent to ActivityPub followers, in the `html` field of `GET /api/v1/stream/posts`, and in the editor's Visual and Preview panes, its images find a library file only by its `/media/` address or by the name the library keeps it under, for as long as the post exists. A file uploaded later never shows in it, whatever name it was uploaded with: an image that named no library file when the post was sent shows as written. Saving the post in Admin, Quick edit, exports and imports keep the mark. A post the API created before the mark existed does not hold it.
+
 ### Create draft request
 
 ```json

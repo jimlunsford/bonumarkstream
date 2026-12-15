@@ -75,8 +75,13 @@ class BMS_MarkdownImporter implements BMS_ImporterInterface
             'featured_media' => $featuredMedia,
             'media_gallery' => $mediaGallery,
             'tags' => $tags,
-            // A scheduled file keeps its time; without one it imports as a draft.
-            'meta' => ['scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')), 'published_at' => $publishedAt],
+            // A scheduled file keeps its time; without one it imports as a
+            // draft. A post the Remote API created stays marked as one.
+            'meta' => [
+                'scheduled_at' => bms_portability_utc_from_value((string)($frontMatter['scheduled_at'] ?? '')),
+                'published_at' => $publishedAt,
+                'remote_api' => bms_content_is_remote_api_post(['front_matter' => $frontMatter]) ? '1' : '',
+            ],
         ]));
 
         return $result;

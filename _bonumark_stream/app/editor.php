@@ -649,10 +649,16 @@ function bms_editor_mobile_action_bar(string $section, string $buttonLabel, arra
     <?php
 }
 
-function bms_dual_editor(string $bodyMarkdown): void
+/**
+ * The editor's panes for $bodyMarkdown, the body of $page. The Visual and
+ * Preview panes show its images as the post shows them, by the post's own
+ * rule for library names (bms_content_with_media_names()): a Visual pane
+ * saved as it was shown keeps them as written.
+ */
+function bms_dual_editor(string $bodyMarkdown, array $page = []): void
 {
     $defaultMode = bms_default_editor_mode();
-    $initialHtml = bms_markdown_to_html($bodyMarkdown, false);
+    $initialHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html($bodyMarkdown, false));
     ?>
     <div class="dual-editor" data-bonumark-editor data-autosave-enabled="<?= bms_autosave_enabled() ? '1' : '0' ?>" data-autosave-url="<?= htmlspecialchars(bms_admin_url('autosave.php'), ENT_QUOTES, 'UTF-8') ?>" data-default-mode="<?= htmlspecialchars($defaultMode, ENT_QUOTES, 'UTF-8') ?>">
       <div class="autosave-banner" data-autosave-banner hidden>

@@ -209,6 +209,8 @@ class BMS_BonumarkExportImporter implements BMS_ImporterInterface
             'published_at' => bms_portability_utc_from_value((string)($frontMatter['published_at'] ?? '')),
             'is_pinned' => trim((string)($frontMatter['pinned'] ?? '')) === '1' ? '1' : '0',
             'pinned_at' => bms_portability_utc_from_value((string)($frontMatter['pinned_at'] ?? '')),
+            // A post the Remote API created stays marked as one.
+            'remote_api' => bms_content_is_remote_api_post(['front_matter' => $frontMatter]) ? '1' : '',
         ];
         foreach (array_merge(bms_portability_link_preview_keys(), bms_portability_location_keys()) as $key) {
             $meta[$key] = (string)($parsed[$key] ?? '');

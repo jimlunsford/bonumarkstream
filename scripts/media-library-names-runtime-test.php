@@ -317,4 +317,144 @@ bts_section('Captions in Remote API posts', static function () use ($site, $pref
     bts_check(!in_array('/' . $paths['notes'], $sources($page['body']), true), 'The published post shows no file named by its upload name');
 });
 
+bts_section('Posts the Remote API created', static function () use ($site, $prefix, $sources): void {
+    $token = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+        bts_out((string)(bms_api_create_token('Camera', ['status:read', 'stream:read', 'stream:draft', 'stream:publish'], null, $owner)['plain_token'] ?? ''));
+        PHP);
+    bts_expect(strlen($token) > 30, 'A token that can publish and read posts exists');
+    $api = static function (string $path, ?array $payload = null) use ($site, $token): array {
+        $jar = [];
+        $options = ['headers' => ['Authorization: Bearer ' . $token, 'Accept: application/json']];
+        if ($payload !== null) {
+            $options['method'] = 'POST';
+            $options['body'] = (string)json_encode($payload, JSON_UNESCAPED_SLASHES);
+            $options['headers'][] = 'Content-Type: application/json';
+        }
+        $response = bts_request($site, $path, $jar, null, $options);
+        $json = json_decode($response['body'], true);
+        return ['status' => $response['status'], 'json' => is_array($json) ? $json : [], 'body' => $response['body']];
+    };
+    $row = static fn(int $id): array => bts_row($site, 'posts', 'id = ?', [$id]);
+    $marked = static function (array $row): bool {
+        $frontMatter = json_decode((string)($row['content_front_matter'] ?? ''), true);
+        return is_array($frontMatter) && ($frontMatter['remote_api'] ?? null) === '1';
+    };
+
+    // Names a camera gives its files, which no library file has yet: the
+    // post is published, and its images show as written.
+    $written = ['https://cdn.example.org/photos/IMG_0001.jpg', 'IMG_0002.jpg'];
+    $content = "Camera roll\n\n![x](" . $written[0] . ")\n\n![y](" . $written[1] . ')';
+    $created = $api('/api/v1/stream/posts.php', ['content' => $content, 'status' => 'published', 'confirm_publish' => true]);
+    $postId = (int)($created['json']['post']['post_id'] ?? 0);
+    $url = (string)parse_url((string)($created['json']['post']['public_url'] ?? ''), PHP_URL_PATH);
+    bts_expect(in_array($created['status'], [200, 201], true) && $postId > 0 && $url !== '', 'The API publishes a post whose images name files no library file has yet (' . bts_show(substr($created['body'], 0, 300)) . ')');
+    bts_check($marked($row($postId)), 'The post the API created is marked as one, remote_api: "1" in its stored front matter');
+    $jar = [];
+    bts_check($sources(bts_request($site, $url, $jar)['body']) === $written, 'Its page shows the images as written');
+
+    // The owner then uploads files with those names in Admin.
+    $owner = bts_login($site, 'owner');
+    $photo = (string)bts_run($site, <<<'PHP'
+        $canvas = imagecreatetruecolor(16, 12);
+        imagefilledrectangle($canvas, 0, 0, 15, 11, imagecolorallocate($canvas, 180, 60, 40));
+        ob_start();
+        imagejpeg($canvas, null, 90);
+        bts_out(base64_encode((string)ob_get_clean()));
+        PHP);
+    $uploadToken = bts_token(bts_request($site, '/admin/media-upload.php', $owner)['body']);
+    $ownerFiles = [];
+    foreach (['IMG_0001.jpg', 'IMG_0002.jpg'] as $name) {
+        $uploaded = bts_request($site, '/admin/media-upload.php', $owner, ['csrf_token' => $uploadToken], ['files' => ['media_file' => [$name, 'image/jpeg', base64_decode($photo)]]]);
+        $path = (string)(bts_row($site, 'media', 'original_filename = ?', [$name], 'id DESC')['public_path'] ?? '');
+        bts_expect($uploaded['status'] === 302 && $path !== '', 'The owner uploads ' . $name . ' in Admin (HTTP ' . $uploaded['status'] . ', ' . $path . ')');
+        $ownerFiles[] = basename($path);
+    }
+    $showsOwnerFile = static fn(string $text): bool => str_contains($text, $ownerFiles[0]) || str_contains($text, $ownerFiles[1]);
+
+    // The token's post still shows the images as written, wherever it is shown.
+    $jar = [];
+    $page = bts_request($site, $url, $jar);
+    bts_check($page['status'] === 200 && $sources($page['body']) === $written, 'After the owner uploads files with those names, the token\'s post page still shows the images as written (' . bts_show($sources($page['body'])) . ')');
+    $jar = [];
+    $home = bts_request($site, '/', $jar);
+    bts_check($home['status'] === 200 && str_contains($home['body'], $written[0]) && !$showsOwnerFile($home['body']), 'The home page\'s card of the post shows them as written, and no file of the owner\'s');
+    foreach (['/feed.xml', '/stream/feed.xml'] as $feedPath) {
+        $jar = [];
+        $feed = bts_request($site, $feedPath, $jar);
+        bts_check($feed['status'] === 200 && str_contains($feed['body'], $written[0]) && !$showsOwnerFile($feed['body']), 'The feed ' . $feedPath . ' shows them as written, and no file of the owner\'s');
+    }
+    $federated = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        bts_out((string)(bms_activitypub_post_object(bms_find_database_content_by_id((int)$arguments['id'], ['published']), 'https://example.test')['content'] ?? ''));
+        PHP, ['id' => $postId]);
+    bts_check(str_contains($federated, $written[0]) && !$showsOwnerFile($federated), 'The copy sent to ActivityPub followers shows them as written (' . bts_show($sources($federated)) . ')');
+    $read = $api('/api/v1/stream/posts.php?id=' . $postId . '&include_html=1');
+    $readHtml = (string)($read['json']['post']['content']['html'] ?? '');
+    bts_check($read['status'] === 200 && $sources($readHtml) === $written, 'The read API\'s HTML shows them as written (' . bts_show($sources($readHtml)) . ')');
+
+    // The editor's panes show the post as it is shown, so the Visual pane,
+    // saved as it was shown, keeps the images as written.
+    $panes = static function (string $html) use ($sources): array {
+        $document = new DOMDocument();
+        libxml_use_internal_errors(true);
+        $document->loadHTML('<?xml encoding="UTF-8">' . $html);
+        libxml_clear_errors();
+        $xpath = new DOMXPath($document);
+        $read = static fn(string $query): array => ($node = $xpath->query($query)->item(0)) === null ? ['missing'] : $sources($document->saveHTML($node));
+        return ['visual' => $read('//*[@id="visual-editor"]'), 'preview' => $read('//*[@data-editor-preview]')];
+    };
+    $editor = bts_request($site, '/admin/edit.php?id=' . $postId, $owner);
+    bts_check($editor['status'] === 200 && $panes($editor['body']) === ['visual' => $written, 'preview' => $written], 'The editor\'s Visual and Preview panes show them as written (' . bts_show($panes($editor['body'])) . ')');
+    $form = bts_form_fields($editor['body'], 'id="stream-editor-form"');
+    $preview = bts_request($site, '/admin/preview-current.php', $owner, $form);
+    bts_check($preview['status'] === 200 && $sources($preview['body']) === $written, 'Preview in New Tab shows them as written (' . bts_show($sources($preview['body'])) . ')');
+
+    // The owner's saves keep the mark: the full editor, whose form does not
+    // hold it, and Quick edit.
+    $saved = bts_request($site, '/admin/edit.php?id=' . $postId, $owner, $form);
+    bts_check($saved['status'] === 302 && $marked($row($postId)), 'Saving the post in the full editor keeps its mark (HTTP ' . $saved['status'] . ')');
+    $jar = [];
+    bts_check($sources(bts_request($site, $url, $jar)['body']) === $written, 'After that save, its page still shows the images as written');
+    $quick = bts_request($site, '/admin/stream-quick-edit.php', $owner, ['csrf_token' => bts_token($editor['body']), 'post_id' => (string)$postId, 'body' => $content . "\n\nEdited."], ['headers' => ['Accept: application/json', 'X-Requested-With: XMLHttpRequest']]);
+    $quickJson = json_decode($quick['body'], true);
+    $quickHtml = is_array($quickJson) ? (string)($quickJson['body_html'] ?? '') : '';
+    bts_check($quick['status'] === 200 && $sources($quickHtml) === $written && $marked($row($postId)), 'Quick edit saves the post, shows its images as written, and keeps its mark (' . bts_show($sources($quickHtml)) . ')');
+
+    // An export carries the mark, and an import keeps it.
+    $imported = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        require_once __DIR__ . '/_bonumark_stream/app/portability.php';
+        require_once __DIR__ . '/_bonumark_stream/app/importers/MarkdownImporter.php';
+        $document = bms_portability_export_document(bms_find_database_content_by_id((int)$arguments['id'], ['published']));
+        $file = tempnam(sys_get_temp_dir(), 'bms-import-');
+        file_put_contents($file, preg_replace('/^slug: .*$/m', 'slug: "camera-roll-imported"', $document, 1));
+        $preview = (new BMS_MarkdownImporter())->importPreview(['name' => 'camera-roll.md', 'tmp_name' => $file]);
+        @unlink($file);
+        $context = bms_import_commit_context('published', true, 'skip', 'remote');
+        $summary = bms_import_empty_summary();
+        $result = isset($preview->items[0]) ? bms_import_commit_item($preview->items[0], $context, $summary) : [];
+        bts_out(['document' => $document, 'post_id' => (int)($result['post_id'] ?? 0)]);
+        PHP, ['id' => $postId]);
+    bts_check(str_contains((string)($imported['document'] ?? ''), "\nremote_api: \"1\"\n"), 'The post\'s export document carries remote_api: "1"');
+    $importedId = (int)($imported['post_id'] ?? 0);
+    bts_check($importedId > 0 && $marked($row($importedId)), 'A Markdown import of that document keeps the mark (post ' . $importedId . ')');
+    $jar = [];
+    $importedPage = bts_request($site, '/stream/camera-roll-imported/', $jar);
+    bts_check($importedPage['status'] === 200 && $sources($importedPage['body']) === $written, 'The imported post shows the images as written (' . bts_show($sources($importedPage['body'])) . ')');
+
+    // The owner's own posts keep finding library files by upload name.
+    $ownPost = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+        $page = bms_parse_markdown_string(bms_build_markdown_document(['title' => 'My camera', 'slug' => 'my-camera', 'status' => 'published', 'content_type' => 'stream', 'date' => '2026-12-15'], $arguments['content']));
+        bms_upsert_database_content($page, 'published', 'my-camera.md', $owner);
+        bts_out('/stream/my-camera/');
+        PHP, ['content' => $content]);
+    $jar = [];
+    $own = bts_request($site, $ownPost, $jar);
+    bts_check($own['status'] === 200 && array_map('basename', $sources($own['body'])) === $ownerFiles, 'The owner\'s own post with the same images shows the owner\'s files, found by their upload names (' . bts_show($sources($own['body'])) . ')');
+});
+
 bts_finish('Media library names test');

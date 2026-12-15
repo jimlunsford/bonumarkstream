@@ -138,7 +138,7 @@ function bms_render_page(array $page): string
     $titleRaw = trim((string)($page['title'] ?? 'Untitled Page')) ?: 'Untitled Page';
     $seoTitleRaw = bms_page_seo_title($page);
     $descriptionRaw = bms_page_seo_description($page);
-    $bodyHtml = bms_markdown_to_html((string)($page['body'] ?? ''), true);
+    $bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page['body'] ?? ''), true));
     $robotsDirective = bms_page_robots_directive($page);
     $robotsMeta = $robotsDirective !== '' ? '<meta name="robots" content="' . htmlspecialchars($robotsDirective, ENT_QUOTES, 'UTF-8') . '">' : '';
 

@@ -799,7 +799,9 @@ function bms_stream_card_view_data(array $page, bool $single = false, int $index
 
 function bms_render_stream_card(array $page, bool $single = false, int $index = 0, bool $pinned = false): string
 {
-    $render = static fn(): string => (string)bms_render_public_theme_template('card', bms_stream_card_view_data($page, $single, $index, $pinned));
+    // The card finds library files by the post's own rule for names
+    // (bms_content_with_media_names()).
+    $render = static fn(): string => (string)bms_content_with_media_names($page, static fn(): string => (string)bms_render_public_theme_template('card', bms_stream_card_view_data($page, $single, $index, $pinned)));
     // A single post's first image loads at once, with high priority.
     return $single ? bms_with_first_image_priority($render) : $render();
 }
@@ -927,7 +929,7 @@ function bms_render_stream_single(array $page): string
             $publishedMeta .= '<meta property="article:author" content="' . htmlspecialchars($authorProfileAbsolute, ENT_QUOTES, 'UTF-8') . '">';
         }
     }
-    $imageUrl = bms_stream_media_absolute_url($page);
+    $imageUrl = (string)bms_content_with_media_names($page, static fn(): string => bms_stream_media_absolute_url($page));
     $imageMime = $imageUrl !== '' ? bms_stream_media_mime_from_url((string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? '')) : '';
     // A post without a featured image shows the Site identity share image.
     $imageMeta = bms_public_share_image_tags($imageUrl !== '' && str_starts_with($imageMime, 'image/') ? ['url' => $imageUrl] : []);
@@ -1165,7 +1167,7 @@ function bms_render_rss_feed_items(array $items, string $feedType = 'stream'): s
         $publishedTime = bms_stream_public_datetime_timestamp($page) ?? time();
         $newest = max($newest ?? $publishedTime, $publishedTime);
         $description = bms_stream_seo_description($page);
-        $bodyHtml = bms_markdown_to_html((string)($page['body'] ?? ''));
+        $bodyHtml = (string)bms_content_with_media_names($page, static fn(): string => bms_markdown_to_html((string)($page['body'] ?? '')));
         if ($bodyHtml === '') {
             $bodyHtml = '<p>' . htmlspecialchars($description, ENT_QUOTES, 'UTF-8') . '</p>';
         }
