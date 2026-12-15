@@ -1551,8 +1551,10 @@ function bms_api_remove_embedded_media(array $items): void
  * Content sent through the Remote API names a Media Library file only by
  * the file's stored name or its /media/ address (bms_media_name_rule()). A
  * saved post is shown as the owner's own content is, which also takes the
- * name a file was uploaded with, so content whose images would show a
- * library file by another name is refused before anything is saved.
+ * name a file was uploaded with, so a body whose images would show a
+ * library file by another name is refused before anything is saved. The
+ * check reads the whole body a post will be saved with: the content, and
+ * each embed's caption (bms_api_check_remote_post_body()).
  */
 function bms_api_check_media_names(string $body): void
 {
@@ -1894,10 +1896,11 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
     $content = bms_api_string_field($payload, ['content', 'body', 'body_markdown'], 0);
     $content = str_replace(["\r\n", "\r"], "\n", $content);
     $content = trim($content);
+    // Content alone first, so a post refused for its own images downloads no import.
     bms_api_check_media_names($content);
 
     // The whole post is checked before its embedded media is stored, with the embeds its uploads
-    // and imports will have: a refused post stores nothing.
+    // and imports will have, their captions included: a refused post stores nothing.
     $plan = bms_api_embedded_media_plan($payload, $token);
     $checked = false;
     try {
@@ -1936,9 +1939,13 @@ function bms_api_create_remote_stream_post(array $payload, array $token, string 
 }
 
 /**
- * The body of a remote post: $content with the Markdown of $embeds when
- * they are shown inline. Refused when it is empty with no gallery
- * (content_required) or longer than 5,000 characters (content_too_large).
+ * The body of a remote post: $content with the Markdown of $embeds, each
+ * with its caption, when they are shown inline. Refused when it is empty
+ * with no gallery (content_required), longer than 5,000 characters
+ * (content_too_large), or when an image in it, in the content or in a
+ * caption, names a library file by another name than its stored name or
+ * its /media/ address (media_name_not_allowed,
+ * bms_api_check_media_names()).
  */
 function bms_api_check_remote_post_body(string $content, array $embeds, string $display, string $position): string
 {
@@ -1951,6 +1958,7 @@ function bms_api_check_remote_post_body(string $content, array $embeds, string $
     if ($bodyLength > 5000) {
         throw new BMS_Api_Exception('Remote posts must be 5,000 characters or fewer, including any embedded media.', 413, 'content_too_large');
     }
+    bms_api_check_media_names($body);
     return $body;
 }
 

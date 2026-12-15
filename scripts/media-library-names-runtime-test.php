@@ -21,6 +21,14 @@
  *   image names a library file by the name it was uploaded with, as a draft
  *   and as a published post. Content that names files by their stored names
  *   or their /media/ addresses is published and shows those files.
+ * - Captions are content too. For a token without media:read, the API
+ *   refuses, with HTTP 422, storing no post and no media, a post whose
+ *   embed has a caption with an image that names a library file by its
+ *   upload name: an upload's caption, as Markdown and as a raw <img>; a
+ *   caption given with a reference to the token's own upload; the caption
+ *   that upload was stored with; and, checked the way a request checks it
+ *   with a file in place of the download, an import's caption. A caption
+ *   that names a file by its stored name is published and shows that file.
  *
  * BMS_MEDIA_NAMES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -44,7 +52,7 @@ $site = bts_site_start([
     'config' => [
         'site_name' => 'Media Names Fixture', 'site_tagline' => 'Media names',
         'remote_posting_enabled' => '1', 'remote_posting_direct_publish_enabled' => '1',
-        'remote_posting_rate_limit_per_minute' => '600',
+        'remote_posting_rate_limit_per_minute' => '600', 'remote_media_upload_enabled' => '1',
     ],
     'accounts' => ['commenter' => 'commenter'],
 ]);
@@ -195,6 +203,102 @@ bts_section('The Remote API', static function () use ($site, $prefix, $paths, $s
     $shown = $sources($page['body']);
     bts_check($page['status'] === 200 && in_array('/' . $paths['holiday'], $shown, true) && in_array('/' . $paths['cliff'], $shown, true), 'The published post shows the files named by stored name and by /media/ address (' . bts_show($shown) . ')');
     bts_check(in_array('https://cdn.example.org/b.png', $shown, true), 'The published post shows an image whose name only starts like stored names at its written address (' . bts_show($shown) . ')');
+});
+
+bts_section('Captions in Remote API posts', static function () use ($site, $prefix, $paths, $sources): void {
+    $token = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+        bts_out((string)(bms_api_create_token('Uploads', ['status:read', 'stream:draft', 'stream:publish', 'media:upload'], null, $owner)['plain_token'] ?? ''));
+        PHP);
+    bts_expect(strlen($token) > 30, 'A token that can publish and upload, without media:read, exists');
+    $send = static function (string $path, array $payload) use ($site, $token): array {
+        $jar = [];
+        $response = bts_request($site, $path, $jar, null, [
+            'method' => 'POST', 'body' => (string)json_encode($payload, JSON_UNESCAPED_SLASHES),
+            'headers' => ['Authorization: Bearer ' . $token, 'Content-Type: application/json'],
+        ]);
+        $json = json_decode($response['body'], true);
+        return ['status' => $response['status'], 'json' => is_array($json) ? $json : [], 'body' => $response['body']];
+    };
+    // A real image: the API refuses a known one-pixel placeholder.
+    $image = (string)bts_run($site, <<<'PHP'
+        $canvas = imagecreatetruecolor(12, 9);
+        imagefilledrectangle($canvas, 0, 0, 11, 8, imagecolorallocate($canvas, 40, 120, 200));
+        ob_start();
+        imagepng($canvas);
+        bts_out(base64_encode((string)ob_get_clean()));
+        PHP);
+    $upload = static fn(string $caption): array => ['filename' => 'harbor-walk.png', 'content_base64' => $image, 'alt_text' => 'Harbor walk', 'caption' => $caption];
+    $count = static fn(string $table): int => (int)bts_run($site, 'bts_out((int)$pdo->query("SELECT COUNT(*) FROM `{$prefix}' . $table . '`")->fetchColumn());');
+    $refusedBy = static function (array $answer): bool {
+        $error = is_array($answer['json']['error'] ?? null) ? $answer['json']['error'] : [];
+        return $answer['status'] === 422 && (string)($error['code'] ?? '') === 'media_name_not_allowed';
+    };
+
+    // The token's own upload, through the media endpoint, to reference.
+    $own = $send('/api/v1/media.php', $upload('Taken at noon.'));
+    $ownId = (int)($own['json']['media']['media_id'] ?? 0);
+    bts_expect(in_array($own['status'], [200, 201], true) && $ownId > 0, 'The token uploads an image of its own (' . bts_show(substr($own['body'], 0, 200)) . ')');
+    $ownNamed = $send('/api/v1/media.php', $upload('![x](field-notes.png)'));
+    $ownNamedId = (int)($ownNamed['json']['media']['media_id'] ?? 0);
+    bts_expect(in_array($ownNamed['status'], [200, 201], true) && $ownNamedId > 0, 'The token uploads an image of its own whose stored caption names a library file by its upload name (' . bts_show(substr($ownNamed['body'], 0, 200)) . ')');
+
+    $posts = $count('posts');
+    $media = $count('media');
+    foreach ([
+        "an upload's caption, as Markdown" => ['content' => 'Walk', 'media_upload' => $upload('![x](field-notes.png)')],
+        "an upload's caption, as a raw <img>" => ['content' => 'Walk', 'media_upload' => $upload('<img src="field-notes.png" alt="">')],
+        "an upload's caption, by an address on another site" => ['content' => 'Walk', 'media_upload' => $upload('![x](https://cdn.example.org/field-notes.png)')],
+        'a caption given with a reference to its own upload' => ['content' => 'Walk', 'media_items' => [['media_id' => $ownId, 'caption' => '![x](field-notes.png)']]],
+        'the caption its own upload was stored with' => ['content' => 'Walk', 'media_id' => $ownNamedId],
+        "an upload's caption, in a draft" => ['content' => 'Walk', 'media_upload' => $upload('![x](field-notes.png)'), 'status' => 'draft'],
+    ] as $label => $payload) {
+        $payload += ['status' => 'published', 'confirm_publish' => true];
+        $answer = $send('/api/v1/stream/posts.php', $payload);
+        bts_check($refusedBy($answer), 'The API refuses a post whose image in ' . $label . ' names a library file by its upload name, with HTTP 422 media_name_not_allowed (HTTP ' . $answer['status'] . ', ' . bts_show(substr($answer['body'], 0, 200)) . ')');
+    }
+    bts_check($count('posts') === $posts, 'The refused posts save no post');
+    bts_check($count('media') === $media, 'The refused posts store no media');
+
+    // An import's caption: the request downloads the image first, which a
+    // test cannot do from a public host, so its downloaded file is stood in
+    // for and the post is checked as bms_api_create_remote_stream_post()
+    // checks it before anything is stored.
+    $import = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        $results = [];
+        foreach (['named' => '![x](field-notes.png)', 'raw' => '<img src="field-notes.png" alt="">', 'stored' => '![x](' . $arguments['stored'] . ')'] as $key => $caption) {
+            $file = tempnam(sys_get_temp_dir(), 'bms-import-');
+            file_put_contents($file, base64_decode($arguments['image']));
+            $payload = ['image_url' => 'https://images.example.org/harbor-walk.png', 'alt_text' => 'Harbor walk', 'caption' => $caption];
+            $plan = ['display' => 'inline', 'position' => 'after', 'items' => [[
+                'payload' => $payload, 'source' => 'imported', 'url' => $payload['image_url'],
+                'file' => ['name' => 'harbor-walk.png', 'type' => 'image/png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file)],
+            ]]];
+            $plan['items'][0]['embed'] = bms_api_planned_embed($payload, $plan['items'][0]['file'], 'imported');
+            try {
+                bms_api_check_remote_post_body('Walk', array_column($plan['items'], 'embed'), $plan['display'], $plan['position']);
+                $results[$key] = 'accepted';
+            } catch (BMS_Api_Exception $e) {
+                $results[$key] = $e->statusCode . ' ' . $e->apiCode;
+            } finally {
+                @unlink($file);
+            }
+        }
+        bts_out($results);
+        PHP, ['image' => $image, 'stored' => basename($paths['holiday'])]);
+    bts_check(($import['named'] ?? '') === '422 media_name_not_allowed', "The API refuses a post whose image in an import's caption names a library file by its upload name (" . bts_show($import['named'] ?? null) . ')');
+    bts_check(($import['raw'] ?? '') === '422 media_name_not_allowed', "The API refuses a post whose raw <img> in an import's caption names a library file by its upload name (" . bts_show($import['raw'] ?? null) . ')');
+    bts_check(($import['stored'] ?? '') === 'accepted', "The API accepts a post whose image in an import's caption names a library file by its stored name (" . bts_show($import['stored'] ?? null) . ')');
+
+    $accepted = $send('/api/v1/stream/posts.php', ['content' => 'Walk', 'media_upload' => $upload('![H](' . basename($paths['holiday']) . ')'), 'status' => 'published', 'confirm_publish' => true]);
+    $url = (string)($accepted['json']['post']['public_url'] ?? '');
+    bts_expect(in_array($accepted['status'], [200, 201], true) && $url !== '', "The API publishes a post whose upload's caption names a library file by its stored name (" . bts_show(substr($accepted['body'], 0, 200)) . ')');
+    $jar = [];
+    $page = bts_request($site, (string)parse_url($url, PHP_URL_PATH), $jar);
+    bts_check($page['status'] === 200 && in_array('/' . $paths['holiday'], $sources($page['body']), true), "The published post shows the file its upload's caption names by its stored name (" . bts_show($sources($page['body'])) . ')');
+    bts_check(!in_array('/' . $paths['notes'], $sources($page['body']), true), 'The published post shows no file named by its upload name');
 });
 
 bts_finish('Media library names test');

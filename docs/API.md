@@ -200,7 +200,7 @@ Required scopes:
 | Post with `media_upload`, `media_uploads`, or a URL import (`media_import`, `media_imports`, `media_import_url`, `image_url`, or `remote_image_url`) | Post scopes above plus `media:upload` |
 | Post that embeds library media the token did not upload | Post scopes above plus `media:read` |
 
-An image in `content` names a media library file by its `/media/` address or by the file name the library keeps it under, such as the `url` or `filename` a media response gives. A request whose content names a library file by the name it was uploaded with is refused with `media_name_not_allowed`, and nothing is saved. An image whose address names no library file, such as one on another site, is kept as written.
+An image in `content`, or in the `caption` of embedded media shown inline, names a media library file by its `/media/` address or by the file name the library keeps it under, such as the `url` or `filename` a media response gives. A caption joins the post's Markdown after its media, so it is read as content is, and so is the caption a referenced item was stored with. A request whose content or caption names a library file by the name it was uploaded with is refused with `media_name_not_allowed`, and nothing is saved. An image whose address names no library file, such as one on another site, is kept as written.
 
 ### Create draft request
 
@@ -582,7 +582,7 @@ Error codes, by HTTP status:
 | `422` | `media_gallery_images_only` | A gallery item is not an image. |
 | `422` | `invalid_media_reference` | A media reference has neither `media_id` nor `media_url`, or its URL is not a Bonumark media item. |
 | `422` | `media_reference_not_found` | The referenced media ID or URL was not found, or the token has no `media:read` and did not upload it. |
-| `422` | `media_name_not_allowed` | An image in the content names a media library file by the name it was uploaded with, not by its `/media/` address or stored file name. |
+| `422` | `media_name_not_allowed` | An image in the content, or in the caption of embedded media shown inline, names a media library file by the name it was uploaded with, not by its `/media/` address or stored file name. |
 | `422` | `media_file_required` | A media upload that is not JSON, such as a multipart upload, has no file. |
 | `422` | `media_filename_required` | A JSON image upload has no file name. |
 | `422` | `media_content_required` | A JSON image upload has no base64 content. |
