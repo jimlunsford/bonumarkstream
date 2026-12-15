@@ -566,6 +566,11 @@ function bms_stream_media_view_data(array $page, array $options = []): ?array
     } elseif (str_starts_with($mime, 'video/')) {
         $type = 'video';
     }
+    // A player plays only what the site holds (bms_markdown_media_on_site()):
+    // audio or video on another site is a link to the file, as other files are.
+    if (($type === 'audio' || $type === 'video') && !bms_markdown_media_on_site($mediaUrl)) {
+        $type = 'file';
+    }
 
     $alt = bms_stream_media_item_alt($page, (string)($page['featured_media'] ?? $page['front_matter']['featured_media'] ?? ''), 1, 1);
     $imageAttributes = '';
