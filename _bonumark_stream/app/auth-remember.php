@@ -306,6 +306,11 @@ function bms_restore_remembered_login(): bool
     if (!empty($_SESSION['bms_logged_in']) && !empty($_SESSION['bms_user_id'])) {
         return true;
     }
+    // A request on a session that has just handed its sign-in to this device
+    // after it was idle (bms_session_handed_to_device()) is not signed in.
+    if (bms_session_handed_to_device()) {
+        return false;
+    }
     if (!bms_remember_login_enabled()) {
         bms_clear_remember_cookie();
         return false;

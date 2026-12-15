@@ -46,6 +46,12 @@ try {
     bms_verify_csrf();
     $action = (string)($_POST['action'] ?? 'save');
     $key = (string)($_POST['key'] ?? '');
+    // Before a save leaves the editor, it asks whether the browser is still
+    // signed in and its form token still accepted (assets/editor.js).
+    if ($action === 'check') {
+        echo json_encode(['ok' => true]);
+        exit;
+    }
     if ($action === 'delete') {
         bms_delete_autosave($key);
         echo json_encode(['ok' => true]);

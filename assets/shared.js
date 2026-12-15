@@ -19,6 +19,14 @@
  *   startHeartbeat(endpoint, token)
  *                               asks the scheduled-post runner at endpoint to
  *                               publish what is due, every 30 seconds
+ *   isSignInPage(response)      true when a fetch answer is Admin's sign-in
+ *                               page, where a request that needs a sign-in
+ *                               is sent while signed out
+ *   adminPageToken(url)         the form token the Admin page at url carries
+ *                               when it opens now: '' when signed out, null
+ *                               when the page could not be read
+ *   useToken(token)             gives every form on the page token, after the
+ *                               browser has been signed in again
  *   loadScript(declared, path)  loads the core script at path, from the
  *                               address declared, once
  */
@@ -136,6 +144,60 @@
     window.setInterval(ping, 30000);
   }
 
+  // Whether a fetch answer is Admin's sign-in page. A request that needs a
+  // sign-in, sent while the browser is signed out, is sent on to it; a fetch
+  // follows the redirect and answers with the page.
+  function isSignInPage(response) {
+    if (!response || !response.redirected || !response.url) {
+      return false;
+    }
+    try {
+      return /\/admin\/login\.php$/.test(new URL(response.url).pathname);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // The form token the Admin page at url carries when it opens now, from its
+  // body's data-scheduled-runner-csrf: after a remembered device has signed
+  // this browser back in, or a sign-in in another tab, a page opened before
+  // carries the earlier sign-in's token, which is refused. Resolves to ''
+  // when the browser is signed out, and to null when the page could not be
+  // read.
+  function adminPageToken(url) {
+    if (!window.fetch || !window.DOMParser) {
+      return Promise.resolve(null);
+    }
+    return window.fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
+      if (isSignInPage(response)) {
+        return '';
+      }
+      if (!response.ok) {
+        return null;
+      }
+      return response.text().then(function (html) {
+        var page = new window.DOMParser().parseFromString(html, 'text/html');
+        var token = page.body ? page.body.getAttribute('data-scheduled-runner-csrf') || '' : '';
+        return token !== '' ? token : null;
+      });
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  // Gives every form on the page token, in its csrf_token field, and the
+  // Admin heartbeat too (the body's data-scheduled-runner-csrf): after a
+  // remembered device or a sign-in in another tab has signed the browser in
+  // again, the server refuses the token the page opened with.
+  function useToken(token) {
+    document.querySelectorAll('input[name="csrf_token"]').forEach(function (field) {
+      field.value = token;
+    });
+    if (document.body && document.body.hasAttribute('data-scheduled-runner-csrf')) {
+      document.body.setAttribute('data-scheduled-runner-csrf', token);
+    }
+  }
+
   // Loads the core script at path below the Bonumark base, such as
   // 'assets/stream-owner.js', from the address a core element declares for
   // it: the same-origin address of that file, with the version query that
@@ -178,6 +240,9 @@
     csrfToken: csrfToken,
     setStatus: setStatus,
     startHeartbeat: startHeartbeat,
+    isSignInPage: isSignInPage,
+    adminPageToken: adminPageToken,
+    useToken: useToken,
     loadScript: loadScript
   };
 }());

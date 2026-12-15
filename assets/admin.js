@@ -491,9 +491,10 @@
     if (!body) {
       return;
     }
-    const csrf = body.getAttribute('data-scheduled-runner-csrf') || '';
+    // Read for each request: the editor renews it after a remembered device
+    // has signed this browser back in.
     window.BonumarkShared.startHeartbeat(body.getAttribute('data-scheduled-runner-url') || '', function () {
-      return csrf;
+      return body.getAttribute('data-scheduled-runner-csrf') || '';
     });
   }
 

@@ -682,6 +682,52 @@
           }).finally(function () { refreshing = false; if (!background) { mount.setAttribute('aria-busy', 'false'); } });
       }
 
+      // Says, above the form, why the comment in it was not posted.
+      function commentNotice(form, message) {
+        mount.querySelectorAll('[data-comment-kept]').forEach(function (earlier) { earlier.remove(); });
+        var note = document.createElement('p');
+        note.className = 'comment-notice';
+        note.setAttribute('role', 'alert');
+        note.setAttribute('data-comment-kept', '');
+        note.textContent = message;
+        form.insertAdjacentElement('beforebegin', note);
+      }
+
+      // A comment the server refused with an answer that is not the comments
+      // panel (a refused form token, or an error page) keeps its form and its
+      // text. The panel is read as it opens now: when the browser has been
+      // signed in again since it opened, by a remembered device or in another
+      // tab, the panel opens again with the new sign-in's token and resolves
+      // to its form, with the text, to send once more. Signed out, the
+      // commenter is told so.
+      function keepRefusedComment(form, savedBody) {
+        var url = endpoint + (endpoint.indexOf('?') === -1 ? '?' : '&') + 'slug=' + encodeURIComponent(slug);
+        return fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
+          return response.ok ? response.text() : '';
+        }).catch(function () {
+          return '';
+        }).then(function (html) {
+          var panel = html && window.DOMParser ? new window.DOMParser().parseFromString(html, 'text/html') : null;
+          var openedForm = panel ? panel.querySelector('[data-comment-form]') : null;
+          var openedToken = shared.csrfToken(openedForm);
+          if (openedToken !== '' && openedToken !== shared.csrfToken(form)) {
+            mount.innerHTML = html;
+            bindCommentForm();
+            var nextForm = mount.querySelector('[data-comment-form]');
+            var nextBody = nextForm ? nextForm.querySelector('textarea') : null;
+            if (nextBody) { nextBody.value = savedBody; }
+            syncRenderedCount();
+            return nextForm;
+          }
+          var signedOut = !!(panel && !openedForm && panel.querySelector('[data-public-comment-count] .comment-note a'));
+          commentNotice(form, signedOut
+            ? 'You are signed out, so your comment was not posted. It is still here. Sign in again in another tab, then post it.'
+            : 'Comment could not be posted right now. It is still here.');
+          announce('');
+          return null;
+        });
+      }
+
       function bindCommentForm() {
         var form = mount.querySelector('[data-comment-form]');
         if (!form || form.dataset.commentFormInitialized === '1') { return; }
@@ -696,6 +742,7 @@
           var savedBody = textarea ? textarea.value : '';
           var submit = form.querySelector('button[type="submit"]');
           var original = submit ? submit.textContent : '';
+          var sendAgain = null;
           mount.setAttribute('aria-busy', 'true'); announce('Posting comment.');
           if (submit) { submit.disabled = true; submit.textContent = 'Posting...'; }
           fetch(coreEndpoint(form.getAttribute('action'), ['comments.php']) || endpoint, {
@@ -703,6 +750,10 @@
           }).then(function (response) {
             return response.text().then(function (html) { return { html: html, ok: response.ok }; });
           }).then(function (result) {
+            // The comments panel always carries data-public-comment-count.
+            if (!result.ok && result.html.indexOf('data-public-comment-count') === -1) {
+              return keepRefusedComment(form, savedBody).then(function (nextForm) { sendAgain = nextForm; });
+            }
             publicInteractionEpoch++;
             var restoreFocus = form.contains(document.activeElement);
             mount.innerHTML = result.html;
@@ -725,6 +776,9 @@
             submitting = false;
             mount.setAttribute('aria-busy', 'false');
             if (submit) { submit.disabled = false; submit.textContent = original || 'Post Comment'; }
+            if (sendAgain && sendAgain.isConnected) {
+              if (sendAgain.requestSubmit) { sendAgain.requestSubmit(); } else { sendAgain.dispatchEvent(new Event('submit', { cancelable: true })); }
+            }
           });
         });
       }

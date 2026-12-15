@@ -141,11 +141,13 @@ bms_account_section('Session credential generation', static function (): void {
     bms_bind_login_session(['id' => 9, 'session_version' => 5]);
     $signedInAt = $_SESSION['bms_signed_in_at'] ?? null;
     $token = $_SESSION['csrf_token'] ?? null;
-    bms_account_check('Signing in records the account, its generation, this install and when it signed in', array_diff_key($_SESSION, ['bms_signed_in_at' => true, 'csrf_token' => true]) === ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5, 'bms_install' => bms_session_install_fingerprint()]
+    $activeAt = $_SESSION['bms_active_at'] ?? null;
+    bms_account_check('Signing in records the account, its generation, this install and when it signed in', array_diff_key($_SESSION, ['bms_signed_in_at' => true, 'csrf_token' => true, 'bms_active_at' => true]) === ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5, 'bms_install' => bms_session_install_fingerprint()]
         && is_int($signedInAt) && $signedInAt >= $before && $signedInAt <= time() && bms_session_signed_in_at() === $signedInAt);
+    bms_account_check('Signing in notes the time of the session\'s latest request', is_int($activeAt) && $activeAt >= $before && $activeAt <= time());
     bms_account_check('Signing in gives the session a new form token', is_string($token) && preg_match('/^[a-f0-9]{64}$/', $token) === 1 && $token !== str_repeat('a', 64));
     bms_clear_login_session();
-    bms_account_check('Signing out forgets the account, this install and when it signed in', array_keys($_SESSION) === ['csrf_token'] && bms_session_signed_in_at() === 0);
+    bms_account_check('Signing out forgets the account, this install and when it signed in', array_keys($_SESSION) === ['csrf_token', 'bms_active_at'] && bms_session_signed_in_at() === 0);
     $signedIn = ['bms_logged_in' => true, 'bms_user_id' => 9, 'bms_session_version' => 5, 'bms_signed_in_at' => 1767323045, 'csrf_token' => str_repeat('b', 64)];
     $_SESSION = $signedIn + ['bms_install' => bms_session_install_fingerprint()];
     bms_end_sign_in_of_another_install();
