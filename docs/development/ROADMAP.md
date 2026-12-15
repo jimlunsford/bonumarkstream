@@ -22,13 +22,13 @@ Other records:
 
 ## Current State
 
-As of 2026-12-14:
+As of 2026-12-15:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.7 (`2e25085`), a development build. Not a public release.
-- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–66F) is unreleased.
+- **`main`:** `VERSION` reads 0.8.7. Everything merged since v0.8.7 (Works 49–66G) is unreleased.
 - **Next build number:** 0.8.8.
-- **Active Work:** none. The closing audit's fixes are done, in Works 66A to 66D, and the follow-ups, in Works 66E and 66F. Next: the final strict rehearsal and the closing audit's rerun, then the build. The 65+ block is done, the compatibility pass for the custom theme is done ([`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) 2.2.0), and the closing audit ran.
+- **Active Work:** none. The closing audit's fixes are done, in Works 66A to 66D, and the follow-ups, in Works 66E to 66G. Next: the final strict rehearsal and the closing audit's rerun, then the build. The 65+ block is done, the compatibility pass for the custom theme is done ([`jimlunsford/microblog-stream-theme`](https://github.com/jimlunsford/microblog-stream-theme) 2.2.0), and the closing audit ran.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -76,6 +76,7 @@ As of 2026-12-14:
 | 66D | [#114](https://github.com/jimlunsford/bonumarkstream/pull/114) | Code health, the bundled theme, docs and release tooling from the closing audit: the media picker uploads a file once and inserts it once; Midnight Ledger 1.9.11 draws a 2px outline in its accent around every control reached with Tab, its current-page links follow the accent, and selectors for markup core never emits are gone; every Admin color comes from its tokens, and core's error text reads at 4.5:1 or more; Find nearby works again after a location failure, a refused Like is sent once, the Profile photo Move buttons keep keyboard focus, and the autosave label shows the right time; Trash names the site's time zone; moving a Page to Trash is one step and keeps its text; Compare opens long posts, with a plainer view past 1,000,000 line pairs; code spans and fenced code stay as typed; audio and video on other sites show as links; with ActivityPub on, an edit withdraws the text it replaced; feeds leave out characters XML does not allow, and search results are not indexed; mbstring is required, and the installer and System Check say so; likes and mobile sharing check the site's host as sign-in does, so they work behind a proxy; imports download an item's images before writing it; the Markdown link check runs in the lint jobs; a build no longer depends on the builder's git settings; the upgrade check also compares the media, commenter, comment and place it creates, the settings, `config.php` and a custom theme, and the docs name the versions it tests; the docs, code comments and help text say what the code does, among them that the Database and Full exports hold a copy of the whole database, accounts and password hashes included; Theme Health warns about a theme with no stylesheet |
 | 66E | [#115](https://github.com/jimlunsford/bonumarkstream/pull/115) | Follow-ups to the closing audit: the Following page shows audio and video on other sites as links, as posts do; a Remote API post that was saved before its request failed keeps the request's idempotency key, so a retry with that key gets the same answer and creates no second post; the loops that counted down, in link recovery, Editor Recovery, front matter and the importers, now count up, as PHP's JIT can compute such loops wrongly |
 | 66F | [#116](https://github.com/jimlunsford/bonumarkstream/pull/116) | Follow-ups to the closing audit: a sign-in, the owner's or a commenter's, ends when it has gone longer than PHP's `session.gc_maxlifetime` without a request (24 minutes unless the host sets another value), whether or not the host's session cleanup runs, and a remembered device signs the browser back in; the full editor, the Stream composer and a comment form keep the text being written when a sign-in ends; an upgrade backup's copy of `config.php` is never easier to read than `config.php`; a post's featured audio and video on other sites show as links; Recent API activity lists post requests that end in the general 500 |
+| 66G | [#117](https://github.com/jimlunsford/bonumarkstream/pull/117) | Follow-ups to the closing audit: Recent API activity also lists reads of the Stream, media uploads and media imports that end in the general 500; Quick edit keeps an edit across the end of a sign-in: signed in again by a remembered device, it saves; signed out, it stays open with the edit and says so, the browser keeps the edit until it is saved or cancelled, and Quick edit opens with it the next time the post shows while the owner is signed in; signing out deletes the browser's copy |
 
 ### Left Before The Build
 
@@ -87,7 +88,7 @@ In order. Details are in the Backlog.
 
 ### Gates
 
-- **The closing audit:** it ran; every finding is fixed, in Works 66A to 66F, or explicitly decided. It is run again before the build.
+- **The closing audit:** it ran; every finding is fixed, in Works 66A to 66G, or explicitly decided. It is run again before the build.
 - **The strict release path passes on the packaging branch.** That includes upgrades from every supported public release, run with each release's own upgrader.
 - **All eleven CI checks pass:** the path filter, the PHP 8.4 and 8.5 lint jobs, the six database setups, each of which passes only when all its parts pass, and the two JIT checks, which run the Editor Recovery tests on PHP 8.4 and 8.5 with opcache's JIT in function mode.
 - **The owner gives a separate go for each of these:** the build, each delivery, and any public release, tag or "Latest" marker.
@@ -96,7 +97,7 @@ In order. Details are in the Backlog.
 
 In priority order. Status: **decided** (the owner approved it), **proposed** (planned, awaiting the owner), **idea** (not planned). Everything below is decided today.
 
-1. **The closing audit's fixes.** Decided, in Works 66A to 66D (see the Decision Log), and the follow-ups, in Works 66E and 66F. All six are done.
+1. **The closing audit's fixes.** Decided, in Works 66A to 66D (see the Decision Log), and the follow-ups, in Works 66E to 66G. All seven are done.
 2. **The final strict rehearsal and the closing audit's rerun.** Decided. Then the build.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
