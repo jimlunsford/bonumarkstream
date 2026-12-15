@@ -7,7 +7,10 @@
  *   always needs with 403, before the body is read. The scopes a post's
  *   body asks for are checked once it has been.
  * - The audit log records only requests with a token that matches an active
- *   token, none while the API is off, and removes rows after 90 days.
+ *   token, none while the API is off, and removes rows after 90 days. A
+ *   post request that ends in the general 500 is recorded as one refused
+ *   with the API's own answer is: remote_draft_error, remote_publish_error
+ *   or remote_schedule_error, with the code server_error (Work 66F).
  * - The rate limit counts each endpoint once, however its address is
  *   spelled.
  * - An idempotency key still processing past its expiry is free again.
@@ -188,6 +191,41 @@ bts_section('The audit log records only requests with a matching token, for 90 d
     $request('/api/v1/status', '', $full, 'GET', '');
     $aged = $pdo->query("SELECT event FROM `{$prefix}api_audit_log` WHERE event LIKE 'aged%' ORDER BY event")->fetchAll(PDO::FETCH_COLUMN) ?: [];
     bts_check($aged === ['aged_89'], 'Recording a request removes the rows older than 90 days and keeps the younger (left: ' . implode(', ', $aged) . ')');
+});
+
+bts_section('A post request that ends in the general 500 is in the audit log', static function () use ($pdo, $prefix, $json, $full): void {
+    $row = static function (string $requestId) use ($pdo, $prefix): array {
+        $statement = $pdo->prepare("SELECT event, success, status_code, message FROM `{$prefix}api_audit_log` WHERE request_id = ? ORDER BY id DESC");
+        $statement->execute([$requestId]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    };
+    $show = static fn(array $rows): string => json_encode($rows, JSON_UNESCAPED_SLASHES) ?: '';
+
+    // An answer of the API's own is recorded as before.
+    $refusedId = 'audit-refused-' . bin2hex(random_bytes(4));
+    $refused = $json('/api/v1/stream/posts', ['content' => '', 'client_request_id' => $refusedId], $full);
+    $rows = $row($refusedId);
+    bts_check($refused['status'] === 422 && count($rows) === 1 && $rows[0]['event'] === 'remote_draft_error' && (int)$rows[0]['success'] === 0 && (int)$rows[0]['status_code'] === 422 && $rows[0]['message'] === 'content_required',
+        'A draft refused with 422 content_required is recorded as remote_draft_error, as before (' . $show($rows) . ')');
+
+    // Without its post_terms table the site saves each post, then fails to link it to its category.
+    foreach ([
+        'remote_draft_error' => ['label' => 'A draft', 'fields' => []],
+        'remote_publish_error' => ['label' => 'A post to publish', 'fields' => ['status' => 'published', 'confirm_publish' => true]],
+        'remote_schedule_error' => ['label' => 'A post to schedule', 'fields' => ['status' => 'scheduled', 'scheduled_at' => '2099-01-01T09:00']],
+    ] as $event => $case) {
+        $requestId = 'audit-500-' . bin2hex(random_bytes(4));
+        $pdo->exec("RENAME TABLE `{$prefix}post_terms` TO `{$prefix}post_terms_away`");
+        try {
+            $failed = $json('/api/v1/stream/posts', ['content' => $case['label'] . ' that ends in the general 500.', 'client_request_id' => $requestId] + $case['fields'], $full);
+        } finally {
+            $pdo->exec("RENAME TABLE `{$prefix}post_terms_away` TO `{$prefix}post_terms`");
+        }
+        $rows = $row($requestId);
+        bts_check($failed['status'] === 500 && ($failed['json']['error']['code'] ?? '') === 'server_error'
+            && count($rows) === 1 && $rows[0]['event'] === $event && (int)$rows[0]['success'] === 0 && (int)$rows[0]['status_code'] === 500 && $rows[0]['message'] === 'server_error',
+            $case['label'] . ' that ends in 500 server_error is recorded as ' . $event . ' with code server_error (HTTP ' . $failed['status'] . ', ' . $show($rows) . ')');
+    }
 });
 
 bts_section('An idempotency key still processing past its expiry is free again', static function () use ($site, $pdo, $prefix, $request, $full): void {

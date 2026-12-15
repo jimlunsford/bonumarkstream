@@ -57,7 +57,7 @@ A request without a token is never refused with `429`, and a request to `/api/v1
 
 ## Audit log
 
-Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. Creating and revoking a token in Admin are recorded too. Entries are kept for 90 days, then removed.
+Remote Posting's **Recent API activity** lists the latest entries of the API audit log. A request is recorded only when its token matches an active token, under that token: a request without a token, with a token that matches none, or sent while the API is disabled adds nothing to the log. A request to `POST /api/v1/stream/posts` that fails is recorded as `remote_draft_error`, `remote_publish_error` or `remote_schedule_error`, by the status it asked for, with its HTTP status and error code, `500 server_error` included. Creating and revoking a token in Admin are recorded too. Entries are kept for 90 days, then removed.
 
 ## Idempotency
 
