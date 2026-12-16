@@ -1,6 +1,6 @@
 # Bonumark Stream Roadmap
 
-The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-15.
+The project-level plan: where the code stands, what the next release holds, what comes after it, and the decisions that shape more than one piece of work. Last updated 2026-12-16.
 
 ## How To Use This File
 
@@ -22,13 +22,13 @@ Other records:
 
 ## Current State
 
-As of 2026-12-15:
+As of 2026-12-16:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
 - **Latest delivered build:** v0.8.8 (`ed365ec`), a development build, delivered 2026-12-15. Not a public release. It packages Works 49–66H.
 - **`main`:** `VERSION` reads 0.8.8.
 - **Next build number:** 0.8.9.
-- **Active Work:** none. The closing audit's fixes are done, in Works 66A to 66H, and the closing gate is closed. v0.8.8 is built and delivered. Next: the owner's call on a public release, then 0.8.9.
+- **Active Work:** none. Work 67, the first Work since v0.8.8, rewrote the README (see Done Since v0.8.8). The closing audit's fixes are done, in Works 66A to 66H, and the closing gate is closed. v0.8.8 is built and delivered. Next: the owner's call on a public release, then 0.8.9.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -36,6 +36,14 @@ As of 2026-12-15:
 **Version:** 0.8.8, delivered as a development build on 2026-12-15 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
 
 **Scope:** everything merged since v0.8.7, plus every remaining code-health audit item. The owner decided on 2026-12-06, and confirmed on 2026-12-07, that all of it lands before the build (see the Decision Log).
+
+### Done Since v0.8.8
+
+These ship in the next build, 0.8.9.
+
+| Work | PR | What |
+|---|---|---|
+| 67 | [#120](https://github.com/jimlunsford/bonumarkstream/pull/120) | The README follows the project README standard: screenshots, what Bonumark Stream does with a link to the document behind each part, how it was built, how to run it, its status, its documents, the license and credits, and the maintainer; the feature lists move to `docs/FEATURES.md`, and what only the README said moves to the documents it belongs in; `LICENSE` holds only the license text, so GitHub recognizes AGPL-3.0, and the project's notice is in `NOTICE`, which finishing an upgrade installs where an earlier upgrader left none; a README check in CI keeps the sections, headings, version lines and links right |
 
 ### Done Since v0.8.7
 

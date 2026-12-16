@@ -5,16 +5,17 @@
 
 # Repository-only paths. They stay in the repository and are left out of
 # release ZIPs built with git archive: the CI workflow, the ledger of
-# delivered builds, the notes for contributors, the release tools, and the
-# tests with their fixtures. In scripts/ a package keeps only the tools an
-# owner runs. scripts/smoke-test.php checks that this list, the release
-# manifest, and the strict package checks agree, and that every owner tool
-# stays in the package.
+# delivered builds, the notes for contributors, the README's screenshots,
+# the release tools, and the tests with their fixtures. In scripts/ a
+# package keeps only the tools an owner runs. scripts/smoke-test.php checks
+# that this list, the release manifest, and the strict package checks agree,
+# and that every owner tool stays in the package.
 /.gitattributes export-ignore
 /.github/ export-ignore
 /BUILDS.json export-ignore
 /CLAUDE.md export-ignore
 /docs/development/ export-ignore
+/docs/images/ export-ignore
 /scripts/*-browser.cjs export-ignore
 /scripts/*-test.cjs export-ignore
 /scripts/*-test.js export-ignore

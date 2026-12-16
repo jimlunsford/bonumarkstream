@@ -219,6 +219,7 @@ function bms_package_managed_files(): array
         'CHANGELOG.md' => true,
         'CONTRIBUTING.md' => true,
         'LICENSE' => true,
+        'NOTICE' => true,
         'README.md' => true,
         'SECURITY.md' => true,
         'VERSION' => true,

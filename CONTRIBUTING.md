@@ -35,6 +35,14 @@ Bonumark Stream is a database-first, self-hosted microblog CMS designed for port
 - A new test that CI's database setups run goes in `scripts/release/ci-tests.json`, as described in [Running CI's database tests](#running-cis-database-tests).
 - Keep database compatibility-floor parsing/reporting covered by the package smoke test. Production guidance should still prefer vendor-supported database releases.
 
+## README
+
+`README.md` follows the project README standard. Its sections stay in this order: the title and an opening paragraph, then Screenshots, What It Does, How It Was Built, Run It, Status, Documents, License and Credits, and About the Maintainer. Headings are in title case, the README uses no em or en dashes, and Bonumark Stream is a "publishing platform", never a "publishing system".
+
+A pull request that changes anything the README states, such as a feature, a requirement, a link, or a version line, updates the README in the same pull request. Each claim in the README links the document that backs it, so a fact no document holds goes into the right document first.
+
+`php scripts/readme-test.php` checks the sections, the headings, the version lines against `VERSION` and the latest public release in `BUILDS.json`, and every link and image. CI's lint jobs run it for every change.
+
 ## Package smoke test
 
 `scripts/smoke-test.php` checks a source tree or a release package. It is not for an installed site; use Admin > System Check there. A release package holds no tests, so the test checks one in its test tree, below.
@@ -100,7 +108,7 @@ Prepare the build commit on a packaging branch, `release/v<version>-<purpose>`, 
 4. **Manual:** the write-ups, each marked as an unreleased development build until the owner approves a public release:
    - `docs/releases/v<version>.md`, staged with `git add`: the build's one full write-up;
    - the entry in the root `CHANGELOG.md` and the entry in `_bonumark_stream/CHANGELOG.md`: a few lines each, with a link to the release notes;
-   - the "Current development build" paragraph of `README.md`, one line with a link to the release notes, and `release_name` and `description` in `_bonumark_stream/PACKAGE.json`;
+   - the "Current development build" line under `README.md`'s "## Status", with a link to the release notes, and `release_name` and `description` in `_bonumark_stream/PACKAGE.json`. The bump moves the "Current version" line itself, and the development line ("v0.8.x is the current development line") when a build starts a new line. A build that starts a new major version also rewrites the "Pre-1.0" line;
    - the text under the new heading in `docs/UPGRADING.md`, with the "Changes after" section moved into it.
 5. `php scripts/release/manifest.php` writes the manifest again, since the write-ups changed packaged files. Then `php scripts/release/manifest.php --check` passes.
 6. Commit: this is the build commit. Push the branch and open a draft pull request. In CI, `scripts/release/strict-path.php` decides that the strict release steps run, since `VERSION` changed, and `scripts/release/ledger.php --check --strict` passes, since no delivered build has the version.
@@ -119,7 +127,7 @@ Deliver and record it:
 13. **Manual:** the owner's go to deliver, and the delivery.
 14. `php scripts/release/ledger.php --add <build commit> --zip <delivered ZIP>` checks that the commit rebuilds the delivered bytes and adds the entry. Commit `BUILDS.json` to the packaging branch.
 15. **Manual:** the owner's go to merge the pull request, then a check that CI passes on `main`. Merge it before any other change to packaged files reaches `main`: the merge brings the new `VERSION` to `main`, so the strict steps run there, and the ledger check fails if `main` would package other files than the delivered build.
-16. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP: `php scripts/release/ledger.php --add-place <version> "GitHub release v<version>"` adds the release to the build's entry.
+16. **Manual:** a tag, a GitHub release, and the Latest marker, each only on the owner's explicit go. The release carries the delivered ZIP: `php scripts/release/ledger.php --add-place <version> "GitHub release v<version>"` adds the release to the build's entry. Commit the ledger with the release notes' "**Publicly released <Month D, YYYY>.**" line and `README.md`'s "Latest public release" and "Current development build" lines, rewritten for the release: the README test fails until they agree with the ledger.
 
 The ledger check runs in every CI database setup. It fails when an entry changes or disappears, when a new entry does not rebuild exactly from its build commit, when `VERSION` changes to a version the ledger holds or to one not greater than its last, and, when the strict steps run, when `VERSION` names a delivered build that the commit would package differently.
 

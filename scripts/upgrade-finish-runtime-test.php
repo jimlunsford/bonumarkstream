@@ -19,6 +19,9 @@
  * byte-identical, and remove the root CLAUDE.md and .gitattributes and
  * nothing else. The owner-run helper, run from an extracted package with
  * --site-root, and scripts/run-migrations.php --run finish the same files.
+ * Finishing also installs a missing root NOTICE, byte for byte, from the
+ * release's copy in _bonumark_stream/app/root-files/, since the upgrader of
+ * an earlier version does not install it.
  * The deployment check that the owner-run helper of an earlier version loads
  * into its own process finishes the upgrade, and runs the check, in new
  * processes that run this release; where PHP cannot start a process, the
@@ -611,11 +614,17 @@ try {
 }
 require $site . '/scripts/deployment-check.php';
 PHP);
+    // NOTICE is a root file the upgrader of an earlier version does not
+    // install, so the site it upgraded has none.
+    unlink($root . '/NOTICE');
     $older = bms_finish_cli([$work . '/older-helper.php', $root], $root);
     clearstatcache();
     bts_check($older['code'] === 0 && str_contains($older['output'], "Finishing the upgrade with this release's code:") && str_contains($older['output'], 'media/.htaccess: installed')
         && str_contains($older['output'], 'Deployment check passed.') && (string)@file_get_contents($root . '/media/.htaccess') === $rules,
         'The deployment check an older owner-run helper loads finishes the upgrade in new processes, which install media/.htaccess, and passes');
+    bts_check(str_contains($older['output'], 'Installed NOTICE from this release. It was missing from the site root.')
+        && (string)@file_get_contents($root . '/NOTICE') === (string)file_get_contents($package['root'] . '/NOTICE'),
+        'The same finish installs the missing NOTICE from this release, byte for byte, before the check');
     // Where PHP cannot start a process, the check runs in the helper's
     // process, with its older list, and must still report the missing file.
     unlink($root . '/media/.htaccess');
@@ -631,8 +640,13 @@ PHP);
     bms_finish_seed_repository_files($root);
     unlink($root . '/admin/.htaccess');
     unlink($root . '/api/v1/media/.htaccess');
+    unlink($root . '/NOTICE');
     $manual = bms_finish_cli([$root . '/scripts/run-migrations.php', '--run'], $root);
     clearstatcache();
+    bts_check(str_contains($manual['output'], 'Installed NOTICE from this release. It was missing from the site root.')
+        && (string)@file_get_contents($root . '/NOTICE') === (string)file_get_contents($package['root'] . '/NOTICE')
+        && (glob($root . '/.NOTICE.*') ?: []) === [],
+        'run-migrations.php --run installs the missing NOTICE, byte for byte, and leaves no temporary file');
     bts_check($manual['code'] === 0 && str_contains($manual['output'], 'media/.htaccess: installed') && (string)@file_get_contents($root . '/media/.htaccess') === $rules, 'run-migrations.php --run installs media/.htaccess');
     bts_check(str_contains($manual['output'], 'Installed admin/.htaccess and api/v1/media/.htaccess from this release. They were missing from the site.')
         && (string)@file_get_contents($root . '/admin/.htaccess') === (string)file_get_contents($package['root'] . '/admin/.htaccess')
@@ -640,7 +654,9 @@ PHP);
         'run-migrations.php --run installs the missing admin/.htaccess and api/v1/media/.htaccess, byte for byte');
     bts_check(!file_exists($root . '/CLAUDE.md') && !file_exists($root . '/.gitattributes') && str_contains($manual['output'], 'Removed CLAUDE.md and .gitattributes'), 'run-migrations.php --run removes the root repository files');
     // A copy the owner edited is left as it is and reported; a copy an
-    // earlier release shipped is updated.
+    // earlier release shipped is updated. A NOTICE that is there, even one
+    // that differs from this release's, is never changed.
+    file_put_contents($root . '/NOTICE', "An owner's notice\n");
     file_put_contents($root . '/media/.htaccess', $rules . "# Owner change\n");
     $manual = bms_finish_cli([$root . '/scripts/run-migrations.php', '--run'], $root);
     clearstatcache();
@@ -648,6 +664,9 @@ PHP);
     bts_check($manual['code'] === 0 && str_contains($manual['output'], 'media/.htaccess: edited') && str_contains($manual['output'], 'WARNING: media/.htaccess was edited on this site, so the upgrade kept it.')
         && (string)file_get_contents($root . '/media/.htaccess') === $rules . "# Owner change\n" && $saved === [],
         'run-migrations.php --run leaves an edited media/.htaccess as it is, and says so');
+    bts_check((string)file_get_contents($root . '/NOTICE') === "An owner's notice\n" && !str_contains($manual['output'], 'NOTICE'),
+        'run-migrations.php --run leaves a NOTICE that is there as it is, and says nothing of it');
+    file_put_contents($root . '/NOTICE', (string)file_get_contents($package['root'] . '/NOTICE'));
     $deployment = bms_finish_cli([$root . '/scripts/deployment-check.php'], $root);
     bts_check($deployment['code'] !== 0 && str_contains($deployment['output'], 'Package-managed file hash mismatch: media/.htaccess. It was edited on this site, so upgrades keep it: compare it with _bonumark_stream/app/server-rules/media.htaccess'),
         'The deployment check names the edited media/.htaccess and where this release\'s copy is');

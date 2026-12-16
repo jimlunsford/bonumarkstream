@@ -133,6 +133,23 @@ $markerFiles = ['VERSION', '_bonumark_stream/VERSION', '_bonumark_stream/PACKAGE
     'docs/INSTALL.md', 'docs/REMOTE-POSTING.md', 'docs/UPGRADING.md'];
 $missing = array_values(array_filter($markerFiles, static fn(string $file): bool => !str_contains($output, "\n" . $file . ':')));
 rtt_check($missing === [], 'bump.php --dry-run lists a change in every marker file', 'Not listed: ' . implode(', ', $missing));
+$readmeWriteUp = 'README.md: the "Current development build" line under "## Status", for v' . $patch . '.';
+rtt_check(str_contains($output, "Still to write by hand:\n") && str_contains($output, '  - ' . $readmeWriteUp . "\n"),
+    'bump.php --dry-run lists the README\'s "Current development build" line as still to write', $output);
+
+// The README's "Current development build" line is a write-up: once it names
+// the new build, the bump no longer lists it.
+$readmeBefore = (string)file_get_contents($tree . '/README.md');
+$readmeAfter = (string)preg_replace_callback('/^- \*\*Current development build:\*\* .*$/m',
+    static fn(array $line): string => str_replace('v' . $version, 'v' . $patch, $line[0]), $readmeBefore, -1, $buildLines);
+rtt_check($buildLines === 1 && $readmeAfter !== $readmeBefore, 'The README has one "Current development build" line, naming v' . $version);
+file_put_contents($tree . '/README.md', $readmeAfter);
+[$code, $output] = rtt_tool('bump.php', ['--dry-run', '--tree', $tree, '--ledger', $ledger, $patch]);
+rtt_check($code === 0 && !str_contains($output, $readmeWriteUp), 'bump.php --dry-run does not list the README\'s "Current development build" line once it names v' . $patch, $output);
+file_put_contents($tree . '/README.md', (string)preg_replace('/^- \*\*Current development build:\*\* .*\R/m', '', $readmeBefore));
+[$code, $output] = rtt_tool('bump.php', ['--dry-run', '--tree', $tree, '--ledger', $ledger, $patch]);
+rtt_check($code === 0 && str_contains($output, $readmeWriteUp), 'bump.php --dry-run lists the README\'s "Current development build" line when the README has none', $output);
+rtt_git($tree, ['checkout', '-q', '--', 'README.md']);
 
 [$code, $output] = rtt_tool('bump.php', ['--tree', $tree, '--ledger', $ledger, $patch]);
 rtt_check($code === 0, 'bump.php ' . $patch . ' succeeds', $output);
@@ -148,7 +165,7 @@ $markers = [
     'sw.js cache name' => str_contains($read('sw.js'), 'bonumark-stream-static-v' . $patch . "'"),
     'API.md example' => str_contains($read('docs/API.md'), '"version": "' . $patch . '"'),
     'OpenAPI info.version' => ($openApi['info']['version'] ?? '') === $patch,
-    'README.md current version' => str_contains($read('README.md'), 'Current version: **' . $patch . '**'),
+    'README.md current version' => preg_match('/^- \*\*Current version:\*\* ' . preg_quote($patch, '/') . '(?![0-9]|\.[0-9])/m', $read('README.md')) === 1,
     'INSTALL.md build line' => str_contains($read('docs/INSTALL.md'), 'Bonumark Stream v' . $patch . ' is '),
     'REMOTE-POSTING.md heading' => str_contains($read('docs/REMOTE-POSTING.md'), '## Current status in v' . $patch),
     'UPGRADING.md heading' => str_contains($read('docs/UPGRADING.md'), '## v' . $patch . ' development build'),
@@ -175,8 +192,8 @@ $refused(['--tree', $tree, '--ledger', $ledger, $version], 'bump.php refuses a v
 $refused(['--tree', $tree, '--ledger', rtt_ledger($work . '/ahead.json', [$version, rtt_next($patch, 'minor')]), $patch], 'bump.php refuses a version that is not greater than the last one in the ledger', 'is not greater than');
 $refused(['--tree', $tree, '--ledger', rtt_ledger($work . '/behind.json', ['0.1.0']), $version], 'bump.php refuses the version VERSION already holds', 'is not greater than ' . $version . ', the version in');
 $refused(['--tree', $tree, '--ledger', $work . '/none.json', $patch], 'bump.php refuses to run without a ledger', 'is missing');
-file_put_contents($tree . '/README.md', str_replace('Current version: **' . $version . '**', 'Current version: **0.1.0**', $read('README.md')));
-$refused(['--tree', $tree, '--ledger', $ledger, $patch], 'bump.php refuses, writing nothing, when a marker names another version', 'README.md: "Current version" should name ' . $version);
+file_put_contents($tree . '/README.md', str_replace('- **Current version:** ' . $version, '- **Current version:** 0.1.0', $read('README.md')));
+$refused(['--tree', $tree, '--ledger', $ledger, $patch], 'bump.php refuses, writing nothing, when a marker names another version', 'README.md: the "Current version" line should name ' . $version . ' (VERSION) on one line; found 0. Another version is on line ');
 rtt_git($tree, ['checkout', '-q', '--', '.']);
 file_put_contents($tree . '/docs/untracked-notes.md', "# Notes\n");
 $refused(['--tree', $tree, '--ledger', $ledger, $patch], 'bump.php refuses when a file is not tracked, since the manifest would leave it out', 'docs/untracked-notes.md');
@@ -193,6 +210,12 @@ rtt_check($code === 0
     && str_contains($output, '+ | ' . $newLine . '.x | Yes |') && str_contains($output, '+ | ' . $line . '.x | Upgrade source only |')
     && str_contains($output, 'v' . $newLine . '.x is the current development line'),
     'bump.php ' . $minor . ' supports the ' . $newLine . ' line in SECURITY.md and names it in README.md', $output);
+$preOneWriteUp = 'README.md: the "Pre-1.0" line under "## Status", which says "under active pre-1.0 development"';
+rtt_check(!str_contains($output, $preOneWriteUp), 'bump.php ' . $minor . ' does not list the README\'s "Pre-1.0" line, since the major version stays', $output);
+$major = ((int)explode('.', $version)[0] + 1) . '.0.0';
+[$code, $output] = rtt_tool('bump.php', ['--dry-run', '--tree', $tree, '--ledger', $ledger, $major]);
+rtt_check($code === 0 && str_contains($output, '  - ' . $preOneWriteUp . ', since ' . $major . ' starts a new major version.'),
+    'bump.php ' . $major . ' lists the README\'s "Pre-1.0" line as still to write', $output);
 
 // ---------------------------------------------------------------------------
 // Item 3: scripts/release/build.sh

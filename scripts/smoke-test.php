@@ -155,12 +155,26 @@ if (is_array($package)) {
     }
 }
 
+// LICENSE holds the AGPLv3 text and nothing before it, so tools that detect
+// a license from the file, such as GitHub's, find it. The project's notice,
+// its copyright, SPDX and services lines, is in NOTICE.
 $license = @file_get_contents($root . '/LICENSE') ?: '';
-if (!str_contains($license, 'GNU AFFERO GENERAL PUBLIC LICENSE')) {
-    bm_smoke_fail($failures, 'LICENSE does not contain the AGPLv3 license text.');
+if (preg_match('/\A\s*GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3, 19 November 2007\s/', $license) !== 1) {
+    bm_smoke_fail($failures, 'LICENSE must start with the AGPLv3 license text; the project notice belongs in NOTICE.');
 }
-if (!str_contains($license, 'SPDX-License-Identifier: AGPL-3.0-or-later')) {
-    bm_smoke_fail($failures, 'LICENSE does not contain the project SPDX notice.');
+if (!str_contains($license, 'END OF TERMS AND CONDITIONS')) {
+    bm_smoke_fail($failures, 'LICENSE does not contain the whole AGPLv3 license text.');
+}
+$notice = @file_get_contents($root . '/NOTICE') ?: '';
+foreach ([
+    'Copyright (C) 2026 Jim Lunsford' => 'the copyright line',
+    'SPDX-License-Identifier: AGPL-3.0-or-later' => 'the project SPDX notice',
+    'either version 3 of the License, or (at your option) any later version' => 'the license grant',
+    'Commercial installation, support, training, and custom development services may be offered separately.' => 'the services note',
+] as $noticeText => $noticeLine) {
+    if (!str_contains($notice, $noticeText)) {
+        bm_smoke_fail($failures, 'NOTICE does not contain ' . $noticeLine . '.');
+    }
 }
 
 $configSample = @file_get_contents($root . '/_bonumark_stream/config.sample.php') ?: '';
@@ -222,7 +236,9 @@ if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
 $readmeSource = @file_get_contents($root . '/README.md') ?: '';
 $installDocsEarly = @file_get_contents($root . '/docs/INSTALL.md') ?: '';
 $upgradeDocsEarly = @file_get_contents($root . '/docs/UPGRADING.md') ?: '';
-foreach ([$readmeSource, $installDocsEarly] as $requirementsSource) {
+// The README states the requirements in its "## Run It" section.
+$readmeRunIt = preg_match('/^## Run It\R(.*?)(?=^## |\z)/ms', $readmeSource, $readmeSection) === 1 ? $readmeSection[1] : '';
+foreach ([$readmeRunIt, $installDocsEarly] as $requirementsSource) {
     if (!str_contains($requirementsSource, 'PHP cURL')
         || !str_contains($requirementsSource, 'ZipArchive')
         || !str_contains($requirementsSource, 'mbstring')
@@ -664,7 +680,9 @@ if (str_contains($defaultThemeManifest, '"profile_layouts"')) {
 $readme = @file_get_contents($root . '/README.md') ?: '';
 $upgradeDocs = @file_get_contents($root . '/docs/UPGRADING.md') ?: '';
 
-if ($rootVersion !== '' && !str_contains($readme, 'Current version: **' . $rootVersion . '**')) {
+// The "Current version" line under the README's "## Status", which
+// scripts/release/bump.php moves with every build.
+if ($rootVersion !== '' && preg_match('/^- \*\*Current version:\*\* ' . preg_quote($rootVersion, '/') . '(?![0-9]|\.[0-9])/m', $readme) !== 1) {
     bm_smoke_fail($failures, 'README.md current version is stale.');
 }
 
@@ -2404,6 +2422,29 @@ $namedCopies = array_values($serverRules);
 sort($namedCopies);
 if ($rulesCopies !== $namedCopies) {
     bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/ must hold only the copies bms_server_rules_files() names.');
+}
+
+// A root file the upgrader of an earlier version does not install, such as
+// NOTICE, is installed when the upgrade finishes, from the release's copy in
+// _bonumark_stream/app/root-files/: each one bms_upgrade_late_root_files()
+// names is a package-managed root file with a byte-identical copy there,
+// and the folder holds only those copies.
+require_once $root . '/_bonumark_stream/app/upgrader.php';
+$lateRootFiles = bms_upgrade_late_root_files();
+foreach ($lateRootFiles as $lateRelative => $lateCopy) {
+    $copyPath = $root . '/_bonumark_stream/app/root-files/' . $lateCopy;
+    if (str_contains($lateRelative, '/') || !isset($packagedFiles[$lateRelative]) || !isset(bms_package_managed_files()[$lateRelative])) {
+        bm_smoke_fail($failures, 'bms_upgrade_late_root_files() names ' . $lateRelative . ', which is not a package-managed file at the root of a release package.');
+    } elseif (!is_file($copyPath) || !hash_equals((string)hash_file('sha256', $root . '/' . $lateRelative), (string)hash_file('sha256', $copyPath))) {
+        bm_smoke_fail($failures, '_bonumark_stream/app/root-files/' . $lateCopy . ' must be a byte-identical copy of ' . $lateRelative . '.');
+    }
+}
+$lateCopies = array_map('basename', glob($root . '/_bonumark_stream/app/root-files/*') ?: []);
+sort($lateCopies);
+$namedLateCopies = array_values($lateRootFiles);
+sort($namedLateCopies);
+if ($lateCopies !== $namedLateCopies) {
+    bm_smoke_fail($failures, '_bonumark_stream/app/root-files/ must hold only the copies bms_upgrade_late_root_files() names.');
 }
 
 if ($failures !== []) {

@@ -24,12 +24,14 @@ Core requirements:
 - Web-server routing for Bonumark clean URLs.
 - Web-server protection that blocks `_bonumark_stream/` and `scripts/` from public HTTP access.
 
+Recommended: HTTPS, and regular backups of the database and the site files.
+
 Optional feature capabilities:
 
 - PHP cURL: safe link previews, remote media import, and the preferred HTTP diagnostic transport.
 - ZipArchive: Admin ZIP upgrades, Admin theme ZIP installation, and ZIP-based export features.
 - GD or Imagick: stronger image privacy processing, responsive derivatives, and generated PWA icons.
-- Fileinfo: preferred MIME validation for uploads.
+- Fileinfo: preferred MIME validation for uploads. Without it, an uploaded image is still checked by reading it as an image.
 
 Apache and LiteSpeed use the included `.htaccess` files. Nginx users should start with [`server/NGINX.md`](server/NGINX.md) and the shipped `server/bonumark-stream-nginx.conf` example. Other servers need equivalent routing and deny rules. The database step identifies the connected MySQL/MariaDB family and version and refuses fresh installation below the documented compatibility floor.
 See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matrix and CI coverage.
@@ -62,6 +64,8 @@ Add a port after a colon only if your host gives you one, for example `127.0.0.1
 The installer saves the host and name in `_bonumark_stream/config.php` exactly as entered. If you edit them there later, keep the same forms. Bonumark Stream does not connect with a host or database name that contains a semicolon. It stops with an error that names the setting, which the PHP error log and `php scripts/deployment-check.php` show.
 
 ## Setup key
+
+The installer asks for a setup key from v0.8.7 on. Earlier releases, such as public v0.8.3, ask for none.
 
 The setup key proves that the person in the browser can open files on the server. Until the key is entered, the installer shows only the setup key screen: it accepts no settings, connects to no database, and runs no server checks. You only need the same file access you used to upload Bonumark Stream. No shell, SSH, or command line is needed.
 
@@ -202,7 +206,7 @@ A sign-in lasts until it goes longer than PHP's `session.gc_maxlifetime` without
 
 After publishing a stream post, open the front-end three-dot **Post options** menu and choose **Pin to Stream**. The same compact, left-aligned menu holds the front-end Edit action. Pinning is also available from the back-end editor Publish card and **Admin → Content → Stream posts**. Use the same action to unpin it. Multiple pinned posts are ordered by their most recent pin time and appear above the normal homepage timeline.
 
-Pins do not change a post’s original publish date or its place in RSS, sitemap, search, archives, or static exports. Scheduled posts cannot be pinned until they publish. Moving a pinned post to draft, scheduled, or trash removes it from the public pinned area.
+Pins do not change a post’s URL, its original publish date, or its place in RSS, sitemap, search, archives, or static exports. The Remote Posting API's read catalog lists a pinned post in its usual order and reports its pin state and pin time. Scheduled posts cannot be pinned until they publish. Moving a pinned post to draft, scheduled, or trash unpins it, so it leaves the public pinned area.
 
 ## Scheduled posts
 

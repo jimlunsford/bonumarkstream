@@ -64,6 +64,7 @@ Do not open a public issue for a suspected security vulnerability. Use [GitHub p
 - A new password is at least 12 characters and at most 72 bytes, the part of a password bcrypt reads. A longer password set before this limit still signs in.
 - An upgrade interrupted after its database migrations begin resumes only with the exact release ZIP that started it, unless the owner explicitly accepts a different package.
 - Web requests turn PHP's `display_errors` off as they start, so a visitor never sees PHP's error messages; the error log keeps them. A public page that fails shows a general notice.
+- The service worker caches only static files from `assets/`: stylesheets, scripts, and images, fetched with GET. It never caches pages, uploaded media, or anything under `admin/`, `api/`, or `_bonumark_stream/`, nor `account.php`, `profile.php`, or `install.php`.
 
 Nginx deployments should start with `docs/server/NGINX.md` and the shipped configuration example. Other web servers must provide equivalent deny rules for private folders, `scripts/`, and config files. Release packages hold no test scripts. The tools a package keeps in `scripts/` refuse to run outside the command line and must not be exposed through the web server.
 
@@ -74,6 +75,14 @@ Bonumark Stream uses two account types: Admin, the sole publisher and site manag
 ## Remembered devices
 
 The Remember this device option uses persistent device tokens instead of extending the normal PHP session. Token validators are stored hashed in the database, cookies are HttpOnly and SameSite=Lax, Secure is used on HTTPS, and tokens rotate when reused. Each remembered device is bound to its browser family and platform, without version numbers, so a browser update keeps it and its cookie does not sign in from another browser or platform. Signing out forgets this browser's device. Changing your own password, resetting your own password in the account editor, and Sign out all other devices forget every device of the account and remember this browser again under a new cookie, so a copy of its earlier cookie no longer signs in. A password reset by email, a reset of another account's password, a change of an account's status, and deleting an account forget all of that account's devices.
+
+## Cookies
+
+A visitor who is not signed in gets no cookie and no PHP session from viewing pages. A session starts when someone signs in or registers, and sets the session cookie: `bms_session_root`, or `bms_session_` followed by a hash for a site in a folder. It is HttpOnly and SameSite=Lax, Secure on HTTPS, and ends when the browser closes. A sign-in also ends when it has gone longer than PHP's `session.gc_maxlifetime` without a request: 24 minutes unless the host sets another value. An open Admin page, the full editor and the Stream composer keep it going, and a remembered device signs its browser back in. A browser that has the session cookie, or the remembered-device cookie, keeps its session on every page except the feeds, the sitemap, and `robots.txt`, which never start one. The installer uses a session while a site is being installed.
+
+The sign-in, registration, and password recovery forms, and Admin sign-in, need no session: each carries a token signed with the site's `security_salt`, accepted for two hours, on that form only, and not from a page on another site. Signed-in visitors' forms use their session's token.
+
+Two other cookies are set only by a visitor's own action: the like cookie, `bms_stream_like_key`, when they like a post, so the site can show which posts that browser liked, and `bms_remember` when they sign in with **Remember this device**. Privacy-First Analytics sets no cookie.
 
 ## Locked-down deployment boundary
 

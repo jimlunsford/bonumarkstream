@@ -2,6 +2,12 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained upgrade line, which supports upgrades from v0.5.0 and newer, and supports both managed application trees and intentionally locked-down deployments.
 
+## Changes after v0.8.8 (not yet in a build)
+
+These changes are in the source after v0.8.8 and will ship in the next development build. They add no database migration.
+
+- **The project notice has its own file.** `LICENSE` now holds only the text of the GNU Affero General Public License, version 3, so GitHub and other tools recognize the license. The copyright line, the `SPDX-License-Identifier` line, the license grant, and the note on services offered separately, which were at its top, are now in a new `NOTICE` file at the package root. The upgrader of an earlier version installs only the root files it knows, and `NOTICE` is not one of them, so finishing the upgrade installs it from this release's copy in `_bonumark_stream/app/root-files/` where the site root has none: Admin → Upgrade on the page it opens after the upgrade, the closing deployment check of the owner-run helper of v0.7.2 or later, and `php scripts/run-migrations.php --run` or `--finish` each install it and say so. A `NOTICE` already in the site root is left as it is. If the account running the upgrade cannot write to the site root, the upgrade still completes and says so; then copy `NOTICE` from the ZIP into the site root.
+
 ## v0.8.8 development build
 
 Bonumark Stream v0.8.8 is an unreleased development build only. It packages the work merged since the v0.8.7 development build, Works 49 through 66H, and includes everything in v0.8.7. It uses the existing upgrade methods below with `bonumark-stream-v0.8.8.zip`, from public v0.8.3, from the v0.8.7 development build, or from any other version from v0.5.0 on. It adds the database migrations listed under [What changes in v0.8.8](#what-changes-in-v088); an installation whose ledger is complete through 0029, as v0.8.7's is, has exactly those fifteen pending. A site on public v0.8.3 also gets the changes of v0.8.7 and its migration `0029_accounts_sessions_and_limits`, which [v0.8.7 development build](#v087-development-build) below and the [v0.8.7 development build notes](releases/v0.8.7.md) describe. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.8.md).
@@ -384,6 +390,10 @@ php scripts/deploy-update.php /path/to/bonumark-stream-v0.8.3.zip
 ```
 
 The owner-run helper uses the same core upgrade engine as Admin → Upgrade. It does not invoke `sudo`, install a privileged daemon, use setuid behavior, or give the web/PHP process additional filesystem rights.
+
+Like Admin → Upgrade, it validates the package, creates the private software backup, applies the same preservation and rollback rules, runs the migrations, and removes obsolete package-managed files. It then runs the installed-site deployment check, `scripts/deployment-check.php`, by itself.
+
+When the release has database migrations to run, the helper asks you to confirm that a current database backup exists: type `BACKUP CONFIRMED` to go on. Run without a terminal, as from a script, it refuses instead; back up the database and run it again with `--confirm-db-backup`.
 
 ### First transition from an older locked-down release
 
