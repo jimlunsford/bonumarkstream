@@ -155,12 +155,26 @@ if (is_array($package)) {
     }
 }
 
+// LICENSE holds the AGPLv3 text and nothing before it, so tools that detect
+// a license from the file, such as GitHub's, find it. The project's notice,
+// its copyright, SPDX and services lines, is in NOTICE.
 $license = @file_get_contents($root . '/LICENSE') ?: '';
-if (!str_contains($license, 'GNU AFFERO GENERAL PUBLIC LICENSE')) {
-    bm_smoke_fail($failures, 'LICENSE does not contain the AGPLv3 license text.');
+if (preg_match('/\A\s*GNU AFFERO GENERAL PUBLIC LICENSE\s+Version 3, 19 November 2007\s/', $license) !== 1) {
+    bm_smoke_fail($failures, 'LICENSE must start with the AGPLv3 license text; the project notice belongs in NOTICE.');
 }
-if (!str_contains($license, 'SPDX-License-Identifier: AGPL-3.0-or-later')) {
-    bm_smoke_fail($failures, 'LICENSE does not contain the project SPDX notice.');
+if (!str_contains($license, 'END OF TERMS AND CONDITIONS')) {
+    bm_smoke_fail($failures, 'LICENSE does not contain the whole AGPLv3 license text.');
+}
+$notice = @file_get_contents($root . '/NOTICE') ?: '';
+foreach ([
+    'Copyright (C) 2026 Jim Lunsford' => 'the copyright line',
+    'SPDX-License-Identifier: AGPL-3.0-or-later' => 'the project SPDX notice',
+    'either version 3 of the License, or (at your option) any later version' => 'the license grant',
+    'Commercial installation, support, training, and custom development services may be offered separately.' => 'the services note',
+] as $noticeText => $noticeLine) {
+    if (!str_contains($notice, $noticeText)) {
+        bm_smoke_fail($failures, 'NOTICE does not contain ' . $noticeLine . '.');
+    }
 }
 
 $configSample = @file_get_contents($root . '/_bonumark_stream/config.sample.php') ?: '';

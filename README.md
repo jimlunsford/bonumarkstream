@@ -317,4 +317,4 @@ Use appropriate backups and testing before running pre-1.0 software on a mission
 
 ## License
 
-Bonumark Stream is licensed under **AGPL-3.0-or-later**. See [LICENSE](LICENSE).
+Bonumark Stream is licensed under **AGPL-3.0-or-later**. [LICENSE](LICENSE) holds the license text, and [NOTICE](NOTICE) the copyright notice.
