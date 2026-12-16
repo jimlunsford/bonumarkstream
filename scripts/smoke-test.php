@@ -2424,6 +2424,29 @@ if ($rulesCopies !== $namedCopies) {
     bm_smoke_fail($failures, '_bonumark_stream/app/server-rules/ must hold only the copies bms_server_rules_files() names.');
 }
 
+// A root file the upgrader of an earlier version does not install, such as
+// NOTICE, is installed when the upgrade finishes, from the release's copy in
+// _bonumark_stream/app/root-files/: each one bms_upgrade_late_root_files()
+// names is a package-managed root file with a byte-identical copy there,
+// and the folder holds only those copies.
+require_once $root . '/_bonumark_stream/app/upgrader.php';
+$lateRootFiles = bms_upgrade_late_root_files();
+foreach ($lateRootFiles as $lateRelative => $lateCopy) {
+    $copyPath = $root . '/_bonumark_stream/app/root-files/' . $lateCopy;
+    if (str_contains($lateRelative, '/') || !isset($packagedFiles[$lateRelative]) || !isset(bms_package_managed_files()[$lateRelative])) {
+        bm_smoke_fail($failures, 'bms_upgrade_late_root_files() names ' . $lateRelative . ', which is not a package-managed file at the root of a release package.');
+    } elseif (!is_file($copyPath) || !hash_equals((string)hash_file('sha256', $root . '/' . $lateRelative), (string)hash_file('sha256', $copyPath))) {
+        bm_smoke_fail($failures, '_bonumark_stream/app/root-files/' . $lateCopy . ' must be a byte-identical copy of ' . $lateRelative . '.');
+    }
+}
+$lateCopies = array_map('basename', glob($root . '/_bonumark_stream/app/root-files/*') ?: []);
+sort($lateCopies);
+$namedLateCopies = array_values($lateRootFiles);
+sort($namedLateCopies);
+if ($lateCopies !== $namedLateCopies) {
+    bm_smoke_fail($failures, '_bonumark_stream/app/root-files/ must hold only the copies bms_upgrade_late_root_files() names.');
+}
+
 if ($failures !== []) {
     fwrite(STDERR, "Bonumark smoke test failed:\n");
     foreach ($failures as $failure) {

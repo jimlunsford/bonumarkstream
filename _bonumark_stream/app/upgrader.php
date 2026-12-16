@@ -1494,6 +1494,73 @@ function bms_upgrade_remove_repository_only_leftovers(string $backupRoot = ''): 
     return $result;
 }
 
+/**
+ * Root files a release package holds that the upgrader of an earlier
+ * version does not install, since they are not in its own list of
+ * package-managed files: site path => the name of the release's copy in
+ * app/root-files/, which every upgrader copies with the rest of app/.
+ * scripts/smoke-test.php checks that each copy is byte-identical to its
+ * file.
+ *
+ * @return array<string,string>
+ */
+function bms_upgrade_late_root_files(): array
+{
+    return ['NOTICE' => 'NOTICE'];
+}
+
+/**
+ * Install each of those files the site root is missing, from the release's
+ * copy, through a temporary file renamed into place. A file that is there
+ * is never changed here, and a copy that does not match what the installed
+ * release manifest records for the file is not used.
+ *
+ * @return array{installed:list<string>, failed:array<string,string>}
+ *   failed: path => not_writable, or unavailable when the release's copy is
+ *   missing or does not match the manifest
+ */
+function bms_upgrade_install_missing_root_files(): array
+{
+    $result = ['installed' => [], 'failed' => []];
+    $publicRoot = rtrim(bms_public_path(), '/\\');
+    $recorded = null;
+    foreach (bms_upgrade_late_root_files() as $relative => $copyName) {
+        $target = $publicRoot . '/' . $relative;
+        clearstatcache(true, $target);
+        if (file_exists($target) || is_link($target)) {
+            continue;
+        }
+        $recorded ??= bms_server_rules_manifest_hashes();
+        $copy = bms_root_path('app/root-files/' . $copyName);
+        $bytes = is_file($copy) && !is_link($copy) ? @file_get_contents($copy) : false;
+        if (!is_string($bytes) || $bytes === ''
+            || (($recorded[$relative] ?? '') !== '' && !hash_equals($recorded[$relative], hash('sha256', $bytes)))) {
+            $result['failed'][$relative] = 'unavailable';
+            continue;
+        }
+        $temporary = $publicRoot . '/.' . $copyName . '.' . bin2hex(random_bytes(8)) . '.tmp';
+        if (!is_writable($publicRoot) || @file_put_contents($temporary, $bytes) !== strlen($bytes)) {
+            @unlink($temporary);
+            $result['failed'][$relative] = 'not_writable';
+            continue;
+        }
+        @chmod($temporary, 0644);
+        clearstatcache(true, $target);
+        if (file_exists($target) || is_link($target)) {
+            // Something was put there meanwhile, so it is left as it is.
+            @unlink($temporary);
+            continue;
+        }
+        if (!@rename($temporary, $target)) {
+            @unlink($temporary);
+            $result['failed'][$relative] = 'not_writable';
+            continue;
+        }
+        $result['installed'][] = $relative;
+    }
+    return $result;
+}
+
 /** How many upgrade backups are kept in backups/upgrades/. */
 function bms_upgrade_backups_kept(): int
 {
@@ -1598,15 +1665,16 @@ function bms_upgrade_prune_backups(array $keep = []): array
 /**
  * Finish the site files after an upgrade: bring media/.htaccess and
  * assets/themes/.htaccess to this release's copy unless the owner edited
- * them, install any other server rules file missing from the site, remove
- * repository files that release packages no longer include, and keep only
- * the newest upgrade backups.
+ * them, install any other server rules file missing from the site, install
+ * the root files an earlier upgrader does not (bms_upgrade_late_root_files())
+ * where the site has none, remove repository files that release packages no
+ * longer include, and keep only the newest upgrade backups.
  *
- * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, server_rules:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
+ * @return array{media_rules:array{status:string,backup:string}, theme_rules:array{status:string,backup:string}, server_rules:array{installed:list<string>,failed:array<string,string>}, root_files:array{installed:list<string>,failed:array<string,string>}, repository_only:array{removed:list<string>,failed:list<string>,backup:string}, backups:array{removed:list<string>,failed:list<string>}}
  */
 function bms_upgrade_finish_site_files(string $backupRoot = ''): array
 {
-    $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'theme_rules' => ['status' => 'unavailable', 'backup' => ''], 'server_rules' => ['installed' => [], 'failed' => []], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
+    $result = ['media_rules' => ['status' => 'unavailable', 'backup' => ''], 'theme_rules' => ['status' => 'unavailable', 'backup' => ''], 'server_rules' => ['installed' => [], 'failed' => []], 'root_files' => ['installed' => [], 'failed' => []], 'repository_only' => ['removed' => [], 'failed' => [], 'backup' => ''], 'backups' => ['removed' => [], 'failed' => []]];
     $upgradeBackup = $backupRoot;
     foreach (['media_rules' => 'media/.htaccess', 'theme_rules' => 'assets/themes/.htaccess'] as $key => $relative) {
         try {
@@ -1625,6 +1693,15 @@ function bms_upgrade_finish_site_files(string $backupRoot = ''): array
         unset($result['server_rules']['failed'][$relative]);
     }
     $result['server_rules']['installed'] = array_values(array_diff($result['server_rules']['installed'], bms_server_rules_folder_files()));
+    try {
+        $result['root_files'] = bms_upgrade_install_missing_root_files();
+    } catch (Throwable $e) {
+        foreach (array_keys(bms_upgrade_late_root_files()) as $relative) {
+            if (!file_exists(rtrim(bms_public_path(), '/\\') . '/' . $relative)) {
+                $result['root_files']['failed'][$relative] = 'not_writable';
+            }
+        }
+    }
     try {
         $result['repository_only'] = bms_upgrade_remove_repository_only_leftovers($backupRoot);
     } catch (Throwable $e) {
@@ -1681,6 +1758,14 @@ function bms_upgrade_finish_site_files_notices(array $result): array
     }
     if ($failedRules !== []) {
         $notices[] = ['type' => 'warning', 'message' => bms_server_rules_list($failedRules) . (count($failedRules) === 1 ? ' is' : ' are') . ' missing from the site and could not be installed. Copy ' . (count($failedRules) === 1 ? 'it' : 'them') . ' from the release ZIP.'];
+    }
+    $installedRoot = array_values((array)($result['root_files']['installed'] ?? []));
+    $failedRoot = array_keys((array)($result['root_files']['failed'] ?? []));
+    if ($installedRoot !== []) {
+        $notices[] = ['type' => 'success', 'message' => 'Installed ' . implode(' and ', $installedRoot) . ' from this release. ' . (count($installedRoot) === 1 ? 'It was' : 'They were') . ' missing from the site root.'];
+    }
+    if ($failedRoot !== []) {
+        $notices[] = ['type' => 'warning', 'message' => implode(' and ', $failedRoot) . (count($failedRoot) === 1 ? ' is' : ' are') . ' missing from the site root and could not be installed. Copy ' . (count($failedRoot) === 1 ? 'it' : 'them') . ' from the release ZIP into the site root.'];
     }
     $removed = array_values((array)($result['repository_only']['removed'] ?? []));
     $failed = array_values((array)($result['repository_only']['failed'] ?? []));

@@ -6,9 +6,11 @@
  * only the migration files already present in the installed Bonumark release.
  * When --run completes, it also finishes the site files the upgraded release
  * manages: it brings media/.htaccess and assets/themes/.htaccess to this
- * release's copy unless they were edited on the site, and removes CLAUDE.md
- * and .gitattributes, which release packages no longer include, from the
- * site root. Always back up the database before using --run.
+ * release's copy unless they were edited on the site, installs NOTICE where
+ * the site root has none, since the upgrader of an earlier version does not,
+ * and removes CLAUDE.md and .gitattributes, which release packages no longer
+ * include, from the site root. Always back up the database before using
+ * --run.
  *
  * --finish finishes an upgrade whose SQL migrations have run: it runs the
  * PHP steps of this release's migrations that are pending
@@ -244,8 +246,9 @@ function bms_manual_migration_protect_secrets(string $root): void
 
 /**
  * Bring the folder rules files to this release's copy unless they were
- * edited on the site, and remove repository files that release packages no
- * longer include. Uploaded media is never changed.
+ * edited on the site, install the root files an earlier upgrader does not,
+ * and remove repository files that release packages no longer include.
+ * Uploaded media is never changed.
  */
 function bms_manual_migration_finish_site_files(string $root, string $upgradeBackup = ''): void
 {
