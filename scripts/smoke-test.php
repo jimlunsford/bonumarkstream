@@ -236,7 +236,9 @@ if (!is_file($nginxDocsPath) || !is_file($nginxConfigPath)) {
 $readmeSource = @file_get_contents($root . '/README.md') ?: '';
 $installDocsEarly = @file_get_contents($root . '/docs/INSTALL.md') ?: '';
 $upgradeDocsEarly = @file_get_contents($root . '/docs/UPGRADING.md') ?: '';
-foreach ([$readmeSource, $installDocsEarly] as $requirementsSource) {
+// The README states the requirements in its "## Run It" section.
+$readmeRunIt = preg_match('/^## Run It\R(.*?)(?=^## |\z)/ms', $readmeSource, $readmeSection) === 1 ? $readmeSection[1] : '';
+foreach ([$readmeRunIt, $installDocsEarly] as $requirementsSource) {
     if (!str_contains($requirementsSource, 'PHP cURL')
         || !str_contains($requirementsSource, 'ZipArchive')
         || !str_contains($requirementsSource, 'mbstring')
@@ -678,7 +680,9 @@ if (str_contains($defaultThemeManifest, '"profile_layouts"')) {
 $readme = @file_get_contents($root . '/README.md') ?: '';
 $upgradeDocs = @file_get_contents($root . '/docs/UPGRADING.md') ?: '';
 
-if ($rootVersion !== '' && !str_contains($readme, 'Current version: **' . $rootVersion . '**')) {
+// The "Current version" line under the README's "## Status", which
+// scripts/release/bump.php moves with every build.
+if ($rootVersion !== '' && preg_match('/^- \*\*Current version:\*\* ' . preg_quote($rootVersion, '/') . '(?![0-9]|\.[0-9])/m', $readme) !== 1) {
     bm_smoke_fail($failures, 'README.md current version is stale.');
 }
 

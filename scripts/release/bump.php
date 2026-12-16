@@ -23,9 +23,10 @@
  *   sw.js                                the service worker's cache name
  *   docs/API.md                          "version" in the status examples
  *   docs/openapi/bonumark-stream-api.json info.version
- *   README.md                            "Current version", and the release
- *                                        line ("v0.8.x is the current
- *                                        development line") when it changes
+ *   README.md                            the "Current version" line under
+ *                                        "## Status", and the release line
+ *                                        ("v0.8.x is the current development
+ *                                        line") when it changes
  *   docs/INSTALL.md                      the development build line
  *   docs/REMOTE-POSTING.md               "Current status in v...", and any
  *                                        "version" in its examples
@@ -41,10 +42,11 @@
  * scripts/release/manifest.php does.
  *
  * The write-ups stay manual: the two CHANGELOG.md entries, the build notes in
- * docs/releases/, README.md's "Current development build" paragraph, the
- * text under the UPGRADING.md heading, and PACKAGE.json's name and
- * description of the build. The bump lists the ones still to write. They
- * change packaged files, so write the manifest again after them.
+ * docs/releases/, README.md's "Current development build" line under
+ * "## Status", the text under the UPGRADING.md heading, and PACKAGE.json's
+ * name and description of the build. The bump lists the ones still to
+ * write. They change packaged files, so write the manifest again after
+ * them.
  *
  * --dry-run prints every change and writes nothing.
  * Exit codes: 0 done, 1 refused, 2 usage.
@@ -134,7 +136,7 @@ $lineMarkers = [
     ['sw.js', 'the cache name', "/^const BMS_CACHE_NAME = 'bonumark-stream-static-v{v}';$/", 1, 1],
     ['docs/API.md', '"version" in a status example', '/^ *"version": "{v}",?$/', 1, null],
     ['docs/openapi/bonumark-stream-api.json', 'info.version', '/^    "version": "{v}",$/', 1, 1],
-    ['README.md', '"Current version"', '/^- Current version: \*\*{v}\*\*/', 1, 1],
+    ['README.md', 'the "Current version" line', '/^- \*\*Current version:\*\* {v}/', 1, 1],
     ['docs/INSTALL.md', 'the development build line', '/^Bonumark Stream v{v} is /', 1, 1],
     ['docs/REMOTE-POSTING.md', 'the "Current status in" heading', '/^## Current status in v{v}$/', 1, 1],
     ['docs/REMOTE-POSTING.md', '"version" in a status example', '/^ *"version": "{v}",?$/', 0, null],
@@ -293,8 +295,8 @@ if (!str_contains($after('_bonumark_stream/CHANGELOG.md'), '## ' . $new . ' - ')
 if (!is_file($tree . '/docs/releases/v' . $new . '.md')) {
     $writeUps[] = 'docs/releases/v' . $new . '.md: the build notes, titled "# Bonumark Stream v' . $new . ': <name>". Stage the new file with git add.';
 }
-if (preg_match('/^## Current development build\R+(.*)$/m', $after('README.md'), $paragraph) !== 1 || !str_contains($paragraph[1], 'v' . $new)) {
-    $writeUps[] = 'README.md: the "Current development build" paragraph, for v' . $new . '.';
+if (preg_match('/^- \*\*Current development build:\*\* (.*)$/m', $after('README.md'), $buildLine) !== 1 || !str_contains($buildLine[1], 'v' . $new)) {
+    $writeUps[] = 'README.md: the "Current development build" line under "## Status", for v' . $new . '.';
 }
 if (!str_contains($after('docs/UPGRADING.md'), 'Bonumark Stream v' . $new)) {
     $writeUps[] = 'docs/UPGRADING.md: the text under "## v' . $new . ' development build", which says "Bonumark Stream v' . $new . '".';
@@ -310,7 +312,7 @@ if ($described !== []) {
     $writeUps[] = '_bonumark_stream/PACKAGE.json: ' . implode(', ', $described) . ', for v' . $new . '.';
 }
 if (bmr_version_line($new) !== $oldLine && explode('.', $new)[0] !== explode('.', $old)[0]) {
-    $writeUps[] = 'README.md: the "under active pre-1.0 development" sentence, since ' . $new . ' starts a new major version.';
+    $writeUps[] = 'README.md: the "Pre-1.0" line under "## Status", which says "under active pre-1.0 development", since ' . $new . ' starts a new major version.';
 }
 
 if ($dryRun) {
