@@ -2,6 +2,21 @@
 
 Bonumark Stream is a dynamic, database-first microblog CMS designed for normal shared hosting.
 
+## Design priorities
+
+Bonumark Stream is designed around a simple idea: short-form publishing should be as easy as posting to a social platform while the site owner keeps control of the domain, database, media, presentation, and archive.
+
+That means the project favors:
+
+- Self-hosting and content ownership
+- Fast short-form publishing
+- A single owner/publisher model
+- Shared-hosting and VPS compatibility
+- Portable data and media
+- Privacy-conscious defaults
+- Code-free themes with a strict application boundary
+- Upgrade paths that preserve owner data
+
 ## Source of truth
 
 The database is the runtime source of truth for posts, pages, accounts, Profiles, comments, media records, settings, likes, drafts, trash, revisions, scheduled work, Local Places, analytics, and registration data.
@@ -20,10 +35,10 @@ Pages are the one exception to keeping the row through Trash. Moving a Page to T
 
 Bonumark Stream has two account types:
 
-- **Admin**: sole publisher and site manager.
-- **Commenter**: participation account for comments and Profile/account features when enabled.
+- **Admin**: sole publisher and site manager. The Admin publishes posts, creates Pages, manages media and comments, configures the site, manages themes, runs imports and exports, manages integrations, and runs supported upgrades.
+- **Commenter**: participation account for comments and Profile/account features when enabled. A Commenter can manage their basic account and Profile details and comment. A Commenter cannot publish Stream Posts, create Pages, upload media, manage themes, or reach publishing or system administration.
 
-The publishing model is intentionally owner-controlled rather than multi-author.
+The publishing model is intentionally owner-controlled rather than multi-author: Bonumark Stream is not a social network and not a multi-author publishing platform.
 
 ## Request flow
 

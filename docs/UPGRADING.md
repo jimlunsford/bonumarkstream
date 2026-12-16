@@ -385,6 +385,10 @@ php scripts/deploy-update.php /path/to/bonumark-stream-v0.8.3.zip
 
 The owner-run helper uses the same core upgrade engine as Admin → Upgrade. It does not invoke `sudo`, install a privileged daemon, use setuid behavior, or give the web/PHP process additional filesystem rights.
 
+Like Admin → Upgrade, it validates the package, creates the private software backup, applies the same preservation and rollback rules, runs the migrations, and removes obsolete package-managed files. It then runs the installed-site deployment check, `scripts/deployment-check.php`, by itself.
+
+When the release has database migrations to run, the helper asks you to confirm that a current database backup exists: type `BACKUP CONFIRMED` to go on. Run without a terminal, as from a script, it refuses instead; back up the database and run it again with `--confirm-db-backup`.
+
 ### First transition from an older locked-down release
 
 Bonumark v0.6.0 did not yet contain `scripts/deploy-update.php`. To move a locked-down v0.6.0 installation to a later version without performing a full manual overlay first, extract the target package outside the live site and run the helper from that extracted release while targeting the live installation:

@@ -1,320 +1,114 @@
 # Bonumark Stream
 
-**Bonumark Stream is a self-hosted microblog CMS for publishing short-form posts on a site you control.**
+Bonumark Stream is a microblog and short-form publishing platform for people who want their posts, photos, and notes on a site they control, not trapped inside social networks. It is open source and self-hosted, written in PHP for MySQL or MariaDB, and runs on ordinary web hosting. One owner publishes. Readers can like posts and, with an account, comment. Posts, Pages, and media move between sites through its exports, themes change the look without any code, and ActivityPub federation is optional, off until the owner turns it on.
 
-It is built for people who want the speed of a personal stream without handing their writing, media, identity, and publishing history to a social platform.
+Homepage: [bonumark.org](https://bonumark.org). Demo: [demo.bonumark.org](https://demo.bonumark.org).
 
-- Homepage: https://bonumark.org
-- Demo: https://demo.bonumark.org
-- Repository: https://github.com/jimlunsford/bonumarkstream
-- Current version: **0.8.8** (development build, not a public release)
-- Current public GitHub release: **v0.8.3**, published November 4, 2026
-- [Download the official v0.8.3 release](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3).
+## Screenshots
 
-Release history is maintained in [CHANGELOG.md](CHANGELOG.md).
+A test site with invented sample content and Midnight Ledger, the bundled theme.
 
-## What Bonumark Stream is
+| The public Stream | A post with a photo gallery |
+|---|---|
+| ![The public Stream at desktop width: the site's name, Juniper Vale, and its tagline in the header, a welcome post pinned at the top with its Like and Comments links, and under it the newest post, a short note with a drawing of a night sky and a crescent moon](docs/images/stream-desktop.png) | ![A single post at desktop width: a short note about a Saturday in the garden over a gallery of three drawings, rows of plants in garden beds across the top and, below, ripe tomatoes and two tools on a workbench](docs/images/post-desktop.png) |
+| **Writing in the Stream composer** | **The Admin's Content screen** |
+| ![The Stream composer, signed in as the owner: a note about planting the fall beds in the text box, buttons for photos, scheduling, a place, and more options beside the Post button, and two attached photos below it, each with its file name, its place in the gallery, arrows to reorder it, and a Remove button](docs/images/composer-desktop.png) | ![The Admin's Content screen: the side menu with Dashboard, Content, Media, Comments, Settings, and System, tabs for Stream posts, Pages, Places, and Analytics, filters for all, draft, scheduled, published, pinned, and trashed posts with their counts, search and bulk actions, and the list of posts, each with its status, date, and Edit and Actions buttons](docs/images/admin-content.png) |
+| **The owner's Profile** | **The Stream on a phone** |
+| ![The owner's Profile at desktop width: a cover drawing of hills at sunset, the profile picture, name, username, headline, location, and a one-line bio, and under them the About and Now sections side by side](docs/images/profile-desktop.png) | <img src="docs/images/stream-phone.png" alt="The Stream on a phone 390 pixels wide, in one column: the header, the pinned welcome post, and the newest post with its drawing of a night sky" width="240"> |
 
-Bonumark Stream is a lightweight PHP/MySQL publishing system for short posts, notes, links, photos, pages, comments, profiles, likes, feeds, imports, exports, and owner-controlled site presentation.
+## What It Does
 
-The normal runtime is database-first and dynamically rendered. Markdown remains part of the system for import, export, and portability, but it is not the runtime source of truth. Import is content-only: it brings an export's posts, Pages, revisions, and media into a site, not its comments, accounts, settings, or analytics. The Database and Full exports hold a copy of the whole database, accounts and their password hashes included, so keep them private. Server backups of the database and files are the full recovery path.
+This describes `main`. Some of it is newer than the latest public release, and the [changelog](CHANGELOG.md) says what each build added.
 
-Bonumark Stream is intentionally not a social network and not a multi-author publishing platform. The Admin account owns publishing. Optional Commenter accounts can participate through comments and profile/account features when enabled.
+**Publishing.** The owner writes in the composer at the top of their own Stream: post now, schedule for later, save a draft, or continue in the full editor, which has a visual mode and a Markdown mode. A post can carry a gallery of up to four photos, a link preview, or a check-in at a place. Pinned posts stay above the timeline, Pages hold what isn't a post, and Stream Posts and Pages keep their revisions to compare and restore. Details: the [Markdown reference](docs/MARKDOWN.md), [pinned posts](docs/INSTALL.md#pinned-posts), the [Page lifecycle](docs/PAGE-LIFECYCLE.md), and the [feature list](docs/FEATURES.md#publishing).
 
-## Why it exists
+**Media.** Uploads get random public file names. Where the server can, photos are re-encoded, which drops the camera, date, and location data they carry, and Strict privacy mode refuses an image that can't be cleaned. Profile pictures and covers are cleaned the same way. Details: [Media privacy](docs/MEDIA-PRIVACY.md) and the [feature list](docs/FEATURES.md#media).
 
-Bonumark Stream is designed around a simple idea: short-form publishing should be as easy as posting to a social platform while the site owner keeps control of the domain, database, media, presentation, and archive.
+**Profiles, comments, and likes.** The owner's public Profile has a headline, About and Now sections, links, a cover, photos, and featured work, with the metadata that link previews and search engines read. Anyone can like a post. Commenting takes an account: registration stays off until the owner opens it, the owner can hold a new commenter's first comment for review, and commenters can never publish. Details: the [account model](docs/ARCHITECTURE.md#account-model), the [security policy](SECURITY.md#account-model), and the [feature list](docs/FEATURES.md#profiles-and-participation).
 
-That means the project favors:
+**Themes.** A theme changes the look and holds no code: no PHP, no JavaScript, no HTML templates. The core renders every page and owns its markup and accessibility, and a theme arranges the supported public pages only through layout files the core validates. Midnight Ledger is the bundled theme. Details: [Theming](docs/THEMING.md) and [Declarative Layouts](docs/DECLARATIVE-LAYOUTS.md).
 
-- Self-hosting and content ownership
-- Fast short-form publishing
-- A single owner/publisher model
-- Shared-hosting and VPS compatibility
-- Portable data and media
-- Privacy-conscious defaults
-- Code-free themes with a strict application boundary
-- Upgrade paths that preserve owner data
+**Moving content.** Import takes a Bonumark export, Markdown, JSON, a Bluesky or Twitter/X archive, or a WordPress export, and shows a preview before it writes anything. Export writes Markdown, a static copy of the site, or a Full export with the posts, Pages, revisions, and media files, to move them to another Bonumark site. An export is not a backup: Import brings back content, not accounts, comments, or settings. The Database and Full exports also hold a copy of the whole database, accounts included, so keep them private, and keep server backups for full recovery. Details: [Importers](docs/IMPORTERS.md) and the [source of truth](docs/ARCHITECTURE.md#source-of-truth).
 
-## Current development build
+**Site and discovery.** Feeds, a sitemap, `robots.txt`, search, and SEO fields are built in. Privacy-First Analytics, off until the owner turns it on, counts page views with no cookies and no visitor IDs, and a visitor who isn't signed in gets no cookie from reading the site. Supported browsers can install the site as an app, and the owner's phone can share text and links straight into the composer. Details: [Privacy-First Analytics](docs/ANALYTICS.md), [cookies](SECURITY.md#cookies), [installing as an app](docs/INSTALL.md#install-as-app-after-setup), and the [feature list](docs/FEATURES.md#site-and-discovery).
 
-v0.8.8, **Editor Fidelity and Large Archives Development Build**, is an unreleased development build, and public v0.8.3 remains the official download; read the owner actions in the [development build notes](docs/releases/v0.8.8.md) before upgrading.
+**Scheduled tasks and the API.** One task runner publishes scheduled posts and does the background work, from server cron, protected web cron, or a fallback while the site is in use. The Remote Posting API is off by default. With it on, tokens limited to the scopes they're given create drafts, publish or schedule posts, and upload media, and a read-only catalog lists the published posts. It comes with an OpenAPI schema, client examples, and a guide for ChatGPT Actions. Details: [Scheduled Tasks](docs/SCHEDULED-TASKS.md), the [API reference](docs/API.md), [Remote Posting](docs/REMOTE-POSTING.md), and its [clients](docs/REMOTE-POSTING-CLIENTS.md).
 
-### ActivityPub foundation
+**ActivityPub, optional.** It is off by default. Turned on, it sends the owner's new posts, edits, and deletions to followers on Mastodon, GoToSocial, Misskey, and other compatible platforms, signed and retried in the background, apart from saving the post. The owner can follow accounts in a private, chronological Following view, reply with normal posts, like and boost, and block accounts and domains. Remote accounts never become accounts on the site. Details: [ActivityPub](docs/ACTIVITYPUB.md).
 
-The public v0.8.1 release introduced optional ActivityPub federation, including native frontend replies, private Following, and owner participation.
+**Upgrades.** Admin → Upgrade installs a release ZIP when PHP may replace the site's code. On a server where it may not, the owner runs the same upgrade from the command line. Both check the package first, back up the software, and run the database migrations, and the owner's data stays. Sites on v0.5.0 or newer upgrade directly. Details: [Upgrading](docs/UPGRADING.md#upgrade-paths).
 
-Bonumark Stream can now remain the owner's publishing home while also participating in the fediverse. ActivityPub is optional and disabled by default. When enabled, normal Bonumark publication transitions can reach followers on Mastodon, GoToSocial, Misskey, and other compatible platforms without making remote delivery part of the local save transaction.
+**Security.** The installer asks for a one-time setup key from the site's files before it takes any settings. Admin checks the account's rights on every screen and action, Admin changes and public comments carry CSRF tokens, and sign-ins, comments, likes, and search are rate limited. Theme packages are checked for code before they install, and SVG uploads are refused. Details: the [security policy](SECURITY.md#security-model).
 
-The owner can follow remote accounts, read a private chronological Following timeline, open private conversation views, reply with normal Bonumark posts, and Like, Unlike, Boost, or Unboost remote posts. Remote actors and federation interaction state remain separate from local accounts. Eligible approved remote replies and active remote Likes can contribute to the same public Comment and Like totals as eligible local interactions without exposing private remote reaction identities. Moderation and blocking remain under the owner's control.
+## How It Was Built
 
-Bonumark preserves durable local post identity while giving each federated publication lifetime its own ActivityPub object identity. After a federated object is deleted, that identity remains permanently Tombstoned. Republishing keeps the local post but creates a new ActivityPub generation instead of resurrecting a retired object.
+Jim Lunsford directs the project. He decides what it does and what each change must do, and he approves every merge, build, and release. AI tools write the code and the documents. By the Git history of `main` at commit `1597a17` (December 15, 2026), 838 commits:
 
-Federation delivery is asynchronous, signed, retryable, and isolated from local publishing. The release adds encrypted signing-key storage and rotation, legacy RSA and RFC 9421 signature support, replay and digest protection, SSRF-safe remote fetching, queue repair, pause, delivery suspension, and irreversible permanent Actor Delete.
+- **ChatGPT (OpenAI)**, May 25 to November 25, 2026: 164 commits, written with ChatGPT and committed under Jim's name, and one commit authored by OpenAI's Codex, on November 5.
+- **Claude (Anthropic), through Claude Code**, November 25 to December 15, 2026: 590 commits.
+- **Merges:** 81 merge commits, 74 of them merged pull requests. The other 2 commits were made by GitHub Actions, on August 26, 2026.
 
-ActivityPub requires a root-level HTTPS site, domain-root WebFinger routing, OpenSSL, cURL, protected private storage, and dependable server cron or protected web cron. See the [ActivityPub guide](docs/ACTIVITYPUB.md) and [v0.8.1 release notes](docs/releases/v0.8.1.md) before enabling federation.
+Since November 25, the work runs in numbered Works. Jim plans each one with Claude in a planning chat, which writes its prompt: what to change, the rules, the tests, and the report. A Claude Code session does the work on its own branch, runs the lint and the affected tests, and opens a draft pull request. CI then runs on the pull request: lint on PHP 8.4 and 8.5, and the full test suite on six PHP and database setups, from PHP 8.1 with MySQL 8.0 and MariaDB 10.6 up to PHP 8.5 ([the matrix](docs/COMPATIBILITY.md#continuous-compatibility-matrix)). A pull request merges only when every check passes and Jim says go. A build, a tag, and a release each need their own go, and every delivered build is recorded with its SHA-256 and the commit it was built from in the [build ledger](https://github.com/jimlunsford/bonumarkstream/blob/main/BUILDS.json). The rules each session follows are in [CLAUDE.md](https://github.com/jimlunsford/bonumarkstream/blob/main/CLAUDE.md), and the plan is in the [roadmap](https://github.com/jimlunsford/bonumarkstream/blob/main/docs/development/ROADMAP.md).
 
-## Major features
+## Run It
 
-### Publishing
+**Core requirements:**
 
-- Front-end Stream composer as the primary creation surface
-- Post now, schedule, save draft, or continue in the full editor
-- Drafts, scheduled posts, published posts, revisions, previews, trash, and restoration
-- Pinned posts
-- Inline Markdown Quick edit for published Stream Posts
-- Stale-content conflict protection
-- One-to-four-photo galleries with preview, ordering, responsive layouts, and full-size viewing
-- Link previews
-- Local Places check-ins
-- Search and indexing controls
+- PHP 8.1 or newer, with 8.2 or newer recommended, and the PDO MySQL and mbstring extensions
+- MySQL 8.0 or newer, or MariaDB 10.6 or newer
+- A web server that routes Bonumark's clean URLs and blocks `_bonumark_stream/` and `scripts/` from the web. Apache and LiteSpeed use the included `.htaccess` files. For Nginx, start with the [Nginx guide](docs/server/NGINX.md).
+- Storage that PHP can write to, which the installer checks
 
-### Media
+**Optional:** PHP cURL for link previews and remote media import, ZipArchive for Admin ZIP upgrades, theme ZIP installs, and ZIP exports, GD or Imagick for image cleaning and responsive sizes, and Fileinfo for checking upload types. HTTPS and regular backups of the database and files are recommended.
 
-- Media Library with validated uploads
-- Randomized public filenames for new uploads
-- Best-effort image metadata removal with optional strict privacy mode
-- Responsive image derivatives where supported
-- Profile cover and gallery delivery optimized independently from normal Stream media
+To install:
 
-### Profiles and participation
+1. Download the release ZIP from [GitHub Releases](https://github.com/jimlunsford/bonumarkstream/releases).
+2. Upload its contents to the web root or a subfolder.
+3. Open `install.php`. From v0.8.7 on, the installer asks for a one-time setup key, which it writes to `_bonumark_stream/setup-key.php`: open that file with your file manager or FTP and paste the key. v0.8.3 asks for none.
+4. Confirm the server checks, enter the database details, and create the Admin account.
+5. Sign in at `/admin/`.
 
-- Public owner Profile with headline, About, Now, location, interests, and flexible links
-- Featured Work for published Stream Posts, Pages, and validated external URLs
-- Profile cover media and photo gallery
-- Canonical Profile URLs plus Open Graph, Twitter, and structured identity metadata
-- Optional Commenter accounts
-- Public comments with moderation and rate limits
-- Public likes with rate limiting. The like cookie, `bms_stream_like_key`, is set only when a visitor likes a post, so the site can show which posts that browser liked. Viewing pages sets no like cookie and, for a visitor who is not signed in, no other cookie; see [Cookies](#cookies)
-- Password reset and verification flows
-- Remember-this-device login persistence
-- Profile portability export to JSON, Markdown, and original local Profile media
+A new site starts empty, with no sample posts or Pages. The [install guide](docs/INSTALL.md) has every step, with Nginx, proxies, and mail. [Upgrading](docs/UPGRADING.md) covers upgrades from Admin and from the command line.
 
-### Site and discovery
+## Status
 
-- Pages
-- RSS/feed support
-- Sitemap and robots.txt handling
-- Site Identity and navigation controls
-- Optional Privacy-First Analytics, which counts page views without cookies or browser storage: a visitor who is not signed in gets no cookie from viewing pages, with analytics on or off. See [Cookies](#cookies)
-- Basic installable PWA metadata and conservative service worker
-- Mobile Web Share Target for text and URLs
+- **Latest public release:** v0.8.3, published November 4, 2026. [Download it](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3) and read its [release notes](docs/releases/v0.8.3.md).
+- **Current development build:** v0.8.8, Editor Fidelity and Large Archives. It is not a public release, and v0.8.3 stays the official download. Read the owner actions in its [release notes](docs/releases/v0.8.8.md) before upgrading.
+- **Current version:** 0.8.8, the version `main` carries until the next build. A site should run a release, not `main`.
+- **Pre-1.0:** Bonumark Stream is under active pre-1.0 development. v0.8.x is the current development line, so APIs, internals, installer behavior, and other pre-1.0 details may still change before 1.0. Back up and test before running it on a site that matters.
+- **Not done yet:** what is left before the next public release, and the backlog, are in the [roadmap](https://github.com/jimlunsford/bonumarkstream/blob/main/docs/development/ROADMAP.md).
 
-### Automation and integrations
+## Documents
 
-- Scheduled Tasks runner with server cron, protected web cron, health reporting, and history
-- Optional token-scoped Remote Posting API
-- Read-only Stream API catalog
-- Remote draft, publish, schedule, media upload, media import, and gallery workflows
-- OpenAPI schema and client examples
-
-### Optional ActivityPub federation
-
-- Single-owner WebFinger, actor, outbox, and object discovery
-- Signed Create, Update, Delete, Follow, Accept, Reject, Undo, Like, and Announce behavior
-- Generation-aware republishing that never resurrects deleted object identities
-- Multiple-image ActivityStreams attachments with alt text
-- Inbound reply moderation plus separate inbound Like and boost state
-- Private owner-only Following timeline and conversation views
-- Chronological, non-algorithmic remote-post presentation
-- Owner Follow, Unfollow, Reply, Like, Unlike, Boost, and Unboost actions
-- Actor and domain blocking
-- Encrypted signing keys, key rotation, delivery retries, dead letters, and queue repair
-- Reversible pause and delivery suspension
-- Irreversible permanent Actor Delete
-
-### Ownership and portability
-
-- Database-first runtime
-- Markdown import/export
-- Bonumark export and import, to move posts, Pages, revisions, and media between sites (not a backup; the Database and Full exports also hold a private copy of the whole database)
-- Optional static export
-- Owner-controlled Profile export
-- Upgrade backups and recovery boundaries
-- Managed and locked-down deployment models
-- Admin and owner-run CLI upgrades through one shared upgrade engine
-- Read-only System Check and installed-site deployment verification
-
-
-## Pinned posts
-
-Published Stream Posts can be pinned from the front-end Post options menu, the full editor, or Admin → Content → Stream posts. Multiple pinned posts are ordered by their most recent pin time and appear above the normal homepage timeline without being duplicated in the page-one feed.
-
-Pinning does not change the post URL, original publish date, RSS/feed order, sitemap behavior, search results, archive ordering, static export output, or Remote Posting API behavior. Moving a pinned post out of published status clears its pin state.
-
-## Account model
-
-Bonumark Stream uses two account types.
-
-**Admin** is the site owner and sole publisher. The Admin can publish posts, create pages, manage media and comments, configure the site, manage themes, run imports/exports, manage integrations, and run supported upgrades.
-
-**Commenter** is a participation account. Commenters may manage their basic account/Profile details and comment when those features are enabled. Commenters cannot publish Stream Posts, create Pages, upload media, manage themes, or access publishing/system administration.
-
-## Themes
-
-Bonumark Stream themes are presentation packages, not plugins.
-
-Themes may include:
-
-- `theme.json`
-- CSS
-- Images
-- Fonts
-- Screenshots
-- Theme settings
-- Documentation
-- Validated private Layout Schema JSON for supported declarative surfaces
-
-Themes may not include:
-
-- PHP
-- JavaScript
-- Arbitrary HTML templates
-- SQL
-- Routes
-- Database access
-- Permission logic
-- Publishing behavior
-- Callbacks or expressions
-- Other executable application code
-
-Core renders the site and owns application behavior. Themes control presentation and validated composition.
-
-The bundled default and reference theme is **Midnight Ledger**.
-
-See [docs/THEMING.md](docs/THEMING.md) and [docs/DECLARATIVE-LAYOUTS.md](docs/DECLARATIVE-LAYOUTS.md).
-
-## Requirements
-
-Core requirements:
-
-- PHP 8.1 or newer
-- MySQL 8.0+ or MariaDB 10.6+
-- PDO MySQL extension
-- mbstring extension
-- Writable runtime storage for normal operation
-- Web-server routing for Bonumark clean URLs
-- Web-server protection that blocks `_bonumark_stream/` and `scripts/` from public HTTP access
-
-Recommended:
-
-- PHP 8.2 or newer
-- HTTPS
-- Regular file and database backups
-- GD or Imagick for stronger image processing and generated variants
-
-Feature capabilities:
-
-- PHP cURL enables safe link previews, remote media import, and the preferred read-only HTTP diagnostic transport.
-- ZipArchive enables Admin ZIP upgrades, Admin theme ZIP installation, and ZIP-based export features. Core publishing does not require ZipArchive.
-- Fileinfo improves MIME validation; Bonumark retains image-validation fallbacks when it is unavailable.
-- Admin theme ZIP installation additionally requires PHP write access to `_bonumark_stream/themes/` and `assets/themes/`. A locked-down installation can manage optional themes externally instead.
-- Admin ZIP upgrades require the web/PHP process to replace package-managed application files. Locked-down code trees remain valid; with shell access, run `php scripts/deploy-update.php /path/to/release.zip` as the application owner. Use the documented manual/hosting-layer workflow when shell access is unavailable.
-
-Apache and LiteSpeed use the included `.htaccess` rules. Nginx deployments can use the maintained example under [`docs/server/`](docs/server/NGINX.md). Other web servers need equivalent routing and private-path protections. For production, use a database release that still receives vendor security updates even when it is above Bonumark's compatibility floor.
-
-## Installation
-
-1. Download the latest release ZIP.
-2. Upload the package contents to the target web root or subdirectory.
-3. Visit `install.php`. From v0.8.7 on, the installer first asks for a one-time setup key: open `_bonumark_stream/setup-key.php` with your file manager or FTP and enter the key it contains. Earlier releases, such as v0.8.3, ask for none.
-4. Confirm the server checks and enter the database connection details.
-5. Create the first Admin account.
-6. Complete installation and sign in at `/admin/`.
-
-A fresh install starts empty. Bonumark Stream does not create sample posts or Pages.
-
-Full instructions: [docs/INSTALL.md](docs/INSTALL.md).
-
-## Upgrading
-
-Bonumark Stream supports two first-class ZIP upgrade paths for v0.5.0 and newer. A site on an older version uses the manual deployment in [docs/server/MANUAL-DEPLOYMENT.md](docs/server/MANUAL-DEPLOYMENT.md), which installs every file. Use Admin → Upgrade when the web/PHP process can safely replace package-managed application files. On a locked-down server with shell access, keep the code tree locked to PHP and run `php scripts/deploy-update.php /path/to/release.zip` as the application owner. The CLI path validates the package, creates the same private software backup, applies the same preservation/rollback rules, handles migrations through the shared upgrade engine, removes obsolete package-managed files, and runs deployment verification automatically.
-
-For the first transition from an older release that does not yet contain `scripts/deploy-update.php`, extract the newer release outside the live site and run its helper with `--site-root=/path/to/live/site`. After that upgrade, the helper is installed in the live site for normal future use.
-
-Back up the database before production upgrades that contain migrations. The owner-run CLI requires explicit database-backup confirmation before applying pending migrations. Hosts without shell access can use the documented manual/hosting-layer fallback workflow.
-
-Direct upgrades from v0.1.x, v0.2.x, and v0.3.x development packages are not supported. Use a fresh current release install for those older development builds.
-
-Full instructions: [docs/UPGRADING.md](docs/UPGRADING.md).
-
-## Security model
-
-Bonumark Stream includes:
-
-- A one-time setup key, read from the private folder, before the installer accepts any settings
-- Authenticated and capability-checked Admin routes
-- CSRF protection for mutating Admin actions and public comments
-- Rate-limited public likes, comments, and search
-- Sign-in throttling per username and network, with no lockout of a username by itself
-- Sessions that end when the account's password changes or the owner signs out other devices, and sign-ins that end after PHP's `session.gc_maxlifetime` (24 minutes by default) without a request
-- One account per email address; changing your own address needs your current password, and on Account and Admin → Account the new address must be confirmed by email
-- Validated media uploads with SVG uploads blocked
-- Hashed Remote Posting API tokens
-- Code-free theme package validation
-- Private-directory protection for Apache/LiteSpeed plus a maintained Nginx configuration example
-- Conservative service-worker caching that excludes private and user-specific content
-
-See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
-
-## Cookies
-
-A visitor who is not signed in gets no cookie and no PHP session from viewing pages. A session starts when someone signs in or registers, and sets the session cookie: `bms_session_root`, or `bms_session_` followed by a hash for a site in a folder. It is HttpOnly and SameSite=Lax, Secure on HTTPS, and ends when the browser closes. A sign-in also ends when it has gone longer than PHP's `session.gc_maxlifetime` without a request: 24 minutes unless the host sets another value. An open Admin page, the full editor and the Stream composer keep it going, and a remembered device signs its browser back in. A browser that has the session cookie, or the remembered-device cookie, keeps its session on every page except the feeds, the sitemap, and `robots.txt`, which never start one. The installer uses a session while a site is being installed.
-
-The sign-in, registration, and password recovery forms, and Admin sign-in, need no session: each carries a token signed with the site's `security_salt`, accepted for two hours, on that form only, and not from a page on another site. Signed-in visitors' forms use their session's token.
-
-Two other cookies are set only by a visitor's own action: the like cookie, `bms_stream_like_key`, when they like a post, and `bms_remember` when they sign in with **Remember this device**.
-
-## Documentation
-
-Project documentation is included under `docs/`:
-
-- [Installation](docs/INSTALL.md)
-- [Nginx deployment](docs/server/NGINX.md)
-- [Manual software deployment](docs/server/MANUAL-DEPLOYMENT.md)
-- [Manual theme deployment](docs/server/MANUAL-THEME-DEPLOYMENT.md)
-- [Upgrading](docs/UPGRADING.md)
-- [Compatibility](docs/COMPATIBILITY.md)
-- [Architecture](docs/ARCHITECTURE.md)
+- [Features](docs/FEATURES.md): every feature, by area
+- [Install guide](docs/INSTALL.md), [Upgrading](docs/UPGRADING.md), and [Compatibility](docs/COMPATIBILITY.md)
+- Server guides: [Nginx](docs/server/NGINX.md), [manual software deployment](docs/server/MANUAL-DEPLOYMENT.md), and [manual theme deployment](docs/server/MANUAL-THEME-DEPLOYMENT.md)
+- [Architecture](docs/ARCHITECTURE.md), the [Dashboard state contract](docs/ADMIN-DASHBOARD.md), and the [Page lifecycle contract](docs/PAGE-LIFECYCLE.md)
+- [Theming](docs/THEMING.md), [Declarative Layouts](docs/DECLARATIVE-LAYOUTS.md), and the [Admin UI guidelines](docs/ADMIN-UI-GUIDELINES.md)
+- [Markdown reference](docs/MARKDOWN.md), [Importers](docs/IMPORTERS.md), [Media privacy](docs/MEDIA-PRIVACY.md), [Privacy-First Analytics](docs/ANALYTICS.md), and [Scheduled Tasks](docs/SCHEDULED-TASKS.md)
+- [API reference](docs/API.md), [Remote Posting](docs/REMOTE-POSTING.md), [Remote Posting clients](docs/REMOTE-POSTING-CLIENTS.md), [ChatGPT Actions](docs/CHATGPT-ACTIONS.md), and the [OpenAPI schema](docs/openapi/bonumark-stream-api.json)
 - [ActivityPub](docs/ACTIVITYPUB.md)
-- [v0.8.3 release notes](docs/releases/v0.8.3.md)
-- [v0.8.2 release notes](docs/releases/v0.8.2.md)
-- [v0.8.1 release notes](docs/releases/v0.8.1.md)
-- [Theming](docs/THEMING.md)
-- [Declarative Layouts](docs/DECLARATIVE-LAYOUTS.md)
-- [Admin UI Guidelines](docs/ADMIN-UI-GUIDELINES.md)
-- [Dashboard state contract](docs/ADMIN-DASHBOARD.md)
-- [Page lifecycle contract](docs/PAGE-LIFECYCLE.md)
-- [Markdown reference](docs/MARKDOWN.md)
-- [Remote Posting API](docs/REMOTE-POSTING.md)
-- [API reference](docs/API.md)
-- [Remote Posting clients](docs/REMOTE-POSTING-CLIENTS.md)
-- [ChatGPT Actions](docs/CHATGPT-ACTIONS.md)
-- [Importers](docs/IMPORTERS.md)
-- [Scheduled Tasks](docs/SCHEDULED-TASKS.md)
-- [Privacy-First Analytics](docs/ANALYTICS.md)
-- [Media Privacy](docs/MEDIA-PRIVACY.md)
+- [Release notes](docs/releases/) for each build from v0.8.1 on, and the [changelog](CHANGELOG.md), which lists the public releases from v0.5.77 on and the development builds from v0.8.4 on
+- [Security policy](SECURITY.md) and [contributing](CONTRIBUTING.md)
+- In the repository only: the [roadmap](https://github.com/jimlunsford/bonumarkstream/blob/main/docs/development/ROADMAP.md), the [development history](https://github.com/jimlunsford/bonumarkstream/tree/main/docs/development/history), the [build ledger](https://github.com/jimlunsford/bonumarkstream/blob/main/BUILDS.json), and [CLAUDE.md](https://github.com/jimlunsford/bonumarkstream/blob/main/CLAUDE.md)
 
-The root [CHANGELOG.md](CHANGELOG.md) lists the public releases from v0.5.77 on and the development builds from v0.8.4 on, which are marked as unreleased. Each entry links the build's release notes, its full write-up. Development history is kept in the repository, in [`docs/development/history/`](https://github.com/jimlunsford/bonumarkstream/tree/main/docs/development/history).
+## License and Credits
 
-## Development and verification
+Bonumark Stream is free software, licensed under **AGPL-3.0-or-later**: the GNU Affero General Public License, version 3 or any later version. [LICENSE](LICENSE) holds the license text, and [NOTICE](NOTICE) the copyright notice. Midnight Ledger, the bundled theme, is part of the project. Bonumark Stream bundles no third-party libraries or fonts.
 
-Before proposing changes:
+A [Phoenix 2:33 LLC](https://phoenix233.com) Project by [Jim Lunsford](https://jimlunsford.com).
 
-- Run PHP lint on changed PHP files
-- Run JavaScript syntax checks on changed JavaScript files
-- Validate changed JSON files
-- Run the package smoke test, `php scripts/smoke-test.php --source-tree`, from the checkout root; [CONTRIBUTING.md](CONTRIBUTING.md#package-smoke-test) describes it, and how to run it without the flag on a release package, which holds no tests. Installed sites use Admin > System Check instead
-- Run the disposable MySQL/MariaDB database smoke test for installer, migration, or upgrade changes
+## About the Maintainer
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for project rules and the release verification contract.
+Jim Lunsford builds and maintains web applications, browser games, and publishing software, using AI workflows he built for coding and publishing. He writes the requirements and the build plan, directs the implementation with AI, tests what comes back, and decides what ships.
 
-## Project status
+Featured projects:
 
-Bonumark Stream is under active pre-1.0 development. v0.8.x is the current development line, so APIs, internals, installer behavior, and other pre-1.0 details may still change before 1.0.
+- **[Free Country](https://github.com/jimlunsford/freecountry):** A free-to-play browser game for phones. Columbus, Indiana, has fallen to an invasion, and you stayed to fight to take it back. Each day you patrol, fight, and level up, working toward the bosses who hold the town. In development. Launching at [freecountrygame.com](https://freecountrygame.com/). [How it's built](https://jimlunsford.com/free-country-the-game-im-building/).
+- **Bonumark Stream:** this project.
+- **[Legend of the Green Dragon: Resurrection](https://github.com/jimlunsford/legend-of-the-green-dragon-resurrection):** The preservation and modernization of a classic browser-based role-playing game. Updated for modern PHP and database environments, with substantial security improvements and a redesigned responsive interface. [Live website](https://legendofthegreendragon.com/).
+- **[Only Empowerment](https://github.com/jimlunsford/only-empowerment):** A free, privacy-focused interactive educational platform built around four original personal development frameworks. Developed with TypeScript, Preact, and Vite, with an emphasis on accessibility and user privacy. [Live website](https://onlyempowerment.com/).
+- **[Proof](https://github.com/jimlunsford/proof):** A custom WordPress theme developed specifically for independent authorship, long-form content, books, and digital publishing. [Live website](https://jimlunsford.com/).
 
-Use appropriate backups and testing before running pre-1.0 software on a mission-critical site.
-
-## License
-
-Bonumark Stream is licensed under **AGPL-3.0-or-later**. [LICENSE](LICENSE) holds the license text, and [NOTICE](NOTICE) the copyright notice.
+Work with Jim: [Work With Jim](https://jimlunsford.com/work-with-jim/), or his [contact page](https://jimlunsford.com/contact-jim-lunsford/).
