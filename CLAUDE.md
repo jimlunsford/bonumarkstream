@@ -36,6 +36,13 @@ Bonumark Stream is a self-hosted, single-owner PHP/MySQL microblog CMS. Owner: J
 - Approval to implement is not approval to merge, tag, release, deploy, or change infrastructure. Each needs its own go.
 - Never delete branches, rewrite published history, or resurrect the retired `develop` branch.
 
+## README
+
+- `README.md` follows the project README standard. Its sections stay in this order: the title and an opening paragraph, Screenshots, What It Does, How It Was Built, Run It, Status, Documents, License and Credits, About the Maintainer. Headings in title case, no em or en dashes, and Bonumark Stream is a "publishing platform", never a "publishing system".
+- A Work that changes anything the README states updates it in the same PR. Each claim links the doc that backs it, so a fact no doc holds goes into the right doc first.
+- About the Maintainer changes only on Jim's go.
+- `php scripts/readme-test.php` checks the sections, headings, version lines and links. CI's lint jobs run it on every PR.
+
 ## Verification before delivering
 
 - Run the relevant `scripts/` tests, and the full suite for any build. The database tests are listed in `scripts/release/ci-tests.json`, and `php scripts/release/ci-tests.php run --setup <setup> --tree <test tree> --test <test>` runs one the way CI does (`CONTRIBUTING.md`, Running CI's database tests). The lint jobs' commands are in `.github/workflows/compatibility.yml`.

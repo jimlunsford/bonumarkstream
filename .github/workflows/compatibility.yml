@@ -162,6 +162,7 @@ jobs:
           run_test scripts/code-structure-test.php
           run_test scripts/default-settings-test.php
           run_test scripts/release/release-tools-test.php
+          run_test scripts/readme-test.php
           # The terminal check must run here, not be skipped.
           export BMS_HASH_TOOL_TEST_REQUIRE_TTY=1
           run_test scripts/password-hash-tool-test.php
