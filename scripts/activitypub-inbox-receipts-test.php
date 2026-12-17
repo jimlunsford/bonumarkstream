@@ -8,11 +8,12 @@
  * nothing leaves the machine.
  *
  * Covers:
- * - a receipt keeps only what the site reads from it later: a Follow keeps
- *   what its Accept or Reject quotes, its id, type, actor and object; the
- *   Create or Update a remote reply is shown from keeps what the reply's
- *   visibility check reads; every other activity, one the inbox ignores
- *   included, keeps its id, its type and the hash of its body;
+ * - a receipt keeps only what the site reads from it later: a follower's
+ *   Follow keeps what its Accept or Reject quotes, its id, type, actor and
+ *   object, until a newer Follow takes its place; the Create or Update a
+ *   remote reply is shown from keeps what the reply's visibility check
+ *   reads; every other activity, one the inbox ignores included, keeps its
+ *   id, its type and the hash of its body;
  * - the Accept quotes the Follow's id, type, actor and object, and a reply
  *   is shown, or not, as the whole activity says;
  * - one network adds at most 1,000 new replies a day; past that, 429, and
@@ -133,7 +134,9 @@ bts_section('The scheduled task trims receipts stored whole, a batch at a time, 
         ->execute([$actorId($old . 'author'), $old . 'author', $now, $now]);
     bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_remote_objects') . " (remote_actor_id, actor_uri, object_uri, content_html, content_text, content_hash, metadata_json, fetched_at, expires_at, created_at, updated_at) VALUES (?, ?, ?, '<p>A note.</p>', 'A note.', ?, '{}', ?, ?, ?, ?)")
         ->execute([$actorId($old . 'author'), $old . 'author', $old . 'author/notes/followed', hash('sha256', 'A note.'), $now, gmdate('Y-m-d H:i:s', time() + 86400), $now, $now]);
-    // Followers whose Follows an earlier version kept whole.
+    // Followers whose Follows an earlier version kept whole, and an earlier
+    // Follow of one of them, which no response quotes any more.
+    $earlierFollow = rct_stored_receipt(['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $old . 'accepted/follows/0', 'type' => 'Follow', 'actor' => $old . 'accepted', 'object' => 'https://example.test/activitypub/actor'] + $padding(), 41);
     $follows = [];
     foreach (['pending', 'accepted'] as $name) {
         $follow = ['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $old . $name . '/follows/1', 'type' => 'Follow', 'actor' => $old . $name, 'object' => 'https://example.test/activitypub/actor'] + $padding();
@@ -187,7 +190,7 @@ bts_section('The scheduled task trims receipts stored whole, a batch at a time, 
     bts_expect(in_array($old . 'author/notes/1', $before['shown'], true) && in_array($old . 'editor/notes/1', $before['shown'], true), 'Before, the two replies are shown');
 
     $first = function_exists('bms_activitypub_trim_inbox_receipts') ? bms_activitypub_trim_inbox_receipts(4) : null;
-    bts_check($first === 4 && $bytes() > intdiv($wholeBytes, 2), 'A run of four trims the first four of the ten (' . bts_show($first) . ')');
+    bts_check($first === 4 && $bytes() > intdiv($wholeBytes, 2), 'A run of four trims the first four of the eleven (' . bts_show($first) . ')');
     $handlers = bms_scheduled_task_handlers();
     $result = ($handlers['activitypub_receipts']['handler'])(['source' => 'manual']);
     bts_check(str_contains((string)($result['message'] ?? ''), 'Trimmed'), 'The task "ActivityPub inbox receipts" trims the rest (' . bts_show($result) . ')');
@@ -201,6 +204,7 @@ bts_section('The scheduled task trims receipts stored whole, a batch at a time, 
         bts_check($after === $wanted, 'The ' . $name . ' follower\'s Accept quotes the same id, type, actor and object as before (' . rct_brief($after) . ')');
     }
     $json = static fn(int $id): string => (string)bms_db()->query('SELECT activity_json FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE id = ' . $id)->fetchColumn();
+    bts_check($json($earlierFollow) === '', 'The accepted follower\'s earlier Follow, which no response quotes, keeps nothing');
     bts_check(json_decode($json($replies['author'][0]), true) === ['id' => $old . 'author/creates/0', 'type' => 'Create', 'actor' => $old . 'author', 'object' => ['id' => $old . 'author/notes/1', 'to' => [RCT_PUBLIC]]],
         'The Create a reply is shown from keeps what its check reads');
     bts_check($json($replies['editor'][0]) === '' && is_array(json_decode($json($replies['editor'][1]), true)), 'Of a reply shown from its Update, the Create keeps nothing and the Update what the check reads');
@@ -267,6 +271,21 @@ bts_section('An Accept or Reject quotes the Follow\'s id, type, actor and object
         bts_check(($document['type'] ?? '') === $type && ($document['object'] ?? null) === ['id' => $reader . '/follows/7', 'type' => 'Follow', 'actor' => $reader, 'object' => 'https://example.test/activitypub/actor'],
             'The ' . $type . ' quotes the Follow\'s id, type, actor and object (' . rct_brief($document['object'] ?? null) . ')');
     }
+
+    // A newer Follow from the same follower takes the earlier one's place.
+    $newer = ['id' => $reader . '/follows/8'] + $follow;
+    bts_expect($send($newer, '203.0.113.71')['status'] === 202, 'A newer Follow is taken');
+    $stmt->execute(['actor' => $reader]);
+    $follower = $stmt->fetch(PDO::FETCH_ASSOC);
+    $document = bms_activitypub_follow_response_document(is_array($follower) ? $follower : [], 'accepted');
+    bts_check(($document['object']['id'] ?? null) === $reader . '/follows/8', 'The Accept quotes the newer Follow (' . rct_brief($document['object'] ?? null) . ')');
+    $stored = static function (string $activityUri): ?string {
+        $stmt = bms_db()->prepare('SELECT activity_json FROM ' . bms_table('activitypub_inbox_receipts') . ' WHERE activity_uri = :uri');
+        $stmt->execute(['uri' => $activityUri]);
+        $json = $stmt->fetchColumn();
+        return is_string($json) ? $json : null;
+    };
+    bts_check($stored($reader . '/follows/7') === '' && is_array(json_decode((string)$stored($reader . '/follows/8'), true)), 'The earlier Follow keeps none of its JSON, and the newer one what its response quotes');
 });
 
 bts_section('A reply is shown or not as its whole activity says', static function () use ($actor, $send, $receipt, $reply, $postObject, $postId, $owner): void {

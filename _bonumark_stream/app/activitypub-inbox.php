@@ -600,7 +600,8 @@ function bms_activitypub_existing_receipt(string $actorUri, string $activityUri)
  * later, or nothing.
  * - A Follow keeps what its Accept or Reject quotes
  *   (bms_activitypub_follow_response_document()): its id, its type, its
- *   actor and its object, as addresses.
+ *   actor and its object, as addresses, until a newer Follow from the same
+ *   follower takes its place (bms_activitypub_upsert_follower()).
  * - A Create or Update keeps what the visibility check of a remote reply
  *   reads (bms_activitypub_public_reply_rows()): its id, its type, its
  *   actor, and its object's id and public addressing. Once it is processed,
@@ -738,6 +739,9 @@ function bms_activitypub_upsert_follower(array $activity, array $remoteActor, in
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
     $followUri = bms_activitypub_identifier_uri((string)($activity['id'] ?? ''), true);
     $state = bms_activitypub_follow_policy() === 'automatic' ? 'accepted' : 'pending';
+    $earlier = bms_db()->prepare('SELECT follow_receipt_id FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1 FOR UPDATE');
+    $earlier->execute(['actor_uri' => $actorUri]);
+    $earlierReceiptId = (int)$earlier->fetchColumn();
     $sql = 'INSERT INTO ' . bms_table('activitypub_followers') . ' (remote_actor_id, actor_uri, follow_activity_uri, follow_receipt_id, state, response_activity_uri, followed_at, moderated_at, created_at, updated_at) '
         . 'VALUES (:remote_actor_id, :actor_uri, :follow_activity_uri, :follow_receipt_id, :state, NULL, UTC_TIMESTAMP(), :moderated_at, UTC_TIMESTAMP(), UTC_TIMESTAMP()) '
         . 'ON DUPLICATE KEY UPDATE remote_actor_id = VALUES(remote_actor_id), follow_activity_uri = VALUES(follow_activity_uri), follow_receipt_id = VALUES(follow_receipt_id), state = IF(state = \'blocked\', \'blocked\', VALUES(state)), response_activity_uri = NULL, followed_at = UTC_TIMESTAMP(), moderated_at = IF(state = \'blocked\', moderated_at, VALUES(moderated_at)), updated_at = UTC_TIMESTAMP()';
@@ -756,6 +760,8 @@ function bms_activitypub_upsert_follower(array $activity, array $remoteActor, in
     if (!is_array($follower)) {
         throw new RuntimeException('The follower relationship was not persisted.');
     }
+    // The follower's earlier Follow is quoted by no response from now on.
+    bms_activitypub_clear_receipt_json($earlierReceiptId, $receiptId);
     return $follower;
 }
 
@@ -864,10 +870,11 @@ function bms_activitypub_prune_inbox_receipts(int $limit = 1000): int
  * each activity of a type the inbox acts on, to what a receipt keeps now
  * (bms_activitypub_receipt_kept_activity()): at most $limit receipts a run,
  * in id order, from where the last run stopped, which the setting
- * activitypub_receipts_trimmed_through holds. A Create or Update keeps what
- * it may only when a remote reply is shown from it. Receipts stored since
- * keep only that already, so the runs after the last earlier receipt find
- * nothing to change. Returns how many receipts were changed.
+ * activitypub_receipts_trimmed_through holds. A Follow keeps what it may
+ * only when it is a follower's, and a Create or Update only when a remote
+ * reply is shown from it. Receipts stored since keep only that already, so
+ * the runs after the last earlier receipt find nothing to change. Returns
+ * how many receipts were changed.
  */
 function bms_activitypub_trim_inbox_receipts(int $limit = 1000): int
 {
@@ -908,22 +915,23 @@ function bms_activitypub_trim_inbox_receipts(int $limit = 1000): int
         } catch (BmsActivityPubSecurityException $e) {
             $kept = '';
         }
-        if ($type === 'Follow' || $kept === $old) {
-            if ($kept !== $old) {
-                $write->execute(['json' => $kept, 'id' => $id, 'bytes' => strlen($old)]);
-                $changed += $write->rowCount();
-            }
+        if ($kept === $old) {
             continue;
         }
         $whole[$id] = ['kept' => $kept, 'bytes' => strlen($old)];
     }
     if ($whole !== []) {
+        // What is read later: a follower's Follow, and the latest Create
+        // or Update of a remote reply.
         $marks = implode(',', array_fill(0, count($whole), '?'));
-        $shown = $pdo->prepare('SELECT last_receipt_id FROM ' . bms_table('activitypub_remote_replies') . ' WHERE last_receipt_id IN (' . $marks . ')');
-        $shown->execute(array_keys($whole));
-        $latest = array_fill_keys(array_map('intval', $shown->fetchAll(PDO::FETCH_COLUMN) ?: []), true);
+        $readLater = [];
+        foreach ([['activitypub_followers', 'follow_receipt_id'], ['activitypub_remote_replies', 'last_receipt_id']] as [$table, $column]) {
+            $used = $pdo->prepare('SELECT ' . $column . ' FROM ' . bms_table($table) . ' WHERE ' . $column . ' IN (' . $marks . ')');
+            $used->execute(array_keys($whole));
+            $readLater += array_fill_keys(array_map('intval', $used->fetchAll(PDO::FETCH_COLUMN) ?: []), true);
+        }
         foreach ($whole as $id => $receipt) {
-            $write->execute(['json' => isset($latest[$id]) ? $receipt['kept'] : '', 'id' => $id, 'bytes' => $receipt['bytes']]);
+            $write->execute(['json' => isset($readLater[$id]) ? $receipt['kept'] : '', 'id' => $id, 'bytes' => $receipt['bytes']]);
             $changed += $write->rowCount();
         }
     }
