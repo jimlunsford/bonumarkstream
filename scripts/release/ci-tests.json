@@ -697,6 +697,15 @@
       ]
     },
     {
+      "name": "Run install folder with a space browser regression",
+      "seconds": {"php81-mysql": 20, "php81-mariadb": 20, "php83-mysql": 20, "php83-mariadb": 20, "php84-mariadb": 20, "php85-mysql": 20},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/folder-with-space-browser-test.cjs",
+        "php scripts/folder-with-space-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run refused comment and another account browser regression",
       "seconds": {"php81-mysql": 22, "php81-mariadb": 22, "php83-mysql": 22, "php83-mariadb": 22, "php84-mariadb": 22, "php85-mysql": 22},
       "needs": ["chrome"],

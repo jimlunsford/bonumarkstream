@@ -38,7 +38,7 @@ See [`COMPATIBILITY.md`](COMPATIBILITY.md) for the maintained PHP/database matri
 
 ## Steps
 
-1. Upload the package contents to the target web root or subdirectory.
+1. Upload the package contents to the target web root or subdirectory. A folder's name may have spaces, such as `my blog`, but not a comma or a semicolon: signing in to a site in such a folder does not work.
 2. Visit `install.php` in that folder, for example `https://example.com/install.php`, or `https://example.com/blog/install.php` for a site in the `blog` subfolder. The installer writes a one-time setup key to a new file, `_bonumark_stream/setup-key.php`, and asks for it.
 3. Open `_bonumark_stream/setup-key.php` in your hosting file manager or FTP program, copy the setup key, and paste it into the installer.
 4. Confirm the server checks.
