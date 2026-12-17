@@ -14,6 +14,9 @@
  *   post has, is skipped: it stays scheduled, the posts due after it are
  *   published, and the Dashboard and System Check name it and say why until
  *   it is published.
+ * - Quick Edit and the editor show a scheduled time to the minute. Saving
+ *   either without changing that minute keeps the stored time's seconds,
+ *   as the Remote API stores them, so the post is not published early.
  *
  * BMS_SCHEDULED_PUBLISHING_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -244,6 +247,36 @@ bts_section('A due post that cannot be published is skipped', static function ()
         PHP);
     bts_check($count === 2 && $post($ids['first'])['status'] === 'published' && $post($ids['second'])['status'] === 'published' && $post($ids['stuck'])['status'] === 'scheduled',
         'A run with a limit of two skips the post it cannot publish and publishes the two behind it (' . bts_show($count) . ')');
+});
+
+bts_section('Quick Edit and the editor keep a scheduled time\'s seconds', static function () use ($site, &$owner, $post, $send, $form): void {
+    $stored = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+        $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+        $at = gmdate('Y-m-d H:i', time() + 2 * 86400) . ':39';
+        $id = bms_schedule_post_page(['slug' => 'beacon-notes', 'title' => 'Beacon notes', 'body' => 'The text of Beacon notes.', 'date' => date('Y-m-d'), 'category' => 'Stream'], 'scheduled', 'beacon-notes.md', $owner, $at);
+        bts_out($id . '|' . $at);
+        PHP);
+    [$id, $at] = explode('|', $stored);
+    $id = (int)$id;
+    $scheduledAt = static fn(): string => (string)(bts_row($site, 'posts', 'id = ?', [$id])['scheduled_at'] ?? '');
+
+    $quick = $form('quick-edit.php', $id);
+    $answer = $send('/admin/quick-edit.php?id=' . $id, ['stream_title' => 'Beacon notes, retitled'] + $quick);
+    bts_check($post($id)['title'] === 'Beacon notes, retitled' && $scheduledAt() === $at,
+        'Saving a new title in Quick Edit keeps the scheduled time\'s seconds (' . $at . ' -> ' . $scheduledAt() . '; ' . $answer . ')');
+
+    $editor = $form('edit.php', $id);
+    $answer = $send('/admin/edit.php?id=' . $id, ['body_markdown' => 'The text of Beacon notes, edited.', 'stream_submit_action' => 'save'] + $editor);
+    bts_check(str_contains((string)(bts_row($site, 'posts', 'id = ?', [$id])['content_body'] ?? ''), 'edited') && $scheduledAt() === $at,
+        'Saving the post in the editor keeps the scheduled time\'s seconds (' . $at . ' -> ' . $scheduledAt() . '; ' . $answer . ')');
+
+    // A different minute is the time chosen, from the start of that minute.
+    $quick = $form('quick-edit.php', $id);
+    $later = (new DateTimeImmutable(str_replace('T', ' ', $quick['stream_scheduled_at'])))->modify('+1 minute')->format('Y-m-d\\TH:i');
+    $answer = $send('/admin/quick-edit.php?id=' . $id, ['stream_scheduled_at' => $later] + $quick);
+    $expected = gmdate('Y-m-d H:i:00', strtotime(substr($at, 0, 16) . ':00 UTC') + 60);
+    bts_check($scheduledAt() === $expected, 'Choosing the next minute in Quick Edit schedules the post for the start of that minute (' . $scheduledAt() . '; ' . $answer . ')');
 });
 
 bts_finish('Scheduled publishing runtime regression');

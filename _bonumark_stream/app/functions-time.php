@@ -108,6 +108,23 @@ function bms_scheduled_input_to_utc(string $value): ?string
     return $utc->format('Y-m-d H:i:s');
 }
 
+/**
+ * bms_scheduled_input_to_utc() for a post scheduled for $storedUtc, which
+ * the field showed to the minute: when the field names the same minute,
+ * the stored time, seconds and all, is kept. A time the Remote API stored
+ * with seconds is not moved to the start of its minute by a save that
+ * leaves the field as it was.
+ */
+function bms_scheduled_input_to_utc_keeping(string $value, string $storedUtc): ?string
+{
+    $utc = bms_scheduled_input_to_utc($value);
+    $storedUtc = trim($storedUtc);
+    if ($utc !== null && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $storedUtc) === 1 && substr($utc, 0, 16) === substr($storedUtc, 0, 16)) {
+        return $storedUtc;
+    }
+    return $utc;
+}
+
 function bms_utc_to_scheduled_input(string $utc): string
 {
     $utc = trim($utc);

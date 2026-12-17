@@ -53,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $scheduledAtUtc = null;
     if ($targetStatus === 'scheduled') {
         try {
-            $scheduledAtUtc = bms_scheduled_input_to_utc((string)($_POST['stream_scheduled_at'] ?? bms_utc_to_scheduled_input((string)($page['scheduled_at'] ?? ''))));
+            $scheduledAtUtc = bms_scheduled_input_to_utc_keeping((string)($_POST['stream_scheduled_at'] ?? bms_utc_to_scheduled_input((string)($page['scheduled_at'] ?? ''))), $section === 'scheduled' ? (string)($page['scheduled_at'] ?? '') : '');
             $_POST['stream_scheduled_at_utc'] = $scheduledAtUtc;
         } catch (Throwable $e) {
             bms_log_admin_exception('edit', $e);

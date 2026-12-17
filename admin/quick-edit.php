@@ -51,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($targetStatus === 'scheduled') {
         try {
-            $scheduledAtUtc = bms_scheduled_input_to_utc((string)($_POST['stream_scheduled_at'] ?? ''));
+            $scheduledAtUtc = bms_scheduled_input_to_utc_keeping((string)($_POST['stream_scheduled_at'] ?? ''), $section === 'scheduled' ? (string)($page['scheduled_at'] ?? '') : '');
             if ($scheduledAtUtc === null) {
                 throw new RuntimeException('Choose a future scheduled publish time.');
             }
