@@ -91,6 +91,10 @@ function bms_activitypub_validate_remote_actor_document(array $document, string 
         bms_activitypub_validate_remote_url($sharedInbox, $resolver, false);
     }
     $key = bms_activitypub_public_key_from_document($document, $actorUri);
+    $profile = bms_activitypub_remote_actor_profile($document);
+    // An actor whose profile is too large to keep is refused before
+    // anything about it is stored.
+    bms_activitypub_remote_actor_profile_json($profile);
     return [
         'actor_uri' => $actorUri,
         'actor_type' => $type,
@@ -101,8 +105,64 @@ function bms_activitypub_validate_remote_actor_document(array $document, string 
         'public_key_id' => (string)$key['id'],
         'public_key_pem' => (string)$key['public_key_pem'],
         'key_owner_uri' => (string)$key['owner'],
-        'document' => $document,
+        'document' => $profile,
     ];
+}
+
+/** The most a remote actor's stored profile may hold: 16 KiB of JSON. */
+function bms_activitypub_remote_actor_profile_max_bytes(): int
+{
+    return 16384;
+}
+
+/**
+ * The avatar in a remote actor's document, as the actor gave it: the first
+ * icon's url, or '' when the Following page would show none.
+ */
+function bms_activitypub_remote_actor_icon(array $document): string
+{
+    $icon = $document['icon'] ?? null;
+    if (is_array($icon) && array_is_list($icon)) {
+        $icon = $icon[0] ?? null;
+    }
+    $url = is_array($icon) ? ($icon['url'] ?? '') : $icon;
+    if (is_array($url)) {
+        $url = $url['href'] ?? ($url[0] ?? '');
+        if (is_array($url)) {
+            $url = $url['href'] ?? '';
+        }
+    }
+    return is_string($url) && bms_activitypub_remote_link_url($url) !== '' ? $url : '';
+}
+
+/**
+ * What the site keeps of a remote actor's document: its profile. The name,
+ * inboxes and key the site uses are in the actor's row; from the document
+ * itself it reads only the avatar the Following page shows and whether the
+ * actor takes RFC 9421 signatures, so the profile holds those two and
+ * nothing else. A profile is its own profile.
+ */
+function bms_activitypub_remote_actor_profile(array $document): array
+{
+    $profile = [];
+    $icon = bms_activitypub_remote_actor_icon($document);
+    if ($icon !== '') {
+        $profile['icon'] = $icon;
+    }
+    if (bms_activitypub_actor_advertises_rfc9421(['document' => $document])) {
+        $profile['signatureAlgorithms'] = ['rfc9421'];
+    }
+    return $profile;
+}
+
+/** The stored JSON of $profile, or a refusal when it is larger than 16 KiB. */
+function bms_activitypub_remote_actor_profile_json(array $profile): string
+{
+    $json = $profile === [] ? '{}' : json_encode($profile, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (!is_string($json) || strlen($json) > bms_activitypub_remote_actor_profile_max_bytes()) {
+        throw new BmsActivityPubSecurityException('The remote actor profile is too large to keep.', 502);
+    }
+    return $json;
 }
 
 function bms_activitypub_cached_remote_actor(string $actorUri, bool $allowExpired = false): ?array
@@ -140,7 +200,8 @@ function bms_activitypub_mark_remote_actor_deleted(string $actorUri, string $rea
     if ((int)$known->fetchColumn() < 1) {
         return false;
     }
-    $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = 'deleted', last_fetch_status = :http_status, last_fetch_error = :reason, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'");
+    // A deleted actor keeps its row, so it stays deleted, with its profile cleared.
+    $stmt = $pdo->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET lifecycle_state = 'deleted', document_json = '{}', last_fetch_status = :http_status, last_fetch_error = :reason, failure_count = failure_count + 1, last_failed_at = UTC_TIMESTAMP(), deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP()), expires_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state <> 'deleted'");
     $stmt->execute(['http_status' => $httpStatus, 'reason' => bms_text_substr($reason, 0, 1000), 'actor_uri' => $actorUri]);
     $changed = $stmt->rowCount() > 0;
     $pdo->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'removed', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $actorUri]);
@@ -170,15 +231,18 @@ function bms_activitypub_mark_remote_actor_fetch_failure(string $actorUri, Throw
     $stmt->execute(['http_status' => $status, 'stored_status' => $status > 0 ? $status : null, 'last_error' => bms_text_substr($lastError, 0, 1000), 'actor_uri' => $actorUri]);
 }
 
+/**
+ * Store a fetched remote actor: its row, with only its profile (see
+ * bms_activitypub_remote_actor_profile()). A blocked actor's profile stays
+ * empty, as does a deleted actor's, which the fetch never reaches.
+ */
 function bms_activitypub_store_remote_actor(array $actor): array
 {
-    $documentJson = json_encode($actor['document'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    if (!is_string($documentJson) || strlen($documentJson) > bms_activitypub_remote_document_max_bytes()) {
-        throw new BmsActivityPubSecurityException('The remote actor document cannot be cached safely.', 502);
-    }
+    $profile = bms_activitypub_actor_is_blocked((string)$actor['actor_uri']) ? [] : bms_activitypub_remote_actor_profile(is_array($actor['document'] ?? null) ? $actor['document'] : []);
+    $documentJson = bms_activitypub_remote_actor_profile_json($profile);
     $sql = 'INSERT INTO ' . bms_table('activitypub_remote_actors') . ' (actor_uri, actor_type, preferred_username, display_name, inbox_url, shared_inbox_url, public_key_id, public_key_pem, key_owner_uri, document_json, fetched_at, expires_at, created_at, updated_at) '
         . 'VALUES (:actor_uri, :actor_type, :preferred_username, :display_name, :inbox_url, :shared_inbox_url, :public_key_id, :public_key_pem, :key_owner_uri, :document_json, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), UTC_TIMESTAMP(), UTC_TIMESTAMP()) '
-        . 'ON DUPLICATE KEY UPDATE actor_type = VALUES(actor_type), lifecycle_state = IF(lifecycle_state = \'deleted\', \'deleted\', \'active\'), preferred_username = VALUES(preferred_username), display_name = VALUES(display_name), inbox_url = VALUES(inbox_url), shared_inbox_url = VALUES(shared_inbox_url), public_key_id = VALUES(public_key_id), public_key_pem = VALUES(public_key_pem), key_owner_uri = VALUES(key_owner_uri), document_json = VALUES(document_json), fetched_at = UTC_TIMESTAMP(), expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP()';
+        . 'ON DUPLICATE KEY UPDATE actor_type = VALUES(actor_type), document_json = IF(lifecycle_state = \'deleted\', \'{}\', VALUES(document_json)), lifecycle_state = IF(lifecycle_state = \'deleted\', \'deleted\', \'active\'), preferred_username = VALUES(preferred_username), display_name = VALUES(display_name), inbox_url = VALUES(inbox_url), shared_inbox_url = VALUES(shared_inbox_url), public_key_id = VALUES(public_key_id), public_key_pem = VALUES(public_key_pem), key_owner_uri = VALUES(key_owner_uri), fetched_at = UTC_TIMESTAMP(), expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP()';
     $stmt = bms_db()->prepare($sql);
     $stmt->execute([
         'actor_uri' => (string)$actor['actor_uri'],
@@ -315,11 +379,32 @@ function bms_activitypub_settle_actor_discovery(array $reservations): void
 }
 
 /**
+ * The limit on new remote actors: 5,000 a day from one network (an IPv4
+ * address or an IPv6 /64). An actor is new when the site has no row for
+ * it. Its place is taken before it is fetched, and given back when the
+ * request stores nothing for it. Past the limit the request gets 429,
+ * which servers retry later; actors the site already knows are not
+ * counted. The places are kept in the shared rate limit store.
+ *
+ * @return int The place's hit.
+ */
+function bms_activitypub_take_new_actor_place(string $clientAddress): int
+{
+    $take = bms_throttle_take('activitypub_new_actor', [bms_client_network_key($clientAddress)], 5000, 86400, ['inclusive' => true]);
+    if (!$take['allowed']) {
+        throw new BmsActivityPubSecurityException('Too many new remote actors from this network today. Try again later.', 429);
+    }
+    return (int)$take['id'];
+}
+
+/**
  * The remote actor for an inbox request. A fresh cached actor is returned
  * with no lookup limit. Any fetch, including a refresh of a cached actor,
- * first passes the failure cache and the per-network and per-host limits.
+ * first passes the failure cache and the per-network and per-host limits,
+ * and the fetch of an actor the site has no row for first takes a place
+ * under the network's limit on new actors (bms_activitypub_take_new_actor_place()).
  *
- * @param array{client_address:string,reservations:list<int>} $discovery
+ * @param array{client_address:string,reservations:list<int>,new_actor_places:list<int>} $discovery
  */
 function bms_activitypub_inbox_remote_actor(string $actorUri, bool $refresh, array &$discovery, ?callable $fetcher = null, ?callable $resolver = null): array
 {
@@ -332,11 +417,15 @@ function bms_activitypub_inbox_remote_actor(string $actorUri, bool $refresh, arr
     }
     $state = bms_db()->prepare('SELECT lifecycle_state FROM ' . bms_table('activitypub_remote_actors') . ' WHERE actor_uri = :actor_uri LIMIT 1');
     $state->execute(['actor_uri' => $actorUri]);
-    if ((string)$state->fetchColumn() === 'deleted') {
+    $lifecycle = $state->fetchColumn();
+    if ((string)$lifecycle === 'deleted') {
         throw new BmsActivityPubSecurityException('The remote actor is permanently deleted.', 410);
     }
     if (bms_activitypub_actor_fetch_recently_failed($actorUri)) {
         throw new BmsActivityPubSecurityException('The remote actor could not be fetched recently. Try again later.', 429);
+    }
+    if ($lifecycle === false) {
+        $discovery['new_actor_places'][] = bms_activitypub_take_new_actor_place((string)$discovery['client_address']);
     }
     $discovery['reservations'] = array_merge($discovery['reservations'], bms_activitypub_reserve_actor_discovery($actorUri, (string)$discovery['client_address']));
     try {
@@ -616,6 +705,212 @@ function bms_activitypub_prune_inbox_receipts(int $limit = 1000): int
     return $stmt->rowCount();
 }
 
+/** How long a remote actor nothing refers to is kept after it was last fetched, in days. */
+function bms_activitypub_remote_actor_retention_days(): int
+{
+    return 30;
+}
+
+/**
+ * The checks that nothing refers to the remote actor a: no follower,
+ * Following, reply, interaction, cached object, reply target or block of
+ * it, in any state, and none of their logs. A delivery is checked apart:
+ * see bms_activitypub_actor_ids_with_deliveries().
+ *
+ * @return list<string>
+ */
+function bms_activitypub_remote_actor_references(): array
+{
+    $byId = ['activitypub_followers', 'activitypub_following', 'activitypub_follow_log', 'activitypub_remote_replies', 'activitypub_remote_interactions',
+        'activitypub_interaction_log', 'activitypub_owner_interactions', 'activitypub_owner_action_log', 'activitypub_remote_objects', 'activitypub_reply_targets'];
+    $checks = [];
+    foreach ($byId as $table) {
+        $checks[] = 'SELECT 1 FROM ' . bms_table($table) . ' x WHERE x.remote_actor_id = a.id';
+    }
+    foreach (['activitypub_followers', 'activitypub_following'] as $table) {
+        $checks[] = 'SELECT 1 FROM ' . bms_table($table) . ' x WHERE x.actor_uri = a.actor_uri';
+    }
+    $checks[] = 'SELECT 1 FROM ' . bms_table('activitypub_blocks') . " x WHERE x.block_type = 'actor' AND x.block_value = a.actor_uri";
+    return $checks;
+}
+
+/**
+ * The ids among $actorIds that a delivery still names as a recipient: one
+ * waiting to be sent, or one that failed, which the owner can send again.
+ *
+ * @param list<int> $actorIds
+ * @return array<int,true>
+ */
+function bms_activitypub_actor_ids_with_deliveries(array $actorIds): array
+{
+    $wanted = array_fill_keys($actorIds, true);
+    $named = [];
+    $stmt = bms_db()->query("SELECT recipient_actor_ids_json FROM " . bms_table('activitypub_deliveries') . " WHERE status IN ('pending', 'retry', 'processing', 'dead') AND recipient_actor_ids_json IS NOT NULL");
+    while ($stmt && ($json = $stmt->fetchColumn()) !== false) {
+        $ids = json_decode((string)$json, true);
+        foreach (is_array($ids) ? $ids : [] as $id) {
+            if (is_int($id) || (is_string($id) && ctype_digit($id))) {
+                if (isset($wanted[(int)$id])) {
+                    $named[(int)$id] = true;
+                }
+            }
+        }
+    }
+    return $named;
+}
+
+/** The domains the owner blocked, as bms_activitypub_actor_domain() gives them. */
+function bms_activitypub_blocked_domains(): array
+{
+    $stmt = bms_db()->query("SELECT block_value FROM " . bms_table('activitypub_blocks') . " WHERE block_type = 'domain'");
+    return array_map('strval', $stmt ? ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+}
+
+/**
+ * The SQL that matches an actor address a.actor_uri on host $domain, in
+ * any letter case, with or without a port or a final dot, and its
+ * parameters. It matches no address on another host.
+ *
+ * @return array{sql:string,params:array<string,string>}
+ */
+function bms_activitypub_domain_actor_match(string $domain): array
+{
+    $sql = [];
+    $params = [];
+    foreach ([$domain, $domain . '.'] as $index => $host) {
+        $base = 'https://' . $host;
+        $escaped = addcslashes($base, '\\%_');
+        $sql[] = 'a.actor_uri = :host' . $index;
+        $params['host' . $index] = $base;
+        foreach (['/', ':', '?'] as $place => $separator) {
+            $sql[] = 'a.actor_uri LIKE :host' . $index . '_' . $place;
+            $params['host' . $index . '_' . $place] = $escaped . $separator . '%';
+        }
+    }
+    return ['sql' => '(' . implode(' OR ', $sql) . ')', 'params' => $params];
+}
+
+/**
+ * Bring the stored remote actors to the rules a new one follows, at most
+ * $limit of each kind of change in a run:
+ * - a deleted or blocked actor keeps its row, with its profile cleared;
+ * - every other stored profile holds only what the site uses
+ *   (bms_activitypub_remote_actor_profile()), at most 16 KiB; one larger
+ *   is cleared, and the actor's next fetch refuses it;
+ * - an actor nothing refers to (bms_activitypub_remote_actor_references(),
+ *   and no delivery) is removed 30 days after it was last fetched, unless
+ *   it is deleted or the owner blocked it by name. A domain block is kept
+ *   by its domain, so it does not keep the rows of the domain's actors.
+ *
+ * @return array{profiles_cleared:int,profiles_trimmed:int,actors_removed:int}
+ */
+function bms_activitypub_tidy_remote_actors(int $limit = 200): array
+{
+    $limit = max(1, min(1000, $limit));
+    $pdo = bms_db();
+    $actors = bms_table('activitypub_remote_actors');
+    $notEmpty = "CAST(a.document_json AS BINARY) <> CAST('{}' AS BINARY)";
+
+    // Deleted and blocked actors: by state, by follower, by actor block,
+    // then by domain. Each starts from what marks the actor, so a run reads
+    // only those actors' rows.
+    $clearIds = [];
+    foreach ([
+        'SELECT a.id FROM ' . $actors . " a WHERE a.lifecycle_state = 'deleted' AND " . $notEmpty,
+        'SELECT a.id FROM ' . bms_table('activitypub_followers') . ' x INNER JOIN ' . $actors . " a ON a.actor_uri = x.actor_uri WHERE x.state = 'blocked' AND " . $notEmpty,
+        'SELECT a.id FROM ' . bms_table('activitypub_blocks') . ' x INNER JOIN ' . $actors . " a ON a.actor_uri = x.block_value WHERE x.block_type = 'actor' AND " . $notEmpty,
+    ] as $sql) {
+        if (count($clearIds) >= $limit) {
+            break;
+        }
+        $clear = $pdo->query($sql . ' LIMIT ' . ($limit - count($clearIds)));
+        $clearIds = array_merge($clearIds, array_map('intval', $clear ? ($clear->fetchAll(PDO::FETCH_COLUMN) ?: []) : []));
+    }
+    foreach (bms_activitypub_blocked_domains() as $domain) {
+        if (count($clearIds) >= $limit || $domain === '') {
+            break;
+        }
+        $match = bms_activitypub_domain_actor_match($domain);
+        $candidates = $pdo->prepare('SELECT a.id, a.actor_uri FROM ' . $actors . ' a WHERE ' . $match['sql'] . ' AND ' . $notEmpty . ' ORDER BY a.id ASC LIMIT ' . ($limit - count($clearIds)));
+        $candidates->execute($match['params']);
+        foreach ($candidates->fetchAll() ?: [] as $row) {
+            if (bms_activitypub_actor_domain((string)$row['actor_uri']) === $domain) {
+                $clearIds[] = (int)$row['id'];
+            }
+        }
+    }
+    $cleared = 0;
+    if ($clearIds !== []) {
+        $clearIds = array_values(array_unique($clearIds));
+        $update = $pdo->prepare("UPDATE " . $actors . " SET document_json = '{}', updated_at = UTC_TIMESTAMP() WHERE id IN (" . implode(',', array_fill(0, count($clearIds), '?')) . ") AND CAST(document_json AS BINARY) <> CAST('{}' AS BINARY)");
+        $update->execute($clearIds);
+        $cleared = $update->rowCount();
+    }
+
+    // Profiles stored whole by earlier versions: every actor document has
+    // an inbox, and a profile never does.
+    $trim = $pdo->query('SELECT a.id FROM ' . $actors . " a WHERE a.lifecycle_state <> 'deleted' AND a.document_json LIKE '%\"inbox\"%' ORDER BY a.id ASC LIMIT " . $limit);
+    $trimmed = 0;
+    $read = $pdo->prepare('SELECT document_json FROM ' . $actors . ' WHERE id = :id');
+    $write = $pdo->prepare('UPDATE ' . $actors . " SET document_json = :profile, updated_at = UTC_TIMESTAMP() WHERE id = :id AND document_json LIKE '%\"inbox\"%'");
+    foreach (array_map('intval', $trim ? ($trim->fetchAll(PDO::FETCH_COLUMN) ?: []) : []) as $id) {
+        $read->execute(['id' => $id]);
+        $document = json_decode((string)$read->fetchColumn(), true, bms_activitypub_json_max_depth());
+        try {
+            $profile = bms_activitypub_remote_actor_profile_json(is_array($document) && !array_is_list($document) ? bms_activitypub_remote_actor_profile($document) : []);
+        } catch (BmsActivityPubSecurityException $e) {
+            $profile = '{}';
+        }
+        $write->execute(['profile' => $profile, 'id' => $id]);
+        $trimmed += $write->rowCount();
+    }
+
+    // Actors nothing refers to, 30 days after their last fetch. The DELETE
+    // makes the same checks again on the current rows, so a reference
+    // written between the two statements keeps the actor. A delivery that
+    // names an actor keeps it too; those are passed over, a page at a time.
+    $eligible = "a.lifecycle_state <> 'deleted' AND a.fetched_at < UTC_TIMESTAMP() - INTERVAL " . bms_activitypub_remote_actor_retention_days() . ' DAY'
+        . ' AND NOT EXISTS (' . implode(') AND NOT EXISTS (', bms_activitypub_remote_actor_references()) . ')';
+    $ids = [];
+    $after = 0;
+    for ($page = 0; $page < 5 && count($ids) < $limit; $page++) {
+        $candidates = $pdo->query('SELECT a.id FROM ' . $actors . ' a WHERE a.id > ' . $after . ' AND ' . $eligible . ' ORDER BY a.id ASC LIMIT ' . $limit);
+        $found = array_map('intval', $candidates ? ($candidates->fetchAll(PDO::FETCH_COLUMN) ?: []) : []);
+        if ($found === []) {
+            break;
+        }
+        $after = max($found);
+        $named = bms_activitypub_actor_ids_with_deliveries($found);
+        foreach ($found as $id) {
+            if (!isset($named[$id]) && count($ids) < $limit) {
+                $ids[] = $id;
+            }
+        }
+    }
+    $removed = 0;
+    if ($ids !== []) {
+        $delete = $pdo->prepare('DELETE a FROM ' . $actors . ' a WHERE a.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') AND ' . $eligible);
+        $delete->execute($ids);
+        $removed = $delete->rowCount();
+    }
+    return ['profiles_cleared' => $cleared, 'profiles_trimmed' => $trimmed, 'actors_removed' => $removed];
+}
+
+/** The scheduled task's message for bms_activitypub_tidy_remote_actors()'s result. */
+function bms_activitypub_tidy_remote_actors_message(array $result): string
+{
+    $parts = [];
+    $removed = (int)($result['actors_removed'] ?? 0);
+    if ($removed > 0) {
+        $parts[] = 'Removed ' . $removed . ' remote actor' . ($removed === 1 ? '' : 's') . ' nothing refers to, ' . bms_activitypub_remote_actor_retention_days() . ' days after ' . ($removed === 1 ? 'its' : 'their') . ' last fetch.';
+    }
+    $trimmed = (int)($result['profiles_trimmed'] ?? 0) + (int)($result['profiles_cleared'] ?? 0);
+    if ($trimmed > 0) {
+        $parts[] = 'Trimmed ' . $trimmed . ' stored remote profile' . ($trimmed === 1 ? '' : 's') . '.';
+    }
+    return $parts !== [] ? implode(' ', $parts) : 'No remote actors needed removing or trimming.';
+}
+
 function bms_activitypub_process_follow(array $activity, array $remoteActor, int $receiptId): string
 {
     if (!hash_equals(bms_activitypub_actor_url(), bms_activitypub_target_object_id($activity['object'] ?? null))) {
@@ -790,54 +1085,62 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     $prepared = bms_activitypub_prepare_http_signature($request, $now);
     $signatureKeyId = trim((string)$prepared['key_id']);
 
+    // The network's place under its inbound limit is taken first, so a
+    // network past its limit gets 429 before any actor is fetched or
+    // stored. Every place taken is given back when no new receipt is stored.
+    $clientAddress = (string)($request['remote_address'] ?? bms_client_address());
+    $activityHits = [bms_activitypub_enforce_inbound_network_limit($clientAddress)];
     // Discovery is bounded and SSRF-safe, and every fetch passes the
-    // pre-authentication lookup limits first. New documents are not cached
+    // pre-authentication lookup limits first, and the limit on new actors
+    // when the site has no row for the actor. New documents are not cached
     // until their key has successfully authenticated the activity.
-    $discovery = ['client_address' => (string)($request['remote_address'] ?? bms_client_address()), 'reservations' => []];
-    $remoteActor = bms_activitypub_inbox_remote_actor($actorUri, false, $discovery, $fetcher, $resolver);
-    $remoteActorWasCached = isset($remoteActor['id']);
-    if (!hash_equals($actorUri, (string)$remoteActor['key_owner_uri'])) {
-        throw new BmsActivityPubSecurityException('The signing key does not belong to the activity actor.', 401);
-    }
-    if (!hash_equals((string)$remoteActor['public_key_id'], $signatureKeyId) && $remoteActorWasCached) {
-        // A changed key ID can be legitimate rotation. Refresh exactly once,
-        // then apply the same exact actor and key-owner validation.
-        $remoteActor = bms_activitypub_inbox_remote_actor($actorUri, true, $discovery, $fetcher, $resolver);
-        $remoteActorWasCached = false;
-    }
-    if (!hash_equals((string)$remoteActor['public_key_id'], $signatureKeyId)
-        || !hash_equals($actorUri, (string)$remoteActor['key_owner_uri'])) {
-        throw new BmsActivityPubSecurityException('The signing key does not belong to the activity actor.', 401);
-    }
+    $discovery = ['client_address' => $clientAddress, 'reservations' => [], 'new_actor_places' => []];
     try {
-        $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem'], $resolver);
-    } catch (BmsActivityPubSecurityException $e) {
-        // One bounded refresh handles legitimate rotation of the key material
-        // at a stable key ID. Parse, coverage, date, and digest failures never
-        // cause an attacker-controlled refresh fetch.
-        if ($e->securityReason() !== 'signature_mismatch' || !$remoteActorWasCached) {
-            throw $e;
+        $remoteActor = bms_activitypub_inbox_remote_actor($actorUri, false, $discovery, $fetcher, $resolver);
+        $remoteActorWasCached = isset($remoteActor['id']);
+        if (!hash_equals($actorUri, (string)$remoteActor['key_owner_uri'])) {
+            throw new BmsActivityPubSecurityException('The signing key does not belong to the activity actor.', 401);
         }
-        $remoteActor = bms_activitypub_inbox_remote_actor($actorUri, true, $discovery, $fetcher, $resolver);
-        $remoteActorWasCached = false;
+        if (!hash_equals((string)$remoteActor['public_key_id'], $signatureKeyId) && $remoteActorWasCached) {
+            // A changed key ID can be legitimate rotation. Refresh exactly once,
+            // then apply the same exact actor and key-owner validation.
+            $remoteActor = bms_activitypub_inbox_remote_actor($actorUri, true, $discovery, $fetcher, $resolver);
+            $remoteActorWasCached = false;
+        }
         if (!hash_equals((string)$remoteActor['public_key_id'], $signatureKeyId)
             || !hash_equals($actorUri, (string)$remoteActor['key_owner_uri'])) {
-            throw new BmsActivityPubSecurityException('The refreshed signing key does not belong to the activity actor.', 401);
+            throw new BmsActivityPubSecurityException('The signing key does not belong to the activity actor.', 401);
         }
-        $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem'], $resolver);
-    }
-    bms_activitypub_settle_actor_discovery($discovery['reservations']);
-    if (!$remoteActorWasCached) {
-        $remoteActor = bms_activitypub_store_remote_actor($remoteActor);
-    }
-    // The activity's places under the inbound limits, for every type per
-    // actor and per network, and for the six interaction types per actor
-    // and type: given back below when no new receipt is stored for it.
-    $activityHits = bms_activitypub_enforce_inbound_limit($actorUri, (string)$discovery['client_address']);
-    try {
+        try {
+            $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem'], $resolver);
+        } catch (BmsActivityPubSecurityException $e) {
+            // One bounded refresh handles legitimate rotation of the key material
+            // at a stable key ID. Parse, coverage, date, and digest failures never
+            // cause an attacker-controlled refresh fetch.
+            if ($e->securityReason() !== 'signature_mismatch' || !$remoteActorWasCached) {
+                throw $e;
+            }
+            $remoteActor = bms_activitypub_inbox_remote_actor($actorUri, true, $discovery, $fetcher, $resolver);
+            $remoteActorWasCached = false;
+            if (!hash_equals((string)$remoteActor['public_key_id'], $signatureKeyId)
+                || !hash_equals($actorUri, (string)$remoteActor['key_owner_uri'])) {
+                throw new BmsActivityPubSecurityException('The refreshed signing key does not belong to the activity actor.', 401);
+            }
+            $verification = bms_activitypub_verify_prepared_http_signature($prepared, (string)$remoteActor['public_key_pem'], $resolver);
+        }
+        bms_activitypub_settle_actor_discovery($discovery['reservations']);
+        if (!$remoteActorWasCached) {
+            $remoteActor = bms_activitypub_store_remote_actor($remoteActor);
+        }
+        // A new actor is stored now: its place stays taken.
+        $discovery['new_actor_places'] = [];
+        // The activity's places under the inbound limit per actor, and for
+        // the six interaction types per actor and type: given back below,
+        // with the network's, when no new receipt is stored for it.
+        $activityHits[] = bms_activitypub_enforce_inbound_actor_limit($actorUri);
         $activityHits[] = bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
     } catch (Throwable $e) {
-        array_map('bms_throttle_release_quietly', $activityHits);
+        array_map('bms_throttle_release_quietly', array_merge($activityHits, $discovery['new_actor_places']));
         throw $e;
     }
 

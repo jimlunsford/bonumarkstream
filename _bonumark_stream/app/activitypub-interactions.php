@@ -244,35 +244,32 @@ function bms_activitypub_enforce_stage5_rate_limit(string $actorUri, string $typ
 }
 
 /**
- * The inbound limit on activities of every type, the six above included:
- * 120 in ten minutes from one actor, and 300 in ten minutes from one
- * network, whatever the actors (bms_client_network_key(): an IPv4 address,
- * or an IPv6 /64). Returns the hits taken, which the inbox gives back when
- * an activity stores no new receipt.
- *
- * @return list<int>
+ * The inbound limits on activities of every type, the six above included:
+ * 300 in ten minutes from one network, whatever the actors
+ * (bms_client_network_key(): an IPv4 address, or an IPv6 /64), and 120 in
+ * ten minutes from one actor. The inbox takes the network's place before
+ * it fetches or stores any actor, and the actor's once the request has
+ * authenticated. Each returns the hit taken, which the inbox gives back
+ * when an activity stores no new receipt.
  */
-function bms_activitypub_enforce_inbound_limit(string $actorUri, string $clientAddress): array
+function bms_activitypub_enforce_inbound_network_limit(string $clientAddress): int
 {
-    $hits = [];
-    try {
-        foreach ([
-            ['activitypub_inbound_actor', bms_text_lower($actorUri), 120],
-            ['activitypub_inbound_network', bms_client_network_key($clientAddress), 300],
-        ] as [$bucket, $key, $limit]) {
-            $take = bms_throttle_take($bucket, [$key], $limit, 600, ['inclusive' => true]);
-            if (!$take['allowed']) {
-                throw new BmsActivityPubSecurityException('The remote actor has exceeded the inbound activity rate limit.', 429);
-            }
-            $hits[] = (int)$take['id'];
-        }
-    } catch (Throwable $e) {
-        foreach ($hits as $hit) {
-            bms_throttle_release_quietly($hit);
-        }
-        throw $e;
+    return bms_activitypub_take_inbound_place('activitypub_inbound_network', bms_client_network_key($clientAddress), 300);
+}
+
+/** The inbound limit per actor: see bms_activitypub_enforce_inbound_network_limit(). */
+function bms_activitypub_enforce_inbound_actor_limit(string $actorUri): int
+{
+    return bms_activitypub_take_inbound_place('activitypub_inbound_actor', bms_text_lower($actorUri), 120);
+}
+
+function bms_activitypub_take_inbound_place(string $bucket, string $key, int $limit): int
+{
+    $take = bms_throttle_take($bucket, [$key], $limit, 600, ['inclusive' => true]);
+    if (!$take['allowed']) {
+        throw new BmsActivityPubSecurityException('The remote actor has exceeded the inbound activity rate limit.', 429);
     }
-    return $hits;
+    return (int)$take['id'];
 }
 
 function bms_activitypub_note_actor(array $note): string
@@ -484,6 +481,12 @@ function bms_activitypub_moderate_remote_reply(int $replyId, string $action, int
     return $state;
 }
 
+/** A blocked actor keeps its row, with its stored profile cleared. */
+function bms_activitypub_clear_remote_actor_profile(string $actorUri): void
+{
+    bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_actors') . " SET document_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND CAST(document_json AS BINARY) <> CAST('{}' AS BINARY)")->execute(['actor_uri' => $actorUri]);
+}
+
 function bms_activitypub_block_actor(string $actorUri, string $reason = ''): void
 {
     $actorUri = bms_activitypub_identifier_uri($actorUri, false);
@@ -492,6 +495,7 @@ function bms_activitypub_block_actor(string $actorUri, string $reason = ''): voi
     bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $actorUri]);
     bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'blocked', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute(['actor_uri' => $actorUri]);
     bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'blocked', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'blocked'")->execute(['actor_uri' => $actorUri]);
+    bms_activitypub_clear_remote_actor_profile($actorUri);
     if (bms_database_table_exists(bms_db(), bms_table('activitypub_remote_objects'))) {
         bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = 'Actor blocked locally.', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $actorUri]);
         bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'blocked', content_html = '', content_text = '', metadata_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $actorUri]);
@@ -515,6 +519,7 @@ function bms_activitypub_block_domain_for_actor(string $actorUri, string $reason
             bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET moderation_state = 'hidden', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $candidate]);
             bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_interactions') . " SET state = 'blocked', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state = 'active'")->execute(['actor_uri' => $candidate]);
             bms_db()->prepare("UPDATE " . bms_table('activitypub_followers') . " SET state = 'blocked', moderated_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'blocked'")->execute(['actor_uri' => $candidate]);
+            bms_activitypub_clear_remote_actor_profile($candidate);
             if (bms_database_table_exists(bms_db(), bms_table('activitypub_remote_objects'))) {
                 bms_db()->prepare("UPDATE " . bms_table('activitypub_following') . " SET state = 'removed', state_changed_at = UTC_TIMESTAMP(), removed_at = UTC_TIMESTAMP(), last_error = 'Domain blocked locally.', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND state <> 'removed'")->execute(['actor_uri' => $candidate]);
                 bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_objects') . " SET lifecycle_state = 'blocked', content_html = '', content_text = '', metadata_json = '{}', updated_at = UTC_TIMESTAMP() WHERE actor_uri = :actor_uri AND lifecycle_state = 'active'")->execute(['actor_uri' => $candidate]);

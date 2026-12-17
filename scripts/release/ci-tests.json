@@ -399,6 +399,13 @@
       ]
     },
     {
+      "name": "Run ActivityPub remote actors test",
+      "seconds": {"php81-mysql": 8, "php81-mariadb": 7, "php83-mysql": 8, "php83-mariadb": 7, "php84-mariadb": 8, "php85-mysql": 8},
+      "run": [
+        "php scripts/activitypub-remote-actors-test.php"
+      ]
+    },
+    {
       "name": "Run ActivityPub addresses and ids test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

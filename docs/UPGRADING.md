@@ -2,6 +2,12 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained upgrade line, which supports upgrades from v0.5.0 and newer, and supports both managed application trees and intentionally locked-down deployments.
 
+## Changes after v0.8.9 (not yet in a build)
+
+These changes are in the source after v0.8.9 and will ship in the next development build. They add no database migration.
+
+- **ActivityPub keeps only what it uses of a remote actor's profile.** With ActivityPub on, the inbox keeps, of the profile of each actor that sends it an activity, the actor's name, username, inboxes and key, and of the rest only the avatar the Following page shows and whether the actor takes RFC 9421 signatures, at most 16 KiB; a profile whose avatar address is larger is refused. The limit of 300 activities in 10 minutes from one network is checked before the inbox fetches or stores anything, and one network may add at most 5,000 new actors a day; past either, servers get HTTP 429 and send again later. A new scheduled task, ActivityPub remote actors, removes an actor nothing refers to, 30 days after it was last fetched; a deleted actor, and one blocked by name, keeps its row, with its profile cleared. The task also brings the profiles kept before this version down to the same rule, 200 a run. Followers, Following, replies, interactions and deliveries are not changed, and the Following page shows the same names and avatars. See [ActivityPub](ACTIVITYPUB.md#remote-actors).
+
 ## v0.8.9 development build
 
 Bonumark Stream v0.8.9 is an unreleased development build only. It packages the work merged since the v0.8.8 development build, Works 67 and 68, and includes everything in v0.8.8. It uses the existing upgrade methods below with `bonumark-stream-v0.8.9.zip`, from public v0.8.3, from the v0.8.8 development build, or from any other version from v0.5.0 on. It adds no database migration: an installation whose ledger is complete through 0043, as v0.8.8's is, has none pending. A site on a version before v0.8.8 also gets the changes of v0.8.8 and its migrations, which [v0.8.8 development build](#v088-development-build) below and the [v0.8.8 development build notes](releases/v0.8.8.md) describe. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.9.md).

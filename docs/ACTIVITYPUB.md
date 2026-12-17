@@ -79,7 +79,7 @@ Public Like totals combine eligible local Likes with eligible active current-gen
 
 Owner replies are normal Bonumark posts with retained permalinks and conversation context. Published owner federated replies are excluded from the ordinary main Stream, including its pinned and archive presentation. Owner Like and Announce actions retain exact Undo history.
 
-Remote Actor Delete permanently marks that remote identity deleted locally, retires active follower and Following relationships, hides or tombstones its cached content, and preserves its identity history. Its inbox receipts are kept for 30 days, like any other (see Security model). A remote actor URI returning `410` receives the same permanent treatment. A `404` is recorded as unavailable and can recover if a later validated fetch succeeds. Repeated permanent inbox failures retire active relationships without deleting their history.
+Remote Actor Delete permanently marks that remote identity deleted locally, retires active follower and Following relationships, hides or tombstones its cached content, and preserves its identity history. The actor keeps its row, so it stays deleted, with its stored profile cleared. Its inbox receipts are kept for 30 days, like any other (see Security model). A remote actor URI returning `410` receives the same permanent treatment. A `404` is recorded as unavailable and can recover if a later validated fetch succeeds. Repeated permanent inbox failures retire active relationships without deleting their history.
 
 ## Operational states
 
@@ -127,7 +127,7 @@ Admin queue operations provide:
 | Object that a reply target references | Never deleted. |
 | Object of an actor with an actor block | Never deleted, also while it is still active because clearing has not reached it yet. |
 | Deleted-object tombstone | Neither cleared nor deleted, also when its actor is blocked. |
-| Remote actors and relationships | Never deleted or rewritten. |
+| Remote actors and relationships | Not changed. Relationships are never deleted. The scheduled task ActivityPub remote actors removes a remote actor nothing refers to, 30 days after it was last fetched (see [Remote actors](#remote-actors)). |
 
 Each phase selects at most 200 objects, in object ID order, so a large cache takes more than one pass. The final update and delete check each selected object again against its current state: a block, accepted Following, owner interaction, or reply target committed after the selection still protects the object. The Admin message counts the objects actually cleared and deleted. Cleanup runs in its own transaction, or in a savepoint when a transaction is already open; any error, a database concurrency error included, rolls the whole pass back, reports no counts, and shows that the change could not be completed.
 
@@ -153,11 +153,19 @@ Inbox checks that need neither the network nor the signer's key run first: Host,
 
 A request refused by these limits receives HTTP 429, which federation servers retry later. The lookup records hold only salted hashes of the network, host, and actor, in `throttle_hits`, the table every rate limit shares. Each is removed once its 10 minutes have passed, as new hits are recorded.
 
-Every authenticated activity, whatever its type, counts toward one inbound limit: 120 in 10 minutes from one actor, and 300 in 10 minutes from one network, whatever the actors. `Create`, `Update`, and `Delete` are also limited to 30 of each type, and `Like`, `Announce`, and `Undo` to 120 of each, from one actor in 10 minutes. An activity past a limit receives HTTP 429, which federation servers retry later. An activity that stores no new receipt, such as a duplicate, gives its places back.
+Every authenticated activity, whatever its type, counts toward one inbound limit: 120 in 10 minutes from one actor, and 300 in 10 minutes from one network, whatever the actors. `Create`, `Update`, and `Delete` are also limited to 30 of each type, and `Like`, `Announce`, and `Undo` to 120 of each, from one actor in 10 minutes. The network's limit is checked first, before the inbox fetches or stores anything: a request from a network past it receives HTTP 429 at once. An activity past a limit receives HTTP 429, which federation servers retry later. A request that does not authenticate, or an activity that stores no new receipt, such as a duplicate, gives its places back.
 
 The inbox keeps a receipt of each activity it takes. An activity of a type the inbox acts on (`Follow`, `Undo`, `Accept`, `Reject`, `Create`, `Update`, `Delete`, `Like`, and `Announce`) keeps its JSON. Any other type, such as `Flag`, keeps only its id, its type, the hash of its body, and who sent it. The scheduled task ActivityPub inbox receipts removes receipts older than 30 days, except a follower's `Follow`, which its `Accept` or `Reject` quotes, and the `Create` or `Update` a remote reply is shown from.
 
 Each follower has at most one `Accept` or `Reject` waiting to be sent: the newest. An earlier response still waiting is marked superseded and is never sent, and returning to an earlier decision queues its response again.
+
+### Remote actors
+
+The inbox fetches the profile of an actor that sends an activity and that Bonumark has no row for, and keeps it once the activity authenticates. One network may add at most 5,000 new actors a day. Past that, an activity from a new actor receives HTTP 429, which federation servers retry later, and its actor is neither fetched nor stored; actors Bonumark already knows are not counted, from any network. A new actor's place is given back when its request does not store it.
+
+Of a profile, Bonumark keeps the actor's name, username, inboxes, and key, in their own columns, and of the rest only what it reads: the avatar the Following page shows, and whether the actor takes RFC 9421 signatures. Those two parts are kept to at most 16 KiB; a profile whose avatar address is larger is refused with HTTP 502. The stored profile of a deleted actor, and of one the owner blocked, by name or by domain, is cleared.
+
+The scheduled task ActivityPub remote actors removes an actor nothing refers to, 30 days after it was last fetched. Nothing refers to an actor when it has no follower, Following, reply, interaction, the owner's interaction, cached object, reply target, block by name, or delivery waiting to be sent or failed, in any state and including their logs. A deleted actor keeps its row, so it stays deleted, and so does an actor blocked by name. A domain block holds by its domain, so the domain's actors are removed like any other. The task also trims profiles that earlier versions stored whole down to what Bonumark keeps. Each run makes at most 200 of each change, so a large table takes more than one run.
 
 ## Hosting requirements
 

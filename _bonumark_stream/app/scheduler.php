@@ -696,6 +696,21 @@ function bms_scheduled_task_handlers(): array
                 ]
             );
             bms_register_scheduled_task_handler(
+                'activitypub_remote_actors',
+                static function (array $context): array {
+                    $result = bms_activitypub_tidy_remote_actors();
+                    return [
+                        'ok' => true,
+                        'count' => array_sum($result),
+                        'message' => bms_activitypub_tidy_remote_actors_message($result),
+                    ];
+                },
+                [
+                    'label' => 'ActivityPub remote actors',
+                    'allowed_sources' => ['manual', 'server_cron', 'web_cron'],
+                ]
+            );
+            bms_register_scheduled_task_handler(
                 'activitypub_owner_actions',
                 static function (array $context): array {
                     return bms_activitypub_run_owner_deliveries((int)($context['activitypub_delivery_limit'] ?? 20));
