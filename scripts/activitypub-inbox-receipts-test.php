@@ -14,6 +14,8 @@
  *   remote reply is shown from keeps what the reply's visibility check
  *   reads; every other activity, one the inbox ignores included, keeps its
  *   id, its type and the hash of its body;
+ * - a new follower's Follow is stored without holding up another new
+ *   follower's at the same moment;
  * - the Accept quotes the Follow's id, type, actor and object, and a reply
  *   is shown, or not, as the whole activity says;
  * - one network adds at most 1,000 new replies a day; past that, 429, and
@@ -286,6 +288,38 @@ bts_section('An Accept or Reject quotes the Follow\'s id, type, actor and object
         return is_string($json) ? $json : null;
     };
     bts_check($stored($reader . '/follows/7') === '' && is_array(json_decode((string)$stored($reader . '/follows/8'), true)), 'The earlier Follow keeps none of its JSON, and the newer one what its response quotes');
+});
+
+bts_section('A new follower\'s Follow is stored without holding up another new follower\'s', static function (): void {
+    // One Follow is being stored, its transaction still open, when a second
+    // new follower's row goes in next to it on another connection.
+    $db = bms_db_config();
+    $other = new PDO(bms_db_dsn($db), (string)($db['user'] ?? ''), (string)($db['password'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    $first = 'https://together.example/users/first';
+    $second = 'https://together.example/users/second';
+    bms_db()->beginTransaction();
+    try {
+        bms_activitypub_upsert_follower(['id' => $first . '/follows/1', 'type' => 'Follow', 'actor' => $first, 'object' => 'https://example.test/activitypub/actor'], ['id' => 0], 0);
+        $other->beginTransaction();
+        $started = microtime(true);
+        $outcome = 'stored';
+        try {
+            $other->prepare('INSERT INTO ' . bms_table('activitypub_followers') . " (remote_actor_id, actor_uri, follow_activity_uri, follow_receipt_id, state, followed_at, created_at, updated_at) VALUES (0, ?, ?, 0, 'pending', UTC_TIMESTAMP(), UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+                ->execute([$second, $second . '/follows/1']);
+        } catch (PDOException $e) {
+            $outcome = 'not stored: ' . $e->getMessage();
+        }
+        $waited = microtime(true) - $started;
+        bts_check($outcome === 'stored' && $waited < 0.5, 'The second follower is stored at once (' . $outcome . ', after ' . number_format($waited, 2) . ' s)');
+    } finally {
+        if ($other->inTransaction()) {
+            $other->rollBack();
+        }
+        if (bms_db()->inTransaction()) {
+            bms_db()->rollBack();
+        }
+    }
 });
 
 bts_section('A reply is shown or not as its whole activity says', static function () use ($actor, $send, $receipt, $reply, $postObject, $postId, $owner): void {

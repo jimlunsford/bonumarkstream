@@ -739,7 +739,12 @@ function bms_activitypub_upsert_follower(array $activity, array $remoteActor, in
     $actorUri = bms_activitypub_actor_reference($activity['actor'] ?? null);
     $followUri = bms_activitypub_identifier_uri((string)($activity['id'] ?? ''), true);
     $state = bms_activitypub_follow_policy() === 'automatic' ? 'accepted' : 'pending';
-    $earlier = bms_db()->prepare('SELECT follow_receipt_id FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1 FOR UPDATE');
+    // Read without a lock. A locking read of a follower not stored yet would
+    // also lock the space in the index its row goes into, and two new
+    // followers' Follows at the same moment would then wait on each other.
+    // When two Follows from one follower cross, the one replaced first may
+    // keep its JSON until its receipt is removed after 30 days.
+    $earlier = bms_db()->prepare('SELECT follow_receipt_id FROM ' . bms_table('activitypub_followers') . ' WHERE actor_uri = :actor_uri LIMIT 1');
     $earlier->execute(['actor_uri' => $actorUri]);
     $earlierReceiptId = (int)$earlier->fetchColumn();
     $sql = 'INSERT INTO ' . bms_table('activitypub_followers') . ' (remote_actor_id, actor_uri, follow_activity_uri, follow_receipt_id, state, response_activity_uri, followed_at, moderated_at, created_at, updated_at) '
