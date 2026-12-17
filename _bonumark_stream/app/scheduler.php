@@ -477,23 +477,26 @@ function bms_scheduled_post_slug_held_reason(array $holder): string
  * slug a published post already has, oldest due first, at most 20: each as
  * its id, the reason bms_publish_scheduled_post() gives for it, and held.
  * A run tries these posts after the others, so one that stops at its limit
- * names them this way, without trying them.
+ * names them this way, without trying them. The published post that has
+ * each one's slug is read in the same query, so these are read whole or the
+ * lookup fails.
  */
 function bms_scheduled_posts_slug_held(PDO $pdo, array $tried): array
 {
     $tried = array_map('intval', $tried);
-    // $tried holds only integer ids.
-    $stmt = $pdo->prepare("SELECT due.id, due.slug FROM " . bms_table('posts') . " AS due WHERE due.post_type = 'stream' AND due.status = 'scheduled' AND due.scheduled_at IS NOT NULL AND due.scheduled_at <= UTC_TIMESTAMP()"
-        . " AND EXISTS (SELECT 1 FROM " . bms_table('posts') . " AS holder WHERE holder.post_type = 'stream' AND holder.status = 'published' AND holder.slug = due.slug AND holder.id <> due.id)"
+    // $tried holds only integer ids. Only one published Stream Post can
+    // have a slug (the post_type_slug_status key), so each due post is read
+    // once.
+    $stmt = $pdo->prepare("SELECT due.id, holder.title, holder.content_body FROM " . bms_table('posts') . " AS due"
+        . " JOIN " . bms_table('posts') . " AS holder ON holder.post_type = 'stream' AND holder.status = 'published' AND holder.slug = due.slug AND holder.id <> due.id"
+        . " WHERE due.post_type = 'stream' AND due.status = 'scheduled' AND due.scheduled_at IS NOT NULL AND due.scheduled_at <= UTC_TIMESTAMP()"
         . ($tried !== [] ? ' AND due.id NOT IN (' . implode(', ', $tried) . ')' : '')
         . ' ORDER BY due.scheduled_at ASC, due.id ASC LIMIT 20');
     $stmt->execute();
     $held = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
-        $holder = bms_post_holding_slug((string)$row['slug'], ['published'], 'stream', (int)$row['id']);
-        if ($holder !== null) {
-            $held[] = ['id' => (int)$row['id'], 'reason' => bms_scheduled_post_slug_held_reason($holder), 'held' => true];
-        }
+        $holder = ['title' => (string)($row['title'] ?? ''), 'content_body' => (string)($row['content_body'] ?? '')];
+        $held[] = ['id' => (int)$row['id'], 'reason' => bms_scheduled_post_slug_held_reason($holder), 'held' => true];
     }
     return $held;
 }

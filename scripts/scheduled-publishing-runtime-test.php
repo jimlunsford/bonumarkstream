@@ -19,7 +19,8 @@
  *   named for another reason until a run tries it again. A post moved to a
  *   later time is no longer named, nor one whose slug no published post has
  *   any more. The list keeps 20 posts, those named for another reason
- *   first.
+ *   first, and a read that fails part way through a run does not drop the
+ *   others from it.
  * - Quick Edit and the editor show a scheduled time to the minute. Saving
  *   either without changing that minute keeps the stored time's seconds,
  *   as the Remote API stores them, so the post is not published early. In
@@ -351,6 +352,26 @@ bts_section('A due post that cannot be published is skipped', static function ()
     $listed = $eighth['named'] ?? [];
     bts_check(($eighth['published'] ?? null) === 1 && count($listed) === 20 && in_array($odd, $listed, true) && in_array($before['odd-first'], $listed, true),
         'With 23 such posts due, a run with a limit of one names 20 posts, the two named for another reason among them (' . bts_show($eighth) . ')');
+
+    // A read that fails part way through a run does not drop the posts a
+    // published post's slug holds from the list. From the run's publish on,
+    // the database answers only reads of the posts under the names the
+    // run's lookup gives them (LOCK TABLES), so any other read of them fails.
+    $next = $seed(['next' => ['shoal-next', 'Shoal next', 'scheduled', -120]])['next'];
+    $ninth = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+        $lock = 'LOCK TABLES `' . $prefix . 'posts` AS due READ, `' . $prefix . 'posts` AS holder READ, `' . $prefix . 'settings` WRITE';
+        bms_register_publication_transition_handler('scheduled-publishing-test-lock', static function () use ($pdo, $lock): void {
+            $pdo->exec($lock);
+        });
+        $published = function_exists('bms_run_due_scheduled_posts') ? bms_run_due_scheduled_posts(1)['published'] : bms_publish_due_scheduled_posts(1);
+        $pdo->exec('UNLOCK TABLES');
+        $named = function_exists('bms_scheduled_posts_skipped') ? array_map(static fn(array $skipped): int => (int)$skipped['id'], (array)bms_scheduled_posts_skipped()) : [];
+        sort($named);
+        bts_out(['published' => $published, 'named' => $named]);
+        PHP);
+    bts_check(($ninth['published'] ?? null) === 1 && $post($next)['status'] === 'published' && count($listed) === 20 && (($ninth['named'] ?? null) === $listed),
+        'A run with a limit of one in which the database turns away other reads of the posts after its publish still names the same 20 posts (' . bts_show($ninth) . ')');
 });
 
 bts_section('Quick Edit and the editor keep a scheduled time\'s seconds', static function () use ($site, &$owner, $post, $send, $form): void {
