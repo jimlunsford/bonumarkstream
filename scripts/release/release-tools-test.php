@@ -896,8 +896,11 @@ $written = static fn(string $relative): string => (string)@file_get_contents($re
 rtt_check(str_contains($written('CHANGELOG.md'), '## ' . $expected . ' - Strict path rehearsal')
     && str_contains($written('_bonumark_stream/CHANGELOG.md'), '## ' . $expected . ' - Strict path rehearsal')
     && str_contains($written('docs/releases/v' . $expected . '.md'), '# Bonumark Stream v' . $expected . ': Strict path rehearsal')
-    && str_contains($written('docs/UPGRADING.md'), 'Bonumark Stream v' . $expected . ' is a strict path rehearsal build'),
-    'Its stand-in write-ups name the rehearsal: both changelog headings, the build notes, and the upgrade guide');
+    && str_contains($written('docs/UPGRADING.md'), 'Bonumark Stream v' . $expected . ' is a strict path rehearsal build')
+    && preg_match_all('/^- \*\*Current development build:\*\* v' . preg_quote($expected, '/') . ', Strict path rehearsal\. .*\[release notes\]\(docs\/releases\/v' . preg_quote($expected, '/') . '\.md\)\.$/m', $written('README.md')) === 1,
+    'Its stand-in write-ups name the rehearsal: both changelog headings, the build notes, the upgrade guide, and the README\'s "Current development build" line');
+[$code, $stdout, $stderr] = bmr_run([PHP_BINARY, $repository . '/scripts/readme-test.php'], $repository);
+rtt_check($code === 0, 'The README test passes on the rehearsal commit', $stdout . $stderr);
 [$code, $output] = rtt_tool('manifest.php', ['--check', $repository]);
 rtt_check($code === 0, 'The release manifest of the rehearsal commit matches its files', $output);
 rtt_check(!str_contains((string)file_get_contents(bmr_root() . '/scripts/release/rehearse.php'), "'push'"),
