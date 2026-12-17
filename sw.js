@@ -1,4 +1,4 @@
-const BMS_CACHE_NAME = 'bonumark-stream-static-v0.8.8';
+const BMS_CACHE_NAME = 'bonumark-stream-static-v0.8.9';
 const BMS_CACHE_PREFIX = 'bonumark-stream-static-';
 // Site Identity PWA icons use versioned dynamic URLs and are intentionally not cached here.
 // Only files every visitor's public pages load: every visitor's worker

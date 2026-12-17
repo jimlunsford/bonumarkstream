@@ -22,24 +22,24 @@ Other records:
 
 ## Current State
 
-As of 2026-12-16:
+As of 2026-12-17:
 
 - **Latest public release:** [v0.8.3](https://github.com/jimlunsford/bonumarkstream/releases/tag/v0.8.3), published 2026-11-04.
-- **Latest delivered build:** v0.8.8 (`ed365ec`), a development build, delivered 2026-12-15. Not a public release. It packages Works 49–66H.
-- **`main`:** `VERSION` reads 0.8.8.
-- **Next build number:** 0.8.9.
-- **Active Work:** none. Since v0.8.8, Work 67 rewrote the README and Work 68 fixed the backlog decided for 0.8.9 (see Done Since v0.8.8). Next: build 0.8.9, then the area-by-area reviews: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean.
+- **Latest delivered build:** v0.8.9 (`852b361`), a development build, delivered 2026-12-17. Not a public release. It packages Works 67 and 68.
+- **`main`:** `VERSION` reads 0.8.9.
+- **Next build number:** 0.8.10.
+- **Active Work:** none. v0.8.9 is built and delivered. Next: the area-by-area reviews: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean. A public release is the owner's call.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
 
-**Version:** 0.8.8, delivered as a development build on 2026-12-15 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
+**Version:** 0.8.9, delivered as a development build on 2026-12-17 (see [`BUILDS.json`](../../BUILDS.json)). Whether it becomes a public release is the owner's decision.
 
-**Scope:** everything merged since v0.8.7, plus every remaining code-health audit item. The owner decided on 2026-12-06, and confirmed on 2026-12-07, that all of it lands before the build (see the Decision Log).
+**Scope:** Works 67 and 68, merged since v0.8.8 (see Done Since v0.8.8). v0.8.8 packaged everything merged since v0.8.7, plus every remaining code-health audit item, as the owner decided on 2026-12-06 and confirmed on 2026-12-07 (see the Decision Log).
 
 ### Done Since v0.8.8
 
-These ship in the next build, 0.8.9.
+These ship in v0.8.9, delivered as a development build on 2026-12-17.
 
 | Work | PR | What |
 |---|---|---|
@@ -110,7 +110,7 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 3. **The closing gate's last fixes.** Done, in Work 66H, as the owner decided them. The gate is closed.
 4. **The build, 0.8.8.** Done: delivered on 2026-12-15 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 5. **The backlog decided for 0.8.9.** Done, in Work 68.
-6. **The build, 0.8.9.** Decided: next, with the owner's go.
+6. **The build, 0.8.9.** Done: delivered on 2026-12-17 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
 7. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
