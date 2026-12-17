@@ -2,6 +2,12 @@
 
 Each entry sums up a build in a few lines and links its release notes, which are the build's full write-up. The root [CHANGELOG.md](../CHANGELOG.md) lists the public releases.
 
+## 0.8.9 - Reliable Scheduling and Themed Not-Found Pages Development Build
+
+**Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `c5ef1764f3888e8f4bc0f5ad178ea62b1ede1a24` with Works 67 and 68; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.
+
+Covers the work completed since v0.8.8: scheduled publishing that keeps going when one post cannot publish, with that post named on the Dashboard and in System Check, and publishing and scheduling that refuse a slug another post holds and name it; scheduled times that keep their seconds; missing posts and Pages answered inside the theme's layout; Remote API uploads that never take the place of the owner's files; text sent to ActivityPub followers as written; unsent text kept in the browser for each site; a libcurl row in System Check; read API fixes; Approximate area that never shows a place's name; and the README rewritten, with `LICENSE` holding only the license text and the project notice in a new `NOTICE` file, which finishing the upgrade installs. Adds no database migration. Read the owner actions in the [v0.8.9 development build notes](../docs/releases/v0.8.9.md) before upgrading.
+
 ## 0.8.8 - Editor Fidelity and Large Archives Development Build
 
 **Unreleased development build. Not publicly released.** Public v0.8.3 remains unchanged. Packages `main` at `50554e2136988b4c733cedc5abf2c8eed58b4f35` with Works 49 through 66H; preparation changes only version identity, metadata, documentation, service-worker cache identity, and the release manifest.

@@ -2,9 +2,24 @@
 
 The current public release is v0.8.3, published November 4, 2026, superseding v0.8.2. Bonumark Stream v0.8.3 continues the maintained upgrade line, which supports upgrades from v0.5.0 and newer, and supports both managed application trees and intentionally locked-down deployments.
 
-## Changes after v0.8.8 (not yet in a build)
+## v0.8.9 development build
 
-These changes are in the source after v0.8.8 and will ship in the next development build. They add no database migration.
+Bonumark Stream v0.8.9 is an unreleased development build only. It packages the work merged since the v0.8.8 development build, Works 67 and 68, and includes everything in v0.8.8. It uses the existing upgrade methods below with `bonumark-stream-v0.8.9.zip`, from public v0.8.3, from the v0.8.8 development build, or from any other version from v0.5.0 on. It adds no database migration: an installation whose ledger is complete through 0043, as v0.8.8's is, has none pending. A site on a version before v0.8.8 also gets the changes of v0.8.8 and its migrations, which [v0.8.8 development build](#v088-development-build) below and the [v0.8.8 development build notes](releases/v0.8.8.md) describe. Compare the actual target ledger and package integrity before proceeding. See [development build notes](releases/v0.8.9.md).
+
+Retain Admin ZIP upgrades where currently supported. Before deployment, verify a full files-and-database recovery point, reconcile local application differences, and rehearse the exact ZIP against an isolated copy of the current installation. An installed version label alone does not identify locally modified software.
+
+### Before upgrading to v0.8.9
+
+1. Back up the database and the site files. An export is not a backup: Import restores only content. The Database and Full exports hold a copy of the whole database, every account's email address and password hash included, so keep them private.
+2. Copy out of `_bonumark_stream/backups/upgrades/` any older upgrade backup you want to keep. Finishing the upgrade keeps the three newest backups, its own among them, and removes the rest.
+
+From a version before v0.8.8, also do the steps of [v0.8.8](#before-upgrading-to-v088), and from public v0.8.3 those of [v0.8.7](#before-upgrading-to-v087).
+
+A fresh install, rather than an upgrade, asks for a one-time setup key from `_bonumark_stream/setup-key.php`. See [Install](INSTALL.md#setup-key).
+
+### What changes in v0.8.9
+
+v0.8.9 adds no database migration, and it removes no file v0.8.8 shipped. It adds `NOTICE` at the package root, its copy in `_bonumark_stream/app/root-files/`, and `docs/FEATURES.md`.
 
 - **A file the Remote API stores never takes the place of one of yours.** Your posts and imports find a media library file by the name it was uploaded with, newest first. A file the Remote API stored kept the name the client sent, so a client that sent `IMG_0001.png` made your post that names `IMG_0001.png` show its file in place of yours: on the post's page, the Stream, the feeds, posts sent to ActivityPub followers, the API's `html` field and the editor's panes. Each file the Remote API stores now records its token as it is stored, and your posts find such a file only by its `/media/` address or the name the library keeps it under, as the API's own posts do. A file the Remote API stored before v0.8.8 records no token, and neither does a file an import restores, so its upload name still finds it: if a post of yours shows a file the API sent, name your own file by its `/media/` address, or delete the API's file permanently in Admin → Media. The API still refuses content that names any library file by its upload name. See [Markdown](MARKDOWN.md#images).
 - **One scheduled post no longer stops the others.** A scheduled post could end up with a published post's slug: Restore as Draft of a scheduled post's revision kept the post's slug, and publishing that draft was allowed. At its time the scheduled post could not be published, every post due after it stayed scheduled too, and Scheduled Tasks said no due posts were waiting. Restore as Draft now gives the draft a slug no post has in any status. Publishing refuses a slug a scheduled post has, and scheduling refuses one a published post has, each naming that post: from Publish, Bulk Publish, the editor, Quick Edit, and Trash. A due post that still cannot be published, such as one left in that state before this version, is skipped: the other due posts are published, however many such posts there are, it stays scheduled, each run tries it again, and the Dashboard and System Check name it and say why. Change the slug of one of the two posts, and the next run publishes it. See [Scheduled Tasks](SCHEDULED-TASKS.md#what-scheduled-tasks-does-today).
@@ -19,6 +34,16 @@ These changes are in the source after v0.8.8 and will ship in the next developme
 - **The read API leaves `content_hash` out on a site without a usable salt.** Where `security_salt` is empty, still the placeholder from `config.sample.php`, or shorter than 32 characters, `GET /api/v1/stream/posts` keyed each post's `content_hash` with an empty key, so it said as much about the post as the hash the site stores. Such a site now leaves `content_hash` out of each post. System Check's **Security salt** row warns about such a salt and says how to set one. A site with a usable salt, such as the one the installer writes, gives `content_hash` as before.
 - **Approximate area never shows a place's name.** A post that shows its place as Approximate area shows the place's area, or else its city. A place with neither showed its name: on the post's page, on the Stream, in the feeds and in the read API's `metadata.location`, and a check-in there was titled, described and given its address from the name. Such a place now shows its region, or else its country, and a place with none of them shows no place. A check-in follows what the post shows, and Local Places and the Stream Post editor's place picker preview a place the same way. Posts already saved show the change without being edited, but a check-in keeps the title, description and address it was saved with: to find one, search Admin → Content for `Checked in at`, as **A check-in is named after its place as the post shows it** in the v0.8.8 section describes.
 - **The project notice has its own file.** `LICENSE` now holds only the text of the GNU Affero General Public License, version 3, so GitHub and other tools recognize the license. The copyright line, the `SPDX-License-Identifier` line, the license grant, and the note on services offered separately, which were at its top, are now in a new `NOTICE` file at the package root. The upgrader of an earlier version installs only the root files it knows, and `NOTICE` is not one of them, so finishing the upgrade installs it from this release's copy in `_bonumark_stream/app/root-files/` where the site root has none: Admin → Upgrade on the page it opens after the upgrade, the closing deployment check of the owner-run helper of v0.7.2 or later, and `php scripts/run-migrations.php --run` or `--finish` each install it and say so. A `NOTICE` already in the site root is left as it is. If the account running the upgrade cannot write to the site root, the upgrade still completes and says so; then copy `NOTICE` from the ZIP into the site root.
+
+### After upgrading to v0.8.9
+
+1. Open Admin → System Check. Confirm zero pending migrations, package integrity, **libcurl version**, **Scheduled posts**, and **Security salt**. Below libcurl 7.49, link previews, remote media imports and ActivityPub's requests are refused until the host gives PHP's cURL a newer libcurl. If **Security salt** warns, set a salt as it says: until then the read API leaves `content_hash` out.
+2. If the Dashboard or System Check names a scheduled post that was not published at its scheduled time, change the slug of that post or of the post that uses its slug. The next scheduled-task run publishes it.
+3. If the upgrade says `NOTICE` could not be installed, copy it from the release ZIP into the site root.
+4. Search Admin → Content for `Checked in at`, and fix the check-ins shown as Approximate area whose place has no area and no city, as **Approximate area never shows a place's name** describes.
+5. If a post of yours shows a file the Remote API sent, name your own file by its `/media/` address, or delete the API's file permanently in Admin → Media.
+6. Check the public site, a missing post's address among them, RSS, the sitemap, and, when ActivityPub is enabled, WebFinger.
+7. Run `php scripts/deployment-check.php` if you have shell access.
 
 ## v0.8.8 development build
 
