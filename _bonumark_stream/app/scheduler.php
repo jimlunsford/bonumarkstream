@@ -314,9 +314,12 @@ function bms_scheduled_utc_to_site_date(string $utc): string
  * answer ['published' => how many were published, 'skipped' => how many
  * were skipped]. A post that cannot be published is skipped: it stays
  * scheduled, the run goes on to the next due post, and the next run tries
- * it again. bms_scheduled_posts_skipped() names the posts the last run
- * skipped, for the Dashboard and System Check. A run tries at most twice
- * $limit posts.
+ * it again. The due posts whose slug a published post already has are
+ * tried after the others, so however many there are, they do not keep the
+ * others from being published. bms_scheduled_posts_skipped() names the
+ * posts the last run skipped, for the Dashboard and System Check; a run
+ * that stops at its limit before it has tried every due post, and skipped
+ * none, leaves that list as it was. A run tries at most twice $limit posts.
  */
 function bms_run_due_scheduled_posts(int $limit = 20): array
 {
@@ -343,14 +346,17 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
     try {
         $pdo = bms_db();
         $tried = [];
+        $triedAll = false;
         while ($published < $limit && count($tried) < 2 * $limit) {
             // $tried holds only the integer ids read below.
-            $stmt = $pdo->prepare("SELECT id FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP()"
-                . ($tried !== [] ? ' AND id NOT IN (' . implode(', ', $tried) . ')' : '')
-                . ' ORDER BY scheduled_at ASC, id ASC LIMIT ' . min($limit - $published, 2 * $limit - count($tried)));
+            $stmt = $pdo->prepare("SELECT due.id, EXISTS (SELECT 1 FROM " . bms_table('posts') . " AS holder WHERE holder.post_type = 'stream' AND holder.status = 'published' AND holder.slug = due.slug AND holder.id <> due.id) AS slug_taken"
+                . " FROM " . bms_table('posts') . " AS due WHERE due.post_type = 'stream' AND due.status = 'scheduled' AND due.scheduled_at IS NOT NULL AND due.scheduled_at <= UTC_TIMESTAMP()"
+                . ($tried !== [] ? ' AND due.id NOT IN (' . implode(', ', $tried) . ')' : '')
+                . ' ORDER BY slug_taken ASC, due.scheduled_at ASC, due.id ASC LIMIT ' . min($limit - $published, 2 * $limit - count($tried)));
             $stmt->execute();
             $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
             if ($ids === []) {
+                $triedAll = true;
                 break;
             }
             foreach ($ids as $id) {
@@ -365,7 +371,9 @@ function bms_run_due_scheduled_posts(int $limit = 20): array
                 }
             }
         }
-        bms_scheduled_posts_record_skipped($skipped);
+        if ($triedAll || $skipped !== []) {
+            bms_scheduled_posts_record_skipped($skipped);
+        }
         bms_set_setting('scheduled_posts_last_due_check', (string)time());
         if ($published > 0) {
             bms_set_setting('public_output_stale', '1');

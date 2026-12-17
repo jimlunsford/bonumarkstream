@@ -13,7 +13,9 @@
  * - A due post that cannot be published, such as one whose slug a published
  *   post has, is skipped: it stays scheduled, the posts due after it are
  *   published, and the Dashboard and System Check name it and say why until
- *   it is published.
+ *   it is published. However many due posts a published post's slug blocks,
+ *   they are tried after the others, and a run that stops at its limit
+ *   before it reaches them leaves the list the Dashboard shows as it was.
  * - Quick Edit and the editor show a scheduled time to the minute. Saving
  *   either without changing that minute keeps the stored time's seconds,
  *   as the Remote API stores them, so the post is not published early. In
@@ -250,6 +252,42 @@ bts_section('A due post that cannot be published is skipped', static function ()
         PHP);
     bts_check($count === 2 && $post($ids['first'])['status'] === 'published' && $post($ids['second'])['status'] === 'published' && $post($ids['stuck'])['status'] === 'scheduled',
         'A run with a limit of two skips the post it cannot publish and publishes the two behind it (' . bts_show($count) . ')');
+
+    // However many due posts cannot be published because a published post
+    // has their slug, the post due after them is published.
+    $run = static function (int $limit) use ($site): array {
+        return (array)bts_run($site, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+            $limit = (int)$arguments['limit'];
+            $published = function_exists('bms_run_due_scheduled_posts') ? bms_run_due_scheduled_posts($limit)['published'] : bms_publish_due_scheduled_posts($limit);
+            $named = function_exists('bms_scheduled_posts_skipped') ? array_map(static fn(array $skipped): int => (int)$skipped['id'], (array)bms_scheduled_posts_skipped()) : [];
+            sort($named);
+            bts_out(['published' => $published, 'named' => $named]);
+            PHP, ['limit' => $limit]);
+    };
+    $posts = ['behind' => ['reef-behind', 'Reef behind', 'scheduled', -1]];
+    foreach ([1, 2, 3, 4, 5] as $n) {
+        $posts['published-' . $n] = ['reef-' . $n, 'Reef ' . $n . ', published', 'published', 0];
+        $posts['stuck-' . $n] = ['reef-' . $n, 'Reef ' . $n . ', scheduled', 'scheduled', -10 - $n];
+    }
+    $reef = $seed($posts);
+    $first = $run(2);
+    $stuck = array_map(static fn(int $n): string => $post($reef['stuck-' . $n])['status'], [1, 2, 3, 4, 5]);
+    bts_check(($first['published'] ?? null) === 1 && $post($reef['behind'])['status'] === 'published' && array_unique($stuck) === ['scheduled'],
+        'Six due posts a published post\'s slug blocks, due before another, do not keep a run with a limit of two from publishing that one (' . bts_show($first) . ')');
+    $named = $first['named'] ?? [];
+    $expected = [$reef['stuck-3'], $reef['stuck-4'], $reef['stuck-5']];
+    sort($expected);
+    bts_check($named === $expected, 'The Dashboard names the three posts that run tried and skipped, the earliest due (' . bts_show($named) . ')');
+
+    // A run that stops at its limit before it reaches them leaves that list.
+    $more = $seed(['next' => ['reef-next', 'Reef next', 'scheduled', -1], 'last' => ['reef-last', 'Reef last', 'scheduled', -1]]);
+    $second = $run(1);
+    bts_check(($second['published'] ?? null) === 1 && (($second['named'] ?? null) === $expected),
+        'A run with a limit of one publishes one of the two posts due behind them, and the Dashboard still names the three (' . bts_show($second) . ')');
+    $third = $run(50);
+    bts_check(($third['published'] ?? null) === 1 && $post($more['next'])['status'] === 'published' && $post($more['last'])['status'] === 'published' && count($third['named'] ?? []) === 6,
+        'The next run publishes the other, then reaches every post it cannot publish and names all six (' . bts_show($third) . ')');
 });
 
 bts_section('Quick Edit and the editor keep a scheduled time\'s seconds', static function () use ($site, &$owner, $post, $send, $form): void {
