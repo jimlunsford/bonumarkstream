@@ -207,8 +207,9 @@ const within = async (what, promise) => {
     await point('alias-signed-out', {landedAt: new URL(page.url()).pathname, rootSignedIn: await signedIn('root')});
 
     // The editor of root through /alias left open in a second tab while the
-    // root is signed out in this one. Once the browser is signed out, that
-    // editor keeps a copy of the post; then the tab is closed, and the root
+    // root is signed out in this one. Once the browser is signed out, the
+    // tab writes a copy of the post under that editor's key, as its autosave,
+    // which runs every 30 seconds, does; then the tab is closed, and the root
     // is signed in and out again.
     await signIn('root');
     const second = await context.newPage();
