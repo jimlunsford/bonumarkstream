@@ -1,0 +1,169 @@
+<?php
+/**
+ * Browser copies of two installs at one address (Work 68).
+ *
+ * While the browser is signed out, the Stream composer and Quick edit keep
+ * the text in the browser, and when autosave fails, the editor keeps a copy
+ * of the post there, each under a bonumark-autosave: key. Two installs at
+ * one address, one at / and one at /blog, share the browser's storage: each
+ * must put back only its own text, and signing out of one must delete only
+ * its own copies.
+ *
+ * In Chrome, against two disposable installs served at one address, the
+ * root and /blog, each with a post of the same id, in one browser:
+ *
+ * - each install's composer, and its Quick edit of that post, keeps the
+ *   text typed while that install has signed the browser out, under a key
+ *   that carries the install's base path: /:composer, /blog/:composer,
+ *   /:quick-edit:<id> and /blog/:quick-edit:<id>;
+ * - signed in again, each install's composer and Quick edit put back its
+ *   own text, not the other install's;
+ * - signing out of /blog deletes the copies /blog keeps, the composer's,
+ *   Quick edit's and the editor's, and keeps every copy the root keeps, and
+ *   the root stays signed in;
+ * - signing out of the root then deletes the root's copies;
+ * - a copy an earlier version kept under a key with no path, which cannot be
+ *   told apart, is deleted by a sign-out, as it always was.
+ *
+ * Throughout, another application's key stays.
+ *
+ * BMS_BROWSER_COPIES_TEST_SOURCE optionally selects the application tree to
+ * test, for example a checkout of an earlier commit. Requires Chrome and the
+ * playwright-core module (NODE_PATH), and BMS_DB_* with
+ * BMS_DB_DANGER_RESET=1. BMS_BROWSER_COPIES_REPORT optionally names a
+ * directory to keep the browser log and results in.
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only.');
+}
+
+require __DIR__ . '/fixtures/disposable-site.php';
+bts_require_database();
+
+$source = (string)getenv('BMS_BROWSER_COPIES_TEST_SOURCE') ?: dirname(__DIR__);
+$keepReport = (string)getenv('BMS_BROWSER_COPIES_REPORT') !== '';
+$report = $keepReport ? (string)getenv('BMS_BROWSER_COPIES_REPORT') : sys_get_temp_dir() . '/bms-browser-copies-' . bin2hex(random_bytes(4));
+
+bts_section('Browser copies of two installs at one address', static function () use ($source, $report): void {
+    if (!bts_check(bts_node_module('playwright-core'), 'Node.js can load playwright-core (set NODE_PATH)')) {
+        return;
+    }
+
+    // Two installs, one at the root and one in /blog, at the same address.
+    $root = bts_site_start(['source' => $source, 'serve' => false]);
+    $blog = bts_site_start(['source' => $source, 'path' => '/blog', 'address' => bts_site($root)['address'], 'serve' => false]);
+    $installs = [];
+    foreach (['root' => $root, 'blog' => $blog] as $name => $site) {
+        $installs[$name] = bts_run($site, <<<'PHP'
+            $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+            $body = "\nFirst paragraph of the " . $arguments['name'] . " post.\n";
+            $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, 'Same Id Post', 'same-id-post', 'published', 'stream', '', ?, '{}', 'Stream', 'stream', 'content/published/same-id-post.md', NULL, '2026-01-05', NULL, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', '2026-01-05 09:00:00')")
+                ->execute([$owner, $body, hash('sha256', $body)]);
+            bts_out(['postId' => (int)$pdo->lastInsertId(), 'cookie' => bms_session_cookie_name(), 'cookiePath' => bms_session_cookie_path()]);
+            PHP, ['name' => $name]) + ['base' => bts_site($site)['base']];
+    }
+    bts_check($installs['root']['postId'] === $installs['blog']['postId'] && $installs['root']['cookie'] !== $installs['blog']['cookie'], 'Each install has a post of the same id (' . $installs['root']['postId'] . ') and its own sign-in cookie (' . $installs['root']['cookie'] . ', ' . $installs['blog']['cookie'] . ')');
+
+    // One server answers for both: /blog and below from the /blog install,
+    // through its own router, the rest from the root install.
+    if (!symlink(bts_site($blog)['root'], bts_site($root)['docroot'] . '/blog')) {
+        throw new RuntimeException('Could not place the /blog install below the root install.');
+    }
+    $router = bts_temp_file('two-installs-router', '.php');
+    file_put_contents($router, "<?php\n// Two disposable installs at one address: /blog and below from one, the rest from the other.\n"
+        . "\$requested = rawurldecode((string)parse_url((string)\$_SERVER['REQUEST_URI'], PHP_URL_PATH));\n"
+        . "\$router = \$requested === '/blog' || str_starts_with(\$requested, '/blog/') ? " . var_export(bts_site($blog)['router'], true) . ' : ' . var_export(bts_site($root)['router'], true) . ";\n"
+        . "return require \$router;\n");
+    $command = bts_site($root)['command'];
+    $command[count($command) - 1] = $router;
+    $address = bts_site($root)['address'];
+    bts_start($command, bts_site($root)['root'] . '/http.log', bts_site($root)['root'], array_merge(getenv(), ['PHP_CLI_SERVER_WORKERS' => '4']), $address);
+    if (!bts_wait_for_address($address)) {
+        throw new RuntimeException('The server for the two installs did not start.');
+    }
+
+    @mkdir($report, 0700, true);
+    $log = $report . '/browser.log';
+    $run = bts_command(['node', __DIR__ . '/browser-copies-installs-browser-test.cjs', bts_site($root)['origin'], BTS_OWNER_PASSWORD, $report, (string)json_encode($installs, JSON_UNESCAPED_SLASHES)], $log, 240);
+    $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
+    $points = is_array($result['points'] ?? null) ? $result['points'] : [];
+    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out'];
+    if (!bts_check($run['status'] === 0 && array_keys($points) === $expected, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 240 seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
+        fwrite(STDOUT, (string)@file_get_contents($log));
+    }
+
+    $id = $installs['root']['postId'];
+    $keys = [
+        'root composer' => 'bonumark-autosave:/:composer',
+        'blog composer' => 'bonumark-autosave:/blog/:composer',
+        'root Quick edit' => 'bonumark-autosave:/:quick-edit:' . $id,
+        'blog Quick edit' => 'bonumark-autosave:/blog/:quick-edit:' . $id,
+        'root editor' => (string)($result['editorKeys']['root'] ?? 'missing'),
+        'blog editor' => (string)($result['editorKeys']['blog'] ?? 'missing'),
+    ];
+    $older = 'bonumark-autosave:composer';
+    $texts = [
+        'root composer' => 'Root composer text.', 'blog composer' => 'Blog composer text.',
+        'root Quick edit' => 'Root Quick edit text.', 'blog Quick edit' => 'Blog Quick edit text.',
+    ];
+    /** The copies (bonumark-autosave: keys) at a point, with their values. */
+    $copies = static function (string $point) use ($points): array {
+        $local = is_array($points[$point]['local'] ?? null) ? $points[$point]['local'] : [];
+        $found = array_filter($local, static fn($key): bool => str_starts_with((string)$key, 'bonumark-autosave:'), ARRAY_FILTER_USE_KEY);
+        ksort($found);
+        return $found;
+    };
+    $show = static fn(array $copies): string => $copies === [] ? 'none' : implode(', ', array_keys($copies));
+    /** Whether the copy under $key holds $text. */
+    $holds = static fn(array $copies, string $key, string $text): bool => isset($copies[$key]) && str_contains((string)$copies[$key], $text);
+
+    bts_check(str_starts_with($keys['root editor'], 'bonumark-autosave:/admin/edit.php:') && str_starts_with($keys['blog editor'], 'bonumark-autosave:/blog/admin/edit.php:'), 'Each install\'s editor names the key its copy of the post goes under, with the path of its Admin page (' . $keys['root editor'] . ', ' . $keys['blog editor'] . ')');
+
+    $kept = $copies('composers-kept');
+    foreach (['root composer', 'blog composer'] as $copy) {
+        bts_check(str_starts_with((string)($points['composers-kept']['notices'][$copy] ?? ''), 'You are signed out, so this was not posted.') && str_contains((string)($points['composers-kept']['notices'][$copy] ?? ''), 'this browser keeps your text'), 'Signed out of its install, the ' . $copy . ' says the browser keeps the text ("' . ($points['composers-kept']['notices'][$copy] ?? '') . '")');
+        bts_check($holds($kept, $keys[$copy], $texts[$copy]), 'The ' . $copy . '\'s text is kept under ' . $keys[$copy] . ' (' . $show($kept) . ')');
+    }
+    $kept = $copies('quick-edits-kept');
+    foreach (['root Quick edit', 'blog Quick edit'] as $copy) {
+        bts_check(str_starts_with((string)($points['quick-edits-kept']['notices'][$copy] ?? ''), 'You are signed out, so your edit was not saved.') && str_contains((string)($points['quick-edits-kept']['notices'][$copy] ?? ''), 'this browser keeps it'), 'Signed out of its install, the ' . $copy . ' says the browser keeps the edit ("' . ($points['quick-edits-kept']['notices'][$copy] ?? '') . '")');
+        bts_check($holds($kept, $keys[$copy], $texts[$copy]), 'The ' . $copy . '\'s text is kept under ' . $keys[$copy] . ' (' . $show($kept) . ')');
+    }
+    bts_check($holds($kept, $keys['root composer'], $texts['root composer']) && $holds($kept, $keys['blog composer'], $texts['blog composer']), 'Both composers\' texts are still kept once both Quick edits have kept theirs');
+
+    foreach (['root' => 'blog', 'blog' => 'root'] as $install => $other) {
+        $seen = is_array($points[$install . '-restored'] ?? null) ? $points[$install . '-restored'] : [];
+        $label = $install === 'root' ? 'the root install' : 'the /blog install';
+        bts_check(($seen['composer'] ?? '') === $texts[$install . ' composer'] && str_starts_with((string)($seen['composerNote'] ?? ''), 'Restored the text you were writing'), 'Signed in again, ' . $label . '\'s composer puts back its own text, not the other install\'s ("' . ($seen['composer'] ?? '') . '")');
+        $quick = (string)($seen['quickEdit'] ?? '');
+        bts_check(($seen['quickEditOpen'] ?? false) === true && str_contains($quick, $texts[$install . ' Quick edit']) && !str_contains($quick, $texts[$other . ' Quick edit']) && str_contains($quick, 'First paragraph of the ' . $install . ' post.'), 'Signed in again, ' . $label . '\'s Quick edit of post ' . $id . ' opens with its own edit, not the other install\'s ("' . trim(preg_replace('/\s+/', ' ', $quick) ?? '') . '")');
+    }
+
+    $before = $copies('blog-restored');
+    bts_check(count(array_intersect_key($before, array_flip(array_merge(array_values($keys), [$older])))) === 7, 'Before signing out, the browser holds both installs\' copies and an earlier version\'s (' . $show($before) . ')');
+    $after = $copies('blog-signed-out');
+    $rootKeys = [$keys['root composer'], $keys['root Quick edit'], $keys['root editor']];
+    $blogKeys = [$keys['blog composer'], $keys['blog Quick edit'], $keys['blog editor']];
+    bts_check(($points['blog-signed-out']['blogSignedIn'] ?? true) === false, 'Signing out from the /blog install\'s Admin signs the browser out of /blog');
+    bts_check(array_intersect($blogKeys, array_keys($after)) === [], 'Signing out of /blog deletes the copies /blog keeps: its composer\'s, Quick edit\'s and editor\'s (' . $show($after) . ')');
+    bts_check(array_values(array_intersect($rootKeys, array_keys($after))) === $rootKeys && ($after[$keys['root composer']] ?? null) === ($before[$keys['root composer']] ?? 'missing'), 'Signing out of /blog keeps every copy the root install keeps (' . $show($after) . ')');
+    bts_check(($points['blog-signed-out']['rootSignedIn'] ?? false) === true, 'Signing out of /blog keeps the browser signed in to the root install');
+    bts_check(!isset($after[$older]), 'A sign-out deletes a copy an earlier version kept under a key with no path, ' . $older);
+    $after = $copies('root-signed-out');
+    bts_check(($points['root-signed-out']['rootSignedIn'] ?? true) === false && $after === [], 'Signing out of the root install then deletes its copies (' . $show($after) . ')');
+
+    foreach ($expected as $point) {
+        bts_check(($points[$point]['local']['another-application:setting'] ?? null) === 'keep me', 'At ' . $point . ', another application\'s key is untouched');
+    }
+
+    $pageErrors = array_values(array_filter(explode("\n", (string)@file_get_contents($log)), static fn(string $line): bool => str_starts_with($line, 'PAGE ERROR')));
+    bts_check($pageErrors === [], 'No page reported a script error (' . ($pageErrors === [] ? 'none' : implode(' | ', $pageErrors)) . ')');
+});
+
+if (!$keepReport) {
+    bts_remove_tree($report);
+}
+bts_finish('Browser copies of two installs test');

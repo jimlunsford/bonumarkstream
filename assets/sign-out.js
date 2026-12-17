@@ -1,7 +1,8 @@
-// Signing out deletes every copy of a post the Admin editor kept in this
-// browser (bonumark-autosave: keys; see assets/editor.js and assets/admin.js),
-// once the server has signed this browser out. Nothing else in this browser's
-// storage is touched.
+// Signing out deletes every copy of a post this install kept in this
+// browser (bonumark-autosave: keys; see assets/editor.js, assets/admin.js and
+// assets/stream-owner.js), once the server has signed this browser out.
+// Another install at the same address keeps its copies, and nothing else in
+// this browser's storage is touched.
 //
 // A sign-out form (data-sign-out) sends a random code, also kept in this
 // tab's sessionStorage. Only after a successful sign-out does the server send
@@ -14,6 +15,42 @@
 
   var STORE = 'bonumark-sign-out';
   var FRAGMENT = '#bonumark-signed-out=';
+  var COPY = 'bonumark-autosave:';
+
+  // This install's base path, such as / or /blog/: the folder that holds
+  // assets/, read from this script's own address. It is read in both of the
+  // forms a path can take, as sent and with its %-escapes decoded, as the
+  // editor's keys can carry either. null when it cannot be read.
+  var installPaths = (function () {
+    var script = document.currentScript || document.querySelector('script[src*="assets/sign-out.js"]');
+    try {
+      var match = /^(\/(?:.*\/)?)assets\/sign-out\.js$/.exec(new URL(script.getAttribute('src'), window.location.href).pathname);
+      if (!match) { return null; }
+      var paths = [match[1]];
+      try {
+        var decoded = decodeURIComponent(match[1]);
+        if (decoded !== match[1]) { paths.push(decoded); }
+      } catch (error) {}
+      return paths;
+    } catch (error) {
+      return null;
+    }
+  }());
+
+  // Whether key is a copy this install keeps: the editor's, under the path
+  // of an Admin page of this install (<path>admin/...), or the composer's or
+  // Quick edit's, under the base path itself (<path>:composer and
+  // <path>:quick-edit:<id>). A copy whose key carries no path, from a build
+  // before these keys carried one, cannot be told apart and is deleted, as
+  // it always was. So is every copy when the base path cannot be read.
+  function isThisInstallsCopy(key) {
+    if (!key || key.indexOf(COPY) !== 0) { return false; }
+    var rest = key.slice(COPY.length);
+    if (rest.charAt(0) !== '/' || installPaths === null) { return true; }
+    return installPaths.some(function (path) {
+      return rest.indexOf(path + 'admin/') === 0 || rest.indexOf(path + ':') === 0;
+    });
+  }
 
   function newCode() {
     var bytes = new Uint8Array(16);
@@ -56,7 +93,7 @@
       try {
         for (var index = window.localStorage.length - 1; index >= 0; index -= 1) {
           var key = window.localStorage.key(index);
-          if (key && key.indexOf('bonumark-autosave:') === 0) {
+          if (isThisInstallsCopy(key)) {
             window.localStorage.removeItem(key);
           }
         }

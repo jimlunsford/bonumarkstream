@@ -148,7 +148,7 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
     $text = (string)($composer['text'] ?? 'missing');
     bts_check($answer($composer) === '302 /admin/quick-post.php' && ($composer['first'] ?? '') === 'message', 'Not remembered: the composer\'s post is sent to sign in, and the composer stays (' . $answer($composer) . ', ' . ($composer['first'] ?? '?') . ')');
     bts_check(str_starts_with((string)($composer['notice'] ?? ''), 'You are signed out, so this was not posted.'), 'Not remembered: the composer says the owner is signed out ("' . ($composer['notice'] ?? '') . '")');
-    bts_check(($composer['body'] ?? '') === $text && $copiesWith($composer['copies'] ?? [], $text) === ['bonumark-autosave:composer'], 'Not remembered: the composer still holds the text, and the browser keeps it (' . implode(', ', $copiesWith($composer['copies'] ?? [], $text)) . ')');
+    bts_check(($composer['body'] ?? '') === $text && $copiesWith($composer['copies'] ?? [], $text) === ['bonumark-autosave:/:composer'], 'Not remembered: the composer still holds the text, and the browser keeps it (' . implode(', ', $copiesWith($composer['copies'] ?? [], $text)) . ')');
     bts_check(($composer['reloadedComposer'] ?? true) === false, 'Not remembered: reloaded while signed out, the page has no composer');
     bts_check(($composer['restoredBody'] ?? '') === $text && str_starts_with((string)($composer['restoredNote'] ?? ''), 'Restored the text you were writing'), 'Not remembered: signed in again, the composer has the text back and says so ("' . ($composer['restoredNote'] ?? '') . '")');
     bts_check($postsWith($text) === 1 && $copiesWith($composer['copiesAfter'] ?? [], $text) === [], 'Not remembered: the restored text is posted, once, and the browser keeps it no longer (' . $postsWith($text) . ')');
@@ -180,7 +180,7 @@ bts_section('Text typed across the end of a sign-in (' . ($ending === 'cleanup' 
     bts_check($copiesWith($quick['copies'] ?? [], 'Written after the break.') === [] && $copiesWith($quick['copiesAfter'] ?? [], 'Written after the break.') === [], 'Remembered: the browser keeps no copy of the saved edit');
 
     $quick = $seen['quick-edit-not-remembered'] ?? [];
-    $key = 'bonumark-autosave:quick-edit:' . $postId('quick-edit-not-remembered');
+    $key = 'bonumark-autosave:/:quick-edit:' . $postId('quick-edit-not-remembered');
     bts_check($answer($quick) === '401 /admin/stream-quick-edit.php', 'Not remembered: Quick edit\'s save is refused, as the browser is signed out (' . $answer($quick) . ')');
     bts_check(($quick['first'] ?? '') === 'message' && ($quick['open'] ?? false) === true && $both((string)($quick['body'] ?? '')), 'Not remembered: Quick edit stays open with the text typed before and after the sign-in ended (' . ($quick['first'] ?? '?') . ')');
     bts_check(($quick['status'] ?? '') === 'You are signed out, so your edit was not saved. It is still here, and this browser keeps it. Sign in again in another tab, then save.', 'Not remembered: Quick edit says the owner is signed out and the browser keeps the edit (' . $view($quick) . ')');

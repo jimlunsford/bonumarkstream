@@ -533,6 +533,7 @@ if ($isRepositoryTree) {
         'Run editor fidelity browser regression' => ['browser', 'fidelity'],
         'Run plain text from HTML regression test' => ['browser', 'plain text from HTML'],
         'Run sign-in lifetime text browser regression' => ['browser', 'sign-in lifetime text'],
+        'Run browser copies of two installs regression' => ['browser', 'browser copies of two installs at one address'],
         'Run refused comment and another account browser regression' => ['browser', 'a refused comment sent again after another account signs in'],
         'Run palette consistency browser regression' => ['browser', 'palette consistency'],
         'Run service worker browser regression' => ['browser', 'the service worker'],

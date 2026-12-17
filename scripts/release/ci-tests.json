@@ -655,6 +655,15 @@
       ]
     },
     {
+      "name": "Run browser copies of two installs regression",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 9, "php83-mysql": 9, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 9},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/browser-copies-installs-browser-test.cjs",
+        "php scripts/browser-copies-installs-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run editor server autosave browser regression",
       "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 11, "php83-mariadb": 10, "php84-mariadb": 11, "php85-mysql": 11},
       "needs": ["chrome"],

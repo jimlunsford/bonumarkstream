@@ -5,7 +5,9 @@
  * When autosave fails, the editor keeps a full copy of the post in the
  * browser's localStorage, under a bonumark-autosave: key. The copy must stay
  * until the server has saved the post, and then go. Signing out deletes
- * every copy. Nothing else in the browser's storage is touched.
+ * every copy the install keeps (another install's, at the same address,
+ * stay: scripts/browser-copies-installs-runtime-test.php). Nothing else in
+ * the browser's storage is touched.
  *
  * In Chrome, against a disposable install, with every autosave request
  * refused:
