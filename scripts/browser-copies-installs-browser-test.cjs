@@ -1,8 +1,9 @@
 // Drives two disposable installs at one address, the root and /blog, in one
 // Chrome browser: each install's composer and Quick edit keep text while
 // that install has signed the browser out, put it back once signed in again,
-// and each install is signed out in turn. Records the browser's storage at
-// each step. Started by scripts/browser-copies-installs-runtime-test.php,
+// and each install is signed out in turn. Then copies an earlier version
+// kept under keys with no path are put back by the first install to open
+// its composer and Quick edit. Records the browser's storage at each step. Started by scripts/browser-copies-installs-runtime-test.php,
 // which seeds the records and checks the results. Every wait has a time
 // limit, and a wait that runs out says what it was waiting for.
 const {chromium} = require('playwright-core');
@@ -98,11 +99,9 @@ const within = async (what, promise) => {
       await within('the editor of ' + install, page.goto(installs[install].base + '/admin/edit.php?type=published&file=same-id-post.md'));
       result.editorKeys[install] = await page.locator('input[name="autosave_key"]').first().inputValue();
     }
-    // A copy of each install's editor, and one an earlier version's composer
-    // kept under a key with no path.
+    // A copy of each install's editor.
     await page.evaluate((keys) => {
       keys.forEach((key) => window.localStorage.setItem(key, JSON.stringify({title: 'Same Id Post', slug: 'same-id-post', markdown: 'A copy of ' + key + '.', savedAt: new Date().toISOString(), source: 'browser'})));
-      window.localStorage.setItem('bonumark-autosave:composer', JSON.stringify({body: 'An earlier version\'s composer text.', savedAt: new Date().toISOString()}));
     }, [result.editorKeys.root, result.editorKeys.blog]);
     await point('signed-in');
 
@@ -137,6 +136,16 @@ const within = async (what, promise) => {
     }
     await point('quick-edits-kept', {notices: quickEditNotices});
 
+    // The copies an earlier version's composer and Quick edit kept under
+    // keys with no path, as they were before an upgrade. An install with
+    // copies of its own leaves them where they are.
+    const earlier = {composer: 'bonumark-autosave:composer', quickEdit: 'bonumark-autosave:quick-edit:' + installs.root.postId};
+    const keepEarlierCopies = () => page.evaluate((keys) => {
+      window.localStorage.setItem(keys.composer, JSON.stringify({body: 'An earlier version\'s composer text.', savedAt: new Date().toISOString()}));
+      window.localStorage.setItem(keys.quickEdit, JSON.stringify({body: 'An earlier version\'s Quick edit text.', contentHash: '', savedAt: new Date().toISOString()}));
+    }, earlier);
+    await keepEarlierCopies();
+
     // Signed in again, each install's composer and Quick edit.
     for (const install of ['root', 'blog']) {
       await signIn(install);
@@ -156,6 +165,27 @@ const within = async (what, promise) => {
       await within('signing out of ' + install, Promise.all([page.waitForNavigation(), page.locator('.admin-sidebar-logout button[type=submit]').click()]));
       await within('the sign-in page of ' + install + ' to finish the sign-out', page.waitForFunction(() => window.location.hash === ''));
       await point(install + '-signed-out', {landedAt: new URL(page.url()).pathname, blogSignedIn: await signedIn('blog'), rootSignedIn: await signedIn('root')});
+    }
+
+    // An earlier version's copies again, with no install keeping copies of
+    // its own: the root, opened first, puts them back and keeps them under
+    // its own keys; /blog, opened next, has none to put back.
+    await keepEarlierCopies();
+    for (const install of ['root', 'blog']) {
+      await signIn(install);
+      await within('the Stream of ' + install + ' with its composer, after an earlier version', page.goto(installs[install].base + '/?compose=1'));
+      await composer().waitFor({state: 'visible'});
+      const note = page.locator('[data-composer-restored]');
+      const seen = {composer: await composer().inputValue(), composerNote: (await note.count()) > 0 ? (await note.innerText()).trim() : ''};
+      await within('the post of ' + install + ', after an earlier version', page.goto(installs[install].base + '/stream/same-id-post/', {waitUntil: 'networkidle'}));
+      await quickEditForm().waitFor({state: 'attached'});
+      seen.quickEditOpen = await quickEditForm().evaluate((form) => !form.hidden);
+      seen.quickEdit = await quickEditBox().inputValue();
+      seen.quickEditStatus = await quickEditForm().evaluate((form) => {
+        const status = form.querySelector('[data-stream-quick-edit-status]');
+        return status ? status.textContent.trim() : '';
+      });
+      await point(install + '-after-earlier-copies', seen);
     }
 
     await context.close();

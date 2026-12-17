@@ -22,8 +22,14 @@
  *   Quick edit's and the editor's, and keeps every copy the root keeps, and
  *   the root stays signed in;
  * - signing out of the root then deletes the root's copies;
- * - a copy an earlier version kept under a key with no path, which cannot be
- *   told apart, is deleted by a sign-out, as it always was.
+ * - the copies an earlier version's composer and Quick edit kept under keys
+ *   with no path, which cannot be told apart, are left where they are by an
+ *   install that keeps copies of its own, and deleted by a sign-out, as they
+ *   always were;
+ * - with no install keeping copies of its own, the first to open its
+ *   composer and Quick edit, the root, puts an earlier version's copies
+ *   back and keeps them under its own keys from then on, and /blog, opened
+ *   next, has none to put back.
  *
  * Throughout, another application's key stays.
  *
@@ -90,7 +96,7 @@ bts_section('Browser copies of two installs at one address', static function () 
     $run = bts_command(['node', __DIR__ . '/browser-copies-installs-browser-test.cjs', bts_site($root)['origin'], BTS_OWNER_PASSWORD, $report, (string)json_encode($installs, JSON_UNESCAPED_SLASHES)], $log, 240);
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = is_array($result['points'] ?? null) ? $result['points'] : [];
-    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out'];
+    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out', 'root-after-earlier-copies', 'blog-after-earlier-copies'];
     if (!bts_check($run['status'] === 0 && array_keys($points) === $expected, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 240 seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
@@ -104,7 +110,9 @@ bts_section('Browser copies of two installs at one address', static function () 
         'root editor' => (string)($result['editorKeys']['root'] ?? 'missing'),
         'blog editor' => (string)($result['editorKeys']['blog'] ?? 'missing'),
     ];
-    $older = 'bonumark-autosave:composer';
+    // The copies an earlier version kept, under keys with no path.
+    $earlier = ['composer' => 'bonumark-autosave:composer', 'Quick edit' => 'bonumark-autosave:quick-edit:' . $id];
+    $earlierTexts = ['composer' => 'An earlier version\'s composer text.', 'Quick edit' => 'An earlier version\'s Quick edit text.'];
     $texts = [
         'root composer' => 'Root composer text.', 'blog composer' => 'Blog composer text.',
         'root Quick edit' => 'Root Quick edit text.', 'blog Quick edit' => 'Blog Quick edit text.',
@@ -143,7 +151,7 @@ bts_section('Browser copies of two installs at one address', static function () 
     }
 
     $before = $copies('blog-restored');
-    bts_check(count(array_intersect_key($before, array_flip(array_merge(array_values($keys), [$older])))) === 7, 'Before signing out, the browser holds both installs\' copies and an earlier version\'s (' . $show($before) . ')');
+    bts_check(count(array_intersect_key($before, array_flip(array_merge(array_values($keys), array_values($earlier))))) === 8 && $holds($before, $earlier['composer'], $earlierTexts['composer']) && $holds($before, $earlier['Quick edit'], $earlierTexts['Quick edit']), 'Before signing out, the browser holds both installs\' copies and the two an earlier version kept, which neither install, keeping copies of its own, took over (' . $show($before) . ')');
     $after = $copies('blog-signed-out');
     $rootKeys = [$keys['root composer'], $keys['root Quick edit'], $keys['root editor']];
     $blogKeys = [$keys['blog composer'], $keys['blog Quick edit'], $keys['blog editor']];
@@ -151,9 +159,22 @@ bts_section('Browser copies of two installs at one address', static function () 
     bts_check(array_intersect($blogKeys, array_keys($after)) === [], 'Signing out of /blog deletes the copies /blog keeps: its composer\'s, Quick edit\'s and editor\'s (' . $show($after) . ')');
     bts_check(array_values(array_intersect($rootKeys, array_keys($after))) === $rootKeys && ($after[$keys['root composer']] ?? null) === ($before[$keys['root composer']] ?? 'missing'), 'Signing out of /blog keeps every copy the root install keeps (' . $show($after) . ')');
     bts_check(($points['blog-signed-out']['rootSignedIn'] ?? false) === true, 'Signing out of /blog keeps the browser signed in to the root install');
-    bts_check(!isset($after[$older]), 'A sign-out deletes a copy an earlier version kept under a key with no path, ' . $older);
+    bts_check(array_intersect(array_values($earlier), array_keys($after)) === [], 'A sign-out deletes the copies an earlier version kept under keys with no path, ' . implode(' and ', $earlier));
     $after = $copies('root-signed-out');
     bts_check(($points['root-signed-out']['rootSignedIn'] ?? true) === false && $after === [], 'Signing out of the root install then deletes its copies (' . $show($after) . ')');
+
+    // An earlier version's copies again, with no install keeping copies of
+    // its own: the root, opened first, takes them over.
+    $seen = is_array($points['root-after-earlier-copies'] ?? null) ? $points['root-after-earlier-copies'] : [];
+    bts_check(($seen['composer'] ?? '') === $earlierTexts['composer'] && str_starts_with((string)($seen['composerNote'] ?? ''), 'Restored the text you were writing'), 'With no copy of its own, the root install\'s composer puts back the text an earlier version kept under ' . $earlier['composer'] . ' ("' . ($seen['composer'] ?? '') . '")');
+    bts_check(($seen['quickEditOpen'] ?? false) === true && str_contains((string)($seen['quickEdit'] ?? ''), $earlierTexts['Quick edit']) && str_starts_with((string)($seen['quickEditStatus'] ?? ''), 'Restored the edit you were writing'), 'With no copy of its own, the root install\'s Quick edit of post ' . $id . ' opens with the edit an earlier version kept under ' . $earlier['Quick edit'] . ' ("' . trim(preg_replace('/\s+/', ' ', (string)($seen['quickEdit'] ?? '')) ?? '') . '", "' . ($seen['quickEditStatus'] ?? '') . '")');
+    $took = $copies('root-after-earlier-copies');
+    $rootOwn = [$keys['root composer'], $keys['root Quick edit']];
+    sort($rootOwn);
+    bts_check(array_keys($took) === $rootOwn && $holds($took, $keys['root composer'], $earlierTexts['composer']) && $holds($took, $keys['root Quick edit'], $earlierTexts['Quick edit']), 'The root install keeps them under its own keys from then on, and the keys with no path are gone (' . $show($took) . ')');
+    $seen = is_array($points['blog-after-earlier-copies'] ?? null) ? $points['blog-after-earlier-copies'] : [];
+    bts_check(($seen['composer'] ?? 'missing') === '' && ($seen['composerNote'] ?? 'missing') === '' && ($seen['quickEditOpen'] ?? true) === false && !str_contains((string)($seen['quickEdit'] ?? $earlierTexts['Quick edit']), $earlierTexts['Quick edit']), 'The /blog install, opened next, puts back neither: its composer opens empty and its Quick edit stays closed');
+    bts_check($copies('blog-after-earlier-copies') === $took, 'The root install still keeps both once /blog has opened its composer and Quick edit (' . $show($copies('blog-after-earlier-copies')) . ')');
 
     foreach ($expected as $point) {
         bts_check(($points[$point]['local']['another-application:setting'] ?? null) === 'keep me', 'At ' . $point . ', another application\'s key is untouched');
