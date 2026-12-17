@@ -136,6 +136,30 @@ bms_activitypub_read_only_assert(str_contains((string)($object['content'] ?? '')
 bms_activitypub_read_only_assert(($object['attachment'][0]['mediaType'] ?? '') === 'image/jpeg', 'Published media must serialize as an ActivityStreams attachment.');
 bms_activitypub_read_only_assert(!isset($object['comments']) && !isset($object['likes']), 'Stage 2 objects must not invent federated comments or likes.');
 
+// Only the addresses of real tags are made absolute. Text that reads like an
+// attribute, in prose, in code or across markup, reaches followers as written.
+$prose = bms_activitypub_post_object(array_merge($post, [
+    'body' => "Set src=\"image.png\" for the picture, and poster='frame.jpg' for the video.\n\n"
+        . "Say href=\"x *y* z\" here, see [the page](/pages/about/) and ![a photo](/media/photo.jpg).\n\n"
+        . "Write `<img src=\"inline.png\">` inline, or:\n\n```\n<a href=\"/fenced/\">link</a>\n```",
+]), $baseUrl);
+$proseHtml = (string)($prose['content'] ?? '');
+foreach ([
+    'prose' => 'Set src="image.png" for the picture, and poster=\'frame.jpg\' for the video.',
+    'a quoted span across markup' => 'Say href="x <em>y</em> z" here',
+    'inline code' => '<code>&lt;img src=&quot;inline.png&quot;&gt;</code>',
+    'fenced code' => '&lt;a href="/fenced/"&gt;link&lt;/a&gt;',
+    'a link' => '<a href="https://stream.example/pages/about/">the page</a>',
+    'an image' => '<img src="https://stream.example/media/photo.jpg" alt="a photo"',
+] as $case => $expected) {
+    bms_activitypub_read_only_assert(str_contains($proseHtml, $expected), 'A post sent to followers keeps ' . $case . ' as ' . $expected . ' (content: ' . $proseHtml . ').');
+}
+bms_activitypub_read_only_assert(!str_contains($proseHtml, 'https://stream.example/image.png') && !str_contains($proseHtml, 'https://stream.example/frame.jpg') && !str_contains($proseHtml, 'https://stream.example/fenced/') && !str_contains($proseHtml, '&lt;em&gt;'),
+    'Text that reads like an attribute is not rewritten to the site\'s address (content: ' . $proseHtml . ').');
+$summary = (string)(bms_activitypub_actor_document($owner, ['about_markdown' => 'I write src="notes.png" and [home](/stream/).'], null, $baseUrl)['summary'] ?? '');
+bms_activitypub_read_only_assert(str_contains($summary, 'I write src="notes.png" and <a href="https://stream.example/stream/">home</a>'),
+    'The actor\'s summary keeps text that reads like an attribute and makes its link absolute (summary: ' . $summary . ').');
+
 $activity = bms_activitypub_create_activity($post, $baseUrl);
 bms_activitypub_read_only_assert(($activity['id'] ?? '') === 'https://stream.example/activitypub/activities/create/42', 'The historical Create activity must have a stable dereferenceable URI.');
 bms_activitypub_read_only_assert(($activity['object']['id'] ?? '') === ($object['id'] ?? ''), 'Create activities must embed the same stable post object.');

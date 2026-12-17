@@ -201,22 +201,46 @@ function bms_activitypub_absolutize_html(string $html, ?string $baseUrl = null):
 {
     // The site's folder, the path of its URL: /blog, or '' at the domain's root.
     $folder = rtrim((string)(parse_url(rtrim(trim($baseUrl ?? (string)bms_setting_or_config('base_url')), '/'), PHP_URL_PATH) ?? ''), '/');
+    $attribute = static function (array $match) use ($baseUrl, $folder): string {
+        // An address attribute, written as before: href, src or poster, or
+        // a name that ends in one after a dash or colon, as data-src does,
+        // with its value in quotation marks.
+        $quoted = (string)($match[4] ?? '');
+        if (preg_match('/(?:^|\W)(?:href|src|poster)$/i', (string)$match[2]) !== 1 || strlen($quoted) < 2 || !in_array($quoted[0], ['"', "'"], true)) {
+            return (string)$match[0];
+        }
+        $value = html_entity_decode(substr($quoted, 1, -1), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if ($value === ''
+            || str_starts_with($value, '#')
+            || preg_match('#^(?:https?|mailto|tel|data):#i', $value) === 1
+            || str_starts_with($value, '//')) {
+            return (string)$match[0];
+        }
+        $path = '/' . ltrim($value, '/');
+        if ($folder !== '' && preg_match('#^' . preg_quote($folder, '#') . '(?=[/?\#]|$)#', $path) === 1) {
+            $path = substr($path, strlen($folder));
+        }
+        $absolute = bms_activitypub_absolute_url($path, $baseUrl);
+        return (string)$match[1] . (string)$match[2] . (string)$match[3] . $quoted[0] . htmlspecialchars($absolute, ENT_QUOTES, 'UTF-8') . $quoted[0];
+    };
+
+    // Only the attributes of real start tags are rewritten. Text, code and
+    // comments stay as written, even where they read like an attribute, as
+    // in "Set src="image.png"": the rendered HTML writes every < of its text
+    // as &lt;, so each < that starts a tag here is a tag. A tag's attributes
+    // are read one after another, so a value that reads like another
+    // attribute is not taken for one.
     return preg_replace_callback(
-        '~\b(href|src|poster)=(["\'])([^"\']+)\2~i',
-        static function (array $match) use ($baseUrl, $folder): string {
-            $value = html_entity_decode((string)$match[3], ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            if ($value === ''
-                || str_starts_with($value, '#')
-                || preg_match('#^(?:https?|mailto|tel|data):#i', $value) === 1
-                || str_starts_with($value, '//')) {
-                return (string)$match[0];
+        '~<!--.*?-->|<[A-Za-z][A-Za-z0-9-]*\K((?:\s+[^\s"\'>/=]+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?)*)(?=\s*/?>)~s',
+        static function (array $tag) use ($attribute): string {
+            if (str_starts_with((string)$tag[0], '<!--')) {
+                return (string)$tag[0];
             }
-            $path = '/' . ltrim($value, '/');
-            if ($folder !== '' && preg_match('#^' . preg_quote($folder, '#') . '(?=[/?\#]|$)#', $path) === 1) {
-                $path = substr($path, strlen($folder));
-            }
-            $absolute = bms_activitypub_absolute_url($path, $baseUrl);
-            return (string)$match[1] . '=' . (string)$match[2] . htmlspecialchars($absolute, ENT_QUOTES, 'UTF-8') . (string)$match[2];
+            return preg_replace_callback(
+                '~(\s+)([^\s"\'>/=]+)(?:(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?~',
+                static fn(array $match): string => $attribute(array_pad($match, 5, '')),
+                (string)$tag[1]
+            ) ?? (string)$tag[1];
         },
         $html
     ) ?? $html;
