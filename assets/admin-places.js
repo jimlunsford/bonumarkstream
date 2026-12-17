@@ -32,7 +32,8 @@
     var secondary = '';
 
     if (mode === 'city') {
-      primary = place.locality || place.region || place.country || place.name || '';
+      // Never the place's name (bms_place_public_labels()).
+      primary = place.locality || place.region || place.country || '';
       secondary = place.locality && place.region
         ? place.region
         : ((place.country || '') !== primary ? (place.country || '') : '');
