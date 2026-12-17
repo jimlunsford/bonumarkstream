@@ -500,7 +500,7 @@ Data URLs are also accepted in `content_base64`.
 }
 ```
 
-The library stores each upload under a new random name, such as `bms-5f0c3a9e81d24b7c6e19a0f3.png`: `filename`, `url`, and `public_path` use it, and `original_filename` keeps the name it was uploaded with. `privacy_status`, `privacy_label`, and `privacy_note` say whether its metadata was removed; see `docs/MEDIA-PRIVACY.md`.
+The library stores each upload under a new random name, such as `bms-5f0c3a9e81d24b7c6e19a0f3.png`: `filename`, `url`, and `public_path` use it, and `original_filename` keeps the name it was uploaded with. The owner's posts find a file the API stored only by its `url` or `filename`, never by the name it was uploaded with, so an upload never takes the place of a library file the owner's posts name that way. `privacy_status`, `privacy_label`, and `privacy_note` say whether its metadata was removed; see `docs/MEDIA-PRIVACY.md`.
 
 Uploaded media can still be used in a second request. Clients can also upload media or import media by URL and embed it in a stream post in the same `POST /api/v1/stream/posts` request.
 

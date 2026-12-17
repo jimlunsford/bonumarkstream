@@ -1071,6 +1071,14 @@ function bms_api_check_remote_media(array $payload, array $file): array
     return ['valid' => $valid, 'alt_text' => $altText, 'caption' => $caption];
 }
 
+/**
+ * Store an upload or import for $token. The item records the token that
+ * stored it, in the row it is stored with, so that token can embed it
+ * without media:read (bms_api_media_reference_record()), and the owner's
+ * posts never find it by the name it was uploaded with
+ * (bms_media_name_rule()). Before migration 0043 has run, no token is
+ * recorded, and only a token with media:read can embed the item.
+ */
 function bms_api_create_remote_media(array $payload, array $token, array $file): array
 {
     $checked = bms_api_check_remote_media($payload, $file);
@@ -1079,34 +1087,12 @@ function bms_api_create_remote_media(array $payload, array $token, array $file):
         $media = bms_media_upload($file, $checked['alt_text'], $checked['caption'], [
             'image_only' => true,
             'uploaded_by' => $uploadedBy,
+            'api_token_id' => (int)($token['id'] ?? 0),
         ]);
     } catch (RuntimeException|InvalidArgumentException $e) {
         throw bms_api_refused($e, 'media_upload_invalid');
     }
-    bms_api_record_media_token($media, $token);
     return bms_api_media_response($media);
-}
-
-/**
- * Record on a media item the API stored the token that stored it, so that
- * token can embed it without media:read (bms_api_media_reference_record()).
- * The item is stored either way: where the token cannot be recorded, such
- * as before migration 0043 has run, only a token with media:read can embed
- * it.
- */
-function bms_api_record_media_token(array $media, array $token): void
-{
-    $mediaId = (int)($media['id'] ?? 0);
-    $tokenId = (int)($token['id'] ?? 0);
-    if ($mediaId < 1 || $tokenId < 1) {
-        return;
-    }
-    try {
-        $stmt = bms_db()->prepare('UPDATE ' . bms_table('media') . ' SET api_token_id = :token_id WHERE id = :id');
-        $stmt->execute(['token_id' => $tokenId, 'id' => $mediaId]);
-    } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_api_record_media_token', $e);
-    }
 }
 
 /**
@@ -1553,10 +1539,10 @@ function bms_api_remove_embedded_media(array $items): void
  * the file's stored name or its /media/ address (bms_media_name_rule()),
  * the rule a post the API creates is shown by for as long as it exists
  * (bms_content_with_media_names()). A body whose images would show a
- * library file by another name under the rule of the owner's own content
- * is refused before anything is saved. The check reads the whole body a
- * post will be saved with: the content, and each embed's caption
- * (bms_api_check_remote_post_body()).
+ * library file by another name, the name any file was uploaded with
+ * included, is refused before anything is saved. The check reads the
+ * whole body a post will be saved with: the content, and each embed's
+ * caption (bms_api_check_remote_post_body()).
  */
 function bms_api_check_media_names(string $body): void
 {
@@ -1568,7 +1554,7 @@ function bms_api_check_media_names(string $body): void
     // it, which can be the line that opens a code block. So the body is
     // checked both as those show it and as it is written, whole.
     foreach ([false, true] as $stripFirstH1) {
-        $shown = bms_markdown_to_html($body, $stripFirstH1);
+        $shown = (string)bms_media_with_name_rule('every', static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
         $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
         if (!hash_equals($stored, $shown)) {
             throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');

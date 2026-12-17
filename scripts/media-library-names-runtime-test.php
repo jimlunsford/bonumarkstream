@@ -35,6 +35,17 @@
  *   checks it with a file in place of the download, an import's caption. A
  *   caption that names a file by its stored name is published and shows
  *   that file.
+ * - Files a Remote API token stored (Work 68): the owner uploads
+ *   IMG_0001.png in Admin and publishes a post that names it by that upload
+ *   name; a token with only media:upload then sends a file named
+ *   IMG_0001.png. The owner's post still shows the owner's file on its page,
+ *   on the Stream, in both feeds, in the copy sent to ActivityPub, in the
+ *   read API's html and in the editor's panes. A token's file records the
+ *   token, through the media endpoint, a post's own upload and an import,
+ *   and the owner's posts find it by its stored name and its /media/
+ *   address, never by the name it was uploaded with. The API still refuses
+ *   content naming any file by its upload name. Before migration 0043 adds
+ *   the column that records the token, an upload name finds every file.
  *
  * BMS_MEDIA_NAMES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires BMS_DB_HOST,
@@ -455,6 +466,155 @@ bts_section('Posts the Remote API created', static function () use ($site, $pref
     $jar = [];
     $own = bts_request($site, $ownPost, $jar);
     bts_check($own['status'] === 200 && array_map('basename', $sources($own['body'])) === $ownerFiles, 'The owner\'s own post with the same images shows the owner\'s files, found by their upload names (' . bts_show($sources($own['body'])) . ')');
+});
+
+bts_section('Files a Remote API token stored', static function () use ($site, $prefix, $sources): void {
+    $tokens = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+        $upload = bms_api_create_token('Phone uploads', ['status:read', 'media:upload'], null, $owner);
+        $post = bms_api_create_token('Phone posts', ['status:read', 'stream:draft', 'stream:publish', 'media:upload'], null, $owner);
+        $read = bms_api_create_token('Reader', ['status:read', 'stream:read'], null, $owner);
+        bts_out([
+            'upload' => (string)($upload['plain_token'] ?? ''), 'upload_id' => (int)($upload['token']['id'] ?? $upload['id'] ?? 0),
+            'post' => (string)($post['plain_token'] ?? ''), 'post_id' => (int)($post['token']['id'] ?? $post['id'] ?? 0),
+            'read' => (string)($read['plain_token'] ?? ''),
+        ]);
+        PHP);
+    bts_expect(strlen((string)($tokens['upload'] ?? '')) > 30 && strlen((string)($tokens['post'] ?? '')) > 30 && strlen((string)($tokens['read'] ?? '')) > 30, 'A token with only media:upload, a token that can also publish, and a reading token exist');
+    $api = static function (string $token, string $path, ?array $payload = null) use ($site): array {
+        $jar = [];
+        $options = ['headers' => ['Authorization: Bearer ' . $token, 'Accept: application/json']];
+        if ($payload !== null) {
+            $options['method'] = 'POST';
+            $options['body'] = (string)json_encode($payload, JSON_UNESCAPED_SLASHES);
+            $options['headers'][] = 'Content-Type: application/json';
+        }
+        $response = bts_request($site, $path, $jar, null, $options);
+        $json = json_decode($response['body'], true);
+        return ['status' => $response['status'], 'json' => is_array($json) ? $json : [], 'body' => $response['body']];
+    };
+    // Real images, each its own colour: the API refuses a known one-pixel
+    // placeholder.
+    $image = static fn(int $red): string => (string)bts_run($site, <<<'PHP'
+        $canvas = imagecreatetruecolor(14, 10);
+        imagefilledrectangle($canvas, 0, 0, 13, 9, imagecolorallocate($canvas, (int)$arguments['red'], 90, 160));
+        ob_start();
+        imagepng($canvas);
+        bts_out(base64_encode((string)ob_get_clean()));
+        PHP, ['red' => $red]);
+
+    // The owner uploads IMG_0001.png in Admin, and a published post of the
+    // owner's names it by that upload name.
+    $owner = bts_login($site, 'owner');
+    $uploadToken = bts_token(bts_request($site, '/admin/media-upload.php', $owner)['body']);
+    $uploaded = bts_request($site, '/admin/media-upload.php', $owner, ['csrf_token' => $uploadToken], ['files' => ['media_file' => ['IMG_0001.png', 'image/png', base64_decode($image(30))]]]);
+    $ownerRow = bts_row($site, 'media', 'original_filename = ?', ['IMG_0001.png'], 'id DESC');
+    $ownerPath = (string)($ownerRow['public_path'] ?? '');
+    bts_expect($uploaded['status'] === 302 && $ownerPath !== '' && ($ownerRow['api_token_id'] ?? null) === null, 'The owner uploads IMG_0001.png in Admin, which records no token (HTTP ' . $uploaded['status'] . ', ' . $ownerPath . ')');
+    $post = static function (string $slug, string $content) use ($site): int {
+        return (int)bts_run($site, <<<'PHP'
+            require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+            $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+            $page = bms_parse_markdown_string(bms_build_markdown_document(['title' => $arguments['slug'], 'slug' => $arguments['slug'], 'status' => 'published', 'content_type' => 'stream', 'date' => '2026-12-16'], $arguments['content']));
+            bms_upsert_database_content($page, 'published', $arguments['slug'] . '.md', $owner);
+            bts_out((int)$pdo->query("SELECT id FROM `{$prefix}posts` WHERE slug = " . $pdo->quote($arguments['slug']) . " AND status = 'published'")->fetchColumn());
+            PHP, ['slug' => $slug, 'content' => $content]);
+    };
+    $postId = $post('my-phone-photo', "My photo\n\n![Mine](IMG_0001.png)");
+    bts_expect($postId > 0, 'The owner publishes a post that names IMG_0001.png by its upload name');
+    $jar = [];
+    bts_check($sources(bts_request($site, '/stream/my-phone-photo/', $jar)['body']) === ['/' . $ownerPath], 'Its page shows the owner\'s upload, found by its upload name');
+
+    // A token with only media:upload sends a file under the same name.
+    $sent = $api((string)$tokens['upload'], '/api/v1/media.php', ['filename' => 'IMG_0001.png', 'content_base64' => $image(200), 'alt_text' => 'From the token']);
+    $tokenMediaId = (int)($sent['json']['media']['media_id'] ?? 0);
+    $tokenRow = bts_row($site, 'media', 'id = ?', [$tokenMediaId]);
+    $tokenPath = (string)($tokenRow['public_path'] ?? '');
+    bts_expect($sent['status'] === 201 && $tokenPath !== '' && $tokenPath !== $ownerPath, 'The token stores IMG_0001.png as a new library file (HTTP ' . $sent['status'] . ', ' . $tokenPath . ')');
+    bts_check((int)($tokenRow['api_token_id'] ?? 0) === (int)$tokens['upload_id'] && (string)($tokenRow['original_filename'] ?? '') === 'IMG_0001.png', 'The token\'s file records the token that stored it, and keeps the name it was sent with (' . bts_show(['api_token_id' => $tokenRow['api_token_id'] ?? null, 'original_filename' => $tokenRow['original_filename'] ?? null]) . ')');
+
+    // The owner's post still shows the owner's upload, wherever it is shown.
+    $showsToken = static fn(string $text): bool => str_contains($text, basename($tokenPath));
+    $showsOwner = static fn(string $text): bool => str_contains($text, basename($ownerPath));
+    $jar = [];
+    $page = bts_request($site, '/stream/my-phone-photo/', $jar);
+    bts_check($page['status'] === 200 && $sources($page['body']) === ['/' . $ownerPath], 'After the token\'s upload, the owner\'s post page still shows the owner\'s file (' . bts_show($sources($page['body'])) . ')');
+    $jar = [];
+    $home = bts_request($site, '/', $jar);
+    bts_check($home['status'] === 200 && $showsOwner($home['body']) && !$showsToken($home['body']), 'The Stream shows the owner\'s file in the post\'s card, and not the token\'s');
+    foreach (['/feed.xml', '/stream/feed.xml'] as $feedPath) {
+        $jar = [];
+        $feed = bts_request($site, $feedPath, $jar);
+        bts_check($feed['status'] === 200 && $showsOwner($feed['body']) && !$showsToken($feed['body']), 'The feed ' . $feedPath . ' shows the owner\'s file, and not the token\'s');
+    }
+    $federated = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/renderer.php';
+        bts_out((string)(bms_activitypub_post_object(bms_find_database_content_by_id((int)$arguments['id'], ['published']), 'https://example.test')['content'] ?? ''));
+        PHP, ['id' => $postId]);
+    bts_check($showsOwner($federated) && !$showsToken($federated), 'The copy sent to ActivityPub followers shows the owner\'s file, and not the token\'s (' . bts_show($sources($federated)) . ')');
+    $read = $api((string)$tokens['read'], '/api/v1/stream/posts.php?id=' . $postId . '&include_html=1');
+    $readHtml = (string)($read['json']['post']['content']['html'] ?? '');
+    bts_check($read['status'] === 200 && $sources($readHtml) === ['/' . $ownerPath], 'The read API\'s html shows the owner\'s file (' . bts_show($sources($readHtml)) . ')');
+    $editor = bts_request($site, '/admin/edit.php?id=' . $postId, $owner);
+    $document = new DOMDocument();
+    libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">' . $editor['body']);
+    libxml_clear_errors();
+    $xpath = new DOMXPath($document);
+    $pane = static fn(string $query): array => ($node = $xpath->query($query)->item(0)) === null ? ['missing'] : $sources($document->saveHTML($node));
+    $panes = ['visual' => $pane('//*[@id="visual-editor"]'), 'preview' => $pane('//*[@data-editor-preview]')];
+    bts_check($editor['status'] === 200 && $panes === ['visual' => ['/' . $ownerPath], 'preview' => ['/' . $ownerPath]], 'The editor\'s Visual and Preview panes show the owner\'s file (' . bts_show($panes) . ')');
+
+    // A token's file is still found by its stored name and its /media/
+    // address, but never by the name it was uploaded with.
+    $tokenOnly = $api((string)$tokens['upload'], '/api/v1/media.php', ['filename' => 'from-the-phone.png', 'content_base64' => $image(120), 'alt_text' => 'Only the token']);
+    $tokenOnlyPath = (string)(bts_row($site, 'media', 'id = ?', [(int)($tokenOnly['json']['media']['media_id'] ?? 0)])['public_path'] ?? '');
+    bts_expect($tokenOnly['status'] === 201 && $tokenOnlyPath !== '', 'The token stores from-the-phone.png, a name no other file has (' . $tokenOnlyPath . ')');
+    $named = $post('naming-token-files', "Named\n\n![S](" . basename($tokenPath) . ")\n\n![M](/" . $tokenPath . ")\n\n![U](from-the-phone.png)\n\n![K](https://cdn.example.org/From The Phone.png)");
+    $jar = [];
+    $namedShown = $sources(bts_request($site, '/stream/naming-token-files/', $jar)['body']);
+    bts_check($named > 0 && array_slice($namedShown, 0, 2) === ['/' . $tokenPath, '/' . $tokenPath], 'The owner\'s post finds the token\'s file by its stored name and by its /media/ address (' . bts_show($namedShown) . ')');
+    bts_check(array_slice($namedShown, 2) === ['from-the-phone.png', 'https://cdn.example.org/From%20The%20Phone.png'] && !in_array('/' . $tokenOnlyPath, $namedShown, true), 'The owner\'s post does not find a token\'s file by the name it was uploaded with, as written or in another case, and shows those images at their written addresses (' . bts_show($namedShown) . ')');
+
+    // A post's own upload, and an import, record the token too.
+    $inline = $api((string)$tokens['post'], '/api/v1/stream/posts.php', ['content' => 'A walk', 'status' => 'published', 'confirm_publish' => true, 'media_upload' => ['filename' => 'IMG_0001.png', 'content_base64' => $image(240), 'alt_text' => 'Inline']]);
+    $inlineRow = bts_row($site, 'media', 'original_filename = ?', ['IMG_0001.png'], 'id DESC');
+    bts_check(in_array($inline['status'], [200, 201], true) && (int)($inlineRow['api_token_id'] ?? 0) === (int)$tokens['post_id'] && ($inlineRow['public_path'] ?? '') !== $tokenPath, 'A post\'s own upload records the token that stored it (HTTP ' . $inline['status'] . ', ' . bts_show($inlineRow['api_token_id'] ?? null) . ')');
+    $imported = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        // An import stores its download as an upload does; the downloaded
+        // file is stood in for, as a test cannot fetch from a public host.
+        $token = $pdo->query("SELECT * FROM `{$prefix}api_tokens` WHERE id = " . (int)$arguments['token'])->fetch(PDO::FETCH_ASSOC);
+        $file = tempnam(sys_get_temp_dir(), 'bms-import-');
+        file_put_contents($file, base64_decode($arguments['image']));
+        $media = bms_api_create_remote_media(['image_url' => 'https://images.example.org/IMG_0001.png', 'alt_text' => 'Imported'], (array)$token, ['name' => 'IMG_0001.png', 'type' => 'image/png', 'tmp_name' => $file, 'error' => UPLOAD_ERR_OK, 'size' => filesize($file), '_bms_api_tmp' => true]);
+        @unlink($file);
+        $id = (int)($media['media_id'] ?? 0);
+        bts_out(['id' => $id, 'api_token_id' => $pdo->query("SELECT api_token_id FROM `{$prefix}media` WHERE id = " . $id)->fetchColumn()]);
+        PHP, ['token' => (int)$tokens['upload_id'], 'image' => $image(250)]);
+    bts_check((int)($imported['id'] ?? 0) > 0 && (int)($imported['api_token_id'] ?? 0) === (int)$tokens['upload_id'], 'An import records the token that stored it (' . bts_show($imported) . ')');
+    $jar = [];
+    bts_check($sources(bts_request($site, '/stream/my-phone-photo/', $jar)['body']) === ['/' . $ownerPath], 'After the post\'s own upload and the import, the owner\'s post still shows the owner\'s file');
+
+    // The API still refuses content naming any library file by the name it
+    // was uploaded with, a file a token stored included.
+    $refused = $api((string)$tokens['post'], '/api/v1/stream/posts.php', ['content' => "Mine\n\n![x](from-the-phone.png)", 'status' => 'published', 'confirm_publish' => true]);
+    bts_check($refused['status'] === 422 && (string)($refused['json']['error']['code'] ?? '') === 'media_name_not_allowed', 'The API refuses content naming a token\'s file by the name it was uploaded with, with HTTP 422 media_name_not_allowed (HTTP ' . $refused['status'] . ')');
+
+    // Before migration 0043 adds the column, no file records a token, so
+    // the owner's posts find every file by the name it was uploaded with.
+    $before = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/media.php';
+        require_once __DIR__ . '/_bonumark_stream/app/markdown.php';
+        $pdo->exec("ALTER TABLE `{$prefix}media` DROP COLUMN api_token_id");
+        try {
+            bts_out(['html' => bms_markdown_to_html('![U](from-the-phone.png)', false)]);
+        } finally {
+            $pdo->exec("ALTER TABLE `{$prefix}media` ADD `api_token_id` BIGINT UNSIGNED NULL AFTER `uploaded_by`, ADD KEY `api_token_id` (`api_token_id`)");
+        }
+        PHP);
+    bts_check($sources((string)($before['html'] ?? '')) === ['/' . $tokenOnlyPath], 'Before migration 0043, an upload name finds the file, as no file records a token (' . bts_show($sources((string)($before['html'] ?? ''))) . ')');
 });
 
 bts_finish('Media library names test');
