@@ -469,5 +469,130 @@ bts_section('A check-in is named after its place as the post shows it', static f
         'A check-in shown as City only that v0.8.7 named after its place keeps its title, search title and description: migration 0036 changes nothing in it (' . bts_show($kept) . ')');
 });
 
+bts_section('Approximate area never shows the place\'s name', static function () use ($site, &$owner): void {
+    // Work 68: a place shown as Approximate area that has no area and no
+    // city shows its region, else its country, never its name; with none of
+    // them, the post shows no place. A check-in's title, search title, meta
+    // description and slug follow what the post shows. Before, such a place
+    // showed its name.
+    $made = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/api.php';
+        bms_set_setting('remote_posting_enabled', '1');
+        $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+        bts_out(['token' => (string)(bms_api_create_token('Reader', ['stream:read'], null, $owner)['plain_token'] ?? '')]);
+        PHP);
+    $api = ['headers' => ['Authorization: Bearer ' . (string)($made['token'] ?? ''), 'Accept: application/json']];
+    $visitor = [];
+    $cases = [
+        'a region and a country' => [['name' => 'Hartley Family Clinic', 'region' => 'Indiana', 'country' => 'United States'], 'Indiana', 'United States', 'checked-in-at-indiana', ['Hartley', 'Clinic']],
+        'only a country' => [['name' => 'Saint Brigid Recovery House', 'country' => 'Ireland'], 'Ireland', '', 'checked-in-at-ireland', ['Brigid', 'Recovery']],
+        'only a name' => [['name' => 'Quiet Room Annex'], '', '', '', ['Quiet Room', 'Annex', 'quiet-room']],
+    ];
+    foreach ($cases as $case => [$fields, $primary, $secondary, $slug, $hidden]) {
+        $editor = bts_request($site, '/admin/place-edit.php', $owner);
+        $saved = bts_request($site, '/admin/places-save.php', $owner, array_merge(['csrf_token' => bts_token((string)$editor['body']), 'category' => 'other',
+            'area_label' => '', 'locality' => '', 'region' => '', 'country' => '', 'latitude' => '39.7684', 'longitude' => '-86.1581', 'default_display_mode' => 'exact'], $fields));
+        $placeId = (int)(json_decode((string)$saved['body'], true)['place']['id'] ?? 0);
+        if (!bts_check($saved['status'] === 200 && $placeId > 0, 'Admin saves ' . $fields['name'] . ', a place with ' . $case . ' and no area or city (HTTP ' . $saved['status'] . ')')) {
+            continue;
+        }
+        $composer = bts_request($site, '/admin/stream-composer.php', $owner);
+        $key = preg_match('/name="composer_request_key"\s+value="([^"]+)"/', $composer['body'], $match) === 1 ? html_entity_decode($match[1], ENT_QUOTES, 'UTF-8') : '';
+        $last = (int)(bts_row($site, 'posts', '1 = 1', [], 'id DESC')['id'] ?? 0);
+        $response = bts_request($site, '/admin/quick-post.php', $owner, ['csrf_token' => bts_token($composer['body']), 'composer_request_key' => $key,
+            'stream_body' => '', 'stream_description' => '', 'stream_submit_action' => 'publish', 'stream_slug' => '', 'stream_scheduled_at' => '',
+            'location_control_present' => '1', 'location_place_id' => (string)$placeId, 'location_display_mode' => 'area']);
+        $row = bts_row($site, 'posts', 'id > ? AND post_type = ?', [$last, 'stream'], 'id DESC');
+        $frontMatter = json_decode((string)($row['content_front_matter'] ?? '{}'), true) ?: [];
+        if (!bts_check(in_array($response['status'], [200, 302, 303], true) && (string)($row['status'] ?? '') === 'published' && ($frontMatter['location_display_mode'] ?? '') === 'area',
+            'The composer publishes a check-in at ' . $fields['name'] . ', shown as Approximate area (HTTP ' . $response['status'] . ')')) {
+            continue;
+        }
+        $names = static function (string $text) use ($hidden): array {
+            return array_values(array_filter($hidden, static fn(string $part): bool => stripos($text, $part) !== false));
+        };
+        $text = [(string)($row['title'] ?? ''), (string)($frontMatter['seo_title'] ?? ''), (string)($row['description'] ?? ''), (string)($row['slug'] ?? '')];
+        if ($primary !== '') {
+            bts_check($text === ['Checked in at ' . $primary, 'Checked in at ' . $primary, 'Checked in at ' . $primary . '.', $slug],
+                'A check-in at a place with ' . $case . ', shown as Approximate area, is titled, described and given its slug from ' . $primary . ' (' . bts_show($text) . ')');
+        } else {
+            bts_check($names(implode(' ', $text)) === [] && !str_contains(implode(' ', $text), 'Checked in at'),
+                'A check-in at a place with ' . $case . ', shown as Approximate area, takes no place text for its title, description or slug (' . bts_show($text) . ')');
+        }
+        $location = $primary === '' ? null : '<strong>' . $primary . '</strong>' . ($secondary !== '' ? '<span>' . $secondary . '</span>' : '');
+        $path = '/stream/' . (string)($row['slug'] ?? '') . '/';
+        foreach (['its page' => $path, 'the Stream' => '/stream/'] as $where => $address) {
+            $page = bts_request($site, $address, $visitor);
+            $body = (string)$page['body'];
+            // Other posts on the Stream show places: there, only the name is
+            // looked for.
+            $shown = $location !== null ? str_contains($body, $location) : ($where !== 'its page' || !str_contains($body, 'stream-card-location'));
+            bts_check($page['status'] === 200 && $shown && $names($body) === [],
+                'A place with ' . $case . ', shown as Approximate area: ' . $where . ' shows ' . ($location === null ? 'no place' : bts_show($primary . ($secondary !== '' ? ', ' . $secondary : ''))) . ' and never its name (HTTP ' . $page['status'] . ', name ' . bts_show($names($body)) . ')');
+        }
+        foreach (['/stream/feed.xml', '/feed.xml'] as $feedPath) {
+            $xml = (string)bts_request($site, $feedPath, $visitor)['body'];
+            $item = seo_text_feed_item($xml, $path);
+            bts_check($item !== null && $names($xml) === [] && ($primary === '' || ($item['title'] ?? null) === 'Checked in at ' . $primary),
+                'A place with ' . $case . ', shown as Approximate area: ' . $feedPath . ' never names it (' . bts_show($item) . ')');
+        }
+        $cookies = [];
+        $read = bts_request($site, '/api/v1/stream/posts?id=' . (int)($row['id'] ?? 0), $cookies, null, $api);
+        $post = (array)(json_decode((string)$read['body'], true)['post'] ?? []);
+        $expected = $primary === '' ? null : ['mode' => 'area', 'primary' => $primary, 'secondary' => $secondary];
+        bts_check($read['status'] === 200 && ($post['metadata']['location'] ?? null) === $expected && $names((string)$read['body']) === [],
+            'A place with ' . $case . ', shown as Approximate area: the read API gives the location ' . bts_show($expected) . ' and never its name (HTTP ' . $read['status'] . ', ' . bts_show($post['metadata']['location'] ?? null) . ')');
+    }
+
+    // The previews follow: Local Places' place editor (assets/admin-places.js)
+    // and the Stream Post editor's place picker (assets/local-places.js) show
+    // a place as Approximate area with the labels the post shows.
+    $places = [
+        ['name' => 'Hartley Family Clinic', 'region' => 'Indiana', 'country' => 'United States'],
+        ['name' => 'Saint Brigid Recovery House', 'country' => 'Ireland'],
+        ['name' => 'Quiet Room Annex'],
+        ['name' => 'Mercy Hospital Oncology', 'area_label' => 'Medical District', 'locality' => 'Springfield', 'region' => 'Illinois', 'country' => 'United States'],
+        ['name' => 'Corner Cafe', 'locality' => 'New York', 'region' => 'New York', 'country' => 'United States'],
+        ['name' => 'Harbor Light', 'locality' => 'Portland', 'country' => 'United States'],
+        ['name' => 'Island Inn', 'region' => 'Ireland', 'country' => 'Ireland'],
+    ];
+    $places = array_map(static fn(array $place): array => array_merge(['area_label' => '', 'locality' => '', 'region' => '', 'country' => '', 'default_display_mode' => 'area'], $place), $places);
+    $expectedLabels = array_map(static fn(array $labels): array => ['mode' => 'area', 'primary' => $labels[0], 'secondary' => $labels[1]], [
+        ['Indiana', 'United States'], ['Ireland', ''], ['', ''], ['Medical District', 'Springfield, Illinois'], ['New York', 'New York'], ['Portland', 'United States'], ['Ireland', ''],
+    ]);
+    $server = (array)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/places.php';
+        bts_out(array_map(static fn(array $place): array => bms_place_public_labels($place, 'area'), $arguments['places']));
+        PHP, ['places' => $places]);
+    $script = <<<'JS'
+        const fs = require('fs');
+        const vm = require('vm');
+        const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const read = (file, name) => {
+          const found = fs.readFileSync(file, 'utf8').match(new RegExp('\\n([ ]*)function ' + name + '\\(place(?:, mode)?\\) \\{\\n[\\s\\S]*?\\n\\1\\}\\n'));
+          if (!found) { throw new Error(name + ' is missing from ' + file); }
+          return found[0];
+        };
+        const labels = {};
+        for (const [script, name] of [['admin-places.js', 'publicLabels'], ['local-places.js', 'labelsFor']]) {
+          const context = {};
+          vm.runInNewContext(read(input.assets + '/' + script, 'locationLine') + read(input.assets + '/' + script, name) + '\nthis.labels = ' + name + ';', context);
+          labels[script] = input.places.map((place) => { const shown = context.labels(place, 'area'); return { mode: shown.mode, primary: shown.primary, secondary: shown.secondary }; });
+        }
+        process.stdout.write(JSON.stringify(labels));
+        JS;
+    $previews = null;
+    try {
+        $run = bts_capture(['node', '-e', $script], json_encode(['assets' => bts_site($site)['root'] . '/assets', 'places' => $places], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), 120);
+        $previews = $run['status'] === 0 ? json_decode($run['stdout'], true) : trim($run['stderr']);
+    } catch (RuntimeException $e) {
+        bts_skip('The place previews show a place as Approximate area as the post does', 'Node.js did not start: ' . $e->getMessage());
+    }
+    if ($previews !== null) {
+        bts_check(is_array($previews) && $server === $expectedLabels && ($previews['admin-places.js'] ?? null) === $expectedLabels && ($previews['local-places.js'] ?? null) === $expectedLabels,
+            'Local Places\' preview and the Stream Post editor\'s place picker show each place as Approximate area as the post does, never by its name (server ' . bts_show(array_map(static fn(array $labels): string => $labels['primary'] . ' / ' . $labels['secondary'], $server)) . ', previews ' . bts_show($previews) . ')');
+    }
+});
+
 bts_site_stop($site);
 bts_finish('Text for titles, descriptions, and feeds from HTML test');

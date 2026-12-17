@@ -30,15 +30,27 @@ function bms_dashboard_scheduled_details(array $item): void
     echo '<a class="dashboard-review-link" href="' . bms_dashboard_escape(bms_admin_url('content.php?status=scheduled')) . '">Open scheduled content</a>';
 }
 
+/** A due post the last scheduled-task run skipped (bms_scheduled_posts_skipped()), and why. */
+function bms_dashboard_skipped_details(array $item): void
+{
+    $reason = trim((string)($item['reason'] ?? ''));
+    echo '<h3>' . bms_dashboard_escape(bms_post_name_for_message($item)) . '</h3>';
+    echo '<p>' . bms_dashboard_escape(($reason !== '' ? $reason . ' ' : '') . 'It stays scheduled, and each scheduled-task run tries it again.') . '</p>';
+    echo '<a class="dashboard-review-link" href="' . bms_dashboard_escape(bms_admin_url('edit.php?id=' . (int)($item['id'] ?? 0))) . '">Edit this post</a>';
+}
+
 // Preserve the shared header's scheduler behavior; read the resulting saved state.
 bms_admin_header('Dashboard');
 $comments = bms_current_user_can('manage_comments') ? bms_dashboard_pending_review('comments') : null;
 $accounts = bms_current_user_can('manage_users') ? bms_dashboard_pending_review('accounts') : null;
 $scheduled = bms_current_user_can('edit_content') ? bms_dashboard_scheduled_content() : null;
+// Due posts the scheduler skipped. A failed read shows none: the scheduled
+// source above reports its own failure.
+$skippedPosts = bms_current_user_can('edit_content') ? (bms_scheduled_posts_skipped() ?? []) : [];
 $sources = array_filter(['comments' => $comments, 'accounts' => $accounts, 'scheduled' => $scheduled], static fn($source): bool => $source !== null);
 $quiet = count($sources) === 3 && count(array_filter($sources, static fn(array $source): bool => $source['state'] === 'empty')) === 3;
 $unavailable = array_filter($sources, static fn(array $source): bool => $source['state'] === 'unavailable');
-$attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?? '') === 'populated' || ($scheduled['needs_review'] ?? false);
+$attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?? '') === 'populated' || ($scheduled['needs_review'] ?? false) || $skippedPosts !== [];
 ?>
 <div class="dashboard-review">
   <p class="dashboard-context">Pending review and scheduled content.</p>
@@ -66,6 +78,12 @@ $attention = ($comments['state'] ?? '') === 'populated' || ($accounts['state'] ?
       <?php bms_dashboard_scheduled_details($scheduled['next']); ?>
     </div>
     <?php endif; ?>
+    <?php foreach ($skippedPosts as $skippedPost): ?>
+    <div class="dashboard-review-row" data-dashboard-source="scheduled-skipped">
+      <h3>Scheduled post not published</h3>
+      <?php bms_dashboard_skipped_details($skippedPost); ?>
+    </div>
+    <?php endforeach; ?>
   </section>
   <?php endif; ?>
 

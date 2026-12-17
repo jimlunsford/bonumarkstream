@@ -28,7 +28,7 @@ As of 2026-12-16:
 - **Latest delivered build:** v0.8.8 (`ed365ec`), a development build, delivered 2026-12-15. Not a public release. It packages Works 49–66H.
 - **`main`:** `VERSION` reads 0.8.8.
 - **Next build number:** 0.8.9.
-- **Active Work:** none. Work 67, the first Work since v0.8.8, rewrote the README (see Done Since v0.8.8). The closing audit's fixes are done, in Works 66A to 66H, and the closing gate is closed. v0.8.8 is built and delivered. Next: the owner's call on a public release, then 0.8.9.
+- **Active Work:** none. Since v0.8.8, Work 67 rewrote the README and Work 68 fixed the backlog decided for 0.8.9 (see Done Since v0.8.8). Next: build 0.8.9, then the area-by-area reviews: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean.
 - **Upgrades:** supported from v0.5.0 and newer. Older sites use the manual deployment.
 
 ## Next Release
@@ -43,6 +43,7 @@ These ship in the next build, 0.8.9.
 
 | Work | PR | What |
 |---|---|---|
+| 68 | [#121](https://github.com/jimlunsford/bonumarkstream/pull/121) | The backlog decided for 0.8.9: in the owner's posts and imports, an upload name finds only a Media Library file no Remote API token stored, and a token's file is still found by its stored name and its `/media/` address; scheduled publishing keeps going when one post cannot publish: the scheduler skips that post, publishes the rest, and the Dashboard and System Check name it, publishing and scheduling refuse a slug another post holds and name that post, and Restore as Draft takes a slug free in every status; saving a scheduled post without changing its minute keeps its seconds; a missing Stream Post or Page answers 404 inside the theme's layout; ActivityPub makes addresses absolute only in real tags, so text that looks like an attribute stays as written; Recent API activity records a status check once its answer is built, and a repeated request as its stored answer ended; the read API gives a post from before v0.5.23 the time its page shows; the composer's and Quick edit's browser copies belong to their install, and signing out deletes only that install's; link previews, remote media imports and ActivityPub's requests need libcurl 7.49 or later and say so, and System Check shows libcurl's version; the editor's panes leave out an `<img>` whose address has no quotation marks, as the page does; the read API leaves `content_hash` out on a site without a usable security salt; Approximate area shows a place's region or country, never its name, and a check-in's generated text follows; a build first rebuilds the last delivered build and stops if this machine's `git` makes other bytes; the ActivityPub and importer docs call Bonumark Stream a publishing platform |
 | 67 | [#120](https://github.com/jimlunsford/bonumarkstream/pull/120) | The README follows the project README standard: screenshots, what Bonumark Stream does with a link to the document behind each part, how it was built, how to run it, its status, its documents, the license and credits, and the maintainer; the feature lists move to `docs/FEATURES.md`, and what only the README said moves to the documents it belongs in; `LICENSE` holds only the license text, so GitHub recognizes AGPL-3.0, and the project's notice is in `NOTICE`, which finishing an upgrade installs where an earlier upgrader left none; a README check in CI keeps the sections, headings, version lines and links right |
 
 ### Done Since v0.8.7
@@ -108,6 +109,9 @@ In priority order. Status: **decided** (the owner approved it), **proposed** (pl
 2. **The final strict rehearsal and the closing audit's rerun.** Done: Work 66H fixed what the rerun found, and ran the rehearsal on its head.
 3. **The closing gate's last fixes.** Done, in Work 66H, as the owner decided them. The gate is closed.
 4. **The build, 0.8.8.** Done: delivered on 2026-12-15 as a development build. A public release, its tag and the "Latest" marker each need the owner's go.
+5. **The backlog decided for 0.8.9.** Done, in Work 68.
+6. **The build, 0.8.9.** Decided: next, with the owner's go.
+7. **The area-by-area reviews.** Decided, after the 0.8.9 build: one area of the code at a time, each reviewed, fixed and checked again until it comes back clean, then marked done.
 
 The order of the 65+ block was decided on 2026-12-07, and its numbering, 65C to 65H, on 2026-12-12. On 2026-12-13 share images joined it as 65H, before the file splits, which became 65I (see the Decision Log); 65I closed the block. In the 65+ block, a fix that changes how Markdown renders updates the [Markdown reference](../MARKDOWN.md) in the same PR; the reference describes today's rules.
 

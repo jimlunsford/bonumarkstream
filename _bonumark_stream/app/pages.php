@@ -190,11 +190,7 @@ function bms_handle_page_route(): void
     $page = bms_find_published_page_by_slug($slug);
     if (!$page) {
         http_response_code(404);
-        echo bms_render_public_theme_template('empty', [
-            'context' => 'page',
-            'title' => 'Page not found.',
-            'message' => 'The requested page could not be found.',
-        ]);
+        echo bms_render_public_not_found('page', 'Page not found.', 'The requested page could not be found.');
         return;
     }
     echo bms_render_page($page);

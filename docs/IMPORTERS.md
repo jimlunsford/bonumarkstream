@@ -1,6 +1,6 @@
 # Importers
 
-Bonumark Stream includes importer tools for bringing owned content into the database-first publishing system.
+Bonumark Stream includes importer tools for bringing owned content into the database-first publishing platform.
 
 Supported importer families:
 

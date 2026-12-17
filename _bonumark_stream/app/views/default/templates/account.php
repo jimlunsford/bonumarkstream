@@ -637,6 +637,6 @@ $formatDate = static function ($value): string {
   <?php if ((string)($data['shared_script_url'] ?? '') !== ''): ?><script src="<?= $h((string)$data['shared_script_url']) ?>" defer></script><?php endif; ?>
   <script src="<?= $h((string)($data['script_url'] ?? '')) ?>"<?php if ((string)($data['owner_script_url'] ?? '') !== ''): ?> data-stream-owner-script="<?= $h((string)$data['owner_script_url']) ?>"<?php endif; ?> defer></script>
   <?php if ((string)($data['profile_editor_script_url'] ?? '') !== ''): ?><script src="<?= $h((string)$data['profile_editor_script_url']) ?>" defer></script><?php endif; ?>
-  <?php if ((string)($data['sign_out_script_url'] ?? '') !== ''): ?><script src="<?= $h((string)$data['sign_out_script_url']) ?>" defer></script><?php endif; ?>
+  <?php if ((string)($data['sign_out_script_url'] ?? '') !== ''): ?><script src="<?= $h((string)$data['sign_out_script_url']) ?>"<?= !empty($data['sign_out_every_copy']) ? ' data-every-copy' : '' ?> defer></script><?php endif; ?>
 <?= (string)($data['theme_script_tags'] ?? '') ?></body>
 </html>

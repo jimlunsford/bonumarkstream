@@ -1071,6 +1071,14 @@ function bms_api_check_remote_media(array $payload, array $file): array
     return ['valid' => $valid, 'alt_text' => $altText, 'caption' => $caption];
 }
 
+/**
+ * Store an upload or import for $token. The item records the token that
+ * stored it, in the row it is stored with, so that token can embed it
+ * without media:read (bms_api_media_reference_record()), and the owner's
+ * posts never find it by the name it was uploaded with
+ * (bms_media_name_rule()). Before migration 0043 has run, no token is
+ * recorded, and only a token with media:read can embed the item.
+ */
 function bms_api_create_remote_media(array $payload, array $token, array $file): array
 {
     $checked = bms_api_check_remote_media($payload, $file);
@@ -1079,34 +1087,12 @@ function bms_api_create_remote_media(array $payload, array $token, array $file):
         $media = bms_media_upload($file, $checked['alt_text'], $checked['caption'], [
             'image_only' => true,
             'uploaded_by' => $uploadedBy,
+            'api_token_id' => (int)($token['id'] ?? 0),
         ]);
     } catch (RuntimeException|InvalidArgumentException $e) {
         throw bms_api_refused($e, 'media_upload_invalid');
     }
-    bms_api_record_media_token($media, $token);
     return bms_api_media_response($media);
-}
-
-/**
- * Record on a media item the API stored the token that stored it, so that
- * token can embed it without media:read (bms_api_media_reference_record()).
- * The item is stored either way: where the token cannot be recorded, such
- * as before migration 0043 has run, only a token with media:read can embed
- * it.
- */
-function bms_api_record_media_token(array $media, array $token): void
-{
-    $mediaId = (int)($media['id'] ?? 0);
-    $tokenId = (int)($token['id'] ?? 0);
-    if ($mediaId < 1 || $tokenId < 1) {
-        return;
-    }
-    try {
-        $stmt = bms_db()->prepare('UPDATE ' . bms_table('media') . ' SET api_token_id = :token_id WHERE id = :id');
-        $stmt->execute(['token_id' => $tokenId, 'id' => $mediaId]);
-    } catch (Throwable $e) {
-        bms_log_lookup_failure('bms_api_record_media_token', $e);
-    }
 }
 
 /**
@@ -1553,10 +1539,10 @@ function bms_api_remove_embedded_media(array $items): void
  * the file's stored name or its /media/ address (bms_media_name_rule()),
  * the rule a post the API creates is shown by for as long as it exists
  * (bms_content_with_media_names()). A body whose images would show a
- * library file by another name under the rule of the owner's own content
- * is refused before anything is saved. The check reads the whole body a
- * post will be saved with: the content, and each embed's caption
- * (bms_api_check_remote_post_body()).
+ * library file by another name, the name any file was uploaded with
+ * included, is refused before anything is saved. The check reads the
+ * whole body a post will be saved with: the content, and each embed's
+ * caption (bms_api_check_remote_post_body()).
  */
 function bms_api_check_media_names(string $body): void
 {
@@ -1568,7 +1554,7 @@ function bms_api_check_media_names(string $body): void
     // it, which can be the line that opens a code block. So the body is
     // checked both as those show it and as it is written, whole.
     foreach ([false, true] as $stripFirstH1) {
-        $shown = bms_markdown_to_html($body, $stripFirstH1);
+        $shown = (string)bms_media_with_name_rule('every', static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
         $stored = (string)bms_media_with_stored_names(static fn(): string => bms_markdown_to_html($body, $stripFirstH1));
         if (!hash_equals($stored, $shown)) {
             throw new BMS_Api_Exception('Images in the content must name media library files by their /media/ address or stored file name.', 422, 'media_name_not_allowed');
@@ -1619,6 +1605,26 @@ function bms_api_utc_datetime(mixed $value): string
     try {
         $date = new DateTimeImmutable($value, new DateTimeZone('UTC'));
         return $date->setTimezone(new DateTimeZone('UTC'))->format(DateTimeInterface::ATOM);
+    } catch (Throwable $e) {
+        return '';
+    }
+}
+
+/**
+ * A post's published_at as the API gives it, in UTC. A post published
+ * before the site's upgrade to v0.5.23 stored the time on the site's clock,
+ * and is read on that clock, as its page reads it
+ * (bms_stream_published_at_is_utc()); every later post stored it in UTC.
+ */
+function bms_api_published_at(array $page): string
+{
+    $value = trim((string)($page['published_at'] ?? ''));
+    if ($value === '' || str_starts_with($value, '0000-00-00')) {
+        return '';
+    }
+    try {
+        $timezone = bms_stream_published_at_is_utc($page) ? bms_utc_timezone() : bms_site_timezone();
+        return (new DateTimeImmutable($value, $timezone))->setTimezone(bms_utc_timezone())->format(DateTimeInterface::ATOM);
     } catch (Throwable $e) {
         return '';
     }
@@ -1697,16 +1703,22 @@ function bms_api_stream_post_terms(int $postId): array
  * whenever either changes, and so does this; a post with no stored hash uses
  * the hash of its body. Keyed from a usable salt, it can be compared only with
  * an earlier content_hash from the same site, and gives nothing else of the
- * post. Without a usable salt, bms_secret_key() gives an empty key, as for the
- * site's other keys, and System Check's Security salt row warns.
+ * post. Without a usable salt, bms_secret_key() gives an empty key, and an
+ * HMAC with an empty key says as much about the post as the stored hash, so
+ * there is none: null, and the read API leaves content_hash out. System
+ * Check's Security salt row warns and says how to set a salt.
  */
-function bms_api_content_hash(array $row, string $body): string
+function bms_api_content_hash(array $row, string $body): ?string
 {
+    $key = bms_secret_key('api-content-hash');
+    if ($key === '') {
+        return null;
+    }
     $stored = trim((string)($row['content_hash'] ?? ''));
     if ($stored === '') {
         $stored = hash('sha256', $body);
     }
-    return hash_hmac('sha256', $stored, bms_secret_key('api-content-hash'));
+    return hash_hmac('sha256', $stored, $key);
 }
 
 function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false, ?array $terms = null): array
@@ -1754,7 +1766,7 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
             ];
         }
     }
-    return [
+    $payload = [
         'id' => $postId,
         'type' => 'stream',
         'title' => (string)($page['title'] ?? 'Untitled'),
@@ -1768,11 +1780,15 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
         'content_hash' => $contentHash,
         'is_pinned' => !empty($page['is_pinned']),
         'pinned_at' => bms_api_utc_datetime($page['pinned_at'] ?? ''),
-        'published_at' => bms_api_utc_datetime($page['published_at'] ?? ''),
+        'published_at' => bms_api_published_at($page),
         'modified_at' => bms_api_utc_datetime($page['updated_at'] ?? ''),
         'created_at' => bms_api_utc_datetime($page['created_at'] ?? ''),
         'metadata' => $publicMetadata,
     ];
+    if ($contentHash === null) {
+        unset($payload['content_hash']);
+    }
+    return $payload;
 }
 
 function bms_api_read_stream_posts(): array
@@ -2189,6 +2205,7 @@ function bms_api_handle_media_import_endpoint(): never
 function bms_api_handle_status_endpoint(): never
 {
     bms_api_route_name('status');
+    $token = null;
     try {
         if (!bms_is_installed()) {
             throw new BMS_Api_Exception('Bonumark Stream is not installed.', 503, 'not_installed');
@@ -2202,14 +2219,19 @@ function bms_api_handle_status_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
-        $token = null;
         if (bms_api_authorization_token() !== '') {
             $token = bms_api_authenticate(['status:read']);
-            bms_api_record_audit((int)($token['id'] ?? 0), 'status_check', true, 200, 'Authenticated status check.');
         }
 
-        bms_api_json_response(bms_api_status_payload($token), 200);
+        // A status check is recorded once its answer is built, so a check
+        // whose answer fails is recorded as the failure it is.
+        $payload = bms_api_status_payload($token);
+        if ($token !== null) {
+            bms_api_record_audit((int)($token['id'] ?? 0), 'status_check', true, 200, 'Authenticated status check.');
+        }
+        bms_api_json_response($payload, 200);
     } catch (Throwable $e) {
+        bms_api_record_error_audit($token, 'status_check_error', $e);
         bms_api_error_response($e);
     }
 }
@@ -2266,8 +2288,10 @@ function bms_api_handle_stream_posts_endpoint(): never
 
         $stored = bms_api_idempotency_begin($tokenId, $idempotencyKey, $requestHash);
         if ($stored !== null) {
-            bms_api_record_audit($tokenId, 'idempotency_replay', true, (int)$stored['status'], 'Idempotency replay returned stored response.', $requestId);
-            bms_api_json_response($stored['payload'], (int)$stored['status']);
+            // A replay succeeds or fails as the answer it repeats did.
+            $storedStatus = (int)$stored['status'];
+            bms_api_record_audit($tokenId, 'idempotency_replay', $storedStatus < 400, $storedStatus, 'Idempotency replay returned stored response.', $requestId);
+            bms_api_json_response($stored['payload'], $storedStatus);
         }
         // The key's record is this request's own from here, until it holds this request's answer.
         $ownsIdempotencyRecord = $idempotencyKey !== '';

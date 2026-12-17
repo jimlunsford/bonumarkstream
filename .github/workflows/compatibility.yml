@@ -87,8 +87,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         # The release ZIP of this commit, built by scripts/release/build.sh
         # and extracted, with the repository-only files added: the tests run
-        # the package's own application files.
-        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
+        # the package's own application files. build.sh first rebuilds the
+        # last delivered build in BUILDS.json; --fetch fetches its commit,
+        # which this shallow checkout does not hold.
+        run: php scripts/release/test-tree.php --fetch "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
 
       - name: Lint PHP with deprecations as failures
         run: |
@@ -110,6 +112,10 @@ jobs:
         run: node scripts/markdown-link-test.js
 
       - name: Run database-free tests with deprecations as failures
+        env:
+          # The checkout, whose Git objects the release tools test reads:
+          # this test tree is not a Git checkout.
+          BMS_SOURCE_CHECKOUT: ${{ github.workspace }}
         run: |
           failed=0
           run_test() {
@@ -332,8 +338,10 @@ jobs:
         # and extracted, with the repository-only files added: the tests run
         # the package's own application files. Writes BMS_PACKAGE_NAME,
         # BMS_PACKAGE_ZIP and BMS_PACKAGE_ROOT, the extracted package as an
-        # owner unpacks it, and BMS_TEST_TREE, for the steps below.
-        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
+        # owner unpacks it, and BMS_TEST_TREE, for the steps below. build.sh
+        # first rebuilds the last delivered build in BUILDS.json; --fetch
+        # fetches its commit, which this shallow checkout does not hold.
+        run: php scripts/release/test-tree.php --fetch "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
 
       - name: Decide whether the strict release steps run
         working-directory: ${{ github.workspace }}
@@ -608,8 +616,9 @@ jobs:
       - name: Build the release-candidate package
         if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
         # The release ZIP of this commit, as each part built it. Writes
-        # BMS_PACKAGE_NAME and BMS_PACKAGE_ZIP for the steps below.
-        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" "$RUNNER_TEMP/bms-test-tree"
+        # BMS_PACKAGE_NAME and BMS_PACKAGE_ZIP for the steps below, after
+        # build.sh rebuilds the last delivered build, as each part did.
+        run: php scripts/release/test-tree.php --fetch "$RUNNER_TEMP/bms-package" "$RUNNER_TEMP/bms-test-tree"
 
       - name: Record release package checksum
         if: ${{ matrix.release_candidate && steps.verify.outputs.strict == '1' && !inputs.rehearse_strict }}
@@ -714,7 +723,9 @@ jobs:
 
       - name: Build the release package and the test tree
         working-directory: ${{ github.workspace }}
-        run: php scripts/release/test-tree.php "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
+        # As in the database jobs: --fetch fetches the commit of the last
+        # delivered build, which build.sh rebuilds first.
+        run: php scripts/release/test-tree.php --fetch "$RUNNER_TEMP/bms-package" ../bonumark-stream-test
 
       - name: Prepare the earlier builds for the differential test
         working-directory: ${{ github.workspace }}

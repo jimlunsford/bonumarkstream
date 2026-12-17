@@ -108,6 +108,39 @@ function bms_scheduled_input_to_utc(string $value): ?string
     return $utc->format('Y-m-d H:i:s');
 }
 
+/**
+ * bms_scheduled_input_to_utc() for a post scheduled for $storedUtc, which
+ * the field showed to the minute: when the field names the same minute,
+ * the stored time, seconds and all, is kept. A time the Remote API stored
+ * with seconds is not moved to the start of its minute by a save that
+ * leaves the field as it was. Neither is a time in the hour the clocks
+ * repeat when daylight saving time ends, which the field shows as it shows
+ * the hour before it: a field left as it showed the stored time keeps it,
+ * still only while that minute is in the future.
+ */
+function bms_scheduled_input_to_utc_keeping(string $value, string $storedUtc): ?string
+{
+    $storedUtc = trim($storedUtc);
+    $stored = preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $storedUtc) === 1;
+    $shown = $stored ? bms_utc_to_scheduled_input($storedUtc) : '';
+    if ($shown !== '' && str_replace(' ', 'T', trim($value)) === $shown) {
+        try {
+            $kept = (new DateTimeImmutable(substr($storedUtc, 0, 16) . ':00', bms_utc_timezone()))->getTimestamp();
+        } catch (Throwable $e) {
+            $kept = 0;
+        }
+        if ($kept <= time() + 60) {
+            throw new RuntimeException('Scheduled time must be in the future.');
+        }
+        return $storedUtc;
+    }
+    $utc = bms_scheduled_input_to_utc($value);
+    if ($utc !== null && $stored && substr($utc, 0, 16) === substr($storedUtc, 0, 16)) {
+        return $storedUtc;
+    }
+    return $utc;
+}
+
 function bms_utc_to_scheduled_input(string $utc): string
 {
     $utc = trim($utc);

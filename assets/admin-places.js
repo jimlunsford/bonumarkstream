@@ -37,12 +37,14 @@
         ? place.region
         : ((place.country || '') !== primary ? (place.country || '') : '');
     } else if (mode === 'area') {
-      primary = place.area_label || place.locality || place.name || '';
+      // Never the place's name (bms_place_public_labels()).
+      primary = place.area_label || place.locality || place.region || place.country || '';
+      var fromRegion = !place.area_label && !place.locality && !!place.region;
       var parts = [];
       if (place.locality && place.locality !== primary) {
         parts.push(place.locality);
       }
-      if (place.region && parts.indexOf(place.region) === -1) {
+      if (place.region && !fromRegion && parts.indexOf(place.region) === -1) {
         parts.push(place.region);
       }
       secondary = parts.join(', ');

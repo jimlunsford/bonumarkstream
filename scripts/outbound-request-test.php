@@ -24,6 +24,10 @@
  *   requests it.
  * - Each way a request can be refused or fail reaches the fetcher's own
  *   message; a link preview keeps what came before a page stopped.
+ * - A cURL built with a libcurl older than 7.49, which has no
+ *   CURLOPT_CONNECT_TO, makes no request: each fetcher says it needs 7.49,
+ *   and System Check's libcurl version row warns. A PHP started without its
+ *   ini files, where cURL is a shared extension, stands in for one.
  * - cURL, against a loopback server: response headers stop at 64 KiB and
  *   the body at the fetcher's size, a host name connects to the address it
  *   was checked with, only the fetcher's schemes are spoken, and nothing is
@@ -314,6 +318,7 @@ bts_section('Each refusal and failure reaches the fetcher\'s own message', stati
     $fetchers = bor_fetchers();
     $messages = [
         'curl' => ['Safe link previews require the PHP cURL extension. Ask the host to enable cURL.', 'Safe remote media imports require the PHP cURL extension. Ask the host to enable cURL.', 'Secure federation HTTP requires PHP cURL.'],
+        'curl_version' => ['Safe link previews require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.', 'Safe remote media imports require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.', 'Secure federation HTTP requires PHP cURL built with libcurl 7.49 or later.'],
         'init' => ['Could not start the preview request.', 'Could not initialize remote image download.', 'The remote request could not be initialized.'],
         'connected_address' => ['Preview request connected to an unsafe address.', 'Remote image request connected to an unsafe address.', 'The connected address did not match the validated public destination.'],
         'transfer' => ['Preview request failed.', 'Remote image download failed: Timeout was reached.', 'The remote request failed within the transport limits. Timeout was reached.'],
@@ -350,6 +355,95 @@ bts_section('Each refusal and failure reaches the fetcher\'s own message', stati
     bts_check($image['mime'] === 'image/webp' && $image['filename'] === 'bluesky-bafy123.webp' && is_file($image['path']) && file_get_contents($image['path']) === 'RIFF....WEBP', 'An import takes the image type from its Content-Type header, and names it from its address');
     @unlink($image['path']);
     bts_check((glob(sys_get_temp_dir() . '/bms-import-media-*') ?: []) === $before, 'An import that is refused leaves no temporary file');
+});
+
+bts_section('A cURL built with a libcurl older than 7.49 makes no request', static function () use ($root): void {
+    // A PHP started without its ini files has no cURL where cURL is a shared
+    // extension. There, the child stands in a cURL built with libcurl
+    // 7.29.0: its functions, and every constant outbound-request.php uses
+    // but CURLOPT_CONNECT_TO, which libcurl 7.49 added. It is asked for
+    // nothing: each of its functions only records that it was called.
+    preg_match_all('/\\bCURL(?:OPT|INFO|PROTO)_[A-Z_]+\\b/', (string)file_get_contents($root . '/_bonumark_stream/app/outbound-request.php'), $used);
+    $constants = array_values(array_diff(array_unique($used[0]), ['CURLOPT_CONNECT_TO']));
+    $child = bts_temp_file('old-curl', '.php');
+    file_put_contents($child, <<<'PHP'
+        <?php
+        declare(strict_types=1);
+        if (extension_loaded('curl')) {
+            echo json_encode(['builtIn' => true]);
+            exit;
+        }
+        [, $root, $constants] = $argv;
+        foreach (json_decode($constants, true) as $index => $name) {
+            define($name, 1000 + $index);
+        }
+        $GLOBALS['curl_calls'] = [];
+        function curl_init(?string $url = null): object { $GLOBALS['curl_calls'][] = __FUNCTION__; return new stdClass(); }
+        function curl_setopt_array(object $handle, array $options): bool { $GLOBALS['curl_calls'][] = __FUNCTION__; return true; }
+        function curl_setopt(object $handle, int $option, mixed $value): bool { $GLOBALS['curl_calls'][] = __FUNCTION__; return true; }
+        function curl_exec(object $handle): bool { $GLOBALS['curl_calls'][] = __FUNCTION__; return false; }
+        function curl_getinfo(object $handle, ?int $option = null): mixed { $GLOBALS['curl_calls'][] = __FUNCTION__; return 0; }
+        function curl_errno(object $handle): int { $GLOBALS['curl_calls'][] = __FUNCTION__; return 7; }
+        function curl_error(object $handle): string { $GLOBALS['curl_calls'][] = __FUNCTION__; return 'Failed to connect'; }
+        function curl_strerror(int $code): string { $GLOBALS['curl_calls'][] = __FUNCTION__; return 'Could not connect to server'; }
+        function curl_version(): array { return ['version' => '7.29.0', 'version_number' => 0x071d00]; }
+        define('BMS_STATELESS_PROTOCOL_REQUEST', true);
+        require $root . '/_bonumark_stream/app/functions.php';
+        require_once $root . '/_bonumark_stream/app/link-preview.php';
+        require_once $root . '/_bonumark_stream/app/import-media.php';
+        require_once $root . '/_bonumark_stream/app/activitypub.php';
+        $resolver = static fn(string $host): array => ['93.184.216.34'];
+        $attempt = static function (callable $fetch): string {
+            try {
+                $fetch();
+                return 'made';
+            } catch (BmsOutboundRequestException $e) {
+                return 'refused: ' . $e->reason();
+            } catch (RuntimeException $e) {
+                return $e->getMessage();
+            } catch (Throwable $e) {
+                return get_class($e) . ': ' . $e->getMessage();
+            }
+        };
+        $result = ['builtIn' => false, 'connectTo' => defined('CURLOPT_CONNECT_TO')];
+        $result['request'] = $attempt(static fn() => bms_outbound_request('https://public.example/', ['resolver' => $resolver]));
+        $result['link preview'] = $attempt(static fn() => bms_link_preview_fetch_html('https://public.example/', 262144, null, $resolver));
+        $result['remote media import'] = $attempt(static fn() => bms_import_download_remote_image('https://public.example/image.png', null, $resolver));
+        $result['ActivityPub'] = $attempt(static fn() => bms_activitypub_http_request('https://public.example/actor', [], null, $resolver));
+        $result['calls'] = $GLOBALS['curl_calls'];
+        $result['row'] = function_exists('bms_outbound_curl_check_item') ? bms_outbound_curl_check_item() : null;
+        $result['activitypubRows'] = function_exists('bms_activitypub_outbound_http_check_item') ? [bms_activitypub_outbound_http_check_item(false), bms_activitypub_outbound_http_check_item(true)] : null;
+        echo json_encode($result);
+        PHP);
+    $run = bts_capture([PHP_BINARY, '-n', $child, $root, json_encode($constants)], null, 60);
+    $result = json_decode((string)$run['stdout'], true);
+    if (!bts_check(is_array($result), 'A PHP started without its ini files answers (' . trim($run['stdout'] . ' ' . $run['stderr']) . ')')) {
+        return;
+    }
+    if (($result['builtIn'] ?? false) === true) {
+        bts_skip('A cURL built with a libcurl older than 7.49 makes no request', 'cURL is built into this PHP');
+        return;
+    }
+    bts_check(($result['connectTo'] ?? true) === false && count($constants) >= 15, 'The stand-in cURL has ' . count($constants) . ' of the constants outbound-request.php uses, and no CURLOPT_CONNECT_TO');
+    bts_check(($result['request'] ?? '') === 'refused: curl_version', 'An outbound request is refused for the cURL\'s version (' . ($result['request'] ?? '') . ')');
+    foreach ([
+        'link preview' => 'Safe link previews require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.',
+        'remote media import' => 'Safe remote media imports require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.',
+        'ActivityPub' => 'Secure federation HTTP requires PHP cURL built with libcurl 7.49 or later.',
+    ] as $fetcher => $expected) {
+        bts_check(($result[$fetcher] ?? '') === $expected, ucfirst($fetcher) . ' says it needs libcurl 7.49 (' . ($result[$fetcher] ?? '') . ')');
+    }
+    bts_check(($result['calls'] ?? null) === [], 'No cURL function is called (' . implode(', ', (array)($result['calls'] ?? [])) . ')');
+    $row = is_array($result['row'] ?? null) ? $result['row'] : [];
+    bts_check(($row['label'] ?? '') === 'libcurl version' && ($row['status'] ?? '') === 'warn'
+        && ($row['message'] ?? '') === 'libcurl 7.29.0 is older than 7.49, so link previews, remote media imports, the Remote API\'s included, and ActivityPub\'s requests are refused: they need 7.49 to connect only to the address they checked. Core publishing still works. Ask the host for PHP\'s cURL built with libcurl 7.49 or later.',
+        'System Check\'s libcurl version row warns and names the version: ' . bts_show($row));
+    bts_check(($result['activitypubRows'] ?? null) === [
+        ['label' => 'ActivityPub outbound HTTP', 'status' => 'fail', 'message' => 'ActivityPub requires PHP cURL built with libcurl 7.49 or later for outbound federation requests.'],
+        ['label' => 'Retired actor outbound HTTP', 'status' => 'fail', 'message' => 'PHP cURL built with libcurl 7.49 or later is required to finish Actor Delete delivery.'],
+    ], 'System Check\'s ActivityPub outbound HTTP rows fail and say why: ' . bts_show($result['activitypubRows'] ?? null));
+    $systemCheck = (string)file_get_contents($root . '/_bonumark_stream/app/functions-system-check.php');
+    bts_check(str_contains($systemCheck, "if (bms_outbound_curl_state() !== 'missing') {\n        \$items[] = bms_outbound_curl_check_item();"), 'System Check lists the libcurl version row for a PHP that has cURL');
 });
 
 bts_section('cURL against a loopback server', static function (): void {

@@ -28,7 +28,7 @@ Recommended: HTTPS, and regular backups of the database and the site files.
 
 Optional feature capabilities:
 
-- PHP cURL: safe link previews, remote media import, and the preferred HTTP diagnostic transport.
+- PHP cURL, built with libcurl 7.49 or later: safe link previews, remote media import, and the preferred HTTP diagnostic transport. See [Compatibility](COMPATIBILITY.md#documented-floors).
 - ZipArchive: Admin ZIP upgrades, Admin theme ZIP installation, and ZIP-based export features.
 - GD or Imagick: stronger image privacy processing, responsive derivatives, and generated PWA icons.
 - Fileinfo: preferred MIME validation for uploads. Without it, an uploaded image is still checked by reading it as an image.

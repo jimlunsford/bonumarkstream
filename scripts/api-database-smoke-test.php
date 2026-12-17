@@ -708,7 +708,7 @@ function bms_api_smoke_verify_durable_post_lifecycle(): void
         throw new RuntimeException('Scheduling changed post identity or exposed scheduled content publicly.');
     }
     $pdo->prepare('UPDATE ' . bms_table('posts') . ' SET scheduled_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE) WHERE id = :id')->execute(['id' => $postId]);
-    if (bms_publish_due_scheduled_posts(20) !== 1) {
+    if (bms_run_due_scheduled_posts(20)['published'] !== 1) {
         throw new RuntimeException('The due scheduled post was not published.');
     }
     $scheduledPublished = bms_activitypub_find_published_stream_post($postId);
@@ -1072,7 +1072,7 @@ function bms_api_smoke_verify_activitypub_publication(): void
     $scheduledId = bms_upsert_database_content($scheduled, 'scheduled', 'scheduled-federation-post.md', 1);
     $beforeDue = (int)$pdo->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn();
     $pdo->prepare('UPDATE ' . bms_table('posts') . ' SET scheduled_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE) WHERE id = :id')->execute(['id' => $scheduledId]);
-    bms_publish_due_scheduled_posts(10);
+    bms_run_due_scheduled_posts(10);
     if ((int)$pdo->query('SELECT COUNT(*) FROM ' . bms_table('activitypub_publication_events'))->fetchColumn() !== $beforeDue + 1) {
         throw new RuntimeException('Scheduled federation ran before due or failed to create exactly one Create when published.');
     }

@@ -121,7 +121,7 @@ switch ((string)($arguments['command'] ?? '')) {
         $page = rt_page(['title' => 'Scheduled then live', 'slug' => 'scheduled-then-live', 'status' => 'scheduled', 'content_type' => 'stream', 'date' => '2025-09-01', 'description' => 'Went live on schedule.', 'stream_created_at' => '2025-08-30 09:00:00', 'scheduled_at' => '2099-03-04 05:06:07'], 'This post went live on schedule.');
         bms_schedule_post_page($page, 'scheduled', 'scheduled-then-live.md', $owner, '2099-03-04 05:06:07');
         $pdo->prepare('UPDATE `' . $prefix . 'posts` SET scheduled_at = :at WHERE id = :id')->execute(['at' => '2025-09-01 12:00:00', 'id' => rt_post_id('scheduled-then-live', 'stream')]);
-        bms_publish_due_scheduled_posts(10);
+        bms_run_due_scheduled_posts(10);
 
         $posts = [
             ['launch-day', 'published', 'stream', ['title' => 'Launch day', 'description' => 'We launched.', 'date' => '2025-03-04', 'stream_created_at' => '2025-03-04 00:06:07', 'tags' => ['news', 'launch'], 'seo_title' => 'Launch "Day" \\ notes', 'robots' => 'noindex, nofollow',

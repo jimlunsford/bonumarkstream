@@ -16,7 +16,8 @@
  *   later, as the test package of scripts/release/upgrade-from.php does;
  * - the write-ups the strict checks read get stand-ins that say they are a
  *   rehearsal: the headings of the two CHANGELOG.md files, the text under
- *   the upgrade guide's heading for the build, and docs/releases/vVERSION.md;
+ *   the upgrade guide's heading for the build, README.md's "Current
+ *   development build" line, and docs/releases/vVERSION.md;
  * - manifest.php writes the release manifest again;
  * - the change is committed in TREE, by a fixed author.
  *
@@ -117,6 +118,22 @@ if (preg_match('/^## v' . preg_quote($version, '/') . ' development build\R\R/m'
 }
 $at = (int)$match[0][1] + strlen($match[0][0]);
 file_put_contents($tree . '/docs/UPGRADING.md', substr($guide, 0, $at) . 'Bonumark Stream v' . $version . ' is a ' . strtolower(BMR_REHEARSAL_NAME) . ' build. ' . $note . "\n\n" . substr($guide, $at));
+// The README's "Current development build" line, which bump.php leaves to
+// be written, names it and links its notes, and, as the line does, the
+// latest public release its "Latest public release" line names. A README
+// without the line gets it above the "Current version" line.
+$readme = (string)file_get_contents($tree . '/README.md');
+$public = preg_match('/^- \*\*Latest public release:\*\* v([0-9]+\.[0-9]+\.[0-9]+)\b/m', $readme, $match) === 1 ? $match[1] : '';
+$buildLine = '- **Current development build:** v' . $version . ', ' . BMR_REHEARSAL_NAME . '. ' . $note
+    . ' It is not a public release' . ($public !== '' ? ', and v' . $public . ' stays the official download' : '') . '. Its [release notes](docs/releases/v' . $version . '.md).';
+$readme = (string)preg_replace_callback('/^- \*\*Current development build:\*\* .*$/m', static fn(): string => $buildLine, $readme, -1, $lines);
+if ($lines === 0) {
+    $readme = (string)preg_replace_callback('/^(?=- \*\*Current version:\*\* )/m', static fn(): string => $buildLine . "\n", $readme, 1, $lines);
+}
+if ($lines !== 1) {
+    bmr_fail('README.md has ' . ($lines === 0 ? 'neither a "Current development build" nor a "Current version" line' : $lines . ' "Current development build" lines') . ' under "## Status".');
+}
+file_put_contents($tree . '/README.md', $readme);
 $notes = $tree . '/docs/releases/v' . $version . '.md';
 if (is_file($notes)) {
     bmr_fail('docs/releases/v' . $version . '.md already exists, so ' . $version . ' is not free for a rehearsal.');

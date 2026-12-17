@@ -54,7 +54,7 @@
     },
     {
       "name": "Check JavaScript syntax and JSON",
-      "seconds": {"php81-mysql": 43, "php81-mariadb": 40, "php83-mysql": 38, "php83-mariadb": 38, "php84-mariadb": 40, "php85-mysql": 40},
+      "seconds": {"php81-mysql": 49, "php81-mariadb": 46, "php83-mysql": 44, "php83-mariadb": 44, "php84-mariadb": 46, "php85-mysql": 46},
       "run": [
         "while IFS= read -r -d '' file; do",
         "  node --check \"$file\" >/dev/null",
@@ -65,6 +65,7 @@
         "node scripts/public-interactions-test.js",
         "node scripts/composer-mount-test.js",
         "node scripts/stream-endpoint-test.js",
+        "node scripts/sign-out-copies-test.js",
         "php scripts/activitypub-admin-ui-test.php",
         "php scripts/public-semantics-test.php",
         "php scripts/timestamp-regression-test.php",
@@ -655,6 +656,15 @@
       ]
     },
     {
+      "name": "Run browser copies of two installs regression",
+      "seconds": {"php81-mysql": 9, "php81-mariadb": 9, "php83-mysql": 9, "php83-mariadb": 9, "php84-mariadb": 9, "php85-mysql": 9},
+      "needs": ["chrome"],
+      "run": [
+        "node --check scripts/browser-copies-installs-browser-test.cjs",
+        "php scripts/browser-copies-installs-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run editor server autosave browser regression",
       "seconds": {"php81-mysql": 12, "php81-mariadb": 11, "php83-mysql": 11, "php83-mariadb": 10, "php84-mariadb": 11, "php85-mysql": 11},
       "needs": ["chrome"],
@@ -836,6 +846,13 @@
       ]
     },
     {
+      "name": "Run scheduled publishing HTTP regression test",
+      "seconds": {"php81-mysql": 4, "php81-mariadb": 3, "php83-mysql": 4, "php83-mariadb": 3, "php84-mariadb": 4, "php85-mysql": 4},
+      "run": [
+        "php scripts/scheduled-publishing-runtime-test.php"
+      ]
+    },
+    {
       "name": "Run web cron key HTTP regression test",
       "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 6, "php84-mariadb": 8, "php85-mysql": 9},
       "run": [
@@ -919,7 +936,7 @@
     },
     {
       "name": "Run text for titles, descriptions, and feeds HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
       "run": [
         "php scripts/seo-text-runtime-test.php"
       ]
@@ -1201,7 +1218,7 @@
     },
     {
       "name": "Run API request handling test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 7},
       "run": [
         "php scripts/api-request-handling-runtime-test.php"
       ]

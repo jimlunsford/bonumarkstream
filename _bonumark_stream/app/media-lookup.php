@@ -11,13 +11,19 @@ require_once __DIR__ . '/media.php';
  * The rule names find a Media Library file by in text, set while text is
  * shown or checked:
  * - 'library', the default, for the owner's own content and imports: a
- *   file's stored name, the name it was uploaded with, each as written or
- *   as its lookup key (bms_media_filename_lookup_key()), and its /media/
- *   address;
+ *   file's stored name and its /media/ address, and the name a file was
+ *   uploaded with when no Remote API token stored the file
+ *   (media.api_token_id is empty); names as written or as their lookup key
+ *   (bms_media_filename_lookup_key()). A file a token stored is found by
+ *   its stored name and its /media/ address only, so a token's upload never
+ *   takes over a name the owner's posts use;
  * - 'stored', for text a Commenter writes, content sent through the Remote
  *   API, and a post the Remote API created, wherever it is shown
  *   (bms_content_with_media_names()): only a file's stored name, as
- *   written, and its /media/ address.
+ *   written, and its /media/ address;
+ * - 'every', only for the Remote API's check of the names in a post it is
+ *   sent (bms_api_check_media_names()): the 'library' rule, with the name
+ *   every file was uploaded with, a token's files included.
  * A name is always matched whole. With $rule, sets it; returns the rule
  * that was in place.
  */
@@ -26,9 +32,23 @@ function bms_media_name_rule(?string $rule = null): string
     static $current = 'library';
     $previous = $current;
     if ($rule !== null) {
-        $current = $rule === 'stored' ? 'stored' : 'library';
+        $current = in_array($rule, ['stored', 'every'], true) ? $rule : 'library';
     }
     return $previous;
+}
+
+/**
+ * What $callback returns, with $rule of bms_media_name_rule() in place
+ * while it runs.
+ */
+function bms_media_with_name_rule(string $rule, callable $callback): mixed
+{
+    $previous = bms_media_name_rule($rule);
+    try {
+        return $callback();
+    } finally {
+        bms_media_name_rule($previous);
+    }
 }
 
 /**
@@ -37,12 +57,32 @@ function bms_media_name_rule(?string $rule = null): string
  */
 function bms_media_with_stored_names(callable $callback): mixed
 {
-    $previous = bms_media_name_rule('stored');
-    try {
-        return $callback();
-    } finally {
-        bms_media_name_rule($previous);
+    return bms_media_with_name_rule('stored', $callback);
+}
+
+/**
+ * True once migration 0043 has added media.api_token_id, which records the
+ * Remote API token that stored a file. Only a found column is cached, so a
+ * site part way through its upgrade sees the column as soon as the
+ * migration adds it.
+ */
+function bms_media_api_token_ready(): bool
+{
+    static $ready = false;
+    if ($ready) {
+        return true;
     }
+    if (!bms_is_installed() || !bms_has_database_config()) {
+        return false;
+    }
+    try {
+        $stmt = bms_db()->query('SHOW COLUMNS FROM ' . bms_table('media') . " LIKE 'api_token_id'");
+        $ready = $stmt !== false && (bool)$stmt->fetch();
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_media_api_token_ready', $e);
+        return false;
+    }
+    return $ready;
 }
 
 /**
@@ -104,7 +144,8 @@ function bms_media_candidate_public_paths_from_url(string $url): array
     $basename = basename($path);
     if ($basename !== '') {
         // By the 'stored' rule, a name finds a file only as written.
-        $normalized = bms_media_name_rule() === 'library' ? bms_media_filename_lookup_key($basename) : '';
+        $storedRule = bms_media_name_rule() === 'stored';
+        $normalized = !$storedRule ? bms_media_filename_lookup_key($basename) : '';
         if (preg_match('#(?:^|/)(\d{4})/(\d{2})/#', $path, $match) === 1) {
             $folder = $match[1] . '/' . $match[2] . '/';
             $candidates[] = 'media/' . $folder . $basename;
@@ -113,7 +154,7 @@ function bms_media_candidate_public_paths_from_url(string $url): array
             }
         }
 
-        $candidates[] = 'media/' . (bms_media_name_rule() === 'library' ? $normalized : $basename);
+        $candidates[] = 'media/' . (!$storedRule ? $normalized : $basename);
     }
 
     $safe = [];
@@ -144,7 +185,12 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
         return '';
     }
 
-    $uploadNames = bms_media_name_rule() === 'library';
+    $rule = bms_media_name_rule();
+    $uploadNames = $rule !== 'stored';
+    // By the 'library' rule, the name a file was uploaded with finds it only
+    // when no Remote API token stored it. Before migration 0043 no file
+    // records a token, so every file is found by it.
+    $tokenFiles = $rule === 'every' || !bms_media_api_token_ready();
     $names = array_values(array_unique(array_filter([$filename, $uploadNames ? bms_media_filename_lookup_key($filename) : ''])));
     try {
         $conditions = [];
@@ -157,7 +203,7 @@ function bms_media_find_existing_public_path_by_filename(string $filename): stri
             $params['name' . $index] = $name;
             $params['path' . $index] = '%/' . strtr($name, ['!' => '!!', '%' => '!%', '_' => '!_']);
             if ($uploadNames) {
-                $conditions[] = 'original_filename = :original' . $index;
+                $conditions[] = '(original_filename = :original' . $index . ($tokenFiles ? '' : ' AND api_token_id IS NULL') . ')';
                 $params['original' . $index] = $name;
             }
         }

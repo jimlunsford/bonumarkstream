@@ -417,7 +417,10 @@ function bms_restore_revision_as_draft(int $id): array
     $baseSlug = bms_slugify((string)($page['slug'] ?? $revision['slug'] ?? 'restored-revision'));
     $slug = $baseSlug;
     $i = 1;
-    while (bms_find_database_content_by_slug_status($slug, 'draft', $postType) || bms_find_database_content_by_slug_status($slug, 'published', $postType)) {
+    // The draft takes a slug no post of its type holds in any status: a
+    // draft with a scheduled post's slug, once published, would leave that
+    // post unable to publish at its time.
+    while (bms_post_holding_slug($slug, ['draft', 'scheduled', 'published', 'trash'], $postType) !== null) {
         $slug = $baseSlug . '-revision-' . date('Ymd-His') . ($i > 1 ? '-' . $i : '');
         $i++;
     }

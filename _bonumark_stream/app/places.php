@@ -283,8 +283,11 @@ function bms_place_public_labels(array $place, string $mode = ''): array
         $primary = $locality !== '' ? $locality : ($region !== '' ? $region : $country);
         $secondary = $locality !== '' && $region !== '' ? $region : ($country !== $primary ? $country : '');
     } elseif ($mode === 'area') {
-        $primary = $area !== '' ? $area : ($locality !== '' ? $locality : $name);
-        $secondaryParts = array_values(array_filter([$locality !== $primary ? $locality : '', $region], static fn(string $value): bool => $value !== ''));
+        // Never the place's name: its area, else its city, its region or its
+        // country. A place with none of them shows no place.
+        $primary = $area !== '' ? $area : ($locality !== '' ? $locality : ($region !== '' ? $region : $country));
+        $fromRegion = $area === '' && $locality === '' && $region !== '';
+        $secondaryParts = array_values(array_filter([$locality !== $primary ? $locality : '', $fromRegion ? '' : $region], static fn(string $value): bool => $value !== ''));
         $secondary = implode(', ', array_unique($secondaryParts));
         if ($secondary === '' && $country !== $primary) {
             $secondary = $country;

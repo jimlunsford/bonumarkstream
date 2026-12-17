@@ -98,7 +98,11 @@ function bms_markdown_folder_file_after_save(array $original, string $noun): ?ar
     return ['message' => 'The Markdown file ' . $label . ' differs from this ' . $noun . ' and could not be moved aside, so it was left in place. A Force re-import would import it.', 'type' => 'warning'];
 }
 
-/** Thrown when a new post's slug is held by another post of its type and status. */
+/**
+ * Thrown when another post holds a post's slug: a new post's, by a post of
+ * its type and status, or a scheduled post's, at its time, by a published
+ * post (bms_publish_scheduled_post()).
+ */
 final class BmsSlugTakenException extends RuntimeException
 {
 }

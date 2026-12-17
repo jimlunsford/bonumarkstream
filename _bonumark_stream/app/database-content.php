@@ -305,6 +305,65 @@ function bms_find_database_content_by_slug_status(string $slug, string $status =
     }
 }
 
+/**
+ * The posts row of the post of $postType, other than the one with the id
+ * $exceptPostId, that holds $slug in one of $statuses (draft, scheduled,
+ * published, trash), or null. A lookup that fails answers null, as
+ * bms_find_database_content_by_slug_status() does.
+ */
+function bms_post_holding_slug(string $slug, array $statuses, string $postType = 'stream', int $exceptPostId = 0): ?array
+{
+    $statuses = array_values(array_intersect(['draft', 'scheduled', 'published', 'trash'], $statuses));
+    if ($statuses === [] || !bms_database_content_enabled() || !bms_database_content_columns_ready()) {
+        return null;
+    }
+    $params = ['slug' => bms_slugify($slug), 'post_type' => $postType === 'page' ? 'page' : 'stream', 'except_id' => max(0, $exceptPostId)];
+    $placeholders = [];
+    foreach ($statuses as $index => $status) {
+        $placeholders[] = ':status' . $index;
+        $params['status' . $index] = $status;
+    }
+    try {
+        $stmt = bms_db()->prepare('SELECT id, title, slug, status, post_type, content_body FROM ' . bms_table('posts') . ' WHERE slug = :slug AND post_type = :post_type AND id <> :except_id AND status IN (' . implode(', ', $placeholders) . ') ORDER BY id ASC LIMIT 1');
+        $stmt->execute($params);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_post_holding_slug', $e);
+        return null;
+    }
+}
+
+/**
+ * The Stream Post, other than the one with the id $postId, that keeps a
+ * Stream Post with $slug from becoming $status: a scheduled post when
+ * $status is published, and a published post when it is scheduled. Once a
+ * published post has a scheduled post's slug, the scheduled post cannot be
+ * published at its time. Null for any other status, or when no post holds
+ * the slug that way.
+ */
+function bms_stream_slug_blocker(string $slug, string $status, int $postId): ?array
+{
+    $other = ['published' => 'scheduled', 'scheduled' => 'published'][$status] ?? '';
+    return $other === '' ? null : bms_post_holding_slug($slug, [$other], 'stream', $postId);
+}
+
+/** Why a post was not published or scheduled: $holder, from bms_stream_slug_blocker(), already uses its slug. */
+function bms_stream_slug_blocker_message(array $holder): string
+{
+    return 'The ' . ((string)($holder['status'] ?? '') === 'scheduled' ? 'scheduled' : 'published') . ' post “' . bms_post_name_for_message($holder) . '” already uses this slug. Change its slug or this post\'s slug first.';
+}
+
+/** A post's title for a message, or the start of its text when it has none. */
+function bms_post_name_for_message(array $row): string
+{
+    $title = trim((string)($row['title'] ?? ''));
+    if ($title === '') {
+        $title = bms_stream_limit_text(bms_stream_clean_text_for_seo((string)($row['content_body'] ?? $row['body'] ?? '')), 72, '…');
+    }
+    return $title !== '' ? $title : 'Untitled';
+}
+
 function bms_find_database_content_by_markdown_path(string $section, string $filename): ?array
 {
     if (!bms_database_content_enabled() || !bms_database_content_columns_ready()) {

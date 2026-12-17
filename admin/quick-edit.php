@@ -51,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($targetStatus === 'scheduled') {
         try {
-            $scheduledAtUtc = bms_scheduled_input_to_utc((string)($_POST['stream_scheduled_at'] ?? ''));
+            $scheduledAtUtc = bms_scheduled_input_to_utc_keeping((string)($_POST['stream_scheduled_at'] ?? ''), $section === 'scheduled' ? (string)($page['scheduled_at'] ?? '') : '');
             if ($scheduledAtUtc === null) {
                 throw new RuntimeException('Choose a future scheduled publish time.');
             }
@@ -95,6 +95,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Another stream post already uses this slug.');
                 }
             }
+        }
+
+        // Publishing under a scheduled post's slug, or scheduling under a
+        // published post's, is refused with a message that names that post.
+        $holder = $targetStatus !== $type ? bms_stream_slug_blocker($newSlug, $targetStatus, $postId) : null;
+        if ($holder !== null) {
+            throw new RuntimeException(bms_stream_slug_blocker_message($holder));
         }
 
         if ($type === 'published') {

@@ -77,22 +77,65 @@
 
   var connectionFailed = 'The connection failed. Your text and attachments are preserved. Retry this submission to check its saved result.';
 
-  // The key this browser keeps a composer's text under while the browser is
-  // signed out: one for the Stream's composer, one for each reply. The
-  // bonumark-autosave: prefix is the editor's: signing out deletes them all
-  // (assets/sign-out.js).
-  function composerCopyKey(form) {
+  // This install's base path, such as / or /blog/: the path of the
+  // Bonumark base assets/shared.js reads from the page, or '' without one.
+  // The copies the composer and Quick edit keep in this browser carry it, as
+  // the editor's carry the path of its Admin page, so two installs at one
+  // address each keep their own, and signing out of one deletes only its
+  // own (assets/sign-out.js).
+  function installPath() {
+    var base = shared.assetBase();
+    try {
+      return base ? new URL(base).pathname : '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  // Before these keys carried the install's base path, the composer and
+  // Quick edit kept their copies under keys with none, such as
+  // bonumark-autosave:composer. A copy an earlier version kept there before
+  // the upgrade cannot be told apart from another install's: the first
+  // install at the address that looks for its own copy and finds none takes
+  // it over, under its own key, so the upgrade does not lose the text.
+  function adoptEarlierCopy(key, earlierKey) {
+    try {
+      if (!key || window.localStorage.getItem(key) !== null) {
+        return;
+      }
+      var earlier = window.localStorage.getItem(earlierKey);
+      if (earlier === null) {
+        return;
+      }
+      window.localStorage.setItem(key, earlier);
+      window.localStorage.removeItem(earlierKey);
+    } catch (error) {}
+  }
+
+  // A composer's copy, named within its install: composer for the Stream's
+  // composer, composer:reply:<address> for a reply.
+  function composerCopyName(form) {
     var reply = form.querySelector('input[name="activitypub_reply_object_uri"]');
-    return 'bonumark-autosave:composer' + (reply && reply.value ? ':reply:' + reply.value : '');
+    return 'composer' + (reply && reply.value ? ':reply:' + reply.value : '');
+  }
+
+  // The key this browser keeps a composer's text under while the browser is
+  // signed out: one for the Stream's composer, one for each reply, under
+  // this install's base path. The bonumark-autosave: prefix is the editor's.
+  // '' when the page gives no base path: then no copy is kept.
+  function composerCopyKey(form) {
+    var path = installPath();
+    return path ? 'bonumark-autosave:' + path + ':' + composerCopyName(form) : '';
   }
 
   function keepComposerCopy(form) {
     var body = form.querySelector('[data-stream-body]');
+    var key = composerCopyKey(form);
     try {
-      if (!body || body.value.trim() === '') {
+      if (!key || !body || body.value.trim() === '') {
         return false;
       }
-      window.localStorage.setItem(composerCopyKey(form), JSON.stringify({ body: body.value, savedAt: new Date().toISOString() }));
+      window.localStorage.setItem(key, JSON.stringify({ body: body.value, savedAt: new Date().toISOString() }));
       return true;
     } catch (error) {
       return false;
@@ -100,17 +143,22 @@
   }
 
   function forgetComposerCopy(form) {
+    var key = composerCopyKey(form);
     try {
-      window.localStorage.removeItem(composerCopyKey(form));
+      if (key) {
+        window.localStorage.removeItem(key);
+      }
     } catch (error) {}
   }
 
   // Puts the text kept while the browser was signed out back in an empty
   // composer, and says so.
   function restoreComposerCopy(form, textarea) {
+    var key = composerCopyKey(form);
     var saved = null;
+    adoptEarlierCopy(key, 'bonumark-autosave:' + composerCopyName(form));
     try {
-      saved = JSON.parse(window.localStorage.getItem(composerCopyKey(form)) || 'null');
+      saved = key ? JSON.parse(window.localStorage.getItem(key) || 'null') : null;
     } catch (error) {
       saved = null;
     }
@@ -854,12 +902,21 @@
   }
 
 
-  // The key this browser keeps a Quick edit's text under while the browser
-  // is signed out, one for each post. The bonumark-autosave: prefix is the
-  // editor's: signing out deletes them all (assets/sign-out.js).
-  function quickEditCopyKey(form) {
+  // A Quick edit's copy, named within its install: quick-edit:<id>, or ''
+  // without a post.
+  function quickEditCopyName(form) {
     var id = form.querySelector('input[name="post_id"]');
-    return id && /^[0-9]+$/.test(id.value) ? 'bonumark-autosave:quick-edit:' + id.value : '';
+    return id && /^[0-9]+$/.test(id.value) ? 'quick-edit:' + id.value : '';
+  }
+
+  // The key this browser keeps a Quick edit's text under while the browser
+  // is signed out, one for each post, under this install's base path
+  // (installPath()). The bonumark-autosave: prefix is the editor's. '' when
+  // the page gives no base path or post: then no copy is kept.
+  function quickEditCopyKey(form) {
+    var path = installPath();
+    var name = quickEditCopyName(form);
+    return path && name ? 'bonumark-autosave:' + path + ':' + name : '';
   }
 
   // Keeps the text in this browser, with the version of the post it edits.
@@ -890,6 +947,7 @@
   function quickEditCopy(form) {
     var key = quickEditCopyKey(form);
     var saved = null;
+    adoptEarlierCopy(key, 'bonumark-autosave:' + quickEditCopyName(form));
     try {
       saved = key ? JSON.parse(window.localStorage.getItem(key) || 'null') : null;
     } catch (error) {

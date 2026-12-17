@@ -230,6 +230,10 @@ function bms_restore_trash_item(int $id): array
     if ($conflict && (int)($conflict['post_id'] ?? $conflict['id'] ?? 0) !== $linkedPostId) {
         throw new RuntimeException('A ' . ($status === 'published' ? 'published stream post' : ($status === 'scheduled' ? 'scheduled stream post' : 'draft')) . ' already uses this slug. Rename or remove it first.');
     }
+    $holder = bms_stream_slug_blocker($slug, $status, $linkedPostId);
+    if ($holder !== null) {
+        throw new RuntimeException(bms_stream_slug_blocker_message($holder));
+    }
     if ($linkedPostId > 0) {
         $linked = bms_db()->prepare('SELECT id, status, post_type FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
         $linked->execute(['id' => $linkedPostId]);

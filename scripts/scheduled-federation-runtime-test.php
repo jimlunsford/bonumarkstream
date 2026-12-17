@@ -168,7 +168,7 @@ try {
         require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
         $renderer = realpath(__DIR__ . '/_bonumark_stream/app/markdown.php');
         $loaded = in_array($renderer, array_map('realpath', get_included_files()), true);
-        // Publish the due post and dispatch its transition, as bms_publish_due_scheduled_posts() does.
+        // Publish the due post and dispatch its transition, as bms_run_due_scheduled_posts() does.
         $select = $pdo->prepare('SELECT * FROM `' . $prefix . 'posts` WHERE id = ?');
         $select->execute([$arguments['id']]);
         $before = $select->fetch();

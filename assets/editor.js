@@ -1000,11 +1000,13 @@
     return holder.value;
   }
 
-  // bms_markdown_attribute_value()
+  // bms_markdown_attribute_value(): a value without quotation marks reads
+  // as empty, as the server reads it, so a raw <img> tag whose address has
+  // none shows as written, as the page leaves it out.
   function mdAttributeValue(attributes, name) {
-    const match = attributes.match(new RegExp('\\b' + name + MD_SPACE + '*=' + MD_SPACE + '*("([^"]*)"|\'([^\']*)\'|([^ \\t\\n\\x0B\\f\\r>]+))', 'i'));
+    const match = attributes.match(new RegExp('\\b' + name + MD_SPACE + '*=' + MD_SPACE + '*("([^"]*)"|\'([^\']*)\'|[^ \\t\\n\\x0B\\f\\r>]+)', 'i'));
     if (!match) { return ''; }
-    return mdDecodeEntities(match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]));
+    return mdDecodeEntities(match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : ''));
   }
 
   // A srcset entry without the width or density that ends it, as

@@ -53,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $scheduledAtUtc = null;
     if ($targetStatus === 'scheduled') {
         try {
-            $scheduledAtUtc = bms_scheduled_input_to_utc((string)($_POST['stream_scheduled_at'] ?? bms_utc_to_scheduled_input((string)($page['scheduled_at'] ?? ''))));
+            $scheduledAtUtc = bms_scheduled_input_to_utc_keeping((string)($_POST['stream_scheduled_at'] ?? bms_utc_to_scheduled_input((string)($page['scheduled_at'] ?? ''))), $section === 'scheduled' ? (string)($page['scheduled_at'] ?? '') : '');
             $_POST['stream_scheduled_at_utc'] = $scheduledAtUtc;
         } catch (Throwable $e) {
             bms_log_admin_exception('edit', $e);
@@ -98,6 +98,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     bms_redirect($editUrl);
                 }
             }
+        }
+
+        // Publishing under a scheduled post's slug, or scheduling under a
+        // published post's, is refused with a message that names that post.
+        $holder = $targetStatus !== $type ? bms_stream_slug_blocker($newSlug, $targetStatus, $postId) : null;
+        if ($holder !== null) {
+            bms_flash(bms_stream_slug_blocker_message($holder), 'error');
+            bms_redirect($editUrl);
         }
 
         if ($targetStatus === 'published') {

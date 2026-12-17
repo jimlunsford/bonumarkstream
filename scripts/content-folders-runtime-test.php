@@ -285,6 +285,11 @@ bts_section('Runtime storage and System Check', static function () use ($source)
         ? 'PASS: PHP cURL is available for safe link previews, remote media import, and the preferred read-only HTTP diagnostic transport.'
         : 'WARN: PHP cURL is unavailable. Core publishing still works, but safe link previews and remote media import are unavailable; HTTP diagnostics fall back to allow_url_fopen when enabled.'),
         'System Check reports whether PHP has cURL: ' . cf_row($rows, 'cURL features'));
+    $libcurl = function_exists('curl_version') ? (string)(curl_version()['version'] ?? '') : '';
+    bts_check(cf_row($rows, 'libcurl version') === (function_exists('curl_init') && defined('CURLOPT_CONNECT_TO')
+        ? 'PASS: libcurl ' . $libcurl . ' meets the 7.49 floor for link previews, remote media imports and ActivityPub\'s requests.'
+        : (function_exists('curl_init') ? 'WARN: libcurl ' . $libcurl . ' is older than 7.49, so link previews, remote media imports, the Remote API\'s included, and ActivityPub\'s requests are refused: they need 7.49 to connect only to the address they checked. Core publishing still works. Ask the host for PHP\'s cURL built with libcurl 7.49 or later.' : '(no row)')),
+        'System Check reports the version of libcurl PHP\'s cURL was built with, and whether it meets the 7.49 floor: ' . cf_row($rows, 'libcurl version'));
     bts_check(cf_row($rows, 'Theme ZIP installation') === 'PASS: Admin theme ZIP installation is available.', 'System Check reports that Admin can install theme ZIPs: ' . cf_row($rows, 'Theme ZIP installation'));
     bts_check(cf_row($rows, 'Media upload ceiling') === 'WARNING: Bonumark limit 32 MB; PHP upload_max_filesize 3M; PHP post_max_size 5M. Effective PHP/Bonumark file ceiling is no higher than 3 MB. A web server or reverse proxy can impose a lower request limit. The hosting PHP limits are lower than the configured Bonumark media limit.',
         'System Check reports the lowest upload limit, PHP\'s 3M, below the Bonumark media limit: ' . cf_row($rows, 'Media upload ceiling'));

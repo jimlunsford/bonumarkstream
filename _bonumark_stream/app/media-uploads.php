@@ -298,8 +298,14 @@ function bms_media_upload(array $file, string $altText = '', string $caption = '
         }
         $imageVariantsJson = $imageVariants ? json_encode($imageVariants, JSON_UNESCAPED_SLASHES) : null;
 
-        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('media') . ' (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, image_variants_json, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at) VALUES (:filename, :original_filename, :public_path, :mime_type, :file_size, :width, :height, :alt_text, :caption, :uploaded_by, :file_hash, :image_variants_json, :privacy_status, :privacy_note, NOW(), NOW(), NOW())');
-        $stmt->execute([
+        // A file a Remote API token stores records the token in the same
+        // row, so no request ever finds the file by the name it was
+        // uploaded with under the owner's rule (bms_media_name_rule()).
+        // Before migration 0043 adds the column, no token is recorded.
+        $apiTokenId = (int)($options['api_token_id'] ?? 0);
+        $recordToken = $apiTokenId > 0 && bms_media_api_token_ready();
+        $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('media') . ' (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, ' . ($recordToken ? 'api_token_id, ' : '') . 'file_hash, image_variants_json, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at) VALUES (:filename, :original_filename, :public_path, :mime_type, :file_size, :width, :height, :alt_text, :caption, :uploaded_by, ' . ($recordToken ? ':api_token_id, ' : '') . ':file_hash, :image_variants_json, :privacy_status, :privacy_note, NOW(), NOW(), NOW())');
+        $stmt->execute(($recordToken ? ['api_token_id' => $apiTokenId] : []) + [
             'filename' => basename($relative),
             'original_filename' => (string)$valid['original_name'],
             'public_path' => 'media/' . $relative,

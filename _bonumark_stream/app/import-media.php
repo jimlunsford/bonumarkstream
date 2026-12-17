@@ -108,6 +108,7 @@ function bms_import_download_remote_image(string $url, ?callable $transport = nu
             'redirect_location', 'redirect_form' => 'Remote image redirect target was rejected for safety.',
             'redirect_limit' => 'Remote image redirected too many times.',
             'curl' => 'Safe remote media imports require the PHP cURL extension. Ask the host to enable cURL.',
+            'curl_version' => 'Safe remote media imports require PHP cURL built with libcurl 7.49 or later. Ask the host to update cURL.',
             'init' => 'Could not initialize remote image download.',
             'connected_address' => 'Remote image request connected to an unsafe address.',
             'too_large' => 'Remote image exceeds the import size limit.',

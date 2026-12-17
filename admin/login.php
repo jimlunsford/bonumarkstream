@@ -27,7 +27,7 @@ $signOutScriptUrl = htmlspecialchars(bms_asset_url('assets/sign-out.js'), ENT_QU
 // Showing the form starts no session: it carries a signed token instead.
 $csrfToken = bms_form_token('admin-login');
 // The page header the installer shares, with the site's icon.
-echo bms_sign_in_page_head('Bonumark Stream Login', bms_pwa_meta_tags(), '  <script src="' . $signOutScriptUrl . '" defer></script>' . "\n");
+echo bms_sign_in_page_head('Bonumark Stream Login', bms_pwa_meta_tags(), '  <script src="' . $signOutScriptUrl . '"' . (bms_request_at_base_path() ? '' : ' data-every-copy') . ' defer></script>' . "\n");
 ?>
   <main class="admin-wrap narrow">
     <h1>Bonumark Stream Login</h1>

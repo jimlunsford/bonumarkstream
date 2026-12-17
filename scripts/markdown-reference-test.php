@@ -716,6 +716,19 @@ $claims = [
         ref_see('scripts/media-library-names-runtime-test.php', "'stored name'"),
         ref_see('scripts/media-library-names-runtime-test.php', "'/media/ address'"),
     ],
+    'A file the Remote API stored is the exception: only its `/media/` address and the name the library keeps it under find it, never the name it was uploaded with, so a file sent through the API never takes the place of one of yours.' => [
+        ref_see('_bonumark_stream/app/media-lookup.php', "' AND api_token_id IS NULL'"),
+        ref_see('scripts/media-library-names-runtime-test.php', 'After the token\\\'s upload, the owner\\\'s post page still shows the owner\\\'s file'),
+        ref_see('scripts/media-library-names-runtime-test.php', 'The owner\\\'s post finds the token\\\'s file by its stored name and by its /media/ address'),
+        ref_see('scripts/media-library-names-runtime-test.php', 'The owner\\\'s post does not find a token\\\'s file by the name it was uploaded with'),
+    ],
+    'A file the Remote API stored before v0.8.8, or restored by an import, does not record that, and its upload name finds it as before.' => [
+        // Migration 0043, new in v0.8.8, adds the column that records the
+        // token, and a restore's record names no token.
+        ref_see('_bonumark_stream/migrations/0043_media_api_token.php', 'media stored before this migration, record none'),
+        ref_see('_bonumark_stream/app/portability.php', "' (filename, original_filename, public_path, mime_type, file_size, width, height, alt_text, caption, uploaded_by, file_hash, image_variants_json, privacy_status, privacy_note, privacy_checked_at, created_at, updated_at, trashed_at, trashed_by)"),
+        ref_see('scripts/media-library-names-runtime-test.php', 'Its page shows the owner\\\'s upload, found by its upload name'),
+    ],
     'A name matches only whole: a file whose name merely starts with it is not shown.' => [
         ref_see('scripts/media-library-names-runtime-test.php', "'a name that only starts like stored names'"),
         ref_see('scripts/media-library-names-runtime-test.php', "'a name holding %'"),

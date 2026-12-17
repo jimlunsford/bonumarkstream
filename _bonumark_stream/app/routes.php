@@ -263,6 +263,7 @@ function bms_handle_account_route(): void
         // The Profile editor's links, Featured work and photos.
         'profile_editor_script_url' => $user && $accountSection === 'profile' ? bms_asset_url('assets/profile-editor.js') : '',
         'sign_out_script_url' => bms_asset_url('assets/sign-out.js'),
+        'sign_out_every_copy' => !bms_request_at_base_path(),
         'theme_stylesheet_links' => bms_public_theme_stylesheet_links(),
         'favicon_tags' => bms_site_favicon_tags(),
         'theme_script_tags' => bms_public_theme_script_tags(),
@@ -457,11 +458,7 @@ function bms_handle_stream_route(): void
                 bms_redirect($aliasTarget);
             }
             http_response_code(404);
-            echo bms_render_public_theme_template('empty', [
-                'context' => 'stream-single',
-                'title' => 'Stream post not found.',
-                'message' => 'The requested stream post could not be found.',
-            ]);
+            echo bms_render_public_not_found('stream-single', 'Stream post not found.', 'The requested stream post could not be found.');
             return;
         }
         echo bms_render_stream_single($page);

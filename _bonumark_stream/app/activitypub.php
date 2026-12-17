@@ -162,6 +162,28 @@ function bms_activitypub_recent_durable_task_history(array $history, int $thresh
     return false;
 }
 
+/**
+ * System Check's row for ActivityPub's outbound requests, or, for a retired
+ * actor, for its final Actor Delete delivery. They need PHP cURL built with
+ * libcurl 7.49 or later (bms_outbound_curl_state()).
+ */
+function bms_activitypub_outbound_http_check_item(bool $retired): array
+{
+    $state = bms_outbound_curl_state();
+    if ($retired) {
+        return ['label' => 'Retired actor outbound HTTP', 'status' => $state === 'ready' ? 'pass' : 'fail', 'message' => match ($state) {
+            'ready' => 'PHP cURL remains available for final Actor Delete delivery.',
+            'old' => 'PHP cURL built with libcurl 7.49 or later is required to finish Actor Delete delivery.',
+            default => 'PHP cURL is required to finish Actor Delete delivery.',
+        }];
+    }
+    return ['label' => 'ActivityPub outbound HTTP', 'status' => $state === 'ready' ? 'pass' : 'fail', 'message' => match ($state) {
+        'ready' => 'PHP cURL is available for signed federation requests.',
+        'old' => 'ActivityPub requires PHP cURL built with libcurl 7.49 or later for outbound federation requests.',
+        default => 'ActivityPub requires PHP cURL for outbound federation requests.',
+    }];
+}
+
 function bms_activitypub_system_check_items(): array
 {
     if (bms_activitypub_actor_is_retired()) {
@@ -178,7 +200,7 @@ function bms_activitypub_system_check_items(): array
             ['label' => 'ActivityPub actor identity', 'status' => 'warn', 'message' => 'The site actor URI is permanently retired. It cannot be re-enabled, and actor discovery now returns a Tombstone.'],
             ['label' => 'Actor Delete delivery', 'status' => $pending === 0 ? 'pass' : 'warn', 'message' => $pending === 0 ? 'Final Actor Delete delivery has no unfinished or dead targets.' : $pending . ' final Actor Delete target(s) remain unfinished or require review.'],
             ['label' => 'Retired actor signing key', 'status' => !empty($keyHealth['ok']) ? 'pass' : 'fail', 'message' => (string)$keyHealth['message']],
-            ['label' => 'Retired actor outbound HTTP', 'status' => function_exists('curl_init') ? 'pass' : 'fail', 'message' => function_exists('curl_init') ? 'PHP cURL remains available for final Actor Delete delivery.' : 'PHP cURL is required to finish Actor Delete delivery.'],
+            bms_activitypub_outbound_http_check_item(true),
             ['label' => 'Retired actor scheduled delivery', 'status' => $pending === 0 || !empty($runner['ok']) ? 'pass' : 'warn', 'message' => $pending === 0 ? 'No final Actor Delete work remains.' : (string)$runner['message']],
         ];
     }
@@ -215,7 +237,7 @@ function bms_activitypub_system_check_items(): array
         ['label' => 'ActivityPub owner identity', 'status' => is_array($owner) ? 'pass' : 'fail', 'message' => is_array($owner) ? 'The public Admin profile is available as the stable site actor.' : 'ActivityPub requires an active Admin account with a public Profile.'],
         ['label' => 'ActivityPub cryptography', 'status' => $openssl && $saltUsable ? 'pass' : 'fail', 'message' => $openssl && $saltUsable ? 'OpenSSL and the installation secret are available for protected signing keys.' : 'ActivityPub requires OpenSSL and a high-entropy installation security salt.'],
         ['label' => 'ActivityPub signing identity', 'status' => !empty($keyHealth['ok']) ? 'pass' : 'warn', 'message' => (string)$keyHealth['message']],
-        ['label' => 'ActivityPub outbound HTTP', 'status' => function_exists('curl_init') ? 'pass' : 'fail', 'message' => function_exists('curl_init') ? 'PHP cURL is available for signed federation requests.' : 'ActivityPub requires PHP cURL for outbound federation requests.'],
+        bms_activitypub_outbound_http_check_item(false),
         ['label' => 'ActivityPub request headers', 'status' => function_exists('getallheaders') || isset($_SERVER) ? 'pass' : 'warn', 'message' => 'Bonumark reads Signature, Signature-Input, Digest, Content-Digest, Authorization, Host, Content-Type, and Content-Length from the PHP request environment. Reverse proxies must forward them unchanged.'],
         ['label' => 'ActivityPub scheduled delivery', 'status' => !empty($runner['ok']) ? 'pass' : 'warn', 'message' => (string)$runner['message']],
         ['label' => 'ActivityPub queue consistency', 'status' => $queueIssues === [] ? 'pass' : 'warn', 'message' => $queueIssues === [] ? 'No stuck, orphaned, malformed, unsafe, or duplicate delivery rows were detected.' : count($queueIssues) . ' delivery consistency finding(s) require review in Admin ActivityPub operations.'],

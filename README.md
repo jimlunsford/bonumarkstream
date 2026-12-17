@@ -59,7 +59,7 @@ The work is split into numbered Works. Since November 25, Jim plans each one wit
 - A web server that routes Bonumark's clean URLs and blocks `_bonumark_stream/` and `scripts/` from the web. Apache and LiteSpeed use the included `.htaccess` files. For Nginx, start with the [Nginx guide](docs/server/NGINX.md).
 - Storage that PHP can write to, which the installer checks
 
-**Optional:** PHP cURL for link previews and remote media import, ZipArchive for Admin ZIP upgrades, theme ZIP installs, and ZIP exports, GD or Imagick for image cleaning and responsive sizes, and Fileinfo for checking upload types. HTTPS and regular backups of the database and files are recommended.
+**Optional:** PHP cURL, built with libcurl 7.49 or later ([Compatibility](docs/COMPATIBILITY.md#documented-floors)), for link previews and remote media import, ZipArchive for Admin ZIP upgrades, theme ZIP installs, and ZIP exports, GD or Imagick for image cleaning and responsive sizes, and Fileinfo for checking upload types. HTTPS and regular backups of the database and files are recommended.
 
 To install:
 

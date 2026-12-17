@@ -250,7 +250,7 @@ function bmr_ledger_reproduces(string $tree, array $build, string $label, bool $
         $problems[] = $label . ': its build commit ' . $build['build_commit'] . ' is not in this repository' . ($fetch ? ', and origin did not give it' : '; --fetch fetches it from origin') . '.';
         return false;
     }
-    $result = $built[$commit] ??= bmr_build($tree, $commit);
+    $result = $built[$commit] ??= bmr_build($tree, $commit, null, $fetch);
     if (!$result['ok']) {
         $problems[] = $label . ': build.sh could not build ' . $commit . ":\n    " . str_replace("\n", "\n    ", $result['error']);
         return false;

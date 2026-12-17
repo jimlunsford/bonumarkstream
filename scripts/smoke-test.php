@@ -421,7 +421,7 @@ $docsClaims = [
     ['docs/UPGRADING.md', 'Theme Health warns about each SVG image and screenshot its `theme.json` declares.', ['Theme Health lists each SVG file as a warning'], $svgWarningCheck],
     ['docs/UPGRADING.md', 'A theme that uses SVG shows a warning for each SVG image and screenshot its `theme.json` declares, and stays active.', ['shows a warning for each SVG file and stays active'], $svgWarningCheck],
     // An <img> tag whose address has no quotation marks.
-    ['docs/UPGRADING.md', "One kind of image still differs: an `<img>` tag whose address has no quotation marks, such as `<img src=/media/2026/01/harbor.jpg>`, shows in the panes, but the public page and the API's `html` field leave it out", [], ['scripts/markdown-renderer-corpus-test.php', 'An <img> tag whose address has no quotation marks shows in the editor']],
+    ['docs/UPGRADING.md', 'The panes now read a value without quotation marks as empty too, and show such a tag as written, as they show an image whose address the public page refuses.', [], ['scripts/markdown-renderer-corpus-test.php', 'An <img> tag whose address has no quotation marks is left out of the editor']],
     // A first line that is a level-1 heading.
     ['docs/UPGRADING.md', 'A first line that is a level-1 heading, `#` and a space or a tab before its text as in `# Title`, is still left out, after blank lines too, and so is a first line of just `#` with the next line of text. A first line such as `## Title` or `#tag` is not a level-1 heading, and shows.', ['A first line that starts with `#`, after blank lines too, is still left out.'], ['scripts/markdown-reference-test.php', 'ref_public("#tag\n\nBody", "<p>#tag</p>\n<p>Body</p>")']],
     // media:read: what the reference fields name, and what content can name.
@@ -440,7 +440,8 @@ $docsClaims = [
     // An image that names a library file by its upload name.
     ['docs/API.md', "wherever the image's address points: with a library file uploaded as `harbor.jpg`, `https://cdn.example.net/photos/harbor.jpg` is refused too.", ['An image whose address names no library file, such as one on another site, is kept as written.'], ['scripts/media-library-names-runtime-test.php', 'whose image names a library file by its upload name, with HTTP 422 media_name_not_allowed']],
     // The audit log.
-    ['docs/API.md', "is recorded as `idempotency_replay`, with the stored answer's status, and is shown as a success even when that answer was a failure, such as `500 server_error`.", [], ['scripts/api-request-handling-runtime-test.php', 'The same request sent again gets the stored 500, recorded as idempotency_replay with status 500 and shown as a success']],
+    ['docs/API.md', "is recorded as `idempotency_replay`, with the stored answer's status, and is shown as a success or a failure as that answer was: a stored `500 server_error` is a failure.", ['and is shown as a success even when that answer was a failure'], ['scripts/api-request-handling-runtime-test.php', 'The same request sent again gets the stored 500, recorded as idempotency_replay with status 500 and shown as a failure']],
+    ['docs/API.md', 'A status check with a token, `GET /api/v1/status`, is recorded as `status_check` once its answer is built.', [], ['scripts/api-request-handling-runtime-test.php', 'A status check whose answer ends in 500 server_error is recorded once, as status_check_error with code server_error, and not as a success']],
     ['docs/API.md', 'Each new entry removes up to 100 entries older than 90 days, the oldest first; nothing else removes them. While no entry is recorded, as while the API is off or no client uses it, older entries stay, and Recent API activity still lists the latest of them.', ['Entries are kept for 90 days, then removed.'], $auditAgeCheck],
     ['SECURITY.md', 'Each new entry removes entries older than 90 days.', ['and removes entries after 90 days.'], $auditAgeCheck],
     // Request IDs and idempotency keys.
@@ -449,18 +450,21 @@ $docsClaims = [
     ['docs/API.md', "| `client_request_id` | No | Request ID, stored with the request's audit log entry, up to 80 characters. Recent API activity does not show it. |", ['| `client_request_id` | No | Request ID shown in the audit log. |'], $requestIdShownCheck],
     ['docs/openapi/bonumark-stream-api.json', "Client request ID, stored with the request's audit log entry, up to 80 characters; Recent API activity does not show it.", ['Client request ID, shown in the audit log'], $requestIdShownCheck],
     // A post's time and hash in the read API.
-    ['docs/openapi/bonumark-stream-api.json', "On a site whose timezone is not UTC, a post published before the site's upgrade to v0.5.23 stored its time on the site's clock, and gives that clock time marked as UTC.", [], ['scripts/api-request-handling-runtime-test.php', 'A post published before the cutover gives its site-clock time marked as UTC']],
+    ['docs/openapi/bonumark-stream-api.json', "On a site whose timezone is not UTC, a post published before the site's upgrade to v0.5.23 stored its time on the site's clock, and is read on that clock, as its page reads it.", ["and gives that clock time marked as UTC."], ['scripts/api-request-handling-runtime-test.php', 'gives the moment its page shows, in UTC']],
     ['docs/openapi/bonumark-stream-api.json', "HMAC-SHA-256, in hexadecimal, of the hash Bonumark Stream stores for the post, keyed with a key made from the site's security salt. The stored hash is made from the post's Markdown body and its front matter, so this changes when either changes; a post with no stored hash uses the hash of its body.", ["SHA-256, in hexadecimal, of the post's content.", 'SHA-256, in hexadecimal, that Bonumark Stream stores for the post'], ['scripts/api-request-handling-runtime-test.php', 'content_hash is HMAC-SHA-256 of the hash stored for the post, keyed from the security salt, and not the stored hash']],
     ['docs/API.md', "It is an HMAC-SHA-256, in hexadecimal, of the hash the site stores for the post, keyed with a key made from the site's `security_salt`: compare it only with an earlier `content_hash` from the same site.", ["so it says nothing else about the post: compare it only"], ['scripts/api-request-handling-runtime-test.php', 'content_hash changes when the post changes, and is the HMAC of its new stored hash']],
-    // Without a usable salt, the key is empty.
-    ['docs/API.md', "A `security_salt` that is empty, still the placeholder from `config.sample.php`, or shorter than 32 characters makes no key, so the HMAC's key is empty", [], ['scripts/api-request-handling-runtime-test.php', 'Without a usable security salt the key is empty, and content_hash is the HMAC of the stored hash with an empty key']],
-    ['docs/openapi/bonumark-stream-api.json', "With a usable security salt it says nothing else about the post; a security salt that is empty, the config.sample.php placeholder, or shorter than 32 characters makes no key, and the HMAC's key is then empty.", ['It says nothing else about the post: compare it only'], ['scripts/api-request-handling-runtime-test.php', 'Without a usable security salt the key is empty, and content_hash is the HMAC of the stored hash with an empty key']],
-    ['docs/UPGRADING.md', "A `security_salt` that is empty, still the placeholder, or shorter than 32 characters makes no key, so the HMAC's key is empty", ['keyed from `security_salt`, and says nothing about the post.'], ['scripts/api-request-handling-runtime-test.php', 'Without a usable security salt the key is empty, and content_hash is the HMAC of the stored hash with an empty key']],
+    // Without a usable salt, the read API leaves content_hash out.
+    ['docs/API.md', "A `security_salt` that is empty, still the placeholder from `config.sample.php`, or shorter than 32 characters makes no key, so the read API leaves `content_hash` out of each post", ["so the HMAC's key is empty"], ['scripts/api-request-handling-runtime-test.php', 'the read API leaves content_hash out, in a single read and in the list']],
+    ['docs/openapi/bonumark-stream-api.json', 'Left out when the site has no usable security salt: one that is empty, the config.sample.php placeholder, or shorter than 32 characters.', ["and the HMAC's key is then empty"], ['scripts/api-request-handling-runtime-test.php', 'the read API leaves content_hash out, in a single read and in the list']],
+    ['docs/UPGRADING.md', 'Such a site now leaves `content_hash` out of each post.', [], ['scripts/api-request-handling-runtime-test.php', 'the read API leaves content_hash out, in a single read and in the list']],
     // The recipes' keys: one made from the text, or from the event, never
     // a fixed key or a time, which two requests with other text share.
     ['docs/REMOTE-POSTING-CLIENTS.md', 'client_request_id: shortcuts-, then the Hash from step 2', ['client_request_id: shortcuts-draft-001'], $requestIdKeyCheck],
     ['docs/REMOTE-POSTING-CLIENTS.md', 'Idempotency-Key: shortcuts-, then the Hash from step 2', ['Idempotency-Key: shortcuts-draft-001'], $requestIdKeyCheck],
     ['docs/REMOTE-POSTING-CLIENTS.md', '"client_request_id": "UNIQUE_ID_FROM_THE_TRIGGER"', ['"client_request_id": "ifttt-{{OccurredAt}}"'], $requestIdKeyCheck],
+    // A build starts by rebuilding the last delivered build.
+    ['CONTRIBUTING.md', 'Before it builds, `build.sh` rebuilds the last delivered build, the last entry in `BUILDS.json` with a build commit, from that commit, and refuses to build unless that ZIP has the SHA-256 and size the ledger records.',
+        ["with the build commit of the ledger's last entry, rebuilds the last delivered build. Its SHA-256 must be the ledger's."], ['scripts/release/release-tools-test.php', 'build.sh with that git refuses to build, makes no ZIP and no output folder']],
 ];
 foreach ($docsClaims as [$claimDoc, $claimSays, $claimOld, $claimSee]) {
     $claimText = $docsClaimText($claimDoc);
@@ -532,6 +536,7 @@ if ($isRepositoryTree) {
         'Run editor fidelity browser regression' => ['browser', 'fidelity'],
         'Run plain text from HTML regression test' => ['browser', 'plain text from HTML'],
         'Run sign-in lifetime text browser regression' => ['browser', 'sign-in lifetime text'],
+        'Run browser copies of two installs regression' => ['browser', 'browser copies of two installs at one address'],
         'Run refused comment and another account browser regression' => ['browser', 'a refused comment sent again after another account signs in'],
         'Run palette consistency browser regression' => ['browser', 'palette consistency'],
         'Run service worker browser regression' => ['browser', 'the service worker'],
