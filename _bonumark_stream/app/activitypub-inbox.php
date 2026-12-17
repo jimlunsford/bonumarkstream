@@ -91,11 +91,7 @@ function bms_activitypub_validate_remote_actor_document(array $document, string 
         bms_activitypub_validate_remote_url($sharedInbox, $resolver, false);
     }
     $key = bms_activitypub_public_key_from_document($document, $actorUri);
-    $profile = bms_activitypub_remote_actor_profile($document);
-    // An actor whose profile is too large to keep is refused before
-    // anything about it is stored.
-    bms_activitypub_remote_actor_profile_json($profile);
-    return [
+    $actor = [
         'actor_uri' => $actorUri,
         'actor_type' => $type,
         'preferred_username' => bms_text_substr(is_string($document['preferredUsername'] ?? null) ? trim((string)$document['preferredUsername']) : '', 0, 190),
@@ -105,14 +101,38 @@ function bms_activitypub_validate_remote_actor_document(array $document, string 
         'public_key_id' => (string)$key['id'],
         'public_key_pem' => (string)$key['public_key_pem'],
         'key_owner_uri' => (string)$key['owner'],
-        'document' => $profile,
+        'document' => bms_activitypub_remote_actor_profile($document),
     ];
+    // An actor whose profile is too large to keep is refused before
+    // anything about it is stored.
+    bms_activitypub_remote_actor_profile_json($actor['document'], bms_activitypub_remote_actor_row_bytes($actor));
+    return $actor;
 }
 
-/** The most a remote actor's stored profile may hold: 16 KiB of JSON. */
+/**
+ * The most the site keeps of a remote actor's profile: 16 KiB, its row's
+ * own columns (bms_activitypub_remote_actor_row_bytes()) and the JSON of
+ * the rest together.
+ */
 function bms_activitypub_remote_actor_profile_max_bytes(): int
 {
     return 16384;
+}
+
+/** The columns of a remote actor's row that hold its profile: its id, type, names, inboxes and key. */
+function bms_activitypub_remote_actor_row_columns(): array
+{
+    return ['actor_uri', 'actor_type', 'preferred_username', 'display_name', 'inbox_url', 'shared_inbox_url', 'public_key_id', 'public_key_pem', 'key_owner_uri'];
+}
+
+/** How many bytes of a remote actor's profile its row's own columns hold. */
+function bms_activitypub_remote_actor_row_bytes(array $actor): int
+{
+    $bytes = 0;
+    foreach (bms_activitypub_remote_actor_row_columns() as $column) {
+        $bytes += strlen((string)($actor[$column] ?? ''));
+    }
+    return $bytes;
 }
 
 /**
@@ -155,11 +175,14 @@ function bms_activitypub_remote_actor_profile(array $document): array
     return $profile;
 }
 
-/** The stored JSON of $profile, or a refusal when it is larger than 16 KiB. */
-function bms_activitypub_remote_actor_profile_json(array $profile): string
+/**
+ * The stored JSON of $profile, or a refusal when it and the $rowBytes the
+ * actor's row holds in its own columns are more than 16 KiB together.
+ */
+function bms_activitypub_remote_actor_profile_json(array $profile, int $rowBytes = 0): string
 {
     $json = $profile === [] ? '{}' : json_encode($profile, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    if (!is_string($json) || strlen($json) > bms_activitypub_remote_actor_profile_max_bytes()) {
+    if (!is_string($json) || strlen($json) + $rowBytes > bms_activitypub_remote_actor_profile_max_bytes()) {
         throw new BmsActivityPubSecurityException('The remote actor profile is too large to keep.', 502);
     }
     return $json;
@@ -239,7 +262,7 @@ function bms_activitypub_mark_remote_actor_fetch_failure(string $actorUri, Throw
 function bms_activitypub_store_remote_actor(array $actor): array
 {
     $profile = bms_activitypub_actor_is_blocked((string)$actor['actor_uri']) ? [] : bms_activitypub_remote_actor_profile(is_array($actor['document'] ?? null) ? $actor['document'] : []);
-    $documentJson = bms_activitypub_remote_actor_profile_json($profile);
+    $documentJson = bms_activitypub_remote_actor_profile_json($profile, bms_activitypub_remote_actor_row_bytes($actor));
     $sql = 'INSERT INTO ' . bms_table('activitypub_remote_actors') . ' (actor_uri, actor_type, preferred_username, display_name, inbox_url, shared_inbox_url, public_key_id, public_key_pem, key_owner_uri, document_json, fetched_at, expires_at, created_at, updated_at) '
         . 'VALUES (:actor_uri, :actor_type, :preferred_username, :display_name, :inbox_url, :shared_inbox_url, :public_key_id, :public_key_pem, :key_owner_uri, :document_json, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), UTC_TIMESTAMP(), UTC_TIMESTAMP()) '
         . 'ON DUPLICATE KEY UPDATE actor_type = VALUES(actor_type), document_json = IF(lifecycle_state = \'deleted\', \'{}\', VALUES(document_json)), lifecycle_state = IF(lifecycle_state = \'deleted\', \'deleted\', \'active\'), preferred_username = VALUES(preferred_username), display_name = VALUES(display_name), inbox_url = VALUES(inbox_url), shared_inbox_url = VALUES(shared_inbox_url), public_key_id = VALUES(public_key_id), public_key_pem = VALUES(public_key_pem), key_owner_uri = VALUES(key_owner_uri), fetched_at = UTC_TIMESTAMP(), expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR), last_fetch_status = NULL, last_fetch_error = NULL, failure_count = 0, last_failed_at = NULL, updated_at = UTC_TIMESTAMP()';
@@ -1003,8 +1026,10 @@ function bms_activitypub_domain_actor_match(string $domain): array
  * $limit of each kind of change in a run:
  * - a deleted or blocked actor keeps its row, with its profile cleared;
  * - every other stored profile holds only what the site uses
- *   (bms_activitypub_remote_actor_profile()), at most 16 KiB; one larger
- *   is cleared, and the actor's next fetch refuses it;
+ *   (bms_activitypub_remote_actor_profile()), at most 16 KiB with the
+ *   row's own columns; one larger is cleared, with the key when the
+ *   columns alone are larger, and is fetched again the next time it is
+ *   used, which refuses it if it is still too large;
  * - an actor nothing refers to (bms_activitypub_remote_actor_references(),
  *   and no delivery) is removed 30 days after it was last fetched, unless
  *   it is deleted or the owner blocked it by name. A domain block is kept
@@ -1055,21 +1080,47 @@ function bms_activitypub_tidy_remote_actors(int $limit = 200): array
         $cleared = $update->rowCount();
     }
 
-    // Profiles stored whole by earlier versions: every actor document has
-    // an inbox, and a profile never does.
-    $trim = $pdo->query('SELECT a.id FROM ' . $actors . " a WHERE a.lifecycle_state <> 'deleted' AND a.document_json LIKE '%\"inbox\"%' ORDER BY a.id ASC LIMIT " . $limit);
+    // Profiles stored whole by earlier versions (every actor document has
+    // an inbox, and a profile never does), and profiles larger than a new
+    // actor's may be. A row whose own columns alone are larger loses its
+    // key as well, and is fetched again the next time it is used, when the
+    // fetch refuses it if it is still too large.
+    $max = bms_activitypub_remote_actor_profile_max_bytes();
+    $rowBytes = implode(' + ', array_map(static fn(string $column): string => 'COALESCE(OCTET_LENGTH(a.' . $column . '), 0)', bms_activitypub_remote_actor_row_columns()));
+    $trim = $pdo->query('SELECT a.id FROM ' . $actors . " a WHERE a.lifecycle_state <> 'deleted' AND (a.document_json LIKE '%\"inbox\"%' OR " . $rowBytes . ' + OCTET_LENGTH(a.document_json) > ' . $max . ') ORDER BY a.id ASC LIMIT ' . $limit);
     $trimmed = 0;
-    $read = $pdo->prepare('SELECT document_json FROM ' . $actors . ' WHERE id = :id');
-    $write = $pdo->prepare('UPDATE ' . $actors . " SET document_json = :profile, updated_at = UTC_TIMESTAMP() WHERE id = :id AND document_json LIKE '%\"inbox\"%'");
+    $read = $pdo->prepare('SELECT * FROM ' . $actors . ' WHERE id = :id');
+    // A row changed since it was read, such as one fetched again, is left
+    // as it is.
+    $write = $pdo->prepare('UPDATE ' . $actors . ' SET document_json = :profile, public_key_pem = :pem, expires_at = IF(:expire = 1, UTC_TIMESTAMP(), expires_at), updated_at = UTC_TIMESTAMP() WHERE id = :id AND OCTET_LENGTH(document_json) = :profile_bytes AND OCTET_LENGTH(public_key_pem) = :pem_bytes');
     foreach (array_map('intval', $trim ? ($trim->fetchAll(PDO::FETCH_COLUMN) ?: []) : []) as $id) {
         $read->execute(['id' => $id]);
-        $document = json_decode((string)$read->fetchColumn(), true, bms_activitypub_json_max_depth());
-        try {
-            $profile = bms_activitypub_remote_actor_profile_json(is_array($document) && !array_is_list($document) ? bms_activitypub_remote_actor_profile($document) : []);
-        } catch (BmsActivityPubSecurityException $e) {
-            $profile = '{}';
+        $row = $read->fetch();
+        if (!is_array($row)) {
+            continue;
         }
-        $write->execute(['profile' => $profile, 'id' => $id]);
+        $stored = (string)$row['document_json'];
+        $storedPem = (string)$row['public_key_pem'];
+        $columns = bms_activitypub_remote_actor_row_bytes($row);
+        $pem = $storedPem;
+        $expire = 0;
+        if ($columns > $max) {
+            $profile = '{}';
+            $pem = '';
+            $expire = 1;
+        } else {
+            // A stored profile is its own profile.
+            $document = json_decode($stored, true, bms_activitypub_json_max_depth());
+            try {
+                $profile = bms_activitypub_remote_actor_profile_json(bms_activitypub_remote_actor_profile(is_array($document) && !array_is_list($document) ? $document : []), $columns);
+            } catch (BmsActivityPubSecurityException $e) {
+                $profile = '{}';
+            }
+        }
+        if ($profile === $stored && $pem === $storedPem) {
+            continue;
+        }
+        $write->execute(['profile' => $profile, 'pem' => $pem, 'expire' => $expire, 'id' => $id, 'profile_bytes' => strlen($stored), 'pem_bytes' => strlen($storedPem)]);
         $trimmed += $write->rowCount();
     }
 

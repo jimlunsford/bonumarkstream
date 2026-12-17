@@ -11,16 +11,18 @@
  * - a network past its limit, 300 activities in ten minutes, gets 429
  *   before the site fetches or stores a new actor's profile;
  * - a stored profile keeps only what the site reads from it, the avatar
- *   and the signature algorithms, at most 16 KiB, and the site reads them
- *   as from the whole document; a profile whose kept parts are larger is
- *   refused;
+ *   and the signature algorithms, and the site reads them as from the
+ *   whole document; with the name, the inboxes and the key, it is at most
+ *   16 KiB, and a profile whose kept parts are larger, its key included,
+ *   is refused;
  * - one network adds at most 5,000 new actors a day; past that, 429, while
  *   actors the site knows keep working, a new key included;
  * - the scheduled task ActivityPub remote actors removes an actor nothing
  *   refers to 30 days after it was last fetched, keeps a deleted or blocked
  *   actor's row with its profile cleared, and brings profiles stored whole
  *   down to what the site keeps, a batch at a time, while the Following
- *   page, the followers and the deliveries read the same.
+ *   page, the followers and the deliveries read the same; a row stored
+ *   with a key larger than that loses it and is fetched again.
  *
  * BMS_ACTIVITYPUB_REMOTE_ACTORS_TEST_SOURCE optionally selects the
  * application tree to test, for example a checkout of an earlier commit.
@@ -90,7 +92,15 @@ $keptKeys = static function (array $row): array {
     $document = json_decode((string)($row['document_json'] ?? ''), true);
     return is_array($document) ? array_keys($document) : ['(not JSON)'];
 };
-$onlyProfile = static fn(array $row): bool => array_diff($keptKeys($row), ['icon', 'signatureAlgorithms']) === [] && strlen((string)($row['document_json'] ?? '')) <= 16384;
+// What a row keeps of a profile: its own columns and the JSON of the rest.
+$keptBytes = static function (array $row): int {
+    $bytes = strlen((string)($row['document_json'] ?? ''));
+    foreach (['actor_uri', 'actor_type', 'preferred_username', 'display_name', 'inbox_url', 'shared_inbox_url', 'public_key_id', 'public_key_pem', 'key_owner_uri'] as $column) {
+        $bytes += strlen((string)($row[$column] ?? ''));
+    }
+    return $bytes;
+};
+$onlyProfile = static fn(array $row): bool => array_diff($keptKeys($row), ['icon', 'signatureAlgorithms']) === [] && $keptBytes($row) <= 16384;
 $runTask = static function (): ?array {
     $handlers = bms_scheduled_task_handlers();
     return isset($handlers['activitypub_remote_actors']) ? ($handlers['activitypub_remote_actors']['handler'])(['source' => 'manual']) : null;
@@ -163,6 +173,23 @@ bts_section('A stored profile keeps what the site reads, and reads the same', st
     $response = $send($flag($padded, '1'), '198.51.100.99');
     bts_check($response['status'] === 502, 'A profile whose avatar address is larger than 16 KiB is refused (' . bts_show($response) . ')');
     bts_check($stored($padded) === [], 'Nothing of it is stored');
+
+    // A key with text before it, which OpenSSL reads past, to more than
+    // 16 KiB; then an avatar and a key each smaller, but larger together.
+    $paddedKey = 'https://shapes.example/users/padded-key';
+    $document = $base($paddedKey);
+    $document['publicKey']['publicKeyPem'] = str_repeat("Text before the key, never read.\n", 520) . $keys['public'];
+    $actor($paddedKey, 0, $document);
+    $response = $send($flag($paddedKey, '1'), '198.51.100.98');
+    bts_check($response['status'] === 502, 'A profile whose key is larger than 16 KiB is refused (' . bts_show($response) . ')');
+    bts_check($stored($paddedKey) === [], 'Nothing of it is stored');
+    $together = 'https://shapes.example/users/together';
+    $document = ['icon' => str_repeat(' ', 9000) . 'https://media.example/together.png'] + $base($together);
+    $document['publicKey']['publicKeyPem'] = str_repeat("Text before the key, never read.\n", 240) . $keys['public'];
+    $actor($together, 0, $document);
+    $response = $send($flag($together, '1'), '198.51.100.97');
+    bts_check($response['status'] === 502, 'A profile whose avatar and key are larger than 16 KiB together is refused (' . bts_show($response) . ')');
+    bts_check($stored($together) === [], 'Nothing of it is stored');
 });
 
 bts_section('One network adds at most 5,000 new actors a day', static function () use ($actor, $send, $flag, $stored, &$fetches): void {
@@ -351,6 +378,26 @@ bts_section('The scheduled task trims profiles stored whole, a batch at a time, 
     bts_check($after['following'] === $before['following'], 'The Following page shows the same posts, names and avatars');
     bts_check($after['followers'] === $before['followers'], 'The followers read the same');
     bts_check($after['deliveries'] === $before['deliveries'], 'Deliveries go to the same inboxes, with the same signatures (' . count($after['deliveries']) . ' inboxes)');
+});
+
+bts_section('The scheduled task clears a stored key larger than a profile may be, and the actor is fetched again', static function () use ($actor, $send, $flag, $keys, $stored, $keptBytes, $runTask): void {
+    $now = gmdate('Y-m-d H:i:s');
+    $actorUri = 'https://whole.example/users/padded-key';
+    $document = rax_profile($actorUri, $keys['public']);
+    $document['publicKey']['publicKeyPem'] = str_repeat("Text before the key, never read.\n", 600) . $keys['public'];
+    $id = rax_stored_actor($actorUri, $document, 2);
+    rax_insert('activitypub_followers', ['remote_actor_id' => $id, 'actor_uri' => $actorUri, 'follow_activity_uri' => $actorUri . '/follows/1', 'follow_receipt_id' => 0, 'state' => 'accepted', 'followed_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
+    $before = $keptBytes($stored($actorUri));
+    $result = $runTask();
+    $row = $stored($actorUri);
+    bts_check(($row['public_key_pem'] ?? null) === '' && ($row['document_json'] ?? null) === '{}', 'The row keeps neither its key nor its profile (' . number_format($before) . ' bytes, then ' . number_format($keptBytes($row)) . '; ' . bts_show($result) . ')');
+    bts_check($row !== [] && strtotime((string)$row['expires_at'] . ' UTC') <= time(), 'The row keeps its follower, and is due to be fetched again');
+    $actor($actorUri, 0, rax_profile($actorUri, $keys['public']));
+    $response = $send($flag($actorUri, '1'), '198.51.100.96');
+    $row = $stored($actorUri);
+    bts_check($response['status'] === 202 && trim((string)($row['public_key_pem'] ?? '')) === trim($keys['public']), 'Its next activity fetches it again, with its key as servers send it, and is taken (' . bts_show($response) . ')');
+    $again = $runTask();
+    bts_check(($again['count'] ?? null) === 0, 'Run again, the task changes nothing (' . bts_show($again) . ')');
 });
 
 bts_finish('ActivityPub remote actors test');
