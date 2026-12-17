@@ -3,7 +3,9 @@
 // that install has signed the browser out, put it back once signed in again,
 // and each install is signed out in turn. Then copies an earlier version
 // kept under keys with no path are put back by the first install to open
-// its composer and Quick edit. Records the browser's storage at each step. Started by scripts/browser-copies-installs-runtime-test.php,
+// its composer and Quick edit. Last, the root install's editor is opened
+// through a second folder name, /alias, and the root is signed out from its
+// own Admin. Records the browser's storage at each step. Started by scripts/browser-copies-installs-runtime-test.php,
 // which seeds the records and checks the results. Every wait has a time
 // limit, and a wait that runs out says what it was waiting for.
 const {chromium} = require('playwright-core');
@@ -187,6 +189,20 @@ const within = async (what, promise) => {
       });
       await point(install + '-after-earlier-copies', seen);
     }
+
+    // The root install opened through a second folder name, /alias, too:
+    // its editor there names a key with that folder's path. Then the root
+    // is signed out from its own Admin, at its base path.
+    await within('the editor of root through /alias', page.goto(origin + '/alias/admin/edit.php?id=' + installs.root.postId));
+    result.editorKeys.alias = await page.locator('input[name="autosave_key"]').first().inputValue();
+    await page.evaluate((key) => {
+      window.localStorage.setItem(key, JSON.stringify({title: 'Same Id Post', slug: 'same-id-post', markdown: 'A copy of ' + key + '.', savedAt: new Date().toISOString(), source: 'browser'}));
+    }, result.editorKeys.alias);
+    await point('alias-kept', {at: new URL(page.url()).pathname});
+    await within('the Admin of root', page.goto(installs.root.base + '/admin/index.php'));
+    await within('signing out of root, after /alias', Promise.all([page.waitForNavigation(), page.locator('.admin-sidebar-logout button[type=submit]').click()]));
+    await within('the sign-in page of root to finish the sign-out, after /alias', page.waitForFunction(() => window.location.hash === ''));
+    await point('alias-signed-out', {landedAt: new URL(page.url()).pathname, rootSignedIn: await signedIn('root')});
 
     await context.close();
   } finally {

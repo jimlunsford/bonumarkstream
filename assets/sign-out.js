@@ -2,7 +2,7 @@
 // browser (bonumark-autosave: keys; see assets/editor.js, assets/admin.js and
 // assets/stream-owner.js), once the server has signed this browser out.
 // Another install at the same address keeps its copies, and nothing else in
-// this browser's storage is touched.
+// this browser's storage is touched but this script's own note (below).
 //
 // A sign-out form (data-sign-out) sends a random code, also kept in this
 // tab's sessionStorage. Only after a successful sign-out does the server send
@@ -16,17 +16,21 @@
   var STORE = 'bonumark-sign-out';
   var FRAGMENT = '#bonumark-signed-out=';
   var COPY = 'bonumark-autosave:';
+  var NOTE = 'bonumark-sign-out-every-copy:';
+
+  var script = document.currentScript || document.querySelector('script[src*="assets/sign-out.js"]');
+  // Whether the page says the web server runs this install from another
+  // folder than its base path (data-every-copy), as when the base path was
+  // changed by hand or the page was opened through a second folder name:
+  // the editor's keys then carry the server's path, not the base path, and
+  // cannot be told apart from another install's.
+  var everyCopy = !!(script && script.hasAttribute('data-every-copy'));
 
   // This install's base path, such as / or /blog/: the folder that holds
   // assets/, read from this script's own address. It is read in both of the
   // forms a path can take, as sent and with its %-escapes decoded, as the
-  // editor's keys can carry either. null when it cannot be read, and when
-  // the page says the web server runs this install from another folder
-  // than its base path (data-every-copy): the editor's keys then carry the
-  // server's path, not the base path, and cannot be told apart.
-  var installPaths = (function () {
-    var script = document.currentScript || document.querySelector('script[src*="assets/sign-out.js"]');
-    if (script && script.hasAttribute('data-every-copy')) { return null; }
+  // editor's keys can carry either. null when it cannot be read.
+  var basePaths = (function () {
     try {
       var match = /^(\/(?:.*\/)?)assets\/sign-out\.js$/.exec(new URL(script.getAttribute('src'), window.location.href).pathname);
       if (!match) { return null; }
@@ -41,17 +45,33 @@
     }
   }());
 
+  // The paths this install's copies are told by: null, so that every copy
+  // goes, when the base path cannot be read or the page is marked
+  // data-every-copy.
+  var installPaths = everyCopy ? null : basePaths;
+
+  // A page so marked notes, for this install, that the next sign-out in
+  // this browser deletes every copy: one opened through a second folder
+  // name keeps the editor's copies under that folder's path, and the page a
+  // sign-out lands on, at the base path, cannot see them.
+  if (everyCopy && basePaths !== null) {
+    try {
+      window.localStorage.setItem(NOTE + basePaths[0], '1');
+    } catch (error) {}
+  }
+
   // Whether key is a copy this install keeps: the editor's, under the path
   // of an Admin page of this install (<path>admin/...), or the composer's or
   // Quick edit's, under the base path itself (<path>:composer and
   // <path>:quick-edit:<id>). A copy whose key carries no path, from a build
   // before these keys carried one, cannot be told apart and is deleted, as
   // it always was. So is every copy when the base path cannot be read, or
-  // the page says the editor's keys do not carry it.
-  function isThisInstallsCopy(key) {
+  // the page, or one opened since the last sign-out, says the editor's keys
+  // do not carry it (every).
+  function isThisInstallsCopy(key, every) {
     if (!key || key.indexOf(COPY) !== 0) { return false; }
     var rest = key.slice(COPY.length);
-    if (rest.charAt(0) !== '/' || installPaths === null) { return true; }
+    if (rest.charAt(0) !== '/' || installPaths === null || every) { return true; }
     return installPaths.some(function (path) {
       return rest.indexOf(path + 'admin/') === 0 || rest.indexOf(path + ':') === 0;
     });
@@ -96,11 +116,19 @@
     } catch (error) {}
     if (sent !== null && /^[0-9a-f]{32}$/.test(code) && code === sent) {
       try {
+        var every = basePaths !== null && basePaths.some(function (path) {
+          return window.localStorage.getItem(NOTE + path) !== null;
+        });
         for (var index = window.localStorage.length - 1; index >= 0; index -= 1) {
           var key = window.localStorage.key(index);
-          if (isThisInstallsCopy(key)) {
+          if (isThisInstallsCopy(key, every)) {
             window.localStorage.removeItem(key);
           }
+        }
+        if (basePaths !== null) {
+          basePaths.forEach(function (path) {
+            window.localStorage.removeItem(NOTE + path);
+          });
         }
       } catch (error) {}
     }

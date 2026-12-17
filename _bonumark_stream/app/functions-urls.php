@@ -21,12 +21,15 @@ function bms_base_path(): string
 
 /**
  * Whether the web server runs this install from the folder its base path
- * names. Only a base path changed by hand names another, such as behind a
- * proxy that changes the path. The editor's copies in the browser carry the
- * path the server gives its Admin page (bms_editor_autosave_key()), and the
- * composer's and Quick edit's the base path: where the two differ, the
- * pages that load assets/sign-out.js tell it so (data-every-copy), and
- * signing out deletes every copy, as it did before copies carried a path.
+ * names. It runs it from another when the base path was changed by hand,
+ * such as behind a proxy that changes the path, or when the page was opened
+ * through a second folder name for the install, such as a symbolic link to
+ * its folder. The editor's copies in the browser carry the path the server
+ * gives its Admin page (bms_editor_autosave_key()), and the composer's and
+ * Quick edit's the base path: where the two differ, the pages that load
+ * assets/sign-out.js tell it so (data-every-copy), and the next sign-out
+ * from this install in that browser deletes every copy, as it did before
+ * copies carried a path.
  */
 function bms_request_at_base_path(): bool
 {

@@ -29,15 +29,20 @@
  * - with no install keeping copies of its own, the first to open its
  *   composer and Quick edit, the root, puts an earlier version's copies
  *   back and keeps them under its own keys from then on, and /blog, opened
- *   next, has none to put back.
+ *   next, has none to put back;
+ * - the root install's editor opened through a second folder name, /alias,
+ *   keeps its copy under that folder's path, and its page notes that the
+ *   next sign-out deletes every copy: signing out of the root from its own
+ *   Admin then deletes every copy, that one included.
  *
  * Throughout, another application's key stays.
  *
- * Where the base path names another folder than the one the web server runs
- * the install from, as only a base path changed by hand can, the sign-in and
- * account pages, where a sign-out lands, mark the sign-out script
- * data-every-copy: the editor's keys carry the server's path, so signing out
- * deletes every copy, as before (scripts/sign-out-copies-test.js).
+ * Where the web server runs a page from another folder than the base path
+ * names, as when the base path was changed by hand, such as behind a proxy
+ * that changes the path, or the page was opened through a second folder
+ * name, the page marks the sign-out script data-every-copy: the editor's
+ * keys carry the server's path, so the next sign-out deletes every copy, as
+ * before (scripts/sign-out-copies-test.js).
  *
  * BMS_BROWSER_COPIES_TEST_SOURCE optionally selects the application tree to
  * test, for example a checkout of an earlier commit. Requires Chrome and the
@@ -96,13 +101,18 @@ bts_section('Browser copies of two installs at one address', static function () 
     if (!bts_wait_for_address($address)) {
         throw new RuntimeException('The server for the two installs did not start.');
     }
+    // The root install answers at /alias too, a second folder name for it.
+    if (!symlink(bts_site($root)['root'], bts_site($root)['docroot'] . '/alias')) {
+        throw new RuntimeException('Could not give the root install a second folder name.');
+    }
 
     @mkdir($report, 0700, true);
     $log = $report . '/browser.log';
     $run = bts_command(['node', __DIR__ . '/browser-copies-installs-browser-test.cjs', bts_site($root)['origin'], BTS_OWNER_PASSWORD, $report, (string)json_encode($installs, JSON_UNESCAPED_SLASHES)], $log, 240);
+    @unlink(bts_site($root)['docroot'] . '/alias');
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = is_array($result['points'] ?? null) ? $result['points'] : [];
-    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out', 'root-after-earlier-copies', 'blog-after-earlier-copies'];
+    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out', 'root-after-earlier-copies', 'blog-after-earlier-copies', 'alias-kept', 'alias-signed-out'];
     if (!bts_check($run['status'] === 0 && array_keys($points) === $expected, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 240 seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
@@ -181,6 +191,16 @@ bts_section('Browser copies of two installs at one address', static function () 
     $seen = is_array($points['blog-after-earlier-copies'] ?? null) ? $points['blog-after-earlier-copies'] : [];
     bts_check(($seen['composer'] ?? 'missing') === '' && ($seen['composerNote'] ?? 'missing') === '' && ($seen['quickEditOpen'] ?? true) === false && !str_contains((string)($seen['quickEdit'] ?? $earlierTexts['Quick edit']), $earlierTexts['Quick edit']), 'The /blog install, opened next, puts back neither: its composer opens empty and its Quick edit stays closed');
     bts_check($copies('blog-after-earlier-copies') === $took, 'The root install still keeps both once /blog has opened its composer and Quick edit (' . $show($copies('blog-after-earlier-copies')) . ')');
+
+    // The root install opened through a second folder name, /alias.
+    $aliasKey = (string)($result['editorKeys']['alias'] ?? 'missing');
+    $kept = $copies('alias-kept');
+    $note = 'bonumark-sign-out-every-copy:/';
+    bts_check(str_starts_with($aliasKey, 'bonumark-autosave:/alias/admin/edit.php:') && isset($kept[$aliasKey]) && ($points['alias-kept']['local'][$note] ?? null) === '1',
+        'Opened through a second folder name, /alias, the root install\'s editor keeps its copy under that folder\'s path, and its page notes that the next sign-out deletes every copy (' . $aliasKey . '; ' . $show($kept) . ')');
+    $after = $copies('alias-signed-out');
+    bts_check(($points['alias-signed-out']['rootSignedIn'] ?? true) === false && $after === [] && !array_key_exists($note, (array)($points['alias-signed-out']['local'] ?? [])),
+        'Signing out of the root from its own Admin then deletes every copy, the one under /alias included, and the note (' . $show($after) . ')');
 
     foreach ($expected as $point) {
         bts_check(($points[$point]['local']['another-application:setting'] ?? null) === 'keep me', 'At ' . $point . ', another application\'s key is untouched');

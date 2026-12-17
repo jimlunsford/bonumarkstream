@@ -18,6 +18,10 @@ const vm = require('node:vm');
 //   the editor's keys carry the server's path, not the base path: a
 //   sign-out deletes every copy, as before copies carried a path, and
 //   keeps another application's keys.
+// - A page so marked, such as the root install's editor opened through a
+//   second folder name, notes it for the install, and the next sign-out,
+//   which lands at the base path, deletes every copy and the note. The
+//   note is that install's alone.
 // - With a code this tab did not send, nothing is deleted.
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'sign-out.js'), 'utf8');
@@ -42,15 +46,15 @@ class Storage {
   sorted() { return Array.from(this.entries.keys()).sort(); }
 }
 
-// Runs assets/sign-out.js on the page a sign-out lands on, whose sign-out
-// script is at src with attributes, and answers the keys left.
-function signOut(src, attributes = {}, code = CODE) {
+// Runs assets/sign-out.js on a page at pagePath, whose sign-out script is
+// at src with attributes, with the browser's storage local. With code, the
+// page is the one a sign-out lands on. Answers local.
+function load(src, attributes, local, pagePath, code) {
   const script = {
     getAttribute: (name) => (name === 'src' ? src : (Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null)),
     hasAttribute: (name) => name === 'src' || Object.prototype.hasOwnProperty.call(attributes, name),
   };
-  const href = 'https://example.test' + src.replace(/assets\/sign-out\.js$/, 'admin/login.php') + '#bonumark-signed-out=' + code;
-  const local = new Storage(keys);
+  const href = 'https://example.test' + pagePath + (code ? '#bonumark-signed-out=' + code : '');
   const window = {
     location: {href, hash: new URL(href).hash, pathname: new URL(href).pathname, search: ''},
     localStorage: local,
@@ -60,7 +64,13 @@ function signOut(src, attributes = {}, code = CODE) {
   };
   const document = {currentScript: script, querySelector: () => script, addEventListener() {}};
   vm.runInNewContext(source, {window, document, URL});
-  return local.sorted();
+  return local;
+}
+
+// Runs assets/sign-out.js on the page a sign-out lands on, whose sign-out
+// script is at src with attributes, and answers the keys left.
+function signOut(src, attributes = {}, code = CODE, entries = keys) {
+  return load(src, attributes, new Storage(entries), src.replace(/assets\/sign-out\.js$/, 'admin/login.php'), code).sorted();
 }
 
 let failures = 0;
@@ -79,8 +89,22 @@ check(same(left, ['another-application:setting', 'bonumark-autosave:/blog/:compo
 left = signOut('/blog/assets/sign-out.js', {'data-every-copy': ''});
 check(same(left, ['another-application:setting']),
   'Marked data-every-copy, signing out deletes every copy, the editor\'s under the path the server gives its Admin page included, and keeps another application\'s key', left.join(', '));
-left = signOut('/blog/assets/sign-out.js', {'data-every-copy': ''}, 'ffffffffffffffffffffffffffffffff');
+left = signOut('/blog/assets/sign-out.js', {'data-every-copy': ''}, 'ffffffffffffffffffffffffffffffff').filter((key) => key.indexOf('bonumark-sign-out-every-copy:') !== 0);
 check(same(left, Object.keys(keys).sort()), 'With a code this tab did not send, nothing is deleted', left.join(', '));
 
-console.log('Sign-out copies test: ' + (4 - failures) + ' passed, ' + failures + ' failed.');
+// The root install's editor opened through a second folder name, /alias.
+const ALIAS = 'bonumark-autosave:/alias/admin/edit.php:file:harbor.md';
+const NOTE = 'bonumark-sign-out-every-copy:/';
+const local = load('/assets/sign-out.js', {'data-every-copy': ''}, new Storage(Object.assign({}, keys, {[ALIAS]: 'The root editor\'s copy, opened through /alias.'})), '/alias/admin/edit.php', null);
+check(local.getItem(NOTE) === '1' && same(local.sorted().filter((key) => key !== NOTE), Object.keys(keys).concat([ALIAS]).sort()),
+  'Opened through a second folder name and marked data-every-copy, the root\'s editor page notes that the next sign-out deletes every copy, and deletes nothing', local.sorted().join(', '));
+load('/assets/sign-out.js', {}, local, '/admin/login.php', CODE);
+left = local.sorted();
+check(same(left, ['another-application:setting']),
+  'The next sign-out, which lands at the root\'s base path, deletes every copy, the one kept under the second folder\'s path included, and the note', left.join(', '));
+left = signOut('/blog/assets/sign-out.js', {}, CODE, Object.assign({}, keys, {[NOTE]: '1'}));
+check(same(left, ['another-application:setting', 'bonumark-autosave:/:composer', 'bonumark-autosave:/admin/edit.php:file:harbor.md', NOTE]),
+  'The note is the root\'s: signing out of /blog at its base path still deletes only the copies /blog keeps, and leaves the note', left.join(', '));
+
+console.log('Sign-out copies test: ' + (7 - failures) + ' passed, ' + failures + ' failed.');
 process.exit(failures === 0 ? 0 : 1);
