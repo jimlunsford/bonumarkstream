@@ -1107,6 +1107,13 @@
       ]
     },
     {
+      "name": "Run migration 0044 upgrade test",
+      "seconds": {"php81-mysql": 2, "php81-mariadb": 1, "php83-mysql": 2, "php83-mariadb": 1, "php84-mariadb": 1, "php85-mysql": 2},
+      "run": [
+        "php scripts/version-setting-upgrade-test.php"
+      ]
+    },
+    {
       "name": "Run entry points test on a fresh and an upgraded site",
       "seconds": {"php81-mysql": 37, "php81-mariadb": 29, "php83-mysql": 30, "php83-mariadb": 30, "php84-mariadb": 33, "php85-mysql": 31},
       "needs": ["earlier sources"],

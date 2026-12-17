@@ -956,8 +956,10 @@ function bts_site_start(array $options = []): string
             bms_database_require_supported($pdo);
             bms_install_schema($pdo, $prefix);
             $insert = $pdo->prepare('INSERT INTO `' . $prefix . 'settings` (setting_key, setting_value, updated_at) VALUES (?, ?, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+            // The installer stores neither of these: migrations 0029 and 0044
+            // remove them.
             foreach (bms_config() as $key => $value) {
-                if (is_string($value) && $key !== 'mail_sendmail_path') {
+                if (is_string($value) && $key !== 'mail_sendmail_path' && $key !== 'version') {
                     $insert->execute([$key, $value]);
                 }
             }
