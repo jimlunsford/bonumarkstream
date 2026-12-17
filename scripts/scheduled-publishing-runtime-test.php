@@ -17,7 +17,9 @@
  *   they are tried after the others. A run that stops at its limit before
  *   it reaches them names them all the same, and keeps naming a post it
  *   named for another reason until a run tries it again. A post moved to a
- *   later time is no longer named.
+ *   later time is no longer named, nor one whose slug no published post has
+ *   any more. The list keeps 20 posts, those named for another reason
+ *   first.
  * - Quick Edit and the editor show a scheduled time to the minute. Saving
  *   either without changing that minute keeps the stored time's seconds,
  *   as the Remote API stores them, so the post is not published early. In
@@ -322,6 +324,33 @@ bts_section('A due post that cannot be published is skipped', static function ()
     sort($all);
     bts_check(($sixth['published'] ?? null) === 1 && $post($before['early'])['status'] === 'published' && (($sixth['named'] ?? null) === $all),
         'A run with a limit of one that skips a post due before it, then publishes another, still names it with the others (' . bts_show($sixth) . ')');
+
+    // Once no published post has a named post's slug, the Dashboard no
+    // longer names it, though a run that stops at its limit does not get to
+    // it. One published post's slug is changed, and another goes back to
+    // the drafts.
+    $prefix = bts_site($site)['prefix'];
+    bts_pdo()->exec('UPDATE `' . $prefix . "posts` SET slug = 'reef-2-changed' WHERE id = " . $reef['published-2']);
+    bts_pdo()->exec('UPDATE `' . $prefix . "posts` SET status = 'draft' WHERE id = " . $reef['published-3']);
+    $seed(['earliest' => ['reef-earliest', 'Reef earliest', 'scheduled', -40]]);
+    $seventh = $run(1);
+    $stillNamed = [$reef['stuck-4'], $reef['stuck-5'], $ids['stuck'], $odd, $before['odd-first']];
+    sort($stillNamed);
+    bts_check(($seventh['published'] ?? null) === 1 && $post($reef['stuck-2'])['status'] === 'scheduled' && $post($reef['stuck-3'])['status'] === 'scheduled' && (($seventh['named'] ?? null) === $stillNamed),
+        'Once a published post\'s slug is changed and another goes back to the drafts, a run with a limit of one that does not get to the two posts they held no longer names them, and names the five others (' . bts_show($seventh) . ')');
+
+    // With 20 or more due posts a published post's slug holds, the list of
+    // 20 still names the posts named for another reason.
+    $many = [];
+    for ($n = 1; $n <= 20; $n++) {
+        $many['published-' . $n] = ['shoal-' . $n, 'Shoal ' . $n . ', published', 'published', 0];
+        $many['stuck-' . $n] = ['shoal-' . $n, 'Shoal ' . $n . ', scheduled', 'scheduled', -60 - $n];
+    }
+    $seed($many + ['first' => ['shoal-first', 'Shoal first', 'scheduled', -90]]);
+    $eighth = $run(1);
+    $listed = $eighth['named'] ?? [];
+    bts_check(($eighth['published'] ?? null) === 1 && count($listed) === 20 && in_array($odd, $listed, true) && in_array($before['odd-first'], $listed, true),
+        'With 23 such posts due, a run with a limit of one names 20 posts, the two named for another reason among them (' . bts_show($eighth) . ')');
 });
 
 bts_section('Quick Edit and the editor keep a scheduled time\'s seconds', static function () use ($site, &$owner, $post, $send, $form): void {
