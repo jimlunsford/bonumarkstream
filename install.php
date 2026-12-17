@@ -2,6 +2,7 @@
 require_once __DIR__ . '/_bonumark_stream/app/database.php';
 require_once __DIR__ . '/_bonumark_stream/app/install-key.php';
 require_once __DIR__ . '/_bonumark_stream/app/appearance.php';
+require_once __DIR__ . '/_bonumark_stream/app/outbound-request.php';
 
 bms_send_security_headers();
 
@@ -483,7 +484,7 @@ if ($step === 'welcome') {
         <li>Database compatibility: MySQL 8.0+ or MariaDB 10.6+ (use a vendor-supported release in production)</li>
         <?php $webServer = bms_web_server_capability(); ?>
         <li>Web server: <?= htmlspecialchars((string)($webServer['label'] ?? 'Unknown'), ENT_QUOTES, 'UTF-8') ?><?= !empty($webServer['software']) ? ' (' . htmlspecialchars((string)$webServer['software'], ENT_QUOTES, 'UTF-8') . ')' : '' ?></li>
-        <li>PHP cURL: <?= function_exists('curl_init') ? 'available for link previews and remote media' : 'optional feature unavailable' ?></li>
+        <li>PHP cURL: <?= htmlspecialchars(bms_outbound_curl_requirement(), ENT_QUOTES, 'UTF-8') ?></li>
         <li>ZipArchive: <?= class_exists('ZipArchive') ? 'available for ZIP management/export features' : 'optional feature unavailable' ?></li>
         <li>Config writable: <?= is_writable(bms_root_path()) ? 'yes' : 'no' ?></li>
         <?php $probe = bms_probe_private_folder_exposure(); ?>

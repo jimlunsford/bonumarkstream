@@ -36,10 +36,11 @@ final class BmsOutboundRequestException extends RuntimeException
      * $reason says what was refused or failed:
      *   url, scheme, host, credentials, fragment, port   the URL
      *   local_name, unresolved, not_public                its host
-     *   curl, curl_version, init, transfer, too_large, headers_too_large, connected_address, response
+     *   curl, curl_version, init, options, transfer, too_large, headers_too_large, connected_address, response
      *                                                     the request: curl is PHP's
      *                                                     cURL missing, curl_version a
-     *                                                     cURL older than libcurl 7.49
+     *                                                     cURL older than libcurl 7.49,
+     *                                                     options an option cURL refused
      *   redirect_location, redirect_form, redirect_limit  a redirect
      * $curlReason is cURL's general description of a transfer error, which
      * names no local file; $partial, for a transfer that failed after part
@@ -200,6 +201,24 @@ function bms_outbound_curl_state(): string
     return defined('CURLOPT_CONNECT_TO') ? 'ready' : 'old';
 }
 
+/**
+ * What the installer's requirements say of PHP's cURL, by
+ * bms_outbound_curl_state(): link previews and remote media imports use it
+ * only with libcurl 7.49 or later.
+ */
+function bms_outbound_curl_requirement(): string
+{
+    $state = bms_outbound_curl_state();
+    if ($state === 'ready') {
+        return 'available for link previews and remote media';
+    }
+    if ($state === 'old') {
+        $version = bms_outbound_libcurl_version();
+        return 'built with ' . ($version !== '' ? 'libcurl ' . $version : 'a libcurl') . ', older than 7.49, so link previews and remote media are unavailable';
+    }
+    return 'optional feature unavailable';
+}
+
 /** The version of libcurl PHP's cURL was built against, or '' when it does not say. */
 function bms_outbound_libcurl_version(): string
 {
@@ -270,7 +289,7 @@ function bms_outbound_curl_transport(array $target, array $request): array
     if ($curl === false) {
         throw new BmsOutboundRequestException('init');
     }
-    curl_setopt_array($curl, [
+    $options = [
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_HTTPHEADER => array_values(array_map('strval', (array)($request['headers'] ?? []))),
         CURLOPT_RETURNTRANSFER => false,
@@ -310,9 +329,18 @@ function bms_outbound_curl_transport(array $target, array $request): array
             $responseBody .= $chunk;
             return strlen($chunk);
         },
-    ]);
+    ];
     if ($method !== 'GET' && $body !== '') {
-        curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
+        $options[CURLOPT_POSTFIELDS] = $body;
+    }
+    // cURL stops at the first option it refuses and leaves the rest unset,
+    // such as CURLOPT_CONNECT_TO where PHP was built with a libcurl that has
+    // it but runs with an older one. Such a request is not made: it is
+    // refused with cURL's description of why.
+    if (curl_setopt_array($curl, $options) !== true) {
+        $errno = curl_errno($curl);
+        unset($curl);
+        throw new BmsOutboundRequestException('options', $errno > 0 ? rtrim(trim((string)curl_strerror($errno)), '.') : '');
     }
     $ok = curl_exec($curl);
     $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);

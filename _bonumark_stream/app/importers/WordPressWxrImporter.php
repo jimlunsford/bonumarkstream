@@ -120,8 +120,9 @@ class BMS_WordPressWxrImporter implements BMS_ImporterInterface
         if ($featuredImageCount > 0) {
             $result->addWarning('Detected ' . $featuredImageCount . ' WordPress featured image reference(s). Choose Import media into Media during confirmation to copy supported images into Bonumark Stream.');
         }
-        if ($remoteImageReferenceCount > 0 && !function_exists('curl_init')) {
-            $result->addWarning('This server does not have the PHP cURL extension enabled. Remote WordPress media import will fail until cURL is enabled by the host.');
+        $curlWarning = $remoteImageReferenceCount > 0 ? bms_import_remote_media_curl_warning('WordPress') : '';
+        if ($curlWarning !== '') {
+            $result->addWarning($curlWarning);
         }
         if ($skippedNonPosts > 0) {
             $result->addWarning('Skipped ' . $skippedNonPosts . ' non-post WordPress item(s), including pages, revisions, menu items, and attachments used only for media URL lookup.');
