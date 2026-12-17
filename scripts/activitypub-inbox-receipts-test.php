@@ -19,7 +19,8 @@
  * - the Accept quotes the Follow's id, type, actor and object, and a reply
  *   is shown, or not, as the whole activity says;
  * - one network adds at most 1,000 new replies a day; past that, 429, and
- *   an activity that adds no reply gives its place back;
+ *   an activity that adds no reply gives its place back; a reply to a
+ *   reply stored while the request was under way takes its place too;
  * - the scheduled task ActivityPub inbox receipts brings receipts stored
  *   whole by earlier versions to the same rule, a batch at a time, while
  *   followers, replies, their visibility, moderation, the Following page
@@ -49,8 +50,15 @@ require_once $root . '/_bonumark_stream/app/following.php';
 $keys = apx_key_pair();
 $documents = [];
 $fetches = [];
-$fetcher = static function (string $url) use (&$documents, &$fetches): array {
+// A step to run, once, while an actor's document is fetched.
+$whileFetching = [];
+$fetcher = static function (string $url) use (&$documents, &$fetches, &$whileFetching): array {
     $fetches[$url] = ($fetches[$url] ?? 0) + 1;
+    if (isset($whileFetching[$url])) {
+        $step = $whileFetching[$url];
+        unset($whileFetching[$url]);
+        $step();
+    }
     if (isset($documents[$url])) {
         return ['document' => $documents[$url], 'url' => $url];
     }
@@ -389,6 +397,40 @@ bts_section('One network adds at most 1,000 new replies a day', static function 
     bts_check($send(rct_wrap('Create', $plain, 'plain'), $network)['status'] === 202, 'A Create that is no reply is taken from that network');
     $elsewhere = rct_note($writer, 'elsewhere', $postObject, ['to' => [RCT_PUBLIC]]);
     bts_check($send(rct_wrap('Create', $elsewhere, 'elsewhere'), '203.0.113.81')['status'] === 202 && $reply((string)$elsewhere['id']) !== [], 'A reply from another network is taken and stored');
+});
+
+bts_section('A reply to a reply stored while its actor is fetched takes a place too', static function () use ($actor, $send, $reply, $postObject, &$whileFetching): void {
+    $key = static fn(string $network): string => bms_throttle_key('activitypub_new_reply', 1, bms_client_network_key($network));
+    $places = static function (string $network) use ($key): int {
+        $stmt = bms_db()->prepare('SELECT COUNT(*) FROM ' . bms_table('throttle_hits') . " WHERE bucket = 'activitypub_new_reply' AND key_one = ?");
+        $stmt->execute([$key($network)]);
+        return (int)$stmt->fetchColumn();
+    };
+    $writer = $actor('https://parents.example/users/writer');
+    // A new actor's reply to a reply the site does not have yet. The parent
+    // reply comes in from another network while the new actor's document
+    // is fetched.
+    $sendBoth = static function (string $suffix, string $network) use ($actor, $send, $writer, $postObject, &$whileFetching): array {
+        $parent = rct_note($writer, 'parent-' . $suffix, $postObject, ['to' => [RCT_PUBLIC]]);
+        $child = $actor('https://children.example/users/' . $suffix);
+        $whileFetching[$child] = static function () use ($send, $parent, $suffix): void {
+            bts_expect($send(rct_wrap('Create', $parent, 'parent-' . $suffix), '203.0.113.95')['status'] === 202, 'The parent reply is taken');
+        };
+        $note = rct_note($child, 'child', (string)$parent['id'], ['to' => [RCT_PUBLIC]]);
+        return [$send(rct_wrap('Create', $note, 'child'), $network), (string)$note['id'], (string)$parent['id']];
+    };
+
+    $room = '203.0.113.96';
+    [$response, $childId] = $sendBoth('room', $room);
+    bts_check($response['status'] === 202 && $reply($childId) !== [] && $places($room) === 1,
+        'From a network with room, the reply is stored and takes a place (' . bts_show($response) . ', ' . $places($room) . ' taken)');
+
+    $full = '203.0.113.97';
+    bms_db()->exec('INSERT INTO ' . bms_table('throttle_hits') . ' (bucket, key_one, succeeded, hit_at, expires_at) VALUES '
+        . implode(', ', array_fill(0, 1000, "('activitypub_new_reply', " . bms_db()->quote($key($full)) . ", 0, UTC_TIMESTAMP() - INTERVAL 1 HOUR, UTC_TIMESTAMP() + INTERVAL 23 HOUR)")));
+    [$response, $childId, $parentId] = $sendBoth('full', $full);
+    bts_check($response['status'] === 429 && $reply($childId) === [] && $reply($parentId) !== [] && $places($full) === 1000,
+        'From a network past its limit, it is refused with HTTP 429 and not stored (' . bts_show($response) . ', ' . $places($full) . ' taken)');
 });
 
 bts_finish('ActivityPub inbox receipts test');

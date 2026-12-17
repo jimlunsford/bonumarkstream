@@ -424,8 +424,10 @@ function bms_activitypub_take_new_actor_place(string $clientAddress): int
  * The limit on new remote replies: 1,000 a day from one network (an IPv4
  * address or an IPv6 /64). Its place is taken before anything about the
  * activity is fetched or stored, and given back when the activity adds no
- * reply. Past the limit the request gets 429, which servers retry later.
- * The places are kept in the shared rate limit store.
+ * reply. A reply to a reply the site stored while the request was under
+ * way takes its place when it is stored. Past the limit the request gets
+ * 429, which servers retry later. The places are kept in the shared rate
+ * limit store.
  *
  * @return int The place's hit.
  */
@@ -1425,27 +1427,38 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     }
 
     $pdo = bms_db();
-    $pdo->beginTransaction();
     try {
-        if (!bms_activitypub_insert_replay_fingerprint($verification)) {
-            throw new BmsActivityPubSecurityException('The signed request has already been used.', 409);
-        }
-        $insert = bms_activitypub_insert_receipt($activity, $verification, $body);
-        if (!empty($insert['duplicate'])) {
+        // At most twice: a reply to a reply stored while this request was
+        // under way took no place above. Its transaction is rolled back, it
+        // takes its place, outside any transaction, and it is stored again;
+        // past the limit, nothing is stored.
+        while (true) {
+            $pdo->beginTransaction();
+            if (!bms_activitypub_insert_replay_fingerprint($verification)) {
+                throw new BmsActivityPubSecurityException('The signed request has already been used.', 409);
+            }
+            $insert = bms_activitypub_insert_receipt($activity, $verification, $body);
+            if (!empty($insert['duplicate'])) {
+                $pdo->commit();
+                array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces));
+                return ['status' => 'duplicate', 'result_code' => 'duplicate_activity', 'receipt_id' => (int)$insert['receipt']['id']];
+            }
+            $receiptId = (int)$insert['receipt']['id'];
+            $resultCode = bms_activitypub_process_verified_activity($activity, $remoteActor, $receiptId);
+            if ($replyPlaces === [] && bms_activitypub_result_adds_reply($resultCode)) {
+                $pdo->rollBack();
+                $replyPlaces = [bms_activitypub_take_new_reply_place($clientAddress)];
+                continue;
+            }
+            bms_activitypub_settle_receipt_json($receiptId, $type, $resultCode);
+            $receiptStatus = bms_activitypub_result_is_ignored($resultCode) ? 'ignored' : 'processed';
+            bms_activitypub_finish_receipt($receiptId, $receiptStatus, $resultCode);
             $pdo->commit();
-            array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces));
-            return ['status' => 'duplicate', 'result_code' => 'duplicate_activity', 'receipt_id' => (int)$insert['receipt']['id']];
+            if (!bms_activitypub_result_adds_reply($resultCode)) {
+                array_map('bms_throttle_release_quietly', $replyPlaces);
+            }
+            return ['status' => $receiptStatus, 'result_code' => $resultCode, 'receipt_id' => $receiptId];
         }
-        $receiptId = (int)$insert['receipt']['id'];
-        $resultCode = bms_activitypub_process_verified_activity($activity, $remoteActor, $receiptId);
-        bms_activitypub_settle_receipt_json($receiptId, $type, $resultCode);
-        $receiptStatus = bms_activitypub_result_is_ignored($resultCode) ? 'ignored' : 'processed';
-        bms_activitypub_finish_receipt($receiptId, $receiptStatus, $resultCode);
-        $pdo->commit();
-        if (!bms_activitypub_result_adds_reply($resultCode)) {
-            array_map('bms_throttle_release_quietly', $replyPlaces);
-        }
-        return ['status' => $receiptStatus, 'result_code' => $resultCode, 'receipt_id' => $receiptId];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
