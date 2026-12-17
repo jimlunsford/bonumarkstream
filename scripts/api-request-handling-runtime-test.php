@@ -641,18 +641,24 @@ bts_section('Request IDs, post times and content hashes are as docs/API.md and t
 
     // On a site in another timezone, a post published before the site's
     // upgrade to v0.5.23 keeps its time on the site's clock: public pages
-    // read it so, and the read API gives that clock time marked as UTC.
-    $pdo->exec("UPDATE `{$prefix}posts` SET published_at = '2020-06-01 09:00:00' WHERE id = " . $postId);
+    // read it so, and so does the read API, which gives the same moment in
+    // UTC. A post published after the upgrade stored its time in UTC.
     $setting('timezone', 'America/New_York');
     $setting('stream_published_at_utc_cutover', '2021-01-01 00:00:00');
     try {
-        $read = $request('/api/v1/stream/posts?id=' . $postId, '', $full, 'GET', '');
-        $item = (array)($read['json']['post'] ?? $read['json']['posts'][0] ?? []);
-        $jar = [];
-        $public = bts_request($site, (string)parse_url((string)($item['permalink'] ?? ''), PHP_URL_PATH), $jar);
-        preg_match_all('/<time datetime="([^"]*)"/', $public['body'], $times);
-        bts_check(($item['published_at'] ?? '') === '2020-06-01T09:00:00+00:00' && in_array('2020-06-01T09:00:00-04:00', $times[1], true),
-            'A post published before the cutover gives its site-clock time marked as UTC, while its page reads it on the site\'s clock (API ' . bts_show($item['published_at'] ?? null) . ', page ' . bts_show($times[1]) . ', HTTP ' . $public['status'] . ' ' . bts_show($item['permalink'] ?? null) . ')');
+        foreach ([
+            'before the cutover' => ['2020-06-01 09:00:00', '2020-06-01T13:00:00+00:00', '2020-06-01T09:00:00-04:00'],
+            'after the cutover' => ['2022-06-01 13:00:00', '2022-06-01T13:00:00+00:00', '2022-06-01T09:00:00-04:00'],
+        ] as $when => [$stored, $api, $shown]) {
+            $pdo->exec("UPDATE `{$prefix}posts` SET published_at = '" . $stored . "' WHERE id = " . $postId);
+            $read = $request('/api/v1/stream/posts?id=' . $postId, '', $full, 'GET', '');
+            $item = (array)($read['json']['post'] ?? $read['json']['posts'][0] ?? []);
+            $jar = [];
+            $public = bts_request($site, (string)parse_url((string)($item['permalink'] ?? ''), PHP_URL_PATH), $jar);
+            preg_match_all('/<time datetime="([^"]*)"/', $public['body'], $times);
+            bts_check(($item['published_at'] ?? '') === $api && in_array($shown, $times[1], true),
+                'A post published ' . $when . ' gives the moment its page shows, in UTC (stored ' . $stored . ', API ' . bts_show($item['published_at'] ?? null) . ', page ' . bts_show($times[1]) . ', HTTP ' . $public['status'] . ' ' . bts_show($item['permalink'] ?? null) . ')');
+        }
     } finally {
         $pdo->exec("DELETE FROM `{$prefix}settings` WHERE setting_key IN ('timezone', 'stream_published_at_utc_cutover')");
     }

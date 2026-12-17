@@ -1610,6 +1610,26 @@ function bms_api_utc_datetime(mixed $value): string
     }
 }
 
+/**
+ * A post's published_at as the API gives it, in UTC. A post published
+ * before the site's upgrade to v0.5.23 stored the time on the site's clock,
+ * and is read on that clock, as its page reads it
+ * (bms_stream_published_at_is_utc()); every later post stored it in UTC.
+ */
+function bms_api_published_at(array $page): string
+{
+    $value = trim((string)($page['published_at'] ?? ''));
+    if ($value === '' || str_starts_with($value, '0000-00-00')) {
+        return '';
+    }
+    try {
+        $timezone = bms_stream_published_at_is_utc($page) ? bms_utc_timezone() : bms_site_timezone();
+        return (new DateTimeImmutable($value, $timezone))->setTimezone(bms_utc_timezone())->format(DateTimeInterface::ATOM);
+    } catch (Throwable $e) {
+        return '';
+    }
+}
+
 function bms_api_modified_after_utc(): string
 {
     $value = trim((string)($_GET['modified_after'] ?? ''));
@@ -1754,7 +1774,7 @@ function bms_api_stream_post_read_payload(array $row, bool $includeHtml = false,
         'content_hash' => $contentHash,
         'is_pinned' => !empty($page['is_pinned']),
         'pinned_at' => bms_api_utc_datetime($page['pinned_at'] ?? ''),
-        'published_at' => bms_api_utc_datetime($page['published_at'] ?? ''),
+        'published_at' => bms_api_published_at($page),
         'modified_at' => bms_api_utc_datetime($page['updated_at'] ?? ''),
         'created_at' => bms_api_utc_datetime($page['created_at'] ?? ''),
         'metadata' => $publicMetadata,
