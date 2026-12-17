@@ -16,7 +16,10 @@
  *   it is published.
  * - Quick Edit and the editor show a scheduled time to the minute. Saving
  *   either without changing that minute keeps the stored time's seconds,
- *   as the Remote API stores them, so the post is not published early.
+ *   as the Remote API stores them, so the post is not published early. In
+ *   the hour the clocks repeat when daylight saving time ends, which the
+ *   field shows as it shows the hour before it, saving keeps the time and
+ *   does not move it an hour earlier.
  *
  * BMS_SCHEDULED_PUBLISHING_TEST_SOURCE optionally selects the application
  * tree to test, for example a checkout of an earlier commit. Requires
@@ -277,6 +280,48 @@ bts_section('Quick Edit and the editor keep a scheduled time\'s seconds', static
     $answer = $send('/admin/quick-edit.php?id=' . $id, ['stream_scheduled_at' => $later] + $quick);
     $expected = gmdate('Y-m-d H:i:00', strtotime(substr($at, 0, 16) . ':00 UTC') + 60);
     bts_check($scheduledAt() === $expected, 'Choosing the next minute in Quick Edit schedules the post for the start of that minute (' . $scheduledAt() . '; ' . $answer . ')');
+});
+
+bts_section('A scheduled time in the hour the clocks repeat keeps its hour', static function () use ($site, &$owner, $post, $send, $form): void {
+    // When daylight saving time ends, the site's clocks show the hour before
+    // the change twice. A post scheduled for half past, the second time,
+    // at least a year from now: the field shows it as it shows the first.
+    $stored = (string)bts_run($site, <<<'PHP'
+        require_once __DIR__ . '/_bonumark_stream/app/scheduler.php';
+        $owner = (int)$pdo->query("SELECT id FROM `{$prefix}users` WHERE username = 'owner'")->fetchColumn();
+        $from = time() + 366 * 86400;
+        $back = 0;
+        $offset = null;
+        foreach (bms_site_timezone()->getTransitions($from, $from + 2 * 366 * 86400) as $transition) {
+            if ($back === 0 && $offset !== null && (int)$transition['offset'] < $offset) {
+                $back = (int)$transition['ts'];
+            }
+            $offset = (int)$transition['offset'];
+        }
+        if ($back > 0) {
+            $at = gmdate('Y-m-d H:i', $back + 1800) . ':39';
+            $id = bms_schedule_post_page(['slug' => 'harbor-hour', 'title' => 'Harbor hour', 'body' => 'The text of Harbor hour.', 'date' => date('Y-m-d'), 'category' => 'Stream'], 'scheduled', 'harbor-hour.md', $owner, $at);
+            bts_out($id . '|' . $at . '|' . bms_utc_to_scheduled_input($at) . '|' . bms_utc_to_scheduled_input(gmdate('Y-m-d H:i:s', $back - 1800)));
+        } else {
+            bts_out('');
+        }
+        PHP);
+    [$id, $at, $shown, $hourBefore] = explode('|', $stored) + ['0', '', '', ''];
+    $id = (int)$id;
+    if (!bts_check($id > 0 && $shown !== '' && $shown === $hourBefore, 'The site\'s time zone repeats an hour: ' . $at . ' shows as ' . $shown . ', as the hour before it does (' . $hourBefore . ')')) {
+        return;
+    }
+    $scheduledAt = static fn(): string => (string)(bts_row($site, 'posts', 'id = ?', [$id])['scheduled_at'] ?? '');
+
+    $quick = $form('quick-edit.php', $id);
+    $answer = $send('/admin/quick-edit.php?id=' . $id, ['stream_title' => 'Harbor hour, retitled'] + $quick);
+    bts_check(($quick['stream_scheduled_at'] ?? '') === $shown && $post($id)['title'] === 'Harbor hour, retitled' && $scheduledAt() === $at,
+        'Saving a new title in Quick Edit keeps the time, not the hour before it that the field also shows (' . $at . ' -> ' . $scheduledAt() . '; ' . $answer . ')');
+
+    $editor = $form('edit.php', $id);
+    $answer = $send('/admin/edit.php?id=' . $id, ['body_markdown' => 'The text of Harbor hour, edited.', 'stream_submit_action' => 'save'] + $editor);
+    bts_check(str_contains((string)(bts_row($site, 'posts', 'id = ?', [$id])['content_body'] ?? ''), 'edited') && $scheduledAt() === $at,
+        'Saving the post in the editor keeps it too (' . $at . ' -> ' . $scheduledAt() . '; ' . $answer . ')');
 });
 
 bts_finish('Scheduled publishing runtime regression');
