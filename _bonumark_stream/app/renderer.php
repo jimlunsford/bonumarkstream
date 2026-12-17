@@ -1228,7 +1228,9 @@ function bms_unpublish_file(string $publishedFilename, ?array $page = null): arr
  * $page moved to $status ('published' or 'draft'), with its new filename,
  * after $write($moved, $filename) saved it. $type is 'stream' or 'page'. A
  * post of $type that already has the slug in $status stops the move with
- * the message $taken, before anything is written.
+ * the message $taken, before anything is written. A Stream Post moving to
+ * published also stops when a scheduled post has its slug, with a message
+ * that names that post (bms_stream_slug_blocker()).
  */
 function bms_move_post_to_status(array $page, string $status, string $type, string $taken, Closure $write): array
 {
@@ -1236,6 +1238,10 @@ function bms_move_post_to_status(array $page, string $status, string $type, stri
     $filename = bms_database_content_filename_for_page($moved);
     if (bms_find_database_content_by_slug_status((string)($moved['slug'] ?? ''), $status, $type)) {
         throw new RuntimeException($taken);
+    }
+    $holder = $type === 'stream' ? bms_stream_slug_blocker((string)($moved['slug'] ?? ''), $status, (int)($page['post_id'] ?? $page['id'] ?? 0)) : null;
+    if ($holder !== null) {
+        throw new RuntimeException(bms_stream_slug_blocker_message($holder));
     }
     $write($moved, $filename);
     return $moved + ['filename' => $filename];

@@ -309,10 +309,21 @@ function bms_scheduled_utc_to_site_date(string $utc): string
     }
 }
 
-function bms_publish_due_scheduled_posts(int $limit = 20): int
+/**
+ * Publish the due scheduled Stream Posts, oldest first, up to $limit, and
+ * answer ['published' => how many were published, 'skipped' => how many
+ * were skipped]. A post that cannot be published is skipped: it stays
+ * scheduled, the run goes on to the next due post, and the next run tries
+ * it again. bms_scheduled_posts_skipped() names the posts the last run
+ * skipped, for the Dashboard and System Check. A run tries at most twice
+ * $limit posts.
+ */
+function bms_run_due_scheduled_posts(int $limit = 20): array
 {
+    $published = 0;
+    $skipped = [];
     if (!bms_is_installed() || !bms_database_content_columns_ready()) {
-        return 0;
+        return ['published' => 0, 'skipped' => 0];
     }
     $limit = max(1, min(50, $limit));
     $lockPath = bms_scheduled_posts_lock_path();
@@ -322,89 +333,191 @@ function bms_publish_due_scheduled_posts(int $limit = 20): int
     }
     $handle = @fopen($lockPath, 'c');
     if (!$handle) {
-        return 0;
+        return ['published' => 0, 'skipped' => 0];
     }
     if (!flock($handle, LOCK_EX | LOCK_NB)) {
         fclose($handle);
-        return 0;
+        return ['published' => 0, 'skipped' => 0];
     }
 
     try {
         $pdo = bms_db();
-        $stmt = $pdo->prepare("SELECT id FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP() ORDER BY scheduled_at ASC, id ASC LIMIT " . $limit);
-        $stmt->execute();
-        $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
-        if (!$ids) {
-            bms_set_setting('scheduled_posts_last_due_check', (string)time());
-            return 0;
-        }
-        $published = 0;
-        foreach ($ids as $id) {
-            $select = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id AND status = :status LIMIT 1');
-            $select->execute(['id' => $id, 'status' => 'scheduled']);
-            $row = $select->fetch();
-            if (!is_array($row)) {
-                continue;
+        $tried = [];
+        while ($published < $limit && count($tried) < 2 * $limit) {
+            // $tried holds only the integer ids read below.
+            $stmt = $pdo->prepare("SELECT id FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP()"
+                . ($tried !== [] ? ' AND id NOT IN (' . implode(', ', $tried) . ')' : '')
+                . ' ORDER BY scheduled_at ASC, id ASC LIMIT ' . min($limit - $published, 2 * $limit - count($tried)));
+            $stmt->execute();
+            $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
+            if ($ids === []) {
+                break;
             }
-            $scheduledAt = (string)($row['scheduled_at'] ?? '');
-            $publishedAt = $scheduledAt !== '' ? $scheduledAt : gmdate('Y-m-d H:i:s');
-            $datePublished = bms_scheduled_utc_to_site_date($publishedAt);
-            $frontMatter = [];
-            $encodedFrontMatter = (string)($row['content_front_matter'] ?? '');
-            if ($encodedFrontMatter !== '') {
-                $decodedFrontMatter = json_decode($encodedFrontMatter, true);
-                if (is_array($decodedFrontMatter)) {
-                    $frontMatter = $decodedFrontMatter;
-                }
-            }
-            $frontMatter['stream_created_at'] = $publishedAt;
-            $frontMatter['scheduled_at'] = $scheduledAt;
-            $contentFrontMatter = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-            if (!is_string($contentFrontMatter)) {
-                $contentFrontMatter = $encodedFrontMatter;
-            }
-            $contentHash = hash('sha256', (string)($row['content_body'] ?? '') . "\n" . $contentFrontMatter);
-            $htmlPath = trim(bms_stream_relative_directory_for_post(bms_database_row_to_content_page(array_merge($row, [
-                'status' => 'published',
-                'published_at' => $publishedAt,
-                'date_published' => $datePublished,
-                'content_front_matter' => $contentFrontMatter,
-            ]))), '/') . '/index.html';
-            $update = $pdo->prepare("UPDATE " . bms_table('posts') . " SET status = 'published', markdown_path = :markdown_path, html_path = :html_path, date_published = :date_published, published_at = :published_at, content_front_matter = :content_front_matter, content_hash = :content_hash, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'scheduled'");
-            $update->execute([
-                'markdown_path' => 'content/published/' . basename((string)($row['markdown_path'] ?? ((string)($row['slug'] ?? 'post') . '.md'))),
-                'html_path' => $htmlPath,
-                'date_published' => $datePublished,
-                'published_at' => $publishedAt,
-                'content_front_matter' => $contentFrontMatter,
-                'content_hash' => $contentHash,
-                'id' => $id,
-            ]);
-            if ($update->rowCount() > 0) {
-                $published++;
-                bms_stream_sort_key_refresh($id);
+            foreach ($ids as $id) {
+                $tried[] = $id;
                 try {
-                    $afterSelect = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
-                    $afterSelect->execute(['id' => $id]);
-                    $afterRow = $afterSelect->fetch();
-                    bms_dispatch_publication_transition($row, is_array($afterRow) ? $afterRow : null, ['source' => 'scheduled_tasks']);
+                    if (bms_publish_scheduled_post($pdo, $id)) {
+                        $published++;
+                    }
                 } catch (Throwable $e) {
-                    error_log('Bonumark Stream scheduled publication transition lookup failed: ' . $e->getMessage());
+                    bms_log_sanitized_exception('scheduled-post-' . $id, $e, 'scheduled post skipped');
+                    $skipped[] = ['id' => $id, 'reason' => bms_admin_exception_message($e, 'It could not be published. The server error log has the detail.')];
                 }
             }
         }
+        bms_scheduled_posts_record_skipped($skipped);
         bms_set_setting('scheduled_posts_last_due_check', (string)time());
         if ($published > 0) {
             bms_set_setting('public_output_stale', '1');
         }
-        return $published;
     } catch (Throwable $e) {
         error_log('Bonumark Stream scheduled-post runner error: ' . $e->getMessage());
-        return 0;
     } finally {
         flock($handle, LOCK_UN);
         fclose($handle);
     }
+    return ['published' => $published, 'skipped' => count($skipped)];
+}
+
+/**
+ * Publish the scheduled Stream Post with the id $id, at its scheduled time.
+ * Answers false when it is no longer scheduled. Throws, changing nothing,
+ * when it cannot be published, such as when a published post already has
+ * its slug.
+ */
+function bms_publish_scheduled_post(PDO $pdo, int $id): bool
+{
+    $select = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id AND status = :status LIMIT 1');
+    $select->execute(['id' => $id, 'status' => 'scheduled']);
+    $row = $select->fetch();
+    if (!is_array($row)) {
+        return false;
+    }
+    $holder = bms_post_holding_slug((string)($row['slug'] ?? ''), ['published'], 'stream', $id);
+    if ($holder !== null) {
+        throw new RuntimeException('The published post “' . bms_post_name_for_message($holder) . '” already uses its slug. Change the slug of one of them.');
+    }
+    $scheduledAt = (string)($row['scheduled_at'] ?? '');
+    $publishedAt = $scheduledAt !== '' ? $scheduledAt : gmdate('Y-m-d H:i:s');
+    $datePublished = bms_scheduled_utc_to_site_date($publishedAt);
+    $frontMatter = [];
+    $encodedFrontMatter = (string)($row['content_front_matter'] ?? '');
+    if ($encodedFrontMatter !== '') {
+        $decodedFrontMatter = json_decode($encodedFrontMatter, true);
+        if (is_array($decodedFrontMatter)) {
+            $frontMatter = $decodedFrontMatter;
+        }
+    }
+    $frontMatter['stream_created_at'] = $publishedAt;
+    $frontMatter['scheduled_at'] = $scheduledAt;
+    $contentFrontMatter = json_encode($frontMatter, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if (!is_string($contentFrontMatter)) {
+        $contentFrontMatter = $encodedFrontMatter;
+    }
+    $contentHash = hash('sha256', (string)($row['content_body'] ?? '') . "\n" . $contentFrontMatter);
+    $htmlPath = trim(bms_stream_relative_directory_for_post(bms_database_row_to_content_page(array_merge($row, [
+        'status' => 'published',
+        'published_at' => $publishedAt,
+        'date_published' => $datePublished,
+        'content_front_matter' => $contentFrontMatter,
+    ]))), '/') . '/index.html';
+    $update = $pdo->prepare("UPDATE " . bms_table('posts') . " SET status = 'published', markdown_path = :markdown_path, html_path = :html_path, date_published = :date_published, published_at = :published_at, content_front_matter = :content_front_matter, content_hash = :content_hash, updated_at = UTC_TIMESTAMP() WHERE id = :id AND status = 'scheduled'");
+    $update->execute([
+        'markdown_path' => 'content/published/' . basename((string)($row['markdown_path'] ?? ((string)($row['slug'] ?? 'post') . '.md'))),
+        'html_path' => $htmlPath,
+        'date_published' => $datePublished,
+        'published_at' => $publishedAt,
+        'content_front_matter' => $contentFrontMatter,
+        'content_hash' => $contentHash,
+        'id' => $id,
+    ]);
+    if ($update->rowCount() < 1) {
+        return false;
+    }
+    bms_stream_sort_key_refresh($id);
+    try {
+        $afterSelect = $pdo->prepare('SELECT * FROM ' . bms_table('posts') . ' WHERE id = :id LIMIT 1');
+        $afterSelect->execute(['id' => $id]);
+        $afterRow = $afterSelect->fetch();
+        bms_dispatch_publication_transition($row, is_array($afterRow) ? $afterRow : null, ['source' => 'scheduled_tasks']);
+    } catch (Throwable $e) {
+        error_log('Bonumark Stream scheduled publication transition lookup failed: ' . $e->getMessage());
+    }
+    return true;
+}
+
+/**
+ * Keep the posts this run skipped, each as its id and the reason, in the
+ * setting scheduled_posts_skipped: the first 20, written only when they
+ * change. Each run that reaches the due posts replaces them.
+ */
+function bms_scheduled_posts_record_skipped(array $skipped): void
+{
+    $value = $skipped === [] ? '' : (string)json_encode(array_slice($skipped, 0, 20), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if ((string)bms_setting('scheduled_posts_skipped', '') !== $value) {
+        bms_set_setting('scheduled_posts_skipped', $value);
+    }
+}
+
+/**
+ * The due posts the last run skipped that are still scheduled, oldest due
+ * first, each as its id, title, content_body, scheduled_at, and the reason
+ * it was not published. Null when they could not be read.
+ */
+function bms_scheduled_posts_skipped(): ?array
+{
+    if (!bms_is_installed()) {
+        return [];
+    }
+    $stored = json_decode((string)bms_setting('scheduled_posts_skipped', ''), true);
+    $reasons = [];
+    foreach (is_array($stored) ? $stored : [] as $entry) {
+        $id = is_array($entry) ? (int)($entry['id'] ?? 0) : 0;
+        if ($id > 0) {
+            $reasons[$id] = trim((string)($entry['reason'] ?? ''));
+        }
+    }
+    if ($reasons === []) {
+        return [];
+    }
+    try {
+        // The ids are integers.
+        $stmt = bms_db()->query("SELECT id, title, content_body, scheduled_at FROM " . bms_table('posts') . " WHERE post_type = 'stream' AND status = 'scheduled' AND id IN (" . implode(', ', array_keys($reasons)) . ') ORDER BY scheduled_at ASC, id ASC');
+        $rows = $stmt === false ? [] : ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: []);
+    } catch (Throwable $e) {
+        bms_log_lookup_failure('bms_scheduled_posts_skipped', $e);
+        return null;
+    }
+    $skipped = [];
+    foreach ($rows as $row) {
+        $skipped[] = $row + ['reason' => $reasons[(int)$row['id']] ?? ''];
+    }
+    return $skipped;
+}
+
+/** One sentence for each post bms_scheduled_posts_skipped() names: its title, and why it was not published. */
+function bms_scheduled_post_skipped_text(array $post): string
+{
+    $reason = trim((string)($post['reason'] ?? ''));
+    return '“' . bms_post_name_for_message($post) . '” was not published at its scheduled time.' . ($reason !== '' ? ' ' . $reason : '');
+}
+
+/** System Check's row for the due posts the last run skipped. */
+function bms_scheduled_posts_check_item(): array
+{
+    $skipped = bms_scheduled_posts_skipped();
+    if ($skipped === null) {
+        return ['label' => 'Scheduled posts', 'status' => 'warn', 'message' => 'The scheduled posts the last run skipped could not be read. The server error log has the detail.'];
+    }
+    if ($skipped === []) {
+        return ['label' => 'Scheduled posts', 'status' => 'pass', 'message' => 'The last scheduled-task run skipped no due scheduled post.'];
+    }
+    return [
+        'label' => 'Scheduled posts',
+        'status' => 'warn',
+        'message' => implode(' ', array_map('bms_scheduled_post_skipped_text', $skipped))
+            . (count($skipped) === 1 ? ' It stays scheduled, and each scheduled-task run tries it again.' : ' They stay scheduled, and each scheduled-task run tries them again.'),
+    ];
 }
 
 function bms_register_scheduled_task_handler(string $name, callable $handler, array $options = []): void
@@ -436,13 +549,22 @@ function bms_scheduled_task_handlers(): array
         bms_register_scheduled_task_handler(
             'scheduled_posts',
             static function (array $context): array {
-                $published = bms_publish_due_scheduled_posts((int)($context['scheduled_post_limit'] ?? 50));
+                $run = bms_run_due_scheduled_posts((int)($context['scheduled_post_limit'] ?? 50));
+                $published = $run['published'];
+                $skipped = $run['skipped'];
+                $messages = [];
+                if ($published > 0) {
+                    $messages[] = 'Published ' . $published . ' due scheduled post' . ($published === 1 ? '' : 's') . '.';
+                }
+                if ($skipped > 0) {
+                    // The run's message can leave the site through the web
+                    // cron's answer, so the posts are named only in Admin.
+                    $messages[] = 'Skipped ' . $skipped . ' due scheduled post' . ($skipped === 1 ? '' : 's') . ' that could not be published. The Dashboard and System Check name ' . ($skipped === 1 ? 'it' : 'them') . '.';
+                }
                 return [
                     'ok' => true,
                     'count' => $published,
-                    'message' => $published > 0
-                        ? 'Published ' . $published . ' due scheduled post' . ($published === 1 ? '' : 's') . '.'
-                        : 'No due scheduled posts were waiting.',
+                    'message' => $messages !== [] ? implode(' ', $messages) : 'No due scheduled posts were waiting.',
                 ];
             },
             ['label' => 'Scheduled posts']

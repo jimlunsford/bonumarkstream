@@ -15,6 +15,7 @@ Dashboard is a read-only presentation of owner review work and the next saved sc
 ## Presentation
 
 - **Needs attention:** independently conditional pending-comment and owner-approval rows. A saved timestamp at or before the current instant adds **Scheduled content needs review**, its saved title and time, and a management link. This does not diagnose scheduler failure.
+- **Scheduled post not published:** one row in Needs attention for each due post the last scheduled-task run skipped because it could not be published, while it stays scheduled: its title (or body excerpt), the reason, such as a published post that already has its slug, and a link to its editor. `bms_scheduled_posts_skipped()` in `_bonumark_stream/app/scheduler.php` reads them. A failed read shows no row; the Scheduled content source reports its own failure.
 - **Scheduled next:** shown only when the earliest saved due time across the whole scheduled set lies in the future. The saved title (or body excerpt for an untitled record), date, time, configured IANA timezone and date-appropriate abbreviation are displayed. Other records remain on the Scheduled list.
 - **Quiet:** **Nothing awaiting your review** requires all three sources to be included, successfully queried and empty. Its three absence statements are scoped to these sources.
 - **Unavailable:** names each failed source with a management link. Independently verified work and empty results remain visible. No full quiet statement appears.

@@ -97,6 +97,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        // Publishing under a scheduled post's slug, or scheduling under a
+        // published post's, is refused with a message that names that post.
+        $holder = $targetStatus !== $type ? bms_stream_slug_blocker($newSlug, $targetStatus, $postId) : null;
+        if ($holder !== null) {
+            throw new RuntimeException(bms_stream_slug_blocker_message($holder));
+        }
+
         if ($type === 'published') {
             bms_record_revision_from_page($page, 'published', $file, $originalAuthorId);
         }

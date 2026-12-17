@@ -392,6 +392,11 @@ function bms_security_status(): array
         'status' => (string)($publicUrlProbe['status'] ?? 'warn'),
         'message' => (string)($publicUrlProbe['message'] ?? 'Public URL routing could not be verified.'),
     ];
+    // Due scheduled posts the last scheduled-task run could not publish
+    // (scheduler.php, which System Check loads).
+    if ($dbStatus === 'pass' && function_exists('bms_scheduled_posts_check_item')) {
+        $items[] = bms_scheduled_posts_check_item();
+    }
     if (function_exists('bms_activitypub_system_check_items')) {
         foreach (bms_activitypub_system_check_items() as $activityPubItem) {
             if (is_array($activityPubItem)) {

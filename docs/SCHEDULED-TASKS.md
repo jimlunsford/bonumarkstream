@@ -88,7 +88,7 @@ A runner is marked as needing attention when no successful task activity has bee
 
 Each run does these tasks:
 
-- **Scheduled posts:** publishes stream posts whose scheduled time has passed.
+- **Scheduled posts:** publishes stream posts whose scheduled time has passed, the earliest first. A post that cannot be published, such as one whose slug a published post already has, is skipped: it stays scheduled, the posts due after it are still published, and each run tries it again. Until a run publishes it, the Dashboard and System Check name it and say why; the run's own result only counts it, because the web cron's answer carries that result.
 - **Temporary files:** removes abandoned temporary files: import previews and the files they staged, media an import copied for an item it never saved, upgrade packages nobody installed, and exports that stopped partway, once nothing has changed in them for a day, and the rate limit files earlier versions kept in `_bonumark_stream/tmp/`.
 - **ActivityPub publications, follower responses, and owner actions:** send new, changed, and removed posts to followers, answer follow requests, and deliver the owner's follows, likes, and boosts and the undoing of them.
 - **ActivityPub inbox receipts:** removes the inbox's receipts of activities older than 30 days, up to 1,000 a run, except a follower's `Follow` and the `Create` or `Update` of a remote reply. See [ActivityPub](ACTIVITYPUB.md#security-model).

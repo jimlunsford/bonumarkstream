@@ -100,6 +100,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        // Publishing under a scheduled post's slug, or scheduling under a
+        // published post's, is refused with a message that names that post.
+        $holder = $targetStatus !== $type ? bms_stream_slug_blocker($newSlug, $targetStatus, $postId) : null;
+        if ($holder !== null) {
+            bms_flash(bms_stream_slug_blocker_message($holder), 'error');
+            bms_redirect($editUrl);
+        }
+
         if ($targetStatus === 'published') {
             if ($oldSlug !== $newSlug && empty($_POST['confirm_slug_change'])) {
                 bms_flash('Confirm the live URL change before saving this published Stream Post.', 'warning');
