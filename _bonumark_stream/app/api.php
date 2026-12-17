@@ -2175,6 +2175,7 @@ function bms_api_handle_media_import_endpoint(): never
 function bms_api_handle_status_endpoint(): never
 {
     bms_api_route_name('status');
+    $token = null;
     try {
         if (!bms_is_installed()) {
             throw new BMS_Api_Exception('Bonumark Stream is not installed.', 503, 'not_installed');
@@ -2188,14 +2189,19 @@ function bms_api_handle_status_endpoint(): never
             throw new BMS_Api_Exception('Method not allowed.', 405, 'method_not_allowed');
         }
 
-        $token = null;
         if (bms_api_authorization_token() !== '') {
             $token = bms_api_authenticate(['status:read']);
-            bms_api_record_audit((int)($token['id'] ?? 0), 'status_check', true, 200, 'Authenticated status check.');
         }
 
-        bms_api_json_response(bms_api_status_payload($token), 200);
+        // A status check is recorded once its answer is built, so a check
+        // whose answer fails is recorded as the failure it is.
+        $payload = bms_api_status_payload($token);
+        if ($token !== null) {
+            bms_api_record_audit((int)($token['id'] ?? 0), 'status_check', true, 200, 'Authenticated status check.');
+        }
+        bms_api_json_response($payload, 200);
     } catch (Throwable $e) {
+        bms_api_record_error_audit($token, 'status_check_error', $e);
         bms_api_error_response($e);
     }
 }
@@ -2252,8 +2258,10 @@ function bms_api_handle_stream_posts_endpoint(): never
 
         $stored = bms_api_idempotency_begin($tokenId, $idempotencyKey, $requestHash);
         if ($stored !== null) {
-            bms_api_record_audit($tokenId, 'idempotency_replay', true, (int)$stored['status'], 'Idempotency replay returned stored response.', $requestId);
-            bms_api_json_response($stored['payload'], (int)$stored['status']);
+            // A replay succeeds or fails as the answer it repeats did.
+            $storedStatus = (int)$stored['status'];
+            bms_api_record_audit($tokenId, 'idempotency_replay', $storedStatus < 400, $storedStatus, 'Idempotency replay returned stored response.', $requestId);
+            bms_api_json_response($stored['payload'], $storedStatus);
         }
         // The key's record is this request's own from here, until it holds this request's answer.
         $ownsIdempotencyRecord = $idempotencyKey !== '';

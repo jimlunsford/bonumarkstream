@@ -29,6 +29,11 @@
  * - A post's location is read back as the post shows it: the display mode
  *   and its labels, and nothing else of the place, not its category
  *   (Work 66H).
+ * - A status check is recorded once its answer is built: one whose answer
+ *   ends in the general 500 is recorded as status_check_error, not as a
+ *   success. A repeated post request that gets its stored answer is
+ *   recorded as idempotency_replay, as a success or a failure as that
+ *   answer was (Work 68).
  * - content_hash is an HMAC-SHA-256 of the hash stored for the post, keyed
  *   from the security salt, and changes when the post changes. On a site
  *   without a usable salt the key is empty, as docs/API.md says (Work 66H).
@@ -50,6 +55,9 @@ bts_require_database();
 
 $site = bts_site_start([
     'config' => ['site_name' => 'API Requests Fixture', 'site_tagline' => 'API requests', 'remote_posting_enabled' => '1', 'remote_media_upload_enabled' => '1', 'remote_posting_direct_publish_enabled' => '1'],
+    // A section rewrites config.php for one request: the server reads it
+    // again at once, with no compiled copy kept.
+    'php_ini' => ['opcache.enable=0'],
 ]);
 $prefix = bts_site($site)['prefix'];
 $root = bts_site($site)['root'];
@@ -247,13 +255,62 @@ bts_section('A post request that ends in the general 500 is in the audit log', s
     }
 
     // Its client_request_id is its idempotency key, so the same request sent
-    // again gets the stored 500. docs/API.md says how that is recorded today:
-    // as idempotency_replay, with the stored status, shown as a success.
+    // again gets the stored 500: recorded as idempotency_replay, with the
+    // stored status, and as the failure that answer was.
     [$requestId, $payload] = $last;
     $again = $json('/api/v1/stream/posts', $payload, $full);
     $rows = $row($requestId);
-    bts_check($again['status'] === 500 && count($rows) === 2 && $rows[0]['event'] === 'idempotency_replay' && (int)$rows[0]['success'] === 1 && (int)$rows[0]['status_code'] === 500,
-        'The same request sent again gets the stored 500, recorded as idempotency_replay with status 500 and shown as a success (HTTP ' . $again['status'] . ', ' . $show($rows) . ')');
+    bts_check($again['status'] === 500 && count($rows) === 2 && $rows[0]['event'] === 'idempotency_replay' && (int)$rows[0]['success'] === 0 && (int)$rows[0]['status_code'] === 500,
+        'The same request sent again gets the stored 500, recorded as idempotency_replay with status 500 and shown as a failure (HTTP ' . $again['status'] . ', ' . $show($rows) . ')');
+
+    // A replayed success is recorded as a success.
+    $savedId = 'audit-saved-' . bin2hex(random_bytes(4));
+    $saved = $json('/api/v1/stream/posts', ['content' => 'A draft sent twice.', 'client_request_id' => $savedId], $full);
+    $savedAgain = $json('/api/v1/stream/posts', ['content' => 'A draft sent twice.', 'client_request_id' => $savedId], $full);
+    $rows = $row($savedId);
+    bts_check($saved['status'] === 201 && $savedAgain['status'] === 201 && count($rows) === 2 && $rows[0]['event'] === 'idempotency_replay' && (int)$rows[0]['success'] === 1 && (int)$rows[0]['status_code'] === 201,
+        'A draft request sent again gets the stored 201, recorded as idempotency_replay with status 201 and shown as a success (HTTP ' . $savedAgain['status'] . ', ' . $show($rows) . ')');
+});
+
+bts_section('A status check is recorded once its answer is built', static function () use ($root, $pdo, $prefix, $request, $statusOnly): void {
+    $tokenId = (int)$pdo->query("SELECT id FROM `{$prefix}api_tokens` WHERE token_name = 'Status probe'")->fetchColumn();
+    $rows = static function (int $after) use ($pdo, $prefix, $tokenId): array {
+        $statement = $pdo->prepare("SELECT event, success, status_code, message FROM `{$prefix}api_audit_log` WHERE token_id = ? AND id > ? ORDER BY id");
+        $statement->execute([$tokenId, $after]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    };
+    $lastId = static fn(): int => (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM `{$prefix}api_audit_log`")->fetchColumn();
+    $show = static fn(array $list): string => json_encode($list, JSON_UNESCAPED_SLASHES) ?: '';
+
+    $before = $lastId();
+    $checked = $request('/api/v1/status', '', $statusOnly, 'GET', '');
+    $list = $rows($before);
+    bts_check($checked['status'] === 200 && count($list) === 1 && $list[0]['event'] === 'status_check' && (int)$list[0]['success'] === 1 && (int)$list[0]['status_code'] === 200,
+        'A status check that is answered is recorded once, as status_check with status 200 (HTTP ' . $checked['status'] . ', ' . $show($list) . ')');
+
+    // The answer reads settings and the version. Here one of its settings
+    // cannot be read as text, so building the answer ends in the general
+    // 500 once the token has been checked.
+    $configPath = $root . '/_bonumark_stream/config.php';
+    $config = (string)file_get_contents($configPath);
+    $stored = $pdo->query("SELECT setting_value FROM `{$prefix}settings` WHERE setting_key = 'remote_posting_default_status'")->fetchColumn();
+    $pdo->exec("DELETE FROM `{$prefix}settings` WHERE setting_key = 'remote_posting_default_status'");
+    file_put_contents($configPath, preg_replace('/^return\s/m', "\$bmsConfig = ", $config, 1) . "\n\$bmsConfig['remote_posting_default_status'] = new stdClass();\nreturn \$bmsConfig;\n");
+    try {
+        $before = $lastId();
+        $failed = $request('/api/v1/status', '', $statusOnly, 'GET', '');
+        $list = $rows($before);
+    } finally {
+        file_put_contents($configPath, $config);
+        if ($stored !== false) {
+            $pdo->prepare("INSERT INTO `{$prefix}settings` (setting_key, setting_value, updated_at) VALUES ('remote_posting_default_status', ?, UTC_TIMESTAMP())")->execute([(string)$stored]);
+        }
+    }
+    bts_check($failed['status'] === 500 && ($failed['json']['error']['code'] ?? '') === 'server_error'
+        && count($list) === 1 && $list[0]['event'] === 'status_check_error' && (int)$list[0]['success'] === 0 && (int)$list[0]['status_code'] === 500 && $list[0]['message'] === 'server_error',
+        'A status check whose answer ends in 500 server_error is recorded once, as status_check_error with code server_error, and not as a success (HTTP ' . $failed['status'] . ', ' . $show($list) . ')');
+    $after = $request('/api/v1/status', '', $statusOnly, 'GET', '');
+    bts_check($after['status'] === 200, 'Once the setting reads again, the status check is answered (HTTP ' . $after['status'] . ')');
 });
 
 bts_section('An idempotency key still processing past its expiry is free again', static function () use ($site, $pdo, $prefix, $request, $full): void {
