@@ -935,7 +935,7 @@
     },
     {
       "name": "Run text for titles, descriptions, and feeds HTTP regression test",
-      "seconds": {"php81-mysql": 3, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 3},
+      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 4, "php83-mariadb": 4, "php84-mariadb": 4, "php85-mysql": 5},
       "run": [
         "php scripts/seo-text-runtime-test.php"
       ]
@@ -1217,7 +1217,7 @@
     },
     {
       "name": "Run API request handling test",
-      "seconds": {"php81-mysql": 5, "php81-mariadb": 4, "php83-mysql": 5, "php83-mariadb": 4, "php84-mariadb": 5, "php85-mysql": 5},
+      "seconds": {"php81-mysql": 7, "php81-mariadb": 6, "php83-mysql": 7, "php83-mariadb": 7, "php84-mariadb": 7, "php85-mysql": 7},
       "run": [
         "php scripts/api-request-handling-runtime-test.php"
       ]
