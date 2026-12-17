@@ -220,6 +220,111 @@ $awaitBlocked = static function (array $worker, string $verb) use ($pdo): void {
     bts_expect(proc_get_status($worker['process'])['running'], 'Independent connection remains blocked until transaction completes');
     fwrite(STDOUT, json_encode(['concurrent_wait' => $verb, 'statement' => $info]) . "\n");
 };
+// The test reads a worker's marker as soon as it is there, so the worker
+// writes it whole. Here a worker is paused right after it opens its marker
+// for writing and before it writes, through a stream wrapper the test gives
+// it, and the marker is read then: it is not there yet, or it is whole.
+$pauseHook = $root . '/marker-pause-hook.php';
+file_put_contents($pauseHook, <<<'PHP'
+<?php
+// Test-only: bmspause://<path> is <path>, and the first time a file is
+// opened for writing through it, the worker stops once the file is made,
+// before anything is written, until the test lets it go.
+final class BtsMarkerPause
+{
+    public $context;
+    private static bool $paused = false;
+    private $handle;
+
+    private static function path(string $url): string
+    {
+        return substr($url, strlen('bmspause://'));
+    }
+
+    public function stream_open(string $url, string $mode, int $options, ?string &$opened): bool
+    {
+        $this->handle = fopen(self::path($url), $mode);
+        if ($this->handle === false) {
+            return false;
+        }
+        if (!self::$paused && strpbrk($mode, 'waxc+') !== false) {
+            self::$paused = true;
+            touch((string)getenv('BTS_MARKER_PAUSED'));
+            $until = microtime(true) + 5;
+            while (!is_file((string)getenv('BTS_MARKER_RESUME')) && microtime(true) < $until) {
+                usleep(5000);
+            }
+        }
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        return (int)fwrite($this->handle, $data);
+    }
+
+    public function stream_read(int $count): string|false
+    {
+        return fread($this->handle, $count);
+    }
+
+    public function stream_eof(): bool
+    {
+        return feof($this->handle);
+    }
+
+    public function stream_flush(): bool
+    {
+        return fflush($this->handle);
+    }
+
+    public function stream_stat(): array|false
+    {
+        return fstat($this->handle);
+    }
+
+    public function stream_close(): void
+    {
+        fclose($this->handle);
+    }
+
+    public function url_stat(string $url, int $flags): array|false
+    {
+        return file_exists(self::path($url)) ? stat(self::path($url)) : false;
+    }
+
+    public function rename(string $from, string $to): bool
+    {
+        return rename(self::path($from), self::path($to));
+    }
+
+    public function unlink(string $url): bool
+    {
+        return unlink(self::path($url));
+    }
+}
+stream_wrapper_register('bmspause', BtsMarkerPause::class);
+PHP);
+$marker = $root . '/worker-' . bin2hex(random_bytes(4));
+$pauseEnv = array_merge(getenv(), ['BMS_RESTORE_WORKER_MARKER' => 'bmspause://' . $marker, 'BTS_MARKER_PAUSED' => $marker . '-paused', 'BTS_MARKER_RESUME' => $marker . '-resume']);
+$worker = ['marker' => $marker, 'log' => $marker . '.log', 'process' => bts_start([PHP_BINARY, '-d', 'auto_prepend_file=' . $pauseHook, $root . '/_bonumark_stream/app/page-restore-test-support.php', '--worker', $root, 'create-late', 'marker-written-whole', 'REPEATABLE READ'], $marker . '.log', $root, $pauseEnv, '--worker', $marker . '.log.err')];
+$deadline = microtime(true) + 5;
+while (!is_file($marker . '-paused')) {
+    if (microtime(true) > $deadline) { throw new RuntimeException('The paused worker never opened its marker: ' . file_get_contents($marker . '.log.err')); }
+    usleep(5000);
+}
+$readWhilePaused = is_file($marker) ? (string)file_get_contents($marker) : null;
+touch($marker . '-resume');
+bts_check($readWhilePaused === null || is_array(json_decode($readWhilePaused, true)), 'A worker\'s marker read while the worker writes it is not there yet, or whole (' . ($readWhilePaused === null ? 'not there' : bts_show($readWhilePaused)) . ')');
+$deadline = microtime(true) + 5;
+while (!is_file($marker) || !is_array(json_decode((string)file_get_contents($marker), true))) {
+    if (microtime(true) > $deadline) { throw new RuntimeException('The paused worker never wrote its marker.'); }
+    usleep(5000);
+}
+bts_check(json_decode((string)file_get_contents($marker), true)['phase'] === 'creation-checked', 'The marker the paused worker wrote names its phase');
+touch($marker . '.continue');
+$result = $finishWorker($worker);
+bts_check($result['ok'] && $activeRow('marker-written-whole', 'draft') !== null, 'The paused worker goes on once let go and creates its Page');
 foreach (['REPEATABLE READ', 'READ COMMITTED'] as $isolation) {
     $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
     $suffix = strtolower(str_replace(' ', '-', $isolation));

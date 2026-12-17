@@ -35,6 +35,19 @@ class BmsPageRestoreTestPDO extends PDO
     }
 }
 
+/**
+ * Write the worker's marker whole: under another name first, then renamed
+ * to the marker's name, so the test, which reads the marker as soon as it
+ * is there, never finds it created and not yet written.
+ */
+function bms_page_restore_test_marker(string $marker, array $state): void
+{
+    $partial = $marker . '.' . getmypid() . '.partial';
+    if (file_put_contents($partial, json_encode($state)) === false || !rename($partial, $marker)) {
+        throw new RuntimeException('Could not write the worker marker.');
+    }
+}
+
 class BmsPageRestoreTestStatement extends PDOStatement
 {
     protected function __construct() {}
@@ -53,7 +66,7 @@ class BmsPageRestoreTestStatement extends PDOStatement
         }
         $marker = (string)getenv('BMS_RESTORE_WORKER_MARKER');
         if ($marker !== '' && ($lock || $insert)) {
-            file_put_contents($marker, json_encode(['phase' => $lock ? 'before-lock' : 'before-insert', 'connection' => (int)bms_db()->query('SELECT CONNECTION_ID()')->fetchColumn()]));
+            bms_page_restore_test_marker($marker, ['phase' => $lock ? 'before-lock' : 'before-insert', 'connection' => (int)bms_db()->query('SELECT CONNECTION_ID()')->fetchColumn()]);
         }
         $fault = BmsPageRestoreTestPDO::$fault;
         $matches = ($insert && in_array($fault, ['insert-before', 'insert-after', 'insert-false', 'insert-noop'], true))
@@ -92,7 +105,7 @@ if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--worker') {
                     throw new RuntimeException('Creator found an early collision.');
                 }
                 $marker = (string)getenv('BMS_RESTORE_WORKER_MARKER');
-                file_put_contents($marker, json_encode(['phase' => 'creation-checked']));
+                bms_page_restore_test_marker($marker, ['phase' => 'creation-checked']);
                 $deadline = microtime(true) + 5;
                 while (!is_file($marker . '.continue')) {
                     if (microtime(true) > $deadline) { throw new RuntimeException('Creator barrier timed out.'); }
