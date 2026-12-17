@@ -5,7 +5,9 @@
 // kept under keys with no path are put back by the first install to open
 // its composer and Quick edit. Last, the root install's editor is opened
 // through a second folder name, /alias, and the root is signed out from its
-// own Admin. Records the browser's storage at each step. Started by scripts/browser-copies-installs-runtime-test.php,
+// own Admin; then again with that editor left open in a second tab, which
+// keeps a copy after the sign-out, is closed, and the root is signed in and
+// out once more. Records the browser's storage at each step. Started by scripts/browser-copies-installs-runtime-test.php,
 // which seeds the records and checks the results. Every wait has a time
 // limit, and a wait that runs out says what it was waiting for.
 const {chromium} = require('playwright-core');
@@ -203,6 +205,31 @@ const within = async (what, promise) => {
     await within('signing out of root, after /alias', Promise.all([page.waitForNavigation(), page.locator('.admin-sidebar-logout button[type=submit]').click()]));
     await within('the sign-in page of root to finish the sign-out, after /alias', page.waitForFunction(() => window.location.hash === ''));
     await point('alias-signed-out', {landedAt: new URL(page.url()).pathname, rootSignedIn: await signedIn('root')});
+
+    // The editor of root through /alias left open in a second tab while the
+    // root is signed out in this one. Once the browser is signed out, that
+    // editor keeps a copy of the post; then the tab is closed, and the root
+    // is signed in and out again.
+    await signIn('root');
+    const second = await context.newPage();
+    second.on('dialog', (dialog) => (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()));
+    second.on('pageerror', (error) => console.error('PAGE ERROR ' + error.message));
+    await within('the editor of root through /alias, in a second tab', second.goto(origin + '/alias/admin/edit.php?id=' + installs.root.postId));
+    await within('the Admin of root, with that tab open', page.goto(installs.root.base + '/admin/index.php'));
+    await within('signing out of root, with that tab open', Promise.all([page.waitForNavigation(), page.locator('.admin-sidebar-logout button[type=submit]').click()]));
+    await within('the sign-in page of root to finish that sign-out', page.waitForFunction(() => window.location.hash === ''));
+    // The tab hears of the change to storage on its own schedule.
+    const noted = await page.waitForFunction(() => window.localStorage.getItem('bonumark-sign-out-every-copy:/') !== null, null, {timeout: 3000}).then(() => true, () => false);
+    await second.evaluate((key) => {
+      window.localStorage.setItem(key, JSON.stringify({title: 'Same Id Post', slug: 'same-id-post', markdown: 'A copy kept once the browser was signed out.', savedAt: new Date().toISOString(), source: 'browser'}));
+    }, result.editorKeys.alias);
+    await point('alias-open-signed-out', {noted, rootSignedIn: await signedIn('root')});
+    await second.close();
+    await signIn('root');
+    await within('the Admin of root, that tab closed', page.goto(installs.root.base + '/admin/index.php'));
+    await within('signing out of root again', Promise.all([page.waitForNavigation(), page.locator('.admin-sidebar-logout button[type=submit]').click()]));
+    await within('the sign-in page of root to finish the sign-out again', page.waitForFunction(() => window.location.hash === ''));
+    await point('alias-closed-signed-out', {landedAt: new URL(page.url()).pathname, rootSignedIn: await signedIn('root')});
 
     await context.close();
   } finally {

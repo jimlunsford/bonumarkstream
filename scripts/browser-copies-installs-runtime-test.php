@@ -33,7 +33,10 @@
  * - the root install's editor opened through a second folder name, /alias,
  *   keeps its copy under that folder's path, and its page notes that the
  *   next sign-out deletes every copy: signing out of the root from its own
- *   Admin then deletes every copy, that one included.
+ *   Admin then deletes every copy, that one included;
+ * - left open in a second tab while the root is signed out in the first,
+ *   that page notes it again, so the copy its editor keeps after the
+ *   sign-out goes at the next one, after the tab is closed.
  *
  * Throughout, another application's key stays.
  *
@@ -112,7 +115,7 @@ bts_section('Browser copies of two installs at one address', static function () 
     @unlink(bts_site($root)['docroot'] . '/alias');
     $result = json_decode((string)@file_get_contents($report . '/results.json'), true) ?: [];
     $points = is_array($result['points'] ?? null) ? $result['points'] : [];
-    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out', 'root-after-earlier-copies', 'blog-after-earlier-copies', 'alias-kept', 'alias-signed-out'];
+    $expected = ['signed-in', 'composers-kept', 'quick-edits-kept', 'root-restored', 'blog-restored', 'blog-signed-out', 'root-signed-out', 'root-after-earlier-copies', 'blog-after-earlier-copies', 'alias-kept', 'alias-signed-out', 'alias-open-signed-out', 'alias-closed-signed-out'];
     if (!bts_check($run['status'] === 0 && array_keys($points) === $expected, 'Chrome completed every step' . ($run['timed_out'] ? ', and was stopped after 240 seconds' : '') . ' (' . implode(', ', array_keys($points)) . ')')) {
         fwrite(STDOUT, (string)@file_get_contents($log));
     }
@@ -201,6 +204,12 @@ bts_section('Browser copies of two installs at one address', static function () 
     $after = $copies('alias-signed-out');
     bts_check(($points['alias-signed-out']['rootSignedIn'] ?? true) === false && $after === [] && !array_key_exists($note, (array)($points['alias-signed-out']['local'] ?? [])),
         'Signing out of the root from its own Admin then deletes every copy, the one under /alias included, and the note (' . $show($after) . ')');
+    $kept = $copies('alias-open-signed-out');
+    bts_check(($points['alias-open-signed-out']['rootSignedIn'] ?? true) === false && ($points['alias-open-signed-out']['noted'] ?? false) === true && array_keys($kept) === [$aliasKey],
+        'With the editor through /alias left open in a second tab, signing out of the root in the first deletes the note, that tab\'s page notes it again, and its editor keeps a copy (' . $show($kept) . ')');
+    $after = $copies('alias-closed-signed-out');
+    bts_check(($points['alias-closed-signed-out']['rootSignedIn'] ?? true) === false && $after === [] && !array_key_exists($note, (array)($points['alias-closed-signed-out']['local'] ?? [])),
+        'With that tab closed, signing in to the root and out again deletes that copy and the note (' . $show($after) . ')');
 
     foreach ($expected as $point) {
         bts_check(($points[$point]['local']['another-application:setting'] ?? null) === 'keep me', 'At ' . $point . ', another application\'s key is untouched');

@@ -53,11 +53,21 @@
   // A page so marked notes, for this install, that the next sign-out in
   // this browser deletes every copy: one opened through a second folder
   // name keeps the editor's copies under that folder's path, and the page a
-  // sign-out lands on, at the base path, cannot see them.
-  if (everyCopy && basePaths !== null) {
+  // sign-out lands on, at the base path, cannot see them. A sign-out in
+  // another tab deletes the note while this page stays open, and its
+  // editor can keep a copy after that, so the page notes it again.
+  function noteEveryCopy() {
     try {
       window.localStorage.setItem(NOTE + basePaths[0], '1');
     } catch (error) {}
+  }
+  if (everyCopy && basePaths !== null) {
+    noteEveryCopy();
+    window.addEventListener('storage', function (event) {
+      if ((event.key === null || event.key === NOTE + basePaths[0]) && event.newValue === null) {
+        noteEveryCopy();
+      }
+    });
   }
 
   // Whether key is a copy this install keeps: the editor's, under the path
@@ -67,12 +77,16 @@
   // before these keys carried one, cannot be told apart and is deleted, as
   // it always was. So is every copy when the base path cannot be read, or
   // the page, or one opened since the last sign-out, says the editor's keys
-  // do not carry it (every).
+  // do not carry it (every). Paths are compared in either letter case: a
+  // server whose files ignore it runs an Admin page from an address written
+  // in another, and its editor's key carries that address.
   function isThisInstallsCopy(key, every) {
     if (!key || key.indexOf(COPY) !== 0) { return false; }
     var rest = key.slice(COPY.length);
     if (rest.charAt(0) !== '/' || installPaths === null || every) { return true; }
+    rest = rest.toLowerCase();
     return installPaths.some(function (path) {
+      path = path.toLowerCase();
       return rest.indexOf(path + 'admin/') === 0 || rest.indexOf(path + ':') === 0;
     });
   }

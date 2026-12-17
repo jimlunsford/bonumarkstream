@@ -28,8 +28,8 @@ function bms_base_path(): string
  * gives its Admin page (bms_editor_autosave_key()), and the composer's and
  * Quick edit's the base path: where the two differ, the pages that load
  * assets/sign-out.js tell it so (data-every-copy), and the next sign-out
- * from this install in that browser deletes every copy, as it did before
- * copies carried a path.
+ * from this install in that browser, and each one while such a page stays
+ * open, deletes every copy, as it did before copies carried a path.
  */
 function bms_request_at_base_path(): bool
 {
