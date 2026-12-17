@@ -54,8 +54,6 @@ const CU_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 // Checking a password stored at this cost takes over a second: the window
 // a change lands in while a sign-in is still checking it.
 const CU_SLOW_COST = 15;
-// A cost for the password a change checks itself, quicker than the sign-in's.
-const CU_CHANGE_COST = 14;
 
 /** A bcrypt hash of $password with the given cost, made once: checking it takes as long each time. */
 function cu_hash(string $password, int $cost): string
@@ -369,20 +367,24 @@ bts_section('The owner changes the password in Admin → Account while signing i
     [$site, $ownerId] = cu_site($source);
     $admin = bts_login($site);
     $page = bts_request($site, '/admin/user.php', $admin);
-    // The change checks the current password against a quicker hash than
-    // the sign-in does: the change reads it first, then the slower one is
-    // stored for the sign-in, which is still checking it when the change is
-    // done.
-    $slow = cu_hash(BTS_OWNER_PASSWORD, CU_SLOW_COST);
-    cu_store_hash($site, $ownerId, cu_hash(BTS_OWNER_PASSWORD, CU_CHANGE_COST));
+    // The test holds the owner's row, so the change, once it has checked
+    // the current password, waits to store the new one. The sign-in starts
+    // then, and the change is let go while the sign-in is still checking
+    // the earlier password: the change's own check, which takes as long,
+    // is over by then.
+    cu_store_hash($site, $ownerId, cu_hash(BTS_OWNER_PASSWORD, CU_SLOW_COST));
+    $lock = cu_connection();
+    $lock->beginTransaction();
+    $lock->prepare('SELECT id FROM ' . cu_table($site, 'users') . ' WHERE id = ? FOR UPDATE')->execute([$ownerId]);
     $changed = 'Owner-Changed-Own-66!';
-    $checks = cu_hits($site, 'current_password');
     $change = cu_send($site, '/admin/user.php', $admin, ['csrf_token' => bts_token($page['body']), 'action' => 'password', 'current_password' => BTS_OWNER_PASSWORD, 'new_password' => $changed, 'confirm_password' => $changed]);
-    $checking = cu_wait($site, 'the change to check the current password', static fn(): bool => cu_hits($site, 'current_password') > $checks);
-    cu_store_hash($site, $ownerId, $slow);
+    $checking = cu_wait_for_statements($site, 'the change to wait to store the new password', ['UPDATE', bts_site($site)['prefix'] . 'users', 'password_hash']);
+    $attempts = cu_hits($site, 'sign_in');
     [$signIn, $jar] = cu_start_sign_in($site, 'owner', BTS_OWNER_PASSWORD, true);
+    $started = cu_wait_for_sign_in($site, $attempts);
+    $lock->commit();
     $done = cu_answer($change, $admin);
-    $underWay = $checking && !cu_answered($signIn);
+    $underWay = $checking && $started && !cu_answered($signIn);
     $answer = cu_answer($signIn, $jar);
     bts_check($done['status'] === 302 && password_verify($changed, (string)(bts_row($site, 'users', 'id = ?', [$ownerId])['password_hash'] ?? '')), 'Admin → Account: the new password is stored');
     cu_after_sign_in_race($site, 'Admin → Account', $ownerId, $underWay, $answer, $jar, true);
