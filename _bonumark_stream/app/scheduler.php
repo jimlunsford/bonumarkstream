@@ -681,13 +681,15 @@ function bms_scheduled_task_handlers(): array
                 'activitypub_receipts',
                 static function (array $context): array {
                     $removed = bms_activitypub_prune_inbox_receipts();
+                    $trimmed = bms_activitypub_trim_inbox_receipts();
                     $days = bms_activitypub_inbox_receipt_retention_days();
                     return [
                         'ok' => true,
-                        'count' => $removed,
-                        'message' => $removed > 0
+                        'count' => $removed + $trimmed,
+                        'message' => ($removed > 0
                             ? 'Removed ' . $removed . ' inbox receipt' . ($removed === 1 ? '' : 's') . ' older than ' . $days . ' days.'
-                            : 'No inbox receipts were older than ' . $days . ' days.',
+                            : 'No inbox receipts were older than ' . $days . ' days.')
+                            . ($trimmed > 0 ? ' Trimmed ' . $trimmed . ' stored inbox receipt' . ($trimmed === 1 ? '' : 's') . ' to what the site reads.' : ''),
                     ];
                 },
                 [

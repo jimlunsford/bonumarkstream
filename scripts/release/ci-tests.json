@@ -406,6 +406,13 @@
       ]
     },
     {
+      "name": "Run ActivityPub inbox receipts test",
+      "seconds": {"php81-mysql": 6, "php81-mariadb": 5, "php83-mysql": 6, "php83-mariadb": 5, "php84-mariadb": 6, "php85-mysql": 6},
+      "run": [
+        "php scripts/activitypub-inbox-receipts-test.php"
+      ]
+    },
+    {
       "name": "Run ActivityPub addresses and ids test",
       "seconds": {"php81-mysql": 2, "php81-mariadb": 2, "php83-mysql": 2, "php83-mariadb": 2, "php84-mariadb": 2, "php85-mysql": 2},
       "run": [

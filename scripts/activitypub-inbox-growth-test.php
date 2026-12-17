@@ -12,7 +12,9 @@
  *   minutes, and one per network, 300 in ten minutes, whatever the actors;
  *   types the inbox does not act on are counted too;
  * - an activity of a type the inbox does not act on keeps only its id, its
- *   type and the hash of its body; a Like keeps its JSON;
+ *   type and the hash of its body; so does a Like, which nothing reads
+ *   later (Work 69; scripts/activitypub-inbox-receipts-test.php covers what
+ *   each type keeps);
  * - the scheduled task removes receipts older than 30 days, except a
  *   follower's Follow and a remote reply's Create;
  * - a follower has one Accept or Reject waiting to be sent, the newest, and
@@ -118,8 +120,8 @@ bts_section('A type the inbox does not act on keeps only its id, its type and it
     $fan = $actor('https://likes.example/users/fan');
     $like = ['@context' => 'https://www.w3.org/ns/activitystreams', 'id' => $fan . '/likes/1', 'type' => 'Like', 'actor' => $fan, 'object' => 'https://example.test/activitypub/objects/999'];
     bts_check($send($like, '203.0.113.20')['status'] === 202, 'A Like is taken');
-    $kept = json_decode((string)($receipt($fan . '/likes/1')['activity_json'] ?? ''), true);
-    bts_check(is_array($kept) && ($kept['type'] ?? '') === 'Like' && ($kept['object'] ?? '') === $like['object'], 'The Like\'s receipt keeps its JSON');
+    $liked = $receipt($fan . '/likes/1');
+    bts_check(($liked['activity_type'] ?? '') === 'Like' && ($liked['activity_json'] ?? null) === '', 'The Like\'s receipt keeps its id, its type and its hash, and none of its JSON, which nothing reads later');
 });
 
 bts_section('The scheduled task removes receipts older than 30 days, except those a follower or a reply still reads', static function () use ($actor, $send, $follow, $flag, $receipt): void {

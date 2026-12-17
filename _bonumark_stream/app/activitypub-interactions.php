@@ -349,6 +349,7 @@ function bms_activitypub_process_reply_update(array $activity, int $receiptId): 
     $activityUri = bms_activitypub_identifier_uri((string)$activity['id'], true);
     $stmt = bms_db()->prepare('UPDATE ' . bms_table('activitypub_remote_replies') . ' SET last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, content_html = :content_html, content_text = :content_text, content_hash = :content_hash, remote_updated_at = :remote_updated_at, updated_at = UTC_TIMESTAMP() WHERE id = :id');
     $stmt->execute(['activity_uri' => $activityUri, 'receipt_id' => $receiptId, 'content_html' => (string)$content['html'], 'content_text' => (string)$content['text'], 'content_hash' => $hash, 'remote_updated_at' => bms_activitypub_remote_datetime($note['updated'] ?? null), 'id' => (int)$reply['id']]);
+    bms_activitypub_clear_receipt_json((int)$reply['last_receipt_id'], $receiptId);
     return hash_equals((string)$reply['content_hash'], $hash) ? 'reply_update_unchanged' : 'reply_updated';
 }
 
@@ -368,6 +369,7 @@ function bms_activitypub_process_reply_delete(array $activity, int $receiptId): 
     }
     $stmt = bms_db()->prepare("UPDATE " . bms_table('activitypub_remote_replies') . " SET lifecycle_state = 'deleted', last_activity_uri = :activity_uri, last_receipt_id = :receipt_id, deleted_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id");
     $stmt->execute(['activity_uri' => bms_activitypub_identifier_uri((string)$activity['id'], true), 'receipt_id' => $receiptId, 'id' => (int)$reply['id']]);
+    bms_activitypub_clear_receipt_json((int)$reply['last_receipt_id'], $receiptId);
     return 'reply_deleted';
 }
 
@@ -555,9 +557,21 @@ function bms_activitypub_cancel_blocked_owner_deliveries(string $actorUri, strin
     }
 }
 
-/** Public presentation requires explicit public addressing on the Note itself. */
-function bms_activitypub_note_is_public(array $note): bool
+/** The addresses that make a Note public, in its to, cc or audience. */
+function bms_activitypub_public_addresses(): array
 {
+    return ['https://www.w3.org/ns/activitystreams#Public', 'as:Public', 'Public'];
+}
+
+/**
+ * The public addresses in a Note's to, cc and audience, by field: all that
+ * bms_activitypub_note_is_public() reads of it.
+ *
+ * @return array<string,list<string>>
+ */
+function bms_activitypub_note_public_addressing(array $note): array
+{
+    $addressing = [];
     foreach (['to', 'cc', 'audience'] as $field) {
         $values = $note[$field] ?? [];
         if (!is_array($values) || !array_is_list($values)) {
@@ -565,12 +579,18 @@ function bms_activitypub_note_is_public(array $note): bool
         }
         foreach ($values as $value) {
             $id = is_string($value) ? $value : (is_array($value) ? ($value['id'] ?? '') : '');
-            if (in_array($id, ['https://www.w3.org/ns/activitystreams#Public', 'as:Public', 'Public'], true)) {
-                return true;
+            if (in_array($id, bms_activitypub_public_addresses(), true)) {
+                $addressing[$field][] = $id;
             }
         }
     }
-    return false;
+    return $addressing;
+}
+
+/** Public presentation requires explicit public addressing on the Note itself. */
+function bms_activitypub_note_is_public(array $note): bool
+{
+    return bms_activitypub_note_public_addressing($note) !== [];
 }
 
 /** One eligibility path for public reply lists and aggregate counts. */

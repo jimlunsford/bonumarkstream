@@ -398,6 +398,57 @@ function bms_activitypub_take_new_actor_place(string $clientAddress): int
 }
 
 /**
+ * The limit on new remote replies: 1,000 a day from one network (an IPv4
+ * address or an IPv6 /64). Its place is taken before anything about the
+ * activity is fetched or stored, and given back when the activity adds no
+ * reply. Past the limit the request gets 429, which servers retry later.
+ * The places are kept in the shared rate limit store.
+ *
+ * @return int The place's hit.
+ */
+function bms_activitypub_take_new_reply_place(string $clientAddress): int
+{
+    $take = bms_throttle_take('activitypub_new_reply', [bms_client_network_key($clientAddress)], 1000, 86400, ['inclusive' => true]);
+    if (!$take['allowed']) {
+        throw new BmsActivityPubSecurityException('Too many new replies from this network today. Try again later.', 429);
+    }
+    return (int)$take['id'];
+}
+
+/**
+ * Whether $activity is a Create that would add a remote reply: a Note the
+ * site does not have, in reply to one of its posts or to a reply to one.
+ * bms_activitypub_process_reply_create() makes the full checks.
+ */
+function bms_activitypub_activity_adds_reply(array $activity): bool
+{
+    $note = $activity['object'] ?? null;
+    if (trim((string)($activity['type'] ?? '')) !== 'Create' || !is_array($note) || array_is_list($note)) {
+        return false;
+    }
+    try {
+        $inReplyTo = bms_activitypub_identifier_uri(bms_activitypub_target_object_id($note['inReplyTo'] ?? null), false);
+        $objectUri = bms_activitypub_identifier_uri((string)($note['id'] ?? ''), false);
+    } catch (BmsActivityPubSecurityException $e) {
+        return false;
+    }
+    if (is_array(bms_activitypub_remote_reply_by_uri($objectUri))) {
+        return false;
+    }
+    if (is_array(bms_activitypub_local_generation_by_uri($inReplyTo))) {
+        return true;
+    }
+    $parent = bms_activitypub_remote_reply_by_uri($inReplyTo);
+    return is_array($parent) && is_array(bms_activitypub_local_generation_by_uri((string)$parent['target_object_uri']));
+}
+
+/** The results of a Create that add a remote reply. */
+function bms_activitypub_result_adds_reply(string $resultCode): bool
+{
+    return in_array($resultCode, ['reply_pending', 'reply_target_retired'], true);
+}
+
+/**
  * The remote actor for an inbox request. A fresh cached actor is returned
  * with no lookup limit. Any fetch, including a refresh of a cached actor,
  * first passes the failure cache and the per-network and per-host limits,
@@ -521,16 +572,101 @@ function bms_activitypub_existing_receipt(string $actorUri, string $activityUri)
     return is_array($row) ? $row : null;
 }
 
-/** The activity types the inbox acts on; bms_activitypub_process_verified_activity() ignores every other. */
-function bms_activitypub_inbox_supported_types(): array
+/**
+ * What a receipt keeps of its activity: only what the site reads from it
+ * later, or nothing.
+ * - A Follow keeps what its Accept or Reject quotes
+ *   (bms_activitypub_follow_response_document()): its id, its type, its
+ *   actor and its object, as addresses.
+ * - A Create or Update keeps what the visibility check of a remote reply
+ *   reads (bms_activitypub_public_reply_rows()): its id, its type, its
+ *   actor, and its object's id and public addressing. Once it is processed,
+ *   it keeps them only while it is the latest activity of a reply
+ *   (bms_activitypub_settle_receipt_json()).
+ * - Every other activity keeps nothing: its receipt holds its id, its type
+ *   and the hash of the body it came in, with who sent it.
+ * A kept activity is its own kept activity.
+ */
+function bms_activitypub_receipt_kept_activity(array $activity): array
 {
-    return ['Follow', 'Undo', 'Accept', 'Reject', 'Create', 'Update', 'Delete', 'Like', 'Announce'];
+    $type = trim((string)($activity['type'] ?? ''));
+    if (!in_array($type, ['Follow', 'Create', 'Update'], true)) {
+        return [];
+    }
+    $address = static function (mixed $value): string {
+        $value = is_string($value) ? trim($value) : '';
+        return strlen($value) <= 2048 ? $value : '';
+    };
+    $actor = $activity['actor'] ?? null;
+    $kept = [
+        'id' => $address($activity['id'] ?? null),
+        'type' => $type,
+        'actor' => $address(is_array($actor) && !array_is_list($actor) ? ($actor['id'] ?? null) : $actor),
+    ];
+    if ($type === 'Follow') {
+        $kept['object'] = $address(bms_activitypub_target_object_id($activity['object'] ?? null));
+        return $kept;
+    }
+    $note = $activity['object'] ?? null;
+    if (is_array($note) && !array_is_list($note)) {
+        // The check compares the id as it came, so an id is kept as it
+        // came, unless it is too long to be any reply's.
+        $object = is_string($note['id'] ?? null) && strlen((string)$note['id']) <= 2048 ? ['id' => (string)$note['id']] : [];
+        foreach (bms_activitypub_note_public_addressing($note) as $field => $addresses) {
+            $object[$field] = array_values(array_unique($addresses));
+        }
+        $kept['object'] = $object;
+    }
+    return $kept;
+}
+
+/** The JSON a receipt keeps of $activity: see bms_activitypub_receipt_kept_activity(). */
+function bms_activitypub_receipt_json(array $activity): string
+{
+    $kept = bms_activitypub_receipt_kept_activity($activity);
+    if ($kept === []) {
+        return '';
+    }
+    $json = json_encode($kept, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (!is_string($json)) {
+        throw new BmsActivityPubSecurityException('The activity could not be retained safely.', 400);
+    }
+    return $json;
+}
+
+/** The results of a Create or Update that make its receipt the latest activity of a remote reply. */
+function bms_activitypub_result_names_reply_receipt(string $resultCode): bool
+{
+    return in_array($resultCode, ['reply_pending', 'reply_target_retired', 'reply_updated', 'reply_update_unchanged'], true);
 }
 
 /**
- * Store the receipt of a new activity. An activity of a type the inbox acts
- * on keeps its JSON; any other type keeps only its id, its type and the
- * hash of the body it came in, with who sent it.
+ * Once a Create or Update is processed, its receipt keeps its JSON only
+ * when a remote reply is now shown from it.
+ */
+function bms_activitypub_settle_receipt_json(int $receiptId, string $type, string $resultCode): void
+{
+    if (in_array($type, ['Create', 'Update'], true) && !bms_activitypub_result_names_reply_receipt($resultCode)) {
+        bms_activitypub_clear_receipt_json($receiptId);
+    }
+}
+
+/**
+ * Keep nothing of the activity of receipt $receiptId, which nothing reads
+ * any more: a reply's earlier Create or Update once a newer one is its
+ * latest. $currentId, the receipt that took its place, is left as it is.
+ */
+function bms_activitypub_clear_receipt_json(int $receiptId, int $currentId = 0): void
+{
+    if ($receiptId < 1 || $receiptId === $currentId) {
+        return;
+    }
+    bms_db()->prepare("UPDATE " . bms_table('activitypub_inbox_receipts') . " SET activity_json = '' WHERE id = :id AND activity_json <> ''")->execute(['id' => $receiptId]);
+}
+
+/**
+ * Store the receipt of a new activity, with what it keeps of the activity
+ * (bms_activitypub_receipt_kept_activity()).
  */
 function bms_activitypub_insert_receipt(array $activity, array $verification, string $body): array
 {
@@ -540,12 +676,7 @@ function bms_activitypub_insert_receipt(array $activity, array $verification, st
     if (is_array($existing)) {
         return ['receipt' => $existing, 'duplicate' => true];
     }
-    $json = in_array(trim((string)($activity['type'] ?? '')), bms_activitypub_inbox_supported_types(), true)
-        ? json_encode($activity, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)
-        : '';
-    if (!is_string($json)) {
-        throw new BmsActivityPubSecurityException('The activity could not be retained safely.', 400);
-    }
+    $json = bms_activitypub_receipt_json($activity);
     try {
         $stmt = bms_db()->prepare('INSERT INTO ' . bms_table('activitypub_inbox_receipts') . ' (activity_uri, activity_type, actor_uri, key_id, body_hash, signature_date, activity_json, status, result_code, received_at, processed_at) VALUES (:activity_uri, :activity_type, :actor_uri, :key_id, :body_hash, :signature_date, :activity_json, :status, :result_code, UTC_TIMESTAMP(), NULL)');
         $stmt->execute([
@@ -703,6 +834,83 @@ function bms_activitypub_prune_inbox_receipts(int $limit = 1000): int
         . ' ORDER BY id ASC LIMIT ' . $limit);
     $stmt->execute();
     return $stmt->rowCount();
+}
+
+/**
+ * Bring receipts stored by earlier versions, which kept the whole JSON of
+ * each activity of a type the inbox acts on, to what a receipt keeps now
+ * (bms_activitypub_receipt_kept_activity()): at most $limit receipts a run,
+ * in id order, from where the last run stopped, which the setting
+ * activitypub_receipts_trimmed_through holds. A Create or Update keeps what
+ * it may only when a remote reply is shown from it. Receipts stored since
+ * keep only that already, so the runs after the last earlier receipt find
+ * nothing to change. Returns how many receipts were changed.
+ */
+function bms_activitypub_trim_inbox_receipts(int $limit = 1000): int
+{
+    $limit = max(1, min(10000, $limit));
+    $pdo = bms_db();
+    $receipts = bms_table('activitypub_inbox_receipts');
+    $after = max(0, (int)bms_setting('activitypub_receipts_trimmed_through', '0'));
+    $stmt = $pdo->prepare('SELECT id, activity_type, OCTET_LENGTH(activity_json) AS json_bytes FROM ' . $receipts . ' WHERE id > :after ORDER BY id ASC LIMIT ' . $limit);
+    $stmt->execute(['after' => $after]);
+    $rows = $stmt->fetchAll() ?: [];
+    if ($rows === []) {
+        return 0;
+    }
+    $read = $pdo->prepare('SELECT activity_json FROM ' . $receipts . ' WHERE id = :id');
+    // A receipt changed since it was read, such as one a newer activity of
+    // its reply has cleared, is left as it is.
+    $write = $pdo->prepare('UPDATE ' . $receipts . ' SET activity_json = :json WHERE id = :id AND OCTET_LENGTH(activity_json) = :bytes');
+    $changed = 0;
+    $clear = [];
+    $whole = [];
+    foreach ($rows as $row) {
+        $id = (int)$row['id'];
+        $bytes = (int)$row['json_bytes'];
+        if ($bytes === 0) {
+            continue;
+        }
+        $type = (string)$row['activity_type'];
+        if (!in_array($type, ['Follow', 'Create', 'Update'], true)) {
+            $clear[] = $id;
+            continue;
+        }
+        $read->execute(['id' => $id]);
+        $old = (string)$read->fetchColumn();
+        // Read as bms_activitypub_public_reply_rows() reads it.
+        $activity = json_decode($old, true);
+        try {
+            $kept = is_array($activity) && !array_is_list($activity) ? bms_activitypub_receipt_json($activity) : '';
+        } catch (BmsActivityPubSecurityException $e) {
+            $kept = '';
+        }
+        if ($type === 'Follow' || $kept === $old) {
+            if ($kept !== $old) {
+                $write->execute(['json' => $kept, 'id' => $id, 'bytes' => strlen($old)]);
+                $changed += $write->rowCount();
+            }
+            continue;
+        }
+        $whole[$id] = ['kept' => $kept, 'bytes' => strlen($old)];
+    }
+    if ($whole !== []) {
+        $marks = implode(',', array_fill(0, count($whole), '?'));
+        $shown = $pdo->prepare('SELECT last_receipt_id FROM ' . bms_table('activitypub_remote_replies') . ' WHERE last_receipt_id IN (' . $marks . ')');
+        $shown->execute(array_keys($whole));
+        $latest = array_fill_keys(array_map('intval', $shown->fetchAll(PDO::FETCH_COLUMN) ?: []), true);
+        foreach ($whole as $id => $receipt) {
+            $write->execute(['json' => isset($latest[$id]) ? $receipt['kept'] : '', 'id' => $id, 'bytes' => $receipt['bytes']]);
+            $changed += $write->rowCount();
+        }
+    }
+    if ($clear !== []) {
+        $update = $pdo->prepare("UPDATE " . $receipts . " SET activity_json = '' WHERE id IN (" . implode(',', array_fill(0, count($clear), '?')) . ") AND activity_json <> ''");
+        $update->execute($clear);
+        $changed += $update->rowCount();
+    }
+    bms_set_setting('activitypub_receipts_trimmed_through', (string)max(array_map(static fn(array $row): int => (int)$row['id'], $rows)));
+    return $changed;
 }
 
 /** How long a remote actor nothing refers to is kept after it was last fetched, in days. */
@@ -1090,6 +1298,14 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
     // stored. Every place taken is given back when no new receipt is stored.
     $clientAddress = (string)($request['remote_address'] ?? bms_client_address());
     $activityHits = [bms_activitypub_enforce_inbound_network_limit($clientAddress)];
+    // So is the network's place under its limit on new replies, for a
+    // Create that would add one: given back when no reply is added.
+    try {
+        $replyPlaces = bms_activitypub_activity_adds_reply($activity) ? [bms_activitypub_take_new_reply_place($clientAddress)] : [];
+    } catch (Throwable $e) {
+        array_map('bms_throttle_release_quietly', $activityHits);
+        throw $e;
+    }
     // Discovery is bounded and SSRF-safe, and every fetch passes the
     // pre-authentication lookup limits first, and the limit on new actors
     // when the site has no row for the actor. New documents are not cached
@@ -1140,7 +1356,7 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         $activityHits[] = bms_activitypub_enforce_inbound_actor_limit($actorUri);
         $activityHits[] = bms_activitypub_enforce_stage5_rate_limit($actorUri, $type);
     } catch (Throwable $e) {
-        array_map('bms_throttle_release_quietly', array_merge($activityHits, $discovery['new_actor_places']));
+        array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces, $discovery['new_actor_places']));
         throw $e;
     }
 
@@ -1153,20 +1369,24 @@ function bms_activitypub_receive_inbox(array $request, ?callable $fetcher = null
         $insert = bms_activitypub_insert_receipt($activity, $verification, $body);
         if (!empty($insert['duplicate'])) {
             $pdo->commit();
-            array_map('bms_throttle_release_quietly', $activityHits);
+            array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces));
             return ['status' => 'duplicate', 'result_code' => 'duplicate_activity', 'receipt_id' => (int)$insert['receipt']['id']];
         }
         $receiptId = (int)$insert['receipt']['id'];
         $resultCode = bms_activitypub_process_verified_activity($activity, $remoteActor, $receiptId);
+        bms_activitypub_settle_receipt_json($receiptId, $type, $resultCode);
         $receiptStatus = bms_activitypub_result_is_ignored($resultCode) ? 'ignored' : 'processed';
         bms_activitypub_finish_receipt($receiptId, $receiptStatus, $resultCode);
         $pdo->commit();
+        if (!bms_activitypub_result_adds_reply($resultCode)) {
+            array_map('bms_throttle_release_quietly', $replyPlaces);
+        }
         return ['status' => $receiptStatus, 'result_code' => $resultCode, 'receipt_id' => $receiptId];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        array_map('bms_throttle_release_quietly', $activityHits);
+        array_map('bms_throttle_release_quietly', array_merge($activityHits, $replyPlaces));
         throw $e;
     }
 }
