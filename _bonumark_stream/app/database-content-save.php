@@ -254,6 +254,24 @@ function bms_upsert_database_content(array $page, string $section, string $filen
 }
 
 /**
+ * The post that keeps a Markdown Folders file from being imported, or null:
+ * a Stream Post that has the file's slug in the other of published and
+ * scheduled (bms_stream_slug_blocker()). The post the import would refresh,
+ * the one with the file's slug and status, is the file's own.
+ */
+function bms_import_markdown_slug_holder(array $page, string $section, string $filename): ?array
+{
+    $record = bms_database_content_record_from_page($page, $section, $filename);
+    if ($record['post_type'] !== 'stream' || !in_array($record['status'], ['published', 'scheduled'], true)) {
+        return null;
+    }
+    $slug = bms_slugify((string)$record['slug']);
+    $own = bms_db()->prepare('SELECT id FROM ' . bms_table('posts') . ' WHERE slug = :slug AND status = :status AND post_type = :post_type LIMIT 1');
+    $own->execute(['slug' => $slug, 'status' => $record['status'], 'post_type' => 'stream']);
+    return bms_stream_slug_blocker($slug, $record['status'], (int)$own->fetchColumn());
+}
+
+/**
  * Import the private Markdown folders into database records. Like every
  * import, it sends the Stream Posts it publishes to ActivityPub followers only
  * when $federate is true; see bms_publication_import().
@@ -265,7 +283,10 @@ function bms_upsert_database_content(array $page, string $section, string $filen
  * names each file whose time could not be stored exactly on this site,
  * $report['refused'] each file left out with the reason, and
  * $report['converted'] each file converted to UTF-8; see
- * bms_list_import_markdown_files().
+ * bms_list_import_markdown_files(). A Stream Post file whose slug a post has
+ * in the other of published and scheduled is left out, naming that post
+ * (bms_import_markdown_slug_holder()), as publishing or scheduling it in
+ * Admin would be refused.
  */
 function bms_import_markdown_content_to_database(bool $force = false, bool $federate = false, ?array &$report = null): int
 {
@@ -295,12 +316,18 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
     $instants = array_values(array_filter(array_column($files, 'published_at')));
     $cutover = $instants !== [] ? bms_portability_prepare_publication_cutover($instants) : '';
     $approximate = [];
-    $count = bms_publication_import($federate, static function () use ($files, $cutover, &$approximate): int {
+    $held = [];
+    $count = bms_publication_import($federate, static function () use ($files, $cutover, &$approximate, &$held): int {
         $count = 0;
         foreach ($files as $file) {
             $page = $file['page'];
             $section = $file['section'];
             $filename = (string)($page['filename'] ?? ((string)($page['slug'] ?? 'content') . '.md'));
+            $holder = bms_import_markdown_slug_holder($page, $section, $filename);
+            if ($holder !== null) {
+                $held[$section . '/' . $filename] = 'The ' . ((string)$holder['status'] === 'scheduled' ? 'scheduled' : 'published') . ' post “' . bms_post_name_for_message($holder) . '” already uses its slug. Change that post\'s slug or this file\'s slug first.';
+                continue;
+            }
             $postId = bms_upsert_database_content($page, $section, $filename, null);
             if ($postId > 0 && $file['published_at'] !== '') {
                 $storage = bms_portability_published_at_storage($file['published_at'], $cutover);
@@ -316,6 +343,7 @@ function bms_import_markdown_content_to_database(bool $force = false, bool $fede
         return $count;
     });
     $report['times_approximate'] = $approximate;
+    $report['refused'] += $held;
     bms_set_setting('database_first_import_complete', '1');
     bms_set_setting('content_storage_mode', 'database');
     return $count;

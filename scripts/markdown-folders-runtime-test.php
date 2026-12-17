@@ -42,6 +42,13 @@
  * keeps its bytes, the Admin says what was deleted, and a forced re-import
  * reads each waiting file.
  *
+ * A slug a post has in the other status (Work 69). A published file whose
+ * slug a scheduled Stream Post has is not imported: the import names the
+ * file and the post, as publishing it in Admin would be refused, and a
+ * forced re-import leaves it out again. A draft file with that slug, and a
+ * published file whose slug only a draft has, are imported, and a file
+ * refreshes the post it was imported as.
+ *
  * A first line with spaces before its # shows (Work 65D). Markdown Folders
  * keeps a file's text as written, so a Stream Post and a Page whose first
  * line is "  # ..." are stored with those spaces. That line shows as text,
@@ -462,6 +469,37 @@ bts_section('Deleting a trashed post keeps a waiting Markdown file', static func
     foreach ($items as $slug => [$section, $status]) {
         $found = $posts[$slug] ?? null;
         bts_check(is_array($found) && $found['body'] === 'Waiting text of ' . $slug . '.' && $found['status'] === $status, $slug . ': a forced re-import reads the waiting file (' . (is_array($found) ? $found['status'] . ': ' . $found['body'] : 'not found') . '; ' . mdf_notices($again) . ')');
+    }
+    bts_site_stop($site);
+});
+
+bts_section('A file whose slug a post has in the other status is not imported', static function () use ($source): void {
+    $site = bts_site_start(['source' => $source]);
+    $owner = bts_login($site);
+    bts_run($site, <<<'PHP'
+        $owner = (int)$pdo->query('SELECT id FROM `' . $prefix . "users` WHERE username = 'owner'")->fetchColumn();
+        $insert = $pdo->prepare('INSERT INTO `' . $prefix . "posts` (author_id, title, slug, status, post_type, description, content_body, content_front_matter, category, category_slug, markdown_path, html_path, date_published, scheduled_at, content_hash, created_at, updated_at, published_at) VALUES (?, ?, ?, ?, 'stream', '', ?, '{}', 'Stream', 'stream', NULL, NULL, '2026-01-05', ?, ?, '2026-01-05 09:00:00', '2026-01-05 09:00:00', NULL)");
+        foreach ([['Waiting Post', 'held-slug', 'scheduled', '2099-01-01 09:00:00'], ['Draft Holder', 'draft-only-slug', 'draft', null]] as [$title, $slug, $status, $at]) {
+            $body = "\nThe site's own " . $status . " post.\n";
+            $insert->execute([$owner, $title, $slug, $status, $body, $at, hash('sha256', $body)]);
+        }
+        PHP);
+    $markdown = static fn(string $title, string $slug, string $status, string $body): string => "---\ntitle: {$title}\nslug: {$slug}\nstatus: {$status}\ndate: 2024-08-01\n---\n\n{$body}\n";
+    mdf_write($site, 'published', 'held-slug.md', $markdown('Held File', 'held-slug', 'published', 'A published file with the scheduled post\'s slug.'));
+    mdf_write($site, 'drafts', 'held-slug.md', $markdown('Held Draft', 'held-slug', 'draft', 'A draft file with the scheduled post\'s slug.'));
+    mdf_write($site, 'published', 'draft-only-slug.md', $markdown('Published Over A Draft', 'draft-only-slug', 'published', 'A published file whose slug only a draft has.'));
+    mdf_write($site, 'published', 'free-slug.md', $markdown('Free File', 'free-slug', 'published', 'A published file with a slug no post has.'));
+
+    /** The posts with $slug: their status and title, in order. */
+    $posts = static fn(string $slug): array => (array)bts_run($site, 'bts_out(array_map(static fn(array $row): string => $row["status"] . ": " . $row["title"], $pdo->query("SELECT status, title FROM `" . $prefix . "posts` WHERE slug = " . $pdo->quote($arguments["slug"]) . " ORDER BY status, id")->fetchAll(PDO::FETCH_ASSOC)));', ['slug' => $slug]);
+    $expected = 'published/held-slug.md: The scheduled post “Waiting Post” already uses its slug. Change that post\'s slug or this file\'s slug first.';
+    foreach (['the import' => [], 'a forced re-import' => ['force_import' => '1']] as $run => $options) {
+        $page = mdf_import_folders($site, $owner, $options);
+        $notices = mdf_notices($page);
+        bts_check(str_contains($notices, '1 file(s) were not imported. ' . $expected), ucfirst($run) . ' says the published file was not imported, and names the scheduled post that has its slug (' . $notices . ')');
+        bts_check($posts('held-slug') === ['draft: Held Draft', 'scheduled: Waiting Post'], ucfirst($run) . ' leaves the scheduled post the only post with its slug outside drafts, and imports the draft file (' . implode(', ', $posts('held-slug')) . ')');
+        bts_check($posts('draft-only-slug') === ['draft: Draft Holder', 'published: Published Over A Draft'], ucfirst($run) . ' imports a published file whose slug only a draft has (' . implode(', ', $posts('draft-only-slug')) . ')');
+        bts_check($posts('free-slug') === ['published: Free File'], ucfirst($run) . ' imports a published file whose slug no post has, once (' . implode(', ', $posts('free-slug')) . ')');
     }
     bts_site_stop($site);
 });
